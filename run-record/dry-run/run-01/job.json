@@ -1,0 +1,73 @@
+{
+  "job_id": "job-85af44788b3d4f6a",
+  "client_version": "0.1.0",
+  "created_at": "2026-12-07T15:45:33+00:00",
+  "state": "PREPARED",
+  "state_history": [
+    {
+      "state": "PREPARED",
+      "at": "2026-12-07T15:45:33+00:00",
+      "reason": "record written before any network call"
+    }
+  ],
+  "resubmit_permitted": false,
+  "engine": "Autodesk.AutoCAD+26_0",
+  "activity_id": "adsk_mcp_console_job+prod",
+  "appbundle": "",
+  "input": {
+    "path": "/downloads/autodesk-handover/05-artifacts/dry-run/placeholder.dwg",
+    "bytes": 14,
+    "sha256": "62037733457ff698e3e3862812b3d403c4fa7eeac5fc7925a5e9b1a3e1457f0c",
+    "local_name": "input.dwg"
+  },
+  "outputs": {
+    "dwg_local_name": "out.dwg",
+    "marker_local_name": "aa_markers.log"
+  },
+  "workitem": {
+    "id": null,
+    "submitted_at": null,
+    "last_poll_at": null,
+    "polls": 0,
+    "service_status": null,
+    "report_url": null,
+    "report_fetched_at": null,
+    "report_path": null,
+    "planned_request": {
+      "activityId": "adsk_mcp_console_job+prod",
+      "arguments": {
+        "InputFile": {
+          "url": "<signed OSS download URL for input.dwg>"
+        },
+        "Script": {
+          "url": "<signed OSS download URL for job.scr>"
+        },
+        "Lisp": {
+          "url": "<signed OSS download URL for job.lsp>"
+        },
+        "JobTag": {
+          "value": "job-85af44788b3d4f6a"
+        },
+        "OutputDwg": {
+          "url": "<signed OSS upload URL for out.dwg>"
+        },
+        "MarkerLog": {
+          "url": "<signed OSS upload URL for aa_markers.log>"
+        }
+      }
+    }
+  },
+  "artefacts": [],
+  "verdict": {
+    "service_state": null,
+    "operation_verdict": null,
+    "evidence": [],
+    "defect": null
+  },
+  "notes": [
+    {
+      "at": "2026-12-07T15:45:33+00:00",
+      "text": "dry run: payload written, nothing sent, no credentials required"
+    }
+  ]
+}

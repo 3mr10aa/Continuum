@@ -1,0 +1,4 @@
+; job.scr for the mass-report route. Setup, one command, nothing else.
+(setvar "FILEDIA" 0)
+(setvar "CMDDIA" 0)
+ADSKMASSREPORT

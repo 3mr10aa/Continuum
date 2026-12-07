@@ -1,0 +1,18 @@
+{
+  "_state": "DESIGNED. Not uploaded, not run. Ids and the appbundle name are placeholders.",
+  "id": "adsk_mcp_massreport+prod",
+  "description": "Mass report from an AppBundle .NET command; the route the console MASSPROP attempt could not take",
+  "engine": "Autodesk.AutoCAD+26_0",
+  "commandLine": [
+    "$(engine.path)\\accoreconsole.exe /i \"$(args[InputFile].path)\" /al \"$(appbundles[AdskMcpMassReport].path)\" /s \"$(args[Script].path)\""
+  ],
+  "parameters": {
+    "InputFile": { "verb": "get", "localName": "input.dwg", "required": true },
+    "Script": { "verb": "get", "localName": "job.scr", "required": true },
+    "JobTag": { "verb": "read", "required": false },
+    "OutputDwg": { "verb": "put", "localName": "out.dwg", "required": false },
+    "MarkerLog": { "verb": "put", "localName": "aa_markers.log", "required": false },
+    "MassReport": { "verb": "put", "localName": "mass-report.json", "required": false }
+  },
+  "appbundles": ["AdskMcpMassReport"]
+}

@@ -1,0 +1,115 @@
+{
+  "suite": "adsk_da_client offline",
+  "client_version": "0.1.0",
+  "cases": 9,
+  "passed": 9,
+  "failed": 0,
+  "note": "Evidence about this client's own logic. No evidence about Autodesk: nothing here talks to the service.",
+  "results": [
+    {
+      "case": "service_success_operation_failed",
+      "expected": {
+        "operation_verdict": "failed",
+        "defect": "service_success_operation_failed"
+      },
+      "actual": {
+        "operation_verdict": "failed",
+        "defect": "service_success_operation_failed"
+      },
+      "pass": true
+    },
+    {
+      "case": "both_agree_success",
+      "expected": {
+        "operation_verdict": "succeeded",
+        "defect": null
+      },
+      "actual": {
+        "operation_verdict": "succeeded",
+        "defect": null
+      },
+      "pass": true
+    },
+    {
+      "case": "markers_ok_but_no_drawing",
+      "expected": {
+        "operation_verdict": "failed"
+      },
+      "actual": {
+        "operation_verdict": "failed"
+      },
+      "pass": true
+    },
+    {
+      "case": "no_artefacts_verdict_unproven",
+      "expected": {
+        "operation_verdict": "unproven"
+      },
+      "actual": {
+        "operation_verdict": "unproven"
+      },
+      "pass": true
+    },
+    {
+      "case": "service_failed_operation_succeeded",
+      "expected": {
+        "operation_verdict": "succeeded",
+        "defect": "service_failure_operation_succeeded"
+      },
+      "actual": {
+        "operation_verdict": "succeeded",
+        "defect": "service_failure_operation_succeeded"
+      },
+      "pass": true
+    },
+    {
+      "case": "illegal_transition_refused",
+      "expected": {
+        "refused": true
+      },
+      "actual": {
+        "refused": true
+      },
+      "pass": true
+    },
+    {
+      "case": "single_submission_path",
+      "expected": {
+        "call_sites": 1,
+        "resubmit_flags": []
+      },
+      "actual": {
+        "call_sites": 1,
+        "resubmit_flags": [],
+        "lines": [
+          "status, _, resp = submit_workitem("
+        ]
+      },
+      "pass": true
+    },
+    {
+      "case": "submission_unknown_no_resubmit",
+      "expected": {
+        "state": "SUBMISSION_UNKNOWN",
+        "resubmit_permitted": false
+      },
+      "actual": {
+        "state": "SUBMISSION_UNKNOWN",
+        "resubmit_permitted": false
+      },
+      "pass": true
+    },
+    {
+      "case": "stored_report_is_redacted",
+      "expected": {
+        "secrets_surviving": [],
+        "report_written_through_redact": true
+      },
+      "actual": {
+        "secrets_surviving": [],
+        "report_written_through_redact": true
+      },
+      "pass": true
+    }
+  ]
+}

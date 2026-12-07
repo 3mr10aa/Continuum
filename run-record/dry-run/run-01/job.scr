@@ -1,0 +1,7 @@
+;; job.scr - setup only, then one load and one command.
+;; Generated per job. Do not add logic here: a script file cannot stop on error.
+(setvar "FILEDIA" 0)
+(setvar "CMDDIA" 0)
+(setvar "EXPERT" 5)
+(if (findfile "job.lsp") (load "job.lsp") (princ "\nFAIL:load-job.lsp-not-found"))
+ADSKRUN

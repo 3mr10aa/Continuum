@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AppBundle manifest. The ComponentEntry/ModuleName is what accoreconsole
+     loads from the path the Activity passes after /al. This file is a template:
+     the ModuleName must match the DLL that is built. Not verified against a
+     running engine. -->
+<ApplicationPackage SchemaVersion="1.0"
+                    AppVersion="0.1.0"
+                    ProductCode="{00000000-0000-0000-0000-000000000000}"
+                    Name="AdskMcpMassReport"
+                    Description="Writes a machine-readable mass report from a drawing">
+  <Components Description="AutoCAD">
+    <RuntimeRequirements OS="Win64" Platform="AutoCAD*" SeriesMin="R25.0" />
+    <ComponentEntry AppName="AdskMcpMassReport"
+                    Version="0.1.0"
+                    ModuleName="./Contents/AdskMcpMassReport.dll"
+                    AppDescription="Mass report command ADSKMASSREPORT" />
+  </Components>
+</ApplicationPackage>

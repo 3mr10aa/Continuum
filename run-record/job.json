@@ -1,0 +1,116 @@
+{
+  "job_id": "job-5b83774e7d094f17",
+  "client_version": "0.1.0",
+  "created_at": "2026-12-07T15:57:03+00:00",
+  "state": "TERMINAL",
+  "state_history": [
+    {
+      "state": "PREPARED",
+      "at": "2026-12-07T15:57:03+00:00",
+      "reason": "record written before any network call"
+    },
+    {
+      "state": "SUBMITTED",
+      "at": "2026-12-07T15:57:09+00:00",
+      "reason": "service returned a WorkItem id"
+    },
+    {
+      "state": "POLLING",
+      "at": "2026-12-07T15:57:09+00:00",
+      "reason": "first poll: inprogress"
+    },
+    {
+      "state": "TERMINAL",
+      "at": "2026-12-07T15:57:15+00:00",
+      "reason": "service status success"
+    }
+  ],
+  "resubmit_permitted": false,
+  "engine": "Autodesk.AutoCAD+26_0",
+  "activity_id": "GBNGuFHRAmMEgwpZqPLYfAOjPbSHahtjG9EGdJukxcnZr5E1.adsk_mcp_console_job+prod",
+  "appbundle": "",
+  "input": {
+    "path": "/downloads/runs/input_sample.dwg",
+    "bytes": 36175,
+    "sha256": "8a4f2952a9693e3926199472c6e3871b879540b9b49924774fa618a03f7b4671",
+    "local_name": "input.dwg"
+  },
+  "outputs": {
+    "dwg_local_name": "out.dwg",
+    "marker_local_name": "aa_markers.log"
+  },
+  "workitem": {
+    "id": "c4d9944c6e5a412db634041b90931751",
+    "submitted_at": "2026-12-07T15:57:09+00:00",
+    "last_poll_at": "2026-12-07T15:57:15+00:00",
+    "polls": 3,
+    "service_status": "success",
+    "report_url": "https://dasprod-store.s3.us-east-1.amazonaws.com/workItem/GBNGuFHRAmMEgwpZqPLYfAOjPbSHahtjG9EGdJukxcnZr5E1/c4d9944c6e5a412db634041b90931751/report?X-Amz-Expires=3600&X-Amz-Security-Token=[redacted]&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=[redacted]&X-Amz-Date=20261207T155715Z&X-Amz-SignedHeaders=host&X-Amz-Signature=[redacted]",
+    "report_fetched_at": "2026-12-07T15:57:15+00:00",
+    "report_path": "/downloads/runs/r1/workitem-report.txt",
+    "activity_ref": "GBNGuFHRAmMEgwpZqPLYfAOjPbSHahtjG9EGdJukxcnZr5E1.adsk_mcp_console_job+prod",
+    "report_http_status": 200,
+    "report_fetches": 1
+  },
+  "artefacts": [
+    {
+      "kind": "marker_log",
+      "path": "/downloads/runs/r1/aa_markers.log",
+      "bytes": 113,
+      "sha256": "e0812fcfe3ef359b8b9b0252481bf91da62514de4cd19ec5b7b92a4aaa862175"
+    },
+    {
+      "kind": "output_dwg",
+      "path": "/downloads/runs/r1/out.dwg",
+      "bytes": 39356,
+      "sha256": "233a965f477e7192b21a5d8d4ca780ae56dc4fabec2482dff78532258fcf9c8c"
+    }
+  ],
+  "verdict": {
+    "service_state": "success",
+    "operation_verdict": "succeeded",
+    "evidence": [
+      {
+        "kind": "marker_log",
+        "path": "/downloads/runs/r1/aa_markers.log",
+        "bytes": 113,
+        "sha256": "e0812fcfe3ef359b8b9b0252481bf91da62514de4cd19ec5b7b92a4aaa862175",
+        "content": "START:script\nTAG:job-5b83774e7d094f17\nDWGNAME:input.dwg\nACADVER:26.0\nSOLIDS:1\nENTITIES:2\nOK:script\nEND:1"
+      },
+      {
+        "kind": "output_dwg",
+        "path": "/downloads/runs/r1/out.dwg",
+        "bytes": 39356,
+        "sha256": "233a965f477e7192b21a5d8d4ca780ae56dc4fabec2482dff78532258fcf9c8c"
+      },
+      {
+        "kind": "rule",
+        "rule": "START+OK+END and a non-empty DWG",
+        "result": true
+      }
+    ],
+    "defect": null
+  },
+  "notes": [
+    {
+      "at": "2026-12-07T15:57:08+00:00",
+      "text": "activity alias prod created on GBNGuFHRAmMEgwpZqPLYfAOjPbSHahtjG9EGdJukxcnZr5E1.adsk_mcp_console_job"
+    },
+    {
+      "at": "2026-12-07T15:57:08+00:00",
+      "text": "submission attempted"
+    },
+    {
+      "at": "2026-12-07T15:57:16+00:00",
+      "text": "downloaded out.dwg (39356 bytes)"
+    },
+    {
+      "at": "2026-12-07T15:57:17+00:00",
+      "text": "downloaded aa_markers.log (113 bytes)"
+    },
+    {
+      "at": "2026-12-07T15:57:45+00:00",
+      "text": "record corrected by hand: the client as first run stored the presigned report URL with a live X-Amz-Security-Token in workitem.report_url. It was replaced with the redacted form at 15:57:45Z and the client now redacts that field at the point it is written. Nothing was sent anywhere with the raw value; the file never left this machine."
+    }
+  ]
+}

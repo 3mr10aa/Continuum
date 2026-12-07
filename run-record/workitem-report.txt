@@ -1,0 +1,124 @@
+[12/07/2026 15:57:09] Job information:
+{
+  "CommandLine": [
+    "$(engine.path)\\accoreconsole.exe /i \"$(args[InputFile].path)\" /s \"$(args[Script].path)\""
+  ],
+  "Settings": {
+    "dasOpenNetwork": {
+      "value": "true",
+      "isEnvironmentVariable": true
+    }
+  },
+  "Id": "c4d9944c6e5a412db634041b90931751",
+  "ActivityId": "GBNGuFHRAmMEgwpZqPLYfAOjPbSHahtjG9EGdJukxcnZr5E1.adsk_mcp_console_job+prod",
+  "EngineId": "Autodesk.AutoCAD_26_0!46",
+  "Apps": [],
+  "BoundArguments": {
+    "InputFile": {
+      "localName": "input.dwg",
+      "url": "https://cdn.us.oss.api.autodesk.com/Masked:QHD/pGUKem3gRsMdiRTiBi35uQA=",
+      "verb": "get"
+    },
+    "Script": {
+      "localName": "job.scr",
+      "url": "https://cdn.us.oss.api.autodesk.com/Masked:ruceyTszaKbPz0pd1sT4s46fcho=",
+      "verb": "get"
+    },
+    "Lisp": {
+      "localName": "job.lsp",
+      "url": "https://cdn.us.oss.api.autodesk.com/Masked:ZwumQuwr/qaIXe8hKIEUsf3zfe0=",
+      "verb": "get"
+    },
+    "JobTag": "job-5b83774e7d094f17",
+    "OutputDwg": {
+      "localName": "out.dwg",
+      "url": "https://cdn.us.oss.api.autodesk.com/Masked:vaLrwCKSbeoBa0jeyAipToYq+CA=",
+      "verb": "put"
+    },
+    "MarkerLog": {
+      "localName": "aa_markers.log",
+      "url": "https://cdn.us.oss.api.autodesk.com/Masked:QuzMK5SGt4H+2VnYzIRh97fL3/Q=",
+      "verb": "put"
+    }
+  },
+  "Quotas": {
+    "limitProcessingTimeSec": 100,
+    "limitTotalUncompressedAppsSizeInMB": 500
+  }
+}
+[12/07/2026 15:57:09] Starting work item c4d9944c6e5a412db634041b90931751
+[12/07/2026 15:57:09] Start download phase.
+[12/07/2026 15:57:09] Start downloading input: verb - 'Get', url - 'https://cdn.us.oss.api.autodesk.com/oss/v2/signedresources/7c0cb310-416c-4c5a-9c10-2b69bea11424?region=US'
+[12/07/2026 15:57:09] Start downloading input: verb - 'Get', url - 'https://cdn.us.oss.api.autodesk.com/oss/v2/signedresources/fe0ca55d-7b86-4d51-a186-f3c03bd26184?region=US'
+[12/07/2026 15:57:09] Start downloading input: verb - 'Get', url - 'https://cdn.us.oss.api.autodesk.com/oss/v2/signedresources/4842ae19-9f28-4f12-be41-7aa3fd6e5c54?region=US'
+[12/07/2026 15:57:10] End downloading file. Source=https://cdn.us.oss.api.autodesk.com/oss/v2/signedresources/fe0ca55d-7b86-4d51-a186-f3c03bd26184?region=US,LocalFile=C:\DARoot\Jobs\c4d9944c6e5a412db634041b90931751\job.scr,BytesDownloaded=289,Duration=1030ms
+[12/07/2026 15:57:10] End downloading file. Source=https://cdn.us.oss.api.autodesk.com/oss/v2/signedresources/7c0cb310-416c-4c5a-9c10-2b69bea11424?region=US,LocalFile=C:\DARoot\Jobs\c4d9944c6e5a412db634041b90931751\input.dwg,BytesDownloaded=36175,Duration=1038ms
+[12/07/2026 15:57:10] End downloading file. Source=https://cdn.us.oss.api.autodesk.com/oss/v2/signedresources/4842ae19-9f28-4f12-be41-7aa3fd6e5c54?region=US,LocalFile=C:\DARoot\Jobs\c4d9944c6e5a412db634041b90931751\job.lsp,BytesDownloaded=2027,Duration=1039ms
+[12/07/2026 15:57:10] End download phase successfully.
+[12/07/2026 15:57:10] Start preparing script and command line parameters.
+[12/07/2026 15:57:10] Command line: [ /i "C:\DARoot\Jobs\c4d9944c6e5a412db634041b90931751\input.dwg" /s "C:\DARoot\Jobs\c4d9944c6e5a412db634041b90931751\job.scr"]
+[12/07/2026 15:57:10] End preparing script and command line parameters.
+[12/07/2026 15:57:10] Start script phase.
+[12/07/2026 15:57:10] Start AutoCAD Core Engine standard output dump.
+[12/07/2026 15:57:10] Redirect stdout (file: C:\DARoot\Jobs\c4d9944c6e5a412db634041b90931751\tmp\accc37682).
+[12/07/2026 15:57:10] AcCoreConsole: StdOutConsoleMode: processed-output: disabled,auto
+[12/07/2026 15:57:10] AutoCAD Core Engine Console - Copyright 2026 Autodesk, Inc.  All rights reserved. (X.60.Z.53)
+[12/07/2026 15:57:10] Execution Path:
+[12/07/2026 15:57:10] C:\DARoot\AcesRoot\26.0\coreEngine\Exe\accoreconsole.exe
+[12/07/2026 15:57:10] Current Directory: C:\DARoot\Jobs\c4d9944c6e5a412db634041b90931751
+[12/07/2026 15:57:10] Isolating to regkey=HKEY_CURRENT_USER\SOFTWARE\AppDataLow\Software\Autodesk\CoreUser\WorkItem_c4d9944c6e5a412db634041b90931751, userDataFolder=C:\DARoot\Jobs\c4d9944c6e5a412db634041b90931751\userdata.
+[12/07/2026 15:57:10] INFO: Isolation create time: 96 ms.
+[12/07/2026 15:57:10] Version Number: X.60.Z.53 (UNICODE)
+[12/07/2026 15:57:10] LogFilePath has been set to the working folder.
+[12/07/2026 15:57:11] Regenerating model.
+[12/07/2026 15:57:11] AutoCAD menu utilities loaded.
+[12/07/2026 15:57:11] Command:
+[12/07/2026 15:57:11] Command:
+[12/07/2026 15:57:11] Command:
+[12/07/2026 15:57:11] Command: (setvar "FILEDIA" 0)
+[12/07/2026 15:57:11] 0
+[12/07/2026 15:57:11] Command: (setvar "CMDDIA" 0)
+[12/07/2026 15:57:11] 0
+[12/07/2026 15:57:11] Command: (setvar "EXPERT" 5)
+[12/07/2026 15:57:11] 5
+[12/07/2026 15:57:11] Command: (if (findfile "job.lsp") (load "job.lsp") (princ "\nFAIL:load-job.lsp-not-found"))
+[12/07/2026 15:57:11] job.lsp loaded
+[12/07/2026 15:57:11] Command: ADSKRUN
+[12/07/2026 15:57:11] START:script
+[12/07/2026 15:57:11] TAG:job-5b83774e7d094f17
+[12/07/2026 15:57:11] DWGNAME:input.dwg
+[12/07/2026 15:57:11] ACADVER:26.0_.BOX
+[12/07/2026 15:57:11] Specify first corner or [Center]:
+[12/07/2026 15:57:11] Specify other corner or [Cube/Length]:
+[12/07/2026 15:57:11] Specify height or [2Point]: 100
+[12/07/2026 15:57:11] Command:
+[12/07/2026 15:57:11] SOLIDS:1
+[12/07/2026 15:57:11] ENTITIES:2
+[12/07/2026 15:57:11] OK:script_.SAVEAS
+[12/07/2026 15:57:11] Current file format: AutoCAD 2018 Drawing
+[12/07/2026 15:57:11] Enter file format [R14(LT98&LT97)/2000(LT2000)/2004(LT2004)/2007(LT2007)/2010(LT2010)/2013(LT2013)/2018(LT2018)/DXF/Template] <2018>: 2018 Save drawing as <C:\DARoot\Jobs\c4d9944c6e5a412db634041b90931751\input.dwg>: out.dwg
+[12/07/2026 15:57:11] Command:
+[12/07/2026 15:57:11] END:1
+[12/07/2026 15:57:12] End AutoCAD Core Engine standard output dump.
+[12/07/2026 15:57:12] End script phase.
+[12/07/2026 15:57:12] Start upload phase.
+[12/07/2026 15:57:12] Uploading 'C:\DARoot\Jobs\c4d9944c6e5a412db634041b90931751\out.dwg': verb - 'Put', url - 'https://cdn.us.oss.api.autodesk.com/oss/v2/signedresources/244ef0b3-115e-4975-862f-14a940bd6eac?region=US'
+[12/07/2026 15:57:12] Uploading 'C:\DARoot\Jobs\c4d9944c6e5a412db634041b90931751\aa_markers.log': verb - 'Put', url - 'https://cdn.us.oss.api.autodesk.com/oss/v2/signedresources/936c712a-766c-4094-8ced-4407912582b7?region=US'
+[12/07/2026 15:57:13] End upload phase successfully.
+[12/07/2026 15:57:13] Job finished with result Succeeded
+[12/07/2026 15:57:13] Job Status:
+{
+  "status": "success",
+  "reportUrl": "https://dasprod-store.s3.us-east-1.amazonaws.com/workItem/GBNGuFHRAmMEgwpZqPLYfAOjPbSHahtjG9EGdJukxcnZr5E1/c4d9944c6e5a412db634041b90931751/report?X-Amz-Expires=8100&X-Amz-Security-Token=[redacted]&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=[redacted]&X-Amz-Date=20261207T155709Z&X-Amz-SignedHeaders=host&X-Amz-Signature=[redacted]",
+  "activityId": "GBNGuFHRAmMEgwpZqPLYfAOjPbSHahtjG9EGdJukxcnZr5E1.adsk_mcp_console_job+prod",
+  "stats": {
+    "timeQueued": "2026-12-07T15:57:09.1442124Z",
+    "timeDownloadStarted": "2026-12-07T15:57:09.2532477Z",
+    "timeInstructionsStarted": "2026-12-07T15:57:10.440815Z",
+    "timeInstructionsEnded": "2026-12-07T15:57:12.7371805Z",
+    "timeUploadEnded": "2026-12-07T15:57:13.6372178Z",
+    "bytesDownloaded": 38491,
+    "bytesUploaded": 39469
+  },
+  "id": "c4d9944c6e5a412db634041b90931751"
+}

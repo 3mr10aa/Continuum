@@ -1,0 +1,274 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "adsk-da-job-record/1",
+  "title": "Job record for one Design Automation WorkItem",
+  "description": "Written to disk before the POST. States and their legal transitions are fixed here; adsk_da_client.py raises on any other transition. resubmit_permitted is false from creation and no code path sets it true.",
+  "type": "object",
+  "required": [
+    "job_id",
+    "client_version",
+    "created_at",
+    "state",
+    "state_history",
+    "resubmit_permitted",
+    "input",
+    "outputs",
+    "workitem",
+    "verdict"
+  ],
+  "properties": {
+    "job_id": {
+      "type": "string",
+      "pattern": "^job-[0-9a-f]{16}$"
+    },
+    "client_version": {
+      "type": "string"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "state": {
+      "enum": [
+        "PREPARED",
+        "SUBMISSION_UNKNOWN",
+        "SUBMITTED",
+        "POLLING",
+        "TERMINAL",
+        "VERDICT_UNAVAILABLE",
+        "ABANDONED"
+      ]
+    },
+    "state_history": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "state",
+          "at",
+          "reason"
+        ],
+        "properties": {
+          "state": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "transitions": {
+      "description": "Documentation of the machine, not data. Mirrors LEGAL in adsk_da_client.py.",
+      "PREPARED": [
+        "SUBMISSION_UNKNOWN",
+        "SUBMITTED",
+        "ABANDONED"
+      ],
+      "SUBMISSION_UNKNOWN": [
+        "SUBMITTED",
+        "ABANDONED"
+      ],
+      "SUBMITTED": [
+        "POLLING",
+        "TERMINAL",
+        "SUBMISSION_UNKNOWN"
+      ],
+      "POLLING": [
+        "POLLING",
+        "TERMINAL"
+      ],
+      "TERMINAL": [
+        "VERDICT_UNAVAILABLE",
+        "ABANDONED"
+      ],
+      "VERDICT_UNAVAILABLE": [
+        "ABANDONED"
+      ],
+      "ABANDONED": []
+    },
+    "resubmit_permitted": {
+      "const": false
+    },
+    "engine": {
+      "type": "string"
+    },
+    "activity_id": {
+      "type": "string"
+    },
+    "appbundle": {
+      "type": "string"
+    },
+    "input": {
+      "type": "object",
+      "required": [
+        "path",
+        "bytes",
+        "sha256"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "bytes": {
+          "type": "integer"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "local_name": {
+          "type": "string"
+        }
+      }
+    },
+    "outputs": {
+      "type": "object",
+      "properties": {
+        "dwg_local_name": {
+          "type": "string"
+        },
+        "marker_local_name": {
+          "type": "string"
+        }
+      }
+    },
+    "workitem": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "submitted_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "last_poll_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "polls": {
+          "type": "integer"
+        },
+        "service_status": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            null,
+            "pending",
+            "inprogress",
+            "cancelled",
+            "failedLimitProcessingTime",
+            "failedDownload",
+            "failedInstructions",
+            "failedUpload",
+            "failedUploadOptional",
+            "success"
+          ]
+        },
+        "report_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "report_fetched_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "report_path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ambiguous_response": {
+          "type": "object"
+        },
+        "planned_request": {
+          "type": "object"
+        }
+      }
+    },
+    "artefacts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "enum": [
+              "marker_log",
+              "output_dwg"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "bytes": {
+            "type": "integer"
+          },
+          "sha256": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "verdict": {
+      "type": "object",
+      "properties": {
+        "service_state": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "operation_verdict": {
+          "enum": [
+            null,
+            "succeeded",
+            "failed",
+            "unproven"
+          ]
+        },
+        "evidence": {
+          "type": "array"
+        },
+        "defect": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "code": {
+              "enum": [
+                "service_success_operation_failed",
+                "service_failure_operation_succeeded"
+              ]
+            },
+            "detail": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "notes": {
+      "type": "array"
+    }
+  }
+}
