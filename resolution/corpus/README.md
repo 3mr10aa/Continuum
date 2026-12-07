@@ -14,10 +14,12 @@ Without that path, the resolver refuses with `no_corpus` rather than falling bac
 anything built in. That is deliberate: the vocabulary is an oracle for tests and a
 development reference, never a runtime source shipped with the code.
 
-The results in `05-artifacts/resolution/results.json` were produced against that
+The results summarised in `tests/resolution-summary.md` were produced against that
 separately supplied vocabulary, before this form was cut.
 
 One thing in this form does quote a handful of terms: the thirteen acceptance
-cases in `04-resolution/tests_resolve.py`, each an utterance and the command it
-must resolve to. Those are the tests, not the vocabulary, and they are the only
-vocabulary-shaped text here.
+cases in `resolution/tests_resolve.py`, each an utterance and the command it must
+resolve to. That is the bulk of it, not all: `resolve.py` also carries a few
+example phrases and the Arabic letter-normalisation table its matcher uses. None
+of it is the corpus, none is derived from the corpus files, and the resolver still
+refuses without a supplied vocabulary directory.
