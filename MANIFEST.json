@@ -1,240 +1,254 @@
 {
-  "package": "Universal-Autodesk handover",
-  "form": "travelling (no vocabulary)",
-  "generated_at": "2026-12-07T16:08Z",
-  "file_count": 33,
-  "files": [
-    {
-      "path": "README-ar.md",
-      "bytes": 8029,
-      "sha256": "efc0ad753d0e980681d1c33874dfa4270c64aca5aeb04fa68f60d9e4a6556ea7",
-      "state": "written",
-      "purpose": "One page in Egyptian Arabic for Amr: what the package is, what it covers, what it does not, and the three things needed from him."
-    },
-    {
-      "path": "README.md",
-      "bytes": 20393,
-      "sha256": "fff70e7c0774850f96dd430bb74f89f6465f778a3c9307e27dad53fc3607bbf2",
-      "state": "written",
-      "purpose": "The receiver's guide: what each item answers in the brief's 0.3, states, proven vs not, traps, build order, weakest part."
-    },
-    {
-      "path": "mass-report/MassReportCommand.cs",
-      "bytes": 4575,
-      "sha256": "bdbc0a94dc7a1976ab2d2f149edd87f6f3f507342e6d191dd262729ed7cc5f5b",
-      "state": "DESIGNED",
-      "purpose": "The ADSKMASSREPORT command: Solid3d.MassProperties to mass-report.json, markers, no MASSPROP."
-    },
-    {
-      "path": "mass-report/PackageContents.xml",
-      "bytes": 961,
-      "sha256": "04a9756018f3cdbe5e53ef55248769e3c2377f501dac41741edbbabb61c05e4a",
-      "state": "DESIGNED",
-      "purpose": "AppBundle manifest template. Least evidenced file in the package."
-    },
-    {
-      "path": "mass-report/activity.json",
-      "bytes": 979,
-      "sha256": "a03cbd3eb9f5c407d50573cfbe1659895ea0fb784cd5506ca11982ee6804a691",
-      "state": "DESIGNED",
-      "purpose": "Activity template for the mass-report route."
-    },
-    {
-      "path": "mass-report/job.scr",
-      "bytes": 127,
-      "sha256": "05eb0238c652b32316ea36c0ca6c29d919c815a61eff674cfcbc6fc0a3b7c44a",
-      "state": "DESIGNED",
-      "purpose": "Script for the mass-report route: setup then the command name."
-    },
-    {
-      "path": "mass-report/mass_report.md",
-      "bytes": 8153,
-      "sha256": "77f171c89670a95da5c1a89b8231c2e01fb87679a53b17fb2a4225f63eaf7f88",
-      "state": "DESIGNED",
-      "purpose": "Why the console route cannot produce the mass report, and the AppBundle .NET route with evidence and open assumptions."
-    },
-    {
-      "path": "resolution/resolve.py",
-      "bytes": 11767,
-      "sha256": "400ddd4d4c581c3a440ff749d3597a97d4cac1620c8e3ca3b8aece9d8a028902",
-      "state": "BUILT",
-      "purpose": "Resolution layer over this account's corpus: per-product order, refusals, confidence and source on every answer."
-    },
-    {
-      "path": "resolution/tests_resolve.py",
-      "bytes": 7038,
-      "sha256": "e349b1b27181633629d474d340e969525e3a25692331b4f44adabdae876a7c5e",
-      "state": "BUILT",
-      "purpose": "13 acceptance cases for the resolver, 13 pass."
-    },
-    {
-      "path": "resolution/corpus/README.md",
-      "bytes": 1083,
-      "sha256": "cbf9712c23b6dfaebc64990efd3287cf7399a766fbb73b615f8371805c6b41a7",
-      "state": "written",
-      "purpose": "Says the vocabulary is supplied separately, that it is not part of this package, and that the resolver refuses with no_corpus without a path. Names no counts and no contents."
-    },
-    {
-      "path": "client/RUN.md",
-      "bytes": 5884,
-      "sha256": "8cc73341e205778186a9ada618fc2ed9ff497864a14d1bda722353dedf11dcc6",
-      "state": "written",
-      "purpose": "Exact commands, the one missing input (APS credentials), what each artefact is, the traps."
-    },
-    {
-      "path": "client/adsk_da_client.py",
-      "bytes": 32625,
-      "sha256": "792d56825576fefcd3e38ab32c0f13f02671c3c296612a3242181786a9b277b7",
-      "state": "BUILT, MEASURED locally only",
-      "purpose": "Design Automation client: submit, poll, fetch report and artefacts, keep service_state and operation_verdict apart, job record before POST, no resubmit path."
-    },
-    {
-      "path": "client/console_payload.py",
-      "bytes": 4014,
-      "sha256": "1fa03b8130bf387d7e41758c23eef7090280491b4d9b646564d68012cc775ab8",
-      "state": "BUILT",
-      "purpose": "Generates job.scr and job.lsp: setup plus one load, all logic in LISP inside *error*, markers, SAVEAS with FILEDIA 0, no MASSPROP, no CLOSE."
-    },
-    {
-      "path": "client/job-record.schema.json",
-      "bytes": 5607,
-      "sha256": "9f895cf70e91d6333c7c43093ee985d1c941380e3258989ff3aa612a16417a20",
-      "state": "BUILT",
-      "purpose": "JSON Schema for the job record, with the state machine and resubmit_permitted const false."
-    },
-    {
-      "path": "client/tests_offline.py",
-      "bytes": 9532,
-      "sha256": "7df763440e3b6751cc6cd5383fc6db8fc07c98f934b69f714ade9968ee68926e",
-      "state": "BUILT",
-      "purpose": "Host-free tests for the verdict rule, the state machine, the single submission path and report redaction. 9 cases, 9 pass."
-    },
-    {
-      "path": "run-record/NOTE.md",
-      "bytes": 3205,
-      "sha256": "3ed61d0528f573f18e88cc176e69893a4688be4dfadd40a47389b72af878431b",
-      "state": "measured",
-      "purpose": "The live run: WorkItem id, activity, engine, timings, artefact hashes, all five attempts, and the redaction defect with its window."
-    },
-    {
-      "path": "run-record/aa_markers.log",
-      "bytes": 113,
-      "sha256": "e0812fcfe3ef359b8b9b0252481bf91da62514de4cd19ec5b7b92a4aaa862175",
-      "state": "measured",
-      "purpose": "The marker file the LISP wrote during the live run, downloaded from the service."
-    },
-    {
-      "path": "run-record/job.json",
-      "bytes": 4084,
-      "sha256": "3ac6366ad7be9dbe13bc8e2b47702fffd4acdebd6d3913952296e58ef68bf2bc",
-      "state": "measured",
-      "purpose": "The job record of the live run, including the note about the redaction correction."
-    },
-    {
-      "path": "run-record/job.lsp",
-      "bytes": 2027,
-      "sha256": "e3053b1c06c3b07a67496fdf3605ed05500e9c4c2ffd5b747a78e35a53fd37b8",
-      "state": "measured",
-      "purpose": "The LISP exactly as submitted on the live run."
-    },
-    {
-      "path": "run-record/job.scr",
-      "bytes": 289,
-      "sha256": "4f1fe244e3d81f2a1e49b822523475ebe480498a7f72a33e46b0f26acffa274f",
-      "state": "measured",
-      "purpose": "The script exactly as submitted on the live run."
-    },
-    {
-      "path": "run-record/out.dwg",
-      "bytes": 39356,
-      "sha256": "233a965f477e7192b21a5d8d4ca780ae56dc4fabec2482dff78532258fcf9c8c",
-      "state": "measured",
-      "purpose": "The saved drawing the live run produced, downloaded from the service."
-    },
-    {
-      "path": "run-record/workitem-report.txt",
-      "bytes": 7469,
-      "sha256": "fc4a389e1ed4faef5f90560bcc2745f482322df3bd7bed6aa82a68db4f9b329d",
-      "state": "measured",
-      "purpose": "The service's own report for the live run, stored through the redactor."
-    },
-    {
-      "path": "run-record/dry-run/placeholder.dwg",
-      "bytes": 14,
-      "sha256": "62037733457ff698e3e3862812b3d403c4fa7eeac5fc7925a5e9b1a3e1457f0c",
-      "state": "fixture",
-      "purpose": "A 14-byte placeholder, not a drawing. Only the dry run used it, and only to hash and copy."
-    },
-    {
-      "path": "run-record/dry-run/run-01/job.json",
-      "bytes": 1887,
-      "sha256": "6d91e3a3492f40eba79e385a45ee7d7d11dcaaa2153136f6f2569428c8f10dd9",
-      "state": "MEASURED locally",
-      "purpose": "A real job record written by the client in dry-run mode: state PREPARED, planned request, no credentials used."
-    },
-    {
-      "path": "run-record/dry-run/run-01/job.lsp",
-      "bytes": 2027,
-      "sha256": "bb7948b2487e10fdc0f702ac8a62931b10425cf7b51de75777696226bcfcde13",
-      "state": "MEASURED locally",
-      "purpose": "The LISP the client generated."
-    },
-    {
-      "path": "run-record/dry-run/run-01/job.scr",
-      "bytes": 289,
-      "sha256": "4f1fe244e3d81f2a1e49b822523475ebe480498a7f72a33e46b0f26acffa274f",
-      "state": "MEASURED locally",
-      "purpose": "The script the client generated."
-    },
-    {
-      "path": "reference/ALIGNMENT.md",
-      "bytes": 9629,
-      "sha256": "67df277f06e7db917d1095830c12cb2c974ed84f13fbdb6c650e6628f5515c50",
-      "state": "written",
-      "purpose": "Alignment with adskhub-7eb607c: where we decide the same thing, the five places I changed mine to theirs (including the corrected account of report storage), the four deliberate differences, and the timing answer from the record."
-    },
-    {
-      "path": "reference/Check-AutodeskHeadless-afa2b991.ps1",
-      "bytes": 6464,
-      "sha256": "e274ba55174d2959303f3d92a3e5a5f0668cd93af6b515845f518372a8dc6a11",
-      "state": "reference, ours",
-      "purpose": "Read-only probe that lists which products and headless entry points exist on a machine."
-    },
-    {
-      "path": "reference/autodesk-headless-routes-2026-12-07-aef5e3f2.md",
-      "bytes": 19536,
-      "sha256": "5444fae68346cff598229d734737ec004090cd65cd40f149ef0068f99a19d211",
-      "state": "reference, ours",
-      "purpose": "The seven routes that drive an installed licensed product with nobody clicking, with evidence and confidence."
-    },
-    {
-      "path": "reference/other-account-brief-v4.txt",
-      "bytes": 82774,
-      "sha256": "474698b3b6f9c3df9d5d2e48efcfee283e6ed68d7c4d5e026df13811437f3f46",
-      "state": "reference, theirs",
-      "purpose": "The other account's state-and-gap brief, version 4, as received. Not mine to edit."
-    },
-    {
-      "path": "tests/client-tests.json",
-      "bytes": 2649,
-      "sha256": "609f3df5a0f82f30d79d685e80a8828ae2bfe04fc81b1dc62a657526c53a80c1",
-      "state": "MEASURED locally",
-      "purpose": "8 of 8 offline cases with expected and actual answers."
-    },
-    {
-      "path": "tests/credential-scan.txt",
-      "bytes": 1016,
-      "sha256": "2e3bbbc98cea082705d840bfb7dfe90780d00ecd5fa91d34f5e2a31a58035e7a",
-      "state": "MEASURED locally",
-      "purpose": "Scan of every file for a literal secret. No matches."
-    },
-    {
-      "path": "tests/resolution-summary.md",
-      "bytes": 796,
-      "sha256": "cd875e105fed02ae00023f6090bbee92233efa5947381f739d14a0aa62bfd79e",
-      "state": "written",
-      "purpose": "Travelling form only: says the resolution suite passes 13 of 13 against the separately supplied vocabulary and that the case-by-case artefact, which quotes the vocabulary, is in the full form."
-    }
-  ],
-  "unclassified": []
+ "package": "Universal-Autodesk handover",
+ "form": "travelling (no vocabulary)",
+ "generated_at": "2026-12-07T16:29Z",
+ "file_count": 35,
+ "files": [
+  {
+   "path": "README-ar.md",
+   "bytes": 8029,
+   "sha256": "efc0ad753d0e980681d1c33874dfa4270c64aca5aeb04fa68f60d9e4a6556ea7",
+   "state": "written",
+   "purpose": "One page in Egyptian Arabic for Amr: what the package is, what it covers, what it does not, and the three things needed from him."
+  },
+  {
+   "path": "README.md",
+   "bytes": 21014,
+   "sha256": "c3cd89e1eb9eb8483918a47d05dd001890b4ff5a3ba456e09916ea2182f7aa4a",
+   "state": "written",
+   "purpose": "The receiver's guide: what each item answers in the brief's 0.3, states, proven vs not, traps, build order, weakest part."
+  },
+  {
+   "path": "HANDOVER.md",
+   "bytes": 20393,
+   "sha256": "fff70e7c0774850f96dd430bb74f89f6465f778a3c9307e27dad53fc3607bbf2",
+   "state": "written",
+   "purpose": "The full handover this page summarises: the brief's asks, the access limits, the traps, the build order."
+  },
+  {
+   "path": "LICENSE",
+   "bytes": 701,
+   "sha256": "b062e4c9b700f22809a0c1089097af0011067dfe2aa5d6415b6989858fd17bd9",
+   "state": "written",
+   "purpose": "All rights reserved; viewing and evaluation only, no reuse without written permission."
+  },
+  {
+   "path": "mass-report/MassReportCommand.cs",
+   "bytes": 4575,
+   "sha256": "bdbc0a94dc7a1976ab2d2f149edd87f6f3f507342e6d191dd262729ed7cc5f5b",
+   "state": "DESIGNED",
+   "purpose": "The ADSKMASSREPORT command: Solid3d.MassProperties to mass-report.json, markers, no MASSPROP."
+  },
+  {
+   "path": "mass-report/PackageContents.xml",
+   "bytes": 961,
+   "sha256": "04a9756018f3cdbe5e53ef55248769e3c2377f501dac41741edbbabb61c05e4a",
+   "state": "DESIGNED",
+   "purpose": "AppBundle manifest template. Least evidenced file in the package."
+  },
+  {
+   "path": "mass-report/activity.json",
+   "bytes": 979,
+   "sha256": "a03cbd3eb9f5c407d50573cfbe1659895ea0fb784cd5506ca11982ee6804a691",
+   "state": "DESIGNED",
+   "purpose": "Activity template for the mass-report route."
+  },
+  {
+   "path": "mass-report/job.scr",
+   "bytes": 127,
+   "sha256": "05eb0238c652b32316ea36c0ca6c29d919c815a61eff674cfcbc6fc0a3b7c44a",
+   "state": "DESIGNED",
+   "purpose": "Script for the mass-report route: setup then the command name."
+  },
+  {
+   "path": "mass-report/mass_report.md",
+   "bytes": 8153,
+   "sha256": "77f171c89670a95da5c1a89b8231c2e01fb87679a53b17fb2a4225f63eaf7f88",
+   "state": "DESIGNED",
+   "purpose": "Why the console route cannot produce the mass report, and the AppBundle .NET route with evidence and open assumptions."
+  },
+  {
+   "path": "resolution/resolve.py",
+   "bytes": 11767,
+   "sha256": "400ddd4d4c581c3a440ff749d3597a97d4cac1620c8e3ca3b8aece9d8a028902",
+   "state": "BUILT",
+   "purpose": "Resolution layer over this account's corpus: per-product order, refusals, confidence and source on every answer."
+  },
+  {
+   "path": "resolution/tests_resolve.py",
+   "bytes": 7038,
+   "sha256": "e349b1b27181633629d474d340e969525e3a25692331b4f44adabdae876a7c5e",
+   "state": "BUILT",
+   "purpose": "13 acceptance cases for the resolver, 13 pass."
+  },
+  {
+   "path": "resolution/corpus/README.md",
+   "bytes": 1083,
+   "sha256": "cbf9712c23b6dfaebc64990efd3287cf7399a766fbb73b615f8371805c6b41a7",
+   "state": "written",
+   "purpose": "Says the vocabulary is supplied separately, that it is not part of this package, and that the resolver refuses with no_corpus without a path. Names no counts and no contents."
+  },
+  {
+   "path": "client/RUN.md",
+   "bytes": 5884,
+   "sha256": "8cc73341e205778186a9ada618fc2ed9ff497864a14d1bda722353dedf11dcc6",
+   "state": "written",
+   "purpose": "Exact commands, the one missing input (APS credentials), what each artefact is, the traps."
+  },
+  {
+   "path": "client/adsk_da_client.py",
+   "bytes": 32625,
+   "sha256": "792d56825576fefcd3e38ab32c0f13f02671c3c296612a3242181786a9b277b7",
+   "state": "BUILT, MEASURED locally only",
+   "purpose": "Design Automation client: submit, poll, fetch report and artefacts, keep service_state and operation_verdict apart, job record before POST, no resubmit path."
+  },
+  {
+   "path": "client/console_payload.py",
+   "bytes": 4014,
+   "sha256": "1fa03b8130bf387d7e41758c23eef7090280491b4d9b646564d68012cc775ab8",
+   "state": "BUILT",
+   "purpose": "Generates job.scr and job.lsp: setup plus one load, all logic in LISP inside *error*, markers, SAVEAS with FILEDIA 0, no MASSPROP, no CLOSE."
+  },
+  {
+   "path": "client/job-record.schema.json",
+   "bytes": 5607,
+   "sha256": "9f895cf70e91d6333c7c43093ee985d1c941380e3258989ff3aa612a16417a20",
+   "state": "BUILT",
+   "purpose": "JSON Schema for the job record, with the state machine and resubmit_permitted const false."
+  },
+  {
+   "path": "client/tests_offline.py",
+   "bytes": 9532,
+   "sha256": "7df763440e3b6751cc6cd5383fc6db8fc07c98f934b69f714ade9968ee68926e",
+   "state": "BUILT",
+   "purpose": "Host-free tests for the verdict rule, the state machine, the single submission path and report redaction. 9 cases, 9 pass."
+  },
+  {
+   "path": "run-record/NOTE.md",
+   "bytes": 3205,
+   "sha256": "3ed61d0528f573f18e88cc176e69893a4688be4dfadd40a47389b72af878431b",
+   "state": "measured",
+   "purpose": "The live run: WorkItem id, activity, engine, timings, artefact hashes, all five attempts, and the redaction defect with its window."
+  },
+  {
+   "path": "run-record/aa_markers.log",
+   "bytes": 113,
+   "sha256": "e0812fcfe3ef359b8b9b0252481bf91da62514de4cd19ec5b7b92a4aaa862175",
+   "state": "measured",
+   "purpose": "The marker file the LISP wrote during the live run, downloaded from the service."
+  },
+  {
+   "path": "run-record/job.json",
+   "bytes": 4084,
+   "sha256": "3ac6366ad7be9dbe13bc8e2b47702fffd4acdebd6d3913952296e58ef68bf2bc",
+   "state": "measured",
+   "purpose": "The job record of the live run, including the note about the redaction correction."
+  },
+  {
+   "path": "run-record/job.lsp",
+   "bytes": 2027,
+   "sha256": "e3053b1c06c3b07a67496fdf3605ed05500e9c4c2ffd5b747a78e35a53fd37b8",
+   "state": "measured",
+   "purpose": "The LISP exactly as submitted on the live run."
+  },
+  {
+   "path": "run-record/job.scr",
+   "bytes": 289,
+   "sha256": "4f1fe244e3d81f2a1e49b822523475ebe480498a7f72a33e46b0f26acffa274f",
+   "state": "measured",
+   "purpose": "The script exactly as submitted on the live run."
+  },
+  {
+   "path": "run-record/out.dwg",
+   "bytes": 39356,
+   "sha256": "233a965f477e7192b21a5d8d4ca780ae56dc4fabec2482dff78532258fcf9c8c",
+   "state": "measured",
+   "purpose": "The saved drawing the live run produced, downloaded from the service."
+  },
+  {
+   "path": "run-record/workitem-report.txt",
+   "bytes": 7469,
+   "sha256": "fc4a389e1ed4faef5f90560bcc2745f482322df3bd7bed6aa82a68db4f9b329d",
+   "state": "measured",
+   "purpose": "The service's own report for the live run, stored through the redactor."
+  },
+  {
+   "path": "run-record/dry-run/placeholder.dwg",
+   "bytes": 14,
+   "sha256": "62037733457ff698e3e3862812b3d403c4fa7eeac5fc7925a5e9b1a3e1457f0c",
+   "state": "fixture",
+   "purpose": "A 14-byte placeholder, not a drawing. Only the dry run used it, and only to hash and copy."
+  },
+  {
+   "path": "run-record/dry-run/run-01/job.json",
+   "bytes": 1887,
+   "sha256": "6d91e3a3492f40eba79e385a45ee7d7d11dcaaa2153136f6f2569428c8f10dd9",
+   "state": "MEASURED locally",
+   "purpose": "A real job record written by the client in dry-run mode: state PREPARED, planned request, no credentials used."
+  },
+  {
+   "path": "run-record/dry-run/run-01/job.lsp",
+   "bytes": 2027,
+   "sha256": "bb7948b2487e10fdc0f702ac8a62931b10425cf7b51de75777696226bcfcde13",
+   "state": "MEASURED locally",
+   "purpose": "The LISP the client generated."
+  },
+  {
+   "path": "run-record/dry-run/run-01/job.scr",
+   "bytes": 289,
+   "sha256": "4f1fe244e3d81f2a1e49b822523475ebe480498a7f72a33e46b0f26acffa274f",
+   "state": "MEASURED locally",
+   "purpose": "The script the client generated."
+  },
+  {
+   "path": "reference/ALIGNMENT.md",
+   "bytes": 9629,
+   "sha256": "67df277f06e7db917d1095830c12cb2c974ed84f13fbdb6c650e6628f5515c50",
+   "state": "written",
+   "purpose": "Alignment with adskhub-7eb607c: where we decide the same thing, the five places I changed mine to theirs (including the corrected account of report storage), the four deliberate differences, and the timing answer from the record."
+  },
+  {
+   "path": "reference/Check-AutodeskHeadless-afa2b991.ps1",
+   "bytes": 6464,
+   "sha256": "e274ba55174d2959303f3d92a3e5a5f0668cd93af6b515845f518372a8dc6a11",
+   "state": "reference, ours",
+   "purpose": "Read-only probe that lists which products and headless entry points exist on a machine."
+  },
+  {
+   "path": "reference/autodesk-headless-routes-2026-12-07-aef5e3f2.md",
+   "bytes": 19536,
+   "sha256": "5444fae68346cff598229d734737ec004090cd65cd40f149ef0068f99a19d211",
+   "state": "reference, ours",
+   "purpose": "The seven routes that drive an installed licensed product with nobody clicking, with evidence and confidence."
+  },
+  {
+   "path": "reference/other-account-brief-v4.txt",
+   "bytes": 82774,
+   "sha256": "474698b3b6f9c3df9d5d2e48efcfee283e6ed68d7c4d5e026df13811437f3f46",
+   "state": "reference, theirs",
+   "purpose": "The other account's state-and-gap brief, version 4, as received. Not mine to edit."
+  },
+  {
+   "path": "tests/client-tests.json",
+   "bytes": 2649,
+   "sha256": "609f3df5a0f82f30d79d685e80a8828ae2bfe04fc81b1dc62a657526c53a80c1",
+   "state": "MEASURED locally",
+   "purpose": "8 of 8 offline cases with expected and actual answers."
+  },
+  {
+   "path": "tests/credential-scan.txt",
+   "bytes": 1016,
+   "sha256": "2e3bbbc98cea082705d840bfb7dfe90780d00ecd5fa91d34f5e2a31a58035e7a",
+   "state": "MEASURED locally",
+   "purpose": "Scan of every file for a literal secret. No matches."
+  },
+  {
+   "path": "tests/resolution-summary.md",
+   "bytes": 796,
+   "sha256": "cd875e105fed02ae00023f6090bbee92233efa5947381f739d14a0aa62bfd79e",
+   "state": "written",
+   "purpose": "Travelling form only: says the resolution suite passes 13 of 13 against the separately supplied vocabulary and that the case-by-case artefact, which quotes the vocabulary, is in the full form."
+  }
+ ],
+ "unclassified": []
 }
