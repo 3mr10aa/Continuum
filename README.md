@@ -1,9 +1,21 @@
-# Handover: a unified, headless-capable MCP platform for Autodesk products
+# Universal Autodesk MCP
 
-Written 2026-12-07. For a model that has no history of this conversation. Read
-this page, then open the folder you need. Nothing here restates the other
-account's brief; it answers the three items in its section 0.3 and keeps the
-Arabic work that is ours.
+One MCP surface across Autodesk products, headless where each product's own
+interfaces allow it.
+
+Autodesk already ships MCP servers for AutoCAD/Civil 3D, Revit and Inventor. Each
+stops at a signed-in desktop session, one product at a time, with its own client
+and its own tool set. This project builds only the gap: one interface, headless
+execution through Design Automation, session management, and one shape for data
+and reports.
+
+Status: the Design Automation client is built and measured against the live
+service, one accepted WorkItem, recorded in `run-record/`. Everything else is
+labelled DESIGNED, BUILT or MEASURED file by file in `MANIFEST.json`. Nothing
+here is claimed beyond what that record shows.
+
+`HANDOVER.md` carries the full handover, including the access limits and the
+file-by-file state.
 
 ## Repository layout
 
@@ -11,6 +23,7 @@ Arabic work that is ours.
 |---|---|
 | `README.md` | This page: the project, the access limits, the live run, what is proven and what is not |
 | `README-ar.md` | The same handover as a one-pager in Egyptian Arabic |
+| `HANDOVER.md` | The full handover this page summarises: the brief's asks, the traps, the build order |
 | `client/` | The Design Automation client: the script, its payload generator, its offline tests, its record schema, how to run it |
 | `resolution/` | The Arabic/English to command layer and its refusal rules. The vocabulary it reads is supplied separately and is not in this repository |
 | `tests/` | Test artefacts: the client's 9 offline cases, the resolution suite's summary, the credential scan |
@@ -114,7 +127,7 @@ A claim that is none of these is not a claim, and this package labels every file
 | Item | File | State |
 |---|---|---|
 | The one-pager for Amr, in Egyptian Arabic | `README-ar.md` | written |
-| This guide | `01-README-EN.md` | written |
+| This guide | `README.md` | written |
 | **1. The runnable client** for the AutoCAD cloud route | `client/adsk_da_client.py` | **BUILT** and **MEASURED**: one accepted WorkItem against `developer.api.autodesk.com`, artefact in `run-record/` |
 | Its payload generator (`.scr` + LISP, `*error*`, markers, no MASSPROP) | `client/console_payload.py` | BUILT, generated, submitted, and its markers came back |
 | Its offline tests | `client/tests_offline.py` | BUILT, 9 of 9 pass (`tests/client-tests.json`) |
@@ -122,7 +135,7 @@ A claim that is none of these is not a claim, and this package labels every file
 | **2. The job record** and its state machine | `client/job-record.schema.json` + the client | **BUILT**, tested offline, and **MEASURED**: written 6 s before the POST on the live run |
 | **3. The mass report**, as code and as an argument | `mass-report/` | **DESIGNED**. Not compiled, not run |
 | **4. The resolution layer** | `resolution/resolve.py` + a separately supplied vocabulary | **BUILT**, 13 of 13 acceptance cases pass (`tests/resolution-summary.md`) |
-| The artefacts from the runs that did happen | `05-artifacts/` | MEASURED, on this machine and from the service |
+| The artefacts from the runs that did happen | `run-record/` | MEASURED, on this machine and from the service |
 | File list with hashes | `MANIFEST.json` | generated |
 
 ## The live run, and what it settles
@@ -248,9 +261,9 @@ The rules come from the corpus headers, not from taste:
 
 13 acceptance cases, 13 pass. The case-by-case artefact, with each expected answer,
 actual answer and evidence, is not part of this form: every row of it quotes the
-vocabulary, and the vocabulary does not travel. It is in the full form's
-`the full form's 05-artifacts/resolution/results.json`, and `tests_resolve.py --corpus-dir <path>`
-reproduces it against any vocabulary. This form carries the summary only.
+vocabulary, and the vocabulary does not travel. It is in the full form's `05-artifacts/resolution/results.json`, which is not
+part of this repository. `tests_resolve.py --corpus-dir <path>` reproduces it
+against any vocabulary. This form carries the summary only.
 
 ## What is proven, and what is not
 
