@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-09T08:37Z",
+ "generated_at": "2026-12-09T08:38Z",
  "root": "universal-autodesk",
  "excludes": [
   "SHA256SUMS.json",
@@ -11,7 +11,7 @@
   "native/revit-appbundle/Contents/*.dll"
  ],
  "file_count": 101,
- "total_bytes": 4172193,
+ "total_bytes": 4173678,
  "files": [
   {
    "path": "HANDOVER.md",
@@ -250,8 +250,8 @@
   },
   {
    "path": "native/REAL-FILES.md",
-   "bytes": 6764,
-   "sha256": "b94881c9809ee6fccf0e14f5b99a224bc35ae1231a0f8385c35bd0b084e81a11"
+   "bytes": 8249,
+   "sha256": "fb986bbc98c69bd9e28b76b5b0655c4db23f3d5d81ea8d792d9b62e140d1a712"
   },
   {
    "path": "native/civil3d/AdskScene.Civil3D.csproj",
