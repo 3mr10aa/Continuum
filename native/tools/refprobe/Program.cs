@@ -131,6 +131,12 @@ namespace RefProbe
                 return 2;
             }
 
+            var references = new List<string>();
+            foreach (AssemblyName reference in type.Assembly.GetReferencedAssemblies())
+            {
+                references.Add(reference.Name + " " + reference.Version);
+            }
+            Console.WriteLine("references     : " + (references.Count == 0 ? "none" : string.Join(", ", references)));
             Console.WriteLine("type           : " + type.FullName);
             Console.WriteLine("type assembly  : " + type.Assembly.FullName);
             Console.WriteLine("base type      : " + (type.BaseType == null ? "(none)" : type.BaseType.FullName));

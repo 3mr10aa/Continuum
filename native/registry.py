@@ -10,8 +10,8 @@ What each entry point is:
 
   - `maya` and `civil3d` (LandXML) are Python readers in maya-reader/ and
     civil3d-reader/: the formats are text, so they are read and measured here.
-  - `revit`, `inventor`, `civil3d_native`, `navisworks` and `3dsmax` are native
-    entry points in native/<program>/: C# against the product's own API, same
+  - `revit`, `inventor`, `autocad`, `civil3d_native`, `navisworks` and `3dsmax` are
+    native entry points in native/<program>/: C# against the product's own API, same
     fixed signature `Scene Read(string path)` returning `instinct.scene/1`.
     They are compiled against real reference assemblies. None of them has been
     run inside its product from this tree, because no product is installed here.
@@ -99,6 +99,18 @@ PROGRAMS = {
         "module": "civil3d-reader/readers/civil3d_landxml.py",
         "measured": True,
     },
+    "autocad": {
+        "kind": "dotnet",
+        "product": "AutoCAD",
+        "assembly": "AdskScene.AutoCAD.dll",
+        "type": "AdskScene.AutoCAD.Reader",
+        "probe": "AdskScene.AutoCAD.Probe",
+        "runtime": "net8.0-windows7.0",
+        "language": "C# / .NET against the AutoCAD .NET API (acdbmgd, acCoreMgd)",
+        "compiled_against": "acdbmgd/acCoreMgd 25.0.0 (AutoCAD 2026, net8) and 26.0.0 "
+                            "(AutoCAD 2027, net10), NuGet AutoCAD.NET.Model/Core",
+        "run_inside_product": False,
+    },
     "inventor": {
         "kind": "dotnet",
         "product": "Inventor",
@@ -166,6 +178,9 @@ PROGRAMS = {
 
 # A file extension to the program that owns it. Only formats whose owner is not
 # ambiguous are mapped; everything else has to name its program.
+# `.dwg` is deliberately absent: AutoCAD and Civil 3D both write it, and a Civil 3D
+# drawing opened by the AutoCAD reader is plain geometry, not the program it came
+# from. A caller with a .dwg has to name the program.
 BY_EXTENSION = {
     ".ma": "maya",
     ".mb": "maya",

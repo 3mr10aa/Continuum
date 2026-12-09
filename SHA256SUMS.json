@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-09T09:25Z",
+ "generated_at": "2026-12-09T11:23Z",
  "root": "universal-autodesk",
  "excludes": [
   "SHA256SUMS.json",
@@ -10,8 +10,8 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "file_count": 105,
- "total_bytes": 4200000,
+ "file_count": 108,
+ "total_bytes": 4216231,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -75,6 +75,16 @@
    "mixed_mode": false,
    "loads_in_dotnet_on_linux": true,
    "note": "acdbmgd is pure IL and resolves types at run time here"
+  },
+  {
+   "product": "AutoCAD",
+   "year": 2026,
+   "package": "AutoCAD.NET.Model 25.0.0 / AutoCAD.NET.Core 25.0.0 (net8.0)",
+   "assembly": "AcDbMgd.dll",
+   "assembly_version": "25.0.0.0",
+   "mixed_mode": false,
+   "loads_in_dotnet_on_linux": true,
+   "note": "the net8 target of native/autocad; pure IL, so it loads and resolves here"
   },
   {
    "product": "3ds Max",
@@ -341,18 +351,33 @@
   },
   {
    "path": "native/README.md",
-   "bytes": 8704,
-   "sha256": "c3da70e016a8bd6dda04ac0350ef700aab1544c144abfd0fecbf47663e132e33"
+   "bytes": 9427,
+   "sha256": "af0f94ea96679d4c1e33f4d9de1e1ed441ab62aa2689cd9578ec5fc1233f97f6"
   },
   {
    "path": "native/REAL-FILES.md",
-   "bytes": 8249,
-   "sha256": "fb986bbc98c69bd9e28b76b5b0655c4db23f3d5d81ea8d792d9b62e140d1a712"
+   "bytes": 8794,
+   "sha256": "77808da1b1b730d8467fa5a6d90134e4ae95cbdb42b388daaab224894230ff64"
   },
   {
    "path": "native/REFPROOF-2027.md",
-   "bytes": 7057,
-   "sha256": "6cc3622b348786ba8123e81bf7d1519f7374c40fac5e44e20684b916ac8da6e7"
+   "bytes": 8476,
+   "sha256": "a47ab01c56e7eb5011c3009d4640111980805344ebdc628f7fb7422a03889a2b"
+  },
+  {
+   "path": "native/autocad/AdskScene.AutoCAD.csproj",
+   "bytes": 1389,
+   "sha256": "d6e7115954b3c0e41b4a6af8d3a05e734e34c3a379a0ffccc0d8aba6daf8e106"
+  },
+  {
+   "path": "native/autocad/Probe.cs",
+   "bytes": 876,
+   "sha256": "ee2095cace65eb72950c8d37fef6dec948becd08c156f7faef9a7fd9d9bcf06c"
+  },
+  {
+   "path": "native/autocad/Reader.cs",
+   "bytes": 9738,
+   "sha256": "369087b7fad2c8ba98befb8e0055b881c8a6049a88bbdbbe122fe5c6b0fc8f5e"
   },
   {
    "path": "native/civil3d/AdskScene.Civil3D.csproj",
@@ -441,8 +466,8 @@
   },
   {
    "path": "native/registry.py",
-   "bytes": 13899,
-   "sha256": "1c38e51e8fe57f1b840c1a21a73b7eb9009a2af40adf7330930a391a5c1c44b1"
+   "bytes": 14674,
+   "sha256": "8b035705b94be9acdb75a117ddca8ec4203e32ad15b9f093e1a40e476f2ac724"
   },
   {
    "path": "native/revit-appbundle/Contents/AdskScene.Revit.addin",
@@ -496,8 +521,8 @@
   },
   {
    "path": "native/tests/test_registry.py",
-   "bytes": 7655,
-   "sha256": "a555f072e913bc34d439830500f8f6c3444222cfcc2b924f86e09dc7956849cb"
+   "bytes": 7677,
+   "sha256": "dd7c94665632498faee9700c767bb6a32dbe7e0b1b21e17b210616ad0a56772a"
   },
   {
    "path": "native/tools/api-dump/ApiDump.csproj",
@@ -511,13 +536,13 @@
   },
   {
    "path": "native/tools/make-manifest.py",
-   "bytes": 7550,
-   "sha256": "48fda68c1deb3eb24b15deeac0a68465bada71e3814fbedba7d483afe6663a4f"
+   "bytes": 7936,
+   "sha256": "00e78da5009e115a6f6e8b2c1493ab39cdcc073cb8494f2016ae9d6667d6566c"
   },
   {
    "path": "native/tools/refprobe/Program.cs",
-   "bytes": 8494,
-   "sha256": "3e810f8a25ee23ce4cd9b7d4fe091e8ed372c441d82977a274b630f4d8091bba"
+   "bytes": 8852,
+   "sha256": "d05a92cda07720b86c27ef79620dd776e558a9b8653ac70eec15eccecd68c7a2"
   },
   {
    "path": "native/tools/refprobe/refprobe.csproj",

@@ -103,6 +103,16 @@ REFERENCE_SETS = [
         "note": "acdbmgd is pure IL and resolves types at run time here",
     },
     {
+        "product": "AutoCAD",
+        "year": 2026,
+        "package": "AutoCAD.NET.Model 25.0.0 / AutoCAD.NET.Core 25.0.0 (net8.0)",
+        "assembly": "AcDbMgd.dll",
+        "assembly_version": "25.0.0.0",
+        "mixed_mode": False,
+        "loads_in_dotnet_on_linux": True,
+        "note": "the net8 target of native/autocad; pure IL, so it loads and resolves here",
+    },
+    {
         "product": "3ds Max",
         "year": 2022,
         "package": "3dsMax_API_x64 2022.0.2 (net8.0)",

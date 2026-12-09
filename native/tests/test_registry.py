@@ -16,7 +16,7 @@ sys.path.insert(0, NATIVE)
 
 import registry  # noqa: E402
 
-DOTNET_PROGRAMS = ["3dsmax", "civil3d_native", "inventor", "navisworks", "revit"]
+DOTNET_PROGRAMS = ["3dsmax", "autocad", "civil3d_native", "inventor", "navisworks", "revit"]
 
 
 class Probes(unittest.TestCase):
@@ -68,7 +68,7 @@ class Probes(unittest.TestCase):
 
 class Declarations(unittest.TestCase):
     def test_every_program_the_task_names_is_declared(self):
-        for program in ["revit", "inventor", "navisworks", "3dsmax", "fusion",
+        for program in ["revit", "inventor", "navisworks", "3dsmax", "fusion", "autocad",
                         "civil3d_native", "civil3d_landxml", "maya"]:
             self.assertIn(program, registry.PROGRAMS)
 

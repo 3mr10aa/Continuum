@@ -32,8 +32,9 @@ from a file with nothing in it.
 
 | Program | Directory | Compiled against | Target | Compiles here | Run inside the product |
 |---|---|---|---|---|---|
-| Revit | `revit/` | `RevitAPI.dll` + `RevitAPIUI.dll`, NuGet `Nice3point.Revit.Api.RevitAPI(-UI)` 2026.4.0 | `net8.0-windows7.0` | yes, 0 warnings 0 errors | **no** |
+| Revit | `revit/` | `RevitAPI.dll` + `RevitAPIUI.dll`, NuGet `Nice3point.Revit.Api.RevitAPI(-UI)` 2026.4.0 (net8) and 2027.0.0 (net10) | `net8.0-windows7.0`; `net10.0-windows7.0` | yes, 0 warnings 0 errors, both targets | **no** |
 | Inventor | `inventor/` | `Autodesk.Inventor.Interop`, NuGet `TylerWarner.Inventor.Api.Interop` 2026.4.1 | `net8.0` | yes, 0 warnings 0 errors | **no** |
+| AutoCAD | `autocad/` | `acdbmgd` + `accoremgd`, NuGet `AutoCAD.NET.Model`/`Core` 25.0.0 (net8) and 26.0.0 (net10) | `net8.0-windows7.0`; `net10.0-windows7.0` | yes, 0 warnings 0 errors, both targets | **no** |
 | Civil 3D (native) | `civil3d/` | `AeccDbMgd`/`AecBaseMgd` (NuGet `Civil3D.NET` 13.8.1516) + `acdbmgd`/`accoremgd` (NuGet `AutoCAD.NET.Model`/`Core` 25.0.0) | `net8.0-windows7.0` | yes, 0 warnings 0 errors | **no** |
 | Navisworks | `navisworks/` | `Autodesk.Navisworks.Api.dll`, NuGet `Speckle.Navisworks.API` 2026.0.1 | `net48` | yes, 0 warnings 0 errors | **no** |
 | 3ds Max | `max/` | `Autodesk.Max.dll`, NuGet `3dsMax_API_x64` 2022.0.2 | `net48` | yes, 0 warnings 0 errors | **no** |
@@ -42,6 +43,13 @@ from a file with nothing in it.
 The assemblies are Autodesk's. The NuGet packages are third-party repackagings
 of them, which is the only public way to obtain a reference assembly without the
 product installed. Each reader's header names the exact package and version.
+
+Which of those reference assemblies can even load on this host is a property of the
+assemblies, not of our work: `RevitAPI`, `AeccDbMgd` and `Autodesk.Navisworks.Api` are
+mixed-mode (`ILONLY=False`, `NATIVE_ENTRYPOINT=True`) and cannot be loaded into a .NET
+process on Linux at all, so their types answer only from metadata; `acdbmgd`,
+`Autodesk.Max` and `Autodesk.Inventor.Interop` are pure IL and load and resolve here.
+See `REFPROOF-2027.md`.
 
 Fusion is the one program with no entry point and no way to build one here:
 Fusion's API is Python that is injected into Fusion's own interpreter

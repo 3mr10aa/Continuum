@@ -99,6 +99,40 @@ metadata needs a Windows host with the product installed, and nothing on this ho
 changes that.** The three pure-IL rows load and resolve here, which means their
 reference path can be walked all the way; it still does not mean the product runs.
 
+## AutoCAD: the second reader, and the one whose reference set loads
+
+AutoCAD had no entry point at all, so it was the next one finished. `native/autocad/`
+now holds the same shape as the others: `Scene Read(string path)` against
+`acdbmgd`/`accoremgd`, a `Probe` that touches only the contract, and a registry row.
+
+Its reference set is pure IL, which changes what the proof can say. `acdbmgd` 26.0.0.0
+loads into this process for real, so the type resolves through normal reflection, not
+through metadata:
+
+```
+load           : runtime
+loaded         : acdbmgd, Version=26.0.0.0
+type           : Autodesk.AutoCAD.DatabaseServices.Database
+type assembly  : acdbmgd, Version=26.0.0.0
+```
+
+And the reader's own assembly references name the set it bound to, per target:
+
+```
+net10 build references: accoremgd 26.0.0.0, acdbmgd 26.0.0.0     (AutoCAD 2027)
+net8  build references: accoremgd 25.0.0.0, Acdbmgd 25.0.0.0     (AutoCAD 2026)
+```
+
+That is the whole reference path walked: the assembly loads, the type resolves, and
+the reader's metadata says which version it compiled against. What it still cannot do
+is read a drawing, because the native drawing core (`acdb` itself) is Windows-only and
+is not here. Handed a real DWG the reader refuses by name:
+
+```
+AutoCAD is not available to this process: acdbmgd
+(probed: acdbmgd=absent: no file beside the reader and not loadable in this process; acCoreMgd=absent…)
+```
+
 ## Build dependencies
 
 A build that needs an SDK we installed is a build somebody else cannot reproduce until

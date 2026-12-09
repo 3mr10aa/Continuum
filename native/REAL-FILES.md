@@ -17,6 +17,7 @@ its source and its sha256, so the run can be repeated from the source.
 |---|---|---|---|---|---|
 | Revit | `.rvt` | `revit_sample_file.rvt` (5,447,680, `0c4022e3…befac`) | `autodesk-platform-services/aps-design-automation-dotnet`, folder `sample files`. The repository's `LICENSE`: "MIT License, Copyright (c) 2018 Autodesk Platform Services" | Refused: `ProductNotInstalled`, "Revit is not available to this process: RevitAPI (probed: RevitAPI=absent: no file beside the reader and not loadable in this process)" | Name-only. No Revit assembly is present and the Reader type was never constructed. |
 | Inventor | `.ipt` | `inventor_sample_file.ipt` (117,760, `3ffd10e1…f31e7`) | Same repository, same MIT licence | Refused: `ProductNotInstalled`, missing `Autodesk.Inventor.Interop`, probed absent | Name-only |
+| AutoCAD | `.dwg` | `autocad_sample_file.dwg` (36,175, `8a4f2952…b4671`), DWG header `AC1027` | `autodesk-platform-services/aps-design-automation-dotnet`, folder `sample files`; the repository's `LICENSE`: "MIT License, Copyright (c) 2018 Autodesk Platform Services" | Refused: `ProductNotInstalled`, "AutoCAD is not available to this process: acdbmgd (probed: acdbmgd=absent…; acCoreMgd=absent…)" | Name-only. The reference assemblies are not beside the reader, and the native drawing core they wrap does not exist here either |
 | Civil 3D (native) | `.dwg` | `autocad_sample_file.dwg` (36,175, `8a4f2952…b4671`), DWG header `AC1027` | Same repository, same MIT licence. **This is an AutoCAD drawing, not a Civil 3D drawing**: it has no AEC database data, so it exercises the refusal, not the Civil 3D read | Refused: `ProductNotInstalled`, probed `accoremgd=absent; acdbmgd=absent; AecBaseMgd=absent; AeccDbMgd=absent` | Name-only |
 | Civil 3D (LandXML, Python) | `.xml` | `GSG_features_profiles-9982655d.xml` 625,220; `GSG_features_corridors-b0fd192a.xml` 1,908,919; `GSG_features_pipe_networks-f20ab1e5.xml` 413,264 | `landxml.org/webapps/LandXMLSamples.aspx`, Autodesk Civil 3D 2007 and 2008 sample exports. **The page states no licence, no terms and no copyright**: checked, zero occurrences of licence, terms, copyright, permission. Kept by decision: test-only, not redistributed, licence recorded as unstated on the source page, and they predate the licence rule. They are the only real Civil 3D data the reader is tested against, so removing them would weaken the test to satisfy a rule that does not require it | **Ran**: 10,570 elements (10,057 read, 496 refused, 17 container); 34,892 (31,189 / 3,691 / 12); 7,680 (7,516 / 148 / 16). No unparsed element is dropped: each refusal names its element and its ledger row | Not applicable, the reader is Python and uses no product assembly |
 | Navisworks | `.nwc` | **No real file under any stated licence found.** Three candidates were fetched and none is a Navisworks file: `cad/sample.nwc` in `iamahsanmehmood/sample-files` (MIT) is 126 bytes of text reading "Navisworks NWC Sample"; `innerscene-demo-building.nwc` from innerscene.com (its page states "Public domain (CC0)", 19,573 B); and `hello.nwc` / `world.nwc` from `xiaodongliang/Navisworks-api-unit-samples` (MIT, 8,867 and 8,128 B). All three real-looking ones share one container header, `#LcUStream-V1.1 ... navisworks:448 lizlib`, and they come from two unrelated sources: that is a viewer cache container which labels its source as Navisworks, not evidence of a file Navisworks itself exported. Whether Navisworks opens one cannot be tested here (no product), so none is recorded as a real `.nwc`. Autodesk's own Navisworks samples ship inside the product install, not as a download | none | Refusal path exercised on the text stub: `ProductNotInstalled`, probed `Autodesk.Navisworks.Api=file present beside the reader (Autodesk.Navisworks.Api.dll), load failed: BadImageFormatException` | Name-only. The reference assembly is a .NET Framework 4.8 assembly and this process is .NET 8, so it cannot load |
@@ -57,11 +58,11 @@ Read with a throwaway probe for this document, not shipped as reader capability:
 ## The count, one line
 
 Of the eight programs the task names: two have read a real file of their own format
-(Civil 3D through LandXML, Maya through `.ma`); five native entry points refuse by
-product name when handed a real file (Revit, Inventor, Civil 3D native, Navisworks,
-3ds Max); one has no entry point at all, with the reason named (Fusion); and Maya's
-native .NET entry point cannot be compiled on this machine because the devkit is a
-sign-in download.
+(Civil 3D through LandXML, Maya through `.ma`); six native entry points refuse by
+product name when handed a real file (Revit, Inventor, AutoCAD, Civil 3D native,
+Navisworks, 3ds Max); one has no entry point at all, with the reason named (Fusion);
+and Maya's native .NET entry point cannot be compiled on this machine because the
+devkit is a sign-in download.
 
 ## What is still open
 
