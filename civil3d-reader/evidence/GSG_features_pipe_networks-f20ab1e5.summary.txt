@@ -1,0 +1,10 @@
+file      : /tmp/work/readers-project/samples/civil3d/GSG_features_pipe_networks-f20ab1e5.xml (413264 bytes, sha256 773a992f9132bac0)
+landxml   : version 1.1, http://www.landxml.org/schema/LandXML-1.1, exported 2006-03-11 12:06:46
+producer  : Autodesk Civil 3D
+units     : Imperial foot
+elements  : 7680 total = 7516 read + 148 refused + 16 container
+read      : 18 cgpoints, 7 alignments, 2 profiles, 1 surfaces (2405 pts, 4727 faces), 1 networks, 5 pipes, 7 structures
+refused   : 2 element names, 148 instances
+            CrossSect           1 instances  ledger rows 14,15,16,17,20,417  (no handler for CrossSects/CrossSect)
+            Parcel              5 instances  ledger rows 18,19  (no handler for Parcels/Parcel)
+json      : evidence/GSG_features_pipe_networks-f20ab1e5.json

@@ -1,0 +1,11 @@
+file      : /tmp/work/readers-project/samples/civil3d/GSG_features_corridors-b0fd192a.xml (1908919 bytes, sha256 069c96a799b29034)
+landxml   : version 1.1, http://www.landxml.org/schema/LandXML-1.1, exported 2006-03-11 12:03:00
+producer  : Autodesk Civil 3D
+units     : Imperial foot
+elements  : 34892 total = 31189 read + 3691 refused + 12 container
+read      : 0 cgpoints, 1 alignments, 1 profiles, 2 surfaces (10578 pts, 20565 faces), 0 networks, 0 pipes, 0 structures
+refused   : 3 element names, 3691 instances
+            CrossSect          68 instances  ledger rows 14,15,16,17,20,417  (no handler for CrossSects/CrossSect)
+            Roadway             1 instances  ledger rows none  (element not in the reader's read set, the container set or the ledger)
+            PointFiles          1 instances  ledger rows none  (element not in the reader's read set, the container set or the ledger)
+json      : evidence/GSG_features_corridors-b0fd192a.json

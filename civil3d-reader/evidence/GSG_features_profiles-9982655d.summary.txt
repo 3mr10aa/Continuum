@@ -1,0 +1,10 @@
+file      : /tmp/work/readers-project/samples/civil3d/GSG_features_profiles-9982655d.xml (625220 bytes, sha256 87ef81c7b9f37462)
+landxml   : version 1.1, http://www.landxml.org/schema/LandXML-1.1, exported 2006-03-11 12:04:46
+producer  : Autodesk Civil 3D
+units     : Imperial foot
+elements  : 10570 total = 10057 read + 496 refused + 17 container
+read      : 2588 cgpoints, 7 alignments, 1 profiles, 1 surfaces (2405 pts, 4727 faces), 0 networks, 0 pipes, 0 structures
+refused   : 2 element names, 496 instances
+            CrossSect         117 instances  ledger rows 14,15,16,17,20,417  (no handler for CrossSects/CrossSect)
+            Parcel              5 instances  ledger rows 18,19  (no handler for Parcels/Parcel)
+json      : evidence/GSG_features_profiles-9982655d.json

@@ -1,0 +1,28 @@
+test_corridors (test_civil3d_landxml.Accounting) ... ok
+test_pipes (test_civil3d_landxml.Accounting) ... ok
+test_profiles (test_civil3d_landxml.Accounting) ... ok
+test_regex_agrees_on_the_elements_that_matter (test_civil3d_landxml.Accounting) ... ok
+test_document_shape (test_civil3d_landxml.Contract) ... ok
+test_registry_dispatches_xml_to_civil3d (test_civil3d_landxml.Contract) ... ok
+test_corridors_external_figures (test_civil3d_landxml.ExternalCounts) ... ok
+test_pipes_external_figures (test_civil3d_landxml.ExternalCounts) ... ok
+test_profiles_external_figures (test_civil3d_landxml.ExternalCounts) ... ok
+test_baked_mapping_matches_the_ledger_csv (test_civil3d_landxml.Ledger) ... ok
+test_ledger_counts_add_up (test_civil3d_landxml.Ledger) ... ok
+test_alignment_geometry_is_read (test_civil3d_landxml.Reads) ... ok
+test_pipe_references_resolve (test_civil3d_landxml.Reads) ... ok
+test_pipes_and_structures_carry_their_data (test_civil3d_landxml.Reads) ... ok
+test_profiles_are_read (test_civil3d_landxml.Reads) ... ok
+test_surface_points_and_faces_are_all_kept (test_civil3d_landxml.Reads) ... ok
+test_units_and_producer (test_civil3d_landxml.Reads) ... ok
+test_external_point_files_are_named (test_civil3d_landxml.Refusals) ... ok
+test_non_landxml_is_refused (test_civil3d_landxml.Refusals) ... ok
+test_refusals_name_the_ledger_rows (test_civil3d_landxml.Refusals) ... ok
+test_refused_subtree_children_are_counted_not_dropped (test_civil3d_landxml.Refusals) ... ok
+test_roadway_is_present_and_refused_by_name (test_civil3d_landxml.Refusals) ... ok
+test_unknown_element_is_refused_by_name (test_civil3d_landxml.Refusals) ... ok
+
+----------------------------------------------------------------------
+Ran 23 tests in 0.998s
+
+OK
