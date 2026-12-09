@@ -2,7 +2,7 @@
 
 Every program on the list has one input point in our code. Two of them are
 readers of text formats that can be proven on this machine (`maya-reader/`,
-`civil3d-reader/`). The five here are native: C# written against the product's
+`civil3d-reader/`). The six here are native: C# written against the product's
 own API, because those formats have no published specification and only the
 product opens them.
 
@@ -20,20 +20,22 @@ which program it is talking to. `native/registry.py` is the server-side entry:
 import registry
 doc = registry.read("/path/to/file.rvt")            # program inferred from extension
 doc = registry.read("/path/to/file", program="inventor")
+doc = registry.read("/path/to/scene.ma")           # the Python reader, same call
 ```
 
 It raises instead of guessing: `NoEntryPoint` when a program has no entry point
 at all, `ProductNotInstalled` when the entry point was reached but the product is
-not on this machine, `HostUnavailable` when this process cannot call it. It
-never returns an empty document, because an empty document cannot be told apart
-from a file with nothing in it.
+not on this machine, `HostUnavailable` when this process cannot call it, and
+`FormatRefused` when the reader exists and refuses this file's format in its own
+words. It never returns an empty document, because an empty document cannot be
+told apart from a file with nothing in it.
 
 ## What each one is, and what has actually been proven
 
 | Program | Directory | Compiled against | Target | Compiles here | Run inside the product |
 |---|---|---|---|---|---|
 | Revit | `revit/` | `RevitAPI.dll` + `RevitAPIUI.dll`, NuGet `Nice3point.Revit.Api.RevitAPI(-UI)` 2026.4.0 (net8) and 2027.0.0 (net10) | `net8.0-windows7.0`; `net10.0-windows7.0` | yes, 0 warnings 0 errors, both targets | **no** |
-| Inventor | `inventor/` | `Autodesk.Inventor.Interop`, NuGet `TylerWarner.Inventor.Api.Interop` 2026.4.1 | `net8.0` | yes, 0 warnings 0 errors | **no** |
+| Inventor | `inventor/` | `Autodesk.Inventor.Interop`, NuGet `TylerWarner.Inventor.Api.Interop` 2026.4.1 | `net8.0` | yes, 0 errors, 2 `CA1416` warnings (`Type.GetTypeFromProgID` is Windows-only; the target is `net8.0`, not `net8.0-windows`) | **no** |
 | AutoCAD | `autocad/` | `acdbmgd` + `accoremgd`, NuGet `AutoCAD.NET.Model`/`Core` 25.0.0 (net8) and 26.0.0 (net10) | `net8.0-windows7.0`; `net10.0-windows7.0` | yes, 0 warnings 0 errors, both targets | **no** |
 | Civil 3D (native) | `civil3d/` | `AeccDbMgd`/`AecBaseMgd` (NuGet `Civil3D.NET` 13.8.1516) + `acdbmgd`/`accoremgd` (NuGet `AutoCAD.NET.Model`/`Core` 25.0.0) | `net8.0-windows7.0` | yes, 0 warnings 0 errors | **no** |
 | Navisworks | `navisworks/` | `Autodesk.Navisworks.Api.dll`, NuGet `Speckle.Navisworks.API` 2026.0.1 | `net48` | yes, 0 warnings 0 errors | **no** |
@@ -98,42 +100,65 @@ https://help.autodesk.com/cloudhelp/2024/ENU/MAXScript-Help/files/MAXScript-Tool
 ## Build
 
 ```bash
-export DOTNET_ROOT=$HOME/dotnet PATH=$HOME/dotnet:$PATH     # .NET 8 SDK, installed 2026-12-09
-for p in inventor revit civil3d navisworks max; do (cd native/$p && dotnet build); done
+export DOTNET_ROOT=$HOME/dotnet PATH=$HOME/dotnet:$PATH       # .NET 8 SDK, installed 2026-12-09
+for p in inventor civil3d navisworks max; do (cd native/$p && dotnet build); done
+
+export DOTNET_ROOT=$HOME/dotnet10 PATH=$HOME/dotnet10:$PATH   # .NET 10 SDK, for the 2027 targets
+for p in revit autocad; do (cd native/$p && dotnet build); done   # each builds net8 and net10
 ```
 
-Five builds, `Build succeeded`, 0 warnings, 0 errors each. The exact log is
-`evidence/build-log.txt`. Build output (`bin/`, `obj/`) is not committed.
+Six builds, `Build succeeded`, 0 errors each. Warnings: 0 in five of them, and 2
+`CA1416` in Inventor, which targets `net8.0` and calls the Windows-only
+`Type.GetTypeFromProgID`. They are recorded rather than suppressed. The log of
+this run is `evidence/build-log.txt`. Build output (`bin/`, `obj/`) is not
+committed.
 
 ## The refusal, run for real
 
-`native/tests/test_registry.py` (8 tests, all passing) calls the registry for
-every program on a machine where no Autodesk product is installed. The real
-messages are in `evidence/refusals.txt`:
+`native/tests/test_registry.py` (20 tests, all passing) calls the registry for
+every program on a machine where no Autodesk product is installed. The messages
+below are the run in `evidence/refusals.txt`, each program handed the same real
+`.dwg`:
 
-- `inventor` -> `ProductNotInstalled`: "Inventor is not installed on this
-  machine: Autodesk.Inventor.Interop was not found (probed:
-  Autodesk.Inventor.Interop=missing)".
-- `3dsmax` -> `ProductNotInstalled`: "3ds Max is not installed on this machine:
-  3ds Max host (GlobalInterface.Instance is null) was not found (probed:
-  Autodesk.Max=present)". The assembly loads; the product is not running, and
-  the refusal says which of the two is missing.
-- `revit`, `civil3d_native`, `navisworks` -> `HostUnavailable`: the assembly is a
-  Windows build (or a .NET Framework 4.8 build) that this Linux .NET 8 host
-  cannot load. The refusal names the assembly and the reason.
+- `autocad` -> `ProductNotInstalled`: "AutoCAD is not available to this process:
+  acdbmgd (probed: acdbmgd=absent: no file beside the reader and not loadable in
+  this process; acCoreMgd=absent...)".
+- `revit` -> `ProductNotInstalled`: "Revit is not available to this process:
+  RevitAPI (probed: RevitAPI=absent...)".
+- `civil3d_native` -> `ProductNotInstalled`, probed `accoremgd=absent;
+  acdbmgd=absent; AecBaseMgd=absent; AeccDbMgd=absent`.
+- `inventor` -> `ProductNotInstalled`: "Autodesk.Inventor.Interop (probed:
+  Autodesk.Inventor.Interop=absent...)".
+- `3dsmax` -> `ProductNotInstalled`: "3ds Max host (GlobalInterface.Instance is
+  null) (probed: Autodesk.Max=loaded)". The assembly loads; the product is not
+  running, and the refusal says which of the two is missing.
+- `navisworks` -> `ProductNotInstalled`: "Autodesk.Navisworks.Api (probed: file
+  present beside the reader (Autodesk.Navisworks.Api.dll), load failed:
+  BadImageFormatException)". A .NET Framework 4.8 assembly cannot load here.
 - `fusion` -> `NoEntryPoint`, with the reason above.
 
 Every one of those messages ends "Nothing was read; this is a refusal, not an
-empty scene."
+empty scene." The two Python readers are not refusals on their own formats:
+`registry.read` returns their documents for `.ma` and `.xml`, and refuses a file
+that is not their format, or a `.mb`, by name.
 
 ## What is proven, and what is not
 
-Proven today: five entry points compile against real reference assemblies; the
+Proven today: six entry points compile against real reference assemblies; the
 registry reaches each of them and gets a named refusal on a machine without the
 products; the registry raises rather than returning an empty document; the
 contract is the same `instinct.scene/1` document the Python readers return.
 
-Not proven: that any of these five reads a real file. That needs a machine with
+The two Python readers are reached through that same `read(path)`: the module
+named in `PROGRAMS` is loaded under a package name of its own, its document is
+held to the schema, and only the reader's own refusal type becomes
+`FormatRefused`. So `registry.read(".../cube.ma")` returns a scene today, and
+`registry.read(".../x.mb")` raises with the reader's reason. What that proved on
+three real Maya scenes and three real Civil 3D exports is in
+`STATE-OF-THE-LINE.md`.
+
+Not proven: that any of the six native entry points reads a real file. That needs
+a machine with
 the product, or the Revit Design Automation engine. The Revit reader is packaged
 as an AppBundle (`RevitApp.cs`: `RevitCommand` as `IExternalCommand`, `RevitApp`
 as `IExternalDBApplication`) precisely so it runs through the route this
@@ -145,9 +170,12 @@ rather than a second Revit path. That route has not been exercised either.
 ```
 contract/Scene.cs        ISceneReader, Scene, ProductNotInstalledException, JSON writer, availability probe
 registry.py              the server-facing registry: program -> entry point, refuses by name
-tests/test_registry.py   8 tests, run against the real built assemblies
+tests/test_registry.py   20 tests, run against the real built assemblies
 tools/api-dump/          reads a reference assembly's metadata; every member used in the readers was checked with it
-evidence/                the build log and the refusal messages
+tools/cross-program.py   hands one file to every program and records each answer
+evidence/                the build log, the refusal messages, the cross-program run
+STATE-OF-THE-LINE.md     eight programs, one row each: entry point, real file, what it proved, what is unproven
+CROSS-PROGRAM.md         the same three files in every program, and why 25 of 27 answers were "no"
 <program>/Reader.cs      the entry point: Scene Read(string path)
 revit/RevitApp.cs        the AppBundle entries for the Revit Design Automation route
 ```
