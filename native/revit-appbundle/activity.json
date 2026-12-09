@@ -1,0 +1,14 @@
+{
+  "_state": "DESIGNED, never submitted. The id prefix and the AppBundle version are placeholders the add-in line replaces.",
+  "id": "adsk_scene_revit+prod",
+  "description": "Read a Revit document into the canonical scene document (instinct.scene/1). Reads the document the engine opened; writes scene.json.",
+  "engine": "Autodesk.Revit+2026",
+  "commandLine": [
+    "$(engine.path)\\revitcoreconsole.exe /i \"$(args[InputRvt].path)\" /al \"$(appbundles[AdskSceneRevit].path)\""
+  ],
+  "parameters": {
+    "InputRvt": { "verb": "get", "localName": "input.rvt", "required": true },
+    "SceneJson": { "verb": "put", "localName": "scene.json", "required": true }
+  },
+  "appbundles": ["AdskSceneRevit"]
+}

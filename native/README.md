@@ -48,6 +48,18 @@ Fusion's API is Python that is injected into Fusion's own interpreter
 (`adsk.core`, `adsk.fusion`) when Fusion runs. There is no assembly to compile
 against and no public file reader, so the registry refuses by name and says so.
 
+## The Revit AppBundle
+
+`revit-appbundle/` is the Revit reader packaged for the Design Automation line
+the repository already has: `PackageContents.xml`, the add-in manifest, the three
+assemblies, `activity.json` (engine `Autodesk.Revit+2026`) and an example
+`workitem.json`. `build-bundle.sh` builds, stages and zips it. The document
+arrives through Autodesk's own bridge (`Autodesk.Forge.DesignAutomation.Revit`
+2026.0.0, `DesignAutomationReadyEvent`), because a DB application is handed a
+`ControlledApplication` that has no `OpenDocumentFile`. Nothing has been
+submitted: see `revit-appbundle/README-for-add-in-line.md` for what a run has to
+show before anyone calls it working.
+
 ## Build
 
 ```bash

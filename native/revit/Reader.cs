@@ -64,6 +64,17 @@ namespace AdskScene.Revit
             Document doc = app.OpenDocumentFile(path);
             if (doc == null)
                 throw new InvalidOperationException("Revit opened no document for " + path);
+            return ReadDocument(doc, path, true);
+        }
+
+        /// <summary>
+        /// Read a document Revit already has open. This is the path the Design
+        /// Automation entry uses: the engine opens the input file and hands the
+        /// document over, so nothing here opens or closes it.
+        /// </summary>
+        public Scene ReadDocument(Document doc, string path, bool closeWhenDone)
+        {
+            if (doc == null) throw new ArgumentNullException("doc");
 
             var nodes = new List<object>();
             var counts = new Dictionary<string, object>();
@@ -129,7 +140,7 @@ namespace AdskScene.Revit
             }
             finally
             {
-                doc.Close(false);
+                if (closeWhenDone) doc.Close(false);
             }
         }
 

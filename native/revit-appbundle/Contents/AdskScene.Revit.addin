@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Revit add-in manifest. The engine loads this from the AppBundle; Assembly is
+     relative to the folder this file sits in (Contents/). FullClassName is the
+     IExternalDBApplication that subscribes to the Design Automation ready event. -->
+<RevitAddIns>
+  <AddIn Type="DBApplication">
+    <Name>AdskSceneRevit</Name>
+    <Assembly>AdskScene.Revit.dll</Assembly>
+    <FullClassName>AdskScene.Revit.RevitApp</FullClassName>
+    <ClientId>00000000-0000-0000-0000-000000000000</ClientId>
+    <VendorId>ADSKSCENE</VendorId>
+    <VendorDescription>Universal Autodesk reader</VendorDescription>
+  </AddIn>
+</RevitAddIns>

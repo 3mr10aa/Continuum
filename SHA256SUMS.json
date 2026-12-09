@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-09T06:19Z",
+ "generated_at": "2026-12-09T06:20Z",
  "root": "universal-autodesk",
  "excludes": [
   "SHA256SUMS.json",
@@ -7,10 +7,11 @@
   "*.pyc",
   "__pycache__/",
   "native/*/bin/",
-  "native/*/obj/"
+  "native/*/obj/",
+  "native/revit-appbundle/Contents/*.dll"
  ],
- "file_count": 88,
- "total_bytes": 4129494,
+ "file_count": 95,
+ "total_bytes": 4140678,
  "files": [
   {
    "path": "HANDOVER.md",
@@ -39,8 +40,8 @@
   },
   {
    "path": "autodesk-api-languages-table.md",
-   "bytes": 17889,
-   "sha256": "cd6cc750c26ac2b11dfeb29077bc9bbdbdf6a82d8f47911b78fa85471b564f97"
+   "bytes": 17888,
+   "sha256": "72d0e6aabe5b39a0713dc3f06f9abd25659c16a444550882f96ca4deeeb6d9e8"
   },
   {
    "path": "civil3d-reader/README.md",
@@ -244,8 +245,8 @@
   },
   {
    "path": "native/README.md",
-   "bytes": 6051,
-   "sha256": "78263d4de9ea2f56098881f73c20777c9996a27e579e2a36ec53ba84d440644a"
+   "bytes": 6735,
+   "sha256": "801ffbf35250181d95346895204583596480a3e17c9144218fda8918eec3919f"
   },
   {
    "path": "native/civil3d/AdskScene.Civil3D.csproj",
@@ -318,19 +319,49 @@
    "sha256": "dc0c5aa8d3f2c9d2da0e1e1a383b0744902556b0cbb9aa0824d710081b0f8136"
   },
   {
+   "path": "native/revit-appbundle/Contents/AdskScene.Revit.addin",
+   "bytes": 661,
+   "sha256": "d94c654ef6baea8d54eb8eb3059ac2ba18d7cadd78a7bf5ef13390b5384a45e4"
+  },
+  {
+   "path": "native/revit-appbundle/PackageContents.xml",
+   "bytes": 1056,
+   "sha256": "1680ceab81988742ccb3a789909bd035ecc2d75c06958993a0225b13dc1a9486"
+  },
+  {
+   "path": "native/revit-appbundle/README-for-add-in-line.md",
+   "bytes": 3047,
+   "sha256": "8238c0af37aee9f432c141545d814d9c203121b234b8dd942e24b405786e1a67"
+  },
+  {
+   "path": "native/revit-appbundle/activity.json",
+   "bytes": 707,
+   "sha256": "fc3c7003b8476da81e964e61e3cca4e365b5af72fed51535aa8711fec50fcce2"
+  },
+  {
+   "path": "native/revit-appbundle/build-bundle.sh",
+   "bytes": 1243,
+   "sha256": "b390cba70a26937f75c2d45a3ac7a27d499ec2d1895bc23ad4d9eba2f3ddda90"
+  },
+  {
+   "path": "native/revit-appbundle/workitem.json",
+   "bytes": 401,
+   "sha256": "a47233043cc95df905ed6d85461fb9f6d103b2826042c3eee391e4208f1fb8b9"
+  },
+  {
    "path": "native/revit/AdskScene.Revit.csproj",
-   "bytes": 774,
-   "sha256": "137bd5bf443e988af11a0bdeb1dd16ea6b10e08344d1ce5095e125ea6e6bf7fe"
+   "bytes": 866,
+   "sha256": "20c9ac91694de23ba570057930ceaa26b5f42737bc8bd1289edc1a61c71eda0d"
   },
   {
    "path": "native/revit/Reader.cs",
-   "bytes": 6386,
-   "sha256": "85197714000971a8a9dd9fa82d3dc9f5f7e642f033aa99c529982378c4a4298d"
+   "bytes": 6895,
+   "sha256": "e4cd34a6929cf47b7c7bb512beeb47ec4a7f73d614b981867a9b7e4ec31bcc13"
   },
   {
    "path": "native/revit/RevitApp.cs",
-   "bytes": 4160,
-   "sha256": "a6d61402e7efdf76c123dcf6c0ba6f9d39c9a80ae924ee4c98dd594e1082d48f"
+   "bytes": 5636,
+   "sha256": "11c94e94e864a380717b79448dada07a0560e16148e543f8bba3947be8ca332e"
   },
   {
    "path": "native/tests/test_registry.py",
@@ -344,8 +375,8 @@
   },
   {
    "path": "native/tools/api-dump/Program.cs",
-   "bytes": 2060,
-   "sha256": "a89e217e31abf3b05acbf5273ce7434a759ef76bcf87ff6d0de02a4628b1751f"
+   "bytes": 2641,
+   "sha256": "2ad8067c6c61d548c2e70a3cbf00c5815b2b13ef16f221001349568dd713d568"
   },
   {
    "path": "reference/ALIGNMENT.md",
@@ -366,6 +397,11 @@
    "path": "reference/other-account-brief-v4.txt",
    "bytes": 82774,
    "sha256": "474698b3b6f9c3df9d5d2e48efcfee283e6ed68d7c4d5e026df13811437f3f46"
+  },
+  {
+   "path": "reference/versions-oneliner.ps1",
+   "bytes": 728,
+   "sha256": "f96703ba0d92602eeeab03b16442bd3e7f24a639e7458071ec4d10134a0a97e7"
   },
   {
    "path": "resolution/corpus/README.md",

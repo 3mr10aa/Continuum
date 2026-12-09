@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AppBundle manifest for the Revit Design Automation engine.
+     Layout follows Autodesk's AppBundle shape: this file at the bundle root, the
+     assemblies under Contents/. Never submitted: the ids below are placeholders
+     the add-in line replaces when it creates the AppBundle and the Activity. -->
+<ApplicationPackage SchemaVersion="1.0"
+                    AppVersion="0.1.0"
+                    ProductCode="{00000000-0000-0000-0000-000000000000}"
+                    Name="AdskSceneRevit"
+                    Description="Reads a Revit document into the canonical scene document (instinct.scene/1)">
+  <Components Description="Revit">
+    <RuntimeRequirements OS="Win64" Platform="Revit" SeriesMin="R2026" SeriesMax="R2026" />
+    <ComponentEntry AppName="AdskSceneRevit"
+                    Version="0.1.0"
+                    ModuleName="./Contents/AdskScene.Revit.dll"
+                    AppDescription="Writes scene.json for the document the engine opened" />
+  </Components>
+</ApplicationPackage>

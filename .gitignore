@@ -5,3 +5,7 @@ native/tools/*/bin/
 native/tools/*/obj/
 **/__pycache__/
 *.pyc
+# the AppBundle zip and the assemblies staged into it are build output
+native/revit-appbundle/Contents/*.dll
+native/revit-appbundle/Contents.sha256
+native/revit-appbundle/SHA256SUMS.txt

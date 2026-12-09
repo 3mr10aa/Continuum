@@ -25,6 +25,16 @@ class Program
         using (var mlc = new MetadataLoadContext(resolver))
         {
             Assembly asm = mlc.LoadFromAssemblyPath(Path.GetFullPath(path));
+            if (typeName == "*")
+            {
+                foreach (var cand in asm.GetTypes().OrderBy(x => x.FullName))
+                {
+                    Console.WriteLine("TYPE " + cand.FullName + "  base=" + (cand.BaseType != null ? cand.BaseType.FullName : "-"));
+                    foreach (var m in cand.GetMembers(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly).OrderBy(m => m.Name))
+                        Console.WriteLine("    " + m.MemberType + " " + m);
+                }
+                return 0;
+            }
             Type t = asm.GetType(typeName);
             if (t == null)
             {

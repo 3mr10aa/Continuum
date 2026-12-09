@@ -1,0 +1,13 @@
+{
+  "_state": "EXAMPLE BODY, never posted. Both urls are presigned links the caller mints; they are not in this file.",
+  "activityId": "<client-id>.adsk_scene_revit+prod",
+  "arguments": {
+    "InputRvt": {
+      "url": "<presigned GET url for the .rvt>"
+    },
+    "SceneJson": {
+      "url": "<presigned PUT url for scene.json>",
+      "headers": { "Content-Type": "application/json" }
+    }
+  }
+}
