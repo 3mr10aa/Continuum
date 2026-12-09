@@ -57,7 +57,9 @@ seconds the record held a live token. It was replaced with the redacted form at
 15:57:45Z, and `job.json` carries a note saying what was there and when it changed.
 That note is part of the record on purpose. The client now redacts the field before
 the write, and a scan of this folder for a token pattern with a value after it
-returns nothing.
+returns nothing. Since 2026-12-09 it goes further: any URL it stores keeps scheme,
+host and path and loses its query whole (`?[query stripped]`), and the two records in
+this folder were rewritten the same way on that date.
 
 `workitem-report.txt` is the service's report as it came back, written through the
 redactor: the bound-argument URLs in it are the service's own `Masked:` form, and

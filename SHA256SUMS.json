@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-09T07:19Z",
+ "generated_at": "2026-12-09T07:44Z",
  "root": "universal-autodesk",
  "excludes": [
   "SHA256SUMS.json",
@@ -11,7 +11,7 @@
   "native/revit-appbundle/Contents/*.dll"
  ],
  "file_count": 95,
- "total_bytes": 4152842,
+ "total_bytes": 4154531,
  "files": [
   {
    "path": "HANDOVER.md",
@@ -35,8 +35,8 @@
   },
   {
    "path": "README.md",
-   "bytes": 21014,
-   "sha256": "c3cd89e1eb9eb8483918a47d05dd001890b4ff5a3ba456e09916ea2182f7aa4a"
+   "bytes": 21203,
+   "sha256": "b6d8fa6ac9517b8af9d0174612ba2058e0cb50d7083843a99fee7ddca2777c28"
   },
   {
    "path": "autodesk-api-languages-table.md",
@@ -115,13 +115,13 @@
   },
   {
    "path": "client/RUN.md",
-   "bytes": 5884,
-   "sha256": "8cc73341e205778186a9ada618fc2ed9ff497864a14d1bda722353dedf11dcc6"
+   "bytes": 5953,
+   "sha256": "eff92f95b6aa48bdffb74741dcf8b31f77a5cf9265f290d5b4b228313f802d1f"
   },
   {
    "path": "client/adsk_da_client.py",
-   "bytes": 32625,
-   "sha256": "792d56825576fefcd3e38ab32c0f13f02671c3c296612a3242181786a9b277b7"
+   "bytes": 33157,
+   "sha256": "0e78c4736360129ce6a477f38990c0714cbfe21f2eb8a0d4d204bb9d085fc359"
   },
   {
    "path": "client/console_payload.py",
@@ -135,8 +135,8 @@
   },
   {
    "path": "client/tests_offline.py",
-   "bytes": 9532,
-   "sha256": "7df763440e3b6751cc6cd5383fc6db8fc07c98f934b69f714ade9968ee68926e"
+   "bytes": 10953,
+   "sha256": "f379e1e47a83531d607998e1003044b745b9102c5b13f45aebab33b73691b100"
   },
   {
    "path": "mass-report/MassReportCommand.cs",
@@ -420,8 +420,8 @@
   },
   {
    "path": "run-record/NOTE.md",
-   "bytes": 3205,
-   "sha256": "3ed61d0528f573f18e88cc176e69893a4688be4dfadd40a47389b72af878431b"
+   "bytes": 3411,
+   "sha256": "8c258253f4d16467935a09beb7e65900633079c5c67e04ad43066df68051e2f4"
   },
   {
    "path": "run-record/aa_markers.log",
@@ -450,8 +450,8 @@
   },
   {
    "path": "run-record/job.json",
-   "bytes": 4084,
-   "sha256": "3ac6366ad7be9dbe13bc8e2b47702fffd4acdebd6d3913952296e58ef68bf2bc"
+   "bytes": 3909,
+   "sha256": "a78149d6485e61f633ea0750e3ade4d835837ddff5868cbf5097153066518939"
   },
   {
    "path": "run-record/job.lsp",
@@ -470,8 +470,8 @@
   },
   {
    "path": "run-record/workitem-report.txt",
-   "bytes": 7469,
-   "sha256": "fc4a389e1ed4faef5f90560bcc2745f482322df3bd7bed6aa82a68db4f9b329d"
+   "bytes": 6916,
+   "sha256": "1016df02edeca2d0aa168f0a7263fc1105bae62a7975a010f154b46d55f1f4e7"
   },
   {
    "path": "tests/client-tests.json",

@@ -85,8 +85,9 @@ a rule in the code, and each one is written down in `../05-artifacts/live-run/NO
 - `+$LATEST` is not a usable WorkItem reference, so the alias has to exist.
 
 A fifth rule came from reading the record afterwards: the presigned report URL is
-a credential (`X-Amz-Security-Token`, `X-Amz-Signature`) and is stored redacted, at
-the point of writing.
+a credential (`X-Amz-Security-Token`, `X-Amz-Signature`) and is stored at the point
+of writing with its query stripped whole: scheme, host and path, then
+`?[query stripped]`.
 
 ## What the dry run proves, and what it does not
 

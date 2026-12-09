@@ -48,12 +48,12 @@
 }
 [12/07/2026 15:57:09] Starting work item c4d9944c6e5a412db634041b90931751
 [12/07/2026 15:57:09] Start download phase.
-[12/07/2026 15:57:09] Start downloading input: verb - 'Get', url - 'https://cdn.us.oss.api.autodesk.com/oss/v2/signedresources/7c0cb310-416c-4c5a-9c10-2b69bea11424?region=US'
-[12/07/2026 15:57:09] Start downloading input: verb - 'Get', url - 'https://cdn.us.oss.api.autodesk.com/oss/v2/signedresources/fe0ca55d-7b86-4d51-a186-f3c03bd26184?region=US'
-[12/07/2026 15:57:09] Start downloading input: verb - 'Get', url - 'https://cdn.us.oss.api.autodesk.com/oss/v2/signedresources/4842ae19-9f28-4f12-be41-7aa3fd6e5c54?region=US'
-[12/07/2026 15:57:10] End downloading file. Source=https://cdn.us.oss.api.autodesk.com/oss/v2/signedresources/fe0ca55d-7b86-4d51-a186-f3c03bd26184?region=US,LocalFile=C:\DARoot\Jobs\c4d9944c6e5a412db634041b90931751\job.scr,BytesDownloaded=289,Duration=1030ms
-[12/07/2026 15:57:10] End downloading file. Source=https://cdn.us.oss.api.autodesk.com/oss/v2/signedresources/7c0cb310-416c-4c5a-9c10-2b69bea11424?region=US,LocalFile=C:\DARoot\Jobs\c4d9944c6e5a412db634041b90931751\input.dwg,BytesDownloaded=36175,Duration=1038ms
-[12/07/2026 15:57:10] End downloading file. Source=https://cdn.us.oss.api.autodesk.com/oss/v2/signedresources/4842ae19-9f28-4f12-be41-7aa3fd6e5c54?region=US,LocalFile=C:\DARoot\Jobs\c4d9944c6e5a412db634041b90931751\job.lsp,BytesDownloaded=2027,Duration=1039ms
+[12/07/2026 15:57:09] Start downloading input: verb - 'Get', url - 'https://cdn.us.oss.api.autodesk.com/oss/v2/signedresources/7c0cb310-416c-4c5a-9c10-2b69bea11424?[query stripped]'
+[12/07/2026 15:57:09] Start downloading input: verb - 'Get', url - 'https://cdn.us.oss.api.autodesk.com/oss/v2/signedresources/fe0ca55d-7b86-4d51-a186-f3c03bd26184?[query stripped]'
+[12/07/2026 15:57:09] Start downloading input: verb - 'Get', url - 'https://cdn.us.oss.api.autodesk.com/oss/v2/signedresources/4842ae19-9f28-4f12-be41-7aa3fd6e5c54?[query stripped]'
+[12/07/2026 15:57:10] End downloading file. Source=https://cdn.us.oss.api.autodesk.com/oss/v2/signedresources/fe0ca55d-7b86-4d51-a186-f3c03bd26184?[query stripped]
+[12/07/2026 15:57:10] End downloading file. Source=https://cdn.us.oss.api.autodesk.com/oss/v2/signedresources/7c0cb310-416c-4c5a-9c10-2b69bea11424?[query stripped]
+[12/07/2026 15:57:10] End downloading file. Source=https://cdn.us.oss.api.autodesk.com/oss/v2/signedresources/4842ae19-9f28-4f12-be41-7aa3fd6e5c54?[query stripped]
 [12/07/2026 15:57:10] End download phase successfully.
 [12/07/2026 15:57:10] Start preparing script and command line parameters.
 [12/07/2026 15:57:10] Command line: [ /i "C:\DARoot\Jobs\c4d9944c6e5a412db634041b90931751\input.dwg" /s "C:\DARoot\Jobs\c4d9944c6e5a412db634041b90931751\job.scr"]
@@ -102,14 +102,14 @@
 [12/07/2026 15:57:12] End AutoCAD Core Engine standard output dump.
 [12/07/2026 15:57:12] End script phase.
 [12/07/2026 15:57:12] Start upload phase.
-[12/07/2026 15:57:12] Uploading 'C:\DARoot\Jobs\c4d9944c6e5a412db634041b90931751\out.dwg': verb - 'Put', url - 'https://cdn.us.oss.api.autodesk.com/oss/v2/signedresources/244ef0b3-115e-4975-862f-14a940bd6eac?region=US'
-[12/07/2026 15:57:12] Uploading 'C:\DARoot\Jobs\c4d9944c6e5a412db634041b90931751\aa_markers.log': verb - 'Put', url - 'https://cdn.us.oss.api.autodesk.com/oss/v2/signedresources/936c712a-766c-4094-8ced-4407912582b7?region=US'
+[12/07/2026 15:57:12] Uploading 'C:\DARoot\Jobs\c4d9944c6e5a412db634041b90931751\out.dwg': verb - 'Put', url - 'https://cdn.us.oss.api.autodesk.com/oss/v2/signedresources/244ef0b3-115e-4975-862f-14a940bd6eac?[query stripped]'
+[12/07/2026 15:57:12] Uploading 'C:\DARoot\Jobs\c4d9944c6e5a412db634041b90931751\aa_markers.log': verb - 'Put', url - 'https://cdn.us.oss.api.autodesk.com/oss/v2/signedresources/936c712a-766c-4094-8ced-4407912582b7?[query stripped]'
 [12/07/2026 15:57:13] End upload phase successfully.
 [12/07/2026 15:57:13] Job finished with result Succeeded
 [12/07/2026 15:57:13] Job Status:
 {
   "status": "success",
-  "reportUrl": "https://dasprod-store.s3.us-east-1.amazonaws.com/workItem/GBNGuFHRAmMEgwpZqPLYfAOjPbSHahtjG9EGdJukxcnZr5E1/c4d9944c6e5a412db634041b90931751/report?X-Amz-Expires=8100&X-Amz-Security-Token=[redacted]&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=[redacted]&X-Amz-Date=20261207T155709Z&X-Amz-SignedHeaders=host&X-Amz-Signature=[redacted]",
+  "reportUrl": "https://dasprod-store.s3.us-east-1.amazonaws.com/workItem/GBNGuFHRAmMEgwpZqPLYfAOjPbSHahtjG9EGdJukxcnZr5E1/c4d9944c6e5a412db634041b90931751/report?[query stripped]",
   "activityId": "GBNGuFHRAmMEgwpZqPLYfAOjPbSHahtjG9EGdJukxcnZr5E1.adsk_mcp_console_job+prod",
   "stats": {
     "timeQueued": "2026-12-07T15:57:09.1442124Z",

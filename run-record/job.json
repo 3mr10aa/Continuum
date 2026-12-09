@@ -45,7 +45,7 @@
     "last_poll_at": "2026-12-07T15:57:15+00:00",
     "polls": 3,
     "service_status": "success",
-    "report_url": "https://dasprod-store.s3.us-east-1.amazonaws.com/workItem/GBNGuFHRAmMEgwpZqPLYfAOjPbSHahtjG9EGdJukxcnZr5E1/c4d9944c6e5a412db634041b90931751/report?X-Amz-Expires=3600&X-Amz-Security-Token=[redacted]&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=[redacted]&X-Amz-Date=20261207T155715Z&X-Amz-SignedHeaders=host&X-Amz-Signature=[redacted]",
+    "report_url": "https://dasprod-store.s3.us-east-1.amazonaws.com/workItem/GBNGuFHRAmMEgwpZqPLYfAOjPbSHahtjG9EGdJukxcnZr5E1/c4d9944c6e5a412db634041b90931751/report?[query stripped]",
     "report_fetched_at": "2026-12-07T15:57:15+00:00",
     "report_path": "/downloads/runs/r1/workitem-report.txt",
     "activity_ref": "GBNGuFHRAmMEgwpZqPLYfAOjPbSHahtjG9EGdJukxcnZr5E1.adsk_mcp_console_job+prod",

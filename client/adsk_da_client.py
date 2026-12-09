@@ -50,7 +50,7 @@ import urllib.request
 import uuid
 from datetime import datetime, timezone
 
-CLIENT_VERSION = "0.1.0"
+CLIENT_VERSION = "0.1.1"
 
 BASE = "https://developer.api.autodesk.com"
 DA = BASE + "/da/us-east/v3"
@@ -116,12 +116,21 @@ _REDACT = (
     re.compile(r"(signedUrl\"?\s*[:=]\s*\"?)[^\s\"',]+", re.IGNORECASE),
 )
 
+# 2026-12-09: a presigned link is a credential in its own right, so a URL that gets
+# stored keeps its address and loses its query whole. Replacing the token and the
+# signature left the shape of a live link in stored reports; the rule now is
+# scheme, host and path, with a marker where the query was so a reader knows
+# something was removed.
+_URL_WITH_QUERY = re.compile(r"(https?://[^\s\"'<>?#]+)\?[^\s\"'<>#]*")
+QUERY_STRIPPED = "?[query stripped]"
+
 
 def redact(value):
-    """Strip credentials and URL signatures from anything that gets stored."""
+    """Strip credentials, and every URL query, from anything that gets stored."""
     out = "" if value is None else str(value)
     for pattern in _REDACT:
         out = pattern.sub(lambda m: m.group(1) + REDACTED, out)
+    out = _URL_WITH_QUERY.sub(lambda m: m.group(1) + QUERY_STRIPPED, out)
     return out
 
 

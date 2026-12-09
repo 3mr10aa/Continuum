@@ -189,6 +189,26 @@ def main():
         "pass": not survived and writes_redacted,
     })
 
+    # 10. A stored URL keeps its address and loses its query whole. A presigned
+    #     link carries a session token, a credential id and a signature in the
+    #     query; replacing the values still left a live-shaped link in the record,
+    #     so since 2026-12-09 the query goes entirely.
+    signed = ("reportUrl: https://dasprod-store.s3.us-east-1.amazonaws.com/workItem/ABC/report"
+              "?X-Amz-Expires=3600&X-Amz-Security-Token=FwoGZXIvYXdzEBYaD"
+              "&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=ASIAEXAMPLE%2F20261207"
+              "&X-Amz-Date=20261207T155745Z&X-Amz-SignedHeaders=host&X-Amz-Signature=deadbeef\n")
+    stripped = c.redact(signed)
+    cases.append({
+        "case": "stored_url_query_is_stripped",
+        "expected": {"url_kept": "https://dasprod-store.s3.us-east-1.amazonaws.com/workItem/ABC/report",
+                     "query_params_surviving": []},
+        "actual": {"url_kept": "https://dasprod-store.s3.us-east-1.amazonaws.com/workItem/ABC/report" in stripped,
+                   "query_params_surviving": [w for w in ("X-Amz-", "AWS4-HMAC-SHA256", "ASIAEXAMPLE", "3600")
+                                              if w in stripped]},
+        "pass": ("https://dasprod-store.s3.us-east-1.amazonaws.com/workItem/ABC/report" in stripped
+                 and not any(w in stripped for w in ("X-Amz-", "AWS4-HMAC-SHA256", "ASIAEXAMPLE", "3600"))),
+    })
+
     passed = sum(1 for x in cases if x["pass"])
     result = {
         "suite": "adsk_da_client offline",
