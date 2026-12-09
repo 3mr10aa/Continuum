@@ -1,6 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net8.0-windows7.0</TargetFramework>
+    <!-- Two reference paths, one source file. net8 against Revit 2026 is the
+         year the Design Automation AppBundle is packaged for; net10 against
+         Revit 2027 is the newest reference set we hold, and compiling against it
+         is evidence that the reader binds to the 2027 API even though no Revit
+         runs here. -->
+    <TargetFrameworks>net8.0-windows7.0;net10.0-windows7.0</TargetFrameworks>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <LangVersion>latest</LangVersion>
     <AssemblyName>AdskScene.Revit</AssemblyName>
@@ -11,10 +16,21 @@
   <ItemGroup>
     <Compile Include="Reader.cs" />
     <Compile Include="Probe.cs" />
-    <Compile Include="RevitApp.cs" />
     <ProjectReference Include="../contract/SceneContract.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0-windows7.0'">
+    <!-- Revit 2026 (26.4.0). RevitApp.cs is the Design Automation AppBundle
+         entry, a 2026 packaging path: the Forge package has no 2027 build, so it
+         compiles for net8 only and the 2027 target carries the reader alone. -->
+    <Compile Include="RevitApp.cs" />
     <PackageReference Include="Nice3point.Revit.Api.RevitAPI" Version="2026.4.0" />
     <PackageReference Include="Nice3point.Revit.Api.RevitAPIUI" Version="2026.4.0" />
     <PackageReference Include="Autodesk.Forge.DesignAutomation.Revit" Version="2026.0.0" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows7.0'">
+    <!-- Revit 2027 (27.0.0.370). The package supports net10.0-windows7.0 only,
+         which is why this target needs the .NET 10 SDK. -->
+    <PackageReference Include="Nice3point.Revit.Api.RevitAPI" Version="2027.4.0" />
+    <PackageReference Include="Nice3point.Revit.Api.RevitAPIUI" Version="2027.4.0" />
   </ItemGroup>
 </Project>

@@ -36,6 +36,20 @@ class Probes(unittest.TestCase):
             self.assertIn("probe", entry, program)
             self.assertTrue(entry["probe"].endswith(".Probe"), program)
 
+    def test_assembly_path_matches_the_declared_runtime(self):
+        """With two builds of one assembly, the registry must pick the declared one.
+
+        Revit is now built for net8 (Revit 2026) and net10 (Revit 2027). Sorted paths
+        would hand this .NET 8 host the net10 build, which cannot load, and the
+        refusal would be about our folder layout instead of the product.
+        """
+        for program in DOTNET_PROGRAMS:
+            entry = registry.PROGRAMS[program]
+            path = registry._assembly_path(entry)
+            if path is None:
+                continue
+            self.assertEqual(os.path.basename(os.path.dirname(path)), entry["runtime"], program)
+
     def test_each_dotnet_program_refuses_by_product_name_not_by_host(self):
         import tempfile
         handle, path = tempfile.mkstemp(suffix=".bin")

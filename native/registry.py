@@ -208,8 +208,20 @@ def _dotnet_root():
 
 
 def _assembly_path(entry):
+    """The build of this assembly that matches the entry's declared runtime.
+
+    An assembly can now be built for more than one year (Revit 2026 for net8 and
+    Revit 2027 for net10). Sorted paths would hand back whichever target sorts
+    first, which is the one this host cannot load, so prefer the declared runtime
+    and fall back to the first build only when no matching one exists.
+    """
     pattern = os.path.join(HERE, "*", "bin", "Debug", "*", entry["assembly"])
     hits = sorted(glob.glob(pattern))
+    wanted = entry.get("runtime")
+    if wanted:
+        for hit in hits:
+            if os.path.basename(os.path.dirname(hit)) == wanted:
+                return hit
     return hits[0] if hits else None
 
 

@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-09T08:38Z",
+ "generated_at": "2026-12-09T09:23Z",
  "root": "universal-autodesk",
  "excludes": [
   "SHA256SUMS.json",
@@ -10,8 +10,8 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "file_count": 101,
- "total_bytes": 4173678,
+ "file_count": 104,
+ "total_bytes": 4191372,
  "files": [
   {
    "path": "HANDOVER.md",
@@ -245,13 +245,18 @@
   },
   {
    "path": "native/README.md",
-   "bytes": 8587,
-   "sha256": "30b16147c6a195e7457df8534587881cad0e3ebb785d7545de7cef53b630ba97"
+   "bytes": 8704,
+   "sha256": "c3da70e016a8bd6dda04ac0350ef700aab1544c144abfd0fecbf47663e132e33"
   },
   {
    "path": "native/REAL-FILES.md",
    "bytes": 8249,
    "sha256": "fb986bbc98c69bd9e28b76b5b0655c4db23f3d5d81ea8d792d9b62e140d1a712"
+  },
+  {
+   "path": "native/REFPROOF-2027.md",
+   "bytes": 6241,
+   "sha256": "d5d267ca9384b166f8ecd081e5b7688a2c99df364c552f2aea4ae5a71ef95bd1"
   },
   {
    "path": "native/civil3d/AdskScene.Civil3D.csproj",
@@ -340,8 +345,8 @@
   },
   {
    "path": "native/registry.py",
-   "bytes": 13334,
-   "sha256": "9d90ee35720e8ef3bea60aef3c550b6d49d4e975635a4a5ab9b4fb8013f26e4a"
+   "bytes": 13899,
+   "sha256": "1c38e51e8fe57f1b840c1a21a73b7eb9009a2af40adf7330930a391a5c1c44b1"
   },
   {
    "path": "native/revit-appbundle/Contents/AdskScene.Revit.addin",
@@ -375,8 +380,8 @@
   },
   {
    "path": "native/revit/AdskScene.Revit.csproj",
-   "bytes": 901,
-   "sha256": "a8f01f9d157616995d6b85e7ebbe826f958c20518cd158883b7afa35774a38b7"
+   "bytes": 1986,
+   "sha256": "c7de4dd3f7d3c57956059c7079013730d7a1aa5defd6bd6a9eb7274b51554623"
   },
   {
    "path": "native/revit/Probe.cs",
@@ -395,8 +400,8 @@
   },
   {
    "path": "native/tests/test_registry.py",
-   "bytes": 6966,
-   "sha256": "0adcbef57df49f087853618c8895c201e9a1eec5f28241ead764720646183a9f"
+   "bytes": 7655,
+   "sha256": "a555f072e913bc34d439830500f8f6c3444222cfcc2b924f86e09dc7956849cb"
   },
   {
    "path": "native/tools/api-dump/ApiDump.csproj",
@@ -407,6 +412,16 @@
    "path": "native/tools/api-dump/Program.cs",
    "bytes": 2641,
    "sha256": "2ad8067c6c61d548c2e70a3cbf00c5815b2b13ef16f221001349568dd713d568"
+  },
+  {
+   "path": "native/tools/refprobe/Program.cs",
+   "bytes": 8494,
+   "sha256": "3e810f8a25ee23ce4cd9b7d4fe091e8ed372c441d82977a274b630f4d8091bba"
+  },
+  {
+   "path": "native/tools/refprobe/refprobe.csproj",
+   "bytes": 503,
+   "sha256": "18cfedb97a26ec1440b74e94e9280ebffe60cdae9521ec5bb1c618f4bee72e80"
   },
   {
    "path": "reference/ALIGNMENT.md",

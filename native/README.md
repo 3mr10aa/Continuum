@@ -150,3 +150,6 @@ API surface, not a remembered one: it is how `Application.OpenDocumentFile`,
 and `IInterface.RootNode` were each checked before being used.
 
 One real file per program, and what each reader did with it: `REAL-FILES.md`.
+
+The reference path walked without the product, with what loads and what only reads
+as metadata: `REFPROOF-2027.md`.
