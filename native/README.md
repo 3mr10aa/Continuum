@@ -148,3 +148,5 @@ revit/RevitApp.cs        the AppBundle entries for the Revit Design Automation r
 API surface, not a remembered one: it is how `Application.OpenDocumentFile`,
 `ControlledApplication` having no opener, `DocumentCollection` having no `Open`,
 and `IInterface.RootNode` were each checked before being used.
+
+One real file per program, and what each reader did with it: `REAL-FILES.md`.

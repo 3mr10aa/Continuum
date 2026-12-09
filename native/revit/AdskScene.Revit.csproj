@@ -10,6 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Reader.cs" />
+    <Compile Include="Probe.cs" />
     <Compile Include="RevitApp.cs" />
     <ProjectReference Include="../contract/SceneContract.csproj" />
     <PackageReference Include="Nice3point.Revit.Api.RevitAPI" Version="2026.4.0" />

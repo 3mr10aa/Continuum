@@ -10,6 +10,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Reflection;
 using System.Text;
 
@@ -214,17 +215,84 @@ namespace AdskScene
             return null;
         }
 
+        /// <summary>
+        /// FindMissing, but willing to load a copy that sits beside
+        /// <paramref name="anchor"/>'s assembly. A Probe runs before any product type
+        /// has been resolved, so a plain Assembly.Load can fail on an assembly the
+        /// reader itself would load a moment later; reporting that as missing would
+        /// be wrong about the machine.
+        /// </summary>
+        public static string FindMissing(Type anchor, params string[] assemblyNames)
+        {
+            foreach (var name in assemblyNames)
+            {
+                string where = Locate(anchor, name);
+                if (!where.StartsWith("loaded", StringComparison.Ordinal)) return name;
+            }
+            return null;
+        }
+
         public static string Describe(params string[] assemblyNames)
+        {
+            return Describe(typeof(Availability), assemblyNames);
+        }
+
+        /// <summary>
+        /// Describe, looking for copies beside <paramref name="anchor"/>'s assembly.
+        /// The anchor matters: the first copy of this contract assembly to load wins
+        /// for the whole process, so asking where this type lives answers for
+        /// whichever reader happened to be called first. Each Probe passes itself.
+        /// </summary>
+        public static string Describe(Type anchor, params string[] assemblyNames)
         {
             var parts = new List<string>();
             foreach (var name in assemblyNames)
             {
-                bool ok;
-                try { Assembly.Load(name); ok = true; }
-                catch (Exception) { ok = false; }
-                parts.Add(name + "=" + (ok ? "present" : "missing"));
+                parts.Add(name + "=" + Locate(anchor, name));
             }
             return string.Join("; ", parts.ToArray());
+        }
+
+        /// <summary>
+        /// What was actually found for one assembly: loaded, on disk beside this
+        /// assembly but not loadable, or nowhere. "missing" alone was misleading:
+        /// the 3ds Max reference assembly sits in the reader's own output folder
+        /// and still cannot be loaded into a non-Windows process, and a report that
+        /// calls that "missing" is wrong about the machine.
+        /// </summary>
+        public static string Locate(string assemblyName)
+        {
+            return Locate(typeof(Availability), assemblyName);
+        }
+
+        public static string Locate(Type anchor, string assemblyName)
+        {
+            try { Assembly.Load(assemblyName); return "loaded"; }
+            catch (Exception) { }
+            try
+            {
+                string here = anchor == null ? null : Path.GetDirectoryName(anchor.Assembly.Location);
+                if (!string.IsNullOrEmpty(here))
+                {
+                    foreach (var extension in new[] { ".dll", ".exe" })
+                    {
+                        string candidate = Path.Combine(here, assemblyName + extension);
+                        if (!File.Exists(candidate)) continue;
+                        try
+                        {
+                            Assembly.LoadFrom(candidate);
+                            return "loaded from beside the reader (" + assemblyName + extension + ")";
+                        }
+                        catch (Exception loadFailure)
+                        {
+                            return "file present beside the reader (" + assemblyName + extension +
+                                   "), load failed: " + loadFailure.GetType().Name;
+                        }
+                    }
+                }
+            }
+            catch (Exception) { }
+            return "absent: no file beside the reader and not loadable in this process";
         }
     }
 }

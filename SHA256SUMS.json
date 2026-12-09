@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-09T07:44Z",
+ "generated_at": "2026-12-09T08:37Z",
  "root": "universal-autodesk",
  "excludes": [
   "SHA256SUMS.json",
@@ -10,8 +10,8 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "file_count": 95,
- "total_bytes": 4154531,
+ "file_count": 101,
+ "total_bytes": 4172191,
  "files": [
   {
    "path": "HANDOVER.md",
@@ -245,13 +245,23 @@
   },
   {
    "path": "native/README.md",
-   "bytes": 8508,
-   "sha256": "705ba62835bf939a98fc8b31ea4cb8c682cba9bb24d2bbbaf25ea659c149f530"
+   "bytes": 8587,
+   "sha256": "30b16147c6a195e7457df8534587881cad0e3ebb785d7545de7cef53b630ba97"
+  },
+  {
+   "path": "native/REAL-FILES.md",
+   "bytes": 6762,
+   "sha256": "6513ad7d4805f7b908098ec4209c6838659bb497b1d86887f446474c423091b5"
   },
   {
    "path": "native/civil3d/AdskScene.Civil3D.csproj",
-   "bytes": 776,
-   "sha256": "cb1d39fd4f2ff850dc567824269fca418351adbb6acea43ef690008f2f672419"
+   "bytes": 811,
+   "sha256": "4dab9e935206c3b0e44d46b7ded9643edc7d865810b1250cc137f82a6cbc0c39"
+  },
+  {
+   "path": "native/civil3d/Probe.cs",
+   "bytes": 1066,
+   "sha256": "daa1311805611b104b8654b3c84e11d064f59f527621114793cc27b57d5f8dba"
   },
   {
    "path": "native/civil3d/Reader.cs",
@@ -260,8 +270,8 @@
   },
   {
    "path": "native/contract/Scene.cs",
-   "bytes": 8963,
-   "sha256": "7da7c4b01f1365dc71deb4f7c51b5d5e19eb80a261a32033080552cc8ea2eebe"
+   "bytes": 12071,
+   "sha256": "9c0bbfd821fdae518f26287da98e555cc7db05db7510be6fdf0c5440fad48f65"
   },
   {
    "path": "native/contract/SceneContract.csproj",
@@ -285,8 +295,13 @@
   },
   {
    "path": "native/inventor/AdskScene.Inventor.csproj",
-   "bytes": 590,
-   "sha256": "78e9f162b4007fc835f06eb57051328b912da1a2553045771997295c550afd9c"
+   "bytes": 625,
+   "sha256": "3231b64285c64c4125a9dd4e7ee63dacc6aa6f36d04ee9f7fc19c02195e03eac"
+  },
+  {
+   "path": "native/inventor/Probe.cs",
+   "bytes": 1013,
+   "sha256": "47653236a0a353fd512d12ce38817953c4fcfa68e985ea621f9201a5895d6bbc"
   },
   {
    "path": "native/inventor/Reader.cs",
@@ -295,8 +310,13 @@
   },
   {
    "path": "native/max/AdskScene.Max.csproj",
-   "bytes": 675,
-   "sha256": "d3c7b91f17139a1f11557d294ea52ad11586c790ca5cf0f1f5fddef43a5bd151"
+   "bytes": 710,
+   "sha256": "8bed99a96186b8146bca9555fda94805da2fece7f82c6995a9812a073352ec85"
+  },
+  {
+   "path": "native/max/Probe.cs",
+   "bytes": 967,
+   "sha256": "28ac9a604017031fc9e0ccb548244fd07f96a9d5f014dba07f8e5432037b3bc4"
   },
   {
    "path": "native/max/Reader.cs",
@@ -305,8 +325,13 @@
   },
   {
    "path": "native/navisworks/AdskScene.Navisworks.csproj",
-   "bytes": 697,
-   "sha256": "0c30d666c52af871654f9a7cbda8045064e466ddd8871d469ba5a2b79d178d47"
+   "bytes": 732,
+   "sha256": "a9437e197ea1e234723e74ef1d5f047d518b0e6d7420a469629c5bd08da149d6"
+  },
+  {
+   "path": "native/navisworks/Probe.cs",
+   "bytes": 1013,
+   "sha256": "b65ccf76fed7aeeb3f3eba7af5aebd410d4db86bdfb43f7da28dc01772099e29"
   },
   {
    "path": "native/navisworks/Reader.cs",
@@ -315,8 +340,8 @@
   },
   {
    "path": "native/registry.py",
-   "bytes": 12285,
-   "sha256": "dc0c5aa8d3f2c9d2da0e1e1a383b0744902556b0cbb9aa0824d710081b0f8136"
+   "bytes": 13334,
+   "sha256": "9d90ee35720e8ef3bea60aef3c550b6d49d4e975635a4a5ab9b4fb8013f26e4a"
   },
   {
    "path": "native/revit-appbundle/Contents/AdskScene.Revit.addin",
@@ -350,8 +375,13 @@
   },
   {
    "path": "native/revit/AdskScene.Revit.csproj",
-   "bytes": 866,
-   "sha256": "20c9ac91694de23ba570057930ceaa26b5f42737bc8bd1289edc1a61c71eda0d"
+   "bytes": 901,
+   "sha256": "a8f01f9d157616995d6b85e7ebbe826f958c20518cd158883b7afa35774a38b7"
+  },
+  {
+   "path": "native/revit/Probe.cs",
+   "bytes": 953,
+   "sha256": "a270c1bbdf5fe99019e336848f16f95b6353ba84087b5034f4b163f5f5a60993"
   },
   {
    "path": "native/revit/Reader.cs",
@@ -365,8 +395,8 @@
   },
   {
    "path": "native/tests/test_registry.py",
-   "bytes": 5491,
-   "sha256": "1db92f8b28d3c26571ec571ae48cc781cf01245567dede1225f58ca8658b496b"
+   "bytes": 6966,
+   "sha256": "0adcbef57df49f087853618c8895c201e9a1eec5f28241ead764720646183a9f"
   },
   {
    "path": "native/tools/api-dump/ApiDump.csproj",

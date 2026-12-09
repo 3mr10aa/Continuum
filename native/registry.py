@@ -59,7 +59,7 @@ class ProductNotInstalled(Exception):
         self.probed = probed
         Exception.__init__(
             self,
-            "%s is not installed on this machine: %s was not found (probed: %s). "
+            "%s is not available to this process: %s (probed: %s). "
             "Nothing was read; this is a refusal, not an empty scene."
             % (product, missing, probed),
         )
@@ -104,6 +104,7 @@ PROGRAMS = {
         "product": "Inventor",
         "assembly": "AdskScene.Inventor.dll",
         "type": "AdskScene.Inventor.Reader",
+        "probe": "AdskScene.Inventor.Probe",
         "runtime": "net8.0",
         "language": "C# / .NET 8 against Autodesk.Inventor.Interop",
         "compiled_against": "Autodesk.Inventor.Interop, NuGet TylerWarner.Inventor.Api.Interop 2026.4.1",
@@ -114,6 +115,7 @@ PROGRAMS = {
         "product": "Revit",
         "assembly": "AdskScene.Revit.dll",
         "type": "AdskScene.Revit.Reader",
+        "probe": "AdskScene.Revit.Probe",
         "runtime": "net8.0-windows7.0",
         "language": "C# / .NET 8 against RevitAPI.dll",
         "compiled_against": "RevitAPI.dll + RevitAPIUI.dll, NuGet Nice3point.Revit.Api.RevitAPI(-UI) 2026.4.0",
@@ -124,6 +126,7 @@ PROGRAMS = {
         "product": "Civil 3D",
         "assembly": "AdskScene.Civil3D.dll",
         "type": "AdskScene.Civil3D.Reader",
+        "probe": "AdskScene.Civil3D.Probe",
         "runtime": "net8.0-windows7.0",
         "language": "C# / .NET 8 against AeccDbMgd.dll (Civil 3D's own object model)",
         "compiled_against": "AeccDbMgd/AecBaseMgd (NuGet Civil3D.NET 13.8.1516) + acdbmgd/acCoreMgd (AutoCAD.NET.Model/Core 25.0.0)",
@@ -134,6 +137,7 @@ PROGRAMS = {
         "product": "Navisworks",
         "assembly": "AdskScene.Navisworks.dll",
         "type": "AdskScene.Navisworks.Reader",
+        "probe": "AdskScene.Navisworks.Probe",
         "runtime": "net48",
         "language": "C# / .NET Framework 4.8 against Autodesk.Navisworks.Api.dll",
         "compiled_against": "Autodesk.Navisworks.Api.dll, NuGet Speckle.Navisworks.API 2026.0.1",
@@ -144,6 +148,7 @@ PROGRAMS = {
         "product": "3ds Max",
         "assembly": "AdskScene.Max.dll",
         "type": "AdskScene.Max.Reader",
+        "probe": "AdskScene.Max.Probe",
         "runtime": "net48",
         "language": "C# / .NET Framework 4.8 against Autodesk.Max.dll",
         "compiled_against": "Autodesk.Max.dll, NuGet 3dsMax_API_x64 2022.0.2",
@@ -208,8 +213,8 @@ def _assembly_path(entry):
     return hits[0] if hits else None
 
 
-def _load(entry):
-    """Return the .NET Reader type, or raise HostUnavailable saying why not."""
+def _load(entry, type_name=None):
+    """Return a .NET type from the entry's assembly, or raise HostUnavailable."""
     root = _dotnet_root()
     if root is None:
         raise HostUnavailable(entry["product"],
@@ -239,10 +244,11 @@ def _load(entry):
         )
     import clr
     from System import Activator
-    reader = asm.GetType(entry["type"])
-    if reader is None:
-        raise HostUnavailable(entry["product"], "%s has no type %s" % (entry["assembly"], entry["type"]))
-    return reader
+    wanted = type_name or entry["type"]
+    found = asm.GetType(wanted)
+    if found is None:
+        raise HostUnavailable(entry["product"], "%s has no type %s" % (entry["assembly"], wanted))
+    return found
 
 
 def _inner(exc):
@@ -258,9 +264,25 @@ def _inner(exc):
 
 
 def _call_dotnet(program, entry, path):
+    # Ask the Probe first: it is the one type in the assembly that touches no
+    # product type, so on a host without the product the answer is a named
+    # refusal instead of a FileNotFoundException from loading the Reader type.
+    probe_type = entry.get("probe")
+    if probe_type:
+        probe = _load(entry, probe_type)
+        try:
+            missing = probe.GetMethod("Check").Invoke(None, None)
+        except Exception as exc:
+            raise HostUnavailable(
+                entry["product"],
+                "%s.Check() threw before it could answer: %s" % (probe_type, _inner(exc)),
+            )
+        if missing is not None:
+            probed = probe.GetMethod("Probed").Invoke(None, None)
+            raise ProductNotInstalled(program, entry["product"], str(missing), str(probed))
     reader = _load(entry)
-    # Check() is a static method that answers "is the product here?" without
-    # touching any product type, so it can be asked from any host.
+    # Reader.Check() answers the question the probe cannot: the assemblies are
+    # here, but is the product actually running in this process?
     check = reader.GetMethod("Check")
     try:
         missing = check.Invoke(None, None)

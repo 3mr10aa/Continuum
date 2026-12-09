@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Reader.cs" />
+    <Compile Include="Probe.cs" />
     <ProjectReference Include="../contract/SceneContract.csproj" />
     <PackageReference Include="TylerWarner.Inventor.Api.Interop" Version="2026.4.1" />
   </ItemGroup>

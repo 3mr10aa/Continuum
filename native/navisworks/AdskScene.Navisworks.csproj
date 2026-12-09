@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Reader.cs" />
+    <Compile Include="Probe.cs" />
     <ProjectReference Include="../contract/SceneContract.csproj" />
     <PackageReference Include="Speckle.Navisworks.API" Version="2026.0.1" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />

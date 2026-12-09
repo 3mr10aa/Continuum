@@ -19,6 +19,39 @@ import registry  # noqa: E402
 DOTNET_PROGRAMS = ["3dsmax", "civil3d_native", "inventor", "navisworks", "revit"]
 
 
+class Probes(unittest.TestCase):
+    """The refusal must come from a type that loads no product type.
+
+    The Reader types hold members typed by their product, so asking the Reader
+    type itself made the runtime resolve RevitAPI before Check() could answer:
+    on this host that surfaced as a FileNotFoundException wrapped in
+    HostUnavailable, which names a file and not the product. Each assembly now
+    carries a Probe that touches only the contract, and the registry asks it
+    first. These tests hold that shape in place.
+    """
+
+    def test_each_dotnet_program_declares_a_probe_type(self):
+        for program in DOTNET_PROGRAMS:
+            entry = registry.PROGRAMS[program]
+            self.assertIn("probe", entry, program)
+            self.assertTrue(entry["probe"].endswith(".Probe"), program)
+
+    def test_each_dotnet_program_refuses_by_product_name_not_by_host(self):
+        import tempfile
+        handle, path = tempfile.mkstemp(suffix=".bin")
+        os.close(handle)
+        try:
+            for program in DOTNET_PROGRAMS:
+                with self.assertRaises(registry.ProductNotInstalled, msg=program) as caught:
+                    registry.read(path, program=program)
+                exc = caught.exception
+                self.assertEqual(exc.product, registry.PROGRAMS[program]["product"])
+                self.assertTrue(exc.probed, program)
+                self.assertIn("=", exc.probed)
+        finally:
+            os.unlink(path)
+
+
 class Declarations(unittest.TestCase):
     def test_every_program_the_task_names_is_declared(self):
         for program in ["revit", "inventor", "navisworks", "3dsmax", "fusion",

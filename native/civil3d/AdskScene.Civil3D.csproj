@@ -10,6 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Reader.cs" />
+    <Compile Include="Probe.cs" />
     <ProjectReference Include="../contract/SceneContract.csproj" />
     <PackageReference Include="Civil3D.NET" Version="13.8.1516" />
     <PackageReference Include="AutoCAD.NET.Model" Version="25.0.0" />
