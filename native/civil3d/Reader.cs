@@ -132,18 +132,24 @@ namespace AdskScene.Civil3D
                 counts["pipe_networks"] = civ.GetPipeNetworkIds().Count;
 
                 // A DWG records the format it was saved in, not the Civil 3D year that
-                // wrote it, so the year is reported as unknown and the format is given.
+                // wrote it. Checked, not assumed: Autodesk.Civil.CivilVersion names the
+                // years (Civil2009..Civil2026) but in AeccDbMgd 13.8 the only public
+                // member that returns it is DeprecatedVersionAttribute, an API-deprecation
+                // marker; no CivilDocument or database-object property exposes the
+                // drawing's version. So the year is reported as unknown, with the DWG
+                // format named so the field still carries something checkable.
                 string programVersion;
                 try
                 {
                     DwgVersion savedAs = acadDoc.Database.OriginalFileSavedByVersion;
-                    programVersion = "unknown: the drawing does not record the Civil 3D year (DWG format " +
-                                     savedAs.ToString() + ")";
+                    programVersion = "unknown: no reachable accessor for the Civil 3D year " +
+                                     "(Autodesk.Civil.CivilVersion is returned only by DeprecatedVersionAttribute); " +
+                                     "the drawing's DWG format is " + savedAs.ToString();
                 }
                 catch (Exception ex)
                 {
-                    programVersion = "unknown: the drawing does not record the Civil 3D year (" +
-                                     ex.GetType().Name + ")";
+                    programVersion = "unknown: no reachable accessor for the Civil 3D year (" +
+                                     ex.GetType().Name + " while reading the DWG format)";
                 }
                 warnings.Add(new Dictionary<string, object>
                 {
