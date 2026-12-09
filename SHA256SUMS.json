@@ -1,14 +1,16 @@
 {
- "generated_at": "2026-12-09T06:15Z",
+ "generated_at": "2026-12-09T06:19Z",
  "root": "universal-autodesk",
  "excludes": [
   "SHA256SUMS.json",
   "SHA256SUMS.txt",
   "*.pyc",
-  "__pycache__/"
+  "__pycache__/",
+  "native/*/bin/",
+  "native/*/obj/"
  ],
- "file_count": 67,
- "total_bytes": 4043931,
+ "file_count": 88,
+ "total_bytes": 4129494,
  "files": [
   {
    "path": "HANDOVER.md",
@@ -37,8 +39,8 @@
   },
   {
    "path": "autodesk-api-languages-table.md",
-   "bytes": 14506,
-   "sha256": "2b4484eef3d4a55d1fb0445e0a339af52e738ed127e7a1dd5014ca7ec78a373f"
+   "bytes": 17889,
+   "sha256": "cd6cc750c26ac2b11dfeb29077bc9bbdbdf6a82d8f47911b78fa85471b564f97"
   },
   {
    "path": "civil3d-reader/README.md",
@@ -239,6 +241,111 @@
    "path": "maya-reader/tests/test_maya_ma.py",
    "bytes": 9054,
    "sha256": "748d2038d3364930ba9e430b620f843ff0347b8d519803237dfabedad8330ab5"
+  },
+  {
+   "path": "native/README.md",
+   "bytes": 6051,
+   "sha256": "78263d4de9ea2f56098881f73c20777c9996a27e579e2a36ec53ba84d440644a"
+  },
+  {
+   "path": "native/civil3d/AdskScene.Civil3D.csproj",
+   "bytes": 776,
+   "sha256": "cb1d39fd4f2ff850dc567824269fca418351adbb6acea43ef690008f2f672419"
+  },
+  {
+   "path": "native/civil3d/Reader.cs",
+   "bytes": 8037,
+   "sha256": "0ee92480e8ab2ab5f401e47a83e9fd3a6112225f4587810264e5d6c38869943a"
+  },
+  {
+   "path": "native/contract/Scene.cs",
+   "bytes": 8963,
+   "sha256": "7da7c4b01f1365dc71deb4f7c51b5d5e19eb80a261a32033080552cc8ea2eebe"
+  },
+  {
+   "path": "native/contract/SceneContract.csproj",
+   "bytes": 304,
+   "sha256": "dbd691858622f6657db05b6457e402a8ce5471f86f86f5f427ff0f25ffdacef9"
+  },
+  {
+   "path": "native/evidence/build-log.txt",
+   "bytes": 1394,
+   "sha256": "d909a075fb428cb27be51cc149129b2f13c3067a776fc47fac7f54b7ec168f2b"
+  },
+  {
+   "path": "native/evidence/refusals.txt",
+   "bytes": 3065,
+   "sha256": "5fcd9e5677b3f8ebf67a0e922a85a4a4bb9c086d5e2b3a2bb896b5626e246de3"
+  },
+  {
+   "path": "native/evidence/test-run-registry.txt",
+   "bytes": 1163,
+   "sha256": "ad0b7a337410c8a6d2084927f511af4aee2bbd2ca9a3b1c9b4207cdb3b46d5d8"
+  },
+  {
+   "path": "native/inventor/AdskScene.Inventor.csproj",
+   "bytes": 590,
+   "sha256": "78e9f162b4007fc835f06eb57051328b912da1a2553045771997295c550afd9c"
+  },
+  {
+   "path": "native/inventor/Reader.cs",
+   "bytes": 8996,
+   "sha256": "ba4348ec2c1eb76a1b92221b2bd69ae590e829334e915449d7c90a4c00aedab8"
+  },
+  {
+   "path": "native/max/AdskScene.Max.csproj",
+   "bytes": 675,
+   "sha256": "d3c7b91f17139a1f11557d294ea52ad11586c790ca5cf0f1f5fddef43a5bd151"
+  },
+  {
+   "path": "native/max/Reader.cs",
+   "bytes": 5734,
+   "sha256": "47081d5911a58523ceced0c38a5c785ab7eff9bdf375023be9d6486a3e7cf2c7"
+  },
+  {
+   "path": "native/navisworks/AdskScene.Navisworks.csproj",
+   "bytes": 697,
+   "sha256": "0c30d666c52af871654f9a7cbda8045064e466ddd8871d469ba5a2b79d178d47"
+  },
+  {
+   "path": "native/navisworks/Reader.cs",
+   "bytes": 6177,
+   "sha256": "57be2a1ce8379ad07f2f1ed360fa53917e20864c02b8a608f0451ec3f7e8001f"
+  },
+  {
+   "path": "native/registry.py",
+   "bytes": 12285,
+   "sha256": "dc0c5aa8d3f2c9d2da0e1e1a383b0744902556b0cbb9aa0824d710081b0f8136"
+  },
+  {
+   "path": "native/revit/AdskScene.Revit.csproj",
+   "bytes": 774,
+   "sha256": "137bd5bf443e988af11a0bdeb1dd16ea6b10e08344d1ce5095e125ea6e6bf7fe"
+  },
+  {
+   "path": "native/revit/Reader.cs",
+   "bytes": 6386,
+   "sha256": "85197714000971a8a9dd9fa82d3dc9f5f7e642f033aa99c529982378c4a4298d"
+  },
+  {
+   "path": "native/revit/RevitApp.cs",
+   "bytes": 4160,
+   "sha256": "a6d61402e7efdf76c123dcf6c0ba6f9d39c9a80ae924ee4c98dd594e1082d48f"
+  },
+  {
+   "path": "native/tests/test_registry.py",
+   "bytes": 3581,
+   "sha256": "5bdf27b3114a457081f28dc005801dbf0738036a5a4d79eb2425bcc9b9c0e322"
+  },
+  {
+   "path": "native/tools/api-dump/ApiDump.csproj",
+   "bytes": 312,
+   "sha256": "079a92d9bac640e0bab0915f48043196d509acd5e5104b002fd869ee58752790"
+  },
+  {
+   "path": "native/tools/api-dump/Program.cs",
+   "bytes": 2060,
+   "sha256": "a89e217e31abf3b05acbf5273ce7434a759ef76bcf87ff6d0de02a4628b1751f"
   },
   {
    "path": "reference/ALIGNMENT.md",

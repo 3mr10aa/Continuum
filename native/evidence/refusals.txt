@@ -1,0 +1,26 @@
+revit          HostUnavailable: entry point for 'Revit' cannot be called from this host: AdskScene.Revit.dll.Check() threw before it could answer: Could not load file or assembly 'RevitAPI, Version=26.4.0.0, Culture=neutral, PublicKeyToken=null'. The system cannot find the file specified.
+
+File name: 'RevitAPI, Version=26.4.0.0, Culture=neutral, PublicKeyToken=null'
+   at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr). Nothing was read; this is a refusal, not an empty scene.
+
+inventor       ProductNotInstalled: Inventor is not installed on this machine: Autodesk.Inventor.Interop was not found (probed: Autodesk.Inventor.Interop=missing). Nothing was read; this is a refusal, not an empty scene.
+
+civil3d_native HostUnavailable: entry point for 'Civil 3D' cannot be called from this host: AdskScene.Civil3D.dll.Check() threw before it could answer: Could not load file or assembly 'accoremgd, Version=25.0.0.0, Culture=neutral, PublicKeyToken=null'. The system cannot find the file specified.
+
+File name: 'accoremgd, Version=25.0.0.0, Culture=neutral, PublicKeyToken=null'
+   at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr). Nothing was read; this is a refusal, not an empty scene.
+
+navisworks     HostUnavailable: entry point for 'Navisworks' cannot be called from this host: AdskScene.Navisworks.dll.Check() threw before it could answer: Could not load file or assembly '/home/sandbox/universal-autodesk/native/navisworks/bin/Debug/net48/Autodesk.Navisworks.Api.dll'. An attempt was made to load a program with an incorrect format.
+
+File name: '/home/sandbox/universal-autodesk/native/navisworks/bin/Debug/net48/Autodesk.Navisworks.Api.dll'
+   at System.Runtime.Loader.AssemblyLoadContext.LoadFromAssemblyPath(String assemblyPath)
+   at System.Reflection.Assembly.LoadFrom(String assemblyFile)
+   at System.Reflection.Assembly.LoadFromResolveHandler(Object sender, ResolveEventArgs args)
+   at System.Runtime.Loader.AssemblyLoadContext.InvokeResolveEvent(ResolveEventHandler eventHandler, RuntimeAssembly assembly, String name). Nothing was read; this is a refusal, not an empty scene.
+
+3dsmax         ProductNotInstalled: 3ds Max is not installed on this machine: 3ds Max host (GlobalInterface.Instance is null) was not found (probed: Autodesk.Max=present). Nothing was read; this is a refusal, not an empty scene.
+
+fusion         NoEntryPoint: no entry point for 'fusion': Fusion's API is Python that only exists inside a running Fusion (adsk.core/adsk.fusion are injected into Fusion's own interpreter). There is no assembly to compile against and no public file reader, so there is nothing here that could be built or run. (programs with an entry point: 3dsmax, civil3d_landxml, civil3d_native, inventor, maya, navisworks, revit)
+

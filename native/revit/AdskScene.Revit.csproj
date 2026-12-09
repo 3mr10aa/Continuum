@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows7.0</TargetFramework>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>AdskScene.Revit</AssemblyName>
+    <RootNamespace>AdskScene.Revit</RootNamespace>
+    <Nullable>disable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Reader.cs" />
+    <Compile Include="RevitApp.cs" />
+    <ProjectReference Include="../contract/SceneContract.csproj" />
+    <PackageReference Include="Nice3point.Revit.Api.RevitAPI" Version="2026.4.0" />
+    <PackageReference Include="Nice3point.Revit.Api.RevitAPIUI" Version="2026.4.0" />
+  </ItemGroup>
+</Project>

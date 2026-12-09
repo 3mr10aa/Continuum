@@ -1,0 +1,7 @@
+# build output: the manifest covers source, not what a compiler emitted
+native/*/bin/
+native/*/obj/
+native/tools/*/bin/
+native/tools/*/obj/
+**/__pycache__/
+*.pyc

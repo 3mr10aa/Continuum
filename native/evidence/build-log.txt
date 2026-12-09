@@ -1,0 +1,30 @@
+  SceneContract -> /home/sandbox/universal-autodesk/native/contract/bin/Debug/netstandard2.0/AdskScene.Contract.dll
+  AdskScene.Inventor -> /home/sandbox/universal-autodesk/native/inventor/bin/Debug/net8.0/AdskScene.Inventor.dll
+Build succeeded.
+    0 Warning(s)
+    0 Error(s)
+
+  SceneContract -> /home/sandbox/universal-autodesk/native/contract/bin/Debug/netstandard2.0/AdskScene.Contract.dll
+  AdskScene.Revit -> /home/sandbox/universal-autodesk/native/revit/bin/Debug/net8.0-windows7.0/AdskScene.Revit.dll
+Build succeeded.
+    0 Warning(s)
+    0 Error(s)
+
+  SceneContract -> /home/sandbox/universal-autodesk/native/contract/bin/Debug/netstandard2.0/AdskScene.Contract.dll
+  AdskScene.Civil3D -> /home/sandbox/universal-autodesk/native/civil3d/bin/Debug/net8.0-windows7.0/AdskScene.Civil3D.dll
+Build succeeded.
+    0 Warning(s)
+    0 Error(s)
+
+  SceneContract -> /home/sandbox/universal-autodesk/native/contract/bin/Debug/netstandard2.0/AdskScene.Contract.dll
+  AdskScene.Navisworks -> /home/sandbox/universal-autodesk/native/navisworks/bin/Debug/net48/AdskScene.Navisworks.dll
+Build succeeded.
+    0 Warning(s)
+    0 Error(s)
+
+  SceneContract -> /home/sandbox/universal-autodesk/native/contract/bin/Debug/netstandard2.0/AdskScene.Contract.dll
+  AdskScene.Max -> /home/sandbox/universal-autodesk/native/max/bin/Debug/net48/AdskScene.Max.dll
+Build succeeded.
+    0 Warning(s)
+    0 Error(s)
+

@@ -1,0 +1,18 @@
+test_each_dotnet_program_declares_its_assembly_and_type (test_registry.Declarations) ... ok
+test_every_program_the_task_names_is_declared (test_registry.Declarations) ... ok
+test_fusion_is_declared_with_no_entry_point_and_a_reason (test_registry.Declarations) ... ok
+test_extensions_map_to_their_program (test_registry.Extensions) ... ok
+test_each_dotnet_entry_point_refuses_by_name (test_registry.Refusals) ... ok
+test_fusion_raises_no_entry_point_naming_the_reason (test_registry.Refusals) ... ok
+test_unknown_extension_raises_rather_than_guessing (test_registry.Refusals) ... ok
+test_unknown_program_raises_no_entry_point (test_registry.Refusals) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 0.246s
+
+OK
+3dsmax         3ds Max is not installed on this machine: 3ds Max host (GlobalInterface
+civil3d_native entry point for 'Civil 3D' cannot be called from this host: AdskScene
+inventor       Inventor is not installed on this machine: Autodesk
+navisworks     entry point for 'Navisworks' cannot be called from this host: AdskScene
+revit          entry point for 'Revit' cannot be called from this host: AdskScene

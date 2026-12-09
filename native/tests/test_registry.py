@@ -1,0 +1,84 @@
+"""The registry refuses by name, and never answers with an empty scene.
+
+Every test here runs the real registry against the real built entry points on
+this machine, where no Autodesk product is installed. What it proves: each
+program that has an entry point is reached, and the answer is a named refusal.
+What it does not prove: that any reader reads a file inside its product.
+"""
+
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+NATIVE = os.path.dirname(HERE)
+sys.path.insert(0, NATIVE)
+
+import registry  # noqa: E402
+
+DOTNET_PROGRAMS = ["3dsmax", "civil3d_native", "inventor", "navisworks", "revit"]
+
+
+class Declarations(unittest.TestCase):
+    def test_every_program_the_task_names_is_declared(self):
+        for program in ["revit", "inventor", "navisworks", "3dsmax", "fusion",
+                        "civil3d_native", "civil3d_landxml", "maya"]:
+            self.assertIn(program, registry.PROGRAMS)
+
+    def test_each_dotnet_program_declares_its_assembly_and_type(self):
+        for program in DOTNET_PROGRAMS:
+            entry = registry.PROGRAMS[program]
+            self.assertEqual(entry["kind"], "dotnet")
+            self.assertTrue(entry["assembly"].endswith(".dll"), program)
+            self.assertTrue(entry["type"].startswith("AdskScene."), program)
+            self.assertFalse(entry["run_inside_product"], program)
+            self.assertTrue(entry["compiled_against"], program)
+
+    def test_fusion_is_declared_with_no_entry_point_and_a_reason(self):
+        entry = registry.PROGRAMS["fusion"]
+        self.assertEqual(entry["kind"], "none")
+        self.assertIn("Fusion", entry["reason"])
+
+
+class Refusals(unittest.TestCase):
+    def test_unknown_program_raises_no_entry_point(self):
+        with self.assertRaises(registry.NoEntryPoint) as caught:
+            registry.read("x.rvt", program="not-a-program")
+        self.assertIn("no entry point", str(caught.exception))
+
+    def test_fusion_raises_no_entry_point_naming_the_reason(self):
+        with self.assertRaises(registry.NoEntryPoint) as caught:
+            registry.read("bracket.f3d")
+        self.assertIn("Fusion", str(caught.exception))
+        self.assertIn("adsk.core", str(caught.exception))
+
+    def test_unknown_extension_raises_rather_than_guessing(self):
+        with self.assertRaises(registry.NoEntryPoint):
+            registry.read("mystery.zzz")
+
+    def test_each_dotnet_entry_point_refuses_by_name(self):
+        seen = {}
+        for program in DOTNET_PROGRAMS:
+            entry = registry.PROGRAMS[program]
+            with self.assertRaises((registry.ProductNotInstalled, registry.HostUnavailable)) as caught:
+                registry.read("sample", program=program)
+            message = str(caught.exception)
+            self.assertIn(entry["product"], message, program)
+            self.assertIn("refusal, not an empty scene", message, program)
+            seen[program] = message
+        # one line per program for the record, in the run log
+        for program in DOTNET_PROGRAMS:
+            print("%-14s %s" % (program, seen[program].split(".")[0]))
+
+
+class Extensions(unittest.TestCase):
+    def test_extensions_map_to_their_program(self):
+        self.assertEqual(registry.BY_EXTENSION[".rvt"], "revit")
+        self.assertEqual(registry.BY_EXTENSION[".iam"], "inventor")
+        self.assertEqual(registry.BY_EXTENSION[".nwd"], "navisworks")
+        self.assertEqual(registry.BY_EXTENSION[".max"], "3dsmax")
+        self.assertEqual(registry.BY_EXTENSION[".f3d"], "fusion")
+
+
+if __name__ == "__main__":
+    unittest.main()
