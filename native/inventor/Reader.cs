@@ -24,7 +24,6 @@ namespace AdskScene.Inventor
     public sealed class Reader : ISceneReader
     {
         public const string ProductName = "Inventor";
-        public const string ProductVersion = "2026 (interop assembly version is whatever the install provides)";
 
         /// <summary>The assembly a machine must have for this reader to work.</summary>
         public static readonly string[] Assemblies = { "Autodesk.Inventor.Interop" };
@@ -80,6 +79,32 @@ namespace AdskScene.Inventor
             var unparsed = new List<object>();
             var warnings = new List<object>();
 
+            // The year comes from the document, never from this build.
+            string programVersion = null;
+            try
+            {
+                SoftwareVersion created = doc.SoftwareVersionCreated;
+                if (created != null) programVersion = created.DisplayName;
+            }
+            catch (Exception ex)
+            {
+                warnings.Add(new Dictionary<string, object>
+                {
+                    { "kind", "program_version" },
+                    { "id", "document" },
+                    { "detail", ex.GetType().Name + ": " + ex.Message },
+                });
+            }
+            if (string.IsNullOrEmpty(programVersion))
+            {
+                programVersion = "unknown: the document does not state which Inventor version created it";
+                warnings.Add(new Dictionary<string, object>
+                {
+                    { "kind", "program_version_unknown" },
+                    { "detail", programVersion },
+                });
+            }
+
             counts["documents_opened"] = 1;
             counts["document_type"] = doc.DocumentType.ToString();
 
@@ -129,7 +154,7 @@ namespace AdskScene.Inventor
             var scene = new Scene
             {
                 Program = "inventor",
-                ProgramVersion = ProductVersion,
+                ProgramVersion = programVersion,
                 Language = "C# / .NET 8 against the Inventor COM interop (Inventor API)",
                 SceneFormat = "Inventor document (.ipt/.iam/.idw/.ipn) opened by Inventor itself",
                 File = file,

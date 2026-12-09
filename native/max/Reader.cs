@@ -22,7 +22,6 @@ namespace AdskScene.Max
     public sealed class Reader : ISceneReader
     {
         public const string ProductName = "3ds Max";
-        public const string ProductVersion = "2022 (managed wrapper)";
 
         public static readonly string[] Assemblies = { "Autodesk.Max" };
 
@@ -76,8 +75,16 @@ namespace AdskScene.Max
             counts["root_children"] = root.NumberOfChildren;
             counts["unparsed"] = unparsed.Count;
 
+            // The managed API exposes no file version for the scene, so the year is
+            // reported as unknown rather than filled with the build's year.
+            const string programVersion = "unknown: the 3ds Max managed API does not expose the scene file's Max year";
             var warnings = new List<object>
             {
+                new Dictionary<string, object>
+                {
+                    { "kind", "program_version_unknown" },
+                    { "detail", programVersion },
+                },
                 new Dictionary<string, object>
                 {
                     { "kind", "scene_identity" },
@@ -93,7 +100,7 @@ namespace AdskScene.Max
             var scene = new Scene
             {
                 Program = "3dsmax",
-                ProgramVersion = ProductVersion,
+                ProgramVersion = programVersion,
                 Language = "C# / .NET Framework 4.8 against the 3ds Max managed API (Autodesk.Max.dll)",
                 SceneFormat = "3ds Max scene (.max) loaded in 3ds Max",
                 File = file,

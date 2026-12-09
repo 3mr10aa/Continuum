@@ -71,6 +71,31 @@ class Refusals(unittest.TestCase):
             print("%-14s %s" % (program, seen[program].split(".")[0]))
 
 
+class NoDefaultYear(unittest.TestCase):
+    """Amr's rule: the year comes from the file, never from the build.
+
+    A reader that writes a literal year into program_version is answering with a
+    release that may not be the one executing. This scans the sources so the rule
+    cannot drift back in silently.
+    """
+
+    def test_no_reader_writes_a_literal_year_into_the_reply(self):
+        import glob
+        import re
+        pattern = re.compile(r'ProgramVersion\s*=\s*"\d{4}')
+        const = re.compile(r'ProductVersion\s*=\s*"')
+        for path in sorted(glob.glob(os.path.join(NATIVE, "*", "Reader.cs"))):
+            source = open(path).read()
+            self.assertIsNone(pattern.search(source), path)
+            self.assertIsNone(const.search(source), path)
+
+    def test_every_unknown_year_says_unknown(self):
+        import glob
+        for path in sorted(glob.glob(os.path.join(NATIVE, "*", "Reader.cs"))):
+            source = open(path).read()
+            self.assertIn("program_version_unknown", source, path)
+
+
 class Extensions(unittest.TestCase):
     def test_extensions_map_to_their_program(self):
         self.assertEqual(registry.BY_EXTENSION[".rvt"], "revit")

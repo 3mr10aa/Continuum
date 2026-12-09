@@ -27,7 +27,6 @@ namespace AdskScene.Civil3D
     public sealed class Reader : ISceneReader
     {
         public const string ProductName = "Civil 3D";
-        public const string ProductVersion = "2026";
 
         public static readonly string[] Assemblies = { "accoremgd", "acdbmgd", "AecBaseMgd", "AeccDbMgd" };
 
@@ -132,6 +131,26 @@ namespace AdskScene.Civil3D
                 }
                 counts["pipe_networks"] = civ.GetPipeNetworkIds().Count;
 
+                // A DWG records the format it was saved in, not the Civil 3D year that
+                // wrote it, so the year is reported as unknown and the format is given.
+                string programVersion;
+                try
+                {
+                    DwgVersion savedAs = acadDoc.Database.OriginalFileSavedByVersion;
+                    programVersion = "unknown: the drawing does not record the Civil 3D year (DWG format " +
+                                     savedAs.ToString() + ")";
+                }
+                catch (Exception ex)
+                {
+                    programVersion = "unknown: the drawing does not record the Civil 3D year (" +
+                                     ex.GetType().Name + ")";
+                }
+                warnings.Add(new Dictionary<string, object>
+                {
+                    { "kind", "program_version_unknown" },
+                    { "detail", programVersion },
+                });
+
                 counts["nodes"] = nodes.Count;
                 counts["unparsed"] = unparsed.Count;
 
@@ -143,7 +162,7 @@ namespace AdskScene.Civil3D
                 var scene = new Scene
                 {
                     Program = "civil3d",
-                    ProgramVersion = ProductVersion,
+                    ProgramVersion = programVersion,
                     Language = "C# / .NET 8 against the Civil 3D .NET API (AeccDbMgd.dll)",
                     SceneFormat = "Civil 3D drawing (.dwg) opened by Civil 3D itself",
                     File = file,

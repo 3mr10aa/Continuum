@@ -26,7 +26,6 @@ namespace AdskScene.Revit
     public sealed class Reader : ISceneReader
     {
         public const string ProductName = "Revit";
-        public const string ProductVersion = "2026";
 
         public static readonly string[] Assemblies = { "RevitAPI" };
 
@@ -117,6 +116,32 @@ namespace AdskScene.Revit
                 }
                 counts["revit_links"] = links.Count;
 
+                // The year comes from the file's own format, never from this build
+                // and never from the running application.
+                string programVersion = null;
+                try
+                {
+                    string probe = !string.IsNullOrEmpty(path) ? path : doc.PathName;
+                    if (!string.IsNullOrEmpty(probe))
+                    {
+                        BasicFileInfo info = BasicFileInfo.Extract(probe);
+                        if (info != null) programVersion = info.Format;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    warnings.Add(Detail("program_version", "document", ex));
+                }
+                if (string.IsNullOrEmpty(programVersion))
+                {
+                    programVersion = "unknown: the document does not state its Revit file format year";
+                    warnings.Add(new Dictionary<string, object>
+                    {
+                        { "kind", "program_version_unknown" },
+                        { "detail", programVersion },
+                    });
+                }
+
                 var file = new Dictionary<string, object>();
                 file["path"] = path;
                 file["name"] = System.IO.Path.GetFileName(path);
@@ -127,7 +152,7 @@ namespace AdskScene.Revit
                 var scene = new Scene
                 {
                     Program = "revit",
-                    ProgramVersion = doc.Application.VersionNumber,
+                    ProgramVersion = programVersion,
                     Language = "C# / .NET 8 against the Revit API (RevitAPI.dll)",
                     SceneFormat = "Revit project (.rvt) or family (.rfa) opened by Revit itself",
                     File = file,

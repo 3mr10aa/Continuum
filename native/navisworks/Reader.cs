@@ -22,7 +22,6 @@ namespace AdskScene.Navisworks
     public sealed class Reader : ISceneReader
     {
         public const string ProductName = "Navisworks";
-        public const string ProductVersion = "2026";
 
         public static readonly string[] Assemblies = { "Autodesk.Navisworks.Api" };
 
@@ -95,6 +94,33 @@ namespace AdskScene.Navisworks
                 Walk(root, "", nodes, unparsed, 0);
             }
 
+            // The year comes from the document's own file version, never from this build.
+            string programVersion = null;
+            string versionWhy = null;
+            try
+            {
+                string name = doc.FileVersion.ToString();
+                const string prefix = "Navisworks";
+                if (name.StartsWith(prefix, StringComparison.Ordinal))
+                    programVersion = name.Substring(prefix.Length);
+                else
+                    versionWhy = "the document reports file version " + name +
+                                 ", which names no year (it was saved in the current version)";
+            }
+            catch (Exception ex)
+            {
+                versionWhy = ex.GetType().Name + ": " + ex.Message;
+            }
+            if (string.IsNullOrEmpty(programVersion))
+            {
+                programVersion = "unknown: " + (versionWhy ?? "the document does not state its Navisworks year");
+                warnings.Add(new Dictionary<string, object>
+                {
+                    { "kind", "program_version_unknown" },
+                    { "detail", programVersion },
+                });
+            }
+
             counts["models"] = modelCount;
             counts["nodes"] = nodes.Count;
             counts["unparsed"] = unparsed.Count;
@@ -108,7 +134,7 @@ namespace AdskScene.Navisworks
             var scene = new Scene
             {
                 Program = "navisworks",
-                ProgramVersion = ProductVersion,
+                ProgramVersion = programVersion,
                 Language = "C# / .NET Framework 4.8 against the Navisworks .NET API (Autodesk.Navisworks.Api.dll)",
                 SceneFormat = "Navisworks document (.nwd/.nwc/.nwf) open in Navisworks",
                 File = file,

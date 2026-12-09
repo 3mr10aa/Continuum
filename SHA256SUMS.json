@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-09T06:20Z",
+ "generated_at": "2026-12-09T06:42Z",
  "root": "universal-autodesk",
  "excludes": [
   "SHA256SUMS.json",
@@ -11,7 +11,7 @@
   "native/revit-appbundle/Contents/*.dll"
  ],
  "file_count": 95,
- "total_bytes": 4140678,
+ "total_bytes": 4147306,
  "files": [
   {
    "path": "HANDOVER.md",
@@ -245,8 +245,8 @@
   },
   {
    "path": "native/README.md",
-   "bytes": 6735,
-   "sha256": "801ffbf35250181d95346895204583596480a3e17c9144218fda8918eec3919f"
+   "bytes": 7870,
+   "sha256": "401931d4e300aeb9a7f8a4bf59e244db9299518225a68c9ad410ae7925db207a"
   },
   {
    "path": "native/civil3d/AdskScene.Civil3D.csproj",
@@ -255,8 +255,8 @@
   },
   {
    "path": "native/civil3d/Reader.cs",
-   "bytes": 8037,
-   "sha256": "0ee92480e8ab2ab5f401e47a83e9fd3a6112225f4587810264e5d6c38869943a"
+   "bytes": 8955,
+   "sha256": "a801c33402968424a6a144fdc114375140d0452938f5b7404568a06856611192"
   },
   {
    "path": "native/contract/Scene.cs",
@@ -290,8 +290,8 @@
   },
   {
    "path": "native/inventor/Reader.cs",
-   "bytes": 8996,
-   "sha256": "ba4348ec2c1eb76a1b92221b2bd69ae590e829334e915449d7c90a4c00aedab8"
+   "bytes": 9908,
+   "sha256": "5dca65fc946b5641302785a52b36bea6e6b19b7cfa61a05618a12f2789581098"
   },
   {
    "path": "native/max/AdskScene.Max.csproj",
@@ -300,8 +300,8 @@
   },
   {
    "path": "native/max/Reader.cs",
-   "bytes": 5734,
-   "sha256": "47081d5911a58523ceced0c38a5c785ab7eff9bdf375023be9d6486a3e7cf2c7"
+   "bytes": 6138,
+   "sha256": "a74e327b1ede703dc89333af4a894ba33df8ffe553d4cd56f015f892aa38f223"
   },
   {
    "path": "native/navisworks/AdskScene.Navisworks.csproj",
@@ -310,8 +310,8 @@
   },
   {
    "path": "native/navisworks/Reader.cs",
-   "bytes": 6177,
-   "sha256": "57be2a1ce8379ad07f2f1ed360fa53917e20864c02b8a608f0451ec3f7e8001f"
+   "bytes": 7317,
+   "sha256": "250adf08de9a1f4a40836001401c3168fbbb1f291a8d90d9901da0a53cd61cd7"
   },
   {
    "path": "native/registry.py",
@@ -355,8 +355,8 @@
   },
   {
    "path": "native/revit/Reader.cs",
-   "bytes": 6895,
-   "sha256": "e4cd34a6929cf47b7c7bb512beeb47ec4a7f73d614b981867a9b7e4ec31bcc13"
+   "bytes": 7979,
+   "sha256": "cbbb0885c7e515b70a3b3fbd202be309edba630693fac7e164152ff00cf5c545"
   },
   {
    "path": "native/revit/RevitApp.cs",
@@ -365,8 +365,8 @@
   },
   {
    "path": "native/tests/test_registry.py",
-   "bytes": 3581,
-   "sha256": "5bdf27b3114a457081f28dc005801dbf0738036a5a4d79eb2425bcc9b9c0e322"
+   "bytes": 4616,
+   "sha256": "538a7eea446b82e91997eecf065f9c9c7d29f137e6515faf5666aa10c7985a77"
   },
   {
    "path": "native/tools/api-dump/ApiDump.csproj",

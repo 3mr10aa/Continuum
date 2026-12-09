@@ -60,6 +60,26 @@ arrives through Autodesk's own bridge (`Autodesk.Forge.DesignAutomation.Revit`
 submitted: see `revit-appbundle/README-for-add-in-line.md` for what a run has to
 show before anyone calls it working.
 
+## The product year comes from the file
+
+No reader carries a default year. `program_version` in the reply is derived from
+the file being read, and when the file does not state a year the field says so in
+words (`"unknown: ..."`) and the same document carries a `program_version_unknown`
+warning. A blank or a build-year would both let a downstream consumer answer with
+a release that is not the one executing.
+
+| Program | Where the year comes from |
+|---|---|
+| Revit | `BasicFileInfo.Extract(path).Format`, the file's own format year |
+| Inventor | `Document.SoftwareVersionCreated.DisplayName`, the version that created the document |
+| Navisworks | `Document.FileVersion` when it names a year (`Navisworks2024` -> `2024`) |
+| Civil 3D | unknown, with the DWG format version in the text: a DWG records the format it was saved in, not the Civil 3D year |
+| 3ds Max | unknown: the managed API exposes no file version for the scene |
+
+Two registry tests hold this: no reader may assign a literal year to
+`program_version` or declare a `ProductVersion` constant, and every reader must
+carry the `program_version_unknown` warning path.
+
 ## Build
 
 ```bash
