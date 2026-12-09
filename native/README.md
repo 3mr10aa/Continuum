@@ -153,9 +153,7 @@ The two Python readers are reached through that same `read(path)`: the module
 named in `PROGRAMS` is loaded under a package name of its own, its document is
 held to the schema, and only the reader's own refusal type becomes
 `FormatRefused`. So `registry.read(".../cube.ma")` returns a scene today, and
-`registry.read(".../x.mb")` raises with the reader's reason. What that proved on
-three real Maya scenes and three real Civil 3D exports is in
-`STATE-OF-THE-LINE.md`.
+`registry.read(".../x.mb")` raises with the reader's reason.
 
 Not proven: that any of the six native entry points reads a real file. That needs
 a machine with
@@ -172,10 +170,7 @@ contract/Scene.cs        ISceneReader, Scene, ProductNotInstalledException, JSON
 registry.py              the server-facing registry: program -> entry point, refuses by name
 tests/test_registry.py   20 tests, run against the real built assemblies
 tools/api-dump/          reads a reference assembly's metadata; every member used in the readers was checked with it
-tools/cross-program.py   hands one file to every program and records each answer
-evidence/                the build log, the refusal messages, the cross-program run
-STATE-OF-THE-LINE.md     eight programs, one row each: entry point, real file, what it proved, what is unproven
-CROSS-PROGRAM.md         the same three files in every program, and why 25 of 27 answers were "no"
+evidence/                the build log and the refusal messages
 <program>/Reader.cs      the entry point: Scene Read(string path)
 revit/RevitApp.cs        the AppBundle entries for the Revit Design Automation route
 ```

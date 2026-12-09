@@ -25,6 +25,7 @@ EXCLUDES = [
     "SHA256SUMS.txt",
     "*.pyc",
     "__pycache__/",
+    "native/internal-notes/",
     "native/*/bin/",
     "native/*/obj/",
     "native/revit-appbundle/Contents/*.dll",
