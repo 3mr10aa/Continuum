@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-09T13:27Z",
+ "generated_at": "2026-12-09T16:25Z",
  "root": "universal-autodesk",
  "excludes": [
   "SHA256SUMS.json",
@@ -10,8 +10,8 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "file_count": 113,
- "total_bytes": 4332914,
+ "file_count": 114,
+ "total_bytes": 4338089,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -353,6 +353,11 @@
    "path": "native/CROSS-PROGRAM.md",
    "bytes": 7524,
    "sha256": "e6f0290d0c6538cd2327f3f6ef9d17e4207069b753915461977e5ec28f33a9a0"
+  },
+  {
+   "path": "native/PRODUCT-STATE.md",
+   "bytes": 5175,
+   "sha256": "311cf8e568648fcfa405c8556b24cd598d7f4a10231fdf46d9addd6113ebb484"
   },
   {
    "path": "native/README.md",
