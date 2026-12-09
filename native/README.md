@@ -74,11 +74,18 @@ a release that is not the one executing.
 | Inventor | `Document.SoftwareVersionCreated.DisplayName`, the version that created the document |
 | Navisworks | `Document.FileVersion` when it names a year (`Navisworks2024` -> `2024`) |
 | Civil 3D | unknown, with the DWG format version in the text: a DWG records the format it was saved in, not the Civil 3D year |
-| 3ds Max | unknown: the managed API exposes no file version for the scene |
+| 3ds Max | `getMaxFileVersionData` through MAXScript (`IGlobal.ExecuteMAXScriptScript`): the file's own version, and the 3ds Max version that saved it |
 
 Two registry tests hold this: no reader may assign a literal year to
 `program_version` or declare a `ProductVersion` constant, and every reader must
 carry the `program_version_unknown` warning path.
+
+For 3ds Max the route is the product's own scripting surface rather than a format
+reader: MAXScript's `getMaxFileVersionData` returns `#(fileVersion, savedBy)`
+(3ds Max 2013 and later), and `year = savedBy/1000 + 1998` follows Autodesk's own
+example - `#(13000, 16000)` is a 3ds Max 2014 file saved as 2011. Source: "MAX
+File Version Access", Autodesk 3ds Max MAXScript Help,
+https://help.autodesk.com/cloudhelp/2024/ENU/MAXScript-Help/files/MAXScript-Tools-and-Interaction/File-Access/3ds-Max-Scene-Files-Access/GUID-F693FDB5-1B1B-4A4D-9C48-ECF91272FD88.html
 
 ## Build
 

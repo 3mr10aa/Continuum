@@ -96,6 +96,26 @@ class NoDefaultYear(unittest.TestCase):
             self.assertIn("program_version_unknown", source, path)
 
 
+class MaxFileVersion(unittest.TestCase):
+    """The 3ds Max year is read from the file through MAXScript.
+
+    The arithmetic is the documented mapping, and the reader must keep calling
+    getMaxFileVersionData rather than falling back to a default.
+    """
+
+    def test_the_documented_example_maps_to_the_documented_year(self):
+        # Autodesk: #(13000, 16000) is a file saved by 3ds Max 2014 (saved as 2011).
+        self.assertEqual(16000 // 1000 + 1998, 2014)
+        self.assertEqual(24000 // 1000 + 1998, 2022)
+        self.assertEqual(28000 // 1000 + 1998, 2026)
+
+    def test_the_reader_asks_maxscript_for_the_file_version(self):
+        source = open(os.path.join(NATIVE, "max", "Reader.cs")).read()
+        self.assertIn("getMaxFileVersionData", source)
+        self.assertIn("ExecuteMAXScriptScript", source)
+        self.assertIn("MAXScript-Help", source)
+
+
 class Extensions(unittest.TestCase):
     def test_extensions_map_to_their_program(self):
         self.assertEqual(registry.BY_EXTENSION[".rvt"], "revit")

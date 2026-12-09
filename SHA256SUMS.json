@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-09T06:42Z",
+ "generated_at": "2026-12-09T07:17Z",
  "root": "universal-autodesk",
  "excludes": [
   "SHA256SUMS.json",
@@ -11,7 +11,7 @@
   "native/revit-appbundle/Contents/*.dll"
  ],
  "file_count": 95,
- "total_bytes": 4147306,
+ "total_bytes": 4152253,
  "files": [
   {
    "path": "HANDOVER.md",
@@ -245,8 +245,8 @@
   },
   {
    "path": "native/README.md",
-   "bytes": 7870,
-   "sha256": "401931d4e300aeb9a7f8a4bf59e244db9299518225a68c9ad410ae7925db207a"
+   "bytes": 8508,
+   "sha256": "705ba62835bf939a98fc8b31ea4cb8c682cba9bb24d2bbbaf25ea659c149f530"
   },
   {
    "path": "native/civil3d/AdskScene.Civil3D.csproj",
@@ -300,8 +300,8 @@
   },
   {
    "path": "native/max/Reader.cs",
-   "bytes": 6138,
-   "sha256": "a74e327b1ede703dc89333af4a894ba33df8ffe553d4cd56f015f892aa38f223"
+   "bytes": 9572,
+   "sha256": "26a0edbad42e50469965d29de38bf90e84a3521c117b99921eb18a9f94cd770c"
   },
   {
    "path": "native/navisworks/AdskScene.Navisworks.csproj",
@@ -365,8 +365,8 @@
   },
   {
    "path": "native/tests/test_registry.py",
-   "bytes": 4616,
-   "sha256": "538a7eea446b82e91997eecf065f9c9c7d29f137e6515faf5666aa10c7985a77"
+   "bytes": 5491,
+   "sha256": "1db92f8b28d3c26571ec571ae48cc781cf01245567dede1225f58ca8658b496b"
   },
   {
    "path": "native/tools/api-dump/ApiDump.csproj",
