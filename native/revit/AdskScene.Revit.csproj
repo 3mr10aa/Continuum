@@ -28,9 +28,12 @@
     <PackageReference Include="Autodesk.Forge.DesignAutomation.Revit" Version="2026.0.0" />
   </ItemGroup>
   <ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows7.0'">
-    <!-- Revit 2027 (27.0.0.370). The package supports net10.0-windows7.0 only,
-         which is why this target needs the .NET 10 SDK. -->
-    <PackageReference Include="Nice3point.Revit.Api.RevitAPI" Version="2027.4.0" />
-    <PackageReference Include="Nice3point.Revit.Api.RevitAPIUI" Version="2027.4.0" />
+    <!-- Revit 2027 release build: package 2027.0.0, assembly 27.0.0.0, file
+         version 27.0.0.370, which is the set the 2027 assemblies were verified
+         against. The package supports net10.0-windows7.0 only, which is why this
+         target needs the .NET 10 SDK. 2027.4.0 (assembly 27.4.0.0) also builds;
+         the older build is pinned so the reader binds to the release surface. -->
+    <PackageReference Include="Nice3point.Revit.Api.RevitAPI" Version="2027.0.0" />
+    <PackageReference Include="Nice3point.Revit.Api.RevitAPIUI" Version="2027.0.0" />
   </ItemGroup>
 </Project>

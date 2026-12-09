@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-09T09:23Z",
+ "generated_at": "2026-12-09T09:25Z",
  "root": "universal-autodesk",
  "excludes": [
   "SHA256SUMS.json",
@@ -10,8 +10,104 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "file_count": 104,
- "total_bytes": 4191372,
+ "file_count": 105,
+ "total_bytes": 4200000,
+ "build_dependencies": [
+  {
+   "tool": ".NET SDK",
+   "version": "8.0.428",
+   "needed_for": "the net8 targets (Revit 2026, Inventor, Civil 3D, and the Python registry's pythonnet host) and every build in native/ except the net10 target",
+   "installed_at": "$HOME/dotnet"
+  },
+  {
+   "tool": ".NET SDK",
+   "version": "10.0.405",
+   "needed_for": "the net10 target of native/revit (Revit 2027); the Revit 2027 packages support net10.0-windows7.0 only",
+   "installed_at": "$HOME/dotnet10"
+  },
+  {
+   "tool": "pythonnet + Python 3",
+   "version": "as installed in the sandbox",
+   "needed_for": "native/registry.py calling the .NET entry points; without it the registry refuses by name (HostUnavailable), it does not guess",
+   "installed_at": "system"
+  }
+ ],
+ "reference_sets": [
+  {
+   "product": "Revit",
+   "year": 2027,
+   "package": "Nice3point.Revit.Api.RevitAPI 2027.0.0 (net10.0-windows7.0)",
+   "assembly": "RevitAPI.dll",
+   "assembly_version": "27.0.0.0",
+   "file_version": "27.0.0.370",
+   "sha256": "fa938ecb4e4c0a4c03abe345655c342f1c3209c726fdfdb302eca19ea4e7acc9",
+   "mixed_mode": true,
+   "loads_in_dotnet_on_linux": false,
+   "note": "pinned for the net10 target. 2027.0.20 reports 27.0.20.0 / 27.0.20.10 and 2027.4.0 reports 27.4.0.0 / 27.4.0.31; both compile too, and the release build is pinned so the reader binds to the surface a 2027 install has"
+  },
+  {
+   "product": "Revit",
+   "year": 2026,
+   "package": "Nice3point.Revit.Api.RevitAPI 2026.4.0 (net8.0-windows7.0)",
+   "assembly": "RevitAPI.dll",
+   "assembly_version": "26.4.0.0",
+   "file_version": "26.4.0.32",
+   "mixed_mode": true,
+   "loads_in_dotnet_on_linux": false,
+   "note": "the net8 target, and the year the Design Automation AppBundle packages"
+  },
+  {
+   "product": "Civil 3D",
+   "year": 2027,
+   "package": "Civil3D.NET 13.9.628 (net10.0)",
+   "assembly": "AeccDbMgd.dll",
+   "assembly_version": "13.9.0.628",
+   "mixed_mode": true,
+   "loads_in_dotnet_on_linux": false,
+   "note": "readers in this tree compile against 13.8.1516 (Civil 3D 2026); 13.9.628 is the 2027 set"
+  },
+  {
+   "product": "AutoCAD",
+   "year": 2027,
+   "package": "AutoCAD.NET.Model 26.0.0 / AutoCAD.NET.Core 26.0.0 (net10.0)",
+   "assembly": "AcDbMgd.dll",
+   "assembly_version": "26.0.0.0",
+   "mixed_mode": false,
+   "loads_in_dotnet_on_linux": true,
+   "note": "acdbmgd is pure IL and resolves types at run time here"
+  },
+  {
+   "product": "3ds Max",
+   "year": 2022,
+   "package": "3dsMax_API_x64 2022.0.2 (net8.0)",
+   "assembly": "Autodesk.Max.dll",
+   "assembly_version": "24.0.0.923",
+   "mixed_mode": false,
+   "loads_in_dotnet_on_linux": true,
+   "note": "pure IL; it loads and answers with a null host, which is the refusal the reader reports"
+  },
+  {
+   "product": "Navisworks",
+   "year": 2026,
+   "package": "Speckle.Navisworks.API 2026.0.1 (net48)",
+   "assembly": "Autodesk.Navisworks.Api.dll",
+   "assembly_version": "23.0.0.0",
+   "mixed_mode": true,
+   "loads_in_dotnet_on_linux": false,
+   "note": "package says 2026, assembly says 23.0.0.0; mixed-mode, so metadata only here"
+  },
+  {
+   "product": "Inventor",
+   "year": 2026,
+   "package": "TylerWarner.Inventor.Api.Interop 2026.4.1 (net8.0)",
+   "assembly": "Autodesk.Inventor.Interop.dll",
+   "assembly_version": "30.40.43500.0",
+   "mixed_mode": false,
+   "loads_in_dotnet_on_linux": true,
+   "note": "pure IL and strong-named; loads and resolves Inventor.Application here"
+  }
+ ],
+ "reference_sets_rule": "mixed_mode is read from the CLR header of the file itself: ILONLY=False with NATIVE_ENTRYPOINT=True. A mixed-mode assembly cannot be loaded into a .NET process on Linux, for any purpose, so a type can only be resolved from its metadata. That is a permanent property of the assembly, not a gap in the tooling. Nothing in this column says anything about whether the product is installed.",
  "files": [
   {
    "path": "HANDOVER.md",
@@ -255,8 +351,8 @@
   },
   {
    "path": "native/REFPROOF-2027.md",
-   "bytes": 6241,
-   "sha256": "d5d267ca9384b166f8ecd081e5b7688a2c99df364c552f2aea4ae5a71ef95bd1"
+   "bytes": 7057,
+   "sha256": "6cc3622b348786ba8123e81bf7d1519f7374c40fac5e44e20684b916ac8da6e7"
   },
   {
    "path": "native/civil3d/AdskScene.Civil3D.csproj",
@@ -380,8 +476,8 @@
   },
   {
    "path": "native/revit/AdskScene.Revit.csproj",
-   "bytes": 1986,
-   "sha256": "c7de4dd3f7d3c57956059c7079013730d7a1aa5defd6bd6a9eb7274b51554623"
+   "bytes": 2248,
+   "sha256": "499a497d271094966361419a8f3bbbea4ff7d6902d5fe2d6026c07b6d7455c15"
   },
   {
    "path": "native/revit/Probe.cs",
@@ -412,6 +508,11 @@
    "path": "native/tools/api-dump/Program.cs",
    "bytes": 2641,
    "sha256": "2ad8067c6c61d548c2e70a3cbf00c5815b2b13ef16f221001349568dd713d568"
+  },
+  {
+   "path": "native/tools/make-manifest.py",
+   "bytes": 7550,
+   "sha256": "48fda68c1deb3eb24b15deeac0a68465bada71e3814fbedba7d483afe6663a4f"
   },
   {
    "path": "native/tools/refprobe/Program.cs",
