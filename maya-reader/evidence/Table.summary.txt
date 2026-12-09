@@ -1,0 +1,10 @@
+file      : /tmp/work/maya-entry/samples/Table.ma (146552 bytes, sha256 2df7512b4c9a0e5b)
+header    : //Maya ASCII 2015 scene
+product   : Maya 2015
+units     : OrderedDict([('l', 'centimeter'), ('a', 'degree'), ('t', 'film')])
+nodes     : 37  {'PxrDisney': 1, 'PxrFractal': 1, 'RMSEnvLight': 1, 'RenderMan': 5, 'bump3d': 1, 'camera': 4, 'creaseSet': 1, 'displayLayer': 1, 'displayLayerManager': 1, 'groupId': 1, 'hyperGraphInfo': 1, 'hyperLayout': 1, 'hyperView': 1, 'lightLinker': 1, 'materialInfo': 1, 'mesh': 1, 'partition': 2, 'renderLayer': 1, 'renderLayerManager': 1, 'script': 2, 'shadingEngine': 1, 'transform': 7}
+attrs     : 411  (+369 dynamic, 1 re-set)
+connect   : 34
+file refs : 0
+statements: 883  unparsed 0
+json      : evidence/Table.json

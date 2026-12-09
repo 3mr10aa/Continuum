@@ -1,0 +1,1976 @@
+{
+ "schema": "instinct.scene/1",
+ "program": "maya",
+ "program_version": "Maya 2016",
+ "language": "python",
+ "scene_format": "maya-ascii (MEL subset)",
+ "file": {
+  "path": "/tmp/work/maya-entry/samples/InstancerDrawTest.ma",
+  "bytes": 11794,
+  "sha256": "2198793f73274c1f26b7057ba1ebc6465a0a0cffd35d2261f1ff443d723ddb30",
+  "header": "//Maya ASCII 2016 scene",
+  "maya_version": "2016"
+ },
+ "data": {
+  "nodes": [
+   {
+    "name": "persp",
+    "name_source": "file",
+    "type": "transform",
+    "parent": null,
+    "shared": true,
+    "attrs": {
+     ".v": {
+      "type": null,
+      "values": [
+       false
+      ],
+      "flags": {}
+     },
+     ".t": {
+      "type": "double3",
+      "values": [
+       -10.885467388233131,
+       -26.707173643819754,
+       18.18399301682137
+      ],
+      "flags": {}
+     },
+     ".r": {
+      "type": "double3",
+      "values": [
+       58.282924915356,
+       0,
+       -26.805086005253933
+      ],
+      "flags": {}
+     }
+    },
+    "dynamic_attrs": [],
+    "uid": "E6F65900-0000-0B18-5ABA-DA8F0000022A",
+    "line": 13
+   },
+   {
+    "name": "perspShape",
+    "name_source": "file",
+    "type": "camera",
+    "parent": "persp",
+    "shared": true,
+    "attrs": {
+     ".v": {
+      "type": null,
+      "values": [
+       false
+      ],
+      "flags": {
+       "k": false
+      }
+     },
+     ".fl": {
+      "type": null,
+      "values": [
+       34.99999999999999
+      ],
+      "flags": {}
+     },
+     ".coi": {
+      "type": null,
+      "values": [
+       34.01290976544124
+      ],
+      "flags": {}
+     },
+     ".imn": {
+      "type": "string",
+      "values": [
+       "persp"
+      ],
+      "flags": {}
+     },
+     ".den": {
+      "type": "string",
+      "values": [
+       "persp_depth"
+      ],
+      "flags": {}
+     },
+     ".man": {
+      "type": "string",
+      "values": [
+       "persp_mask"
+      ],
+      "flags": {}
+     },
+     ".hc": {
+      "type": "string",
+      "values": [
+       "viewSet -p %camera"
+      ],
+      "flags": {}
+     }
+    },
+    "dynamic_attrs": [],
+    "uid": "E6F65900-0000-0B18-5ABA-DA8F0000022B",
+    "line": 18
+   },
+   {
+    "name": "top",
+    "name_source": "file",
+    "type": "transform",
+    "parent": null,
+    "shared": true,
+    "attrs": {
+     ".v": {
+      "type": null,
+      "values": [
+       false
+      ],
+      "flags": {}
+     },
+     ".t": {
+      "type": "double3",
+      "values": [
+       0,
+       0,
+       1000.1
+      ],
+      "flags": {}
+     }
+    },
+    "dynamic_attrs": [],
+    "uid": "E6F65900-0000-0B18-5ABA-DA8F0000022C",
+    "line": 27
+   },
+   {
+    "name": "topShape",
+    "name_source": "file",
+    "type": "camera",
+    "parent": "top",
+    "shared": true,
+    "attrs": {
+     ".v": {
+      "type": null,
+      "values": [
+       false
+      ],
+      "flags": {
+       "k": false
+      }
+     },
+     ".rnd": {
+      "type": null,
+      "values": [
+       false
+      ],
+      "flags": {}
+     },
+     ".coi": {
+      "type": null,
+      "values": [
+       1000.1
+      ],
+      "flags": {}
+     },
+     ".ow": {
+      "type": null,
+      "values": [
+       30
+      ],
+      "flags": {}
+     },
+     ".imn": {
+      "type": "string",
+      "values": [
+       "top"
+      ],
+      "flags": {}
+     },
+     ".den": {
+      "type": "string",
+      "values": [
+       "top_depth"
+      ],
+      "flags": {}
+     },
+     ".man": {
+      "type": "string",
+      "values": [
+       "top_mask"
+      ],
+      "flags": {}
+     },
+     ".hc": {
+      "type": "string",
+      "values": [
+       "viewSet -t %camera"
+      ],
+      "flags": {}
+     },
+     ".o": {
+      "type": null,
+      "values": [
+       true
+      ],
+      "flags": {}
+     }
+    },
+    "dynamic_attrs": [],
+    "uid": "E6F65900-0000-0B18-5ABA-DA8F0000022D",
+    "line": 31
+   },
+   {
+    "name": "front",
+    "name_source": "file",
+    "type": "transform",
+    "parent": null,
+    "shared": true,
+    "attrs": {
+     ".v": {
+      "type": null,
+      "values": [
+       false
+      ],
+      "flags": {}
+     },
+     ".t": {
+      "type": "double3",
+      "values": [
+       0,
+       -1000.1,
+       0
+      ],
+      "flags": {}
+     },
+     ".r": {
+      "type": "double3",
+      "values": [
+       89.99999999999999,
+       0,
+       0
+      ],
+      "flags": {}
+     }
+    },
+    "dynamic_attrs": [],
+    "uid": "E6F65900-0000-0B18-5ABA-DA8F0000022E",
+    "line": 42
+   },
+   {
+    "name": "frontShape",
+    "name_source": "file",
+    "type": "camera",
+    "parent": "front",
+    "shared": true,
+    "attrs": {
+     ".v": {
+      "type": null,
+      "values": [
+       false
+      ],
+      "flags": {
+       "k": false
+      }
+     },
+     ".rnd": {
+      "type": null,
+      "values": [
+       false
+      ],
+      "flags": {}
+     },
+     ".coi": {
+      "type": null,
+      "values": [
+       1000.1
+      ],
+      "flags": {}
+     },
+     ".ow": {
+      "type": null,
+      "values": [
+       30
+      ],
+      "flags": {}
+     },
+     ".imn": {
+      "type": "string",
+      "values": [
+       "front"
+      ],
+      "flags": {}
+     },
+     ".den": {
+      "type": "string",
+      "values": [
+       "front_depth"
+      ],
+      "flags": {}
+     },
+     ".man": {
+      "type": "string",
+      "values": [
+       "front_mask"
+      ],
+      "flags": {}
+     },
+     ".hc": {
+      "type": "string",
+      "values": [
+       "viewSet -f %camera"
+      ],
+      "flags": {}
+     },
+     ".o": {
+      "type": null,
+      "values": [
+       true
+      ],
+      "flags": {}
+     }
+    },
+    "dynamic_attrs": [],
+    "uid": "E6F65900-0000-0B18-5ABA-DA8F0000022F",
+    "line": 47
+   },
+   {
+    "name": "side",
+    "name_source": "file",
+    "type": "transform",
+    "parent": null,
+    "shared": true,
+    "attrs": {
+     ".v": {
+      "type": null,
+      "values": [
+       false
+      ],
+      "flags": {}
+     },
+     ".t": {
+      "type": "double3",
+      "values": [
+       1000.1,
+       0,
+       0
+      ],
+      "flags": {}
+     },
+     ".r": {
+      "type": "double3",
+      "values": [
+       90,
+       1.2722218725854067e-14,
+       89.99999999999999
+      ],
+      "flags": {}
+     }
+    },
+    "dynamic_attrs": [],
+    "uid": "E6F65900-0000-0B18-5ABA-DA8F00000230",
+    "line": 58
+   },
+   {
+    "name": "sideShape",
+    "name_source": "file",
+    "type": "camera",
+    "parent": "side",
+    "shared": true,
+    "attrs": {
+     ".v": {
+      "type": null,
+      "values": [
+       false
+      ],
+      "flags": {
+       "k": false
+      }
+     },
+     ".rnd": {
+      "type": null,
+      "values": [
+       false
+      ],
+      "flags": {}
+     },
+     ".coi": {
+      "type": null,
+      "values": [
+       1000.1
+      ],
+      "flags": {}
+     },
+     ".ow": {
+      "type": null,
+      "values": [
+       30
+      ],
+      "flags": {}
+     },
+     ".imn": {
+      "type": "string",
+      "values": [
+       "side"
+      ],
+      "flags": {}
+     },
+     ".den": {
+      "type": "string",
+      "values": [
+       "side_depth"
+      ],
+      "flags": {}
+     },
+     ".man": {
+      "type": "string",
+      "values": [
+       "side_mask"
+      ],
+      "flags": {}
+     },
+     ".hc": {
+      "type": "string",
+      "values": [
+       "viewSet -s %camera"
+      ],
+      "flags": {}
+     },
+     ".o": {
+      "type": null,
+      "values": [
+       true
+      ],
+      "flags": {}
+     }
+    },
+    "dynamic_attrs": [],
+    "uid": "E6F65900-0000-0B18-5ABA-DA8F00000231",
+    "line": 63
+   },
+   {
+    "name": "CubeModel",
+    "name_source": "file",
+    "type": "pxrUsdReferenceAssembly",
+    "parent": null,
+    "shared": false,
+    "attrs": {
+     ".isc": {
+      "type": null,
+      "values": [
+       true
+      ],
+      "flags": {}
+     },
+     ".v": {
+      "type": null,
+      "values": [
+       false
+      ],
+      "flags": {}
+     },
+     ".fp": {
+      "type": "string",
+      "values": [
+       "./CubeModel.usda"
+      ],
+      "flags": {}
+     },
+     ".pp": {
+      "type": "string",
+      "values": [
+       "/CubeModel"
+      ],
+      "flags": {}
+     },
+     ".irp": {
+      "type": "string",
+      "values": [
+       ""
+      ],
+      "flags": {}
+     },
+     ".rns": {
+      "type": "string",
+      "values": [
+       "NS_CubeModel"
+      ],
+      "flags": {}
+     }
+    },
+    "dynamic_attrs": [],
+    "uid": "E6F65900-0000-0B18-5ABA-DACB00000250",
+    "line": 74
+   },
+   {
+    "name": "emitter1",
+    "name_source": "file",
+    "type": "pointEmitter",
+    "parent": null,
+    "shared": false,
+    "attrs": {
+     ".rat": {
+      "type": null,
+      "values": [
+       10
+      ],
+      "flags": {}
+     },
+     ".sro": {
+      "type": null,
+      "values": [
+       false
+      ],
+      "flags": {}
+     },
+     ".urpp": {
+      "type": null,
+      "values": [],
+      "flags": {
+       "l": true
+      }
+     },
+     ".spd": {
+      "type": null,
+      "values": [
+       10
+      ],
+      "flags": {}
+     }
+    },
+    "dynamic_attrs": [],
+    "uid": "0BC75940-0000-42A7-5BAA-B6A8000002A0",
+    "line": 82
+   },
+   {
+    "name": "nParticle1",
+    "name_source": "file",
+    "type": "transform",
+    "parent": null,
+    "shared": false,
+    "attrs": {},
+    "dynamic_attrs": [],
+    "uid": "0BC75940-0000-42A7-5BAA-B6A8000002A2",
+    "line": 88
+   },
+   {
+    "name": "nParticleShape1",
+    "name_source": "file",
+    "type": "nParticle",
+    "parent": "nParticle1",
+    "shared": false,
+    "attrs": {
+     ".v": {
+      "type": null,
+      "values": [],
+      "flags": {
+       "k": false
+      }
+     },
+     ".gf": {
+      "type": "Int32Array",
+      "values": [
+       0
+      ],
+      "flags": {}
+     },
+     ".pos0": {
+      "type": "vectorArray",
+      "values": [
+       0
+      ],
+      "flags": {}
+     },
+     ".vel0": {
+      "type": "vectorArray",
+      "values": [
+       0
+      ],
+      "flags": {}
+     },
+     ".acc0": {
+      "type": "vectorArray",
+      "values": [
+       0
+      ],
+      "flags": {}
+     },
+     ".mas0": {
+      "type": "doubleArray",
+      "values": [
+       0
+      ],
+      "flags": {}
+     },
+     ".id0": {
+      "type": "doubleArray",
+      "values": [
+       0
+      ],
+      "flags": {}
+     },
+     ".nid": {
+      "type": null,
+      "values": [
+       41
+      ],
+      "flags": {}
+     },
+     ".bt0": {
+      "type": "doubleArray",
+      "values": [
+       0
+      ],
+      "flags": {}
+     },
+     ".ag0": {
+      "type": "doubleArray",
+      "values": [
+       0
+      ],
+      "flags": {}
+     },
+     ".irbx": {
+      "type": "string",
+      "values": [
+       ""
+      ],
+      "flags": {}
+     },
+     ".irax": {
+      "type": "string",
+      "values": [
+       ""
+      ],
+      "flags": {}
+     },
+     ".icx": {
+      "type": "string",
+      "values": [
+       ""
+      ],
+      "flags": {}
+     },
+     ".cts": {
+      "type": null,
+      "values": [
+       100
+      ],
+      "flags": {}
+     },
+     ".chw": {
+      "type": null,
+      "values": [
+       100
+      ],
+      "flags": {}
+     },
+     ".idt[0].iam": {
+      "type": "stringArray",
+      "values": [
+       6,
+       "age",
+       "age",
+       "position",
+       "worldPosition",
+       "id",
+       "particleId"
+      ],
+      "flags": {}
+     },
+     ".cofl": {
+      "type": null,
+      "values": [
+       1
+      ],
+      "flags": {}
+     },
+     ".scld": {
+      "type": null,
+      "values": [
+       false
+      ],
+      "flags": {}
+     },
+     ".fsc[0:1]": {
+      "type": null,
+      "values": [
+       0,
+       1,
+       1,
+       1,
+       0,
+       1
+      ],
+      "flags": {
+       "s": 2
+      }
+     },
+     ".pfdo[0:1]": {
+      "type": null,
+      "values": [
+       0,
+       1,
+       1,
+       1,
+       0,
+       1
+      ],
+      "flags": {
+       "s": 2
+      }
+     },
+     ".vssc[0]": {
+      "type": null,
+      "values": [
+       0,
+       1,
+       1
+      ],
+      "flags": {}
+     },
+     ".stns[0]": {
+      "type": null,
+      "values": [
+       0,
+       1,
+       1
+      ],
+      "flags": {}
+     },
+     ".rdc[0]": {
+      "type": null,
+      "values": [
+       0,
+       1,
+       1
+      ],
+      "flags": {}
+     },
+     ".mssc[0]": {
+      "type": null,
+      "values": [
+       0,
+       1,
+       1
+      ],
+      "flags": {}
+     },
+     ".pfsc[0]": {
+      "type": null,
+      "values": [
+       0,
+       1,
+       1
+      ],
+      "flags": {}
+     },
+     ".frsc[0]": {
+      "type": null,
+      "values": [
+       0,
+       1,
+       1
+      ],
+      "flags": {}
+     },
+     ".stsc[0]": {
+      "type": null,
+      "values": [
+       0,
+       1,
+       1
+      ],
+      "flags": {}
+     },
+     ".clsc[0]": {
+      "type": null,
+      "values": [
+       0,
+       1,
+       1
+      ],
+      "flags": {}
+     },
+     ".bosc[0]": {
+      "type": null,
+      "values": [
+       0,
+       1,
+       1
+      ],
+      "flags": {}
+     },
+     ".opc[0]": {
+      "type": null,
+      "values": [
+       0,
+       1,
+       1
+      ],
+      "flags": {}
+     },
+     ".cl[0].clp": {
+      "type": null,
+      "values": [
+       0
+      ],
+      "flags": {}
+     },
+     ".cl[0].clc": {
+      "type": "float3",
+      "values": [
+       1,
+       1,
+       1
+      ],
+      "flags": {}
+     },
+     ".cl[0].cli": {
+      "type": null,
+      "values": [
+       1
+      ],
+      "flags": {}
+     },
+     ".inca[0].incap": {
+      "type": null,
+      "values": [
+       0
+      ],
+      "flags": {}
+     },
+     ".inca[0].incac": {
+      "type": "float3",
+      "values": [
+       0,
+       0,
+       0
+      ],
+      "flags": {}
+     },
+     ".inca[0].incai": {
+      "type": null,
+      "values": [
+       1
+      ],
+      "flags": {}
+     },
+     ".lifespanPP0": {
+      "type": "doubleArray",
+      "values": [
+       0
+      ],
+      "flags": {}
+     },
+     ".lifespan": {
+      "type": null,
+      "values": [
+       1
+      ],
+      "flags": {
+       "k": true
+      }
+     },
+     ".colorAccum": {
+      "type": null,
+      "values": [],
+      "flags": {
+       "k": true
+      }
+     },
+     ".useLighting": {
+      "type": null,
+      "values": [],
+      "flags": {
+       "k": true
+      }
+     },
+     ".pointSize": {
+      "type": null,
+      "values": [],
+      "flags": {
+       "k": true
+      }
+     },
+     ".normalDir": {
+      "type": null,
+      "values": [],
+      "flags": {
+       "k": true
+      }
+     }
+    },
+    "dynamic_attrs": [
+     {
+      "long": "lifespanPP",
+      "short": "lifespanPP",
+      "type": null,
+      "default": null,
+      "flags": {
+       "s": false,
+       "ci": true,
+       "sn": "lifespanPP",
+       "ln": "lifespanPP",
+       "dt": "doubleArray"
+      }
+     },
+     {
+      "long": "lifespanPP0",
+      "short": "lifespanPP0",
+      "type": null,
+      "default": null,
+      "flags": {
+       "ci": true,
+       "h": true,
+       "sn": "lifespanPP0",
+       "ln": "lifespanPP0",
+       "dt": "doubleArray"
+      }
+     },
+     {
+      "long": "lifespan",
+      "short": "lifespan",
+      "type": "double",
+      "default": null,
+      "flags": {
+       "ci": true,
+       "sn": "lifespan",
+       "ln": "lifespan",
+       "at": "double"
+      }
+     },
+     {
+      "long": "colorAccum",
+      "short": "colorAccum",
+      "type": "bool",
+      "default": null,
+      "flags": {
+       "is": true,
+       "ci": true,
+       "sn": "colorAccum",
+       "ln": "colorAccum",
+       "min": 0,
+       "max": 1,
+       "at": "bool"
+      }
+     },
+     {
+      "long": "useLighting",
+      "short": "useLighting",
+      "type": "bool",
+      "default": null,
+      "flags": {
+       "is": true,
+       "ci": true,
+       "sn": "useLighting",
+       "ln": "useLighting",
+       "min": 0,
+       "max": 1,
+       "at": "bool"
+      }
+     },
+     {
+      "long": "pointSize",
+      "short": "pointSize",
+      "type": "long",
+      "default": 2,
+      "flags": {
+       "is": true,
+       "ci": true,
+       "sn": "pointSize",
+       "ln": "pointSize",
+       "dv": 2,
+       "min": 1,
+       "max": 60,
+       "at": "long"
+      }
+     },
+     {
+      "long": "normalDir",
+      "short": "normalDir",
+      "type": "long",
+      "default": 2,
+      "flags": {
+       "is": true,
+       "ci": true,
+       "sn": "normalDir",
+       "ln": "normalDir",
+       "dv": 2,
+       "min": 1,
+       "max": 3,
+       "at": "long"
+      }
+     }
+    ],
+    "uid": "0BC75940-0000-42A7-5BAA-B6A8000002A1",
+    "line": 90
+   },
+   {
+    "name": "nucleus1",
+    "name_source": "file",
+    "type": "nucleus",
+    "parent": null,
+    "shared": false,
+    "attrs": {
+     ".grty": {
+      "type": null,
+      "values": [
+       0
+      ],
+      "flags": {}
+     }
+    },
+    "dynamic_attrs": [],
+    "uid": "0BC75940-0000-42A7-5BAA-B6A8000002A3",
+    "line": 141
+   },
+   {
+    "name": "instance1",
+    "name_source": "file",
+    "type": "transform",
+    "parent": null,
+    "shared": false,
+    "attrs": {},
+    "dynamic_attrs": [],
+    "uid": "0BC75940-0000-42A7-5BAA-B6DC000002B4",
+    "line": 144
+   },
+   {
+    "name": "instancer1",
+    "name_source": "file",
+    "type": "instancer",
+    "parent": "instance1",
+    "shared": false,
+    "attrs": {},
+    "dynamic_attrs": [],
+    "uid": "0BC75940-0000-42A7-5BAA-B6BF000002AC",
+    "line": 146
+   },
+   {
+    "name": "instance2",
+    "name_source": "file",
+    "type": "transform",
+    "parent": "instance2",
+    "shared": false,
+    "attrs": {
+     ".t": {
+      "type": "double3",
+      "values": [
+       10,
+       0,
+       0
+      ],
+      "flags": {}
+     }
+    },
+    "dynamic_attrs": [],
+    "uid": "0BC75940-0000-42A7-5BAA-B6E1000002B9",
+    "line": 148
+   },
+   {
+    "name": "lightLinker1",
+    "name_source": "file",
+    "type": "lightLinker",
+    "parent": null,
+    "shared": true,
+    "attrs": {
+     ".lnk": {
+      "type": null,
+      "values": [],
+      "flags": {
+       "s": 3
+      }
+     },
+     ".slnk": {
+      "type": null,
+      "values": [],
+      "flags": {
+       "s": 3
+      }
+     }
+    },
+    "dynamic_attrs": [],
+    "uid": "730B1940-0000-73DB-5BAA-C84700000264",
+    "line": 152
+   },
+   {
+    "name": "shapeEditorManager",
+    "name_source": "file",
+    "type": "shapeEditorManager",
+    "parent": null,
+    "shared": false,
+    "attrs": {},
+    "dynamic_attrs": [],
+    "uid": "730B1940-0000-73DB-5BAA-C84700000265",
+    "line": 156
+   },
+   {
+    "name": "poseInterpolatorManager",
+    "name_source": "file",
+    "type": "poseInterpolatorManager",
+    "parent": null,
+    "shared": false,
+    "attrs": {},
+    "dynamic_attrs": [],
+    "uid": "730B1940-0000-73DB-5BAA-C84700000266",
+    "line": 158
+   },
+   {
+    "name": "layerManager",
+    "name_source": "file",
+    "type": "displayLayerManager",
+    "parent": null,
+    "shared": false,
+    "attrs": {},
+    "dynamic_attrs": [],
+    "uid": "730B1940-0000-73DB-5BAA-C84700000267",
+    "line": 160
+   },
+   {
+    "name": "defaultLayer",
+    "name_source": "file",
+    "type": "displayLayer",
+    "parent": null,
+    "shared": false,
+    "attrs": {},
+    "dynamic_attrs": [],
+    "uid": "E6F65900-0000-0B18-5ABA-DA900000024A",
+    "line": 162
+   },
+   {
+    "name": "renderLayerManager",
+    "name_source": "file",
+    "type": "renderLayerManager",
+    "parent": null,
+    "shared": false,
+    "attrs": {},
+    "dynamic_attrs": [],
+    "uid": "730B1940-0000-73DB-5BAA-C84700000269",
+    "line": 164
+   },
+   {
+    "name": "defaultRenderLayer",
+    "name_source": "file",
+    "type": "renderLayer",
+    "parent": null,
+    "shared": false,
+    "attrs": {
+     ".g": {
+      "type": null,
+      "values": [
+       true
+      ],
+      "flags": {}
+     }
+    },
+    "dynamic_attrs": [],
+    "uid": "E6F65900-0000-0B18-5ABA-DA900000024C",
+    "line": 166
+   },
+   {
+    "name": "sceneConfigurationScriptNode",
+    "name_source": "file",
+    "type": "script",
+    "parent": null,
+    "shared": false,
+    "attrs": {
+     ".b": {
+      "type": "string",
+      "values": [
+       "playbackOptions -min 1 -max 100 -ast 1 -aet 100 "
+      ],
+      "flags": {}
+     },
+     ".st": {
+      "type": null,
+      "values": [
+       6
+      ],
+      "flags": {}
+     }
+    },
+    "dynamic_attrs": [],
+    "uid": "E6F65900-0000-0B18-5ABA-DABC0000024F",
+    "line": 169
+   },
+   {
+    "name": "hyperLayout1",
+    "name_source": "file",
+    "type": "hyperLayout",
+    "parent": null,
+    "shared": false,
+    "attrs": {
+     ".ihi": {
+      "type": null,
+      "values": [
+       0
+      ],
+      "flags": {}
+     }
+    },
+    "dynamic_attrs": [],
+    "uid": "E6F65900-0000-0B18-5ABA-DACB00000251",
+    "line": 173
+   },
+   {
+    "name": "nParticlePointsSE",
+    "name_source": "file",
+    "type": "shadingEngine",
+    "parent": null,
+    "shared": false,
+    "attrs": {
+     ".ihi": {
+      "type": null,
+      "values": [
+       0
+      ],
+      "flags": {}
+     },
+     ".ro": {
+      "type": null,
+      "values": [
+       true
+      ],
+      "flags": {}
+     }
+    },
+    "dynamic_attrs": [],
+    "uid": "0BC75940-0000-42A7-5BAA-B6A8000002A4",
+    "line": 176
+   },
+   {
+    "name": "materialInfo1",
+    "name_source": "file",
+    "type": "materialInfo",
+    "parent": null,
+    "shared": false,
+    "attrs": {},
+    "dynamic_attrs": [],
+    "uid": "0BC75940-0000-42A7-5BAA-B6A8000002A5",
+    "line": 180
+   },
+   {
+    "name": "particleSamplerInfo1",
+    "name_source": "file",
+    "type": "particleSamplerInfo",
+    "parent": null,
+    "shared": false,
+    "attrs": {},
+    "dynamic_attrs": [],
+    "uid": "0BC75940-0000-42A7-5BAA-B6A8000002A6",
+    "line": 182
+   },
+   {
+    "name": "npPointsBlinn",
+    "name_source": "file",
+    "type": "blinn",
+    "parent": null,
+    "shared": false,
+    "attrs": {},
+    "dynamic_attrs": [],
+    "uid": "0BC75940-0000-42A7-5BAA-B6A8000002A7",
+    "line": 184
+   },
+   {
+    "name": "npPointsVolume",
+    "name_source": "file",
+    "type": "particleCloud",
+    "parent": null,
+    "shared": false,
+    "attrs": {},
+    "dynamic_attrs": [],
+    "uid": "0BC75940-0000-42A7-5BAA-B6A8000002A8",
+    "line": 186
+   },
+   {
+    "name": "nParticlesCache1",
+    "name_source": "file",
+    "type": "cacheFile",
+    "parent": null,
+    "shared": false,
+    "attrs": {
+     ".cn": {
+      "type": "string",
+      "values": [
+       "nParticles"
+      ],
+      "flags": {}
+     },
+     ".cp": {
+      "type": "string",
+      "values": [
+       "./nCache/"
+      ],
+      "flags": {}
+     },
+     ".os": {
+      "type": null,
+      "values": [
+       1
+      ],
+      "flags": {}
+     },
+     ".oe": {
+      "type": null,
+      "values": [
+       100
+      ],
+      "flags": {}
+     },
+     ".ss": {
+      "type": null,
+      "values": [
+       1
+      ],
+      "flags": {}
+     },
+     ".se": {
+      "type": null,
+      "values": [
+       100
+      ],
+      "flags": {}
+     },
+     ".sf": {
+      "type": null,
+      "values": [
+       1
+      ],
+      "flags": {}
+     },
+     ".ihi": {
+      "type": null,
+      "values": [
+       0
+      ],
+      "flags": {}
+     },
+     ".o": {
+      "type": null,
+      "values": [
+       100
+      ],
+      "flags": {}
+     },
+     ".unw": {
+      "type": null,
+      "values": [
+       100
+      ],
+      "flags": {}
+     },
+     ".otfna": {
+      "type": "stringArray",
+      "values": [
+       22,
+       "NURBS Curves",
+       "NURBS Surfaces",
+       "Polygons",
+       "Subdiv Surface",
+       "Particles",
+       "Particle Instance",
+       "Fluids",
+       "Strokes",
+       "Image Planes",
+       "UI",
+       "Lights",
+       "Cameras",
+       "Locators",
+       "Joints",
+       "IK Handles",
+       "Deformers",
+       "Motion Trails",
+       "Components",
+       "Hair Systems",
+       "Follicles",
+       "Misc. UI",
+       "Ornaments"
+      ],
+      "flags": {}
+     },
+     ".otfva": {
+      "type": "Int32Array",
+      "values": [
+       22,
+       0,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0
+      ],
+      "flags": {}
+     },
+     ".fprt": {
+      "type": null,
+      "values": [
+       true
+      ],
+      "flags": {}
+     },
+     ".st": {
+      "type": null,
+      "values": [],
+      "flags": {
+       "s": 3
+      }
+     },
+     ".s": {
+      "type": null,
+      "values": [],
+      "flags": {
+       "s": 6
+      }
+     },
+     ".p": {
+      "type": null,
+      "values": [],
+      "flags": {
+       "s": 2
+      }
+     },
+     ".ro": {
+      "type": null,
+      "values": [
+       true
+      ],
+      "flags": {}
+     },
+     ".pa": {
+      "type": null,
+      "values": [
+       1
+      ],
+      "flags": {}
+     },
+     ".ctrs": {
+      "type": null,
+      "values": [
+       256
+      ],
+      "flags": {}
+     },
+     ".btrs": {
+      "type": null,
+      "values": [
+       512
+      ],
+      "flags": {}
+     },
+     ".sol": {
+      "type": null,
+      "values": [],
+      "flags": {
+       "s": 4
+      }
+     }
+    },
+    "dynamic_attrs": [],
+    "uid": "730B1940-0000-73DB-5BAA-C906000002A9",
+    "line": 188
+   }
+  ],
+  "connections": [
+   {
+    "source": "hyperLayout1.msg",
+    "destination": "CubeModel.hl",
+    "flags": {}
+   },
+   {
+    "source": ":time1.o",
+    "destination": "emitter1.ct",
+    "flags": {}
+   },
+   {
+    "source": "nParticleShape1.ifl",
+    "destination": "emitter1.full[0]",
+    "flags": {}
+   },
+   {
+    "source": "nParticleShape1.tss",
+    "destination": "emitter1.dt[0]",
+    "flags": {}
+   },
+   {
+    "source": "nParticleShape1.inh",
+    "destination": "emitter1.inh[0]",
+    "flags": {}
+   },
+   {
+    "source": "nParticleShape1.stt",
+    "destination": "emitter1.stt[0]",
+    "flags": {}
+   },
+   {
+    "source": "nParticleShape1.sd[0]",
+    "destination": "emitter1.sd[0]",
+    "flags": {}
+   },
+   {
+    "source": ":time1.o",
+    "destination": "nParticleShape1.cti",
+    "flags": {}
+   },
+   {
+    "source": "nucleus1.noao[0]",
+    "destination": "nParticleShape1.nxst",
+    "flags": {}
+   },
+   {
+    "source": "nucleus1.stf",
+    "destination": "nParticleShape1.stf",
+    "flags": {}
+   },
+   {
+    "source": "emitter1.ot[0]",
+    "destination": "nParticleShape1.npt[0]",
+    "flags": {}
+   },
+   {
+    "source": "nParticlesCache1.ocd[0]",
+    "destination": "nParticleShape1.poss",
+    "flags": {}
+   },
+   {
+    "source": "nParticlesCache1.ir",
+    "destination": "nParticleShape1.pfc",
+    "flags": {}
+   },
+   {
+    "source": "nParticlesCache1.ocad",
+    "destination": "nParticleShape1.chad",
+    "flags": {}
+   },
+   {
+    "source": ":time1.o",
+    "destination": "nucleus1.cti",
+    "flags": {}
+   },
+   {
+    "source": "nParticleShape1.cust",
+    "destination": "nucleus1.niao[0]",
+    "flags": {}
+   },
+   {
+    "source": "nParticleShape1.stst",
+    "destination": "nucleus1.nias[0]",
+    "flags": {}
+   },
+   {
+    "source": "nParticleShape1.idt[0].ipd",
+    "destination": "|instance1|instancer1.inp",
+    "flags": {}
+   },
+   {
+    "source": "CubeModel.m",
+    "destination": "|instance1|instancer1.inh[0]",
+    "flags": {}
+   },
+   {
+    "source": "layerManager.dli[0]",
+    "destination": "defaultLayer.id",
+    "flags": {}
+   },
+   {
+    "source": "renderLayerManager.rlmi[0]",
+    "destination": "defaultRenderLayer.rlid",
+    "flags": {}
+   },
+   {
+    "source": "npPointsBlinn.oc",
+    "destination": "nParticlePointsSE.ss",
+    "flags": {}
+   },
+   {
+    "source": "npPointsVolume.oi",
+    "destination": "nParticlePointsSE.vs",
+    "flags": {}
+   },
+   {
+    "source": "nParticleShape1.iog",
+    "destination": "nParticlePointsSE.dsm",
+    "flags": {
+     "na": true
+    }
+   },
+   {
+    "source": "nParticlePointsSE.msg",
+    "destination": "materialInfo1.sg",
+    "flags": {}
+   },
+   {
+    "source": "npPointsBlinn.msg",
+    "destination": "materialInfo1.m",
+    "flags": {}
+   },
+   {
+    "source": "particleSamplerInfo1.msg",
+    "destination": "materialInfo1.t",
+    "flags": {
+     "na": true
+    }
+   },
+   {
+    "source": "particleSamplerInfo1.oc",
+    "destination": "npPointsBlinn.c",
+    "flags": {}
+   },
+   {
+    "source": "particleSamplerInfo1.ot",
+    "destination": "npPointsBlinn.it",
+    "flags": {}
+   },
+   {
+    "source": "particleSamplerInfo1.oi",
+    "destination": "npPointsBlinn.ic",
+    "flags": {}
+   },
+   {
+    "source": "particleSamplerInfo1.ot",
+    "destination": "npPointsVolume.t",
+    "flags": {}
+   },
+   {
+    "source": "particleSamplerInfo1.oc",
+    "destination": "npPointsVolume.c",
+    "flags": {}
+   },
+   {
+    "source": "particleSamplerInfo1.oi",
+    "destination": "npPointsVolume.i",
+    "flags": {}
+   },
+   {
+    "source": ":time1.o",
+    "destination": "nParticlesCache1.tim",
+    "flags": {}
+   },
+   {
+    "source": "nParticlePointsSE.pa",
+    "destination": ":renderPartition.st",
+    "flags": {
+     "na": true
+    }
+   },
+   {
+    "source": "npPointsBlinn.msg",
+    "destination": ":defaultShaderList1.s",
+    "flags": {
+     "na": true
+    }
+   },
+   {
+    "source": "npPointsVolume.msg",
+    "destination": ":defaultShaderList1.s",
+    "flags": {
+     "na": true
+    }
+   },
+   {
+    "source": "defaultRenderLayer.msg",
+    "destination": ":defaultRenderingList1.r",
+    "flags": {
+     "na": true
+    }
+   }
+  ],
+  "file_refs": [],
+  "file_info": {
+   "application": "maya",
+   "product": "Maya 2016",
+   "version": "2016",
+   "cutIdentifier": "201610262200-1005964",
+   "osv": "Linux 3.10.0-693.2.2.el7.x86_64 #1 SMP Sat Sep 9 03:55:24 EDT 2017 x86_64"
+  },
+  "requirements": [
+   {
+    "module": "maya",
+    "version": "2016"
+   },
+   {
+    "module": "pxrUsd",
+    "version": "1.0"
+   }
+  ],
+  "units": {
+   "l": "centimeter",
+   "a": "degree",
+   "t": "film"
+  },
+  "selection": [
+   ":time1",
+   ":hardwareRenderingGlobals",
+   ":renderPartition",
+   ":renderGlobalsList1",
+   ":defaultShaderList1",
+   ":postProcessList1",
+   ":defaultRenderingList1",
+   ":initialShadingGroup",
+   ":initialParticleSE",
+   ":defaultResolution",
+   ":hardwareRenderGlobals",
+   ":ikSystem"
+  ],
+  "extra": [
+   {
+    "line": 245,
+    "keyword": "relationship",
+    "arguments": [
+     "link",
+     ":lightLinker1",
+     ":initialShadingGroup.message",
+     ":defaultLightSet.message"
+    ],
+    "flags": {}
+   },
+   {
+    "line": 246,
+    "keyword": "relationship",
+    "arguments": [
+     "link",
+     ":lightLinker1",
+     ":initialParticleSE.message",
+     ":defaultLightSet.message"
+    ],
+    "flags": {}
+   },
+   {
+    "line": 247,
+    "keyword": "relationship",
+    "arguments": [
+     "link",
+     ":lightLinker1",
+     "nParticlePointsSE.message",
+     ":defaultLightSet.message"
+    ],
+    "flags": {}
+   },
+   {
+    "line": 248,
+    "keyword": "relationship",
+    "arguments": [
+     "shadowLink",
+     ":lightLinker1",
+     ":initialShadingGroup.message",
+     ":defaultLightSet.message"
+    ],
+    "flags": {}
+   },
+   {
+    "line": 249,
+    "keyword": "relationship",
+    "arguments": [
+     "shadowLink",
+     ":lightLinker1",
+     ":initialParticleSE.message",
+     ":defaultLightSet.message"
+    ],
+    "flags": {}
+   },
+   {
+    "line": 250,
+    "keyword": "relationship",
+    "arguments": [
+     "shadowLink",
+     ":lightLinker1",
+     "nParticlePointsSE.message",
+     ":defaultLightSet.message"
+    ],
+    "flags": {}
+   }
+  ],
+  "dangling_connection_ends": [
+   {
+    "end": "source",
+    "node": ":time1",
+    "connection": ":time1.o"
+   },
+   {
+    "end": "source",
+    "node": ":time1",
+    "connection": ":time1.o"
+   },
+   {
+    "end": "source",
+    "node": ":time1",
+    "connection": ":time1.o"
+   },
+   {
+    "end": "destination",
+    "node": "|instance1|instancer1",
+    "connection": "|instance1|instancer1.inp"
+   },
+   {
+    "end": "destination",
+    "node": "|instance1|instancer1",
+    "connection": "|instance1|instancer1.inh[0]"
+   },
+   {
+    "end": "source",
+    "node": ":time1",
+    "connection": ":time1.o"
+   },
+   {
+    "end": "destination",
+    "node": ":renderPartition",
+    "connection": ":renderPartition.st"
+   },
+   {
+    "end": "destination",
+    "node": ":defaultShaderList1",
+    "connection": ":defaultShaderList1.s"
+   },
+   {
+    "end": "destination",
+    "node": ":defaultShaderList1",
+    "connection": ":defaultShaderList1.s"
+   },
+   {
+    "end": "destination",
+    "node": ":defaultRenderingList1",
+    "connection": ":defaultRenderingList1.r"
+   }
+  ],
+  "dag": {
+   "roots": [
+    "persp",
+    "top",
+    "front",
+    "side",
+    "CubeModel",
+    "emitter1",
+    "nParticle1",
+    "nucleus1",
+    "instance1",
+    "lightLinker1",
+    "shapeEditorManager",
+    "poseInterpolatorManager",
+    "layerManager",
+    "defaultLayer",
+    "renderLayerManager",
+    "defaultRenderLayer",
+    "sceneConfigurationScriptNode",
+    "hyperLayout1",
+    "nParticlePointsSE",
+    "materialInfo1",
+    "particleSamplerInfo1",
+    "npPointsBlinn",
+    "npPointsVolume",
+    "nParticlesCache1"
+   ],
+   "children": {
+    "persp": [
+     "perspShape"
+    ],
+    "top": [
+     "topShape"
+    ],
+    "front": [
+     "frontShape"
+    ],
+    "side": [
+     "sideShape"
+    ],
+    "nParticle1": [
+     "nParticleShape1"
+    ],
+    "instance1": [
+     "instancer1"
+    ],
+    "instance2": [
+     "instance2"
+    ]
+   }
+  }
+ },
+ "counts": {
+  "nodes": 31,
+  "nodes_by_type": {
+   "blinn": 1,
+   "cacheFile": 1,
+   "camera": 4,
+   "displayLayer": 1,
+   "displayLayerManager": 1,
+   "hyperLayout": 1,
+   "instancer": 1,
+   "lightLinker": 1,
+   "materialInfo": 1,
+   "nParticle": 1,
+   "nucleus": 1,
+   "particleCloud": 1,
+   "particleSamplerInfo": 1,
+   "pointEmitter": 1,
+   "poseInterpolatorManager": 1,
+   "pxrUsdReferenceAssembly": 1,
+   "renderLayer": 1,
+   "renderLayerManager": 1,
+   "script": 1,
+   "shadingEngine": 1,
+   "shapeEditorManager": 1,
+   "transform": 7
+  },
+  "attributes": 128,
+  "attribute_overrides": 1,
+  "dynamic_attributes": 7,
+  "connections": 38,
+  "dangling_connection_ends": 10,
+  "file_refs": 0,
+  "requirements": 2,
+  "selection": 12,
+  "extra_statements": 6,
+  "statements": 263,
+  "unparsed": 0
+ },
+ "unparsed": [],
+ "warnings": [
+  {
+   "line": 151,
+   "warning": "parent of unknown node '|instance1|instancer1'"
+  },
+  {
+   "warning": "connection source refers to node ':time1', which this file does not define"
+  },
+  {
+   "warning": "connection source refers to node ':time1', which this file does not define"
+  },
+  {
+   "warning": "connection source refers to node ':time1', which this file does not define"
+  },
+  {
+   "warning": "connection destination refers to node '|instance1|instancer1', which this file does not define"
+  },
+  {
+   "warning": "connection destination refers to node '|instance1|instancer1', which this file does not define"
+  },
+  {
+   "warning": "connection source refers to node ':time1', which this file does not define"
+  },
+  {
+   "warning": "connection destination refers to node ':renderPartition', which this file does not define"
+  },
+  {
+   "warning": "connection destination refers to node ':defaultShaderList1', which this file does not define"
+  },
+  {
+   "warning": "connection destination refers to node ':defaultShaderList1', which this file does not define"
+  },
+  {
+   "warning": "connection destination refers to node ':defaultRenderingList1', which this file does not define"
+  }
+ ]
+}

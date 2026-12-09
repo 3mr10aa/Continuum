@@ -1,0 +1,10 @@
+file      : /tmp/work/maya-entry/samples/cube.ma (54432 bytes, sha256 212335b2dcf4743c)
+header    : //Maya ASCII 2017ff04 scene
+product   : Maya 2017
+units     : OrderedDict([('l', 'centimeter'), ('a', 'degree'), ('t', 'film')])
+nodes     : 19  {'camera': 4, 'displayLayer': 1, 'displayLayerManager': 1, 'lightLinker': 1, 'mesh': 1, 'poseInterpolatorManager': 1, 'renderLayer': 1, 'renderLayerManager': 1, 'script': 2, 'shapeEditorManager': 1, 'transform': 5}
+attrs     : 80  (+0 dynamic, 2 re-set)
+connect   : 4
+file refs : 0
+statements: 147  unparsed 0
+json      : evidence/cube.json

@@ -1,0 +1,23 @@
+test_document_shape (test_maya_ma.Contract) ... ok
+test_registry_dispatches_by_extension (test_maya_ma.Contract) ... ok
+test_cube (test_maya_ma.IndependentCrossCheck) ... ok
+test_instancer (test_maya_ma.IndependentCrossCheck) ... ok
+test_table_146kb (test_maya_ma.IndependentCrossCheck) ... ok
+test_all_dynamic_attributes_kept (test_maya_ma.NoCaps) ... ok
+test_every_node_in_the_big_file_is_returned (test_maya_ma.NoCaps) ... ok
+test_attribute_values_are_typed (test_maya_ma.RealScene) ... ok
+test_connections_resolve_or_are_named_as_dangling (test_maya_ma.RealScene) ... ok
+test_header_and_version (test_maya_ma.RealScene) ... ok
+test_node_types_and_parenting (test_maya_ma.RealScene) ... ok
+test_nothing_unparsed_in_a_real_scene (test_maya_ma.RealScene) ... ok
+test_units_and_requirements (test_maya_ma.RealScene) ... ok
+test_binary_scene_is_refused_with_a_reason (test_maya_ma.Refusals) ... ok
+test_non_maya_text_is_refused (test_maya_ma.Refusals) ... ok
+test_program_without_a_reader_says_so (test_maya_ma.Refusals) ... ok
+test_semicolon_and_newline_inside_a_string_do_not_split_the_statement (test_maya_ma.Refusals) ... ok
+test_unknown_command_is_recorded_not_dropped (test_maya_ma.Refusals) ... ok
+
+----------------------------------------------------------------------
+Ran 18 tests in 0.111s
+
+OK

@@ -1,0 +1,10 @@
+file      : /tmp/work/maya-entry/samples/InstancerDrawTest.ma (11794 bytes, sha256 2198793f73274c1f)
+header    : //Maya ASCII 2016 scene
+product   : Maya 2016
+units     : OrderedDict([('l', 'centimeter'), ('a', 'degree'), ('t', 'film')])
+nodes     : 31  {'blinn': 1, 'cacheFile': 1, 'camera': 4, 'displayLayer': 1, 'displayLayerManager': 1, 'hyperLayout': 1, 'instancer': 1, 'lightLinker': 1, 'materialInfo': 1, 'nParticle': 1, 'nucleus': 1, 'particleCloud': 1, 'particleSamplerInfo': 1, 'pointEmitter': 1, 'poseInterpolatorManager': 1, 'pxrUsdReferenceAssembly': 1, 'renderLayer': 1, 'renderLayerManager': 1, 'script': 1, 'shadingEngine': 1, 'shapeEditorManager': 1, 'transform': 7}
+attrs     : 128  (+7 dynamic, 1 re-set)
+connect   : 38
+file refs : 0
+statements: 263  unparsed 0
+json      : evidence/InstancerDrawTest.json
