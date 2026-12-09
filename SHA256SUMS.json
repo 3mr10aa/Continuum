@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-09T16:29Z",
+ "generated_at": "2026-12-09T16:30Z",
  "root": "universal-autodesk",
  "excludes": [
   "SHA256SUMS.json",
@@ -10,8 +10,8 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "file_count": 109,
- "total_bytes": 4299282,
+ "file_count": 110,
+ "total_bytes": 4301419,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -143,6 +143,11 @@
    "path": "README.md",
    "bytes": 21203,
    "sha256": "b6d8fa6ac9517b8af9d0174612ba2058e0cb50d7083843a99fee7ddca2777c28"
+  },
+  {
+   "path": "REPO-RULES.md",
+   "bytes": 2536,
+   "sha256": "1467acbafb205cd3e7af8776ec0212ebb02acd2f8e9de8aa4c1f36854d4b3e13"
   },
   {
    "path": "autodesk-api-languages-table.md",
@@ -351,8 +356,8 @@
   },
   {
    "path": "native/README.md",
-   "bytes": 11437,
-   "sha256": "c8ec747fd39153ec108e2dcb09995f49300ddc3fae911e8ea20def0588e74541"
+   "bytes": 11020,
+   "sha256": "001e1487ba007e47402cfe465bcee1f2f57d0ef6dea9eaef384199d2c422e0e4"
   },
   {
    "path": "native/REAL-FILES.md",
@@ -541,8 +546,8 @@
   },
   {
    "path": "native/tools/make-manifest.py",
-   "bytes": 7936,
-   "sha256": "00e78da5009e115a6f6e8b2c1493ab39cdcc073cb8494f2016ae9d6667d6566c"
+   "bytes": 7954,
+   "sha256": "83ab07e821faed8fe9024635c2f1621c8cb427b7249ad7ce559b2c37b5841d9e"
   },
   {
    "path": "native/tools/refprobe/Program.cs",

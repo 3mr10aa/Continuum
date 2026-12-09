@@ -25,12 +25,11 @@ EXCLUDES = [
     "SHA256SUMS.txt",
     "*.pyc",
     "__pycache__/",
-    "native/internal-notes/",
     "native/*/bin/",
     "native/*/obj/",
     "native/revit-appbundle/Contents/*.dll",
 ]
-SKIP_DIRECTORIES = {".git", "__pycache__", "bin", "obj", ".vs"}
+SKIP_DIRECTORIES = {".git", "__pycache__", "bin", "obj", ".vs", "internal-notes"}
 SKIP_FILES = {"SHA256SUMS.json", "SHA256SUMS.txt", ".gitignore"}
 
 BUILD_DEPENDENCIES = [
