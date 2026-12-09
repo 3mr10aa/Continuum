@@ -10,6 +10,8 @@ What each entry point is:
 
   - `maya` and `civil3d` (LandXML) are Python readers in maya-reader/ and
     civil3d-reader/: the formats are text, so they are read and measured here.
+    They are called through this same `read(path)`: the module named in PROGRAMS
+    is loaded from its path and its document is held to the same schema.
   - `revit`, `inventor`, `autocad`, `civil3d_native`, `navisworks` and `3dsmax` are
     native entry points in native/<program>/: C# against the product's own API, same
     fixed signature `Scene Read(string path)` returning `instinct.scene/1`.
@@ -22,12 +24,18 @@ What each entry point is:
 The .NET entry points are called through pythonnet when it and a .NET runtime
 are present; when they are not, the refusal says so by name rather than
 pretending the program has no reader.
+
+Every path through this file returns a document or raises. A reader that refuses
+a file's format raises `FormatRefused` with the reader's own reason; a reader
+that breaks raises its own exception, which is not turned into a refusal.
 """
 
 import glob
+import importlib.util
 import json
 import os
 import shutil
+import sys
 
 SCHEMA = "instinct.scene/1"
 
@@ -65,6 +73,19 @@ class ProductNotInstalled(Exception):
         )
 
 
+class FormatRefused(Exception):
+    """The reader exists and refuses this file's format, with its own reason."""
+
+    def __init__(self, program, reason):
+        self.program = program
+        self.reason = reason
+        Exception.__init__(
+            self,
+            "the %r reader refused this file: %s. Nothing was read; this is a "
+            "refusal, not an empty scene." % (program, reason),
+        )
+
+
 class HostUnavailable(Exception):
     """The entry point exists but cannot be called from this process at all."""
 
@@ -90,6 +111,7 @@ PROGRAMS = {
         "product": "Maya",
         "language": "Python (Maya ASCII is text; the reader is ours, not Maya's API)",
         "module": "maya-reader/readers/maya_ma.py",
+        "refuses": "MayaAsciiError",
         "measured": True,
     },
     "civil3d_landxml": {
@@ -97,6 +119,7 @@ PROGRAMS = {
         "product": "Civil 3D",
         "language": "Python (LandXML is Civil 3D's export format, not its API)",
         "module": "civil3d-reader/readers/civil3d_landxml.py",
+        "refuses": "LandXmlError",
         "measured": True,
     },
     "autocad": {
@@ -336,6 +359,94 @@ def _call_dotnet(program, entry, path):
 
 
 # ---------------------------------------------------------------------------
+# Calling a Python entry point
+# ---------------------------------------------------------------------------
+
+_PYTHON_MODULES = {}
+
+
+def _python_module(program, entry):
+    """Load the reader module PROGRAMS names, once per process.
+
+    Loaded as a package under a name of its own because the two Python readers are
+    separate trees that each carry a package called `readers`, and both readers use
+    relative imports inside it. Loading the .py file on its own fails on those
+    imports; loading the package under a per-program name keeps the two trees from
+    shadowing each other in one process.
+    """
+    cached = _PYTHON_MODULES.get(program)
+    if cached is not None:
+        return cached
+    module_path = os.path.join(REPO, entry["module"])
+    if not os.path.isfile(module_path):
+        raise HostUnavailable(
+            entry["product"],
+            "the Python reader %s is not in this tree" % entry["module"],
+        )
+    package_dir = os.path.dirname(module_path)
+    init_path = os.path.join(package_dir, "__init__.py")
+    if not os.path.isfile(init_path):
+        raise HostUnavailable(
+            entry["product"],
+            "%s is not inside a Python package (no __init__.py in %s)"
+            % (entry["module"], package_dir),
+        )
+    package_name = "adskscene_%s_readers" % program
+    spec = importlib.util.spec_from_file_location(
+        package_name, init_path, submodule_search_locations=[package_dir]
+    )
+    if spec is None or spec.loader is None:
+        raise HostUnavailable(
+            entry["product"],
+            "%s is not a loadable Python package" % package_dir,
+        )
+    package = importlib.util.module_from_spec(spec)
+    sys.modules[package_name] = package
+    try:
+        spec.loader.exec_module(package)
+        module = importlib.import_module(
+            package_name + "." + os.path.splitext(os.path.basename(module_path))[0]
+        )
+    except Exception as exc:
+        sys.modules.pop(package_name, None)
+        raise HostUnavailable(
+            entry["product"],
+            "%s failed to import: %s: %s" % (entry["module"], type(exc).__name__, exc),
+        )
+    _PYTHON_MODULES[program] = module
+    return module
+
+
+def _call_python(program, entry, path):
+    """Call the reader's read(path) and hold its document to the contract.
+
+    Only the reader's own refusal type becomes FormatRefused. Any other exception
+    is a fault in our reader and is re-raised as itself, because calling a crash a
+    refusal would hide a broken reader behind a sentence that sounds deliberate.
+    """
+    module = _python_module(program, entry)
+    reader = getattr(module, "read", None)
+    if reader is None:
+        raise HostUnavailable(entry["product"], "%s has no read(path)" % entry["module"])
+    try:
+        doc = reader(path)
+    except Exception as exc:
+        if type(exc).__name__ == entry.get("refuses"):
+            raise FormatRefused(program, str(exc))
+        raise
+    if not isinstance(doc, dict):
+        raise ValueError(
+            "%s returned %s, expected a %r document"
+            % (entry["module"], type(doc).__name__, SCHEMA)
+        )
+    if doc.get("schema") != SCHEMA:
+        raise ValueError(
+            "%s returned schema %r, expected %r" % (entry["module"], doc.get("schema"), SCHEMA)
+        )
+    return doc
+
+
+# ---------------------------------------------------------------------------
 # The call the server makes
 # ---------------------------------------------------------------------------
 
@@ -364,11 +475,6 @@ def read(path, program=None):
         raise NoEntryPoint(program, entry["reason"], entry_points())
 
     if entry["kind"] == "python":
-        module = os.path.join(REPO, entry["module"])
-        raise HostUnavailable(
-            program,
-            "the Python reader lives at %s and is run by its own test suite "
-            "(maya-reader/tests, civil3d-reader/tests); this registry does not import it" % module,
-        )
+        return _call_python(program, entry, path)
 
     return _call_dotnet(program, entry, path)

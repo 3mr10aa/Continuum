@@ -1,18 +1,74 @@
+# native/registry.py test run, 2026-12-09T13:24:30Z
+# python3 -m unittest discover -s tests
 test_each_dotnet_program_declares_its_assembly_and_type (test_registry.Declarations) ... ok
 test_every_program_the_task_names_is_declared (test_registry.Declarations) ... ok
 test_fusion_is_declared_with_no_entry_point_and_a_reason (test_registry.Declarations) ... ok
 test_extensions_map_to_their_program (test_registry.Extensions) ... ok
+test_the_documented_example_maps_to_the_documented_year (test_registry.MaxFileVersion) ... ok
+test_the_reader_asks_maxscript_for_the_file_version (test_registry.MaxFileVersion) ... native/tests/test_registry.py:162: ResourceWarning: unclosed file <_io.TextIOWrapper name='native/max/Reader.cs' mode='r' encoding='UTF-8'>
+  source = open(os.path.join(NATIVE, "max", "Reader.cs")).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_every_unknown_year_says_unknown (test_registry.NoDefaultYear) ... native/tests/test_registry.py:144: ResourceWarning: unclosed file <_io.TextIOWrapper name='native/autocad/Reader.cs' mode='r' encoding='UTF-8'>
+  source = open(path).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+native/tests/test_registry.py:144: ResourceWarning: unclosed file <_io.TextIOWrapper name='native/civil3d/Reader.cs' mode='r' encoding='UTF-8'>
+  source = open(path).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+native/tests/test_registry.py:144: ResourceWarning: unclosed file <_io.TextIOWrapper name='native/inventor/Reader.cs' mode='r' encoding='UTF-8'>
+  source = open(path).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+native/tests/test_registry.py:144: ResourceWarning: unclosed file <_io.TextIOWrapper name='native/max/Reader.cs' mode='r' encoding='UTF-8'>
+  source = open(path).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+native/tests/test_registry.py:144: ResourceWarning: unclosed file <_io.TextIOWrapper name='native/navisworks/Reader.cs' mode='r' encoding='UTF-8'>
+  source = open(path).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+native/tests/test_registry.py:144: ResourceWarning: unclosed file <_io.TextIOWrapper name='native/revit/Reader.cs' mode='r' encoding='UTF-8'>
+  source = open(path).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_no_reader_writes_a_literal_year_into_the_reply (test_registry.NoDefaultYear) ... native/tests/test_registry.py:137: ResourceWarning: unclosed file <_io.TextIOWrapper name='native/autocad/Reader.cs' mode='r' encoding='UTF-8'>
+  source = open(path).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+native/tests/test_registry.py:137: ResourceWarning: unclosed file <_io.TextIOWrapper name='native/civil3d/Reader.cs' mode='r' encoding='UTF-8'>
+  source = open(path).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+native/tests/test_registry.py:137: ResourceWarning: unclosed file <_io.TextIOWrapper name='native/inventor/Reader.cs' mode='r' encoding='UTF-8'>
+  source = open(path).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+native/tests/test_registry.py:137: ResourceWarning: unclosed file <_io.TextIOWrapper name='native/max/Reader.cs' mode='r' encoding='UTF-8'>
+  source = open(path).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+native/tests/test_registry.py:137: ResourceWarning: unclosed file <_io.TextIOWrapper name='native/navisworks/Reader.cs' mode='r' encoding='UTF-8'>
+  source = open(path).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+native/tests/test_registry.py:137: ResourceWarning: unclosed file <_io.TextIOWrapper name='native/revit/Reader.cs' mode='r' encoding='UTF-8'>
+  source = open(path).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_assembly_path_matches_the_declared_runtime (test_registry.Probes)
+With two builds of one assembly, the registry must pick the declared one. ... ok
+test_each_dotnet_program_declares_a_probe_type (test_registry.Probes) ... ok
+test_each_dotnet_program_refuses_by_product_name_not_by_host (test_registry.Probes) ... ok
+test_a_dwg_handed_to_the_maya_reader_is_refused_by_its_own_sentence (test_registry.PythonReaders)
+A file of another program's format is a refusal, not an empty scene. ... ok
+test_civil3d_landxml_reads_a_real_export_through_the_registry (test_registry.PythonReaders) ... ok
+test_each_python_reader_declares_its_refusal_type (test_registry.PythonReaders) ... ok
+test_maya_binary_scene_is_refused_by_name_through_the_registry (test_registry.PythonReaders) ... ok
+test_maya_reads_a_real_scene_through_the_registry (test_registry.PythonReaders) ... ok
 test_each_dotnet_entry_point_refuses_by_name (test_registry.Refusals) ... ok
 test_fusion_raises_no_entry_point_naming_the_reason (test_registry.Refusals) ... ok
 test_unknown_extension_raises_rather_than_guessing (test_registry.Refusals) ... ok
 test_unknown_program_raises_no_entry_point (test_registry.Refusals) ... ok
 
 ----------------------------------------------------------------------
-Ran 8 tests in 0.246s
+Ran 20 tests in 0.386s
 
 OK
-3dsmax         3ds Max is not installed on this machine: 3ds Max host (GlobalInterface
-civil3d_native entry point for 'Civil 3D' cannot be called from this host: AdskScene
-inventor       Inventor is not installed on this machine: Autodesk
-navisworks     entry point for 'Navisworks' cannot be called from this host: AdskScene
-revit          entry point for 'Revit' cannot be called from this host: AdskScene
+3dsmax         3ds Max is not available to this process: 3ds Max host (GlobalInterface
+autocad        AutoCAD is not available to this process: acdbmgd (probed: acdbmgd=absent: no file beside the reader and not loadable in this process; acCoreMgd=absent: no file beside the reader and not loadable in this process)
+civil3d_native Civil 3D is not available to this process: accoremgd (probed: accoremgd=absent: no file beside the reader and not loadable in this process; acdbmgd=absent: no file beside the reader and not loadable in this process; AecBaseMgd=absent: no file beside the reader and not loadable in this process; AeccDbMgd=absent: no file beside the reader and not loadable in this process)
+inventor       Inventor is not available to this process: Autodesk
+navisworks     Navisworks is not available to this process: Autodesk
+revit          Revit is not available to this process: RevitAPI (probed: RevitAPI=absent: no file beside the reader and not loadable in this process)

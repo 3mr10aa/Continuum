@@ -6,8 +6,10 @@ program that has an entry point is reached, and the answer is a named refusal.
 What it does not prove: that any reader reads a file inside its product.
 """
 
+import hashlib
 import os
 import sys
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -170,6 +172,72 @@ class Extensions(unittest.TestCase):
         self.assertEqual(registry.BY_EXTENSION[".nwd"], "navisworks")
         self.assertEqual(registry.BY_EXTENSION[".max"], "3dsmax")
         self.assertEqual(registry.BY_EXTENSION[".f3d"], "fusion")
+
+
+class PythonReaders(unittest.TestCase):
+    """The server's one entry point has to read a real file, not refuse to try.
+
+    Until this change `registry.read()` answered the two Python readers with "this
+    registry does not import it", so no single call in this tree returned a scene
+    for any real file. These tests read the real scenes committed under
+    `maya-reader/samples` and the real export under `civil3d-reader/samples`
+    through `registry.read(path)` with the program taken from the extension,
+    which is how a caller reaches them.
+    """
+
+    def path(self, *parts):
+        return os.path.join(registry.REPO, *parts)
+
+    def test_each_python_reader_declares_its_refusal_type(self):
+        for program, entry in registry.PROGRAMS.items():
+            if entry["kind"] == "python":
+                self.assertIn("refuses", entry, program)
+
+    def test_maya_reads_a_real_scene_through_the_registry(self):
+        path = self.path("maya-reader", "samples", "cube.ma")
+        doc = registry.read(path)
+        self.assertEqual(doc["schema"], registry.SCHEMA)
+        self.assertEqual(doc["program"], "maya")
+        self.assertEqual(doc["program_version"], "Maya 2017")
+        self.assertEqual(doc["counts"]["nodes"], 19)
+        self.assertEqual(doc["counts"]["statements"], 147)
+        self.assertEqual(doc["counts"]["unparsed"], 0)
+        with open(path, "rb") as handle:
+            self.assertEqual(doc["file"]["sha256"], hashlib.sha256(handle.read()).hexdigest())
+
+    def test_maya_binary_scene_is_refused_by_name_through_the_registry(self):
+        handle, path = tempfile.mkstemp(suffix=".mb")
+        os.close(handle)
+        try:
+            with self.assertRaises(registry.FormatRefused) as caught:
+                registry.read(path)
+            self.assertIn(".mb", str(caught.exception))
+            self.assertIn("not an empty scene", str(caught.exception))
+        finally:
+            os.unlink(path)
+
+    def test_a_dwg_handed_to_the_maya_reader_is_refused_by_its_own_sentence(self):
+        """A file of another program's format is a refusal, not an empty scene."""
+        handle, path = tempfile.mkstemp(suffix=".ma")
+        with open(path, "wb") as fh:
+            fh.write(b"AC1027" + b"\x00" * 64)
+        try:
+            with self.assertRaises(registry.FormatRefused) as caught:
+                registry.read(path)
+            self.assertIn("not a Maya ASCII scene", str(caught.exception))
+        finally:
+            os.unlink(path)
+
+    def test_civil3d_landxml_reads_a_real_export_through_the_registry(self):
+        path = self.path("civil3d-reader", "samples", "civil3d",
+                         "GSG_features_profiles-9982655d.xml")
+        doc = registry.read(path)
+        self.assertEqual(doc["schema"], registry.SCHEMA)
+        self.assertEqual(doc["program"], "civil3d")
+        self.assertEqual(doc["counts"]["elements_total"], 10570)
+        self.assertEqual(doc["counts"]["elements_read"], 10057)
+        self.assertEqual(doc["counts"]["elements_refused"], 496)
+        self.assertEqual(doc["counts"]["elements_container"], 17)
 
 
 if __name__ == "__main__":
