@@ -134,7 +134,7 @@ A claim that is none of these is not a claim, and this package labels every file
 | How to run it | `client/RUN.md` | written |
 | **2. The job record** and its state machine | `client/job-record.schema.json` + the client | **BUILT**, tested offline, and **MEASURED**: written 6 s before the POST on the live run |
 | **3. The mass report**, as code and as an argument | `mass-report/` | **DESIGNED**. Not compiled, not run |
-| **4. The resolution layer** | `resolution/resolve.py` + a separately supplied vocabulary | **BUILT**, 13 of 13 acceptance cases pass (`tests/resolution-summary.md`) |
+| **4. The resolution layer** | `resolution/resolve.py` + a separately supplied vocabulary | **BUILT**; 17 of 17 acceptance cases pass on a vocabulary the tests build themselves (`tests/resolution-summary.md`) |
 | The artefacts from the runs that did happen | `run-record/` | MEASURED, on this machine and from the service |
 | File list with hashes | `MANIFEST.json` | generated |
 
@@ -253,17 +253,17 @@ The rules come from the corpus headers, not from taste:
   refused with `pattern_unknown`; only an exact English command name is answered,
   and the answer says the pattern state.
 - Refusals, each with its own code: `pattern_unknown`, `ambiguous` (two commands at
-  one score, e.g. `البروفايل` → PROFILE or PROFILE VIEW), `term_misleads` (a word
-  whose literal meaning points at another object, e.g. `المسار`), `unsourced_term`
-  (withheld by the corpus), `gulf_no_sourced_vocabulary`, `no_match`, `no_corpus`.
+  one score, so the resolver asks instead of choosing), `term_misleads` (a word whose
+  literal meaning points at another object), `unsourced_term` (withheld by the corpus),
+  `gulf_no_sourced_vocabulary`, `no_match`, `no_corpus`.
 - Every resolved answer carries the confidence of the record behind it and the URL
   it came from, or says that the match was the canonical join key with no page URL.
 
-13 acceptance cases, 13 pass. The case-by-case artefact, with each expected answer,
-actual answer and evidence, is not part of this form: every row of it quotes the
-vocabulary, and the vocabulary does not travel. It is in the full form's `05-artifacts/resolution/results.json`, which is not
-part of this repository. `tests_resolve.py --corpus-dir <path>` reproduces it
-against any vocabulary. This form carries the summary only.
+17 acceptance cases, 17 pass, run 2026-12-09. The cases in this tree write their own
+vocabulary into a temporary directory, so no term from the supplied vocabulary appears
+in this repository. The 2026-12-07 run against that supplied vocabulary passed 13 of
+13; its case-by-case artefact quotes the vocabulary, so it stays outside this form.
+`tests_resolve.py --outdir <path>` reproduces the 17 cases.
 
 ## What is proven, and what is not
 

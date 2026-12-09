@@ -15,7 +15,8 @@ The rules, and where each comes from:
   * A product whose naming_pattern.state is not "established" must refuse rather
     than default to an order. Revit is in that state. (corpus: if_unknown.)
   * A term the corpus withheld as unsourced is never matched. (corpus: unsourced,
-    e.g. الممر for Civil 3D corridor, برجل for AutoCAD fillet.)
+    the corpus names two such rows, for two products; the terms themselves stay
+    out of this file.)
   * A term the corpus marks misleads_toward is refused rather than resolved,
     because it is exactly the row a naive matcher gets confidently wrong.
     (corpus: finding_class_note, Civil 3D.)
@@ -110,7 +111,7 @@ def score(utt, term_key):
         return 0.8, "phrase_contained"
     if len(ut) >= 2 and set(ut) <= set(tt):
         return 0.8, "phrase_contained"
-    # A single short Arabic word inside a short sentence ("عايز أقص"): the term is
+    # A single short Arabic word inside a short sentence: the term is
     # a substring of a token, not a token of its own. This is the weakest rule in
     # the file; it is capped below a phrase match and it never overrides one.
     if len(tt) == 1 and len(tt[0]) >= 2 and tt[0] in utt and len(ut) <= 8:
