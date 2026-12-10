@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-09T16:30Z",
+ "generated_at": "2026-12-10T11:31Z",
  "root": "universal-autodesk",
  "excludes": [
   "SHA256SUMS.json",
@@ -10,8 +10,8 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "file_count": 110,
- "total_bytes": 4301419,
+ "file_count": 108,
+ "total_bytes": 4214033,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -121,8 +121,8 @@
  "files": [
   {
    "path": "HANDOVER.md",
-   "bytes": 20393,
-   "sha256": "fff70e7c0774850f96dd430bb74f89f6465f778a3c9307e27dad53fc3607bbf2"
+   "bytes": 20392,
+   "sha256": "52a3d3d28054cdf057a3362790ed603e6b1b48b1b32d32a329af51c330327df0"
   },
   {
    "path": "LICENSE",
@@ -141,8 +141,8 @@
   },
   {
    "path": "README.md",
-   "bytes": 21203,
-   "sha256": "b6d8fa6ac9517b8af9d0174612ba2058e0cb50d7083843a99fee7ddca2777c28"
+   "bytes": 21171,
+   "sha256": "484ef0c10e6b4c5b54bf83802b7f5491d71cebbb2404f0466e227c0a5465a093"
   },
   {
    "path": "REPO-RULES.md",
@@ -276,8 +276,8 @@
   },
   {
    "path": "maya-reader/README.md",
-   "bytes": 3726,
-   "sha256": "71460d918009b2316c8bdb443cc8b6608696e0e721c613b84f6a00ad12ff61b9"
+   "bytes": 3717,
+   "sha256": "37dd19f29c4ea9b3cc5fddba0bd4e12b21bb5b6f6a1a20eda4ea12f50358791e"
   },
   {
    "path": "maya-reader/evidence/InstancerDrawTest.json",
@@ -331,8 +331,8 @@
   },
   {
    "path": "maya-reader/readers/maya_ma.py",
-   "bytes": 19298,
-   "sha256": "98cb9a2145398b47290624f512830aaa9d2f2cb3f2c4551cd8a59f83406cef7f"
+   "bytes": 19289,
+   "sha256": "b6dd5258430e5279af476987c87c5400bfb09afb1f322a13b09794c6c7e20c3f"
   },
   {
    "path": "maya-reader/samples/InstancerDrawTest.ma",
@@ -560,11 +560,6 @@
    "sha256": "18cfedb97a26ec1440b74e94e9280ebffe60cdae9521ec5bb1c618f4bee72e80"
   },
   {
-   "path": "reference/ALIGNMENT.md",
-   "bytes": 9629,
-   "sha256": "67df277f06e7db917d1095830c12cb2c974ed84f13fbdb6c650e6628f5515c50"
-  },
-  {
    "path": "reference/Check-AutodeskHeadless-afa2b991.ps1",
    "bytes": 6464,
    "sha256": "e274ba55174d2959303f3d92a3e5a5f0668cd93af6b515845f518372a8dc6a11"
@@ -575,29 +570,24 @@
    "sha256": "5444fae68346cff598229d734737ec004090cd65cd40f149ef0068f99a19d211"
   },
   {
-   "path": "reference/other-account-brief-v4.txt",
-   "bytes": 82774,
-   "sha256": "474698b3b6f9c3df9d5d2e48efcfee283e6ed68d7c4d5e026df13811437f3f46"
-  },
-  {
    "path": "reference/versions-oneliner.ps1",
    "bytes": 728,
    "sha256": "f96703ba0d92602eeeab03b16442bd3e7f24a639e7458071ec4d10134a0a97e7"
   },
   {
    "path": "resolution/corpus/README.md",
-   "bytes": 1268,
-   "sha256": "a042a05f25049933ed89bb71fb82624510a20b87f1c85cdcbd5c47e190b56bc3"
+   "bytes": 1112,
+   "sha256": "471e6c584c4aed454d3c220603d8edf83aacc90f8ddc85cd423d1b7518d91395"
   },
   {
    "path": "resolution/resolve.py",
-   "bytes": 11767,
-   "sha256": "400ddd4d4c581c3a440ff749d3597a97d4cac1620c8e3ca3b8aece9d8a028902"
+   "bytes": 11777,
+   "sha256": "b7d5600b20ebc9e73f5132352711f4571c1639c8c6bc627f6ccf36ae3730db73"
   },
   {
    "path": "resolution/tests_resolve.py",
-   "bytes": 7038,
-   "sha256": "e349b1b27181633629d474d340e969525e3a25692331b4f44adabdae876a7c5e"
+   "bytes": 11695,
+   "sha256": "447824217f23ad34114592ccab58ecc267e44da95eca4b09dfffa0b6abadf129"
   },
   {
    "path": "run-record/NOTE.md",
@@ -666,8 +656,8 @@
   },
   {
    "path": "tests/resolution-summary.md",
-   "bytes": 796,
-   "sha256": "cd875e105fed02ae00023f6090bbee92233efa5947381f739d14a0aa62bfd79e"
+   "bytes": 1353,
+   "sha256": "8c8125feb7e0af6f6959ba36c23991801bd198aeb4ffec3800df5ed050c8b4cf"
   }
  ]
 }
