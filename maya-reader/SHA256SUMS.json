@@ -1,6 +1,6 @@
 {
- "generated_at": "2026-12-09T07:45Z",
- "root": "universal-autodesk",
+ "generated_at": "2026-12-10T11:32Z",
+ "root": "continuum",
  "excludes": [
   "SHA256SUMS.json",
   "SHA256SUMS.txt",
@@ -8,12 +8,12 @@
   "__pycache__/"
  ],
  "file_count": 53,
- "total_bytes": 983704,
+ "total_bytes": 994272,
  "files": [
   {
    "path": "HANDOVER.md",
-   "bytes": 20393,
-   "sha256": "fff70e7c0774850f96dd430bb74f89f6465f778a3c9307e27dad53fc3607bbf2"
+   "bytes": 20392,
+   "sha256": "52a3d3d28054cdf057a3362790ed603e6b1b48b1b32d32a329af51c330327df0"
   },
   {
    "path": "LICENSE",
@@ -32,23 +32,23 @@
   },
   {
    "path": "README.md",
-   "bytes": 21014,
-   "sha256": "c3cd89e1eb9eb8483918a47d05dd001890b4ff5a3ba456e09916ea2182f7aa4a"
+   "bytes": 21171,
+   "sha256": "484ef0c10e6b4c5b54bf83802b7f5491d71cebbb2404f0466e227c0a5465a093"
   },
   {
    "path": "autodesk-api-languages-table.md",
-   "bytes": 14026,
-   "sha256": "accf1af5f0aba3f5d82529442ae8e8d4eb55c3c4aa818ba981cf26aa99cb4233"
+   "bytes": 17888,
+   "sha256": "72d0e6aabe5b39a0713dc3f06f9abd25659c16a444550882f96ca4deeeb6d9e8"
   },
   {
    "path": "client/RUN.md",
-   "bytes": 5884,
-   "sha256": "8cc73341e205778186a9ada618fc2ed9ff497864a14d1bda722353dedf11dcc6"
+   "bytes": 5953,
+   "sha256": "eff92f95b6aa48bdffb74741dcf8b31f77a5cf9265f290d5b4b228313f802d1f"
   },
   {
    "path": "client/adsk_da_client.py",
-   "bytes": 32625,
-   "sha256": "792d56825576fefcd3e38ab32c0f13f02671c3c296612a3242181786a9b277b7"
+   "bytes": 33157,
+   "sha256": "0e78c4736360129ce6a477f38990c0714cbfe21f2eb8a0d4d204bb9d085fc359"
   },
   {
    "path": "client/console_payload.py",
@@ -62,8 +62,8 @@
   },
   {
    "path": "client/tests_offline.py",
-   "bytes": 9532,
-   "sha256": "7df763440e3b6751cc6cd5383fc6db8fc07c98f934b69f714ade9968ee68926e"
+   "bytes": 10953,
+   "sha256": "f379e1e47a83531d607998e1003044b745b9102c5b13f45aebab33b73691b100"
   },
   {
    "path": "mass-report/MassReportCommand.cs",
@@ -92,8 +92,8 @@
   },
   {
    "path": "maya-reader/README.md",
-   "bytes": 3726,
-   "sha256": "71460d918009b2316c8bdb443cc8b6608696e0e721c613b84f6a00ad12ff61b9"
+   "bytes": 3717,
+   "sha256": "37dd19f29c4ea9b3cc5fddba0bd4e12b21bb5b6f6a1a20eda4ea12f50358791e"
   },
   {
    "path": "maya-reader/evidence/InstancerDrawTest.json",
@@ -147,8 +147,8 @@
   },
   {
    "path": "maya-reader/readers/maya_ma.py",
-   "bytes": 19298,
-   "sha256": "98cb9a2145398b47290624f512830aaa9d2f2cb3f2c4551cd8a59f83406cef7f"
+   "bytes": 19289,
+   "sha256": "b6dd5258430e5279af476987c87c5400bfb09afb1f322a13b09794c6c7e20c3f"
   },
   {
    "path": "maya-reader/samples/InstancerDrawTest.ma",
@@ -173,7 +173,9 @@
   {
    "path": "reference/ALIGNMENT.md",
    "bytes": 9629,
-   "sha256": "67df277f06e7db917d1095830c12cb2c974ed84f13fbdb6c650e6628f5515c50"
+   "sha256": "67df277f06e7db917d1095830c12cb2c974ed84f13fbdb6c650e6628f5515c50",
+   "state": "absent",
+   "note": "listed but not in the tree; deleted in ecf389c, content remains in history at c67fbfa"
   },
   {
    "path": "reference/Check-AutodeskHeadless-afa2b991.ps1",
@@ -188,27 +190,29 @@
   {
    "path": "reference/other-account-brief-v4.txt",
    "bytes": 82774,
-   "sha256": "474698b3b6f9c3df9d5d2e48efcfee283e6ed68d7c4d5e026df13811437f3f46"
+   "sha256": "474698b3b6f9c3df9d5d2e48efcfee283e6ed68d7c4d5e026df13811437f3f46",
+   "state": "absent",
+   "note": "listed but not in the tree; deleted in ecf389c, content remains in history at c67fbfa"
   },
   {
    "path": "resolution/corpus/README.md",
-   "bytes": 1268,
-   "sha256": "a042a05f25049933ed89bb71fb82624510a20b87f1c85cdcbd5c47e190b56bc3"
+   "bytes": 1112,
+   "sha256": "471e6c584c4aed454d3c220603d8edf83aacc90f8ddc85cd423d1b7518d91395"
   },
   {
    "path": "resolution/resolve.py",
-   "bytes": 11767,
-   "sha256": "400ddd4d4c581c3a440ff749d3597a97d4cac1620c8e3ca3b8aece9d8a028902"
+   "bytes": 11777,
+   "sha256": "b7d5600b20ebc9e73f5132352711f4571c1639c8c6bc627f6ccf36ae3730db73"
   },
   {
    "path": "resolution/tests_resolve.py",
-   "bytes": 7038,
-   "sha256": "e349b1b27181633629d474d340e969525e3a25692331b4f44adabdae876a7c5e"
+   "bytes": 11695,
+   "sha256": "447824217f23ad34114592ccab58ecc267e44da95eca4b09dfffa0b6abadf129"
   },
   {
    "path": "run-record/NOTE.md",
-   "bytes": 3205,
-   "sha256": "3ed61d0528f573f18e88cc176e69893a4688be4dfadd40a47389b72af878431b"
+   "bytes": 3411,
+   "sha256": "8c258253f4d16467935a09beb7e65900633079c5c67e04ad43066df68051e2f4"
   },
   {
    "path": "run-record/aa_markers.log",
@@ -237,8 +241,8 @@
   },
   {
    "path": "run-record/job.json",
-   "bytes": 4084,
-   "sha256": "3ac6366ad7be9dbe13bc8e2b47702fffd4acdebd6d3913952296e58ef68bf2bc"
+   "bytes": 3909,
+   "sha256": "a78149d6485e61f633ea0750e3ade4d835837ddff5868cbf5097153066518939"
   },
   {
    "path": "run-record/job.lsp",
@@ -257,8 +261,8 @@
   },
   {
    "path": "run-record/workitem-report.txt",
-   "bytes": 7469,
-   "sha256": "fc4a389e1ed4faef5f90560bcc2745f482322df3bd7bed6aa82a68db4f9b329d"
+   "bytes": 6916,
+   "sha256": "1016df02edeca2d0aa168f0a7263fc1105bae62a7975a010f154b46d55f1f4e7"
   },
   {
    "path": "tests/client-tests.json",
@@ -272,8 +276,8 @@
   },
   {
    "path": "tests/resolution-summary.md",
-   "bytes": 796,
-   "sha256": "cd875e105fed02ae00023f6090bbee92233efa5947381f739d14a0aa62bfd79e"
+   "bytes": 1353,
+   "sha256": "8c8125feb7e0af6f6959ba36c23991801bd198aeb4ffec3800df5ed050c8b4cf"
   }
  ]
 }
