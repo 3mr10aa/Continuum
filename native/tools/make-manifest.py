@@ -177,7 +177,7 @@ def main():
     entries = collect(root)
     document = {
         "generated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"),
-        "root": "universal-autodesk",
+        "root": "continuum",
         "excludes": EXCLUDES,
         "file_count": len(entries),
         "total_bytes": sum(item["bytes"] for item in entries),

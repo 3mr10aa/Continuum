@@ -1,6 +1,6 @@
 {
- "generated_at": "2026-12-10T11:31Z",
- "root": "universal-autodesk",
+ "generated_at": "2026-12-10T11:32Z",
+ "root": "continuum",
  "excludes": [
   "SHA256SUMS.json",
   "SHA256SUMS.txt",
@@ -11,7 +11,7 @@
   "native/revit-appbundle/Contents/*.dll"
  ],
  "file_count": 108,
- "total_bytes": 4214033,
+ "total_bytes": 4214024,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -546,8 +546,8 @@
   },
   {
    "path": "native/tools/make-manifest.py",
-   "bytes": 7954,
-   "sha256": "83ab07e821faed8fe9024635c2f1621c8cb427b7249ad7ce559b2c37b5841d9e"
+   "bytes": 7945,
+   "sha256": "4b6f652295978e8ebb1d4354c9f9dbc36916b519b3665d693c4fccfd37dad398"
   },
   {
    "path": "native/tools/refprobe/Program.cs",
