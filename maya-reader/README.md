@@ -1,6 +1,6 @@
 # Maya entry point: `readers/maya_ma.py`
 
-Program 1 of 8. The first program in Universal Autodesk that is read in the
+Program 1 of 8. The first program in Continuum that is read in the
 language that program is written in, end to end, with a test on a real file.
 
 Maya's own languages are MEL and Python (mayapy, `maya.cmds`, OpenMaya). A

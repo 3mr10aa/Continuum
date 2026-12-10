@@ -1,4 +1,4 @@
-# Universal Autodesk MCP
+# Continuum
 
 One MCP surface across Autodesk products, headless where each product's own
 interfaces allow it.

@@ -1,4 +1,4 @@
-"""Maya ASCII (.ma) reader: Maya's entry point in Universal Autodesk.
+"""Maya ASCII (.ma) reader: Maya's entry point in Continuum.
 
 Maya exposes two scripting languages of its own: MEL and Python (mayapy,
 maya.cmds, OpenMaya 1.0/2.0).  A Maya ASCII scene file is a MEL subset:
