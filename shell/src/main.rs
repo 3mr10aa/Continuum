@@ -2265,6 +2265,7 @@ enum Msg {
     VoicePick,
     MicToggle,
     PanelToggle,
+    Resize(iced::window::Direction),
     Key(iced::keyboard::Event),
     MicDone(Result<String, String>),
     VoiceDone(Result<String, String>),
@@ -2619,6 +2620,10 @@ impl App {
                 });
                 return Task::none();
             }
+            Msg::Resize(dir) => match self.win {
+                Some(id) => return iced::window::drag_resize(id, dir),
+                None => {}
+            },
             Msg::PanelToggle => {
                 self.panel_open = !self.panel_open;
                 // 260 ms opening, 200 ms closing: the sheet's numbers, driven by the
@@ -3513,32 +3518,35 @@ impl App {
         }
         // Empty state: with no messages the surface says what it is for, once,
         // quietly, instead of being a blank rectangle.
-        if self.msgs.is_empty() {
-            lines.push(
-                container(say_colored(
-                    &self.t(
-                        "اكتب رسالة، أو ابدأ بميكروفون، أو ارفق ملف بالزر + .",
-                        "Type a message, start with the microphone, or attach a file with +.",
-                    ),
-                    13.0,
-                    DIM,
-                ))
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .align_x(Alignment::Center)
-                .align_y(Alignment::Center)
-                .into(),
-            );
-        }
+        // Centred in the surface, not pinned under the band: this is the first thing
+        // anyone sees when the app opens.
+        let empty = self.msgs.is_empty();
         let lines_col = Column::with_children(lines)
             .spacing(7)
             .width(Length::Fill)
             .align_x(self.align());
         // The transcript is not a card: one surface, edge to edge, from the band to the
         // toolbar, with the 640 wide reading column centred inside it.
+        let transcript_body: Element<'a, Msg> = if empty {
+            container(say_colored(
+                &self.t(
+                    "اكتب رسالة، أو ابدأ بميكروفون، أو ارفق ملف بالزر + .",
+                    "Type a message, start with the microphone, or attach a file with +.",
+                ),
+                13.0,
+                DIM,
+            ))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center)
+            .into()
+        } else {
+            self.scrolled_dot(0, lines_col.into())
+        };
         items.push(
             container(
-                container(self.scrolled_dot(0, lines_col.into()))
+                container(transcript_body)
                     .width(Length::Fixed(640.0))
                     .height(Length::Fill)
                     .align_x(Alignment::Center),
@@ -3669,6 +3677,7 @@ impl App {
                 .align_x(if self.rtl() { Alignment::End } else { Alignment::Start })
                 .into(),
         );
+        attach_row.push(Space::new().width(14).into());
         items.push(self.side(
             Row::with_children(attach_row)
                 .spacing(0)
@@ -5214,6 +5223,42 @@ impl App {
 
     /// The side panel: the app's own sections, plus a new-conversation row. Its
     /// width, radii and spacing come from the design sheet; the structure is here.
+    /// 8 px grab strips on the four edges and 12 px at the corners, mapped to
+    /// window::drag_resize. With no caption the window has no visible frame, so
+    /// without these the edges feel dead even though Windows still resizes them.
+    fn resize_layer<'a>(&'a self) -> Element<'a, Msg> {
+        use iced::window::Direction;
+        let strip = |w: Length, h: Length, d: Direction| -> Element<'a, Msg> {
+            iced::widget::mouse_area(Space::new().width(w).height(h))
+                .on_press(Msg::Resize(d))
+                .into()
+        };
+        let fill = Length::Fill;
+        let col = column![
+            row![
+                strip(Length::Fixed(12.0), Length::Fixed(12.0), Direction::NorthWest),
+                strip(fill, Length::Fixed(8.0), Direction::North),
+                strip(Length::Fixed(12.0), Length::Fixed(12.0), Direction::NorthEast),
+            ]
+            .height(Length::Fixed(12.0)),
+            row![
+                strip(Length::Fixed(8.0), fill, Direction::West),
+                Space::new().width(fill).height(fill),
+                strip(Length::Fixed(8.0), fill, Direction::East),
+            ]
+            .height(fill),
+            row![
+                strip(Length::Fixed(12.0), Length::Fixed(12.0), Direction::SouthWest),
+                strip(fill, Length::Fixed(8.0), Direction::South),
+                strip(Length::Fixed(12.0), Length::Fixed(12.0), Direction::SouthEast),
+            ]
+            .height(Length::Fixed(12.0)),
+        ]
+        .width(fill)
+        .height(fill);
+        col.into()
+    }
+
     fn side_panel<'a>(&'a self) -> Element<'a, Msg> {
         let names = [
             (self.t("المحادثة", "Chat"), 0usize),
@@ -5487,10 +5532,14 @@ impl App {
             // the overlay is measured against the window, not against the content.
             iced::widget::Stack::new()
                 .push(container(shell).width(Length::Fill).height(Length::Fill))
+                .push(self.resize_layer())
                 .push(overlay)
                 .into()
         } else {
-            shell.into()
+            iced::widget::Stack::new()
+                .push(shell)
+                .push(self.resize_layer())
+                .into()
         };
 
         let base = container(Space::new().width(Length::Fill).height(Length::Fill)).style(bg_base);
