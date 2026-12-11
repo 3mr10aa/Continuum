@@ -13,9 +13,9 @@ launcher from a console with CONTINUUM_MODEL_DOWNLOAD=1. To never ask, set CONTI
 Everything Continuum writes stays inside this folder: data\ (session, keys, logs),
 workspace\ (the files it makes for you), models\.
 
-shell\ holds the app plus two DLLs it needs (libstdc++-6.dll and libgcc_s_seh-1.dll).
-They are the MinGW C++ runtime; Windows does not ship it, so it travels with the app.
-Do not move the exe out of shell\ on its own: it will not start without them.
+shell\ holds the app. It is an MSVC build, so it needs the Microsoft Visual C++
+2015-2022 x64 runtime (MSVCP140.dll and VCRUNTIME140.dll). Windows usually has it; the
+installer installs it if not. Nothing else has to sit beside the exe.
 
-The exe is an unsigned MinGW build, so Windows SmartScreen may show "Windows protected
+The exe is unsigned, so Windows SmartScreen may show "Windows protected
 your PC" the first time. Choose "More info", then "Run anyway".

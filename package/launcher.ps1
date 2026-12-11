@@ -238,21 +238,20 @@ $env:PROTO_SESSION = $session
 $env:PROTO_PREFS = $prefs
 $shell = Join-Path $app 'shell\continuum-shell.exe'
 if (-not (Test-Path $shell)) { Fail "The shell is missing: $shell" }
-# The exe is a mingw build: it imports the mingw C++ runtime, which Windows does not
-# have. Without it Windows shows its own "code execution cannot proceed" dialog, which
-# says nothing useful, so say the name here instead.
-# Exactly what this exe's import tables require: continuum-shell.exe imports libstdc++-6.dll,
-# and that DLL imports libgcc_s_seh-1.dll. Neither imports libwinpthread-1.dll, so it is not listed.
-$runtimeDlls = @('libstdc++-6.dll', 'libgcc_s_seh-1.dll')
-$missingDlls = @()
-foreach ($d in $runtimeDlls) {
-  if (-not (Test-Path (Join-Path (Join-Path $app 'shell') $d))) { $missingDlls += $d }
+# The shell is an MSVC build and imports the Microsoft Visual C++ 2015-2022 x64 runtime
+# (MSVCP140.dll and VCRUNTIME140.dll). Windows does not always have it; the installer
+# provides it. If it is missing, say that in one sentence instead of naming files.
+$vcDlls = @('MSVCP140.dll', 'VCRUNTIME140.dll')
+$vcMissing = @()
+foreach ($d in $vcDlls) {
+  $beside = Join-Path (Join-Path $app 'shell') $d
+  $system = Join-Path $env:WINDIR ("System32\" + $d)
+  if ((-not (Test-Path $beside)) -and (-not (Test-Path $system))) { $vcMissing += $d }
 }
-if ($missingDlls.Count -gt 0) {
+if ($vcMissing.Count -gt 0) {
   Write-Host ''
-  Write-Host ("Warning: shell\ is missing " + ($missingDlls -join ', ') + ".") -ForegroundColor Yellow
-  Write-Host 'Those are its C++ runtime and normally sit beside continuum-shell.exe.' -ForegroundColor Yellow
-  Write-Host 'Trying to start anyway; if Windows refuses, that is the reason.' -ForegroundColor Yellow
+  Write-Host 'Continuum needs the Microsoft Visual C++ runtime (2015-2022 x64).' -ForegroundColor Yellow
+  Write-Host 'The installer provides it; if you moved this folder by hand, install it from Microsoft first.' -ForegroundColor Yellow
 }
 Start-Process -FilePath $shell -WorkingDirectory $app
 Start-Sleep -Seconds 2

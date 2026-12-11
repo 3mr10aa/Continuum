@@ -13,7 +13,6 @@ and the whisper-rs-sys size asserts fail).
    Output `target/release/proto-iced.exe`.
 3. Assemble the app folder:
    - `shell/continuum-shell.exe` <- the exe just built
-   - `shell/libstdc++-6.dll`, `shell/libgcc_s_seh-1.dll` <- the two runtime DLLs in this snapshot
    - `py/` <- embeddable Python 3.12.10 win-amd64 with `engine/requirements-lock-win.txt`
      installed into `py/Lib/site-packages`, and `py/python312._pth` rewritten to:
      ```
@@ -40,8 +39,7 @@ then unpack each wheel into `py/Lib/site-packages`.
 
 | File | Why |
 | --- | --- |
-| `shell/libstdc++-6.dll` | **No longer shipped.** It was needed while the exe was a MinGW build; the Windows workflow builds with MSVC and the exe does not import it. Kept here as the reason it once had to be there. |
-| `shell/libgcc_s_seh-1.dll` | `libstdc++-6.dll` imports this. Missing -> the same dialog one step later. |
+| Microsoft Visual C++ 2015-2022 x64 runtime (`MSVCP140.dll`, `VCRUNTIME140.dll`) | The shell is an MSVC build and imports these. Windows does not always have them. The installer must install the redistributable; `launcher.ps1` checks and says so in one sentence if they are absent. |
 | `py/` embeddable Python 3.12 | The engine is Python; `launcher.ps1` runs `py\python.exe -m continuum_mcp`. |
 | `py/python312._pth` | Without `import site`, site-packages is ignored and nothing the engine needs is importable. |
 | `py/Lib/site-packages/win32/win32api.pyd`, `win32job.pyd`, `win32/lib/win32con.py`, `win32/lib/pywintypes.py` | `mcp/os/win32/utilities.py` imports pywintypes, win32api, win32con and win32job unconditionally on Windows. Missing -> ModuleNotFoundError at engine start, before the session exists. |
