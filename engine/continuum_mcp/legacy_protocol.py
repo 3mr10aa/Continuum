@@ -14,11 +14,9 @@ from typing import Any, Callable
 PROTOCOL_VERSION = "2025-11-25"
 MAX_MESSAGE_BYTES = 1024 * 1024  # 1 MiB, excluding the line terminator.
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
-from . import __version__ as _PRODUCT_VERSION
-
 SERVER_INFO = {
     "name": "continuum-unified-autodesk-mcp",
-    "version": _PRODUCT_VERSION,
+    "version": "0.1.0",
     "title": "CONTINUUM Unified Autodesk MCP Server",
 }
 

@@ -5,8 +5,31 @@ scope, nothing is called and the refusal is written to the run log by the gate.
 """
 from __future__ import annotations
 import hashlib, json, os, time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+
+class RunNotDecidable(RuntimeError):
+    """Raised when an arena run named no winner, so there is nothing to execute.
+
+    Its own type so the HTTP layer can answer with a code a screen can read, rather than a 500 that
+    reads as a crash. An undecided run is a refusal, not a fault.
+    """
+
+
+class RunStopped(RuntimeError):
+    """Raised when the person stops a run from outside. Nothing further is called.
+
+    Not a limit and not a refusal: the run was asked for, it started, and a person ended it. What was
+    already spent is written into the record, with who stopped it and when, so the stop is auditable
+    rather than invisible.
+    """
+
+    def __init__(self, message: str, record: dict | None = None, stop: dict | None = None):
+        super().__init__(message)
+        self.record = record or {}
+        self.stop = stop or {}
+
 
 @dataclass
 class ModelSpec:
@@ -20,12 +43,73 @@ class Panel:
     def __init__(self, caller, runlog, runs_dir: Path, permission, history=None):
         self.caller, self.runlog, self.dir, self.permission, self.history = caller, runlog, Path(runs_dir), permission, history
         self.dir.mkdir(parents=True, exist_ok=True)
+        self._spend = []
+        self._stop_requests = {}
+        self._active_key = None
+
+    # -- what a run spent ------------------------------------------------
+    def spend_summary(self) -> dict:
+        """Every call this run made, with its tokens, and the total. No dollar figure is invented."""
+        prompt = sum(int((row.get("tokens") or {}).get("prompt_tokens") or 0) for row in self._spend)
+        completion = sum(int((row.get("tokens") or {}).get("completion_tokens") or 0) for row in self._spend)
+        total = sum(int((row.get("tokens") or {}).get("total_tokens") or 0) for row in self._spend)
+        return {"calls": len(self._spend), "per_call": list(self._spend),
+                "tokens": {"prompt": prompt, "completion": completion, "total": total},
+                "cost": {"available": False,
+                         "says": "the provider returns token counts and no price; no dollar figure is claimed"}}
+
+    # -- stopping a run that is still going ------------------------------
+    def request_stop(self, key: str, *, by: str = "person", reason: str = "") -> dict:
+        """Ask the run using this key to stop before its next call. The person's own control.
+
+        The key is the run's `stop_key` when the caller supplied one, else the run id the engine
+        generated - which a caller cannot know in advance, so a caller that wants to stop a run
+        passes its own key.
+        """
+        record = {"key": str(key), "by": by or "person", "reason": reason or "",
+                  "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+        self._stop_requests[str(key)] = record
+        self.runlog.append({"event": "stop_requested", "key": str(key), "by": record["by"],
+                            "reason": record["reason"]})
+        return record
+
+    def _stop_for_active(self) -> dict | None:
+        if self._active_key is None:
+            return None
+        return self._stop_requests.get(str(self._active_key))
+
+    @contextmanager
+    def stop_guard(self, build_record, *, event: str):
+        """Write down what was spent when a run is stopped from outside, then let the stop out.
+
+        A run that stops still spent money, so the record is written before the error travels.
+        """
+        try:
+            yield
+        except RunStopped as stop:
+            record = build_record()
+            record["status"] = "stopped_by_person"
+            record["stopped"] = stop.stop
+            record["spend"] = self.spend_summary()
+            path = self._write(record)
+            self.runlog.append({"event": event, "run_id": record.get("run_id"),
+                                "stopped_by": stop.stop.get("by"), "stopped_at": stop.stop.get("at"),
+                                "calls": record["spend"]["calls"],
+                                "tokens": record["spend"]["tokens"]["total"], "file": str(path)})
+            stop.record = record
+            raise
 
     @staticmethod
     def input_hash(messages: list) -> str:
         return hashlib.sha256(json.dumps(messages, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
 
     def _call(self, spec: ModelSpec, messages: list, purpose: str) -> dict:
+        stop = self._stop_for_active()
+        if stop is not None:
+            # Before the call, so a stop costs nothing beyond what was already spent.
+            raise RunStopped(
+                "This run was stopped by %s at %s and made no further call."
+                % (stop.get("by"), stop.get("at")), stop=stop)
         started = time.strftime("%Y-%m-%dT%H:%M:%S%z")
         t0 = time.time()
         try:
@@ -34,12 +118,16 @@ class Panel:
             error = None
         except Exception as exc:
             out, error = {}, f"{type(exc).__name__}: {exc}"
-        return {"model": spec.name, "provider": spec.provider, "model_id": spec.model,
-                "started_at": started, "finished_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-                "latency_ms": round((time.time() - t0) * 1000), "artifact_path": "",
-                "status": out.get("status"), "output": out.get("text", ""),
-                "tokens": out.get("usage"), "error": error,
-                "messages_hash": self.input_hash(messages)}
+        result = {"model": spec.name, "provider": spec.provider, "model_id": spec.model,
+                  "started_at": started, "finished_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                  "latency_ms": round((time.time() - t0) * 1000), "artifact_path": "",
+                  "status": out.get("status"), "output": out.get("text", ""),
+                  "tokens": out.get("usage"), "error": error,
+                  "messages_hash": self.input_hash(messages)}
+        self._spend.append({"model": spec.name, "purpose": purpose, "tokens": result["tokens"],
+                            "latency_ms": result["latency_ms"], "status": result["status"],
+                            "error": result["error"]})
+        return result
 
     def _index(self, record: dict) -> None:
         """Item 13: history indexing must never take a run down with it."""
@@ -58,19 +146,44 @@ class Panel:
         os.replace(tmp, path)
         return path
 
-    def run(self, specs: list, messages: list, purpose: str, *, scope: str = "automation.model_call") -> dict:
+    def run(self, specs: list, messages: list, purpose: str, *, scope: str = "automation.model_call",
+            stop_key: str | None = None) -> dict:
         """Item 9: identical inputs, one file, every output keyed by model name and time."""
         self.permission.require(scope)
+        self._spend = []
         digest = self.input_hash(messages)
         run_id = f"{time.strftime('%Y%m%dT%H%M%S')}-{digest[:6]}"
-        results = [self._call(spec, messages, purpose) for spec in specs]
+        self._active_key = str(stop_key) if stop_key else run_id
+        results = []
+        try:
+            for spec in specs:
+                results.append(self._call(spec, messages, purpose))
+        except RunStopped as stop:
+            # The spend so far is a fact about the person's account, so it is written down even
+            # though the run stopped.
+            partial = {"run_id": run_id, "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                       "purpose": purpose, "status": "stopped_by_person", "input_hash": digest,
+                       "messages": messages, "models": [s.name for s in specs], "results": results,
+                       "spend": self.spend_summary(), "stopped": stop.stop}
+            path = self._write(partial)
+            self.runlog.append({"event": "panel_run_stopped", "run_id": run_id, "purpose": purpose,
+                                "stopped_by": stop.stop.get("by"), "stopped_at": stop.stop.get("at"),
+                                "calls": partial["spend"]["calls"],
+                                "tokens": partial["spend"]["tokens"]["total"], "file": str(path)})
+            stop.record = partial
+            raise
+        finally:
+            self._active_key = None
         record = {"run_id": run_id, "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "purpose": purpose,
                   "status": "complete",
-                  "input_hash": digest, "messages": messages, "models": [s.name for s in specs], "results": results}
+                  "input_hash": digest, "messages": messages, "models": [s.name for s in specs], "results": results,
+                  "spend": self.spend_summary()}
         path = self._write(record)
         self.runlog.append({"event": "panel_run", "run_id": run_id, "purpose": purpose, "input_hash": digest,
                             "models": [s.name for s in specs], "ok": sum(1 for r in results if not r["error"]),
-                            "failed": sum(1 for r in results if r["error"]), "file": str(path)})
+                            "failed": sum(1 for r in results if r["error"]), "file": str(path),
+                            "calls": record["spend"]["calls"],
+                            "tokens": record["spend"]["tokens"]["total"]})
         self._index(record)
         return record
 
@@ -154,6 +267,11 @@ class Panel:
         if record.get("status") != "awaiting_approval":
             raise RuntimeError(f"Run {run_id} is {record.get('status')!r}, not awaiting approval.")
         best = record["arena"].get("best") or (record["arena"].get("judge") or {}).get("winner")
+        if not best:
+            raise RunNotDecidable(
+                "This arena run named no winner (%s), so there is nothing to execute. A run whose "
+                "verdict was undeterminable or incomplete cannot be approved into an action."
+                % (record["arena"].get("judge", {}).get("winner_status") or "no winner recorded"))
         winner = next(r for r in record["results"] if r["model"] == best)
         record["status"] = "executed"
         record["arena"]["executed"] = {"model": best, "output": winner["output"],

@@ -17,6 +17,13 @@ GRANT_WORDS = {"automatic", "automatically", "اوتوماتيك", "أوتوما
 # every gate below it optional.
 AUTOMATION_SURFACES = ("person_words", "settings")
 
+# The same two surfaces may grant a scope, for the same reason. `person_words` means the person
+# said it and the words are checked against GRANT_WORDS; `settings` means the person pressed the
+# app's own approval, which is what `set_automation` already accepts without words. A desktop
+# client reaches the engine over HTTP, so without the settings surface a person using the app
+# could never grant anything - the arena screen was refused forever for exactly that reason.
+GRANT_SURFACES = AUTOMATION_SURFACES
+
 # Matched as whole words: "مشروع" contains "مش", and a substring test would read "for the project"
 # as a refusal.
 _NEGATIONS = ("مش", "متبقاش", "بدون", "no", "not", "don't", "dont")
@@ -133,6 +140,18 @@ def read_automation_words(text: str, *, chat_id: str | None = None) -> Automatio
         # A bare "اوتوماتيك" is not this: that one asks.
         return AutomationAsk(understood=True, phrase=phrase, automatic=True, chat_id=scope)
     return ask()
+
+
+#: What each scope covers, in words a settings screen can show without translating anything. A
+#: grant that spends money has to say so on the screen where it can be taken back.
+GRANT_DESCRIPTIONS = {
+    "automation.model_call": {
+        "covers": "model calls: every arena, panel, discussion and chain run that asks a provider",
+        "spends": True,
+        "spends_says": ("each call is billed by the provider to the key stored on this machine; "
+                        "tokens are counted in every run record and no dollar figure is claimed"),
+    },
+}
 
 
 class PermissionGate:
@@ -254,6 +273,60 @@ class PermissionGate:
         self._write(data)
         return data[scope]
 
+    def grant_scope(self, scope: str, *, surface: str, user_words: str = "", confirmed: bool = False,
+                    issued_by: str = "person") -> dict:
+        """Grant a scope from one of the two surfaces that may: the person's words, or their click.
+
+        `person_words` goes through `grant()` unchanged, so the 'automatic' word is still required.
+        `settings` needs `confirmed=True`, which is the caller saying the person pressed the app's own
+        approval - the same trust `set_automation(surface="settings")` already extends to the setting.
+        Any other surface is refused, and the refusal is logged.
+        """
+        if scope == "automation.execute":
+            raise PermissionDenied(
+                "automation.execute is not a scope grant. It is the automation setting, set by the "
+                "person's own words or from the app's settings surface (set_automation).")
+        if surface not in GRANT_SURFACES:
+            self._log({"event": "grant_refused", "scope": scope, "surface": surface,
+                       "reason": "only the person's own words or the settings surface may grant a scope"})
+            raise PermissionDenied(
+                "Refusing to grant %r from %r: only the person's own words or the app's settings "
+                "surface may grant a scope." % (scope, surface))
+        if surface == "person_words":
+            record = self.grant(scope, user_words=user_words, issued_by=issued_by)
+            self._log({"event": "permission_granted", "scope": scope, "surface": surface})
+            return record
+        if not confirmed:
+            self._log({"event": "grant_refused", "scope": scope, "surface": surface,
+                       "reason": "the settings surface must carry an explicit confirmation"})
+            raise PermissionDenied(
+                "Refusing to grant %r from the settings surface without an explicit confirmation."
+                % (scope,))
+        data = self._read()
+        record = {"issued_by": issued_by, "granted_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                  "words": (user_words or "").strip(), "surface": "settings"}
+        data[scope] = record
+        self._write(data)
+        self._log({"event": "permission_granted", "scope": scope, "surface": "settings"})
+        return record
+
+    def revoke_scope(self, scope: str, *, surface: str, confirmed: bool = False) -> bool:
+        """Take a scope back. Same two surfaces, same rule: a client cannot revoke what it cannot grant."""
+        if scope == "automation.execute":
+            raise PermissionDenied(
+                "automation.execute is the automation setting; clear it with clear_automation, not here.")
+        if surface not in GRANT_SURFACES:
+            self._log({"event": "revoke_refused", "scope": scope, "surface": surface})
+            raise PermissionDenied(
+                "Refusing to revoke %r from %r: only the person's own words or the app's settings "
+                "surface may change a grant." % (scope, surface))
+        if surface == "settings" and not confirmed:
+            raise PermissionDenied(
+                "Refusing to revoke %r from the settings surface without an explicit confirmation." % (scope,))
+        removed = self.revoke(scope)
+        self._log({"event": "permission_revoked", "scope": scope, "surface": surface, "removed": removed})
+        return removed
+
     def revoke(self, scope: str) -> bool:
         data = self._read()
         if scope not in data: return False
@@ -278,6 +351,18 @@ class PermissionGate:
             self._log({"event": "permission_denied", "scope": scope,
                        "reason": "no explicit grant for this scope"})
             raise PermissionDenied(f"Scope {scope!r} is not granted. Nothing runs without the user's explicit 'automatic'.")
+
+    def grants_view(self) -> list:
+        """What is granted, in the shape a settings screen shows it: what it covers, whether it
+        spends, and when it was given. The route that revokes it belongs to the HTTP layer, which
+        adds it; this stays free of transport so one description serves every surface."""
+        out = []
+        for scope, record in self.describe().items():
+            info = GRANT_DESCRIPTIONS.get(scope, {"covers": scope, "spends": False, "spends_says": ""})
+            out.append({"scope": scope, "covers": info["covers"], "spends": info["spends"],
+                        "spends_says": info["spends_says"],
+                        "granted_at": record.get("granted_at"), "issued_by": record.get("issued_by")})
+        return out
 
     def describe(self) -> dict:
         return {scope: {"granted_at": v.get("granted_at"), "issued_by": v.get("issued_by")}

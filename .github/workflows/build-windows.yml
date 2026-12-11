@@ -1,0 +1,181 @@
+# Builds Continuum for Windows on a real Windows machine: native MSVC Rust build, the
+# embeddable Python runtime and wheels the engine needs, the app folder, and one Inno
+# Setup installer. Nothing is cross-compiled from Linux.
+#
+# It runs on demand and on pushes to the build branch. Three checks run after the build
+# and before packaging, and the job fails if any of them fails:
+#   1. the packaged interpreter imports the MCP SDK and pywin32,
+#   2. the engine starts the way the launcher starts it and answers /v1/health,
+#   3. the shell binary is a real PE32+ x86-64 Windows executable.
+name: build-windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['ci/windows-installer']
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  LIBCLANG_PATH: C:\Program Files\LLVM\bin
+  PY_VER: 3.12.10
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain (MSVC host target)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: shell
+
+      - name: Build the shell (release, MSVC)
+        working-directory: shell
+        run: cargo build --release --locked
+
+      - name: CHECK 3 - the binary is a real PE32+ x86-64 Windows executable
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = 'shell/target/release/proto-iced.exe'
+          if (-not (Test-Path $exe)) { throw "no exe at $exe" }
+          $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path $exe))
+          $pe = [System.BitConverter]::ToInt32($bytes, 0x3C)
+          $sig = [System.Text.Encoding]::ASCII.GetString($bytes, $pe, 4)
+          $machine = [System.BitConverter]::ToUInt16($bytes, $pe + 4)
+          $magic = [System.BitConverter]::ToUInt16($bytes, $pe + 24)
+          if ($sig -ne "PE$([char]0)$([char]0)") { throw "not a PE file" }
+          if ($machine -ne 0x8664) { throw ("not x86-64: machine 0x{0:X}" -f $machine) }
+          if ($magic -ne 0x20b) { throw ("not PE32+: optional-header magic 0x{0:X}" -f $magic) }
+          $size = (Get-Item $exe).Length
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          $line = "shell: PE32+ x86-64 (machine 0x8664), $size bytes, sha256 $hash"
+          Write-Host $line
+          $line | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Assemble the app folder
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app = 'package'
+          New-Item -ItemType Directory -Force -Path "$app/shell","$app/py","$app/data","$app/workspace","$app/models" | Out-Null
+          Copy-Item 'shell/target/release/proto-iced.exe' "$app/shell/continuum-shell.exe" -Force
+          Copy-Item 'engine/continuum_mcp'   "$app/" -Recurse -Force
+          Copy-Item 'engine/continuum_tokens' "$app/" -Recurse -Force
+          Copy-Item 'engine/autodesk_mcp'    "$app/" -Recurse -Force
+          Copy-Item 'engine/server.py'       "$app/" -Force
+
+          $zip = 'py-embed.zip'
+          Invoke-WebRequest -Uri "https://www.python.org/ftp/python/$env:PY_VER/python-$env:PY_VER-embed-amd64.zip" -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath "$app/py" -Force
+          if (-not (Test-Path "$app/py/python.exe")) { throw "the embeddable Python archive did not contain python.exe" }
+
+          $pth = Get-ChildItem "$app/py/python*._pth" | Select-Object -First 1
+          if (-not $pth) { throw "no python*._pth in the embeddable runtime" }
+          @('python312.zip','.','Lib\site-packages','..','import site') | Set-Content -Path $pth.FullName -Encoding ascii
+
+          python --version
+          python -m pip --version
+          python -m pip download --only-binary=:all: --platform win_amd64 --python-version 3.12 --implementation cp --abi cp312 --no-deps -d winwheels -r engine/requirements-lock-win.txt
+          if ($LASTEXITCODE -ne 0) { throw "pip download failed with $LASTEXITCODE" }
+          New-Item -ItemType Directory -Force -Path "$app/py/Lib/site-packages" | Out-Null
+          Get-ChildItem winwheels/*.whl | ForEach-Object {
+            $copy = Join-Path $env:RUNNER_TEMP ($_.BaseName + '.zip')
+            Copy-Item $_.FullName $copy -Force
+            Expand-Archive -Path $copy -DestinationPath "$app/py/Lib/site-packages" -Force
+          }
+
+          $sp = "$app/py/Lib/site-packages"
+          $dll = Join-Path $sp 'pywin32_system32/pywintypes312.dll'
+          if (-not (Test-Path $dll)) { throw "pywin32 wheel carried no pywin32_system32/pywintypes312.dll" }
+          Copy-Item $dll "$app/py/pywintypes312.dll" -Force
+          if (-not (Test-Path (Join-Path $sp 'pywin32-win.pth'))) {
+            "win32`nwin32/lib" | Set-Content -Path (Join-Path $sp 'pywin32-win.pth') -Encoding ascii
+          }
+          Write-Host "assembled: $((Get-ChildItem $app -Recurse -File | Measure-Object).Count) files under $app"
+
+      - name: CHECK 1 - the packaged interpreter imports the MCP SDK and pywin32
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $py = 'package/py/python.exe'
+          & $py -c "from mcp.server.fastmcp import FastMCP, Context; print('ok')"
+          if ($LASTEXITCODE -ne 0) { throw "from mcp.server.fastmcp import FastMCP, Context failed (exit $LASTEXITCODE)" }
+          & $py -c "import mcp, pywintypes, win32api, win32con, win32job, jwt; print('imports ok')"
+          if ($LASTEXITCODE -ne 0) { throw "import mcp, pywintypes, win32api, win32con, win32job, jwt failed (exit $LASTEXITCODE)" }
+          "check 1: the packaged interpreter imports the MCP SDK, pywin32 and jwt" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: CHECK 2 - the engine starts and answers /v1/health
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app  = (Resolve-Path 'package').Path
+          $data = Join-Path $app 'data'
+          $env:CONTINUUM_DATA_DIR           = $data
+          $env:CONTINUUM_API_SESSION_PATH   = Join-Path $data 'session.json'
+          $env:CONTINUUM_KEY_STORE_DIR      = Join-Path $data 'secrets'
+          $env:CONTINUUM_WORKSPACE_ROOTS    = Join-Path $app 'workspace'
+          $env:CONTINUUM_ALLOW_FILE_WRITES  = '1'
+          $env:CONTINUUM_ALLOW_PLAINTEXT_KEYS = '1'
+          $log = Join-Path $env:RUNNER_TEMP 'engine.log'
+          $err = Join-Path $env:RUNNER_TEMP 'engine.err'
+          $p = Start-Process -FilePath (Join-Path $app 'py\python.exe') -ArgumentList '-m','continuum_mcp' -WorkingDirectory $app -RedirectStandardOutput $log -RedirectStandardError $err -PassThru
+          $session = Join-Path $data 'session.json'
+          $deadline = (Get-Date).AddSeconds(120)
+          while (-not (Test-Path $session) -and (Get-Date) -lt $deadline -and -not $p.HasExited) { Start-Sleep -Seconds 2 }
+          if ($p.HasExited) {
+            Write-Host '--- engine stdout ---'; Get-Content $log -ErrorAction SilentlyContinue | Write-Host
+            Write-Host '--- engine stderr ---'; Get-Content $err -ErrorAction SilentlyContinue | Write-Host
+            throw "the engine exited with code $($p.ExitCode) before publishing a session"
+          }
+          if (-not (Test-Path $session)) {
+            Write-Host '--- engine stdout ---'; Get-Content $log -ErrorAction SilentlyContinue | Write-Host
+            Write-Host '--- engine stderr ---'; Get-Content $err -ErrorAction SilentlyContinue | Write-Host
+            throw "the engine published no session.json within 120s"
+          }
+          $s = Get-Content $session -Raw | ConvertFrom-Json
+          $r = Invoke-WebRequest -Uri "$($s.endpoint)/v1/health" -Headers @{ Authorization = "Bearer $($s.token)" } -UseBasicParsing -TimeoutSec 10
+          Write-Host "GET /v1/health -> $($r.StatusCode)"
+          Write-Host $r.Content
+          if ($r.StatusCode -ne 200) { throw "GET /v1/health returned $($r.StatusCode)" }
+          Stop-Process -Id $p.Id -Force
+          "check 2: engine started from the app folder and GET /v1/health -> $($r.StatusCode)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Install Inno Setup
+        run: |
+          if (-not (Test-Path 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe')) {
+            choco install innosetup -y --no-progress
+          }
+          if (-not (Test-Path 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe')) { throw "ISCC.exe is still missing after the install" }
+
+      - name: Build the installer
+        run: |
+          & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' 'installer/continuum.iss'
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit $LASTEXITCODE" }
+
+      - name: Print the installer's name, size and sha256
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $f = Get-ChildItem out/Continuum-Setup-*.exe | Select-Object -First 1
+          if (-not $f) { throw "no installer in out/" }
+          $hash = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
+          $line = "$($f.Name)  $($f.Length) bytes  sha256 $hash"
+          Write-Host $line
+          $line | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Upload the installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: continuum-setup
+          path: out/Continuum-Setup-*.exe
+          if-no-files-found: error
+          retention-days: 30

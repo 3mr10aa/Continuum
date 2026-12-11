@@ -50,7 +50,7 @@ class ProviderKeyStore:
         elif allow_plaintext:
             self._protector = _PlaintextProtector()
         else:
-            raise KeyStoreError("No protected key store on this platform: Windows DPAPI is the only protected backend, so on Linux or macOS set CONTINUUM_ALLOW_PLAINTEXT_KEYS=1 to keep keys in a 0600 file with a warning, or run this on Windows.")
+            raise KeyStoreError("No protected key store on this platform; set CONTINUUM_ALLOW_PLAINTEXT_KEYS=1 to accept plaintext with a warning.")
         self.dir.mkdir(parents=True, exist_ok=True)
 
     def __repr__(self) -> str:

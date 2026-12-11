@@ -736,10 +736,88 @@ fn prefs_path() -> std::path::PathBuf {
 }
 
 fn load_prefs() -> Prefs {
-    std::fs::read_to_string(prefs_path())
-        .ok()
-        .and_then(|t| serde_json::from_str::<Prefs>(&t).ok())
-        .unwrap_or_default()
+    load_prefs_reported().0
+}
+
+/// Reads the settings file and says what it found. A missing file, an unreadable
+/// file and a broken file are three different things, and only the first one is
+/// normal. A file that parses but carries a wrong type in one field keeps every
+/// other field instead of throwing the lot away - that silent reset is what
+/// emptied the provider and the base_url without a word.
+fn load_prefs_reported() -> (Prefs, String, bool) {
+    let path = prefs_path();
+    let text = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return (
+                Prefs::default(),
+                format!(
+                    "مفيش ملف إعدادات لسه في {} — بنبدأ بالافتراضي.\nno settings file yet at {} — starting from defaults.",
+                    path.display(),
+                    path.display()
+                ),
+                false,
+            )
+        }
+        Err(e) => {
+            return (
+                Prefs::default(),
+                format!(
+                    "ملف الإعدادات مش مقروء ({e}) — بنبدأ بالافتراضي.\nthe settings file could not be read ({e}) — starting from defaults."
+                ),
+                true,
+            )
+        }
+    };
+    let v: serde_json::Value = match serde_json::from_str(&text) {
+        Ok(v) => v,
+        Err(e) => {
+            return (
+                Prefs::default(),
+                format!(
+                    "ملف الإعدادات مكسور ({e}) — بنبدأ بالافتراضي، والملف زي ما هو ما اتغيّرش.\nthe settings file is broken ({e}) — starting from defaults; the file is left untouched."
+                ),
+                true,
+            )
+        }
+    };
+    let mut p = Prefs::default();
+    let mut bad: Vec<String> = Vec::new();
+    macro_rules! take {
+        ($k:literal, $f:expr) => {
+            if let Some(x) = v.get($k) {
+                match serde_json::from_value(x.clone()) {
+                    Ok(val) => $f = val,
+                    Err(_) => bad.push(String::from($k)),
+                }
+            }
+        };
+    }
+    take!("lang", p.lang);
+    take!("width", p.width);
+    take!("height", p.height);
+    take!("x", p.x);
+    take!("y", p.y);
+    take!("tab", p.tab);
+    take!("provider", p.provider);
+    take!("model", p.model);
+    take!("base_url", p.base_url);
+    take!("keyless", p.keyless);
+    if bad.is_empty() {
+        (p, String::new(), false)
+    } else {
+        (
+            p,
+            format!(
+                "الإعدادات دي مش مقروءة من {} وبقيت على الافتراضي: {}. باقي الإعدادات اتقرأ عادي.\nthese settings could not be read from {} and fell back to their defaults: {}. Everything else was read normally.",
+                path.display(),
+                bad.join(" · "),
+                path.display(),
+                bad.join(" · ")
+            ),
+            true,
+        )
+    }
 }
 
 fn save_prefs(p: &Prefs) {
@@ -781,7 +859,10 @@ async fn do_save(prov: String, key: String) -> Result<String, String> {
             &s,
             "POST",
             &format!("/providers/{}/key", prov),
-            Some(serde_json::json!({ "key": key })),
+            // The engine reads `api_key`; the contract's own name for the same field
+            // is `key`. Send both, so a build that knows only one of the two still
+            // stores the key instead of an empty string.
+            Some(serde_json::json!({ "api_key": key, "key": key })),
         )?;
         let fp = v.get("fingerprint").and_then(|x| x.as_str()).unwrap_or("");
         let prot = v.get("protection").and_then(|x| x.as_str()).unwrap_or("");
@@ -799,12 +880,20 @@ fn sse_field<'v>(v: &'v serde_json::Value, keys: &[&str]) -> Option<&'v str> {
         .find_map(|k| v.get(*k).and_then(|x| x.as_str()))
 }
 
-async fn do_test(prov: String) -> Result<String, String> {
+async fn do_test(prov: String, base_url: String, model_id: String, keyless: bool) -> Result<String, String> {
     let join = tokio::task::spawn_blocking(move || {
         let s = load_session()?;
         let url = format!("{}/v1/chat", s.endpoint.trim_end_matches('/'));
+        // The engine refuses a request that names only a provider: it will not pick a
+        // model and spend a key nobody chose. A test needs the same {provider, model}
+        // object a chat sends, taken from the saved provider defaults.
         let body = serde_json::json!({
-            "provider": prov,
+            "model": {
+                "provider": prov,
+                "base_url": base_url,
+                "model": model_id,
+                "keyless": keyless
+            },
             "messages": [{ "role": "user", "content": "Reply with one word: ready" }]
         });
         let started = std::time::Instant::now();
@@ -834,11 +923,19 @@ async fn do_test(prov: String) -> Result<String, String> {
         let reader = std::io::BufReader::new(resp.into_reader());
         let mut reply = String::new();
         let mut tokens: Option<i64> = None;
+        let mut last_event = String::new();
         for line in reader.lines() {
             let line = match line {
                 Ok(l) => l,
                 Err(_) => break,
             };
+            // The engine may name the event on its own `event:` line with the
+            // payload carrying no name at all. Remember that line and fall back
+            // to it, so this reader works whichever framing arrives.
+            if let Some(rest) = line.strip_prefix("event:") {
+                last_event = rest.trim().to_string();
+                continue;
+            }
             let payload = match line.strip_prefix("data:") {
                 Some(p) => p.trim(),
                 None => continue,
@@ -850,7 +947,9 @@ async fn do_test(prov: String) -> Result<String, String> {
                 Ok(v) => v,
                 Err(_) => continue,
             };
-            let kind = sse_field(&v, &["event", "type"]).unwrap_or("");
+            let kind = sse_field(&v, &["event", "type"])
+                .or(if last_event.is_empty() { None } else { Some(last_event.as_str()) })
+                .unwrap_or("");
             match kind {
                 "delta" => {
                     if let Some(d) = sse_field(&v, &["text", "delta", "content"]) {
@@ -936,11 +1035,19 @@ async fn do_chat(history: Vec<(bool, String)>, attachments: Vec<String>) -> Resu
         use std::io::BufRead;
         let reader = std::io::BufReader::new(resp.into_reader());
         let mut reply = String::new();
+        let mut last_event = String::new();
         for line in reader.lines() {
             let line = match line {
                 Ok(l) => l,
                 Err(_) => break,
             };
+            // The engine may name the event on its own `event:` line with the
+            // payload carrying no name at all. Remember that line and fall back
+            // to it, so this reader works whichever framing arrives.
+            if let Some(rest) = line.strip_prefix("event:") {
+                last_event = rest.trim().to_string();
+                continue;
+            }
             let payload = match line.strip_prefix("data:") {
                 Some(p) => p.trim(),
                 None => continue,
@@ -952,7 +1059,10 @@ async fn do_chat(history: Vec<(bool, String)>, attachments: Vec<String>) -> Resu
                 Ok(v) => v,
                 Err(_) => continue,
             };
-            match sse_field(&v, &["event", "type"]).unwrap_or("") {
+            match sse_field(&v, &["event", "type"])
+                .or(if last_event.is_empty() { None } else { Some(last_event.as_str()) })
+                .unwrap_or("")
+            {
                 "delta" => {
                     if let Some(d) = sse_field(&v, &["text", "delta", "content"]) {
                         reply.push_str(d);
@@ -1270,7 +1380,16 @@ async fn do_arena(models: Vec<serde_json::Value>, request: String) -> Result<ser
             "models": models,
             "messages": [{ "role": "user", "content": request }]
         });
-        api_slow(&s, "POST", "/runs", Some(body), 300)
+        let v = api_slow(&s, "POST", "/runs", Some(body), 300)?;
+        // The engine answers `{ok, run: {run_id, models, ...}}`. The run id and the
+        // per-model results live one level down, so the envelope is opened here and
+        // every reader above sees the run itself.
+        if let Some(run) = v.get("run") {
+            if run.is_object() {
+                return Ok(run.clone());
+            }
+        }
+        Ok(v)
     })
     .await;
     match join {
@@ -1837,6 +1956,15 @@ struct App {
     native_pick: Arc<Mutex<Option<Option<String>>>>,
     /// The update check runs on its own thread too, and drops its answer here.
     update_rx: Arc<Mutex<Option<Result<UpdateInfo, String>>>>,
+    /// Where the audio chooser drops its answer, and whether a transcription is
+    /// running. Both are needed because a whisper run takes seconds, not frames.
+    voice_pick: Arc<Mutex<Option<Option<String>>>>,
+    voice_busy: bool,
+    /// Bytes done / bytes expected for the model download, and its result.
+    model_prog: Arc<Mutex<(u64, u64)>>,
+    model_dl: Arc<Mutex<Option<Result<String, String>>>>,
+    model_busy: bool,
+    model_line: String,
     upd: UpdateState,
     stream: Arc<Mutex<Stream>>,
     session_id: String,
@@ -1864,6 +1992,9 @@ struct App {
     health: Option<serde_json::Value>,
     automation: Option<serde_json::Value>,
     set_line: String,
+    /// What reading the settings file produced: empty when it read cleanly.
+    prefs_note: String,
+    prefs_bad: bool,
 }
 
 impl Default for App {
@@ -1887,7 +2018,10 @@ impl Default for App {
         };
         // The arena's slots start from the saved provider default, numbered, so a
         // run is one click away instead of five fields of typing.
-        let p0 = load_prefs();
+        let (p0, prefs_note, prefs_bad) = load_prefs_reported();
+        if !prefs_note.is_empty() {
+            eprintln!("settings: {}", prefs_note.replace('\n', " | "));
+        }
         let arena_slots: Vec<ArenaSlot> = (0..5)
             .map(|i| ArenaSlot {
                 provider: p0.provider.clone(),
@@ -1930,7 +2064,9 @@ impl Default for App {
             testline: String::new(),
             busy: false,
             win: None,
-            prefs: load_prefs(),
+            prefs: p0.clone(),
+            prefs_note,
+            prefs_bad,
             search: String::new(),
             msgs: Vec::new(),
             att: Vec::new(),
@@ -1940,6 +2076,12 @@ impl Default for App {
             picker: Picker::default(),
             native_pick: Arc::new(Mutex::new(None)),
             update_rx: Arc::new(Mutex::new(None)),
+            voice_pick: Arc::new(Mutex::new(None)),
+            voice_busy: false,
+            model_prog: Arc::new(Mutex::new((0, 0))),
+            model_dl: Arc::new(Mutex::new(None)),
+            model_busy: false,
+            model_line: String::new(),
             upd: UpdateState::Idle,
             stream: Arc::new(Mutex::new(Stream::default())),
             session_id: format!(
@@ -2018,6 +2160,7 @@ enum Msg {
     Drag,
     Min,
     Max,
+    WinReset,
     Close,
     Win(iced::window::Id, iced::window::Event),
     Hwnd(isize),
@@ -2033,6 +2176,7 @@ enum Msg {
     PickerPick(String),
     ModelProvider(String),
     ModelName(String),
+    BaseUrl(String),
     KeylessToggle,
     Send,
     ArenaCount(usize),
@@ -2052,6 +2196,10 @@ enum Msg {
     AutoDone(Result<serde_json::Value, String>),
     NativePick(Option<String>),
     UpdateCheck,
+    VoicePick,
+    VoiceDone(Result<String, String>),
+    ModelGet(usize),
+    ModelDone(Result<String, String>),
 }
 
 impl App {
@@ -2068,6 +2216,8 @@ impl App {
             || self.chat_busy
             || self.arena_busy
             || matches!(self.upd, UpdateState::Checking)
+            || self.voice_busy
+            || self.model_busy
         {
             Subscription::batch(vec![
                 iced::time::every(std::time::Duration::from_millis(16)).map(Msg::Tick),
@@ -2145,10 +2295,26 @@ impl App {
                 }
             }
             Msg::TestCall => match self.sel.clone() {
+                Some(id) if self.prefs.model.trim().is_empty() => {
+                    self.testline = self
+                        .t(
+                            "اكتب اسم الموديل في افتراضيات المزوّد الأول — المحرك مش بيختار موديل بدالك.",
+                            "type a model id in the provider defaults first - the engine will not pick one for you.",
+                        )
+                        .to_string();
+                }
                 Some(id) => {
                     self.busy = true;
                     self.testline = String::from("أستدعي المزوّد…");
-                    return Task::perform(do_test(id), Msg::TestDone);
+                    return Task::perform(
+                        do_test(
+                            id,
+                            self.prefs.base_url.clone(),
+                            self.prefs.model.clone(),
+                            self.prefs.keyless,
+                        ),
+                        Msg::TestDone,
+                    );
                 }
                 None => self.testline = String::from("اختر مزوّد الأول"),
             },
@@ -2164,6 +2330,18 @@ impl App {
             Msg::Max => {
                 if let Some(id) = self.win {
                     return iced::window::toggle_maximize(id);
+                }
+            }
+            Msg::WinReset => {
+                // The window geometry is saved, so it has to be resettable from the
+                // screen that shows it. Default size and the default corner.
+                self.prefs.width = 880.0;
+                self.prefs.height = 560.0;
+                self.prefs.x = 200.0;
+                self.prefs.y = 120.0;
+                save_prefs(&self.prefs);
+                if let Some(id) = self.win {
+                    return iced::window::resize(id, iced::Size::new(880.0, 560.0));
                 }
             }
             Msg::Close => {
@@ -2239,6 +2417,40 @@ impl App {
                 if let Some(p) = picked {
                     return Task::perform(async move { Msg::NativePick(p) }, |m| m);
                 }
+                if self.model_busy {
+                    let (done, total) = *self.model_prog.lock().unwrap();
+                    if total > 0 {
+                        let pct = (done as f64 / total as f64 * 100.0).min(100.0);
+                        self.model_line = format!(
+                            "{} {:.0}%",
+                            self.t("بنزّل الموديل…", "downloading the model…"),
+                            pct
+                        );
+                    }
+                }
+                if let Some(r) = self.model_dl.lock().unwrap().take() {
+                    return Task::perform(async move { Msg::ModelDone(r) }, |m| m);
+                }
+                let vp = self.voice_pick.lock().unwrap().take();
+                if let Some(None) = vp {
+                    self.voice_busy = false;
+                    self.attach_err.clear();
+                }
+                if let Some(Some(path)) = vp {
+                    self.voice_busy = true;
+                    self.attach_err = self
+                        .t("بفرّغ الصوت على الجهاز…", "transcribing on this machine…")
+                        .to_string();
+                    return Task::perform(
+                        async move {
+                            match tokio::task::spawn_blocking(move || transcribe(path)).await {
+                                Ok(r) => r,
+                                Err(e) => Err(format!("{e}")),
+                            }
+                        },
+                        Msg::VoiceDone,
+                    );
+                }
                 let upd = self.update_rx.lock().unwrap().take();
                 if let Some(r) = upd {
                     self.upd = match r {
@@ -2250,6 +2462,87 @@ impl App {
             Msg::NativePick(path) => {
                 if let Some(p) = path {
                     self.add_att(p);
+                }
+            }
+            Msg::ModelGet(i) => {
+                let choice = LADDER[i];
+                self.model_busy = true;
+                self.model_line = self
+                    .t("بنزّل الموديل… 0%", "downloading the model… 0%")
+                    .to_string();
+                *self.model_prog.lock().unwrap() = (0, choice.bytes);
+                let prog = self.model_prog.clone();
+                let slot = self.model_dl.clone();
+                std::thread::spawn(move || {
+                    let r = download_model(&choice, &prog);
+                    *slot.lock().unwrap() = Some(r);
+                });
+                return Task::none();
+            }
+            Msg::ModelDone(r) => {
+                self.model_busy = false;
+                match r {
+                    Ok(path) => {
+                        self.model_line = format!(
+                            "{} {}",
+                            self.t("الموديل نزل واتأكد بالهاش:", "model downloaded and hash-checked:"),
+                            ltr(&path)
+                        );
+                    }
+                    Err(e) => {
+                        self.model_line = format!(
+                            "{} {}",
+                            self.t("النزول فشل:", "download failed:"),
+                            ltr(&e)
+                        );
+                    }
+                }
+            }
+            Msg::VoicePick => {
+                if !model_state().0 {
+                    self.testline = String::new();
+                    self.attach_err = self
+                        .t(
+                            "مفيش موديل صوت متحمّل على الجهاز لسه، فمفيش تفريغ.",
+                            "no voice model on this machine yet, so nothing to transcribe with.",
+                        )
+                        .to_string();
+                    return Task::none();
+                }
+                // PROTO_VOICE_FILE is a test hook: it stands in for the OS chooser
+                // so the transcription path can be exercised where no chooser exists.
+                // Frames only run while something is moving, so the pick has to make
+                // the app busy before the tick can collect it.
+                self.voice_busy = true;
+                self.attach_err = self
+                    .t("بفرّغ الصوت على الجهاز…", "transcribing on this machine…")
+                    .to_string();
+                if let Ok(f) = std::env::var("PROTO_VOICE_FILE") {
+                    *self.voice_pick.lock().unwrap() = Some(Some(f));
+                    return Task::none();
+                }
+                let slot = self.voice_pick.clone();
+                std::thread::spawn(move || {
+                    let picked = rfd::FileDialog::new()
+                        .add_filter("Audio", &["wav"])
+                        .pick_file()
+                        .map(|p| p.to_string_lossy().to_string());
+                    *slot.lock().unwrap() = Some(picked);
+                });
+                return Task::none();
+            }
+            Msg::VoiceDone(res) => {
+                self.voice_busy = false;
+                match res {
+                    Ok(text) => {
+                        self.chatbox = text;
+                        self.dirty = true;
+                        self.attach_err.clear();
+                    }
+                    Err(e) => {
+                        self.attach_err =
+                            format!("{}: {}", self.t("التفريغ فشل", "transcription failed"), e)
+                    }
                 }
             }
             Msg::UpdateCheck => {
@@ -2365,6 +2658,13 @@ impl App {
             }
             Msg::ModelName(v) => {
                 self.prefs.model = v;
+                save_prefs(&self.prefs);
+            }
+            Msg::BaseUrl(v) => {
+                // The address the provider is called at is saved, so it has to be
+                // something the person can see and change, not only something the
+                // engine filled in behind the screen.
+                self.prefs.base_url = v;
                 save_prefs(&self.prefs);
             }
             Msg::KeylessToggle => {
@@ -3092,16 +3392,6 @@ impl App {
 
         // Transcript.
         let mut lines: Vec<Element<'a, Msg>> = Vec::new();
-        if self.msgs.is_empty() {
-            lines.push(self.side(say_colored(
-                &self.t(
-                    "لا رسائل بعد. اكتب تحت، وأرفق صورة أو رسماً أو ملفاً لو أردت.",
-                    "No messages yet. Write below, attach an image, a drawing or a file if you want.",
-                ),
-                12.0,
-                DIM,
-            )));
-        }
         for b in self.msgs.iter() {
             lines.push(self.bubble(b));
         }
@@ -3122,11 +3412,35 @@ impl App {
         // where there is one, each removable, and sent as bytes.
         let mut attach_row: Vec<Element<'a, Msg>> = Vec::new();
         attach_row.push(
-            button(say(&self.t("أرفق ملف", "Attach a file"), 12.5))
-                .padding([4, 12])
-                .style(ghost_glass)
-                .on_press(Msg::PickerOpen)
-                .into(),
+            row![
+                button(say(&self.t("أرفق ملف", "Attach a file"), 12.5))
+                    .padding([4, 12])
+                    .style(ghost_glass)
+                    .on_press(Msg::PickerOpen),
+                Space::new().width(6),
+                {
+                    let (has_model, _, _) = model_state();
+                    let label = if self.voice_busy {
+                        self.t("بفرّغ…", "transcribing…").to_string()
+                    } else {
+                        self.t("فرّغ صوت", "Transcribe").to_string()
+                    };
+                    let b = button(say_colored(
+                        &label,
+                        12.5,
+                        if has_model { Color::WHITE } else { DIM },
+                    ))
+                    .padding([4, 12])
+                    .style(ghost_glass);
+                    if has_model && !self.voice_busy {
+                        b.on_press(Msg::VoicePick)
+                    } else {
+                        b
+                    }
+                }
+            ]
+            .align_y(Alignment::Center)
+            .into(),
         );
         attach_row.push(Space::new().width(8).into());
         let attach_hint = self.t("أو اكتب المسار هنا", "or type a path here");
@@ -3629,6 +3943,16 @@ impl App {
     // -----------------------------------------------------------------------
     fn arena_tab<'a>(&'a self) -> Vec<Element<'a, Msg>> {
         let mut items: Vec<Element<'a, Msg>> = Vec::new();
+        // Honest state: the contestant-judge fix is not in this build, so the
+        // screen says so instead of pretending the arena is ready to judge.
+        items.push(self.side(say_colored(
+            &self.t(
+                "الساحة متوقفة في النسخة دي: إصلاح الحكم المنافس لسه ماوصلش، وساحة بتقدر تحكم لنفسها أسوأ من ساحة مقفولة.",
+                "Arena is disabled in this build: the contestant-judge fix is not in yet, and an arena that can award itself the win is worse than a closed one.",
+            ),
+            11.0,
+            WARN,
+        )));
         items.push(self.side(say_colored(
             &self.t(
                 "نفس الطلب لكل النماذج، كل جواب في عموده، والجولة بتتسجل عند المحرك.",
@@ -3714,10 +4038,15 @@ impl App {
         let f3 = self.focus.v;
         items.push(self.side(
             row![
-                button(say(&self.t("شغّل الجولة", "Run the arena"), 12.5))
-                    .padding([5, 14])
-                    .style(ghost_glass)
-                    .on_press(Msg::ArenaGo),
+                // The arena is off in this build, so the button is off too: a live
+                // control on a screen that says "stopped" is worse than a warning.
+                button(say_colored(
+                    &self.t("الساحة متوقفة", "Arena is off"),
+                    12.5,
+                    DIM,
+                ))
+                .padding([5, 14])
+                .style(ghost_glass),
                 Space::new().width(8),
                 text_input(
                     &self.t("الطلب اللي هيتبعت لكل النماذج", "the request every model gets"),
@@ -3958,6 +4287,96 @@ impl App {
 
     fn settings_tab<'a>(&'a self) -> Vec<Element<'a, Msg>> {
         let mut form: Vec<Element<'a, Msg>> = Vec::new();
+        {
+            let (has, bytes, path) = model_state();
+            form.push(say_colored(&self.t("الصوت", "Voice"), 12.0, DIM).into());
+            if has {
+                form.push(self.side(say_colored(
+                    &format!(
+                        "{} {} · {} {}",
+                        self.t("الموديل:", "model:"),
+                        ltr(&path),
+                        self.t("الحجم:", "size:"),
+                        ltr(&format!("{:.0} MB", bytes as f64 / 1_048_576.0))
+                    ),
+                    11.0,
+                    DIM,
+                )));
+            } else {
+                form.push(self.side(say_colored(
+                    &format!(
+                        "{} {}",
+                        self.t(
+                            "مفيش موديل صوت على الجهاز. المسار المتوقع:",
+                            "no voice model on this machine. Expected at:"
+                        ),
+                        ltr(&path)
+                    ),
+                    11.0,
+                    WARN,
+                )));
+                form.push(self.side(say_colored(
+                    &self.t(
+                        "التفريغ محلي بالكامل: من غير مفتاح ولا نت بعد ما الموديل ينزل. النزول مرة واحدة، والهاش بيتأكد قبل ما الملف يتقبل.",
+                        "transcription runs locally: no key, no network once the model is here. One download, and the hash is checked before the file is accepted.",
+                    ),
+                    10.5,
+                    DIM,
+                )));
+                let mut drow: Vec<Element<'a, Msg>> = Vec::new();
+                let mut rows: Vec<Element<'a, Msg>> = Vec::new();
+                for (i, c) in LADDER.iter().enumerate() {
+                    if i > 0 && i % 3 == 0 {
+                        rows.push(self.side(Row::with_children(std::mem::take(&mut drow)).align_y(Alignment::Center)));
+                    }
+                    // Name first, then the size with its unit spelled out, then the
+                    // measurement. A fixed order keeps two adjacent chips from being
+                    // reordered differently by the bidi algorithm depending on digits.
+                    let size = format!("{:.0} MB", c.bytes as f64 / 1_000_000.0);
+                    let label = match measured_wer(c.file) {
+                        Some(w) => format!("{} · {} · WER {w:.1}%", c.label_en, size),
+                        None => format!(
+                            "{} · {} · {}",
+                            c.label_en,
+                            size,
+                            self.t("مش مقاس", "not measured")
+                        ),
+                    };
+                    let b = button(say_colored(&label, 11.5, Color::WHITE))
+                        .padding([4, 10])
+                        .style(ghost_glass);
+                    drow.push(if self.model_busy {
+                        b.into()
+                    } else {
+                        b.on_press(Msg::ModelGet(i)).into()
+                    });
+                    drow.push(Space::new().width(8).into());
+                }
+                rows.push(self.side(Row::with_children(drow).align_y(Alignment::Center)));
+                form.extend(rows);
+            }
+            if !self.model_line.is_empty() {
+                form.push(self.side(say_colored(
+                    &self.model_line,
+                    11.0,
+                    if self.model_busy { DIM } else { OK },
+                )));
+            }
+        }
+
+        // First line on the screen when the settings file did not read cleanly:
+        // the person should not have to discover an emptied provider three
+        // layers away as a protocol error.
+        if !self.prefs_note.is_empty() {
+            form.push(
+                say_colored(&self.t("ملف الإعدادات", "settings file"), 12.0, DIM).into(),
+            );
+            form.push(self.side(say_colored(
+                &self.prefs_note,
+                10.5,
+                if self.prefs_bad { WARN } else { DIM },
+            )));
+        }
         form.push(
             say_colored(&self.t("لغة الواجهة والاتجاه", "Language and direction"), 12.0, DIM).into(),
         );
@@ -4002,6 +4421,13 @@ impl App {
             DIM,
         )));
 
+        form.push(self.side(
+            button(say(&self.t("أرجّع الحجم الافتراضي", "Reset to the default size"), 11.5))
+                .padding([3, 10])
+                .style(ghost_glass)
+                .on_press(Msg::WinReset),
+        ));
+
         form.push(say_colored(&self.t("المنصة المحلية", "Local platform"), 12.0, DIM).into());
         form.push(self.side(say_colored(
             &self.platform_line,
@@ -4027,6 +4453,14 @@ impl App {
                 .on_input(Msg::ModelName)
                 .style(move |t: &Theme, st: text_input::Status| field_anim(t, st, 0.0))
                 .width(Length::Fixed(200.0))
+                .into(),
+        );
+        prow.push(Space::new().width(6).into());
+        prow.push(
+            text_input("base url", &self.prefs.base_url)
+                .on_input(Msg::BaseUrl)
+                .style(move |t: &Theme, st: text_input::Status| field_anim(t, st, 0.0))
+                .width(Length::Fixed(240.0))
                 .into(),
         );
         prow.push(Space::new().width(6).into());
@@ -4061,8 +4495,6 @@ impl App {
             11.0,
             DIM,
         )));
-        form.push(self.input(5, &self.projects, Msg::Projects, 460.0));
-
         // The automation record: what the engine reads before anything runs.
         form.push(
             say_colored(
@@ -4691,19 +5123,30 @@ impl App {
             3 => self.logs_tab(),
             _ => self.settings_tab(),
         };
-        let body = Column::with_children(items)
+        let form = Column::with_children(items)
             .spacing(7)
             .width(Length::Fill)
             .align_x(Alignment::End);
+        // Settings is the longest screen in the app. A form that runs past the
+        // panel edge leaves its last row half-readable, so this tab scrolls and
+        // every row can be reached at the smallest window the app allows.
+        let body: Element<'_, Msg> = if self.tab == 4 {
+            scrollable(
+                container(form)
+                    .padding(iced::Padding { top: 12.0, right: 0.0, bottom: 14.0, left: 0.0 })
+                    .width(Length::Fill),
+            )
+                .height(Length::Fill)
+                .direction(scrollable::Direction::Vertical(
+                    scrollable::Scrollbar::new().width(4).scroller_width(4),
+                ))
+                .into()
+        } else {
+            form.into()
+        };
 
-        let footer = self.side(say_colored(
-            &self.t(
-                "آخر عملية: لم تُكتب أي حاجة لسه",
-                "Last run: nothing written yet",
-            ),
-            12.0,
-            DIM,
-        ));
+        // The footer line was removed on his instruction: it said nothing and took a row.
+        let footer = self.side(Space::new().height(0));
 
         let panel_k = self.panel.v;
         let header_card = card_body(header, move |t: &Theme| card_anim(t, panel_k));
@@ -5081,6 +5524,239 @@ fn parse_commit(body: &str) -> Result<UpdateInfo, String> {
         when_epoch,
         subject,
     })
+}
+
+
+// ---- Local voice: whisper.cpp compiled into this binary ------------------
+// No key, no network, no provider. The model file is the only thing that has to
+// be on the machine, and Settings says which one is loaded and how big it is.
+
+// ---- The model file: fetched once, hash-checked, kept on the machine ------
+// Two sizes are offered. q8_0 is the default because accuracy is the binding
+// constraint on his Arabic; q5_0 is the low-memory choice and the line next to it
+// says it may cost accuracy.
+const MODEL_BASE: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/";
+#[derive(Clone, Copy)]
+struct ModelChoice {
+    file: &'static str,
+    sha256: &'static str,
+    bytes: u64,
+    label_ar: &'static str,
+    label_en: &'static str,
+}
+const LADDER: [ModelChoice; 5] = [
+    ModelChoice {
+        file: "ggml-large-v3-turbo-q8_0.bin",
+        sha256: "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1",
+        bytes: 874_188_075,
+        label_ar: "q8_0",
+        label_en: "q8_0",
+    },
+    ModelChoice {
+        file: "ggml-large-v3-turbo-q5_0.bin",
+        sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+        bytes: 574_041_195,
+        label_ar: "q5_0",
+        label_en: "q5_0",
+    },
+    ModelChoice {
+        file: "ggml-large-v3-turbo-q5_1.bin",
+        sha256: "05265418cae607e28c62db4095612e2c1967885d87cbda5a104834414b563ac8",
+        bytes: 624_065_675,
+        label_ar: "q5_1",
+        label_en: "q5_1",
+    },
+    ModelChoice {
+        file: "ggml-large-v3-turbo-q4_1.bin",
+        sha256: "ad450460827207479eabd4e2561f28b90df61aed8fe0e3e40a296cf0d297fa55",
+        bytes: 524_016_715,
+        label_ar: "q4_1",
+        label_en: "q4_1",
+    },
+    ModelChoice {
+        file: "ggml-large-v3-turbo-q4_0.bin",
+        sha256: "2ceb779ca61ce46ed6e9aa43c4a0f8a89a37f683df3c0ba3119238fcd5852155",
+        bytes: 473_992_235,
+        label_ar: "q4_0",
+        label_en: "q4_0",
+    },
+];
+
+/// Word error measured on Amr's own clips, read from `models/measurements.json`,
+/// which `tools/measure-voice.sh` writes. A rung with no entry says "not measured"
+/// - it never borrows another rung's number.
+fn measured_wer(file: &str) -> Option<f64> {
+    let path = model_dir().join("measurements.json");
+    let text = std::fs::read_to_string(path).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    v.get(file)?.get("wer")?.as_f64()
+}
+
+fn model_dir() -> std::path::PathBuf {
+    prefs_path().with_file_name("models")
+}
+
+/// Fetches one model into the model directory, hashing as it writes. The file is
+/// written as `.part` and only renamed when the hash matches, so a truncated or
+/// tampered download can never be picked up as a model.
+fn download_model(c: &ModelChoice, prog: &std::sync::Arc<std::sync::Mutex<(u64, u64)>>) -> Result<String, String> {
+    use sha2::Digest;
+    let dir = model_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;
+    let dest = dir.join(c.file);
+    let part = dir.join(format!("{}.part", c.file));
+    let url = format!("{MODEL_BASE}{}", c.file);
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(std::time::Duration::from_secs(15))
+        .timeout_read(std::time::Duration::from_secs(60))
+        .build();
+    let resp = agent
+        .get(&url)
+        .call()
+        .map_err(|e| format!("download failed: {e}"))?;
+    let mut hasher = sha2::Sha256::new();
+    let mut out = std::fs::File::create(&part).map_err(|e| format!("{e}"))?;
+    let mut reader = resp.into_reader();
+    let mut buf = vec![0u8; 65536];
+    let mut done: u64 = 0;
+    loop {
+        let n = std::io::Read::read(&mut reader, &mut buf).map_err(|e| format!("{e}"))?;
+        if n == 0 {
+            break;
+        }
+        use std::io::Write;
+        out.write_all(&buf[..n]).map_err(|e| format!("{e}"))?;
+        hasher.update(&buf[..n]);
+        done += n as u64;
+        *prog.lock().unwrap() = (done, c.bytes);
+    }
+    use std::io::Write;
+    out.flush().ok();
+    drop(out);
+    let got: String = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    if got != c.sha256 {
+        let _ = std::fs::remove_file(&part);
+        return Err(format!("hash mismatch: expected {}, got {}", c.sha256, got));
+    }
+    std::fs::rename(&part, &dest).map_err(|e| format!("{e}"))?;
+    Ok(dest.to_string_lossy().to_string())
+}
+
+fn whisper_model_path() -> std::path::PathBuf {
+    if let Ok(p) = std::env::var("CONTINUUM_WHISPER_MODEL") {
+        return p.into();
+    }
+    if let Ok(p) = std::env::var("CONTINUUM_WHISPER_MODEL_FILE") {
+        return model_dir().join(p);
+    }
+    model_dir().join(LADDER[0].file)
+}
+
+fn model_state() -> (bool, u64, String) {
+    let path = whisper_model_path();
+    match std::fs::metadata(&path) {
+        Ok(m) if m.is_file() => (true, m.len(), path.to_string_lossy().to_string()),
+        _ => (false, 0, path.to_string_lossy().to_string()),
+    }
+}
+
+/// Reads a 16 kHz mono-ish WAV into the f32 samples whisper wants. Anything else
+/// is refused with the reason rather than guessed at.
+fn wav_to_pcm(path: &std::path::Path) -> Result<Vec<f32>, String> {
+    let b = std::fs::read(path).map_err(|e| format!("read failed: {e}"))?;
+    if b.len() < 44 || &b[0..4] != b"RIFF" || &b[8..12] != b"WAVE" {
+        return Err(String::from("not a WAV file (convert to 16 kHz mono WAV)"));
+    }
+    let mut i = 12usize;
+    let mut channels = 1u16;
+    let mut rate = 16000u32;
+    let mut bits = 16u16;
+    let mut data: Option<(usize, usize)> = None;
+    while i + 8 <= b.len() {
+        let id = &b[i..i + 4];
+        let sz = u32::from_le_bytes([b[i + 4], b[i + 5], b[i + 6], b[i + 7]]) as usize;
+        let body = i + 8;
+        if id == b"fmt " && body + 16 <= b.len() {
+            channels = u16::from_le_bytes([b[body + 2], b[body + 3]]);
+            rate = u32::from_le_bytes([b[body + 4], b[body + 5], b[body + 6], b[body + 7]]);
+            bits = u16::from_le_bytes([b[body + 14], b[body + 15]]);
+        } else if id == b"data" {
+            data = Some((body, sz.min(b.len().saturating_sub(body))));
+            break;
+        }
+        i = body + sz + (sz & 1);
+    }
+    let (start, len) = data.ok_or_else(|| String::from("no data chunk in the WAV"))?;
+    if bits != 16 {
+        return Err(format!("{bits}-bit WAV; 16-bit PCM only"));
+    }
+    let ch = channels.max(1) as usize;
+    let mut mono: Vec<f32> = Vec::with_capacity(len / 2 / ch);
+    let mut k = start;
+    while k + 2 * ch <= start + len {
+        let mut acc = 0f32;
+        for c in 0..ch {
+            let o = k + c * 2;
+            acc += i16::from_le_bytes([b[o], b[o + 1]]) as f32 / 32768.0;
+        }
+        mono.push(acc / ch as f32);
+        k += 2 * ch;
+    }
+    if rate == 16000 {
+        return Ok(mono);
+    }
+    // Linear resample to 16 kHz. Good enough to be understood; not a filter.
+    let ratio = rate as f64 / 16000.0;
+    let out_len = ((mono.len() as f64) / ratio) as usize;
+    let mut out = Vec::with_capacity(out_len);
+    for n in 0..out_len {
+        let x = n as f64 * ratio;
+        let i0 = x.floor() as usize;
+        let frac = (x - i0 as f64) as f32;
+        let a = mono.get(i0).copied().unwrap_or(0.0);
+        let bb = mono.get(i0 + 1).copied().unwrap_or(a);
+        out.push(a + (bb - a) * frac);
+    }
+    Ok(out)
+}
+
+fn transcribe(path: String) -> Result<String, String> {
+    let (ok, _, model) = model_state();
+    if !ok {
+        return Err(String::from("no model yet"));
+    }
+    let pcm = wav_to_pcm(std::path::Path::new(&path))?;
+    let ctx = whisper_rs::WhisperContext::new_with_params(
+        &model,
+        whisper_rs::WhisperContextParameters::default(),
+    )
+    .map_err(|e| format!("model did not load: {e}"))?;
+    let mut state = ctx.create_state().map_err(|e| format!("{e}"))?;
+    let mut params = whisper_rs::FullParams::new(whisper_rs::SamplingStrategy::Greedy { best_of: 1 });
+    params.set_language(Some("ar"));
+    params.set_n_threads(1);
+    params.set_print_special(false);
+    params.set_print_progress(false);
+    params.set_print_realtime(false);
+    params.set_print_timestamps(false);
+    state.full(params, &pcm).map_err(|e| format!("{e}"))?;
+    let n = state.full_n_segments();
+    let mut out = String::new();
+    for i in 0..n {
+        let seg = state
+            .get_segment(i)
+            .ok_or_else(|| format!("segment {i} missing"))?;
+        out.push_str(&seg.to_str().map_err(|e| format!("{e}"))?);
+    }
+    let out = out.trim().to_string();
+    if out.is_empty() {
+        return Err(String::from("heard nothing"));
+    }
+    Ok(out)
 }
 
 fn native_dialog_available() -> bool {

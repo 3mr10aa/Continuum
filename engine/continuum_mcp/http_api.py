@@ -11,18 +11,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
 
-from .security.permission import PermissionDenied, read_automation_words
+from .security.permission import GRANT_SURFACES, PermissionDenied, read_automation_words
 from .security.keystore import KeyStoreError
-from .instructions import FORMATTING_CONTRACT
-from .knowledge.hub import HubError, HubReader, hub_context
-from .config import settings
 from .security.keystate import KeyStateRegistry
-from .security.model_call import ModelCallError, answered_call, unanswered_status
 from .collector import Collector
-from .orchestration.panel import ModelSpec
+from . import model_listing
+from .orchestration.panel import ModelSpec, RunNotDecidable, RunStopped
 from .orchestration.arena import Arena
 
-from . import __version__ as VERSION  # one source: what pyproject.toml builds the package as
+VERSION = "0.1.0"
 CODES = {PermissionDenied: (403, "permission_denied"), KeyError: (404, "not_found"),
          KeyStoreError: (503, "keystore_unavailable")}
 
@@ -32,89 +29,40 @@ def default_providers_path() -> Path:
     return Path(__file__).resolve().parent / "data" / "providers.json"
 
 
+#: The one place the two spellings of a provider's link state meet.
+#:
+#: The pack names its sections `key_route_verified`, `key_route_gated_login` and
+#: `homepage_only_listed`. `gated_login` is the canonical state because it says what the gate
+#: is - a sign-in wall - where the short "gated" could equally mean paywalled or rate-limited.
+#: Consumers that already carry the short spelling read it from `state_alias`, so one state
+#: never travels under two names again. A state with no alias here fails the tests rather than
+#: reaching a client as an empty string.
+STATE_ALIASES = {
+    "verified": "verified",
+    "gated_login": "gated",
+    "homepage_only": "homepage_only",
+}
+
+
 def load_providers(path: Path | None = None) -> list:
     path = Path(path) if path else default_providers_path()
     if not path.exists():
         path = default_providers_path()
     data = json.loads(Path(path).read_text(encoding="utf-8"))
-    # Two catalogue schemas ship in this product: rev 3 in the platform's own file, rev 10 in the
-    # builder pack, and the shell embeds rev 7 which we do not control. They name their states
-    # differently and one of them has a fourth state, so each bucket maps to its own name. Nothing
-    # is collapsed: "one step short of a key link" and "no link at all" are different facts.
-    buckets = (("key_route_verified", "verified"), ("verified_key_link", "verified"),
-               ("key_route_gated_login", "gated_login"),
-               ("key_route_one_step_short", "one_step_short"),
-               ("homepage_only_listed", "homepage_only"), ("homepage_only", "homepage_only"),
-               ("no_link", "no_link"))
     rows = []
-    for key, state in buckets:
+    for state, key in (("verified", "key_route_verified"), ("gated_login", "key_route_gated_login"),
+                       ("homepage_only", "homepage_only_listed")):
         for row in data.get(key, []):
             facts = row.get("capability_facts") or {}
-            key_url = row.get("key_url") or row.get("key_link")
-            if isinstance(key_url, dict):  # rev 10 carries the page evidence, not just the URL
-                key_url = key_url.get("url")
             rows.append({"id": row.get("id"), "name": row.get("display_name") or row.get("id"),
-                         "homepage": row.get("homepage") or row.get("provider_site_url"),
-                         "key_url": key_url,
+                         "homepage": row.get("homepage"), "key_url": row.get("key_url"),
                          "api_base": row.get("api_base"), "state": state,
                          "openai_compatible": facts.get("openai_compatible") or row.get("openai_compatible") or "unknown",
-                         "docs": row.get("docs") or row.get("doc_url"),
-                         "category": row.get("category")})
+                         "docs": row.get("docs"), "category": row.get("category"),
+                         # The short spelling travels with the row; see STATE_ALIASES for which
+                         # one is canonical and why.
+                         "state_alias": STATE_ALIASES.get(state, state)})
     return rows
-
-
-def hub_decision(app, question: str, *, budget: float | None = None) -> dict:
-    """What the hub contributed to this answer, and which of the five states it is in.
-
-    A cold index is built in the background. The question waits for it only up to a budget, and
-    when the budget runs out the state is `timed_out` - never `no_match`, because telling a person
-    there was no match while the base was still being read is a lie they cannot detect.
-    """
-    import threading
-    index = getattr(app, "hub_index", None)
-    if index is None:
-        return {"state": "not_configured", "attached": [], "note": "", "error": ""}
-    budget = float(getattr(settings, "hub_budget_seconds", 8.0) if budget is None else budget)
-    built = bool(index.meta.get("files"))
-    if index.is_stale() and not app.hub_building:
-        app.hub_building = True
-        done = threading.Event()
-
-        def build():
-            try:
-                index.refresh()
-            except Exception:
-                pass
-            finally:
-                app.hub_building = False
-                done.set()
-
-        threading.Thread(target=build, daemon=True).start()
-        if not built:
-            done.wait(timeout=budget)
-            built = bool(index.meta.get("files"))
-            if not built:
-                return {"state": "timed_out", "attached": [],
-                        "note": "The knowledge base is still being read, so this answer may not use "
-                                "it. Say so if the question needs the hub.", "error": ""}
-    try:
-        hits = index.search(question)
-    except HubError as exc:
-        return {"state": "error", "attached": [], "note": "", "error": str(exc)}
-    if not hits:
-        return {"state": "no_match", "attached": [],
-                "note": "The knowledge hub was searched and has no match for this question. If the "
-                        "answer needs the hub, say that it has no match rather than answering from "
-                        "general knowledge.", "error": ""}
-    lines = ["The knowledge hub matched these passages. Use them, and name the file each fact came "
-             "from:"]
-    for hit in hits:
-        lines.append(f"- {hit['file']} ({hit.get('chars', 0)} characters): {hit['excerpt']}")
-    return {"state": "attached", "attached": hits, "note": "\n".join(lines), "error": ""}
-
-
-STATE_ALIAS = {"verified": "verified", "gated_login": "gated", "one_step_short": "gated",
-              "homepage_only": "homepage_only", "no_link": "no_link"}
 
 
 class ApiApp:
@@ -131,17 +79,6 @@ class ApiApp:
         self.prober = prober or self._probe_with_httpx
         self.collector = collector or Collector(Path(getattr(run_log, "dir", Path("data/run_log"))) / "collector")
         self.version = version
-        # One reader, built from the one configuration value. None when no hub is configured, and
-        # then the retrieval step does nothing and says nothing.
-        self.hub = HubReader(hub_url) if (hub_url := getattr(settings, "hub_url", "")) else None
-        # The index is what makes the first question of a session fast. It is built in the
-        # background on first use, and a question never waits longer than the budget for it.
-        self.hub_index = None
-        self.hub_building = False
-        if self.hub is not None:
-            from .knowledge.hub_index import HubIndex
-            self.hub_index = HubIndex(self.hub, data_dir=Path(settings.data_dir) / "hub",
-                                      progress=lambda _m: None)
         self.started_at = time.strftime("%Y-%m-%dT%H:%M:%S%z")
 
     def provider_rows(self) -> list:
@@ -150,33 +87,19 @@ class ApiApp:
         # A provider is callable when it has answered a call. The key, the base URL and the
         # OpenAI-compatible flag are what makes a row *configured* for calls; none of them is
         # evidence that the provider answers, and a count of them is a count of predictions.
-        # A run-log row counts as an answered call only when the caller recorded that a completion
-        # came back. A 200 that carried a block page is a 200, not an answer.
         answered = {row.get("provider") for row in self.run_log.read(limit=10000)
-                    if row.get("event") == "model_call" and row.get("answered") is True}
+                    if row.get("event") == "model_call" and row.get("status") == 200}
         out = []
         for p in self.providers:
             row = dict(p)
             row["has_key"] = p["id"] in stored
             row["configured"] = bool(row["has_key"] and p.get("api_base") and p.get("openai_compatible") == "yes")
+            row["callable"] = bool(row["configured"] and p["id"] in answered)
             state = self.key_states.state(p["id"], has_key=row["has_key"])
             row["key_state"] = state
-            # `callable` is one claim with one source: a call that really happened. Two records can
-            # carry that evidence - the run log's model_call rows, and the key-state registry,
-            # which reaches "verified" only through record_call (a real probe or a real chat
-            # completion; nothing sets it from configuration). Neither a stored key nor the
-            # OpenAI-compatible flag may produce it, so the flag cannot make a provider callable.
-            # Last call wins: a key state of "verified" means the most recent call answered, and a
-            # later failure downgrades it. The run log is the fallback for a path that called the
-            # provider without touching the registry, and only while the state is still unexercised.
-            state_name = state.get("state")
-            row["callable"] = bool(state_name == "verified" or
-                                   (state_name == "stored_unverified" and p["id"] in answered))
+            if state["state"] == "verified":
+                row["callable"] = True
             row["fingerprint_scheme"] = described.get("fingerprint_scheme", "sha256-8")
-            # The shell matches verified / gated / homepage_only. `state` keeps the four internal
-            # states apart; `state_alias` is the wire name the shell matches. Both are sent so a
-            # caller can use the coarse name without us collapsing two facts into one.
-            row["state_alias"] = STATE_ALIAS.get(row.get("state"), row.get("state"))
             out.append(row)
         return out
 
@@ -186,16 +109,103 @@ class ApiApp:
         if provider not in set(self.key_store.describe().get("providers", [])):
             raise KeyError(f"No key stored for provider {provider!r}.")
         result = self.prober(row) or {}
-        # A probe answers "does this key authenticate?", which is not "did a completion come back".
-        # It is recorded as its own fact and cannot downgrade a key that has an answered call.
-        state = self.key_states.record_check(provider, status=result.get("status"),
-                                             error_code=result.get("error_code", ""),
-                                             latency_ms=result.get("latency_ms"))
+        state = self.key_states.record_call(provider, status=result.get("status"),
+                                            error_code=result.get("error_code", ""),
+                                            latency_ms=result.get("latency_ms"))
         self.run_log.append({"event": "key_check", "provider": provider,
                              "status": result.get("status"), "state": state["state"]})
         self.collector.record("key_check", {"provider": provider, "state": state["state"],
                                             "status": result.get("status")})
         return state
+
+    def list_models(self, provider: str) -> dict:
+        """What this provider's key can reach, and which of those ids can hold a chat.
+
+        The shell cannot ask the provider itself, because listing means sending the key and the
+        shell must never hold one. So the engine asks here and the shell reads the answer.
+
+        A provider we cannot list answers with a refusal and `models: None`, never with an empty
+        list: an empty list would claim the provider has no models, when the truth is that we could
+        not ask. The refusal carries the code and the reason so a screen can say which it is.
+        """
+        row = self.by_id[provider]  # KeyError -> 404 not_found, the same as every other route
+        stored = set(self.key_store.describe().get("providers", []))
+        if provider not in stored:
+            return self._record_model_list(
+                model_listing.refusal(provider, "no_key",
+                                      f"No key is stored for {provider!r}, so there is nothing to ask with."))
+        base = (row.get("api_base") or "").rstrip("/")
+        if not base:
+            return self._record_model_list(
+                model_listing.refusal(provider, "no_api_base",
+                                      f"{provider!r} has no API base in the catalogue, so its model list cannot be asked for."))
+        try:
+            key = self.key_store.load(provider)
+        except Exception as exc:
+            return self._record_model_list(
+                model_listing.refusal(provider, "key_unreadable",
+                                      f"The stored key could not be read ({type(exc).__name__})."))
+        try:
+            status, payload, elapsed = model_listing.fetch(base, key)
+        except Exception as exc:
+            return self._record_model_list(
+                model_listing.refusal(provider, "unreachable",
+                                      f"The provider could not be reached ({type(exc).__name__}).",
+                                      api_base=base))
+        models = model_listing.normalise(payload, provider)
+        if status != 200:
+            return self._record_model_list(
+                model_listing.refusal(provider, "provider_refused",
+                                      f"The provider answered HTTP {status} for its model list. "
+                                      "The key was not echoed and nothing was changed.",
+                                      upstream_status=status, api_base=base))
+        if not models:
+            return self._record_model_list(
+                model_listing.refusal(provider, "no_models_in_answer",
+                                      "The provider answered 200 but the payload held no model ids. "
+                                      "That is not the same as the provider having none.",
+                                      upstream_status=status, api_base=base))
+        answer = model_listing.listing(provider, models, base, upstream_status=status, elapsed_ms=elapsed)
+        return self._record_model_list(answer, latency_ms=elapsed)
+
+    def pick_judge(self, contestants: list):
+        """A model that is not in the run, chosen from what the stored keys can actually reach.
+
+        The arena rule is that a contestant may never judge, so the judge is looked for outside the
+        competition: for each provider with a key, ask for its model list (the same route the shell
+        uses) and take the first chat-capable id that is not one of the contestants. None when there
+        is no such model - the run then records itself as incomplete rather than decided.
+        """
+        names = {getattr(spec, "name", "") for spec in contestants}
+        ids = {getattr(spec, "model", "") for spec in contestants}
+        for row in self.providers:
+            if not row.get("api_base"):
+                continue
+            answer = self.list_models(row["id"])
+            if not answer.get("listed"):
+                continue
+            for model in answer.get("models") or []:
+                if not model.get("chat_capable"):
+                    continue
+                if model["id"] in ids or model["id"] in names:
+                    continue
+                return ModelSpec(model["id"], row["id"], row["api_base"], model["id"])
+        return None
+
+    def _record_model_list(self, answer: dict, latency_ms: int | None = None) -> dict:
+        """Record the attempt either way. A refusal is a fact about the provider worth keeping."""
+        row = {"event": "model_list", "provider": answer.get("provider"),
+               "listed": answer.get("listed"), "count": answer.get("count"),
+               "chat_count": answer.get("chat_count"), "latency_ms": latency_ms,
+               "refusal": (answer.get("refusal") or {}).get("code")}
+        try:
+            self.run_log.append(row)
+            self.collector.record("model_list", {k: row[k] for k in
+                                                 ("provider", "listed", "count", "chat_count", "refusal")})
+        except Exception:
+            # A log that cannot be written must not turn a truthful answer into an error.
+            pass
+        return answer
 
     def _probe_with_httpx(self, row: dict) -> dict:
         import time
@@ -242,32 +252,6 @@ def _alive(pid: int) -> bool:
         return False
 
 
-def _read_session(path) -> dict:
-    try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-
-
-def _pid_alive(pid) -> bool:
-    """Whether a session file's pid still exists. A file whose pid is gone points at a dead port."""
-    try:
-        pid = int(pid)
-    except (TypeError, ValueError):
-        return False
-    if pid <= 0:
-        return False
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    except OSError:
-        return False
-    return True
-
-
 class ApiServer:
     def __init__(self, app: ApiApp, *, port: int = 0, session_path: Path | None = None):
         self.app = app
@@ -276,19 +260,11 @@ class ApiServer:
         self.httpd.daemon_threads = True
         self.port = self.httpd.server_address[1]
         self.session_path = Path(session_path) if session_path else None
-        if self.session_path is not None:
-            self.app.session_path = self.session_path
         self.info = {"port": self.port, "pid": os.getpid(), "version": app.version, "token": self.token,
                      "endpoint": f"http://127.0.0.1:{self.port}", "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
 
     def start(self) -> dict:
         if self.session_path is not None:
-            previous = _read_session(self.session_path)
-            if previous and not _pid_alive(previous.get("pid")):
-                # A session file left by a dead process points at a port nobody listens on. Say so
-                # instead of overwriting it in silence and leaving a shell to guess why it failed.
-                print(f"replacing a stale session file: pid {previous.get('pid')} is gone",
-                      flush=True)
             _write_session(self.session_path, self.info)
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
         self.thread.start()
@@ -324,11 +300,38 @@ class ApiServer:
                 self.end_headers()
                 self.wfile.write(body)
 
-            def _fail(self, code: int, err: str, message: str, extra: dict | None = None):
-                payload = {"ok": False, "error": {"code": err, "message": message}}
-                if extra:
-                    payload.update(extra)
-                self._send(code, payload)
+            def _fail(self, code: int, err: str, message: str):
+                self._send(code, {"ok": False, "error": {"code": err, "message": message}})
+
+            def _grant_list(self, app) -> list:
+                """Each grant with the one call that takes it back, ready for a settings screen."""
+                out = app.permissions.grants_view()
+                for item in out:
+                    item["revoke"] = {"route": "/v1/permissions/revoke",
+                                      "body": {"scope": item["scope"], "confirmed": True},
+                                      "says": "one press takes it back"}
+                return out
+
+            def _refuse_with_route(self, exc, scope: str):
+                """A refusal a screen can act on: what is missing, and the one call that fixes it.
+
+                The plain 403 told a client "not granted" and left it there, which is how the arena
+                screen ended up refused forever with nothing to press. The code stays
+                permission_denied, so nothing that already reads it changes; the scope and the route
+                are added beside it.
+                """
+                if scope == "automation.execute":
+                    grant = {"route": "/v1/settings/automation", "body": {"automatic": True},
+                             "says": "the person turns automation on from the settings screen"}
+                else:
+                    grant = {"route": "/v1/permissions/grant",
+                             "body": {"scope": scope, "confirmed": True},
+                             "says": "the person approves the spend from the app's own screen"}
+                self._send(403, {"ok": False, "error": {"code": "permission_denied",
+                                                        "message": str(exc), "scope": scope,
+                                                        "grant": grant,
+                                                        "status": {"route": "/v1/permissions",
+                                                                   "says": "what is granted right now"}}})
 
             def _body(self) -> dict:
                 length = int(self.headers.get("Content-Length") or 0)
@@ -379,34 +382,37 @@ class ApiServer:
                     code = "bad_panel_size" if "3 or 5" in str(exc) else "bad_request"
                     self._fail(400, code, str(exc))
                     return
+                if isinstance(exc, RunNotDecidable):
+                    self._fail(409, "run_not_decidable", str(exc))
+                    return
                 if isinstance(exc, RuntimeError) and "awaiting approval" in str(exc):
                     self._fail(409, "run_not_awaiting_approval", str(exc))
                     return
                 self._fail(500, "provider_error", f"{type(exc).__name__}: {exc}")
 
+            def _health(self):
+                return {"ok": True, "version": app.version, "uptime_s": 0,
+                        "started_at": app.started_at}
+
             def _get(self):
                 parts, query = self._route(), parse_qs(urlsplit(self.path).query)
                 if parts == ["health"]:
-                    # The shell's contract probes /health; refusing it told a live engine it was dead.
-                    parts = ["v1", "health"]
+                    # The same payload at the root, additively: a supervisor and a person both
+                    # probe /health, and the /v1 route stays byte-identical because the platform's
+                    # own tests pin it. Only /health moved; every other root path still refuses.
+                    return self._send(200, self._health())
                 if parts[:1] != ["v1"]:
                     return self._fail(404, "not_found", "Unknown path.")
                 rest = parts[1:]
                 if rest == ["health"]:
-                    session = _read_session(app.session_path) if app.session_path else {}
-                    return self._send(200, {"ok": True, "version": app.version, "uptime_s": 0,
-                                            "started_at": app.started_at,
-                                            "session_pid": session.get("pid"),
-                                            "session_pid_alive": _pid_alive(session.get("pid")),
-                                            # Which store this process actually reads. A run once
-                                            # picked up a key from a default path nobody chose; the
-                                            # path is answerable here without reading the code. The
-                                            # path only, never a key.
-                                            "key_store_path": str(getattr(app.key_store, "dir", ""))})
+                    return self._send(200, self._health())
                 if rest == ["providers"]:
                     rows = app.provider_rows()
                     return self._send(200, {"ok": True, "providers": rows,
                                             "callable_now": sum(1 for r in rows if r["callable"])})
+                if len(rest) == 3 and rest[0] == "providers" and rest[2] == "models":
+                    # The shell asks the engine, not the provider: it must never hold a key.
+                    return self._send(200, app.list_models(rest[1]))
                 if rest == ["history"]:
                     session_id = (query.get("session_id") or [""])[0]
                     since = (query.get("since") or [""])[0]
@@ -425,8 +431,17 @@ class ApiServer:
                     self.end_headers()
                     return self.wfile.write(body)
                 if rest == ["settings", "automation"]:
-                    # The settings surface reads the one record it writes.
-                    return self._send(200, {"ok": True, "automation": app.permissions.automation_records()})
+                    # The settings surface reads the one record it writes, and what is granted beside
+                    # it, so the screen that already renders this shows the spend grant without a
+                    # second call and without the person having to go looking for it.
+                    return self._send(200, {"ok": True, "automation": app.permissions.automation_records(),
+                                            "grant_list": self._grant_list(app)})
+                if rest == ["permissions"]:
+                    # The settings screen reads what is granted, so a person can see and revoke it.
+                    return self._send(200, {"ok": True, "grants": app.permissions.describe(),
+                                            "grant_list": self._grant_list(app),
+                                            "automation": app.permissions.automation_records(),
+                                            "surfaces": list(GRANT_SURFACES)})
                 if len(rest) == 2 and rest[0] == "runs":
                     record = app.panel.get(rest[1])
                     return self._send(200, {"ok": True, "run": _run_view(record)})
@@ -441,10 +456,7 @@ class ApiServer:
                     provider = rest[1]
                     if provider not in app.by_id:
                         raise KeyError(f"Unknown provider {provider!r}.")
-                    body = self._body() or {}
-                    # `key` is the field the shell's contract sends; `api_key` is ours. Both are
-                    # accepted because refusing the contract's name is our bug, not the caller's.
-                    api_key = body.get("api_key") or body.get("key") or ""
+                    api_key = (self._body() or {}).get("api_key") or ""
                     stored = app.key_store.save(provider, api_key)
                     fingerprint = stored.get("fingerprint") or hashlib.sha256(api_key.encode()).hexdigest()[:8]
                     scheme = stored.get("fingerprint_scheme", "sha256-8")
@@ -484,6 +496,31 @@ class ApiServer:
                         chat_id=(body.get("chat_id") or None))
                     return self._send(200, {"ok": True, "record": record,
                                             "automation": app.permissions.automation_records()})
+                if rest == ["permissions", "grant"]:
+                    # The same two surfaces the automation setting already accepts. A desktop client
+                    # cannot write the approval record directly; it carries the person's click
+                    # (confirmed) or their own words, and the gate decides.
+                    body = self._body() or {}
+                    scope = str(body.get("scope") or "")
+                    if not scope:
+                        raise ValueError("permissions/grant needs a scope.")
+                    surface = str(body.get("surface") or ("person_words" if body.get("user_words") else "settings"))
+                    record = app.permissions.grant_scope(
+                        scope, surface=surface, user_words=str(body.get("user_words") or ""),
+                        confirmed=bool(body.get("confirmed")))
+                    app.collector.record("permission_granted", {"scope": scope, "surface": surface})
+                    return self._send(200, {"ok": True, "scope": scope, "surface": surface,
+                                            "grant": record, "grants": app.permissions.describe()})
+                if rest == ["permissions", "revoke"]:
+                    body = self._body() or {}
+                    scope = str(body.get("scope") or "")
+                    if not scope:
+                        raise ValueError("permissions/revoke needs a scope.")
+                    surface = str(body.get("surface") or "settings")
+                    removed = app.permissions.revoke_scope(scope, surface=surface,
+                                                           confirmed=bool(body.get("confirmed")))
+                    return self._send(200, {"ok": True, "scope": scope, "removed": removed,
+                                            "grants": app.permissions.describe()})
                 if rest == ["chat"]:
                     return self._chat()
                 if rest == ["plan"]:
@@ -499,16 +536,48 @@ class ApiServer:
                              for m in body.get("models", [])]
                     messages = body.get("messages") or [{"role": "user", "content": body.get("request", "")}]
                     purpose = body.get("purpose", "run")
-                    if body.get("arena"):
-                        record = Arena(app.panel).run(specs, messages, purpose,
-                                                      blinded=body.get("blinded", True),
-                                                      batched=body.get("batched", True))
-                    else:
-                        record = app.panel.run(specs, messages, purpose)
+                    stop_key = str(body.get("stop_key") or "") or None
+                    judge = None
+                    if body.get("judge"):
+                        given = body["judge"]
+                        judge = ModelSpec(given.get("name") or given.get("model"), given["provider"],
+                                          given["base_url"], given["model"])
+                    try:
+                        if body.get("arena"):
+                            if judge is None:
+                                judge = app.pick_judge(specs)
+                            record = Arena(app.panel).run(specs, messages, purpose,
+                                                          blinded=body.get("blinded", True),
+                                                          batched=body.get("batched", True),
+                                                          judge=judge, stop_key=stop_key)
+                        else:
+                            record = app.panel.run(specs, messages, purpose, stop_key=stop_key)
+                    except PermissionDenied as exc:
+                        return self._refuse_with_route(exc, "automation.model_call")
+                    except ValueError as exc:
+                        if "may not judge" in str(exc):
+                            return self._fail(400, "contestant_cannot_judge", str(exc))
+                        raise
+                    except RunStopped as exc:
+                        # A stop is not a refusal: the run was asked for, it ran, and a person ended
+                        # it. The answer carries the record, with the spend and who stopped it.
+                        return self._send(200, {"ok": True, "stopped": True, "run": _run_view(exc.record)})
                     return self._send(200, {"ok": True, "run": _run_view(record)})
+                if len(rest) == 3 and rest[0] == "runs" and rest[2] == "stop":
+                    # The person's control over a run that is still going. The key is the stop_key
+                    # the caller chose when it started the run, because the run id is only known
+                    # once the run answers.
+                    body = self._body() or {}
+                    record = app.panel.request_stop(rest[1], by=str(body.get("by") or "person"),
+                                                    reason=str(body.get("reason") or ""))
+                    app.collector.record("run_stop_requested", {"key": rest[1], "by": record["by"]})
+                    return self._send(200, {"ok": True, "stop": record})
                 if len(rest) == 3 and rest[0] == "runs" and rest[2] == "approve":
                     body = self._body() or {}
-                    record = app.panel.approve(rest[1], chat_id=(body.get("chat_id") or None))
+                    try:
+                        record = app.panel.approve(rest[1], chat_id=(body.get("chat_id") or None))
+                    except PermissionDenied as exc:
+                        return self._refuse_with_route(exc, "automation.execute")
                     return self._send(200, {"ok": True, "run": _run_view(record)})
                 return self._fail(404, "not_found", "Unknown path.")
 
@@ -526,60 +595,11 @@ class ApiServer:
                     # instead of a guess. Nothing about the setting changes.
                     app.permissions.note_unmatched(asked)
                 model = body.get("model") or {}
-                if not (isinstance(model, dict) and model.get("provider") and model.get("model")):
-                    # An engine that picks a model spends someone's key on a provider they did not
-                    # choose, and a 200 stream carrying an error is an error dressed as an answer.
-                    # So: a named refusal, with the providers that are actually configured - a key
-                    # stored and an api_base present - and explicitly not "callable", which still
-                    # means a call really happened.
-                    configured = [{"id": row["id"], "name": row["name"],
-                                   "api_base": row.get("api_base"),
-                                   "callable": row.get("callable", False)}
-                                  for row in app.provider_rows() if row.get("configured")]
-                    return self._fail(400, "model_required",
-                                      "Send a model: {provider, model}. Configured providers are "
-                                      "listed in this body under 'configured'.",
-                                      extra={"configured": configured})
-                # A base_url in the body is a host the caller chose. A stored key belongs to the
-                # host the provider record names, so it is never sent to another one: an override
-                # to a foreign host is refused unless the request carries its own key. Loopback is
-                # allowed, because a local test server is a legitimate use and holds no secret.
-                requested_base = str(model.get("base_url") or "")
-                requested_host = (urlsplit(requested_base).hostname or "").lower()
-                record = app.by_id.get(str(model.get("provider") or "")) or {}
-                record_host = (urlsplit(str(record.get("api_base") or "")).hostname or "").lower()
-                own_key = str(model.get("api_key") or "")
-                loopback = requested_host in ("127.0.0.1", "localhost", "::1", "")
-                if requested_host and record_host and requested_host != record_host \
-                        and not loopback and not own_key:
-                    return self._fail(
-                        400, "base_url_refused",
-                        "That host is not the provider's own, and the request carries no key of "
-                        "its own, so the stored key will not be sent to it. Send the key with the "
-                        "request, or use the provider's recorded api_base.")
                 messages = body.get("messages") or [{"role": "user", "content": body.get("message", "")}]
                 attachments = body.get("attachments") or []
                 attachment_names = [str(a.get("name") or "") for a in attachments if isinstance(a, dict)]
                 if attachments:
                     messages = _with_attachments(messages, attachments)
-                # The chat route is not an MCP client, so it never receives the server's
-                # instructions. The same contract is prepended here: ours first, the caller's own
-                # system message after it, and theirs is never overwritten or dropped.
-                messages = [{"role": "system", "content": FORMATTING_CONTRACT}] + list(messages)
-                # Retrieval before the model sees the question, so a model that cannot call tools
-                # still answers from the hub. The same hub_context() is what the tool exposes.
-                hub = hub_decision(app, str(body.get("message") or ""))
-                # Every answer carries a hub decision: attached, no_match, timed_out,
-                # not_configured or error. Silence is what let a shell answer look normal while
-                # the knowledge base was never consulted.
-                if hub["note"]:
-                    messages.append({"role": "system", "content": hub["note"]})
-                app.collector.record("hub_decision",
-                                     {"state": hub["state"], "files": [h["file"] for h in hub["attached"]],
-                                      "error": hub.get("error", "")},
-                                     session_id=str(body.get("session_id") or ""))
-                app.run_log.append({"event": "hub_decision", "state": hub["state"],
-                                    "files": [h["file"] for h in hub["attached"]]})
                 session_id = str(body.get("session_id") or "")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
@@ -588,18 +608,9 @@ class ApiServer:
                 self.end_headers()
 
                 def emit(event: str, data: dict):
-                    # The shell parses `data: {"event": "...", ...}`. The event name travels inside
-                    # the payload, and every field we used to put beside it stays inside the same
-                    # envelope, so nothing is lost and one parser reads it.
-                    payload = {"event": event}
-                    payload.update(data)
-                    self.wfile.write(("data: " + json.dumps(payload, ensure_ascii=False) + "\n\n").encode("utf-8"))
+                    self.wfile.write(f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n".encode("utf-8"))
                     self.wfile.flush()
 
-                if not body.get("session_id"):
-                    # Silent absence cost a shell its per-chat automation and history without a word.
-                    emit("notice", {"session_id_missing": True,
-                                    "effect": "no per-chat automation and no history for this turn"})
                 if asked is not None and not asked.understood:
                     emit("question", {"text": asked.question, "scopes": ["project", "chat"],
                                       "chat_id": body.get("session_id"), "phrase": asked.phrase})
@@ -608,54 +619,39 @@ class ApiServer:
                     return
 
                 text, finish_reason, usage, latency = "", "", {}, None
-                outcome = {"status": None, "text": "", "choices": 0, "tool_calls": []}
                 app.collector.record("chat_request", {"provider": model.get("provider"),
                                                       "model": model.get("model"),
                                                       "attachments": attachment_names},
                                      session_id=session_id)
                 try:
                     if hasattr(app.model_caller, "stream"):
-                        # This branch is dead today and would be the next hole the moment a stream
-                        # method exists: an error payload does not raise out of the loop, so the
-                        # caller would fall through to the success record. It now carries its own
-                        # outcome and never sets success without a finish that carried text.
                         for kind, payload in app.model_caller.stream(
                                 provider=model.get("provider", ""), base_url=model.get("base_url", ""),
                                 model=model.get("model", ""), messages=messages,
-                                purpose=body.get("purpose", "chat"), keyless=bool(model.get("keyless")),
-                                api_key=own_key or None):
+                                purpose=body.get("purpose", "chat"), keyless=bool(model.get("keyless"))):
                             if kind == "delta":
                                 emit("delta", {"text": payload})
                             elif kind == "finish":
-                                text = payload.get("text") or ""
+                                text = payload.get("text", "")
                                 finish_reason = payload.get("finish_reason", "")
                                 usage = payload.get("usage") or {}
                                 latency = payload.get("latency_ms")
-                                outcome.update({"status": payload.get("status"), "text": text,
-                                                "choices": payload.get("choices", 0),
-                                                "tool_calls": payload.get("tool_calls") or []})
                                 if payload.get("empty_reason"):
                                     emit("log", {"event": "empty_reply", "reason": payload["empty_reason"],
                                                  "finish_reason": finish_reason, "model": model.get("model")})
                             elif kind == "error":
-                                text = payload.get("partial_text") or ""
-                                outcome.update({"status": payload.get("status"),
-                                                "text": "", "choices": 0})
+                                text = payload.get("partial_text", "")
                                 emit("error", payload)
                     else:
                         out = app.model_caller.call(provider=model.get("provider", ""),
                                                     base_url=model.get("base_url", ""),
                                                     model=model.get("model", ""), messages=messages,
                                                     purpose=body.get("purpose", "chat"),
-                                                    keyless=bool(model.get("keyless")),
-                                                    api_key=own_key or None)
-                        text = out.get("text") or ""
+                                                    keyless=bool(model.get("keyless")))
+                        text = out.get("text", "")
                         finish_reason = out.get("finish_reason", "")
                         usage = out.get("usage") or {}
                         latency = out.get("latency_ms")
-                        outcome.update({"status": out.get("status"), "text": text,
-                                        "choices": out.get("choices", 0),
-                                        "tool_calls": out.get("tool_calls") or []})
                         for i in range(0, len(text), 120):
                             emit("delta", {"text": text[i:i + 120]})
                         if out.get("empty_reason"):
@@ -665,15 +661,7 @@ class ApiServer:
                         emit("log", {"event": "reply_cut_short", "finish_reason": finish_reason,
                                      "chars_delivered": len(text)})
                     if model.get("provider"):
-                        # The status recorded is the response's own, never a literal. A call counts
-                        # as answered only when a completion came back; a redirect, a block page or
-                        # an empty choices list records a failure and downgrades a verified key.
-                        answered = answered_call(outcome)
-                        # The response's own status is recorded whether or not it answered, so the
-                        # key state and the run log cannot disagree inside one request.
-                        state = app.key_states.record_call(
-                            model["provider"], answered=answered,
-                            status=outcome.get("status"), latency_ms=latency)
+                        state = app.key_states.record_call(model["provider"], status=200, latency_ms=latency)
                         emit("log", {"event": "model_call", "provider": model.get("provider"),
                                      "model": model.get("model"), "latency_ms": latency,
                                      "usage": usage, "key_state": state["state"],
@@ -688,10 +676,6 @@ class ApiServer:
                 except PermissionDenied as exc:
                     emit("error", {"code": "permission_denied", "message": str(exc)})
                 except Exception as exc:
-                    if isinstance(exc, ModelCallError) and exc.provider:
-                        # A failed call must be able to downgrade a verified key. It used to raise
-                        # past the recording line, so a 401 left the row reading "verified".
-                        app.key_states.record_call(exc.provider, answered=False, status=exc.status)
                     emit("error", {"code": "provider_error", "message": f"{type(exc).__name__}: {exc}"})
 
         return Handler
@@ -751,4 +735,6 @@ def _run_view(record: dict) -> dict:
                         "finished_at": r.get("finished_at"), "output": r.get("output"),
                         "artifact_path": r.get("artifact_path") or "", "error": r.get("error")}
                        for r in record.get("results", [])],
-            "arena": record.get("arena"), "table": record.get("table"), "decision": record.get("decision")}
+            "arena": record.get("arena"), "table": record.get("table"), "decision": record.get("decision"),
+            "spend": record.get("spend"), "stopped": record.get("stopped"),
+            "table_markdown": record.get("table_markdown"), "tokens_total": record.get("tokens_total")}

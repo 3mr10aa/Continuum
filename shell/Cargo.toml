@@ -14,6 +14,12 @@ ureq = { version = "2", default-features = false, features = ["tls"] }
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["rt"] }
+# Whisper inside the binary: whisper.cpp compiled in, CPU only for now. No key,
+# no provider, no network at run time. whisper-rs-sys runs bindgen, which needs
+# libclang; where libclang is absent build with WHISPER_DONT_GENERATE_BINDINGS=1
+# to use the crate's checked-in bindings.
+whisper-rs = { version = "0.16.0", default-features = false }
+sha2 = { version = "0.11.3", default-features = false }
 
 # Linux needs a windowing backend; Windows must not enable the X11/Wayland
 # features, so the dependency is split by target.

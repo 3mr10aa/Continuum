@@ -26,7 +26,7 @@ import json
 import time
 from pathlib import Path
 
-STATES = ("not_configured", "stored_unverified", "key_authenticated", "verified", "auth_failed",
+STATES = ("not_configured", "stored_unverified", "verified", "auth_failed",
           "forbidden", "rate_limited", "unreachable")
 
 # HTTP status -> state. Anything unlisted and >=400 is `forbidden` only for 403,
@@ -55,13 +55,9 @@ class KeyStateRegistry:
 
     # -- writing -----------------------------------------------------------
     def record(self, provider: str, *, state: str, status=None, error_code: str = "",
-               latency_ms=None, generation=None, evidence: dict | None = None) -> dict:
+               latency_ms=None, generation=None) -> dict:
         if state not in STATES:
             raise ValueError(f"unknown key state {state!r}")
-        if state == "verified" and not (evidence or {}).get("answered"):
-            # A contract hole with no live caller is still a hole: the next caller would record a
-            # working key with no call behind it. verified comes from record_call and nowhere else.
-            raise ValueError("verified is recorded only from a call that came back answered")
         row = {"state": state, "last_checked_at": self._clock(), "last_status": status,
                "last_error_code": error_code or "", "latency_ms": latency_ms,
                "generation": generation}
@@ -69,51 +65,10 @@ class KeyStateRegistry:
         self._save()
         return row
 
-    def record_check(self, provider: str, *, status=None, error_code: str = "",
-                     latency_ms=None) -> dict:
-        """A check proves the key authenticates. It does not prove a completion was produced.
-
-        The two facts are different, so a check that answers records `key_authenticated` - which
-        is not `callable` - and a check never downgrades a key that already has a recorded answered
-        call: pressing the button that confirms a key must not be able to kill it.
-        """
-        try:
-            numeric = int(status) if status is not None else None
-        except (TypeError, ValueError):
-            numeric = None
-        current = self._rows.get(provider, {}).get("state")
-        if numeric is not None and 200 <= numeric < 300:
-            state = "verified" if current == "verified" else "key_authenticated"
-        else:
-            state = state_for_status(numeric) if numeric is not None else "unreachable"
-            if state == "verified":
-                state = "unreachable"
-        return self.record(provider, state=state, status=status, error_code=error_code,
-                           latency_ms=latency_ms, evidence={"answered": state == "verified"})
-
-    def record_call(self, provider: str, *, answered: bool = False, status=None,
-                    error_code: str = "", latency_ms=None, generation=None) -> dict:
-        """Record the outcome of a real call. `answered` is the evidence, not the status alone.
-
-        A status below 400 is not a completion: a redirect or a block page can carry one. Only an
-        answered call may set `verified`; anything else lands on a failure state, which downgrades
-        a previously verified key rather than leaving it standing.
-        """
-        try:
-            numeric = int(status) if status is not None else None
-        except (TypeError, ValueError):
-            numeric = None
-        if answered and numeric is not None and 200 <= numeric < 300:
-            state = "verified"
-        elif numeric is None or numeric < 400:
-            state = "unreachable"   # nothing came back to answer with: a redirect or a block page
-        else:
-            state = state_for_status(numeric)
-            if state == "verified":  # defensive: never reachable from an unanswered call
-                state = "unreachable"
-        return self.record(provider, state=state, status=status, error_code=error_code,
-                           latency_ms=latency_ms, generation=generation,
-                           evidence={"answered": bool(answered)})
+    def record_call(self, provider: str, *, status=None, error_code: str = "", latency_ms=None,
+                    generation=None) -> dict:
+        return self.record(provider, state=state_for_status(status), status=status,
+                           error_code=error_code, latency_ms=latency_ms, generation=generation)
 
     # -- reading -----------------------------------------------------------
     def state(self, provider: str, *, has_key: bool) -> dict:

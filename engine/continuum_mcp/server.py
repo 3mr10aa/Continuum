@@ -3,8 +3,6 @@ from __future__ import annotations
 import json
 import os
 import asyncio
-import sys
-import time
 import mimetypes
 from pathlib import Path
 from urllib.parse import unquote
@@ -38,7 +36,7 @@ _TOOL_NAMES = [
     "clarify_check","model_call","panel_run","panel_discuss","arena_run","run_approve","run_get",
     "models_refresh","chain_run","run_recall","ping","aps_auth_status","workspace_list",
     "workspace_read","workspace_write","knowledge_ingest","knowledge_search",
-    "knowledge_search_images","knowledge_search_by_image","knowledge_hub_search","web_search","web_fetch","web_ingest",
+    "knowledge_search_images","knowledge_search_by_image","web_search","web_fetch","web_ingest",
     "agent_run","agent_execute_plan","discover",
     "dwg.inspect","model.build","rebar.generate","drawing.export","map.list","map.set",
     "run.manifest","entities.list","run.status","run.log","questions.catalog","questions.pending",
@@ -241,7 +239,7 @@ def create_mcp_server():
 
     @mcp.tool()
     def panel_run(models:list[dict[str,Any]],messages:list[dict[str,Any]],purpose:str="", ticket:str="", answers:dict[str,Any]|None=None)->dict[str,Any]:
-        """Inputs: models (name, provider, base_url, model), messages, purpose; output: one run file with every model's output, start/finish time and latency on identical input; limit: refuses without the automation.model_call grant and logs the refusal."""
+        """Inputs: models (name, provider, base_url, model), messages, purpose, optional stop_key; output: one run file with every model's output, start/finish time and latency on identical input, plus that run's spend (calls, tokens per call, totals) and its stop record if it was stopped; limit: this spends money by design - every model is called on the person's stored key and billed to it, tokens are counted but no dollar figure is claimed - so it refuses without the automation.model_call grant and logs the refusal. A standing grant given by the person covers every run until they take it back: permission_grant stores it from the person's own words and permission_status shows it; it is revoked by the person in the app's settings screen, which is the only place that may, so tell them to press it there rather than trying to revoke it yourself. A run can be stopped from outside while it is going by calling the same stop_key; the record then says who stopped it and when."""
         blocked = ask_or_continue(
             "panel_run",
             {"models": models},
@@ -266,8 +264,10 @@ def create_mcp_server():
         return panel().discuss(_specs(models),messages,purpose,rounds=rounds)
 
     @mcp.tool()
-    def arena_run(models:list[dict[str,Any]],messages:list[dict[str,Any]],purpose:str="",blinded:bool=True,batched:bool=True, ticket:str="", answers:dict[str,Any]|None=None)->dict[str,Any]:
-        """Inputs: exactly 3 or 5 models, messages, purpose, blinded and batched flags; output: every raw output with start/finish/latency, every review with reviewer, target, score, strengths and weaknesses, the judge's winner and reasons, and one final table - status awaiting_approval; limit: never executes, run_approve is the only path that does."""
+    def arena_run(models:list[dict[str,Any]],messages:list[dict[str,Any]],purpose:str="",blinded:bool=True,batched:bool=True,judge:dict[str,Any]|None=None, ticket:str="", answers:dict[str,Any]|None=None)->dict[str,Any]:
+        """Inputs: exactly 3 or 5 models, messages, purpose, blinded and batched flags, optional stop_key; output: every raw output with start/finish/latency, every review with reviewer, target, score, strengths and weaknesses, the judge's winner and reasons, one final table, that run's spend, and the anonymous label map - status awaiting_approval; limit: never executes (run_approve is the only path that does), and it spends money by design: every model, every reviewer and the judge are called on the person's stored key and billed to it, tokens are counted and no dollar figure is claimed, so it refuses without the automation.model_call grant. A standing grant covers it until the person revokes it from the app's settings screen (permission_grant stores it, permission_status shows it, and revocation is their press, not a tool call).
+
+        A contestant may never judge: the judge must be a model outside the run (pass `judge`), and a run with no such model is recorded as incomplete rather than decided. Judging is blind, and the blindness is re-rolled every run. Each model's answer goes to the reviewers and the judge under a label (Answer A, Answer B, ...) with no model name, provider, id, latency, token count or timestamp anywhere in what they read - and any model name a model wrote into its own answer is removed before it travels. The presentation order is shuffled and the labels are shuffled separately, both fresh on every run, so the same model is not A twice running and order carries no identity. The label -> model mapping is written to the run record and the run log, never to a model."""
         blocked = ask_or_continue(
             "arena_run",
             {"models": models},
@@ -276,7 +276,10 @@ def create_mcp_server():
             ticket=ticket, answers=answers, gate=permissions())
         if blocked is not None:
             return blocked
-        return Arena(panel()).run(_specs(models),messages,purpose,blinded=blinded,batched=batched)
+        judge_spec=None
+        if judge:
+            judge_spec=ModelSpec(judge.get("name") or judge.get("model"),judge["provider"],judge["base_url"],judge["model"])
+        return Arena(panel()).run(_specs(models),messages,purpose,blinded=blinded,batched=batched,judge=judge_spec)
 
     @mcp.tool()
     def run_approve(run_id:str, ticket:str="", answers:dict[str,Any]|None=None)->dict[str,Any]:
@@ -383,25 +386,6 @@ def create_mcp_server():
             cancelled.set()
             await ctx.report_progress(progress=4, total=4, message="knowledge_ingest cancelled")
             raise
-
-    @mcp.tool()
-    def knowledge_hub_search(question:str,limit:int=3)->dict[str,Any]:
-        """Input: a question; output: hub passages with the file each came from; limit: reads the public hub link only, never a Google credential."""
-        from .knowledge.hub import HubReader, HubError
-        from .knowledge.hub_index import HubIndex
-        url=getattr(settings,"hub_url","")
-        if not url:
-            return {"status":"not_configured","hits":[]}
-        index=HubIndex(HubReader(url),data_dir=Path(settings.data_dir)/"hub")
-        # The tool reads; it does not build. Building the index is the chat path's job, and a tool
-        # that quietly writes a cache on first call is a mutation nobody approved.
-        if not index.meta.get("files"):
-            return {"status":"index_not_built","hits":[],
-                    "message":"The hub index has not been built yet; the chat path builds it."}
-        try:
-            return {"status":"ok","hits":index.search(question,limit=limit)}
-        except HubError as exc:
-            return {"status":"error","error":str(exc),"hits":[]}
 
     @mcp.tool()
     def knowledge_search(query:str,top_k:int=5)->list[dict[str,Any]]:
@@ -697,44 +681,23 @@ def build_api_server():
     return ApiServer(app,session_path=settings.api_session_path)
 
 
-def main(argv=None) -> int:
-    """Serve the HTTP surface, and the MCP stdio server unless asked for the API alone.
-
-    `--api-only` (or CONTINUUM_API_ONLY=1) exists because the shell needs a session file and a
-    port that outlive whatever launched them. Before it, the HTTP surface lived inside the stdio
-    server's lifetime: stdin reached EOF, the stdio server returned, and the finally block stopped
-    the API with it, leaving a session file pointing at a dead port.
-    """
-    import signal
-    args = list(sys.argv[1:] if argv is None else argv)
-    api_only = "--api-only" in args or os.environ.get("CONTINUUM_API_ONLY") == "1"
+def main() -> int:
     api=None
     if os.environ.get("CONTINUUM_API","1")!="0":
         try:
             api=build_api_server()
-            info=api.start()
-            print(f"CONTINUUM API on {info['endpoint']} (session {api.session_path})", flush=True)
-        except Exception:
+            api.start()
+        except Exception as exc:
+            # The shell cannot see the engine's failure: with the API down the app opens saying the
+            # platform is not reachable, and without this line the reason exists nowhere. stderr goes
+            # to the console the launcher keeps open, so the traceback is the one place a person can
+            # read what actually broke. Nothing else about the start changes.
+            import sys, traceback
+            traceback.print_exc(file=sys.stderr)
+            print(f"continuum: the local API did not start ({type(exc).__name__}: {exc}). "
+                  f"The MCP surface continues on stdio; the shell will report the platform as "
+                  f"unreachable.", file=sys.stderr, flush=True)
             api=None
-            if api_only:
-                raise
-    if api_only:
-        if api is None:
-            return 1
-        stopping = {"done": False}
-        def _stop(_signum, _frame):
-            stopping["done"] = True
-        for name in ("SIGINT", "SIGTERM"):
-            sig = getattr(signal, name, None)
-            if sig is not None:
-                try: signal.signal(sig, _stop)
-                except (ValueError, OSError): pass
-        try:
-            while not stopping["done"]:
-                time.sleep(0.2)
-        finally:
-            api.stop()
-        return 0
     try:
         server=create_mcp_server()
         server.run(transport="stdio")
