@@ -1,0 +1,28 @@
+[package]
+name = "proto-iced"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+ureq = { version = "2", default-features = false }
+serde_json = "1"
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["rt"] }
+
+# Linux needs a windowing backend; Windows must not enable the X11/Wayland
+# features, so the dependency is split by target.
+[target.'cfg(unix)'.dependencies]
+iced = { version = "0.14", default-features = false, features = ["wgpu", "advanced", "x11", "wayland", "tokio", "image"] }
+
+[target.'cfg(windows)'.dependencies]
+iced = { version = "0.14", default-features = false, features = ["wgpu", "advanced", "tokio", "image"] }
+
+[target.'cfg(windows)'.dependencies.raw-window-handle]
+version = "0.6"
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true

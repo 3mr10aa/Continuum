@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Build: dotnet build -c Release ; then run package.ps1 to produce CanonicalToRevit.zip -->
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <PlatformTarget>x64</PlatformTarget>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Revit 2026 API + Automation bridge (versions: match the target engine year) -->
+    <PackageReference Include="Nice3point.Revit.Api.RevitAPI" Version="2026.*" ExcludeAssets="runtime" />
+    <PackageReference Include="Autodesk.Forge.DesignAutomation.Revit" Version="2026.*" ExcludeAssets="runtime" />
+  </ItemGroup>
+</Project>

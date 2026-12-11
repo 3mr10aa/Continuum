@@ -1,0 +1,25 @@
+name: ci
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        python: ["3.10", "3.12", "3.13"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ matrix.python }}" }
+      - run: python -m unittest -v tests/test_all.py
+      - run: python -m unittest -v tests/test_csi.py
+      - run: python scripts/demo.py
+  build-bridge:
+    # compiles only with AutoCAD assemblies; on a self-hosted Windows runner with AutoCAD installed
+    if: ${{ vars.HAS_AUTOCAD_RUNNER == 'true' }}
+    runs-on: [self-hosted, windows]
+    steps:
+      - uses: actions/checkout@v4
+      - run: dotnet build desktop_bridge/AgbimBridge.csproj -c Release
+      - run: dotnet build revit_appbundle/CanonicalToRevit.csproj -c Release

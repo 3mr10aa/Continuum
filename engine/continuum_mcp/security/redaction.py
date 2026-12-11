@@ -1,0 +1,42 @@
+"""Secret redaction applied before anything is written to disk.
+
+Rule: redact on the way in, never after. A key that reaches a log line is already lost.
+"""
+from __future__ import annotations
+import re
+from typing import Any
+
+_PATTERNS = [
+    re.compile(r"sk-[A-Za-z0-9_\-]{12,}"),
+    re.compile(r"AIza[0-9A-Za-z_\-]{20,}"),
+    re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"),
+    re.compile(r"xox[baprs]-[A-Za-z0-9\-]{10,}"),
+    re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._\-]{12,}"),
+    re.compile(r"(?i)\b(api[_-]?key|token|secret|password)\b\s*[:=]\s*\S+"),
+    re.compile(r"\b[0-9a-f]{32,}\b"),
+]
+_KNOWN: set = set()
+
+def register_secret(value: str) -> None:
+    """Remember a live key so it is redacted even when it matches no pattern."""
+    if value and len(value) >= 8:
+        _KNOWN.add(value)
+
+def redact(text: str) -> str:
+    if not isinstance(text, str):
+        text = str(text)
+    for secret in _KNOWN:
+        if secret in text:
+            text = text.replace(secret, "[REDACTED]")
+    for pattern in _PATTERNS:
+        text = pattern.sub("[REDACTED]", text)
+    return text
+
+def redact_obj(value: Any) -> Any:
+    if isinstance(value, str):
+        return redact(value)
+    if isinstance(value, dict):
+        return {k: redact_obj(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [redact_obj(v) for v in value]
+    return value

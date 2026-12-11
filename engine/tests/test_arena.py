@@ -1,0 +1,140 @@
+"""The arena tab: identical inputs, timed outputs, blind review, blind judging, true authorship in
+the record, one final table, and nothing executed before approval."""
+import json, sys, tempfile, unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from continuum_mcp.security import RunLog, PermissionGate, PermissionDenied
+from continuum_mcp.orchestration import ModelSpec, Panel, Arena
+
+def labels_in(prompt: str) -> list:
+    return [line[4:].strip() for line in prompt.splitlines() if line.startswith("### ")]
+
+class ReviewingCaller:
+    """Answers like a provider: prose for the request, JSON for reviews and judging."""
+    def __init__(self):
+        self.seen = []
+    def call(self, *, provider, base_url, model, messages, purpose="", keyless=False):
+        self.seen.append({"model": model, "messages": messages, "purpose": purpose})
+        prompt = messages[-1]["content"] if messages else ""
+        if "Score every answer 0-10" in prompt:
+            text = json.dumps({"reviews": [{"answer": l, "score": 7, "strengths": f"clear {l}", "weaknesses": f"short {l}"}
+                                           for l in labels_in(prompt)]})
+        elif "Score this answer 0-10" in prompt:
+            text = json.dumps({"score": 6, "strengths": "solid", "weaknesses": "thin"})
+        elif "Decide which one wins" in prompt:
+            found = labels_in(prompt)
+            text = json.dumps({"winner": found[0] if found else "Answer A", "reasons": "most complete",
+                               "ranking": found})
+        else:
+            text = f"proposal {model.split('-')[-1]}: wall at level 2"
+        return {"provider": provider, "model": model, "status": 200, "text": text,
+                "usage": {"prompt_tokens": 5, "completion_tokens": 9, "total_tokens": 14}}
+
+SPECS = [ModelSpec(n, "provider-delta", "http://example.invalid", f"m-{n}") for n in ("a", "b", "c", "d", "e")]
+
+class ArenaTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.log = RunLog(root / "runlog")
+        self.gate = PermissionGate(root / "grants.json", runlog=self.log)
+        self.gate.grant("automation.model_call", user_words="automatic")
+        self.caller = ReviewingCaller()
+        self.panel = Panel(self.caller, self.log, root / "runs", self.gate)
+        self.arena = Arena(self.panel)
+
+    def tearDown(self): self.tmp.cleanup()
+
+    def test_blinded_batched_is_eleven_calls_and_twenty_reviews(self):
+        record = self.arena.run(SPECS, [{"role": "user", "content": "draw a wall"}], "wall")
+        self.assertEqual(record["arena"]["calls"], 11)
+        self.assertEqual(len(self.caller.seen), 11)
+        reviews = record["arena"]["reviews"]
+        self.assertEqual(len(reviews), 20, "5 reviewers x 4 others")
+        self.assertTrue(all(r["blinded"] and r["mode"] == "batched" for r in reviews))
+        self.assertTrue(all(r["strengths"] and r["weaknesses"] for r in reviews))
+        self.assertEqual(record["status"], "awaiting_approval")
+        self.assertIsNone(record["arena"]["executed"])
+
+    def test_review_and_judge_prompts_carry_no_identity(self):
+        record = self.arena.run(SPECS, [{"role": "user", "content": "draw a wall"}], "wall")
+        run_id = record["run_id"]
+        prompts = [s["messages"][-1]["content"] for s in self.caller.seen]
+        for prompt in prompts[5:]:
+            for secret in ("m-a", "m-b", "m-c", "m-d", "m-e", "provider-delta", run_id, "### a", "### b"):
+                self.assertNotIn(secret, prompt, f"identity leaked into a review or judge prompt: {secret}")
+        for prompt in prompts[5:]:
+            self.assertIn("### Answer ", prompt)
+
+    def test_labels_resolve_back_to_real_models(self):
+        record = self.arena.run(SPECS, [{"role": "user", "content": "draw"}], "wall")
+        maps = record["arena"]["label_maps"]
+        self.assertEqual(len(maps["answers"]), 5)
+        self.assertEqual(len(set(maps["answers"].values())), 5)
+        by_reviewer = {m["reviewer"]: m["map"] for m in maps["reviews"]}
+        checked = 0
+        for row in record["arena"]["reviews"]:
+            if row["label"] and row["target"]:
+                self.assertEqual(by_reviewer[row["reviewer"]][row["label"]], row["target"])
+                checked += 1
+        self.assertEqual(checked, 20)
+        self.assertIn(record["arena"]["judge"]["winner"], {s.name for s in SPECS})
+        self.assertIn(record["arena"]["judge"]["winner_label"], maps["answers"])
+        self.assertEqual(maps["answers"][record["arena"]["judge"]["winner_label"]],
+                         record["arena"]["judge"]["winner"])
+        logged = [r for r in self.log.read() if r.get("event") == "arena_labels"]
+        self.assertEqual(len(logged), 1)
+        self.assertEqual(logged[0]["answers"], maps["answers"])
+
+    def test_table_shows_true_authorship_next_to_every_critique(self):
+        record = self.arena.run(SPECS, [{"role": "user", "content": "draw"}], "wall")
+        self.assertEqual(len(record["table"]), 5)
+        for row in record["table"]:
+            self.assertTrue(row["started_at"] and row["finished_at"])
+            self.assertIsInstance(row["latency_ms"], int)
+            self.assertEqual(row["reviews_received"], 4)
+            self.assertEqual(row["review_average"], 7.0)
+            reviewers = {c["reviewer"] for c in row["critiques"]}
+            self.assertEqual(len(reviewers), 4)
+            self.assertNotIn(row["model"], reviewers)
+        self.assertIn("| model | start | finish |", record["table_markdown"])
+        self.assertIn("awaiting your approval", record["table_markdown"])
+
+    def test_pairwise_is_twenty_six_calls(self):
+        record = self.arena.run(SPECS, [{"role": "user", "content": "draw"}], "wall", batched=False)
+        self.assertEqual(record["arena"]["calls"], 26)
+        self.assertEqual(len(self.caller.seen), 26)
+        self.assertTrue(all(r["mode"] == "pairwise" for r in record["arena"]["reviews"]))
+        self.assertEqual(len(record["arena"]["reviews"]), 20)
+
+    def test_named_mode_shows_who_wrote_each_answer(self):
+        record = self.arena.run(SPECS, [{"role": "user", "content": "draw"}], "wall", blinded=False)
+        self.assertFalse(record["arena"]["settings"]["blinded"])
+        prompts = [s["messages"][-1]["content"] for s in self.caller.seen[-11:] if "Score every answer" in s["messages"][-1]["content"]]
+        self.assertTrue(any("### a" in p for p in prompts))
+
+    def test_nothing_executes_until_approval_and_log_has_the_run(self):
+        record = self.arena.run(SPECS, [{"role": "user", "content": "draw"}], "wall")
+        with self.assertRaises(PermissionDenied):
+            self.panel.approve(record["run_id"])
+        self.assertEqual(self.panel.get(record["run_id"])["status"], "awaiting_approval")
+        # The person turns automation on from the settings surface; there is no scope grant for it.
+        self.gate.set_automation(automatic=True, surface="settings")
+        done = self.panel.approve(record["run_id"])
+        self.assertEqual(done["status"], "executed")
+        self.assertEqual(done["arena"]["executed"]["model"], record["arena"]["judge"]["winner"])
+        events = [r.get("event") for r in self.log.read()]
+        self.assertIn("arena_complete", events)
+        self.assertIn("run_approved", events)
+        found = self.log.search(record["run_id"])
+        self.assertTrue(found and found[-1]["event"] == "run_approved")
+
+    def test_identical_inputs_to_every_model(self):
+        record = self.arena.run(SPECS, [{"role": "user", "content": "draw"}], "wall")
+        self.assertEqual(len({r["messages_hash"] for r in record["results"]}), 1)
+        raw = [s["messages"] for s in self.caller.seen[:5]]
+        self.assertEqual(len({json.dumps(m, sort_keys=True) for m in raw}), 1)
+
+if __name__ == "__main__":
+    unittest.main()

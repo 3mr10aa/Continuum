@@ -13,3 +13,8 @@ native/revit-appbundle/SHA256SUMS.txt
 # local working notes, kept out of the tree: status documents and experiment
 # records belong here and are never pushed
 native/internal-notes/
+
+# engine and shell: build output and local runtime data
+shell/target/
+engine/data/
+engine/.venv/

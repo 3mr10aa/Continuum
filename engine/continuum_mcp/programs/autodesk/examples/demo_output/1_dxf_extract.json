@@ -1,0 +1,12 @@
+{
+  "count": 18,
+  "insunits": 0,
+  "scale_to_mm": 1.0,
+  "layers": [
+    "A-DOOR",
+    "A-GLAZ",
+    "A-WALL",
+    "S-COLS"
+  ],
+  "saved": "examples/demo_output/entities.json"
+}

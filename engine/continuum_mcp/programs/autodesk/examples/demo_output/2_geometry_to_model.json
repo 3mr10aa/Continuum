@@ -1,0 +1,245 @@
+{
+  "model": {
+    "schema": "canonical-bim/1",
+    "units": "mm",
+    "levels": [
+      {
+        "id": "L1",
+        "name": "Level 1",
+        "elevation": 0.0
+      }
+    ],
+    "walls": [
+      {
+        "id": "W1",
+        "level": "L1",
+        "start": [
+          0.0,
+          0.0
+        ],
+        "end": [
+          12000.0,
+          0.0
+        ],
+        "thickness": 200.0,
+        "height": 3000.0,
+        "source": {
+          "segments": [
+            0,
+            1
+          ]
+        }
+      },
+      {
+        "id": "W2",
+        "level": "L1",
+        "start": [
+          12000.0,
+          0.0
+        ],
+        "end": [
+          12000.0,
+          8000.0
+        ],
+        "thickness": 200.0,
+        "height": 3000.0,
+        "source": {
+          "segments": [
+            2,
+            3
+          ]
+        }
+      },
+      {
+        "id": "W3",
+        "level": "L1",
+        "start": [
+          12000.0,
+          8000.0
+        ],
+        "end": [
+          0.0,
+          8000.0
+        ],
+        "thickness": 200.0,
+        "height": 3000.0,
+        "source": {
+          "segments": [
+            4,
+            5
+          ]
+        }
+      },
+      {
+        "id": "W4",
+        "level": "L1",
+        "start": [
+          0.0,
+          8000.0
+        ],
+        "end": [
+          0.0,
+          0.0
+        ],
+        "thickness": 200.0,
+        "height": 3000.0,
+        "source": {
+          "segments": [
+            6,
+            7
+          ]
+        }
+      },
+      {
+        "id": "W5",
+        "level": "L1",
+        "start": [
+          6000.0,
+          200.0
+        ],
+        "end": [
+          6000.0,
+          7800.0
+        ],
+        "thickness": 200.0,
+        "height": 3000.0,
+        "source": {
+          "segments": [
+            8,
+            9
+          ]
+        }
+      }
+    ],
+    "openings": [
+      {
+        "id": "O1",
+        "kind": "door",
+        "host": "W1",
+        "offset": 3000.0,
+        "width": 900.0,
+        "height": 2100.0,
+        "sill": 0.0,
+        "source": {
+          "block": "DOOR",
+          "insert": [
+            3000.0,
+            0.0
+          ]
+        }
+      },
+      {
+        "id": "O2",
+        "kind": "door",
+        "host": "W1",
+        "offset": 9000.0,
+        "width": 900.0,
+        "height": 2100.0,
+        "sill": 0.0,
+        "source": {
+          "block": "DOOR",
+          "insert": [
+            9000.0,
+            0.0
+          ]
+        }
+      },
+      {
+        "id": "O3",
+        "kind": "window",
+        "host": "W3",
+        "offset": 3000.0,
+        "width": 1350.0,
+        "height": 1200.0,
+        "sill": 900.0,
+        "source": {
+          "block": "WINDOW",
+          "insert": [
+            9000.0,
+            8000.0
+          ]
+        }
+      },
+      {
+        "id": "O4",
+        "kind": "window",
+        "host": "W3",
+        "offset": 9000.0,
+        "width": 1350.0,
+        "height": 1200.0,
+        "sill": 900.0,
+        "source": {
+          "block": "WINDOW",
+          "insert": [
+            3000.0,
+            8000.0
+          ]
+        }
+      }
+    ],
+    "columns": [
+      {
+        "id": "C1",
+        "level": "L1",
+        "center": [
+          400.0,
+          400.0
+        ],
+        "width": 300.0,
+        "depth": 300.0,
+        "height": 3000.0,
+        "source": {
+          "layer": "S-COLS"
+        }
+      },
+      {
+        "id": "C2",
+        "level": "L1",
+        "center": [
+          11600.0,
+          400.0
+        ],
+        "width": 300.0,
+        "depth": 300.0,
+        "height": 3000.0,
+        "source": {
+          "layer": "S-COLS"
+        }
+      },
+      {
+        "id": "C3",
+        "level": "L1",
+        "center": [
+          11600.0,
+          7600.0
+        ],
+        "width": 300.0,
+        "depth": 300.0,
+        "height": 3000.0,
+        "source": {
+          "layer": "S-COLS"
+        }
+      },
+      {
+        "id": "C4",
+        "level": "L1",
+        "center": [
+          400.0,
+          7600.0
+        ],
+        "width": 300.0,
+        "depth": 300.0,
+        "height": 3000.0,
+        "source": {
+          "layer": "S-COLS"
+        }
+      }
+    ]
+  },
+  "saved": "examples/demo_output/model.json",
+  "summary": {
+    "walls": 5,
+    "openings": 4,
+    "columns": 4
+  }
+}

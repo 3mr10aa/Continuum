@@ -1,0 +1,5175 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+use iced::widget::button::{primary as primary_button, secondary as secondary_button};
+use iced::widget::text::Shaping;
+use iced::widget::{button, column, container, progress_bar, row, scrollable, text, text_input, Column, Row, Space, Stack, Text};
+use iced::gradient::{Gradient, Linear};
+use iced::{Alignment, Background, Border, Color, Element, Length, Radians, Shadow, Subscription, Task, Theme, Vector};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+
+// ---------------------------------------------------------------------------
+// The one place that decides base direction for every string the shell paints.
+// The text layer detects paragraph direction from the first strong character,
+// which is correct for Arabic-first lines and wrong for a line that starts with
+// a Latin name, path or key prefix. Those get an RLM so the line still reads
+// right to left. No string is painted without going through emit().
+// ---------------------------------------------------------------------------
+const RLM: char = '\u{200F}';
+
+fn is_arabic(c: char) -> bool {
+    matches!(c as u32,
+        0x0600..=0x06FF | 0x0750..=0x077F | 0x08A0..=0x08FF |
+        0xFB50..=0xFDFF | 0xFE70..=0xFEFF)
+}
+
+fn emit(s: &str) -> String {
+    match s.chars().find(|c| c.is_alphabetic()) {
+        Some(c) if !is_arabic(c) => format!("{}{}", RLM, s),
+        _ => s.to_string(),
+    }
+}
+
+/// Latin-only runs (paths, sizes, numbers) inside an RTL paragraph: isolated so
+/// the first character is not eaten by the paragraph direction.
+fn ltr(s: &str) -> String {
+    format!("\u{2066}{}\u{2069}", s)
+}
+
+fn say(s: &str, size: f32) -> Text<'static> {
+    text(emit(s)).size(size).shaping(Shaping::Advanced)
+}
+
+fn say_colored(s: &str, size: f32, color: Color) -> Text<'static> {
+    let f = text_fade();
+    let c = if f < 0.999 {
+        with_alpha(color, color.a * f)
+    } else {
+        color
+    };
+    say(s, size).color(c)
+}
+
+const DIM: Color = Color::from_rgb(0.545, 0.580, 0.639);
+const WARN: Color = Color::from_rgb(0.851, 0.631, 0.231);
+const OK: Color = Color::from_rgb(0.247, 0.698, 0.498);
+
+fn flat_button(_theme: &Theme, status: button::Status) -> button::Style {
+    let (bg, edge, ink) = match status {
+        button::Status::Hovered => (
+            Some(Background::Color(Color::from_rgb(0.157, 0.184, 0.231))),
+            Color::from_rgb(0.310, 0.353, 0.427),
+            Color::from_rgb(0.902, 0.914, 0.937),
+        ),
+        button::Status::Pressed => (
+            Some(Background::Color(Color::from_rgb(0.106, 0.125, 0.157))),
+            Color::from_rgb(0.239, 0.275, 0.333),
+            Color::from_rgb(0.729, 0.749, 0.784),
+        ),
+        button::Status::Disabled => (
+            None,
+            Color::from_rgb(0.110, 0.129, 0.157),
+            Color::from_rgb(0.420, 0.451, 0.502),
+        ),
+        _ => (
+            None,
+            Color::from_rgb(0.141, 0.165, 0.204),
+            DIM,
+        ),
+    };
+    button::Style {
+        background: bg,
+        text_color: ink,
+        border: Border {
+            radius: 4.0.into(),
+            width: 1.0,
+            color: edge,
+        },
+        ..Default::default()
+    }
+}
+
+fn on_button(_theme: &Theme, status: button::Status) -> button::Style {
+    let bg = match status {
+        button::Status::Hovered => Color::from_rgb(0.188, 0.251, 0.353),
+        button::Status::Pressed => Color::from_rgb(0.122, 0.169, 0.243),
+        _ => Color::from_rgb(0.149, 0.204, 0.290),
+    };
+    button::Style {
+        background: Some(Background::Color(bg)),
+        text_color: Color::WHITE,
+        border: Border {
+            radius: 4.0.into(),
+            width: 1.0,
+            color: Color::from_rgb(0.310, 0.612, 0.976),
+        },
+        ..Default::default()
+    }
+}
+
+fn dead_button(_theme: &Theme, _status: button::Status) -> button::Style {
+    button::Style {
+        background: None,
+        text_color: Color::from_rgb(0.35, 0.38, 0.43),
+        border: Border {
+            radius: 4.0.into(),
+            width: 1.0,
+            color: Color::from_rgb(0.11, 0.13, 0.16),
+        },
+        ..Default::default()
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// Glass surface. Structure, spacing, order and every string are untouched; only
+// the material changes: smoked glass, lit edges, depth, a teal bloom above and
+// violet below, echoing the approved program icon.
+//
+// Measured fact about this renderer (calibration run, PROTO_CAL=1): an opaque
+// fill is painted exactly as specified, while a translucent fill is blended in
+// linear light and then sRGB-encoded, so white at alpha 0.055 lands on #4D4D4D
+// instead of #151515. Every veil below takes the colour it should composite to
+// and solves for the alpha, and every opaque surface uses its exact final
+// colour. Shadows only render on solid fills here.
+// ---------------------------------------------------------------------------
+const BG: Color = Color::from_rgb(0.020, 0.024, 0.039); // #05060A
+const TEAL: Color = Color::from_rgb(0.176, 0.831, 0.749);
+const VIOLET: Color = Color::from_rgb(0.545, 0.361, 0.965);
+const BLUE: Color = Color::from_rgb(0.231, 0.510, 0.965); // #3B82F6
+const WHITE: Color = Color::from_rgb(1.0, 1.0, 1.0);
+
+fn with_alpha(c: Color, a: f32) -> Color {
+    Color { a, ..c }
+}
+
+fn lin(c: f32) -> f32 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Alpha of a white veil over `base` that composites to `target` in linear
+/// light, averaged over the channels.
+fn veil_alpha(target: Color, base: Color) -> f32 {
+    let ch = |t: f32, b: f32| {
+        let d = 1.0 - lin(b);
+        if d.abs() < 1e-5 {
+            0.0
+        } else {
+            (lin(t) - lin(b)) / d
+        }
+    };
+    let a = (ch(target.r, base.r) + ch(target.g, base.g) + ch(target.b, base.b)) / 3.0;
+    a.clamp(0.0, 1.0)
+}
+
+/// A white glass veil that reads as `target` over the window backdrop.
+fn veil(target: Color) -> Color {
+    with_alpha(WHITE, veil_alpha(target, BG))
+}
+
+fn mix(a: Color, b: Color, t: f32) -> Color {
+    Color {
+        r: a.r * t + b.r * (1.0 - t),
+        g: a.g * t + b.g * (1.0 - t),
+        b: a.b * t + b.b * (1.0 - t),
+        a: 1.0,
+    }
+}
+
+fn hex(r: u8, g: u8, b: u8) -> Color {
+    Color::from_rgb(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0)
+}
+
+
+fn bg_base(_t: &Theme) -> container::Style {
+    // No opaque fill: the root of the window stays transparent.
+    container::Style::default()
+}
+
+/// The only thing that darkens what is behind the window: one translucent tint.
+fn bg_tint(_t: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(Color::from_rgba(0.008, 0.011, 0.020, 0.30))),
+        ..Default::default()
+    }
+}
+
+fn bg_teal(_t: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Gradient(Gradient::Linear(
+            Linear::new(Radians(2.356))
+                .add_stop(0.0, Color::from_rgba(0.09, 0.42, 0.38, 0.13))
+                .add_stop(0.55, Color::from_rgba(0.09, 0.42, 0.38, 0.0)),
+        ))),
+        ..Default::default()
+    }
+}
+
+fn bg_violet(_t: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Gradient(Gradient::Linear(
+            Linear::new(Radians(5.498))
+                .add_stop(0.0, Color::from_rgba(0.35, 0.20, 0.72, 0.13))
+                .add_stop(0.6, Color::from_rgba(0.35, 0.20, 0.72, 0.0)),
+        ))),
+        ..Default::default()
+    }
+}
+
+fn glass(fill: Color, rim: Color, radius: f32, blur: f32, lift: f32) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(fill)),
+        border: Border {
+            radius: radius.into(),
+            width: 1.0,
+            color: rim,
+        },
+        shadow: Shadow {
+            color: Color::from_rgba(0.0, 0.0, 0.0, 0.55),
+            offset: Vector::new(0.0, lift),
+            blur_radius: blur,
+        },
+        ..Default::default()
+    }
+}
+
+fn card(_t: &Theme) -> container::Style {
+    glass(
+        Color::from_rgba(0.035, 0.043, 0.058, 0.58),
+        Color::from_rgba(1.0, 1.0, 1.0, 0.13),
+        18.0,
+        30.0,
+        12.0,
+    )
+}
+
+fn card_soft(_t: &Theme) -> container::Style {
+    glass(
+        Color::from_rgba(0.020, 0.026, 0.038, 0.55),
+        Color::from_rgba(1.0, 1.0, 1.0, 0.10),
+        12.0,
+        16.0,
+        6.0,
+    )
+}
+
+/// A frosted card: lit edge on top, shaded edge on the bottom, content between.
+fn card_body<'a>(
+    inner: impl Into<Element<'a, Msg>>,
+    style: impl Fn(&Theme) -> container::Style + 'a,
+) -> Element<'a, Msg> {
+    card_frame(inner, style, Length::Shrink)
+}
+
+fn card_body_fill<'a>(
+    inner: impl Into<Element<'a, Msg>>,
+    style: impl Fn(&Theme) -> container::Style + 'a,
+) -> Element<'a, Msg> {
+    card_frame(inner, style, Length::Fill)
+}
+
+fn card_frame<'a>(
+    inner: impl Into<Element<'a, Msg>>,
+    style: impl Fn(&Theme) -> container::Style + 'a,
+    height: Length,
+) -> Element<'a, Msg> {
+    let fill = height == Length::Fill;
+    let content: Element<'a, Msg> = container(inner)
+        .width(Length::Fill)
+        .height(if fill { Length::Fill } else { Length::Shrink })
+        .into();
+    let body = column![
+        hairline(0.05),
+        content,
+        container(
+            container(Space::new().width(Length::Fill).height(1))
+                .width(Length::Fill)
+                .style(|_t: &Theme| container::Style {
+                    background: Some(Background::Color(hex(0x05, 0x06, 0x08))),
+                    ..Default::default()
+                })
+        )
+        .padding([0, 14])
+        .width(Length::Fill)
+    ]
+    .spacing(8)
+    .height(if fill { Length::Fill } else { Length::Shrink });
+    container(body)
+        .width(Length::Fill)
+        .height(height)
+        .padding([10, 12])
+        .style(style)
+        .into()
+}
+
+// A one pixel light edge that fades out at both ends, so a card reads as a lit
+// glass rim instead of a drawn rectangle.
+fn hairline<'a>(strength: f32) -> Element<'a, Msg> {
+    let line = container(Space::new().width(Length::Fill).height(1))
+        .width(Length::Fill)
+        .style(move |_t: &Theme| container::Style {
+            background: Some(Background::Gradient(Gradient::Linear(
+                Linear::new(Radians(1.5708))
+                    .add_stop(0.0, with_alpha(WHITE, 0.0))
+                    .add_stop(0.5, with_alpha(WHITE, strength))
+                    .add_stop(1.0, with_alpha(WHITE, 0.0)),
+            ))),
+            ..Default::default()
+        });
+    container(line).padding([0, 14]).width(Length::Fill).into()
+}
+
+fn card_row<'a>(inner: impl Into<Element<'a, Msg>>) -> Element<'a, Msg> {
+    container(column![hairline(0.05), inner.into()].spacing(3))
+        .padding([3, 10])
+        .width(Length::Fill)
+        .style(card_soft)
+        .into()
+}
+
+fn tab_pill(_t: &Theme, status: button::Status) -> button::Style {
+    let (fill, rim) = match status {
+        button::Status::Hovered => (hex(0x27, 0x2B, 0x33), hex(0x4A, 0x50, 0x5C)),
+        button::Status::Pressed => (hex(0x1B, 0x1E, 0x24), hex(0x38, 0x3D, 0x47)),
+        _ => (hex(0x22, 0x25, 0x2C), hex(0x46, 0x4C, 0x58)),
+    };
+    button::Style {
+        background: Some(Background::Color(fill)),
+        text_color: Color::WHITE,
+        border: Border {
+            radius: 999.0.into(),
+            width: 1.0,
+            color: rim,
+        },
+        shadow: Shadow {
+            color: Color::from_rgba(0.0, 0.0, 0.0, 0.45),
+            offset: Vector::new(0.0, 4.0),
+            blur_radius: 14.0,
+        },
+        ..Default::default()
+    }
+}
+
+fn ghost_glass(_t: &Theme, status: button::Status) -> button::Style {
+    let (fill, rim, ink) = match status {
+        button::Status::Hovered => (Some(hex(0x1D, 0x20, 0x27)), hex(0x4A, 0x50, 0x5C), WHITE),
+        button::Status::Pressed => (Some(hex(0x14, 0x16, 0x1B)), hex(0x33, 0x38, 0x41), hex(0xD6, 0xD9, 0xDF)),
+        button::Status::Disabled => (None, hex(0x33, 0x38, 0x41), hex(0xD6, 0xD9, 0xDF)),
+        _ => (None, hex(0x33, 0x38, 0x41), hex(0xD6, 0xD9, 0xDF)),
+    };
+    button::Style {
+        background: fill.map(Background::Color),
+        text_color: ink,
+        border: Border {
+            radius: 12.0.into(),
+            width: 1.0,
+            color: rim,
+        },
+        ..Default::default()
+    }
+}
+
+fn primary_glass(_t: &Theme, status: button::Status) -> button::Style {
+    let (base, rim, glow) = match status {
+        button::Status::Hovered => (hex(0x55, 0x93, 0xF8), hex(0xA8, 0xC8, 0xFD), 0.45),
+        button::Status::Pressed => (hex(0x2A, 0x55, 0x9E), hex(0x6E, 0x9C, 0xE8), 0.22),
+        button::Status::Disabled => (hex(0x3B, 0x82, 0xF6), hex(0x93, 0xBA, 0xFC), 0.30),
+        _ => (hex(0x3B, 0x82, 0xF6), hex(0x93, 0xBA, 0xFC), 0.30),
+    };
+    button::Style {
+        background: Some(Background::Color(base)),
+        text_color: Color::WHITE,
+        border: Border {
+            radius: 12.0.into(),
+            width: 1.0,
+            color: rim,
+        },
+        shadow: Shadow {
+            color: with_alpha(hex(0x3B, 0x82, 0xF6), glow),
+            offset: Vector::new(0.0, 2.0),
+            blur_radius: 16.0,
+        },
+        ..Default::default()
+    }
+}
+
+fn dead_glass(_t: &Theme, _status: button::Status) -> button::Style {
+    button::Style {
+        background: Some(Background::Color(hex(0x0C, 0x0E, 0x12))),
+        text_color: hex(0x4C, 0x50, 0x59),
+        border: Border {
+            radius: 12.0.into(),
+            width: 1.0,
+            color: hex(0x18, 0x1B, 0x21),
+        },
+        ..Default::default()
+    }
+}
+
+fn field(_t: &Theme, status: text_input::Status) -> text_input::Style {
+    let (fill, rim) = match status {
+        text_input::Status::Focused { .. } => (hex(0x07, 0x09, 0x0E), hex(0x5A, 0x93, 0xEE)),
+        text_input::Status::Hovered => (hex(0x06, 0x08, 0x0C), hex(0x35, 0x4A, 0x72)),
+        text_input::Status::Disabled => (hex(0x0A, 0x0B, 0x0E), hex(0x18, 0x1B, 0x21)),
+        _ => (hex(0x05, 0x07, 0x0B), hex(0x25, 0x30, 0x48)),
+    };
+    text_input::Style {
+        background: Background::Color(fill),
+        border: Border {
+            radius: 12.0.into(),
+            width: 1.0,
+            color: rim,
+        },
+        icon: DIM,
+        placeholder: hex(0x7A, 0x82, 0x8F),
+        value: WHITE,
+        selection: with_alpha(BLUE, 0.35),
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// Motion. A small fixed set, each with its own duration and easing, stepped by
+// the window frame stream only while something is actually moving.
+//   tab switch   cross-fade 180 ms + content slide 220 ms   smoothstep
+//   panel enter  240 ms                                     smoothstep
+//   hover        lift + glow 120 ms                          smoothstep
+//   press        depression 90 ms                            smoothstep
+//   field focus  rim brightens to the accent 140 ms          smoothstep
+// Nothing here gates an action: the message is handled on the click, and the
+// animation only repaints the result.
+// ---------------------------------------------------------------------------
+fn progress_style(_t: &Theme) -> progress_bar::Style {
+    progress_bar::Style {
+        background: Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.08)),
+        bar: Background::Color(BLUE),
+        border: Border {
+            radius: 999.0.into(),
+            width: 0.0,
+            color: Color::TRANSPARENT,
+        },
+    }
+}
+
+const TAB_FADE_MS: f32 = 180.0;
+const TAB_SLIDE_MS: f32 = 220.0;
+const PANEL_MS: f32 = 240.0;
+const HOVER_MS: f32 = 120.0;
+const PRESS_MS: f32 = 90.0;
+const FOCUS_MS: f32 = 140.0;
+
+static TEXT_FADE: AtomicU32 = AtomicU32::new(0x3F80_0000);
+
+fn set_text_fade(v: f32) {
+    TEXT_FADE.store(v.to_bits(), Ordering::Relaxed);
+}
+
+fn text_fade() -> f32 {
+    f32::from_bits(TEXT_FADE.load(Ordering::Relaxed))
+}
+
+fn ease(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+#[derive(Clone, Copy)]
+struct Anim {
+    v: f32,
+    target: f32,
+}
+
+impl Anim {
+    const fn at(v: f32) -> Self {
+        Self { v, target: v }
+    }
+    fn go(&mut self, target: f32) {
+        self.target = target;
+    }
+    fn moving(&self) -> bool {
+        (self.v - self.target).abs() > 0.002
+    }
+    fn step(&mut self, dt_ms: f32, duration_ms: f32) {
+        let d = self.target - self.v;
+        if d.abs() <= 0.002 {
+            self.v = self.target;
+            return;
+        }
+        let inc = (dt_ms / duration_ms.max(1.0)).clamp(0.0, 1.0);
+        self.v = (self.v + inc * d.signum()).clamp(0.0, 1.0);
+    }
+}
+
+/// Primary button with an animated hover lift and press depression.
+fn primary_glass_anim(_t: &Theme, status: button::Status, lift: f32, press: f32) -> button::Style {
+    let l = ease(lift);
+    let p = ease(press);
+    let mut st = primary_glass(_t, status);
+    let base = match status {
+        button::Status::Hovered => hex(0x55, 0x93, 0xF8),
+        button::Status::Pressed => hex(0x2A, 0x55, 0x9E),
+        _ => hex(0x3B, 0x82, 0xF6),
+    };
+    st.background = Some(Background::Color(mix(hex(0xFF, 0xFF, 0xFF), mix(hex(0x00, 0x00, 0x00), base, 1.0 - p * 0.30), l * 0.16)));
+    st.shadow = Shadow {
+        color: with_alpha(hex(0x3B, 0x82, 0xF6), (0.30 + l * 0.55).max(0.30)),
+        offset: Vector::new(0.0, 2.0 - p * 3.0),
+        blur_radius: 16.0 + l * 24.0 - p * 10.0,
+    };
+    st
+}
+
+/// Field whose rim ramps into the accent while it is focused.
+fn field_anim(_t: &Theme, status: text_input::Status, focus: f32) -> text_input::Style {
+    let mut st = field(_t, status);
+    let f = ease(focus);
+    let idle = hex(0x25, 0x30, 0x48);
+    let hot = hex(0x5A, 0x93, 0xEE);
+    st.border.color = mix(hot, idle, 1.0 - f);
+    st
+}
+
+/// Card whose fill, rim and shadow fade in as its panel enters.
+fn card_anim(_t: &Theme, k: f32) -> container::Style {
+    let k = ease(k).clamp(0.0, 1.0);
+    container::Style {
+        background: Some(Background::Color(Color::from_rgba(0.035, 0.043, 0.058, 0.58 * k))),
+        border: Border {
+            radius: 18.0.into(),
+            width: 1.0,
+            color: Color::from_rgba(1.0, 1.0, 1.0, 0.13 * k),
+        },
+        shadow: Shadow {
+            color: Color::from_rgba(0.0, 0.0, 0.0, 0.55 * k),
+            offset: Vector::new(0.0, 12.0),
+            blur_radius: 30.0,
+        },
+        ..Default::default()
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// Platform client, contract v1 (confirmed). Local HTTP only, bearer token from
+// session.json. Nothing here invents a result: a failure is reported with the
+// platform's own message, and no key is ever kept, echoed or logged by the shell.
+// ---------------------------------------------------------------------------
+#[derive(Clone)]
+struct Session {
+    endpoint: String,
+    token: String,
+}
+
+fn session_path() -> std::path::PathBuf {
+    if let Ok(p) = std::env::var("PROTO_SESSION") {
+        return p.into();
+    }
+    #[cfg(windows)]
+    {
+        let base = std::env::var("LOCALAPPDATA").unwrap_or_default();
+        std::path::PathBuf::from(base).join("Continuum").join("session.json")
+    }
+    #[cfg(not(windows))]
+    {
+        let base = std::env::var("XDG_DATA_HOME").unwrap_or_else(|_| {
+            format!(
+                "{}/.local/share",
+                std::env::var("HOME").unwrap_or_default()
+            )
+        });
+        std::path::PathBuf::from(base).join("continuum").join("session.json")
+    }
+}
+
+fn load_session() -> Result<Session, String> {
+    let path = session_path();
+    let text = std::fs::read_to_string(&path).map_err(|_| {
+        "ملف الجلسة غير موجود، شغّل المنصة المحلية الأول".to_string()
+    })?;
+    let v: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|_| "ملف الجلسة غير صالح".to_string())?;
+    let endpoint = v
+        .get("endpoint")
+        .and_then(|x| x.as_str())
+        .map(|x| x.to_string())
+        .or_else(|| {
+            v.get("port")
+                .and_then(|x| x.as_u64())
+                .map(|p| format!("http://127.0.0.1:{}", p))
+        })
+        .ok_or_else(|| "ملف الجلسة بدون endpoint".to_string())?;
+    let token = v
+        .get("token")
+        .and_then(|x| x.as_str())
+        .ok_or_else(|| "ملف الجلسة بدون token".to_string())?
+        .to_string();
+    Ok(Session { endpoint, token })
+}
+
+fn api(
+    sess: &Session,
+    method: &str,
+    path: &str,
+    body: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    let url = format!("{}/v1{}", sess.endpoint.trim_end_matches('/'), path);
+    let auth = format!("Bearer {}", sess.token);
+    let req = ureq::request(method, &url)
+        .timeout(std::time::Duration::from_secs(4))
+        .set("Authorization", &auth);
+    let resp = match body {
+        Some(b) => req
+            .set("Content-Type", "application/json")
+            .send_string(&b.to_string()),
+        None => req.call(),
+    };
+    match resp {
+        Ok(r) => {
+            let text = r.into_string().map_err(|e| e.to_string())?;
+            serde_json::from_str(&text).map_err(|_| "رد غير مفهوم من المنصة".to_string())
+        }
+        Err(ureq::Error::Status(_, r)) => {
+            let text = r.into_string().unwrap_or_default();
+            let msg = serde_json::from_str::<serde_json::Value>(&text)
+                .ok()
+                .and_then(|v| {
+                    v.pointer("/error/message")
+                        .and_then(|m| m.as_str())
+                        .map(|m| m.to_string())
+                })
+                .unwrap_or_else(|| "طلب مرفوض من المنصة".to_string());
+            Err(msg)
+        }
+        Err(_) => Err("تعذّر الوصول للمنصة المحلية".to_string()),
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+struct Prov {
+    id: String,
+    name: String,
+    key_url: String,
+    state: String,
+    state_alias: String,
+    api_base: String,
+    configured: bool,
+    has_key: bool,
+    callable: bool,
+}
+
+fn parse_providers(v: &serde_json::Value) -> Vec<Prov> {
+    let arr = v
+        .get("providers")
+        .and_then(|x| x.as_array())
+        .or_else(|| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    arr.iter()
+        .map(|p| Prov {
+            id: p.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+            name: p.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+            key_url: p.get("key_url").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+            state: p.get("state").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+            state_alias: p
+                .get("state_alias")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string(),
+            api_base: p.get("api_base").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+            configured: p.get("configured").and_then(|x| x.as_bool()).unwrap_or(false),
+            has_key: p.get("has_key").and_then(|x| x.as_bool()).unwrap_or(false),
+            callable: p.get("callable").and_then(|x| x.as_bool()).unwrap_or(false),
+        })
+        .collect()
+}
+
+
+
+// ---------------------------------------------------------------------------
+// One place where the shell's own state lives on disk. Nothing else in the app
+// writes files: settings, window geometry and language come from here, and the
+// platform's session.json is only ever read.
+// ---------------------------------------------------------------------------
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct Prefs {
+    lang: String,
+    width: f32,
+    height: f32,
+    x: f32,
+    y: f32,
+    tab: usize,
+    // Provider defaults: what a chat or an arena slot is sent as when the person
+    // has not named a model in the screen itself. Saved, so it survives a restart.
+    provider: String,
+    model: String,
+    base_url: String,
+    keyless: bool,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            lang: String::from("ar"),
+            // A modest window: chic, not a wall.
+            width: 880.0,
+            height: 560.0,
+            x: 200.0,
+            y: 120.0,
+            tab: 0,
+            provider: String::new(),
+            model: String::new(),
+            base_url: String::new(),
+            keyless: false,
+        }
+    }
+}
+
+fn prefs_path() -> std::path::PathBuf {
+    if let Ok(p) = std::env::var("PROTO_PREFS") {
+        return p.into();
+    }
+    session_path().with_file_name("shell-prefs.json")
+}
+
+fn load_prefs() -> Prefs {
+    std::fs::read_to_string(prefs_path())
+        .ok()
+        .and_then(|t| serde_json::from_str::<Prefs>(&t).ok())
+        .unwrap_or_default()
+}
+
+fn save_prefs(p: &Prefs) {
+    let path = prefs_path();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let tmp = path.with_extension("json.tmp");
+    let body = serde_json::to_string_pretty(p).unwrap_or_default();
+    if std::fs::write(&tmp, body).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+    }
+}
+
+fn providers_blocking() -> Result<(Session, Vec<Prov>, String), String> {
+    let s = load_session()?;
+    let v = api(&s, "GET", "/providers", None)?;
+    let list = parse_providers(&v);
+    Ok((s.clone(), list, s.endpoint.clone()))
+}
+
+async fn do_providers() -> Result<(String, Vec<Prov>), String> {
+    let join = tokio::task::spawn_blocking(|| {
+        let s = load_session()?;
+        let v = api(&s, "GET", "/providers", None)?;
+        Ok::<(String, Vec<Prov>), String>((s.endpoint.clone(), parse_providers(&v)))
+    })
+    .await;
+    match join {
+        Ok(r) => r,
+        Err(_) => Err("تعذّر تنفيذ الطلب".to_string()),
+    }
+}
+
+async fn do_save(prov: String, key: String) -> Result<String, String> {
+    let join = tokio::task::spawn_blocking(move || {
+        let s = load_session()?;
+        let v = api(
+            &s,
+            "POST",
+            &format!("/providers/{}/key", prov),
+            Some(serde_json::json!({ "key": key })),
+        )?;
+        let fp = v.get("fingerprint").and_then(|x| x.as_str()).unwrap_or("");
+        let prot = v.get("protection").and_then(|x| x.as_str()).unwrap_or("");
+        Ok::<String, String>(format!("{} · {}", fp, prot))
+    })
+    .await;
+    match join {
+        Ok(r) => r,
+        Err(_) => Err("تعذّر تنفيذ الطلب".to_string()),
+    }
+}
+
+fn sse_field<'v>(v: &'v serde_json::Value, keys: &[&str]) -> Option<&'v str> {
+    keys.iter()
+        .find_map(|k| v.get(*k).and_then(|x| x.as_str()))
+}
+
+async fn do_test(prov: String) -> Result<String, String> {
+    let join = tokio::task::spawn_blocking(move || {
+        let s = load_session()?;
+        let url = format!("{}/v1/chat", s.endpoint.trim_end_matches('/'));
+        let body = serde_json::json!({
+            "provider": prov,
+            "messages": [{ "role": "user", "content": "Reply with one word: ready" }]
+        });
+        let started = std::time::Instant::now();
+        let resp = ureq::request("POST", &url)
+            .timeout(std::time::Duration::from_secs(120))
+            .set("Authorization", &format!("Bearer {}", s.token))
+            .set("Content-Type", "application/json")
+            .set("Accept", "text/event-stream")
+            .send_string(&body.to_string());
+        let resp = match resp {
+            Ok(r) => r,
+            Err(ureq::Error::Status(_, r)) => {
+                let text = r.into_string().unwrap_or_default();
+                let m = serde_json::from_str::<serde_json::Value>(&text)
+                    .ok()
+                    .and_then(|v| {
+                        v.pointer("/error/message")
+                            .and_then(|x| x.as_str())
+                            .map(|x| x.to_string())
+                    })
+                    .unwrap_or_else(|| "الطلب مرفوض من المنصة".to_string());
+                return Err(m);
+            }
+            Err(_) => return Err("تعذّر الوصول للمنصة المحلية".to_string()),
+        };
+        use std::io::BufRead;
+        let reader = std::io::BufReader::new(resp.into_reader());
+        let mut reply = String::new();
+        let mut tokens: Option<i64> = None;
+        for line in reader.lines() {
+            let line = match line {
+                Ok(l) => l,
+                Err(_) => break,
+            };
+            let payload = match line.strip_prefix("data:") {
+                Some(p) => p.trim(),
+                None => continue,
+            };
+            if payload.is_empty() || payload == "[DONE]" {
+                continue;
+            }
+            let v: serde_json::Value = match serde_json::from_str(payload) {
+                Ok(v) => v,
+                Err(_) => continue,
+            };
+            let kind = sse_field(&v, &["event", "type"]).unwrap_or("");
+            match kind {
+                "delta" => {
+                    if let Some(d) = sse_field(&v, &["text", "delta", "content"]) {
+                        reply.push_str(d);
+                    }
+                }
+                "error" => {
+                    let m = sse_field(&v, &["message", "error"])
+                        .unwrap_or("خطأ من المزوّد");
+                    return Err(m.to_string());
+                }
+                "done" => {
+                    if reply.is_empty() {
+                        if let Some(t) = sse_field(&v, &["text", "content"]) {
+                            reply.push_str(t);
+                        }
+                    }
+                    tokens = v
+                        .get("tokens")
+                        .and_then(|x| x.as_i64())
+                        .or_else(|| {
+                            v.pointer("/usage/total_tokens")
+                                .and_then(|x| x.as_i64())
+                        })
+                        .or(tokens);
+                }
+                _ => {}
+            }
+        }
+        let ms = started.elapsed().as_millis();
+        let tok = match tokens {
+            Some(t) => format!("{} توكن", t),
+            None => String::from("التوكنز غير مُبلَّغة"),
+        };
+        let shown: String = reply.trim().chars().take(240).collect();
+        if shown.is_empty() {
+            return Err("رد فارغ من المزوّد".to_string());
+        }
+        Ok(format!("{} · {} مللي · {}", shown, ms, tok))
+    })
+    .await;
+    match join {
+        Ok(r) => r,
+        Err(_) => Err("تعذّر تنفيذ الطلب".to_string()),
+    }
+}
+
+
+async fn do_chat(history: Vec<(bool, String)>, attachments: Vec<String>) -> Result<String, String> {
+    let join = tokio::task::spawn_blocking(move || {
+        let s = load_session()?;
+        let mut msgs: Vec<serde_json::Value> = Vec::new();
+        for (mine, text) in history.iter() {
+            msgs.push(serde_json::json!({
+                "role": if *mine { "user" } else { "assistant" },
+                "content": text
+            }));
+        }
+        let body = serde_json::json!({ "messages": msgs, "attachments": attachments });
+        let url = format!("{}/v1/chat", s.endpoint.trim_end_matches('/'));
+        let resp = ureq::request("POST", &url)
+            .timeout(std::time::Duration::from_secs(120))
+            .set("Authorization", &format!("Bearer {}", s.token))
+            .set("Content-Type", "application/json")
+            .set("Accept", "text/event-stream")
+            .send_string(&body.to_string());
+        let resp = match resp {
+            Ok(r) => r,
+            Err(ureq::Error::Status(_, r)) => {
+                let text = r.into_string().unwrap_or_default();
+                let m = serde_json::from_str::<serde_json::Value>(&text)
+                    .ok()
+                    .and_then(|v| {
+                        v.pointer("/error/message")
+                            .and_then(|x| x.as_str())
+                            .map(|x| x.to_string())
+                    })
+                    .unwrap_or_else(|| "الطلب مرفوض من المنصة".to_string());
+                return Err(m);
+            }
+            Err(_) => return Err("تعذّر الوصول للمنصة المحلية".to_string()),
+        };
+        use std::io::BufRead;
+        let reader = std::io::BufReader::new(resp.into_reader());
+        let mut reply = String::new();
+        for line in reader.lines() {
+            let line = match line {
+                Ok(l) => l,
+                Err(_) => break,
+            };
+            let payload = match line.strip_prefix("data:") {
+                Some(p) => p.trim(),
+                None => continue,
+            };
+            if payload.is_empty() || payload == "[DONE]" {
+                continue;
+            }
+            let v: serde_json::Value = match serde_json::from_str(payload) {
+                Ok(v) => v,
+                Err(_) => continue,
+            };
+            match sse_field(&v, &["event", "type"]).unwrap_or("") {
+                "delta" => {
+                    if let Some(d) = sse_field(&v, &["text", "delta", "content"]) {
+                        reply.push_str(d);
+                    }
+                }
+                "error" => {
+                    return Err(sse_field(&v, &["message", "error"])
+                        .unwrap_or("خطأ من المزوّد")
+                        .to_string())
+                }
+                "done" => {
+                    if reply.is_empty() {
+                        if let Some(t) = sse_field(&v, &["text", "content"]) {
+                            reply.push_str(t);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if reply.trim().is_empty() {
+            return Err("رد فارغ".to_string());
+        }
+        Ok(reply)
+    })
+    .await;
+    match join {
+        Ok(r) => r,
+        Err(_) => Err("تعذّر تنفيذ الطلب".to_string()),
+    }
+}
+
+#[derive(Clone)]
+struct Bubble {
+    mine: bool,
+    text: String,
+    failed: bool,
+    /// Files this message carried. They stay visible in the transcript after the
+    /// send, so the staged list can be cleared without losing what was sent.
+    files: Vec<String>,
+    /// A reply that is still arriving. The bubble grows as the deltas land, so
+    /// the words appear as they come instead of all at once at the end.
+    streaming: bool,
+}
+
+// ---------------------------------------------------------------------------
+// Attachments: the bytes, not a path. The platform's contract takes a list of
+// items, each an image (data_b64 + mime) or text (inlined with its own name),
+// and refuses any other kind by name. Nothing is guessed here: a drawing is
+// sent as its own kind and the platform's refusal is what the person reads.
+// ---------------------------------------------------------------------------
+#[derive(Clone, PartialEq)]
+enum AttKind {
+    Image,
+    Text,
+    Other,
+}
+
+#[derive(Clone)]
+struct Att {
+    path: String,
+    name: String,
+    kind: AttKind,
+    mime: String,
+    ext: String,
+    size: u64,
+}
+
+const MAX_ATT: usize = 10;
+const MAX_ATT_BYTES: u64 = 8 * 1024 * 1024;
+
+fn human_size(n: u64) -> String {
+    if n >= 1024 * 1024 {
+        format!("{:.1} MB", n as f64 / (1024.0 * 1024.0))
+    } else if n >= 1024 {
+        format!("{:.0} KB", n as f64 / 1024.0)
+    } else {
+        format!("{} B", n)
+    }
+}
+
+fn image_ext(ext: &str) -> bool {
+    matches!(ext, "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "tif" | "tiff")
+}
+
+fn text_ext(ext: &str) -> bool {
+    matches!(
+        ext,
+        "txt" | "md" | "csv" | "json" | "log" | "ini" | "yaml" | "yml" | "xml" | "html"
+            | "css" | "js" | "ts" | "rs" | "py" | "sql" | "toml" | "sh" | "cfg"
+    )
+}
+
+fn drawing_ext(ext: &str) -> bool {
+    matches!(
+        ext,
+        "dwg" | "dxf" | "dwf" | "rvt" | "rfa" | "ifc" | "step" | "stp" | "iges" | "igs"
+            | "pdf" | "nwc" | "skp"
+    )
+}
+
+fn att_of(path: &str) -> Option<Att> {
+    let p = std::path::Path::new(path);
+    let meta = std::fs::metadata(p).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let name = p
+        .file_name()
+        .map(|x| x.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.to_string());
+    let ext = p
+        .extension()
+        .map(|x| x.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let (kind, mime) = if image_ext(&ext) {
+        let m = match ext.as_str() {
+            "jpg" | "jpeg" => "image/jpeg",
+            "webp" => "image/webp",
+            "gif" => "image/gif",
+            "bmp" => "image/bmp",
+            "tif" | "tiff" => "image/tiff",
+            _ => "image/png",
+        };
+        (AttKind::Image, m)
+    } else if text_ext(&ext) {
+        (AttKind::Text, "text/plain")
+    } else {
+        (AttKind::Other, "application/octet-stream")
+    };
+    Some(Att {
+        path: path.to_string(),
+        name,
+        kind,
+        mime: mime.to_string(),
+        ext,
+        size: meta.len(),
+    })
+}
+
+/// Base64, standard alphabet with padding. Written here so the shell carries the
+/// bytes without a new dependency for one encoding.
+fn b64(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity((data.len() + 2) / 3 * 4);
+    for chunk in data.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(T[(n >> 18) as usize & 63] as char);
+        out.push(T[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
+        out.push(if chunk.len() > 2 { T[n as usize & 63] as char } else { '=' });
+    }
+    out
+}
+
+/// The contract's `attachments` array, built from the files themselves.
+fn build_attachments(att: &[Att]) -> Result<Vec<serde_json::Value>, String> {
+    if att.len() > MAX_ATT {
+        return Err(format!("المرفقات {} — الحد {} ملف", att.len(), MAX_ATT));
+    }
+    let total: u64 = att.iter().map(|a| a.size).sum();
+    if total > MAX_ATT_BYTES {
+        return Err(format!(
+            "المرفقات {} — الحد 8 ميجا. شيل واحد أو صغّر الملفات",
+            human_size(total)
+        ));
+    }
+    let mut out = Vec::new();
+    for a in att.iter() {
+        match a.kind {
+            AttKind::Image => {
+                let data = std::fs::read(&a.path).map_err(|e| format!("{}: {}", a.name, e))?;
+                out.push(serde_json::json!({
+                    "kind": "image", "name": a.name, "mime": a.mime, "data_b64": b64(&data)
+                }));
+            }
+            AttKind::Text => {
+                let data = std::fs::read(&a.path).map_err(|e| format!("{}: {}", a.name, e))?;
+                let text = String::from_utf8_lossy(&data).to_string();
+                out.push(serde_json::json!({"kind": "text", "name": a.name, "text": text}));
+            }
+            AttKind::Other => {
+                // Its own kind, by its own extension. The platform decides, and its
+                // refusal names the file. Deciding here instead would hide the answer.
+                out.push(serde_json::json!({"kind": a.ext, "name": a.name}));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// A file picker that lives inside the window. There is no native dialog here on
+/// purpose: a portal dialog under a bare X server is a screen nobody can photograph
+/// or drive, and this shell has to be checkable.
+#[derive(Clone)]
+struct Picker {
+    open: bool,
+    dir: String,
+    entries: Vec<(String, bool)>,
+    err: Option<String>,
+    filter: usize,
+}
+
+impl Default for Picker {
+    fn default() -> Self {
+        let home = std::env::var("HOME").unwrap_or_else(|_| String::from("/"));
+        Self {
+            open: false,
+            dir: home,
+            entries: Vec::new(),
+            err: None,
+            filter: 0,
+        }
+    }
+}
+
+fn picker_accepts(name: &str, filter: usize) -> bool {
+    let ext = std::path::Path::new(name)
+        .extension()
+        .map(|x| x.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    match filter {
+        1 => image_ext(&ext),
+        2 => text_ext(&ext),
+        3 => drawing_ext(&ext),
+        _ => image_ext(&ext) || text_ext(&ext) || drawing_ext(&ext) || !ext.is_empty(),
+    }
+}
+
+impl Picker {
+    fn read(&mut self) {
+        let mut out: Vec<(String, bool)> = Vec::new();
+        match std::fs::read_dir(&self.dir) {
+            Ok(rd) => {
+                for e in rd.flatten() {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    if name.starts_with('.') {
+                        continue;
+                    }
+                    let is_dir = e.path().is_dir();
+                    if !is_dir && !picker_accepts(&name, self.filter) {
+                        continue;
+                    }
+                    out.push((name, is_dir));
+                }
+                out.sort_by(|a, b| {
+                    b.1.cmp(&a.1)
+                        .then(a.0.to_lowercase().cmp(&b.0.to_lowercase()))
+                });
+                self.err = None;
+            }
+            Err(e) => self.err = Some(e.to_string()),
+        }
+        self.entries = out;
+    }
+}
+
+/// One column of the arena: a model, and where the engine should send it.
+#[derive(Clone, Default)]
+struct ArenaSlot {
+    provider: String,
+    base_url: String,
+    model: String,
+}
+
+/// The catalogue call, with a timeout long enough for several models to answer.
+fn api_slow(
+    sess: &Session,
+    method: &str,
+    path: &str,
+    body: Option<serde_json::Value>,
+    secs: u64,
+) -> Result<serde_json::Value, String> {
+    let url = format!("{}/v1{}", sess.endpoint.trim_end_matches('/'), path);
+    let auth = format!("Bearer {}", sess.token);
+    let req = ureq::request(method, &url)
+        .timeout(std::time::Duration::from_secs(secs))
+        .set("Authorization", &auth);
+    let resp = match body {
+        Some(b) => req
+            .set("Content-Type", "application/json")
+            .send_string(&b.to_string()),
+        None => req.call(),
+    };
+    match resp {
+        Ok(r) => {
+            let text = r.into_string().map_err(|e| e.to_string())?;
+            serde_json::from_str(&text).map_err(|_| "رد غير مفهوم من المنصة".to_string())
+        }
+        Err(ureq::Error::Status(code, r)) => {
+            let text = r.into_string().unwrap_or_default();
+            let m = serde_json::from_str::<serde_json::Value>(&text)
+                .ok()
+                .and_then(|v| {
+                    v.pointer("/error/message")
+                        .and_then(|x| x.as_str())
+                        .map(|x| x.to_string())
+                })
+                .unwrap_or_else(|| format!("الطلب مرفوض ({})", code));
+            Err(m)
+        }
+        Err(_) => Err("تعذّر الوصول للمنصة المحلية".to_string()),
+    }
+}
+
+async fn do_arena(models: Vec<serde_json::Value>, request: String) -> Result<serde_json::Value, String> {
+    let join = tokio::task::spawn_blocking(move || {
+        let s = load_session()?;
+        let body = serde_json::json!({
+            "arena": true,
+            "purpose": "arena",
+            "models": models,
+            "messages": [{ "role": "user", "content": request }]
+        });
+        api_slow(&s, "POST", "/runs", Some(body), 300)
+    })
+    .await;
+    match join {
+        Ok(r) => r,
+        Err(_) => Err("تعذّر تنفيذ الطلب".to_string()),
+    }
+}
+
+/// /health sits at the root, not under /v1, and it is the only place the engine
+/// says which key store directory it is really reading.
+fn api_root(sess: &Session, path: &str) -> Result<serde_json::Value, String> {
+    let url = format!("{}{}", sess.endpoint.trim_end_matches('/'), path);
+    let resp = ureq::request("GET", &url)
+        .timeout(std::time::Duration::from_secs(10))
+        .set("Authorization", &format!("Bearer {}", sess.token))
+        .call();
+    match resp {
+        Ok(r) => {
+            let text = r.into_string().map_err(|e| e.to_string())?;
+            serde_json::from_str(&text).map_err(|_| "رد غير مفهوم من المنصة".to_string())
+        }
+        Err(ureq::Error::Status(code, _)) => Err(format!("المنصة رفضت ({})", code)),
+        Err(_) => Err("تعذّر الوصول للمنصة المحلية".to_string()),
+    }
+}
+
+async fn do_settings() -> Result<serde_json::Value, String> {
+    let join = tokio::task::spawn_blocking(|| {
+        let s = load_session()?;
+        let health = api_root(&s, "/health")?;
+        let automation = api_slow(&s, "GET", "/settings/automation", None, 15)?;
+        Ok::<serde_json::Value, String>(serde_json::json!({
+            "health": health,
+            "automation": automation.get("automation").cloned().unwrap_or(serde_json::Value::Null)
+        }))
+    })
+    .await;
+    match join {
+        Ok(r) => r,
+        Err(_) => Err("تعذّر تنفيذ الطلب".to_string()),
+    }
+}
+
+async fn do_auto(on: bool) -> Result<serde_json::Value, String> {
+    let join = tokio::task::spawn_blocking(move || {
+        let s = load_session()?;
+        let body = serde_json::json!({ "automatic": on });
+        api_slow(&s, "POST", "/settings/automation", Some(body), 15)
+    })
+    .await;
+    match join {
+        Ok(r) => r,
+        Err(_) => Err("تعذّر تنفيذ الطلب".to_string()),
+    }
+}
+
+async fn do_logs(session_id: String) -> Result<serde_json::Value, String> {
+    let join = tokio::task::spawn_blocking(move || {
+        let s = load_session()?;
+        let path = if session_id.is_empty() {
+            String::from("/history")
+        } else {
+            format!("/history?session_id={}", session_id)
+        };
+        api_slow(&s, "GET", &path, None, 30)
+    })
+    .await;
+    match join {
+        Ok(r) => r,
+        Err(_) => Err("تعذّر تنفيذ الطلب".to_string()),
+    }
+}
+
+/// What a running reply has received so far. The reader thread appends, the UI
+/// drains on the frame timer, so text appears while the request is still open.
+#[derive(Default)]
+struct Stream {
+    open: bool,
+    deltas: Vec<String>,
+    done: bool,
+    error: Option<String>,
+    session_id: String,
+    chars: usize,
+    started: Option<std::time::Instant>,
+    finished: Option<std::time::Instant>,
+    /// When the last piece landed. A long gap between pieces is normal once the
+    /// engine streams at the model's own pace, so the line reports the silence
+    /// instead of looking stuck.
+    last: Option<std::time::Instant>,
+}
+
+fn spawn_chat(stream: Arc<Mutex<Stream>>, sess: Session, body: serde_json::Value) {
+    std::thread::spawn(move || {
+        {
+            let mut st = stream.lock().unwrap();
+            st.open = true;
+            st.done = false;
+            st.error = None;
+            st.deltas.clear();
+            st.chars = 0;
+            st.session_id.clear();
+            st.finished = None;
+            st.started = Some(std::time::Instant::now());
+        }
+        let url = format!("{}/v1/chat", sess.endpoint.trim_end_matches('/'));
+        let resp = ureq::request("POST", &url)
+            .timeout(std::time::Duration::from_secs(300))
+            .set("Authorization", &format!("Bearer {}", sess.token))
+            .set("Content-Type", "application/json")
+            .set("Accept", "text/event-stream")
+            .send_string(&body.to_string());
+        let resp = match resp {
+            Ok(r) => r,
+            Err(ureq::Error::Status(status, r)) => {
+                let text = r.into_string().unwrap_or_default();
+                let parsed = serde_json::from_str::<serde_json::Value>(&text).ok();
+                let raw = parsed
+                    .as_ref()
+                    .and_then(|v| {
+                        v.pointer("/error/message")
+                            .and_then(|m| m.as_str())
+                            .map(|m| m.to_string())
+                    })
+                    .unwrap_or_else(|| format!("الطلب مرفوض ({})", status));
+                let code = parsed
+                    .as_ref()
+                    .and_then(|v| v.pointer("/error/code").and_then(|m| m.as_str()))
+                    .unwrap_or("")
+                    .to_string();
+                let configured = parsed
+                    .as_ref()
+                    .and_then(|v| v.get("configured"))
+                    .and_then(|c| c.as_array())
+                    .map(|a| a.len())
+                    .unwrap_or(0);
+                // A refused request is read, not guessed: the platform's own code
+                // decides what the person is told.
+                let msg = if code == "model_required" {
+                    if configured == 0 {
+                        String::from(
+                            "المحرك رفض الطلب: مفيش مزوّد مهيّأ. سجّل مفتاح من تبويب المفاتيح، وبعدها اختار النموذج.",
+                        )
+                    } else {
+                        format!("المحرك رفض الطلب: اختار نموذج. فيه {} مزوّد مهيّأ.", configured)
+                    }
+                } else {
+                    raw.clone()
+                };
+                let mut st = stream.lock().unwrap();
+                // The engine's own sentence, once. The shell's line is added only
+                // when it says something the engine did not.
+                st.error = Some(if msg == raw {
+                    msg
+                } else {
+                    format!("{}\n{}", msg, raw)
+                });
+                st.done = true;
+                st.finished = Some(std::time::Instant::now());
+                return;
+            }
+            Err(e) => {
+                let mut st = stream.lock().unwrap();
+                st.error = Some(format!("تعذّر الوصول للمنصة المحلية ({})", e));
+                st.done = true;
+                st.finished = Some(std::time::Instant::now());
+                return;
+            }
+        };
+        // Two framings are read on purpose: the platform's own `event:` line and
+        // the contract's `data: {"event":...}` shape. Whichever arrives, the
+        // reply is the same reply.
+        use std::io::BufRead;
+        let reader = std::io::BufReader::new(resp.into_reader());
+        let mut last_event = String::new();
+        for line in reader.lines() {
+            let line = match line {
+                Ok(l) => l,
+                Err(_) => break,
+            };
+            if let Some(rest) = line.strip_prefix("event:") {
+                last_event = rest.trim().to_string();
+                continue;
+            }
+            let payload = match line.strip_prefix("data:") {
+                Some(p) => p.trim(),
+                None => continue,
+            };
+            if payload.is_empty() || payload == "[DONE]" {
+                continue;
+            }
+            let v: serde_json::Value = match serde_json::from_str(payload) {
+                Ok(v) => v,
+                Err(_) => continue,
+            };
+            let kind = sse_field(&v, &["event", "type"])
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| last_event.clone());
+            match kind.as_str() {
+                "delta" | "question" => {
+                    if let Some(d) = sse_field(&v, &["text", "delta", "content"]) {
+                        let mut st = stream.lock().unwrap();
+                        st.chars += d.chars().count();
+                        st.last = Some(std::time::Instant::now());
+                        st.deltas.push(d.to_string());
+                    }
+                }
+                "error" => {
+                    let m = sse_field(&v, &["message", "error"])
+                        .unwrap_or("خطأ من المزوّد")
+                        .to_string();
+                    let mut st = stream.lock().unwrap();
+                    st.error = Some(m);
+                }
+                "done" => {
+                    let mut st = stream.lock().unwrap();
+                    if let Some(sid) = sse_field(&v, &["session_id"]) {
+                        st.session_id = sid.to_string();
+                    }
+                    if st.chars == 0 {
+                        if let Some(t) = sse_field(&v, &["text", "content"]) {
+                            st.chars += t.chars().count();
+                            st.last = Some(std::time::Instant::now());
+                            st.deltas.push(t.to_string());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut st = stream.lock().unwrap();
+        st.done = true;
+        st.finished = Some(std::time::Instant::now());
+    });
+}
+
+
+// ---------------------------------------------------------------------------
+// The provider catalogue as delivered (446 rows, one per provider, nothing
+// dropped). It is read from the bundled pack, never from a hand-written list,
+// and every row carries its own state and, when dead, the reason in a sentence.
+// ---------------------------------------------------------------------------
+#[derive(Debug, Clone, serde::Deserialize)]
+struct KeyLink {
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    final_url: Option<String>,
+    #[serde(default)]
+    http_status: Option<serde_json::Value>,
+    #[serde(default)]
+    doc_confirmed: Option<bool>,
+    /// Present only where the key page sits on the provider's platform domain
+    /// rather than the exact domain the row lists. Shown, never dropped.
+    #[serde(default)]
+    domain_note: Option<String>,
+    #[serde(default)]
+    page_title: Option<String>,
+    #[serde(default)]
+    page_type: Option<String>,
+    #[serde(default)]
+    evidence_sentence: Option<String>,
+    /// key_surface or one_step_short: what the link actually lands on.
+    #[serde(default)]
+    lands_on: Option<String>,
+    #[serde(default)]
+    route_probe: Option<RouteProbe>,
+}
+
+/// A route that answers today but is not a key page, with the date it was checked.
+#[derive(Debug, Clone, serde::Deserialize)]
+struct RouteProbe {
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    date_checked: Option<String>,
+    #[serde(default)]
+    note: Option<String>,
+}
+
+/// The provider's own documentation about creating keys. Explicitly not a key
+/// page: it never makes a row usable and never makes it selectable.
+#[derive(Debug, Clone, serde::Deserialize)]
+struct KeyDocs {
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    page_title: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+struct Cat {
+    id: String,
+    display_name: String,
+    #[serde(default)]
+    category: Option<String>,
+    #[serde(default)]
+    provider_site_url: Option<String>,
+    link_state: String,
+    #[serde(default)]
+    link_state_label: Option<String>,
+    /// Authoritative from rev 10 on: the link opens a verified key page.
+    #[serde(default)]
+    has_verified_key_page: Option<bool>,
+    /// Deprecated alias, identical boolean, kept so an older pack still parses.
+    #[serde(default)]
+    usable_today: Option<bool>,
+    #[serde(default)]
+    not_usable_reason: Option<String>,
+    #[serde(default)]
+    key_link: Option<KeyLink>,
+    #[serde(default)]
+    key_docs: Option<KeyDocs>,
+    #[serde(default)]
+    route_probe: Option<RouteProbe>,
+    #[serde(default)]
+    evidence: Option<Evidence>,
+    #[serde(default)]
+    verification_tier: Option<i64>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+struct Evidence {
+    #[serde(default)]
+    documented: bool,
+    #[serde(default)]
+    adapter_support: Option<String>,
+    #[serde(default)]
+    live_tested: bool,
+    #[serde(default)]
+    live_tested_note: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+struct Pack {
+    providers: Vec<Cat>,
+}
+
+impl Cat {
+    /// Page evidence only: a verified key page. Never a claim that a call works.
+    fn verified_page(&self) -> bool {
+        self.has_verified_key_page
+            .or(self.usable_today)
+            .unwrap_or(false)
+    }
+}
+
+fn load_catalogue() -> (Vec<Cat>, Option<String>) {
+    match serde_json::from_str::<Pack>(include_str!("../provider_data.json")) {
+        Ok(p) => (p.providers, None),
+        // A pack that does not parse is shown as an error, never as an empty list.
+        Err(e) => (Vec::new(), Some(e.to_string())),
+    }
+}
+
+/// The three states, in plain Egyptian Arabic. Nothing else may appear here.
+fn link_state_ar(state: &str) -> &'static str {
+    match state {
+        "verified_key_link" => "لينك مفاتيح متأكد",
+        "key_route_one_step_short" => "طريق حقيقي، ناقص خطوة للمفتاح",
+        "homepage_only" => "الموقع الرسمي بس",
+        "no_link" => "مفيش لينك",
+        _ => "حالة غير معروفة",
+    }
+}
+
+fn link_state_en(state: &str) -> &'static str {
+    match state {
+        "verified_key_link" => "verified key link",
+        "key_route_one_step_short" => "real route, one step short of the key page",
+        "homepage_only" => "homepage only",
+        "no_link" => "no link",
+        _ => "unknown state",
+    }
+}
+
+fn state_ar(s: &str) -> String {
+    match s {
+        "verified" => "مُتحقَّق".to_string(),
+        "gated" => "وراء تسجيل دخول".to_string(),
+        "homepage_only" => "صفحة رسمية بس".to_string(),
+        "" => "بلا حالة".to_string(),
+        other => other.to_string(),
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// Windows compositing. The window is undecorated and transparent; these calls
+// hand it to DWM as an acrylic surface so the desktop behind is blurred instead
+// of covered. Win11 path: DWMWA_SYSTEMBACKDROP_TYPE = 3 (acrylic). Win10 path:
+// SetWindowCompositionAttribute with ACCENT_ENABLE_ACRYLICBLURBEHIND. Both are
+// made unconditionally; the one the OS does not know is ignored by it.
+// ---------------------------------------------------------------------------
+#[cfg(windows)]
+mod dwm {
+    use core::ffi::c_void;
+    #[repr(C)]
+    pub struct Margins {
+        pub l: i32,
+        pub r: i32,
+        pub t: i32,
+        pub b: i32,
+    }
+    #[repr(C)]
+    pub struct AccentPolicy {
+        pub state: u32,
+        pub flags: u32,
+        pub color: u32,
+        pub animation: u32,
+    }
+    #[repr(C)]
+    pub struct WindowCompositionAttribData {
+        pub attr: u32,
+        pub data: *mut c_void,
+        pub size: usize,
+    }
+    #[link(name = "dwmapi")]
+    extern "system" {
+        pub fn DwmSetWindowAttribute(
+            hwnd: isize,
+            attr: u32,
+            pv: *const c_void,
+            cb: u32,
+        ) -> i32;
+        pub fn DwmExtendFrameIntoClientArea(hwnd: isize, margins: *const Margins) -> i32;
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        pub fn SetWindowCompositionAttribute(
+            hwnd: isize,
+            data: *mut WindowCompositionAttribData,
+        ) -> i32;
+    }
+}
+
+/// Apply the acrylic backdrop. Called once the window exists and again after a
+/// resize or maximise, because DWM resets the frame extent on those.
+#[cfg(windows)]
+fn apply_backdrop(hwnd: isize) {
+    if hwnd == 0 {
+        return;
+    }
+    unsafe {
+        let one: i32 = 1;
+        // Immersive dark mode, so DWM draws the light border dark.
+        dwm::DwmSetWindowAttribute(hwnd, 20, &one as *const i32 as *const _, 4);
+        // Win11: rounded corners.
+        let round: i32 = 2;
+        dwm::DwmSetWindowAttribute(hwnd, 33, &round as *const i32 as *const _, 4);
+        // Caption text and border colours, so the native caption matches the
+        // glass instead of being painted over. 0x00BBGGRR.
+        let text: u32 = 0x00F2_EDE6;
+        dwm::DwmSetWindowAttribute(hwnd, 36, &text as *const u32 as *const _, 4);
+        let border: u32 = 0x0020_1814;
+        dwm::DwmSetWindowAttribute(hwnd, 34, &border as *const u32 as *const _, 4);
+        // Let DWM composite the whole client area, not just the frame.
+        let m = dwm::Margins { l: -1, r: -1, t: -1, b: -1 };
+        dwm::DwmExtendFrameIntoClientArea(hwnd, &m);
+        // Win11 22H2+: 3 = acrylic (transient), 2 = mica.
+        let backdrop: i32 = 3;
+        dwm::DwmSetWindowAttribute(hwnd, 38, &backdrop as *const i32 as *const _, 4);
+        // Win10 1803+: acrylic blur behind. Colour is AABBGGRR; keep it light so
+        // the tint in the UI is what darkens the surface, not this.
+        let mut policy = dwm::AccentPolicy {
+            state: 4,
+            flags: 2,
+            color: 0x40_14_10_0C,
+            animation: 0,
+        };
+        let mut data = dwm::WindowCompositionAttribData {
+            attr: 19,
+            data: &mut policy as *mut _ as *mut core::ffi::c_void,
+            size: std::mem::size_of::<dwm::AccentPolicy>(),
+        };
+        dwm::SetWindowCompositionAttribute(hwnd, &mut data);
+    }
+}
+
+#[cfg(not(windows))]
+fn apply_backdrop(_hwnd: isize) {}
+
+fn app_icon() -> iced::window::Icon {
+    // The user's own program icon (app-icon-256.png), 256x256 RGBA, unmodified.
+    iced::window::icon::from_rgba(include_bytes!("../icon256.rgba").to_vec(), 256, 256)
+        .expect("icon")
+}
+
+fn dark_theme(_app: &App) -> Theme {
+    Theme::Dark
+}
+
+fn main() -> iced::Result {
+    iced::application(App::default, App::update, App::view)
+        .title("Continuum")
+        .font(include_bytes!("../NotoSansArabic-Regular.ttf").as_slice())
+        .font(include_bytes!("../DejaVuSans.ttf").as_slice())
+        .theme(dark_theme)
+        .subscription(App::subscription)
+        .window({
+            let p = load_prefs();
+            iced::window::Settings {
+            size: iced::Size::new(p.width, p.height),
+            position: iced::window::Position::Specific(iced::Point::new(p.x, p.y)),
+            min_size: Some(iced::Size::new(680.0, 460.0)),
+            icon: Some(app_icon()),
+            // The window itself paints no opaque fill: on Windows this is the
+            // window a DWM acrylic/mica backdrop is applied to. PROTO_OPAQUE=1
+            // forces an opaque surface for stills, because this sandbox has no
+            // compositor and a transparent window presents nothing here.
+            transparent: std::env::var("PROTO_OPAQUE").is_err(),
+            // The native caption stays: Windows keeps minimise, maximise,
+            // close, snap layouts, keyboard and accessibility. It is made part
+            // of the same glass surface by DWM (see apply_backdrop), not by us.
+            decorations: true,
+            ..Default::default()
+            }
+        })
+        .run()
+}
+
+struct App {
+    tab: usize,
+    sub: usize,
+    note: String,
+    path: String,
+    projects: String,
+    lang: String,
+    dwg: String,
+    command: String,
+    chatbox: String,
+    emit_test: bool,
+    // Placeholders, emitted once through the same path as every other string.
+    hints: [String; 8],
+    // Motion state.
+    fade: Anim,
+    slide: Anim,
+    panel: Anim,
+    hover: Anim,
+    press: Anim,
+    focus: Anim,
+    last_tick: Option<std::time::Instant>,
+    frames: u32,
+    frame_ms: f64,
+    // Live platform state.
+    sess: Option<Session>,
+    platform_line: String,
+    providers: Vec<Prov>,
+    sel: Option<String>,
+    keyin: String,
+    keyline: String,
+    testline: String,
+    busy: bool,
+    win: Option<iced::window::Id>,
+    prefs: Prefs,
+    search: String,
+    msgs: Vec<Bubble>,
+    att: Vec<Att>,
+    attach_in: String,
+    attach_err: String,
+    chat_busy: bool,
+    picker: Picker,
+    stream: Arc<Mutex<Stream>>,
+    session_id: String,
+    cat: Vec<Cat>,
+    cat_err: Option<String>,
+    dirty: bool,
+    // Arena: the same request to 3 or 5 models, each answer in its own column.
+    arena_count: usize,
+    arena_slots: Vec<ArenaSlot>,
+    arena_req: String,
+    arena_busy: bool,
+    arena_status: String,
+    arena_run: Option<serde_json::Value>,
+    // Logs: the engine's own collector, sessions and records.
+    log_sessions: Vec<serde_json::Value>,
+    log_records: Vec<serde_json::Value>,
+    log_sel: String,
+    log_busy: bool,
+    log_line: String,
+    // Settings: what the engine says about itself, read not guessed.
+    // Where each scrolling region sits, and whether there is more of it. The
+    // scrollbar is gone: a dot marks the position and lights under the pointer.
+    scroll: Vec<(f32, bool)>,
+    dot_hot: usize,
+    health: Option<serde_json::Value>,
+    automation: Option<serde_json::Value>,
+    set_line: String,
+}
+
+impl Default for App {
+    fn default() -> Self {
+        let tab = std::env::var("PROTO_TAB").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+        let (sess, platform_line, providers) = match providers_blocking() {
+            Ok((s, list, endpoint)) => {
+                let callable = list.iter().filter(|p| p.callable).count();
+                (
+                    Some(s),
+                    format!(
+                        "المنصة: {} · {} مزوّد · {} قابل للاستدعاء بمفتاح",
+                        endpoint,
+                        list.len(),
+                        callable
+                    ),
+                    list,
+                )
+            }
+            Err(e) => (None, format!("المنصة غير متاحة: {}", e), Vec::new()),
+        };
+        // The arena's slots start from the saved provider default, numbered, so a
+        // run is one click away instead of five fields of typing.
+        let p0 = load_prefs();
+        let arena_slots: Vec<ArenaSlot> = (0..5)
+            .map(|i| ArenaSlot {
+                provider: p0.provider.clone(),
+                base_url: p0.base_url.clone(),
+                model: if p0.model.is_empty() {
+                    String::new()
+                } else if i == 0 {
+                    p0.model.clone()
+                } else {
+                    format!("{}-{}", p0.model, i + 1)
+                },
+            })
+            .collect();
+        Self {
+            tab,
+            sub: 0,
+            note: String::new(),
+            path: String::new(),
+            projects: String::new(),
+            lang: String::from("العربية"),
+            dwg: String::new(),
+            command: String::new(),
+            chatbox: String::new(),
+            emit_test: std::env::var("PROTO_EMIT_TEST").is_ok(),
+            fade: Anim::at(1.0),
+            slide: Anim::at(1.0),
+            panel: Anim::at(1.0),
+            hover: Anim::at(0.0),
+            press: Anim::at(0.0),
+            focus: Anim::at(0.0),
+            last_tick: None,
+            frames: 0,
+            frame_ms: 0.0,
+            sess,
+            platform_line,
+            providers,
+            sel: None,
+            keyin: String::new(),
+            keyline: String::from("لا مفتاح محفوظ"),
+            testline: String::new(),
+            busy: false,
+            win: None,
+            prefs: load_prefs(),
+            search: String::new(),
+            msgs: Vec::new(),
+            att: Vec::new(),
+            attach_in: String::new(),
+            attach_err: String::new(),
+            chat_busy: false,
+            picker: Picker::default(),
+            stream: Arc::new(Mutex::new(Stream::default())),
+            session_id: format!(
+                "shell-{}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis())
+                    .unwrap_or(0)
+            ),
+            cat: load_catalogue().0,
+            cat_err: load_catalogue().1,
+            dirty: false,
+            arena_count: 3,
+            arena_slots,
+            arena_req: String::new(),
+            arena_busy: false,
+            arena_status: String::new(),
+            arena_run: None,
+            log_sessions: Vec::new(),
+            log_records: Vec::new(),
+            log_sel: String::new(),
+            log_busy: false,
+            log_line: String::new(),
+            scroll: vec![(0.0, false); 12],
+            dot_hot: usize::MAX,
+            health: None,
+            automation: None,
+            set_line: String::new(),
+            hints: [
+                emit(&ltr("C:\\Projects\\plan.dwg")),
+                emit("ارسم خط من 0,0 إلى 100,100"),
+                emit("اكتب السؤال هنا"),
+                emit("العربية"),
+                emit(&ltr(if cfg!(windows) {
+                    "C:\\Continuum\\secrets\\tokens.bin"
+                } else {
+                    "~/.local/share/continuum/secrets/tokens.bin"
+                })),
+                emit(&ltr(if cfg!(windows) {
+                    "C:\\Continuum\\projects"
+                } else {
+                    "~/Continuum/projects"
+                })),
+                emit("ابحث بالاسم"),
+                emit("مسار صورة أو رسم أو ملف"),
+            ],
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+enum Msg {
+    Noop,
+    Tick(std::time::Instant),
+    PrimaryEnter,
+    PrimaryExit,
+    PrimaryPress(bool),
+    FieldFocus(bool),
+    Tab(usize),
+    Sub(usize),
+    Note(String),
+    Path(String),
+    Projects(String),
+    Lang(String),
+    Dwg(String),
+    Command(String),
+    Chat(String),
+    Platform,
+    Providers(Result<(String, Vec<Prov>), String>),
+    Pick(String),
+    KeyIn(String),
+    SaveKey,
+    KeySaved(Result<String, String>),
+    TestCall,
+    TestDone(Result<String, String>),
+    Drag,
+    Min,
+    Max,
+    Close,
+    Win(iced::window::Id, iced::window::Event),
+    Hwnd(isize),
+    Search(String),
+    AttachIn(String),
+    AddAttach,
+    DropAttach(usize),
+    PickerOpen,
+    PickerGo(String),
+    PickerUp,
+    PickerClose,
+    PickerFilter(usize),
+    PickerPick(String),
+    ModelProvider(String),
+    ModelName(String),
+    KeylessToggle,
+    Send,
+    ArenaCount(usize),
+    ArenaReq(String),
+    ArenaModel(usize, String),
+    ArenaProvider(usize, String),
+    ArenaGo,
+    ArenaDone(Result<serde_json::Value, String>),
+    LogsLoad,
+    LogsDone(Result<serde_json::Value, String>),
+    LogOpen(String),
+    SettingsLoad,
+    SettingsDone(Result<serde_json::Value, String>),
+    AutoSet(bool),
+    Scrolled(usize, f32, bool),
+    DotHover(usize, bool),
+    AutoDone(Result<serde_json::Value, String>),
+}
+
+impl App {
+    /// Frames are requested only while something is moving, so an idle window
+    /// costs nothing.
+    fn subscription(&self) -> Subscription<Msg> {
+        let wins = iced::window::events().map(|(id, ev)| Msg::Win(id, ev));
+        if self.fade.moving()
+            || self.slide.moving()
+            || self.panel.moving()
+            || self.hover.moving()
+            || self.press.moving()
+            || self.focus.moving()
+            || self.chat_busy
+            || self.arena_busy
+        {
+            Subscription::batch(vec![
+                iced::time::every(std::time::Duration::from_millis(16)).map(Msg::Tick),
+                wins,
+            ])
+        } else {
+            wins
+        }
+    }
+
+    fn update(&mut self, msg: Msg) -> Task<Msg> {
+        match msg {
+            Msg::Noop => {}
+            Msg::Platform => {
+                self.busy = true;
+                self.platform_line = String::from("المنصة المحلية: أقرأ القائمة…");
+                return Task::perform(do_providers(), Msg::Providers);
+            }
+            Msg::Providers(res) => {
+                self.busy = false;
+                match res {
+                    Ok((endpoint, list)) => {
+                        self.sess = load_session().ok();
+                        let callable = list.iter().filter(|p| p.callable).count();
+                        self.platform_line = format!(
+                            "المنصة: {} · {} مزوّد · {} قابل للاستدعاء بمفتاح",
+                            endpoint,
+                            list.len(),
+                            callable
+                        );
+                        self.providers = list;
+                    }
+                    Err(e) => {
+                        self.sess = None;
+                        self.platform_line = format!("المنصة غير متاحة: {}", e);
+                        self.providers.clear();
+                    }
+                }
+            }
+            Msg::Pick(id) => {
+                self.keyline = match self.providers.iter().find(|p| p.id == id) {
+                    Some(p) if p.has_key => String::from("مفتاح محفوظ لهذا المزوّد، البصمة تحت."),
+                    _ => String::from("لا مفتاح محفوظ لهذا المزوّد"),
+                };
+                self.testline.clear();
+                self.sel = Some(id);
+            }
+            Msg::KeyIn(v) => self.keyin = v,
+            Msg::SaveKey => {
+                let key = std::mem::take(&mut self.keyin);
+                match self.sel.clone() {
+                    Some(id) if !key.trim().is_empty() => {
+                        self.busy = true;
+                        self.keyline = String::from("أحفظ المفتاح…");
+                        return Task::perform(do_save(id, key), Msg::KeySaved);
+                    }
+                    Some(_) => {
+                        self.keyline = String::from("أدخل المفتاح الأول")
+                    }
+                    None => self.keyline = String::from("اختر مزوّد الأول"),
+                }
+            }
+            Msg::KeySaved(res) => {
+                self.busy = false;
+                match res {
+                    Ok(info) => {
+                        if let Some(id) = self.sel.clone() {
+                            if let Some(p) = self.providers.iter_mut().find(|p| p.id == id) {
+                                p.has_key = true;
+                            }
+                        }
+                        self.keyline = format!("محفوظ · {}", info);
+                    }
+                    Err(e) => self.keyline = format!("لم يُحفظ: {}", e),
+                }
+            }
+            Msg::TestCall => match self.sel.clone() {
+                Some(id) => {
+                    self.busy = true;
+                    self.testline = String::from("أستدعي المزوّد…");
+                    return Task::perform(do_test(id), Msg::TestDone);
+                }
+                None => self.testline = String::from("اختر مزوّد الأول"),
+            },
+            Msg::Drag => match self.win {
+                Some(id) => return iced::window::drag(id),
+                None => {}
+            },
+            Msg::Min => {
+                if let Some(id) = self.win {
+                    return iced::window::minimize(id, true);
+                }
+            }
+            Msg::Max => {
+                if let Some(id) = self.win {
+                    return iced::window::toggle_maximize(id);
+                }
+            }
+            Msg::Close => {
+                if let Some(id) = self.win {
+                    return iced::window::close(id);
+                }
+            }
+            Msg::Win(id, ev) => match ev {
+                iced::window::Event::Opened { .. } | iced::window::Event::Resized(_) => {
+                    self.win = Some(id);
+                    // The native handle, taken from the live window itself rather
+                    // than from an id, so the DWM calls cannot target a wrong value.
+                    return iced::window::run(id, |w| {
+                        #[cfg(windows)]
+                        {
+                            use iced::window::raw_window_handle::{
+                                HasWindowHandle, RawWindowHandle,
+                            };
+                            if let Ok(h) = w.window_handle() {
+                                if let RawWindowHandle::Win32(x) = h.as_raw() {
+                                    return x.hwnd.get();
+                                }
+                            }
+                        }
+                        let _ = w;
+                        0isize
+                    })
+                    .map(Msg::Hwnd);
+                }
+                iced::window::Event::Moved(pt) => {
+                    if (self.prefs.x - pt.x).abs() > 1.0 || (self.prefs.y - pt.y).abs() > 1.0 {
+                        self.prefs.x = pt.x;
+                        self.prefs.y = pt.y;
+                        save_prefs(&self.prefs);
+                    }
+                }
+                _ => {}
+            },
+            Msg::Hwnd(h) => apply_backdrop(h),
+            Msg::TestDone(res) => {
+                self.busy = false;
+                self.testline = match res {
+                    Ok(t) => t,
+                    Err(e) => format!("فشل الاتصال: {}", e),
+                };
+            }
+            Msg::Tick(now) => {
+                let dt = self
+                    .last_tick
+                    .map(|l| now.duration_since(l).as_secs_f32() * 1000.0)
+                    .unwrap_or(16.7)
+                    .clamp(0.0, 80.0);
+                self.last_tick = Some(now);
+                self.frames += 1;
+                self.frame_ms += dt as f64;
+                if self.frames % 20 == 0 {
+                    eprintln!(
+                        "tick avg {:.2} ms over {} frames (target 16.7)",
+                        self.frame_ms / self.frames as f64,
+                        self.frames
+                    );
+                }
+                self.fade.step(dt, TAB_FADE_MS);
+                self.slide.step(dt, TAB_SLIDE_MS);
+                self.panel.step(dt, PANEL_MS);
+                self.hover.step(dt, HOVER_MS);
+                self.press.step(dt, PRESS_MS);
+                self.focus.step(dt, FOCUS_MS);
+                if self.chat_busy {
+                    self.poll_stream();
+                }
+            }
+            Msg::PrimaryEnter => self.hover.go(1.0),
+            Msg::PrimaryExit => self.hover.go(0.0),
+            Msg::PrimaryPress(down) => {
+                self.press.go(if down { 1.0 } else { 0.0 });
+                self.hover.go(if down { 0.0 } else { 1.0 });
+            }
+            Msg::FieldFocus(on) => self.focus.go(if on { 1.0 } else { 0.0 }),
+            Msg::Tab(i) => {
+                self.tab = i;
+                self.sub = 0;
+                self.fade.v = 0.0;
+                self.fade.go(1.0);
+                self.slide.v = 0.0;
+                self.slide.go(1.0);
+                self.panel.v = 0.0;
+                self.panel.go(1.0);
+            }
+            Msg::Sub(i) => self.sub = i,
+            Msg::Note(s) => self.note = s,
+            Msg::Path(s) => self.path = s,
+            Msg::Projects(s) => self.projects = s,
+            Msg::Lang(s) => {
+                self.lang = s.clone();
+                self.prefs.lang = s;
+                save_prefs(&self.prefs);
+            }
+            Msg::Search(q) => self.search = q,
+            Msg::AttachIn(v) => self.attach_in = v,
+            Msg::Chat(v) => {
+                self.chatbox = v;
+                self.dirty = true;
+            }
+            Msg::AddAttach => {
+                let path = std::mem::take(&mut self.attach_in);
+                let path = path.trim().to_string();
+                if !path.is_empty() {
+                    self.add_att(path);
+                }
+            }
+            Msg::DropAttach(i) => {
+                if i < self.att.len() {
+                    self.att.remove(i);
+                }
+                self.attach_err.clear();
+            }
+            Msg::PickerOpen => {
+                self.picker.open = true;
+                if self.picker.dir.is_empty() || !std::path::Path::new(&self.picker.dir).is_dir() {
+                    self.picker.dir = std::env::var("HOME").unwrap_or_else(|_| String::from("/"));
+                }
+                self.picker.read();
+            }
+            Msg::PickerClose => self.picker.open = false,
+            Msg::PickerFilter(i) => {
+                self.picker.filter = i;
+                self.picker.read();
+            }
+            Msg::PickerGo(name) => {
+                let next = std::path::Path::new(&self.picker.dir).join(&name);
+                if next.is_dir() {
+                    self.picker.dir = next.to_string_lossy().to_string();
+                    self.picker.read();
+                }
+            }
+            Msg::PickerUp => {
+                let up = std::path::Path::new(&self.picker.dir)
+                    .parent()
+                    .map(|p| p.to_string_lossy().to_string());
+                if let Some(p) = up {
+                    self.picker.dir = p;
+                    self.picker.read();
+                }
+            }
+            Msg::PickerPick(name) => {
+                let full = std::path::Path::new(&self.picker.dir).join(&name);
+                let full = full.to_string_lossy().to_string();
+                self.add_att(full);
+                self.picker.open = false;
+            }
+            Msg::ModelProvider(id) => {
+                self.prefs.provider = id.clone();
+                // The base url comes from the engine's own row, not from a guess.
+                if let Some(p) = self.providers.iter().find(|p| p.id == id) {
+                    if !p.api_base.is_empty() {
+                        self.prefs.base_url = p.api_base.clone();
+                    }
+                }
+                save_prefs(&self.prefs);
+            }
+            Msg::ModelName(v) => {
+                self.prefs.model = v;
+                save_prefs(&self.prefs);
+            }
+            Msg::KeylessToggle => {
+                self.prefs.keyless = !self.prefs.keyless;
+                save_prefs(&self.prefs);
+            }
+            Msg::ArenaCount(n) => self.arena_count = n,
+            Msg::ArenaReq(v) => self.arena_req = v,
+            Msg::ArenaModel(i, v) => {
+                if i < self.arena_slots.len() {
+                    self.arena_slots[i].model = v;
+                }
+            }
+            Msg::ArenaProvider(i, v) => {
+                if i < self.arena_slots.len() {
+                    self.arena_slots[i].provider = v;
+                }
+            }
+            Msg::ArenaGo => {
+                if self.arena_busy {
+                    return Task::none();
+                }
+                let req = self.arena_req.trim().to_string();
+                if req.is_empty() {
+                    self.arena_status = self
+                        .t("اكتب الطلب الأول", "write the request first")
+                        .to_string();
+                    return Task::none();
+                }
+                if self.arena_count != 3 && self.arena_count != 5 {
+                    self.arena_status = self
+                        .t("المحرك يقبل 3 أو 5 بس", "the engine takes 3 or 5 only")
+                        .to_string();
+                    return Task::none();
+                }
+                let mut models = Vec::new();
+                for i in 0..self.arena_count {
+                    let sl = &self.arena_slots[i];
+                    if sl.model.trim().is_empty() {
+                        self.arena_status = format!("{} {}", self.t("نموذج فاضي في العمود", "empty model in column"), i + 1);
+                        return Task::none();
+                    }
+                    models.push(serde_json::json!({
+                        "name": sl.model,
+                        "provider": if sl.provider.is_empty() { self.prefs.provider.clone() } else { sl.provider.clone() },
+                        "base_url": if sl.base_url.is_empty() { self.prefs.base_url.clone() } else { sl.base_url.clone() },
+                        "model": sl.model,
+                        "keyless": self.prefs.keyless
+                    }));
+                }
+                self.arena_busy = true;
+                self.arena_run = None;
+                self.arena_status = self
+                    .t("بشغّل الجولة، كل نموذج بيسأل وبيتراجع…", "running: every model answers, then reviews…")
+                    .to_string();
+                return Task::perform(do_arena(models, req), Msg::ArenaDone);
+            }
+            Msg::ArenaDone(res) => {
+                self.arena_busy = false;
+                match res {
+                    Ok(v) => {
+                        let run_id = v
+                            .get("run_id")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        let ok = v
+                            .get("models")
+                            .and_then(|x| x.as_array())
+                            .map(|a| a.iter().filter(|m| m.get("error").map(|e| !e.is_null()).unwrap_or(false)).count())
+                            .unwrap_or(0);
+                        self.arena_status = format!(
+                            "{} {} · {} {}",
+                            self.t("الجولة اتسجلت:", "run recorded:"),
+                            ltr(&run_id),
+                            ok,
+                            self.t("موديل فشل", "models failed")
+                        );
+                        self.arena_run = Some(v);
+                    }
+                    Err(e) => self.arena_status = format!("{}: {}", self.t("الجولة لم تتم", "the run did not happen"), e),
+                }
+            }
+            Msg::LogsLoad => {
+                self.log_busy = true;
+                self.log_line = self.t("بقرأ سجل المحرك…", "reading the engine's log…").to_string();
+                return Task::perform(do_logs(self.log_sel.clone()), Msg::LogsDone);
+            }
+            Msg::LogsDone(res) => {
+                self.log_busy = false;
+                match res {
+                    Ok(v) => {
+                        self.log_records = v
+                            .get("records")
+                            .and_then(|x| x.as_array())
+                            .cloned()
+                            .unwrap_or_default();
+                        let sessions = v
+                            .get("sessions")
+                            .and_then(|x| x.as_array())
+                            .cloned()
+                            .unwrap_or_default();
+                        if !sessions.is_empty() {
+                            self.log_sessions = sessions;
+                        }
+                        self.log_line = format!(
+                            "{} {} · {} {}",
+                            self.t("سجلات:", "records:"),
+                            self.log_records.len(),
+                            self.t("جلسات:", "sessions:"),
+                            self.log_sessions.len()
+                        );
+                    }
+                    Err(e) => self.log_line = format!("{}: {}", self.t("السجل لم يُقرأ", "the log was not read"), e),
+                }
+            }
+            Msg::SettingsLoad => {
+                self.set_line = self.t("بقرأ إعدادات المحرك…", "reading the engine's settings…").to_string();
+                return Task::perform(do_settings(), Msg::SettingsDone);
+            }
+            Msg::SettingsDone(res) => {
+                match res {
+                    Ok(v) => {
+                        self.health = v.get("health").cloned();
+                        self.automation = v.get("automation").cloned();
+                        self.set_line = self.t("مقروء من المحرك الآن", "read from the engine just now").to_string();
+                    }
+                    Err(e) => self.set_line = format!("{}: {}", self.t("الإعدادات لم تُقرأ", "settings were not read"), e),
+                }
+            }
+            Msg::Scrolled(id, frac, more) => {
+                if let Some(slot) = self.scroll.get_mut(id) {
+                    *slot = (frac, more);
+                }
+            }
+            Msg::DotHover(id, on) => {
+                self.dot_hot = if on { id } else { usize::MAX };
+            }
+            Msg::AutoSet(on) => {
+                return Task::perform(do_auto(on), Msg::AutoDone);
+            }
+            Msg::AutoDone(res) => {
+                match res {
+                    Ok(v) => {
+                        self.automation = v.get("automation").cloned();
+                        self.set_line = self.t("الاتوماتيك اتغيّر في المحرك", "automation changed in the engine").to_string();
+                    }
+                    Err(e) => self.set_line = format!("{}: {}", self.t("لم يتغيّر", "not changed"), e),
+                }
+            }
+            Msg::LogOpen(id) => {
+                self.log_sel = id;
+                self.log_busy = true;
+                return Task::perform(do_logs(self.log_sel.clone()), Msg::LogsDone);
+            }
+            Msg::Send => {
+                // Idempotent per keystroke, not per clock: a submit only acts on
+                // text the user typed since the last send, so a second or held
+                // Enter cannot queue the same message twice.
+                if !self.dirty {
+                    return Task::none();
+                }
+                let text = std::mem::take(&mut self.chatbox);
+                let text = text.trim().to_string();
+                if text.is_empty() || self.chat_busy {
+                    return Task::none();
+                }
+                if self.prefs.provider.trim().is_empty() {
+                    self.msgs.push(Bubble {
+                        mine: false,
+                        text: String::from(
+                            "مفيش مزوّد افتراضي محفوظ. اختار مزوّد ونموذج من الإعدادات الأول.",
+                        ),
+                        failed: true,
+                        streaming: false,
+                        files: Vec::new(),
+                    });
+                    return Task::none();
+                }
+                let files = match build_attachments(&self.att) {
+                    Ok(f) => f,
+                    Err(e) => {
+                        self.msgs.push(Bubble {
+                            mine: false,
+                            text: e,
+                            failed: true,
+                            streaming: false,
+                            files: Vec::new(),
+                        });
+                        return Task::none();
+                    }
+                };
+                self.dirty = false;
+                let sent_names: Vec<String> = self.att.iter().map(|a| a.name.clone()).collect();
+                self.msgs.push(Bubble {
+                    mine: true,
+                    text: text.clone(),
+                    failed: false,
+                    streaming: false,
+                    files: sent_names,
+                });
+                // The answer's bubble is created empty and filled as it arrives.
+                self.msgs.push(Bubble {
+                    mine: false,
+                    text: String::new(),
+                    failed: false,
+                    streaming: true,
+                    files: Vec::new(),
+                });
+                let history: Vec<serde_json::Value> = self
+                    .msgs
+                    .iter()
+                    .filter(|b| !b.failed && !(b.streaming && b.text.is_empty()))
+                    .map(|b| {
+                        serde_json::json!({
+                            "role": if b.mine { "user" } else { "assistant" },
+                            "content": b.text
+                        })
+                    })
+                    .collect();
+                let body = serde_json::json!({
+                    "model": {
+                        "provider": self.prefs.provider,
+                        "base_url": self.prefs.base_url,
+                        "model": self.prefs.model,
+                        "keyless": self.prefs.keyless
+                    },
+                    "messages": history,
+                    "attachments": files,
+                    "session_id": self.session_id
+                });
+                self.chat_busy = true;
+                self.attach_err.clear();
+                match load_session() {
+                    Ok(sess) => spawn_chat(self.stream.clone(), sess, body),
+                    Err(e) => {
+                        self.chat_busy = false;
+                        if let Some(b) = self.msgs.last_mut() {
+                            b.streaming = false;
+                            b.text = e;
+                            b.failed = true;
+                        }
+                    }
+                }
+            }
+            Msg::Dwg(s) => self.dwg = s,
+            Msg::Command(s) => self.command = s,
+        }
+        Task::none()
+    }
+
+    /// Take one file into the attachment list, or say why it was not taken.
+    fn add_att(&mut self, path: String) {
+        if self.att.len() >= MAX_ATT {
+            self.attach_err = format!("الحد {} ملف — شيل واحد الأول", MAX_ATT);
+            return;
+        }
+        match att_of(&path) {
+            Some(a) => {
+                if self.att.iter().any(|x| x.path == a.path) {
+                    self.attach_err = format!("{} مرفق بالفعل", a.name);
+                } else {
+                    self.attach_err.clear();
+                    self.att.push(a);
+                }
+            }
+            None => self.attach_err = format!("مش قادر أقرأ الملف: {}", path),
+        }
+    }
+
+    /// Move whatever the reader thread has received into the open bubble.
+    fn poll_stream(&mut self) {
+        let mut add = String::new();
+        let mut done = false;
+        let mut err: Option<String> = None;
+        {
+            let mut st = self.stream.lock().unwrap();
+            for d in st.deltas.drain(..) {
+                add.push_str(&d);
+            }
+            done = st.done;
+            err = st.error.take();
+        }
+        if !add.is_empty() {
+            if let Some(b) = self.msgs.last_mut() {
+                if b.streaming {
+                    b.text.push_str(&add);
+                }
+            }
+        }
+        if !done && err.is_none() {
+            return;
+        }
+        self.chat_busy = false;
+        if let Some(b) = self.msgs.last_mut() {
+            if b.streaming {
+                b.streaming = false;
+                if let Some(e) = err.clone() {
+                    b.failed = true;
+                    if b.text.is_empty() {
+                        b.text = e;
+                    } else {
+                        b.text.push_str(&format!("\n[{}]", e));
+                    }
+                } else if b.text.trim().is_empty() {
+                    b.text = String::from("رد فارغ من المزوّد");
+                    b.failed = true;
+                }
+            }
+        }
+        if err.is_none() {
+            // A reply that landed takes its attachments with it. A failure keeps
+            // them, so the next try is one keystroke away.
+            self.att.clear();
+        }
+        self.stream.lock().unwrap().open = false;
+    }
+
+    fn tab_button<'a>(&'a self, label: &str, i: usize) -> Element<'a, Msg> {
+        let on = self.tab == i;
+        let b = if on {
+            button(say_colored(label, 15.5, Color::WHITE))
+                .padding([5, 14])
+                .style(tab_pill)
+        } else {
+            button(say_colored(label, 15.0, DIM))
+                .padding([5, 14])
+                .style(ghost_glass)
+        };
+        b.on_press(Msg::Tab(i)).into()
+    }
+
+    fn sub_button<'a>(&'a self, label: &str, i: usize) -> Element<'a, Msg> {
+        let on = self.sub == i;
+        let t = say_colored(label, 13.5, if on { Color::WHITE } else { DIM });
+        let b = button(t).padding([3, 8]);
+        let b = if on { b.style(tab_pill) } else { b.style(ghost_glass) };
+        b.on_press(Msg::Sub(i)).into()
+    }
+
+    fn input<'a>(&'a self, hint: usize, value: &'a str, on: fn(String) -> Msg, width: f32) -> Element<'a, Msg> {
+        let h: &'a str = &self.hints[hint];
+        let focus = self.focus.v;
+        let field = text_input(h, value)
+            .on_input(on)
+            .style(move |t: &Theme, s: text_input::Status| field_anim(t, s, focus))
+            .width(Length::Fixed(width));
+        iced::widget::mouse_area(field)
+            .on_press(Msg::FieldFocus(true))
+            .on_release(Msg::FieldFocus(false))
+            .into()
+    }
+
+    fn provider_row<'a>(
+        &'a self,
+        name: &str,
+        phrase: &str,
+        link: &str,
+        colour: Color,
+    ) -> Element<'a, Msg> {
+        let icon = container(Space::new().width(8).height(8)).style(move |_t: &Theme| {
+            container::Style {
+                background: Some(Background::Color(colour)),
+                border: Border {
+                    radius: 4.0.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }
+        });
+        let chip = container(say_colored(phrase, 11.5, colour))
+            .padding([3, 9])
+            .style(move |_t: &Theme| container::Style {
+                background: Some(Background::Color(mix(colour, hex(0x17, 0x1A, 0x20), 0.20))),
+                border: Border {
+                    radius: 999.0.into(),
+                    width: 1.0,
+                    color: mix(colour, hex(0x17, 0x1A, 0x20), 0.62),
+                },
+                ..Default::default()
+            });
+        let anchor = button(say_colored(link, 11.5, Color::from_rgb(0.310, 0.612, 0.976)))
+            .padding([2, 6])
+            .style(ghost_glass);
+        let inner = row![
+            anchor,
+            Space::new().width(10),
+            chip,
+            Space::new().width(10),
+            say("محادثة", 11.5),
+            Space::new().width(10),
+            say(name, 13.5),
+            Space::new().width(10),
+            icon
+        ]
+        .align_y(Alignment::Center);
+        card_row(inner)
+    }
+
+    fn right<'a>(content: impl Into<Element<'a, Msg>>) -> Element<'a, Msg> {
+        container(content)
+            .width(Length::Fill)
+            .align_x(Alignment::End)
+            .into()
+    }
+
+
+
+    fn rtl(&self) -> bool {
+        self.prefs.lang != "en"
+    }
+
+    fn align(&self) -> Alignment {
+        if self.rtl() {
+            Alignment::End
+        } else {
+            Alignment::Start
+        }
+    }
+
+    /// One string, two languages. Every label the shell draws goes through this.
+    fn t(&self, ar: &str, en: &str) -> String {
+        if self.rtl() {
+            ar.to_string()
+        } else {
+            en.to_string()
+        }
+    }
+
+    fn side<'a>(&self, content: impl Into<Element<'a, Msg>>) -> Element<'a, Msg> {
+        container(content)
+            .width(Length::Fill)
+            .align_x(self.align())
+            .into()
+    }
+
+    /// Real vertical movement on hover and press, not just a colour change: the
+    /// control rises 2px under the pointer and sinks 1px while held.
+    fn lifted<'a>(&self, el: Element<'a, Msg>) -> Element<'a, Msg> {
+        let up = ease(self.hover.v) * 2.0 - ease(self.press.v) * 1.0;
+        let top = (3.0 - up).max(0.0);
+        let bottom = up.max(0.0);
+        column![
+            Space::new().height(Length::Fixed(top)),
+            el,
+            Space::new().height(Length::Fixed(bottom))
+        ]
+        .align_x(self.align())
+        .into()
+    }
+
+    fn matches(&self, c: &Cat) -> bool {
+        let q = self.search.trim().to_lowercase();
+        if q.is_empty() {
+            return true;
+        }
+        c.display_name.to_lowercase().contains(&q)
+            || c.id.to_lowercase().contains(&q)
+            || c.category
+                .as_deref()
+                .unwrap_or("")
+                .to_lowercase()
+                .contains(&q)
+    }
+
+    /// The surface he named is the surface the key link opens, so the google row
+    /// reads "Google AI Studio" with Gemini as its second line. Its id stays
+    /// `google`; the data contract does not move.
+    fn shown_name(&self, c: &Cat) -> (String, Option<String>) {
+        if c.id == "google" {
+            (String::from("Google AI Studio"), Some(String::from("Gemini")))
+        } else {
+            (c.display_name.clone(), None)
+        }
+    }
+
+    fn plat(&self, id: &str) -> Option<&Prov> {
+        self.providers.iter().find(|p| p.id == id)
+    }
+
+    fn sel_prov(&self) -> Option<&Prov> {
+        let id = self.sel.as_ref()?;
+        self.providers.iter().find(|p| &p.id == id)
+    }
+
+    fn cat_row<'a>(&'a self, c: &'a Cat) -> Element<'a, Msg> {
+        let state_ok = c.link_state == "verified_key_link";
+        let one_step = c.link_state == "key_route_one_step_short";
+        let colour = if c.verified_page() {
+            OK
+        } else if one_step {
+            WARN
+        } else if state_ok {
+            BLUE
+        } else {
+            DIM
+        };
+        let label = if self.rtl() {
+            link_state_ar(&c.link_state)
+        } else {
+            link_state_en(&c.link_state)
+        };
+        let chip = container(say_colored(label, 11.0, colour))
+            .padding([3, 9])
+            .style(move |_t: &Theme| container::Style {
+                background: Some(Background::Color(mix(colour, hex(0x17, 0x1A, 0x20), 0.20))),
+                border: Border {
+                    radius: 999.0.into(),
+                    width: 1.0,
+                    color: mix(colour, hex(0x17, 0x1A, 0x20), 0.62),
+                },
+                ..Default::default()
+            });
+        let platform_ok = self.plat(&c.id).map(|p| p.callable).unwrap_or(false);
+        let picked = self.sel.as_deref() == Some(c.id.as_str());
+        let pick = button(say_colored(
+            &self.t("اختر", "Select"),
+            11.0,
+            if picked {
+                Color::WHITE
+            } else {
+                Color::from_rgb(0.310, 0.612, 0.976)
+            },
+        ))
+        .padding([2, 6])
+        .style(if picked { tab_pill } else { ghost_glass });
+        // A row can be selected when the engine knows the provider, because that is
+        // what saving a key needs. It used to require the provider to be callable,
+        // which required a key, so no row could ever be selected to receive its
+        // first key. Callable still gates the test call, not the selection.
+        let known = self.plat(&c.id).is_some();
+        let pick = if known {
+            pick.on_press(Msg::Pick(c.id.clone()))
+        } else {
+            pick
+        };
+        let reason = match (&c.not_usable_reason, c.verified_page()) {
+            (Some(r), false) => r.clone(),
+            _ => {
+                if c.verified_page() && !known {
+                    self.t(
+                        "متاح في الكتالوج، لكن المنصة مش عارفة تستقبل مفتاحه دلوقتي",
+                        "usable in the catalogue, but the platform cannot take its key right now",
+                    )
+                } else {
+                    String::new()
+                }
+            }
+        };
+        let link = c
+            .key_link
+            .as_ref()
+            .and_then(|k| k.url.clone().or_else(|| k.final_url.clone()))
+            .unwrap_or_default();
+        let mut bits: Vec<Element<'a, Msg>> = Vec::new();
+        bits.push(pick.into());
+        bits.push(Space::new().width(8).into());
+        bits.push(chip.into());
+        bits.push(Space::new().width(8).into());
+        let (shown, secondary) = self.shown_name(c);
+        bits.push(say(&shown, 12.5).into());
+        if let Some(sub) = secondary {
+            bits.push(Space::new().width(6).into());
+            bits.push(say_colored(&sub, 10.5, DIM).into());
+        }
+        if let Some(p) = self.plat(&c.id) {
+            if p.has_key {
+                bits.push(Space::new().width(8).into());
+                bits.push(say_colored(&self.t("مفتاح محفوظ", "key stored"), 10.5, OK).into());
+            }
+        }
+        if !link.is_empty() && c.verified_page() {
+            bits.push(Space::new().width(8).into());
+            bits.push(say_colored(&link, 10.5, hex(0x4F, 0x9C, 0xF9)).into());
+        }
+        let row1 = Row::with_children(bits)
+            .spacing(0)
+            .align_y(Alignment::Center);
+        let mut lines: Vec<Element<'a, Msg>> = vec![row1.into()];
+        if c.verified_page() {
+            // Page evidence, not integration evidence. Said on the row itself.
+            let tested = c.evidence.as_ref().map(|e| e.live_tested).unwrap_or(false);
+            let note = if tested {
+                self.t("اتجرّب نداء حقيقي", "a real call was tested")
+            } else {
+                self.t(
+                    "الصفحة متأكدة، لكن النداء نفسه لسه ما اتجربش",
+                    "page confirmed, the call itself has not been tested",
+                )
+            };
+            lines.push(say_colored(&note, 10.5, if tested { OK } else { WARN }).into());
+        }
+        if let Some(note) = c.key_link.as_ref().and_then(|k| k.domain_note.clone()) {
+            lines.push(say_colored(&note, 10.5, DIM).into());
+        }
+        // What was actually seen at the key link, in the pack's own words. A
+        // gated login is shown as a gated login, never as a keys screen.
+        if let Some(k) = c.key_link.as_ref() {
+            if c.verified_page() || one_step {
+                let title = k.page_title.clone().unwrap_or_default();
+                let kind = k.page_type.clone().unwrap_or_default();
+                if !title.is_empty() || !kind.is_empty() {
+                    lines.push(say_colored(&format!("{} · {}", kind, title), 10.5, DIM).into());
+                }
+                if k.page_type.as_deref() == Some("key_page_gated") {
+                    if let Some(ev) = &k.evidence_sentence {
+                        let short: String = ev.chars().take(190).collect();
+                        lines.push(say_colored(&short, 10.0, hex(0x7C, 0x86, 0x99)).into());
+                    }
+                }
+            }
+        }
+        if !reason.is_empty() {
+            lines.push(say_colored(&reason, 10.5, DIM).into());
+        }
+        // Documented key process, but no confirmed key page: one honest line of
+        // context, and the row stays exactly as unusable as it was.
+        if !c.verified_page() {
+            if let Some(d) = &c.key_docs {
+                let url = d.url.clone().unwrap_or_default();
+                let line = if self.rtl() {
+                    format!("فيه توثيق لإنشاء المفاتيح (مش صفحة مفاتيح متأكدة): {}", url)
+                } else {
+                    format!("documented key process, not a confirmed key page: {}", url)
+                };
+                lines.push(say_colored(&line, 10.5, hex(0x8A, 0x93, 0xA6)).into());
+            }
+        }
+        let probe = c
+            .route_probe
+            .clone()
+            .or_else(|| c.key_link.as_ref().and_then(|k| k.route_probe.clone()));
+        if let Some(pr) = probe {
+            let url = pr.url.clone().unwrap_or_default();
+            let date = pr.date_checked.clone().unwrap_or_default();
+            let note = pr.note.clone().unwrap_or_default();
+            let head = if self.rtl() {
+                format!("الطريق ده اتفحص \u{2066}{}\u{2069}: مش صفحة مفاتيح", date)
+            } else {
+                format!("route checked {}: not a key page", date)
+            };
+            lines.push(say_colored(&head, 10.5, WARN).into());
+            if !url.is_empty() {
+                lines.push(say_colored(&url, 10.0, hex(0x8A, 0x93, 0xA6)).into());
+            }
+            if !note.is_empty() {
+                let short: String = note.chars().take(200).collect();
+                lines.push(say_colored(&short, 10.0, hex(0x7C, 0x86, 0x99)).into());
+            }
+        }
+        card_row(
+            Column::with_children(lines)
+                .spacing(3)
+                .align_x(self.align()),
+        )
+    }
+
+
+
+    fn bubble<'a>(&'a self, b: &'a Bubble) -> Element<'a, Msg> {
+        let mine = b.mine;
+        let colour = if b.failed {
+            hex(0xF8, 0x71, 0x71)
+        } else if mine {
+            hex(0xE6, 0xEE, 0xFF)
+        } else {
+            hex(0xE7, 0xEA, 0xEF)
+        };
+        let fill = if mine {
+            Color::from_rgba(0.231, 0.510, 0.965, 0.30)
+        } else {
+            Color::from_rgba(1.0, 1.0, 1.0, 0.07)
+        };
+        let shown = if b.streaming {
+            format!("{}▍", b.text)
+        } else {
+            b.text.clone()
+        };
+        // The reply is markdown, so it is laid out as blocks rather than one
+        // run of raw text. A user's own message is painted as typed.
+        let mut inner: Vec<Element<'a, Msg>> = vec![if mine {
+            say_colored(&shown, 12.5, colour).into()
+        } else {
+            self.md_view(shown.clone(), colour)
+        }];
+        if !b.files.is_empty() {
+            inner.push(
+                say_colored(
+                    &format!("{} {}", self.t("مرفق:", "attached:"), ltr(&b.files.join("، "))),
+                    10.0,
+                    DIM,
+                )
+                .into(),
+            );
+        }
+        let card = container(Column::with_children(inner).spacing(2).align_x(self.align()))
+            .padding([8, 11])
+            .max_width(520.0)
+            .style(move |_t: &Theme| container::Style {
+                background: Some(Background::Color(fill)),
+                border: Border {
+                    radius: 10.0.into(),
+                    width: 1.0,
+                    color: if mine {
+                        Color::from_rgba(0.231, 0.510, 0.965, 0.45)
+                    } else {
+                        Color::from_rgba(1.0, 1.0, 1.0, 0.10)
+                    },
+                },
+                ..Default::default()
+            });
+        // The user's own words sit on the reading side of the window, the
+        // model's on the other, and that swaps with the language direction.
+        let at_end = if self.rtl() { mine } else { !mine };
+        container(card).width(Length::Fill).align_x(if at_end {
+            Alignment::End
+        } else {
+            Alignment::Start
+        }).into()
+    }
+
+    fn workspace_tab<'a>(&'a self) -> Vec<Element<'a, Msg>> {
+        let mut items: Vec<Element<'a, Msg>> = Vec::new();
+        items.push(self.side(say(
+            &self.t("مساحة واحدة: تكتب، تُرفق، وتُرسل", "One workspace: write, attach, send"),
+            13.0,
+        )));
+
+        // Which model answers. Every chip here is a provider the engine itself
+        // reports as configured; the count and the names come from the engine.
+        let configured: Vec<Prov> = self
+            .providers
+            .iter()
+            .filter(|p| p.has_key || p.configured)
+            .cloned()
+            .collect();
+        let mut mrow: Vec<Element<'a, Msg>> = Vec::new();
+        mrow.push(say_colored(&self.t("النموذج:", "Model:"), 11.5, DIM).into());
+        mrow.push(Space::new().width(6).into());
+        if configured.is_empty() && self.prefs.provider.is_empty() {
+            mrow.push(
+                say_colored(
+                    &self.t(
+                        "مفيش مزوّد مهيّأ في المحرك — سجّل مفتاح الأول",
+                        "no provider is configured in the engine — register a key first",
+                    ),
+                    11.0,
+                    WARN,
+                )
+                .into(),
+            );
+            mrow.push(Space::new().width(8).into());
+            mrow.push(
+                button(say(&self.t("افتح المفاتيح", "Open keys"), 11.0))
+                    .padding([2, 8])
+                    .style(ghost_glass)
+                    .on_press(Msg::Tab(1))
+                    .into(),
+            );
+        } else if configured.is_empty() {
+            // A model chosen by hand, which the engine does not list: said plainly,
+            // with the reason it can still be sent (no key needed) or not.
+            mrow.push(
+                say_colored(
+                    &self.t(
+                        "مختار يدوياً، مش من قائمة المحرك",
+                        "chosen by hand, not from the engine's list",
+                    ),
+                    11.0,
+                    WARN,
+                )
+                .into(),
+            );
+            mrow.push(Space::new().width(6).into());
+            mrow.push(
+                say_colored(
+                    &if self.prefs.keyless {
+                        self.t("بلا مفتاح", "no key needed").to_string()
+                    } else {
+                        self.t("يحتاج مفتاح", "needs a key").to_string()
+                    },
+                    11.0,
+                    if self.prefs.keyless { OK } else { WARN },
+                )
+                .into(),
+            );
+        } else {
+            for p in configured.iter().take(4) {
+                let on = self.prefs.provider == p.id;
+                mrow.push(
+                    button(say_colored(&p.name, 11.0, if on { Color::WHITE } else { DIM }))
+                        .padding([2, 8])
+                        .style(if on { tab_pill } else { ghost_glass })
+                        .on_press(Msg::ModelProvider(p.id.clone()))
+                        .into(),
+                );
+                mrow.push(Space::new().width(4).into());
+            }
+        }
+        mrow.push(Space::new().width(8).into());
+        mrow.push(
+            say_colored(
+                &format!(
+                    "{} {} / {}",
+                    self.t("المختار:", "selected:"),
+                    if self.prefs.provider.is_empty() {
+                        "—"
+                    } else {
+                        self.prefs.provider.as_str()
+                    },
+                    if self.prefs.model.is_empty() {
+                        "—"
+                    } else {
+                        self.prefs.model.as_str()
+                    }
+                ),
+                10.5,
+                if self.prefs.provider.is_empty() { WARN } else { DIM },
+            )
+            .into(),
+        );
+        items.push(
+            self.side(Row::with_children(mrow).align_y(Alignment::Center)),
+        );
+
+        // Transcript.
+        let mut lines: Vec<Element<'a, Msg>> = Vec::new();
+        if self.msgs.is_empty() {
+            lines.push(self.side(say_colored(
+                &self.t(
+                    "لا رسائل بعد. اكتب تحت، وأرفق صورة أو رسماً أو ملفاً لو أردت.",
+                    "No messages yet. Write below, attach an image, a drawing or a file if you want.",
+                ),
+                12.0,
+                DIM,
+            )));
+        }
+        for b in self.msgs.iter() {
+            lines.push(self.bubble(b));
+        }
+        let lines_col = Column::with_children(lines)
+            .spacing(7)
+            .width(Length::Fill)
+            .align_x(self.align());
+        items.push(
+            container(self.scrolled_dot(0, lines_col.into()))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .padding([8, 10])
+                .style(card_soft)
+                .into(),
+        );
+
+        // Attachments: picked from a real file list, shown with their own picture
+        // where there is one, each removable, and sent as bytes.
+        let mut attach_row: Vec<Element<'a, Msg>> = Vec::new();
+        attach_row.push(
+            button(say(&self.t("أرفق ملف", "Attach a file"), 12.5))
+                .padding([4, 12])
+                .style(ghost_glass)
+                .on_press(Msg::PickerOpen)
+                .into(),
+        );
+        attach_row.push(Space::new().width(8).into());
+        let attach_hint = self.t("أو اكتب المسار هنا", "or type a path here");
+        let attach_focus = self.focus.v;
+        attach_row.push(
+            text_input(attach_hint.as_str(), &self.attach_in)
+                .on_input(Msg::AttachIn)
+                .on_submit(Msg::AddAttach)
+                .style(move |t: &Theme, st: text_input::Status| field_anim(t, st, attach_focus))
+                .width(Length::Fixed(240.0))
+                .into(),
+        );
+        attach_row.push(Space::new().width(8).into());
+        attach_row.push(
+            button(say(&self.t("أضف", "Add"), 12.5))
+                .padding([4, 10])
+                .style(ghost_glass)
+                .on_press(Msg::AddAttach)
+                .into(),
+        );
+        attach_row.push(Space::new().width(12).into());
+        let total: u64 = self.att.iter().map(|a| a.size).sum();
+        attach_row.push(
+            say_colored(
+                &format!(
+                    "{} {} · {}",
+                    self.t("مرفق", "attached"),
+                    ltr(&format!("{}/{}", self.att.len(), MAX_ATT)),
+                    ltr(&human_size(total))
+                ),
+                11.0,
+                if total > MAX_ATT_BYTES { WARN } else { DIM },
+            )
+            .into(),
+        );
+        items.push(self.side(
+            Row::with_children(attach_row)
+                .spacing(0)
+                .align_y(Alignment::Center),
+        ));
+
+        if !self.att.is_empty() {
+            let mut cards: Vec<Element<'a, Msg>> = Vec::new();
+            for (i, a) in self.att.iter().enumerate() {
+                let thumb: Element<'a, Msg> = match a.kind {
+                    AttKind::Image => {
+                        iced::widget::image(iced::widget::image::Handle::from_path(&a.path))
+                            .width(36)
+                            .height(36)
+                            .content_fit(iced::ContentFit::Cover)
+                            .into()
+                    }
+                    _ => container(say_colored(&a.ext.to_uppercase(), 10.0, DIM))
+                        .width(36)
+                        .height(36)
+                        .align_x(Alignment::Center)
+                        .align_y(Alignment::Center)
+                        .style(card_soft)
+                        .into(),
+                };
+                cards.push(
+                    container(
+                        row![
+                            button(say_colored("✕", 12.0, Color::WHITE))
+                                .padding([2, 7])
+                                .style(ghost_glass)
+                                .on_press(Msg::DropAttach(i)),
+                            Space::new().width(8),
+                            column![
+                                say(&a.name, 11.5),
+                                say_colored(
+                                    &format!("{} · {}", a.ext.to_uppercase(), human_size(a.size)),
+                                    10.0,
+                                    DIM
+                                )
+                            ]
+                            .spacing(1)
+                            .align_x(self.align()),
+                            Space::new().width(8),
+                            thumb,
+                        ]
+                        .align_y(Alignment::Center),
+                    )
+                    .width(Length::Shrink)
+                    .padding([4, 8])
+                    .style(card_soft)
+                    .into(),
+                );
+            }
+            items.push(self.side(
+                Column::with_children(cards).spacing(3).align_x(self.align()),
+            ));
+        }
+        if !self.attach_err.is_empty() {
+            items.push(self.side(say_colored(&self.attach_err, 11.0, WARN)));
+        }
+
+        // Composer.
+        let focus_k = self.focus.v;
+        let lift_k = self.hover.v;
+        let press_k = self.press.v;
+        let composer_field = text_input(
+            &self.t("اكتب رسالتك…", "Type your message…"),
+            &self.chatbox,
+        )
+        .on_input(Msg::Chat)
+        .on_submit(Msg::Send)
+        .style(move |t: &Theme, st: text_input::Status| field_anim(t, st, focus_k))
+        .width(Length::Fill);
+        let send = button(say(&self.t("أرسل", "Send"), 13.0))
+            .padding([7, 16])
+            .style(move |t: &Theme, st: button::Status| {
+                primary_glass_anim(t, st, lift_k, press_k)
+            });
+        let send = if self.chat_busy || self.chatbox.trim().is_empty() {
+            send
+        } else {
+            send.on_press(Msg::Send)
+        };
+        items.push(self.side(
+            row![
+                send,
+                Space::new().width(8),
+                iced::widget::mouse_area(composer_field)
+                    .on_press(Msg::FieldFocus(true))
+                    .on_release(Msg::FieldFocus(false))
+            ]
+            .align_y(Alignment::Center),
+        ));
+        if self.chat_busy {
+            let (secs, chars, gap) = {
+                let st = self.stream.lock().unwrap();
+                let now = std::time::Instant::now();
+                (
+                    st.started.map(|t| now.duration_since(t).as_secs_f32()).unwrap_or(0.0),
+                    st.chars,
+                    st.last.map(|t| now.duration_since(t).as_secs_f32()),
+                )
+            };
+            // The bar moves on time as well as on text. Once the engine streams
+            // at the model's pace, a long wait with no deltas would otherwise
+            // leave the bar frozen and read as a hang.
+            let by_text = 0.10 + chars as f32 / 4000.0;
+            let by_time = 0.10 + secs / 45.0;
+            let val = by_text.max(by_time).min(0.94);
+            let line: String = match (chars, gap) {
+                (0, _) => format!(
+                    "{} {}",
+                    self.t(
+                        "اتبعت، مستني أول حرف…",
+                        "Sent, waiting for the first character…"
+                    ),
+                    ltr(&format!("{:.0}ث", secs))
+                ),
+                (_, Some(g)) if g >= 3.0 => format!(
+                    "{} {}",
+                    self.t(
+                        "المزوّد ساكت شوية، لسه مستني…",
+                        "quiet for a moment, still waiting…"
+                    ),
+                    ltr(&format!("{:.0}ث", g))
+                ),
+                _ => self.t("بيوصل دلوقتي", "arriving now").to_string(),
+            };
+            items.push(self.side(
+                row![
+                    progress_bar(0.0..=1.0, val)
+                        .length(Length::Fixed(200.0))
+                        .girth(5.0)
+                        .style(progress_style),
+                    Space::new().width(10),
+                    say_colored(
+                        &format!("{} {} ث · {} حرف", line, ltr(&format!("{:.1}", secs)), ltr(&chars.to_string())),
+                        11.0,
+                        DIM
+                    ),
+                ]
+                .align_y(Alignment::Center),
+            ));
+        }
+        items
+    }
+
+    fn keys_tab_live<'a>(&'a self) -> Vec<Element<'a, Msg>> {
+        let ok = self.sess.is_some();
+        let refresh = button(say(&self.t("أعد قراءة المنصة", "Reload platform"), 12.0))
+            .padding([4, 10])
+            .style(ghost_glass)
+            .on_press(Msg::Platform);
+        let matched = self.cat.iter().filter(|c| self.matches(c)).count();
+        let n = |st: &str| self.cat.iter().filter(|c| c.link_state == st).count();
+        // Page evidence only. These numbers say what was seen on a page, and the
+        // word "usable" is never used for them.
+        let count = say_colored(
+            &format!(
+                "{} {} / {} · {} {} · {} {} · {} {} · {} {}",
+                self.t("معروض", "shown"),
+                matched,
+                self.cat.len(),
+                self.t("صفحة مفاتيح متأكدة", "verified key page"),
+                n("verified_key_link"),
+                self.t("ناقص خطوة", "one step short"),
+                n("key_route_one_step_short"),
+                self.t("الموقع بس", "homepage only"),
+                n("homepage_only"),
+                self.t("مفيش لينك", "no link"),
+                n("no_link"),
+            ),
+            10.5,
+            DIM,
+        );
+        // The third number is the platform's, not the pack's: how many providers
+        // the program can actually call right now.
+        let can_call = self.providers.iter().filter(|p| p.callable).count();
+        let call_line = if self.sess.is_some() {
+            say_colored(
+                &format!(
+                    "{} {} {}",
+                    self.t("البرنامج يقدر يكلّم", "the program can call"),
+                    can_call,
+                    self.t("مزوّد دلوقتي (من قائمة المنصة)", "providers right now (from the platform)"),
+                ),
+                11.0,
+                if can_call > 0 { OK } else { WARN },
+            )
+        } else {
+            say_colored(
+                &self.t(
+                    "عدد المزوّدين القابلين للنداء غير معروف: المنصة مش متاحة",
+                    "number of callable providers unknown: the platform is not available",
+                ),
+                11.0,
+                WARN,
+            )
+        };
+        if let Some(e) = &self.cat_err {
+            return vec![
+                self.side(say_colored(
+                    &format!("{}: {}", self.t("ملف الكتالوج لم يُقرأ", "catalogue file did not parse"), e),
+                    12.0,
+                    WARN,
+                )),
+            ];
+        }
+        let head = self.side(
+            row![
+                refresh,
+                Space::new().width(10),
+                count,
+                Space::new().width(Length::Fill),
+                self.input(6, &self.search, Msg::Search, 300.0)
+            ]
+            .align_y(Alignment::Center),
+        );
+
+        // Panel for the selected provider.
+        let mut panel: Vec<Element<'a, Msg>> = Vec::new();
+        match self.sel.as_ref().and_then(|id| self.cat.iter().find(|c| &c.id == id)) {
+            Some(c) => {
+                let platform = self.plat(&c.id);
+                let known = platform.is_some();
+                let callable = platform.map(|p| p.callable).unwrap_or(false);
+                let has_key = platform.map(|p| p.has_key).unwrap_or(false);
+                let (shown, secondary) = self.shown_name(c);
+                panel.push(say(&shown, 15.0).into());
+                if let Some(sub) = secondary {
+                    panel.push(say_colored(&sub, 11.0, DIM).into());
+                }
+                let state = if self.rtl() {
+                    link_state_ar(&c.link_state)
+                } else {
+                    link_state_en(&c.link_state)
+                };
+                let link = c
+                    .key_link
+                    .as_ref()
+                    .and_then(|k| k.url.clone().or_else(|| k.final_url.clone()))
+                    .unwrap_or_default();
+                panel.push(say_colored(&format!("{} · {}", state, link), 11.0, DIM).into());
+                if !c.verified_page() {
+                    if let Some(r) = &c.not_usable_reason {
+                        panel.push(say_colored(r, 11.0, WARN).into());
+                    }
+                }
+                let focus = self.focus.v;
+                let field = text_input("", &self.keyin)
+                    .on_input(Msg::KeyIn)
+                    .secure(true)
+                    .style(move |t: &Theme, s: text_input::Status| field_anim(t, s, focus))
+                    .width(Length::Fill);
+                panel.push(
+                    iced::widget::mouse_area(field)
+                        .on_press(Msg::FieldFocus(true))
+                        .on_release(Msg::FieldFocus(false))
+                        .into(),
+                );
+                let lift = self.hover.v;
+                let press = self.press.v;
+                let save = button(say(&self.t("احفظ المفتاح", "Save key"), 13.0))
+                    .padding([6, 14])
+                    .style(move |t: &Theme, s: button::Status| primary_glass_anim(t, s, lift, press));
+                let save = if self.busy || !known {
+                    save
+                } else {
+                    save.on_press(Msg::SaveKey)
+                };
+                let test = button(say(&self.t("اختبر الاتصال", "Test call"), 13.0))
+                    .padding([6, 14])
+                    .style(ghost_glass);
+                let test = if self.busy || !callable || !has_key {
+                    test
+                } else {
+                    test.on_press(Msg::TestCall)
+                };
+                panel.push(
+                    row![test, Space::new().width(10), self.lifted(save.into())]
+                        .align_y(Alignment::Center)
+                        .into(),
+                );
+                panel.push(say_colored(&self.keyline, 11.0, DIM).into());
+                if !self.testline.is_empty() {
+                    panel.push(say_colored(&self.testline, 11.5, OK).into());
+                }
+            }
+            None => panel.push(
+                say_colored(
+                    &self.t(
+                        "اختر مزوّد من القائمة. الصفوف اللي ملهاش لينك مفاتيح متأكد مش بتتختار.",
+                        "Choose a provider. Rows without a verified key link cannot be selected.",
+                    ),
+                    11.5,
+                    DIM,
+                )
+                .into(),
+            ),
+        }
+        let panel_col = Column::with_children(panel)
+            .spacing(7)
+            .width(Length::Fill)
+            .align_x(self.align());
+
+        // The catalogue itself. Capped so a 446-row list still scrolls smoothly;
+        // the count above always states how many matched in total.
+        const CAP: usize = 120;
+        let mut rows: Vec<Element<'a, Msg>> = Vec::new();
+        for c in self.cat.iter().filter(|c| self.matches(c)).take(CAP) {
+            rows.push(self.side(self.cat_row(c)));
+        }
+        if matched > CAP {
+            rows.push(self.side(say_colored(
+                &self.t(
+                    "القائمة محدودة بـ120 صف — استخدم البحث للوصول للباقي",
+                    "list capped at 120 rows, use search to reach the rest",
+                ),
+                10.5,
+                DIM,
+            )));
+        }
+        let rows_col = Column::with_children(rows)
+            .spacing(5)
+            .width(Length::Fill)
+            .align_x(self.align());
+        let list_col = container(self.scrolled_dot(1, rows_col.into()))
+            .width(Length::Fill)
+            .height(Length::Fill);
+
+        let body = row![
+            container(panel_col)
+                .width(Length::Fixed(340.0))
+                .height(Length::Fill)
+                .padding([10, 12])
+                .style(card_soft),
+            Space::new().width(12),
+            container(list_col)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .padding([8, 8])
+                .style(card_soft)
+        ]
+        .height(Length::Fill)
+        .align_y(Alignment::Start);
+
+        vec![
+            self.side(say_colored(
+                &self.platform_line,
+                12.0,
+                if ok { OK } else { WARN },
+            )),
+            self.side(call_line),
+            head,
+            container(body)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into(),
+        ]
+    }
+
+    fn keys_tab<'a>(&'a self) -> Vec<Element<'a, Msg>> {
+        let subs = ["الفحص", "المفتاح المحفوظ", "المزوّدون"];
+        let strip_items: Vec<Element<'a, Msg>> = subs
+            .iter()
+            .enumerate()
+            .map(|(k, s)| self.sub_button(s, 2 - k))
+            .collect();
+        let strip = Row::with_children(strip_items)
+            .spacing(6)
+            .align_y(Alignment::Center);
+        let mut rows: Vec<Element<'a, Msg>> = Vec::new();
+        rows.push(self.side(self.provider_row("Groq", "صفحة مفاتيح موثَّقة", "صفحة المفاتيح ↗", OK)));
+        rows.push(self.side(self.provider_row("OpenAI", "صفحة مفاتيح موثَّقة", "صفحة المفاتيح ↗", OK)));
+        rows.push(self.side(self.provider_row("Cerebras", "مسار المفتاح وراء تسجيل دخول", "الموقع الرسمي ↗", WARN)));
+        rows.push(self.side(self.provider_row("Typhoon", "الموقع الرسمي بس", "الموقع الرسمي ↗", DIM)));
+        let rows_col = Column::with_children(rows)
+            .spacing(6)
+            .width(Length::Fill)
+            .align_x(Alignment::End);
+        vec![
+            self.side(strip),
+            self.side(say("اختر مزوّد", 13.5)),
+            self.side(self.input(6, &self.note, Msg::Note, 520.0)),
+            container(scrollable(rows_col).height(Length::Fixed(170.0)))
+                .width(Length::Fill)
+                .align_x(Alignment::End)
+                .into(),
+            self.side(say_colored("لا اسم نموذج بعد", 14.0, DIM)),
+            self.side(say("gsk_ ••••••••••••••••••••••••••••••••", 13.0)),
+            self.side(say_colored("المفتاح المحفوظ: البصمة والتسمية بس، ولا تعرض مرة أخرى.", 12.0, DIM)),
+            self.side(say_colored("البصمة a1b2c3d4 · لم يُفحص بعد", 12.0, DIM)),
+            self.side(
+                row![
+                    {
+                        let lift = self.hover.v;
+                        let press = self.press.v;
+                        iced::widget::mouse_area(
+                            button(say("أضف المفتاح", 13.5))
+                                .style(move |t: &Theme, s: button::Status| primary_glass_anim(t, s, lift, press))
+                                .on_press(Msg::Noop),
+                        )
+                        .on_enter(Msg::PrimaryEnter)
+                        .on_exit(Msg::PrimaryExit)
+                        .on_press(Msg::PrimaryPress(true))
+                        .on_release(Msg::PrimaryPress(false))
+                    },
+                    Space::new().width(6.0),
+                    button(say("افحص المفتاح", 13.5)).style(ghost_glass).on_press(Msg::Noop),
+                    Space::new().width(6.0),
+                    button(say("بدّل المفتاح", 13.5)).style(dead_glass),
+                ]
+                .align_y(Alignment::Center),
+            ),
+        ]
+    }
+
+    // -----------------------------------------------------------------------
+    // The arena: one request, three or five models, each answer in its own
+    // column, and the run the engine records. The count is the engine's rule,
+    // not ours: it refuses anything but 3 or 5, and the shell says so first.
+    // -----------------------------------------------------------------------
+    fn arena_tab<'a>(&'a self) -> Vec<Element<'a, Msg>> {
+        let mut items: Vec<Element<'a, Msg>> = Vec::new();
+        items.push(self.side(say_colored(
+            &self.t(
+                "نفس الطلب لكل النماذج، كل جواب في عموده، والجولة بتتسجل عند المحرك.",
+                "One request to every model, each answer in its own column, and the run is recorded by the engine.",
+            ),
+            12.5,
+            DIM,
+        )));
+        let mut crow: Vec<Element<'a, Msg>> = Vec::new();
+        crow.push(say_colored(&self.t("عدد النماذج:", "models:"), 12.0, DIM).into());
+        for n in [3usize, 5] {
+            let on = self.arena_count == n;
+            crow.push(Space::new().width(6).into());
+            crow.push(
+                button(say_colored(&n.to_string(), 12.5, if on { Color::WHITE } else { DIM }))
+                    .padding([3, 12])
+                    .style(if on { tab_pill } else { ghost_glass })
+                    .on_press(Msg::ArenaCount(n))
+                    .into(),
+            );
+        }
+        crow.push(Space::new().width(12).into());
+        crow.push(
+            say_colored(
+                &self.t(
+                    "المحرك يرفض أي عدد غير 3 أو 5",
+                    "the engine refuses any count other than 3 or 5",
+                ),
+                10.5,
+                DIM,
+            )
+            .into(),
+        );
+        crow.push(Space::new().width(10).into());
+        crow.push(
+            say_colored(
+                &format!(
+                    "{} {}",
+                    self.t("مهيّأ في المحرك:", "configured in the engine:"),
+                    self.providers
+                        .iter()
+                        .filter(|p| p.has_key || p.configured)
+                        .count()
+                ),
+                10.5,
+                DIM,
+            )
+            .into(),
+        );
+        items.push(self.side(Row::with_children(crow).align_y(Alignment::Center)));
+
+        // The slots. Each is a model name and the provider it goes to.
+        let mut slots: Vec<Element<'a, Msg>> = Vec::new();
+        for i in 0..self.arena_count {
+            let sl = &self.arena_slots[i];
+            let mut r: Vec<Element<'a, Msg>> = Vec::new();
+            r.push(say_colored(&format!("{}.", i + 1), 11.5, DIM).into());
+            r.push(Space::new().width(6).into());
+            let f1 = self.focus.v;
+            r.push(
+                text_input("model", &sl.model)
+                    .on_input(move |v| Msg::ArenaModel(i, v))
+                    .style(move |t: &Theme, st: text_input::Status| field_anim(t, st, f1))
+                    .width(Length::Fixed(220.0))
+                    .into(),
+            );
+            r.push(Space::new().width(6).into());
+            let f2 = self.focus.v;
+            r.push(
+                text_input(
+                    &self.t("المزوّد", "provider"),
+                    &sl.provider,
+                )
+                .on_input(move |v| Msg::ArenaProvider(i, v))
+                .style(move |t: &Theme, st: text_input::Status| field_anim(t, st, f2))
+                .width(Length::Fixed(130.0))
+                .into(),
+            );
+            slots.push(self.side(Row::with_children(r).align_y(Alignment::Center)));
+        }
+        items.extend(slots);
+
+        let f3 = self.focus.v;
+        items.push(self.side(
+            row![
+                button(say(&self.t("شغّل الجولة", "Run the arena"), 12.5))
+                    .padding([5, 14])
+                    .style(ghost_glass)
+                    .on_press(Msg::ArenaGo),
+                Space::new().width(8),
+                text_input(
+                    &self.t("الطلب اللي هيتبعت لكل النماذج", "the request every model gets"),
+                    &self.arena_req,
+                )
+                .on_input(Msg::ArenaReq)
+                .on_submit(Msg::ArenaGo)
+                .style(move |t: &Theme, st: text_input::Status| field_anim(t, st, f3))
+                .width(Length::Fill),
+            ]
+            .align_y(Alignment::Center),
+        ));
+        if !self.arena_status.is_empty() {
+            items.push(self.side(say_colored(
+                &self.arena_status,
+                11.0,
+                if self.arena_busy { DIM } else { WARN },
+            )));
+        }
+        if self.arena_busy {
+            items.push(self.side(
+                row![
+                    progress_bar(0.0..=1.0, 0.35)
+                        .length(Length::Fixed(180.0))
+                        .girth(5.0)
+                        .style(progress_style),
+                    Space::new().width(8),
+                    say_colored(
+                        &self.t(
+                            "كل نموذج بيجاوب، وبعدها بيراجع جواب التاني",
+                            "each model answers, then reviews the others",
+                        ),
+                        10.5,
+                        DIM,
+                    ),
+                ]
+                .align_y(Alignment::Center),
+            ));
+        }
+
+        // Results: one column per model, in the engine's own order.
+        if let Some(run) = &self.arena_run {
+            if let Some(arena) = run.get("arena") {
+                let strongest = arena
+                    .get("strongest")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("");
+                let winner = arena
+                    .pointer("/judge/winner")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or(strongest);
+                let why = arena
+                    .pointer("/judge/reasons")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("");
+                let short: String = why.chars().take(160).collect();
+                items.push(self.side(say_colored(
+                    &format!(
+                        "{} {} — {}",
+                        self.t("الأقوى:", "strongest:"),
+                        winner,
+                        short
+                    ),
+                    11.0,
+                    OK,
+                )));
+            }
+            let mut cols: Vec<Element<'a, Msg>> = Vec::new();
+            if let Some(models) = run.get("models").and_then(|x| x.as_array()) {
+                for (idx, m) in models.iter().enumerate() {
+                    let name = m.get("name").and_then(|x| x.as_str()).unwrap_or("");
+                    let out = m.get("output").and_then(|x| x.as_str()).unwrap_or("");
+                    let err = m
+                        .get("error")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let mut body: Vec<Element<'a, Msg>> = vec![say(&name.to_string(), 12.0).into()];
+                    if !err.is_empty() {
+                        body.push(say_colored(&err, 10.5, hex(0xF8, 0x71, 0x71)).into());
+                    } else {
+                        body.push(
+                            self.scrolled_dot(5 + idx, say_colored(out, 11.0, hex(0xE7, 0xEA, 0xEF)).into()),
+                        );
+                    }
+                    cols.push(
+                        container(Column::with_children(body).spacing(4))
+                            .width(Length::Fill)
+                            .height(Length::Fill)
+                            .padding([8, 10])
+                            .style(card_soft)
+                            .into(),
+                    );
+                    cols.push(Space::new().width(6).into());
+                }
+            }
+            items.push(
+                container(
+                    Row::with_children(cols)
+                        .height(Length::Fill)
+                        .align_y(Alignment::Start),
+                )
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into(),
+            );
+        }
+        items
+    }
+
+    // -----------------------------------------------------------------------
+    // Logs and memory: the engine's own collector. Sessions on one side, every
+    // record of the chosen one on the other, with what ran, when, on which
+    // model, and what came back.
+    // -----------------------------------------------------------------------
+    fn logs_tab<'a>(&'a self) -> Vec<Element<'a, Msg>> {
+        let mut items: Vec<Element<'a, Msg>> = Vec::new();
+        items.push(self.side(
+            row![
+                button(say(&self.t("اقرأ السجل", "Read the log"), 12.0))
+                    .padding([4, 12])
+                    .style(ghost_glass)
+                    .on_press(Msg::LogsLoad),
+                Space::new().width(10),
+                say_colored(&self.log_line, 11.0, DIM),
+                Space::new().width(Length::Fill),
+                say_colored(
+                    &format!(
+                        "{} {}",
+                        self.t("الجلسة:", "session:"),
+                        if self.log_sel.is_empty() {
+                            self.t("الكل", "all")
+                        } else {
+                            ltr(&self.log_sel)
+                        }
+                    ),
+                    10.5,
+                    DIM,
+                ),
+            ]
+            .align_y(Alignment::Center),
+        ));
+
+        let mut sess: Vec<Element<'a, Msg>> = Vec::new();
+        sess.push(
+            button(say_colored(&self.t("كل الجلسات", "all sessions"), 11.0, Color::WHITE))
+                .padding([3, 9])
+                .style(if self.log_sel.is_empty() { tab_pill } else { ghost_glass })
+                .on_press(Msg::LogOpen(String::new()))
+                .into(),
+        );
+        for s in self.log_sessions.iter() {
+            let id = s.get("session_id").and_then(|x| x.as_str()).unwrap_or("");
+            let replies = s.get("replies").and_then(|x| x.as_u64()).unwrap_or(0);
+            let records = s.get("records").and_then(|x| x.as_u64()).unwrap_or(0);
+            let on = self.log_sel == id;
+            sess.push(
+                button(say_colored(
+                    &format!("{} · {} رد · {} سجل", ltr(id), replies, records),
+                    10.5,
+                    if on { Color::WHITE } else { DIM },
+                ))
+                .padding([2, 8])
+                .style(if on { tab_pill } else { ghost_glass })
+                .on_press(Msg::LogOpen(id.to_string()))
+                .into(),
+            );
+        }
+        let sess_col = container(self.scrolled_dot(
+            4,
+            Column::with_children(sess).spacing(3).into(),
+        ))
+        .width(Length::Fixed(230.0))
+        .height(Length::Fill)
+        .padding([8, 8])
+        .style(card_soft);
+
+        let mut rows: Vec<Element<'a, Msg>> = Vec::new();
+        if self.log_records.is_empty() {
+            rows.push(self.side(say_colored(
+                &self.t(
+                    "مفيش سجلات لسه. أول محادثة أو جولة بتظهر هنا.",
+                    "No records yet. The first chat or arena run appears here.",
+                ),
+                11.0,
+                DIM,
+            )));
+        }
+        for r in self.log_records.iter().rev().take(120) {
+            let ts = r.get("ts").and_then(|x| x.as_str()).unwrap_or("");
+            let kind = r.get("kind").and_then(|x| x.as_str()).unwrap_or("");
+            let model = r.get("model").and_then(|x| x.as_str()).unwrap_or("");
+            let provider = r.get("provider").and_then(|x| x.as_str()).unwrap_or("");
+            let text = r.get("text").and_then(|x| x.as_str()).unwrap_or("");
+            let short: String = text.chars().take(220).collect();
+            let colour = match kind {
+                "reply" => OK,
+                "chat_request" => BLUE,
+                _ => DIM,
+            };
+            let head = format!(
+                "{} · {} · {}{}",
+                ltr(ts),
+                kind,
+                provider,
+                if model.is_empty() {
+                    String::new()
+                } else {
+                    format!(" / {}", model)
+                }
+            );
+            let mut cell: Vec<Element<'a, Msg>> = vec![say_colored(&head, 10.5, colour).into()];
+            if !short.is_empty() {
+                cell.push(say_colored(&short, 10.5, hex(0xC8, 0xCE, 0xD8)).into());
+            }
+            rows.push(card_row(
+                Column::with_children(cell).spacing(2).align_x(self.align()),
+            ));
+        }
+        let rec_col = container(self.scrolled_dot(3, Column::with_children(rows).spacing(4).into()))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding([8, 8])
+            .style(card_soft);
+
+        items.push(
+            container(
+                row![sess_col, Space::new().width(8), rec_col]
+                    .height(Length::Fill)
+                    .align_y(Alignment::Start),
+            )
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into(),
+        );
+        items
+    }
+
+    fn settings_tab<'a>(&'a self) -> Vec<Element<'a, Msg>> {
+        let mut form: Vec<Element<'a, Msg>> = Vec::new();
+        form.push(
+            say_colored(&self.t("لغة الواجهة والاتجاه", "Language and direction"), 12.0, DIM).into(),
+        );
+        let ar_on = self.prefs.lang == "ar";
+        let lang_ar = button(say_colored("العربية", 13.0, if ar_on { Color::WHITE } else { DIM }))
+            .padding([4, 12])
+            .style(if ar_on { tab_pill } else { ghost_glass })
+            .on_press(Msg::Lang("ar".to_string()));
+        let lang_en = button(say_colored("English", 13.0, if ar_on { DIM } else { Color::WHITE }))
+            .padding([4, 12])
+            .style(if ar_on { ghost_glass } else { tab_pill })
+            .on_press(Msg::Lang("en".to_string()));
+        form.push(self.side(
+            row![lang_en, Space::new().width(8), lang_ar].align_y(Alignment::Center),
+        ));
+        form.push(self.side(say_colored(
+            &self.t(
+                "الاتجاه المطبَّق الآن: من اليمين لليسار",
+                "Applied direction: left to right",
+            ),
+            11.5,
+            DIM,
+        )));
+
+        form.push(say_colored(&self.t("مجلد المشاريع", "Projects folder"), 12.0, DIM).into());
+        form.push(self.input(5, &self.projects, Msg::Projects, 540.0));
+        form.push(say_colored(&self.t("مكان ملف المفاتيح", "Key file location"), 12.0, DIM).into());
+        form.push(self.input(4, &self.path, Msg::Path, 540.0));
+
+        form.push(say_colored(&self.t("النافذة", "Window"), 12.0, DIM).into());
+        form.push(self.side(say_colored(
+            &format!(
+                "{} {:.0}x{:.0} · {} ({:.0}, {:.0})",
+                self.t("الحجم المحفوظ:", "Saved size:"),
+                self.prefs.width,
+                self.prefs.height,
+                self.t("الموضع", "position"),
+                self.prefs.x,
+                self.prefs.y
+            ),
+            11.5,
+            DIM,
+        )));
+
+        form.push(say_colored(&self.t("المنصة المحلية", "Local platform"), 12.0, DIM).into());
+        form.push(self.side(say_colored(
+            &self.platform_line,
+            11.5,
+            if self.sess.is_some() { OK } else { WARN },
+        )));
+
+        // Provider defaults: what a chat and an arena slot are sent as.
+        form.push(
+            say_colored(&self.t("افتراضيات المزوّد", "Provider defaults"), 12.0, DIM).into(),
+        );
+        let mut prow: Vec<Element<'a, Msg>> = Vec::new();
+        prow.push(
+            text_input(&self.t("المزوّد", "provider"), &self.prefs.provider)
+                .on_input(|v| Msg::ModelProvider(v))
+                .style(move |t: &Theme, st: text_input::Status| field_anim(t, st, 0.0))
+                .width(Length::Fixed(150.0))
+                .into(),
+        );
+        prow.push(Space::new().width(6).into());
+        prow.push(
+            text_input("model", &self.prefs.model)
+                .on_input(Msg::ModelName)
+                .style(move |t: &Theme, st: text_input::Status| field_anim(t, st, 0.0))
+                .width(Length::Fixed(200.0))
+                .into(),
+        );
+        prow.push(Space::new().width(6).into());
+        let keyless_on = self.prefs.keyless;
+        prow.push(
+            button(say_colored(
+                &if keyless_on {
+                    self.t("بلا مفتاح", "no key needed")
+                } else {
+                    self.t("بمفتاح", "needs a key")
+                },
+                11.0,
+                if keyless_on { OK } else { DIM },
+            ))
+            .padding([3, 10])
+            .style(if keyless_on { tab_pill } else { ghost_glass })
+            .on_press(Msg::KeylessToggle)
+            .into(),
+        );
+        form.push(self.side(Row::with_children(prow).align_y(Alignment::Center)));
+        form.push(self.side(say_colored(
+            &format!(
+                "{} {} · {} {}",
+                self.t("مهيّأ في المحرك:", "configured in the engine:"),
+                self.providers
+                    .iter()
+                    .filter(|p| p.has_key || p.configured)
+                    .count(),
+                self.t("قابل للاستدعاء:", "callable:"),
+                self.providers.iter().filter(|p| p.callable).count()
+            ),
+            11.0,
+            DIM,
+        )));
+        form.push(self.input(5, &self.projects, Msg::Projects, 460.0));
+
+        // The automation record: what the engine reads before anything runs.
+        form.push(
+            say_colored(
+                &self.t("الأتمتة اللي المحرك بيقرأها", "The automation the engine reads"),
+                12.0,
+                DIM,
+            )
+            .into(),
+        );
+        let mut arow: Vec<Element<'a, Msg>> = Vec::new();
+        arow.push(
+            button(say(&self.t("اقرأ من المحرك", "Read from the engine"), 11.5))
+                .padding([3, 10])
+                .style(ghost_glass)
+                .on_press(Msg::SettingsLoad)
+                .into(),
+        );
+        form.push(self.side(Row::with_children(arow).align_y(Alignment::Center)));
+        let project_on = self
+            .automation
+            .as_ref()
+            .and_then(|a| a.get("project"))
+            .and_then(|p| p.get("automatic"))
+            .and_then(|x| x.as_bool())
+            .unwrap_or(false);
+        let chats = self
+            .automation
+            .as_ref()
+            .and_then(|a| a.get("chats"))
+            .and_then(|c| c.as_object())
+            .map(|o| o.len())
+            .unwrap_or(0);
+        let read = self.automation.is_some();
+        form.push(self.side(
+            row![
+                say_colored(
+                    &format!(
+                        "{} {} · {} {}",
+                        self.t("المشروع:", "project:"),
+                        if !read {
+                            // Nothing has been read yet: saying "off" here would be
+                            // the app stating a setting it has never seen.
+                            self.t("لسه ما اتقراش", "not read yet")
+                        } else if project_on {
+                            self.t("أوتوماتيك", "automatic")
+                        } else {
+                            self.t("مقفول", "off")
+                        },
+                        self.t("محادثات:", "chats:"),
+                        chats
+                    ),
+                    11.0,
+                    if !read { DIM } else if project_on { OK } else { WARN },
+                ),
+                Space::new().width(10),
+                button(say(&self.t("شغّل للمشروع", "Turn on for the project"), 11.0))
+                    .padding([3, 10])
+                    .style(ghost_glass)
+                    .on_press(Msg::AutoSet(true)),
+                Space::new().width(6),
+                button(say(&self.t("اقفل", "Turn off"), 11.0))
+                    .padding([3, 10])
+                    .style(ghost_glass)
+                    .on_press(Msg::AutoSet(false)),
+            ]
+            .align_y(Alignment::Center),
+        ));
+        form.push(self.side(say_colored(
+            &self.t(
+                "المفتاح ده بيتغيّر بكلامك أو من هنا، ومفيش سطح تالت بيكتبه.",
+                "This setting changes from your own words or from here, and no third surface writes it.",
+            ),
+            10.5,
+            DIM,
+        )));
+
+        // MCP and token: what the shell is talking to, and how.
+        form.push(
+            say_colored(&self.t("الاتصال والتوكن", "Connection and token"), 12.0, DIM).into(),
+        );
+        let endpoint = self
+            .sess
+            .as_ref()
+            .map(|s| s.endpoint.clone())
+            .unwrap_or_else(|| String::from("—"));
+        form.push(self.side(say_colored(
+            &format!("{} {}", self.t("العنوان:", "endpoint:"), ltr(&endpoint)),
+            11.0,
+            DIM,
+        )));
+        form.push(self.side(say_colored(
+            &format!(
+                "{} {}",
+                self.t("ملف الجلسة:", "session file:"),
+                ltr(&session_path().to_string_lossy())
+            ),
+            11.0,
+            DIM,
+        )));
+        form.push(self.side(say_colored(
+            &self.t(
+                "التوكن: محفوظ في ملف الجلسة، بيتقرأ ومش بيتعرض ولا بيتطبع في أي مكان.",
+                "Token: kept in the session file, read only. It is never shown and never printed.",
+            ),
+            11.0,
+            DIM,
+        )));
+        let ks = self
+            .health
+            .as_ref()
+            .and_then(|h| h.get("key_store_path"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("—")
+            .to_string();
+        let alive = self
+            .health
+            .as_ref()
+            .and_then(|h| h.get("session_pid_alive"))
+            .and_then(|x| x.as_bool());
+        let version = self
+            .health
+            .as_ref()
+            .and_then(|h| h.get("version"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("—")
+            .to_string();
+        form.push(self.side(say_colored(
+            &format!(
+                "{} {} · {} {} · {} {}",
+                self.t("مخزن المفاتيح:", "key store:"),
+                ltr(&ks),
+                self.t("الإصدار:", "version:"),
+                ltr(&version),
+                self.t("العملية حيّة:", "process alive:"),
+                match alive {
+                    Some(true) => self.t("نعم", "yes").to_string(),
+                    Some(false) => self.t("لأ", "no").to_string(),
+                    None => "—".to_string(),
+                }
+            ),
+            11.0,
+            if alive == Some(false) { WARN } else { DIM },
+        )));
+        form.push(self.side(say_colored(
+            &self.t(
+                "مسار مخزن المفاتيح هو اللي المحرك بيقرأ منه فعلاً. لو الإعداد مش متحدد، المحرك بيرجع لمسار افتراضي، والمسار هنا هو الحقيقة.",
+                "The key store path is where the engine is really reading. If the setting is unset the engine falls back to a default, and the path here is the truth.",
+            ),
+            10.5,
+            DIM,
+        )));
+        if !self.set_line.is_empty() {
+            form.push(self.side(say_colored(&self.set_line, 10.5, OK)));
+        }
+
+        let form_col = Column::with_children(form)
+            .spacing(8)
+            .width(Length::Fill)
+            .align_x(self.align());
+        vec![
+            self.side(say_colored(
+                &self.t(
+                    "اللي بيتطبق فوراً: اللغة والاتجاه، افتراضيات المزوّد، وحجم النافذة وموضعها. مسار المشاريع ومسار ملف المفاتيح بيتسجلوا هنا للعرض بس — المحرك بيقرأ مسار مخزنه من إعداده هو، وهو المكتوب فوق.",
+                    "Applied immediately: language and direction, the provider defaults, and the window size and position. The projects folder and the key file path are recorded here for reference only - the engine reads its own key store path, which is the one shown above.",
+                ),
+                12.0,
+                DIM,
+            )),
+            container(self.scrolled_dot(2, form_col.into()))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .padding([12, 14])
+                .style(card_soft)
+                .into(),
+        ]
+    }
+
+
+    // Calibration view: solid and gradient patches with known colours, so the
+    // rendered pixel values can be compared with what was asked for.
+    fn cal_view(&self) -> Element<'_, Msg> {
+        fn patch(c: Color) -> Element<'static, Msg> {
+            container(Space::new().width(130).height(46))
+                .style(move |_t: &Theme| container::Style {
+                    background: Some(Background::Color(c)),
+                    ..Default::default()
+                })
+                .into()
+        }
+        fn grad(stops: [Color; 2], angle: f32) -> Element<'static, Msg> {
+            container(Space::new().width(130).height(46))
+                .style(move |_t: &Theme| container::Style {
+                    background: Some(Background::Gradient(Gradient::Linear(
+                        Linear::new(Radians(angle))
+                            .add_stop(0.0, stops[0])
+                            .add_stop(1.0, stops[1]),
+                    ))),
+                    ..Default::default()
+                })
+                .into()
+        }
+        let row1 = Row::with_children(vec![
+            patch(with_alpha(WHITE, 0.002)),
+            patch(with_alpha(WHITE, 0.004)),
+            patch(with_alpha(WHITE, 0.008)),
+            patch(with_alpha(WHITE, 0.016)),
+            patch(with_alpha(WHITE, 0.032)),
+            patch(with_alpha(WHITE, 0.064)),
+            patch(with_alpha(WHITE, 0.128)),
+        ])
+        .spacing(10);
+        let row2 = Row::with_children(vec![
+            patch(with_alpha(TEAL, 0.004)),
+            patch(with_alpha(TEAL, 0.012)),
+            patch(with_alpha(TEAL, 0.03)),
+            patch(with_alpha(VIOLET, 0.03)),
+            patch(Color::from_rgb(0.09, 0.10, 0.125)),
+            patch(Color::from_rgb(0.16, 0.18, 0.22)),
+            patch(Color::from_rgb(0.055, 0.075, 0.085)),
+        ])
+        .spacing(10);
+        let glow = container(Space::new().width(130).height(46)).style(|_t: &Theme| container::Style {
+            background: Some(Background::Color(Color::from_rgb(0.28, 0.52, 0.94))),
+            border: Border { radius: 12.0.into(), width: 1.0, color: with_alpha(BLUE, 0.85) },
+            shadow: Shadow { color: with_alpha(BLUE, 0.38), offset: Vector::new(0.0, 3.0), blur_radius: 18.0 },
+            ..Default::default()
+        });
+        let row3 = Row::with_children(vec![
+            glow.into(),
+            container(Space::new().width(130).height(46)).style(card).into(),
+        ])
+        .spacing(10);
+        container(column![row1, row2, row3].spacing(14))
+            .padding(20)
+            .style(bg_base)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+    }
+
+    fn emit_test_view<'a>(&'a self) -> Element<'a, Msg> {
+        let blocks: [(&str, &[&str]); 4] = [
+            (
+                "الرسم",
+                &[
+                    "DWG مش مدعوم في النسخة دي، والطلب بيترفض بالاسم مش بيتنفّذ.",
+                    "C:\\Projects\\plan.dwg",
+                    "100,100 إلى 0,0",
+                ],
+            ),
+            (
+                "المحادثة",
+                &[
+                    "llama-3.3-70b-versatile و C:\\Continuum\\secrets\\tokens.bin",
+                    "Groq — آخر مزوّد مختار",
+                ],
+            ),
+            (
+                "المفاتيح",
+                &[
+                    "Groq — صفحة مفاتيح موثَّقة",
+                    "gsk_ ••••••••••••••••••••••••••••••••",
+                    "a1b2c3d4 · لم يُفحص بعد",
+                ],
+            ),
+            (
+                "الإعدادات",
+                &[
+                    "C:\\Continuum\\secrets\\tokens.bin",
+                    "C:\\Continuum\\projects",
+                ],
+            ),
+        ];
+        let mut col = column![].spacing(8).width(Length::Fill).align_x(Alignment::End);
+        col = col.push(self.side(say_colored("اختبار اتجاه السطر لكل قسم", 15.0, WARN)));
+        for (tab, lines) in blocks {
+            col = col.push(self.side(say_colored(tab, 13.0, DIM)));
+            for l in lines {
+                col = col.push(self.side(say(l, 14.0)));
+            }
+        }
+        container(col)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding([10, 18])
+            .into()
+    }
+
+
+    /// A scrolling region with no bar at all: the content scrolls exactly as it
+    /// did, and a small dot on the right shows where in it you are. The dot is
+    /// grey, brightens under the pointer, and is absent when everything fits.
+    fn scrolled_dot<'a>(
+        &'a self,
+        id: usize,
+        content: Element<'a, Msg>,
+    ) -> Element<'a, Msg> {
+        let body = scrollable(container(content).padding(iced::Padding {
+            top: 0.0,
+            right: 12.0,
+            bottom: 0.0,
+            left: 0.0,
+        }))
+            .height(Length::Fill)
+            .width(Length::Fill)
+            .direction(scrollable::Direction::Vertical(
+                scrollable::Scrollbar::new()
+                    .width(0.0)
+                    .scroller_width(0.0)
+                    .margin(0.0),
+            ))
+            .on_scroll(move |v: scrollable::Viewport| {
+                let view_h = v.bounds().height;
+                let content_h = v.content_bounds().height;
+                let off = v.absolute_offset().y;
+                let max = (content_h - view_h).max(0.0);
+                let frac = if max > 0.5 {
+                    (off / max).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                Msg::Scrolled(id, frac, max > 0.5)
+            });
+        let (frac, more) = self.scroll.get(id).copied().unwrap_or((0.0, false));
+        if !more {
+            return body.into();
+        }
+        let hot = self.dot_hot == id;
+        let dot = container(Space::new().width(8).height(8)).style(move |_t: &Theme| {
+            container::Style {
+                background: Some(Background::Color(if hot {
+                    hex(0xD3, 0xDA, 0xE6)
+                } else {
+                    hex(0x6B, 0x74, 0x84)
+                })),
+                border: Border {
+                    radius: 4.0.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }
+        });
+        let hot_dot = iced::widget::mouse_area(dot)
+            .on_enter(Msg::DotHover(id, true))
+            .on_exit(Msg::DotHover(id, false));
+        let top = ((frac * 1000.0) as u16).max(1);
+        let bottom = (((1.0 - frac) * 1000.0) as u16).max(1);
+        let rail = column![
+            Space::new().height(Length::FillPortion(top)),
+            hot_dot,
+            Space::new().height(Length::FillPortion(bottom)),
+        ]
+        .align_x(Alignment::Center);
+        Stack::with_children(vec![
+            body.into(),
+            container(
+                container(rail)
+                    .width(Length::Fixed(14.0))
+                    .height(Length::Fill)
+                    .align_x(Alignment::Center)
+                    .padding([2, 0]),
+            )
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Alignment::End)
+            .into(),
+        ])
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+    }
+
+    /// The picker as a layer over the window: a scrim, and a list that opens folders
+    /// and takes a file. Every entry is a real path the process can read.
+    fn picker_overlay<'a>(&'a self) -> Element<'a, Msg> {
+        let mut list: Vec<Element<'a, Msg>> = Vec::new();
+        list.push(
+            button(say("..", 12.5))
+                .padding([2, 10])
+                .style(ghost_glass)
+                .on_press(Msg::PickerUp)
+                .into(),
+        );
+        if self.picker.entries.is_empty() {
+            list.push(say_colored(&self.t("مفيش ملفات هنا", "nothing here"), 11.5, DIM).into());
+        }
+        for (name, is_dir) in self.picker.entries.iter() {
+            let label = if *is_dir {
+                format!("{}/", name)
+            } else {
+                name.clone()
+            };
+            let b = button(say(&label, 12.0)).padding([1, 8]).style(ghost_glass);
+            let b = if *is_dir {
+                b.on_press(Msg::PickerGo(name.clone()))
+            } else {
+                b.on_press(Msg::PickerPick(name.clone()))
+            };
+            list.push(b.into());
+        }
+        let filters = [
+            self.t("الكل", "all"),
+            self.t("صور", "images"),
+            self.t("نصوص", "text"),
+            self.t("رسومات", "drawings"),
+        ];
+        let mut frow: Vec<Element<'a, Msg>> = Vec::new();
+        for (i, f) in filters.iter().enumerate() {
+            let on = self.picker.filter == i;
+            frow.push(
+                button(say_colored(f, 11.5, if on { Color::WHITE } else { DIM }))
+                    .padding([2, 9])
+                    .style(if on { tab_pill } else { ghost_glass })
+                    .on_press(Msg::PickerFilter(i))
+                    .into(),
+            );
+        }
+        let mut head: Vec<Element<'a, Msg>> =
+            vec![say(&self.t("اختار ملف", "Choose a file"), 14.5).into()];
+        head.push(Space::new().width(Length::Fill).into());
+        head.push(
+            button(say("✕", 13.0))
+                .padding([2, 9])
+                .style(ghost_glass)
+                .on_press(Msg::PickerClose)
+                .into(),
+        );
+        let mut body: Vec<Element<'a, Msg>> = Vec::new();
+        body.push(Row::with_children(head).align_y(Alignment::Center).into());
+        body.push(Row::with_children(frow).spacing(5).into());
+        body.push(say_colored(&ltr(&self.picker.dir), 10.5, DIM).into());
+        body.push(
+            container(
+                scrollable(Column::with_children(list).spacing(1))
+                    .height(Length::Fixed(250.0))
+                    .direction(scrollable::Direction::Vertical(
+                        scrollable::Scrollbar::new()
+                            .width(0.0)
+                            .scroller_width(0.0)
+                            .margin(0.0),
+                    )),
+            )
+            .width(Length::Fill)
+            .padding(6)
+            .style(card_soft)
+            .into(),
+        );
+        if let Some(e) = &self.picker.err {
+            body.push(say_colored(e, 10.5, WARN).into());
+        }
+        body.push(
+            say_colored(
+                &self.t(
+                    "الملف بيتقرأ ويتيعدت بايتاته، مش مساره.",
+                    "The file is read and its bytes are sent, not its path.",
+                ),
+                10.5,
+                DIM,
+            )
+            .into(),
+        );
+        let card = container(Column::with_children(body).spacing(7))
+            .width(Length::Fixed(560.0))
+            .padding([14, 16])
+            .style(|t: &Theme| {
+                let mut st = card(t);
+                st.background = Some(Background::Color(hex(0x0A, 0x0D, 0x15)));
+                st
+            });
+        let scrim = iced::widget::mouse_area(
+            container(Space::new().width(Length::Fill).height(Length::Fill)).style(
+                |_t: &Theme| container::Style {
+                    background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.62))),
+                    ..Default::default()
+                },
+            ),
+        )
+        .on_press(Msg::PickerClose);
+        Stack::with_children(vec![
+            scrim.into(),
+            container(card)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .center_x(Length::Fill)
+                .center_y(Length::Fill)
+                .into(),
+        ])
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+    }
+
+    fn view(&self) -> Element<'_, Msg> {
+        set_text_fade(ease(self.fade.v));
+        if std::env::var("PROTO_CAL").is_ok() {
+            return self.cal_view();
+        }
+        if self.emit_test {
+            return self.emit_test_view();
+        }
+        // The approved shell runs right to left: الرسم is rightmost, so the
+        // buttons are pushed left to right in reverse order.
+        // Tab order mirrors with the language: Arabic starts at the right,
+        // English at the left, and the whole strip moves with it.
+        let names = [
+            (self.t("المساحة", "Workspace"), 0usize),
+            (self.t("المفاتيح", "Keys"), 1),
+            (self.t("الساحة", "Arena"), 2),
+            (self.t("السجل", "Logs"), 3),
+            (self.t("الإعدادات", "Settings"), 4),
+        ];
+        let mut ordered: Vec<(String, usize)> = names.to_vec();
+        if !self.rtl() {
+            ordered.reverse();
+        }
+        let mut tab_items: Vec<Element<'_, Msg>> = Vec::new();
+        for (name, idx) in ordered.iter() {
+            tab_items.push(self.tab_button(name.as_str(), *idx));
+        }
+        tab_items.push(Space::new().width(10.0).into());
+        tab_items.push(say("Continuum", 17.0).into());
+        let tabs = Row::with_children(tab_items)
+            .spacing(8)
+            .align_y(Alignment::Center);
+        let header = self.side(tabs);
+
+        let items = match self.tab {
+            0 => self.workspace_tab(),
+            1 => self.keys_tab_live(),
+            2 => self.arena_tab(),
+            3 => self.logs_tab(),
+            _ => self.settings_tab(),
+        };
+        let body = Column::with_children(items)
+            .spacing(7)
+            .width(Length::Fill)
+            .align_x(Alignment::End);
+
+        let footer = self.side(say_colored(
+            &self.t(
+                "آخر عملية: لم تُكتب أي حاجة لسه",
+                "Last run: nothing written yet",
+            ),
+            12.0,
+            DIM,
+        ));
+
+        let panel_k = self.panel.v;
+        let header_card = card_body(header, move |t: &Theme| card_anim(t, panel_k));
+        let enter = (1.0 - ease(self.slide.v)) * 26.0;
+        let body_card = card_body_fill(
+            column![Space::new().height(enter), body],
+            move |t: &Theme| card_anim(t, panel_k),
+        );
+        let shell = column![header_card, body_card, footer]
+            .spacing(10)
+            .width(Length::Fill)
+            .height(Length::Fill);
+
+        let base = container(Space::new().width(Length::Fill).height(Length::Fill)).style(bg_base);
+        let tint = container(Space::new().width(Length::Fill).height(Length::Fill)).style(bg_tint);
+        let teal = container(Space::new().width(Length::Fill).height(Length::Fill)).style(bg_teal);
+        let violet = container(Space::new().width(Length::Fill).height(Length::Fill)).style(bg_violet);
+        let content = container(shell)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding([10, 18]);
+
+        let mut layers: Vec<Element<'_, Msg>> = Vec::new();
+        layers.push(base.into());
+        layers.push(tint.into());
+        layers.push(teal.into());
+        layers.push(violet.into());
+        layers.push(content.into());
+        if self.picker.open {
+            layers.push(self.picker_overlay());
+        }
+        Stack::with_children(layers)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Markdown, rendered in the file rather than by a library.
+//
+// The model answers in headings, lists, tables and fenced code. Painting that
+// as raw text is unreadable, so the reply is parsed into blocks here and each
+// block is laid out as its own widget. Anything the parser does not recognise
+// falls through as a plain paragraph, so a malformed answer still reads.
+// ---------------------------------------------------------------------------
+
+#[derive(Clone)]
+enum MdBlock {
+    Head(usize, String),
+    Para(String),
+    Code(String),
+    Items(Vec<(String, String)>),
+    Quote(String),
+    Table(Vec<String>, Vec<Vec<String>>),
+    Rule,
+}
+
+fn md_is_table_sep(line: &str) -> bool {
+    let t = line.trim();
+    if !t.contains('-') || !t.contains('|') {
+        return false;
+    }
+    t.chars()
+        .all(|c| c == '|' || c == '-' || c == ':' || c == ' ' || c == '\t')
+}
+
+fn md_cells(line: &str) -> Vec<String> {
+    let t = line.trim();
+    let t = t.strip_prefix('|').unwrap_or(t);
+    let t = t.strip_suffix('|').unwrap_or(t);
+    t.split('|').map(|c| c.trim().to_string()).collect()
+}
+
+fn md_parse(src: &str) -> Vec<MdBlock> {
+    let norm = src.replace("\r\n", "\n");
+    let lines: Vec<&str> = norm.split('\n').collect();
+    let mut out: Vec<MdBlock> = Vec::new();
+    let mut i = 0usize;
+    let mut para: Vec<String> = Vec::new();
+
+    fn flush(para: &mut Vec<String>, out: &mut Vec<MdBlock>) {
+        if !para.is_empty() {
+            out.push(MdBlock::Para(para.join(" ")));
+            para.clear();
+        }
+    }
+
+    while i < lines.len() {
+        let raw = lines[i];
+        let line = raw.trim_end();
+        let t = line.trim();
+
+        // fenced code
+        if t.starts_with("```") {
+            flush(&mut para, &mut out);
+            let mut body: Vec<String> = Vec::new();
+            i += 1;
+            while i < lines.len() && !lines[i].trim().starts_with("```") {
+                body.push(lines[i].trim_end().to_string());
+                i += 1;
+            }
+            i += 1;
+            out.push(MdBlock::Code(body.join("\n")));
+            continue;
+        }
+
+        if t.is_empty() {
+            flush(&mut para, &mut out);
+            i += 1;
+            continue;
+        }
+
+        // rule
+        let only = |c: char| t.chars().all(|x| x == c || x == ' ');
+        if t.len() >= 3 && (only('-') || only('*') || only('_')) && !t.contains('|') {
+            flush(&mut para, &mut out);
+            out.push(MdBlock::Rule);
+            i += 1;
+            continue;
+        }
+
+        // heading
+        if t.starts_with('#') {
+            let level = t.chars().take_while(|c| *c == '#').count();
+            let rest = t[level..].trim();
+            if level <= 6 && !rest.is_empty() {
+                flush(&mut para, &mut out);
+                out.push(MdBlock::Head(level, rest.trim_end_matches('#').trim().to_string()));
+                i += 1;
+                continue;
+            }
+        }
+
+        // table: a header line with pipes, then a separator line
+        if t.contains('|') && i + 1 < lines.len() && md_is_table_sep(lines[i + 1]) {
+            flush(&mut para, &mut out);
+            let header = md_cells(t);
+            let mut rows: Vec<Vec<String>> = Vec::new();
+            i += 2;
+            while i < lines.len() && lines[i].contains('|') && !lines[i].trim().is_empty() {
+                let mut cells = md_cells(lines[i]);
+                cells.resize(header.len(), String::new());
+                rows.push(cells);
+                i += 1;
+            }
+            out.push(MdBlock::Table(header, rows));
+            continue;
+        }
+
+        // quote
+        if t.starts_with('>') {
+            flush(&mut para, &mut out);
+            let mut body: Vec<String> = Vec::new();
+            while i < lines.len() && lines[i].trim().starts_with('>') {
+                body.push(lines[i].trim().trim_start_matches('>').trim().to_string());
+                i += 1;
+            }
+            out.push(MdBlock::Quote(body.join(" ")));
+            continue;
+        }
+
+        // list item (bullet or number)
+        let bullet = t.starts_with("- ") || t.starts_with("* ") || t.starts_with("+ ");
+        let numbered = {
+            let digits: String = t.chars().take_while(|c| c.is_ascii_digit()).collect();
+            !digits.is_empty()
+                && (t[digits.len()..].starts_with(". ") || t[digits.len()..].starts_with(") "))
+        };
+        if bullet || numbered {
+            flush(&mut para, &mut out);
+            let mut items: Vec<(String, String)> = Vec::new();
+            let mut n = 1usize;
+            while i < lines.len() {
+                let lt = lines[i].trim();
+                let b = lt.starts_with("- ") || lt.starts_with("* ") || lt.starts_with("+ ");
+                let digits: String = lt.chars().take_while(|c| c.is_ascii_digit()).collect();
+                let num = !digits.is_empty()
+                    && (lt[digits.len()..].starts_with(". ") || lt[digits.len()..].starts_with(") "));
+                if b {
+                    items.push((String::from("•"), lt[2..].trim().to_string()));
+                } else if num {
+                    let mark = digits.clone();
+                    items.push((format!("{}.", mark), lt[digits.len() + 2..].trim().to_string()));
+                } else if lt.is_empty() {
+                    break;
+                } else if let Some(last) = items.last_mut() {
+                    // a wrapped line belongs to the item above it
+                    last.1.push(' ');
+                    last.1.push_str(lt);
+                }
+                n += 1;
+                i += 1;
+            }
+            let _ = n;
+            out.push(MdBlock::Items(items));
+            continue;
+        }
+
+        para.push(t.to_string());
+        i += 1;
+    }
+    flush(&mut para, &mut out);
+    out
+}
+
+fn md_arabic_share(s: &str) -> f32 {
+    let mut ar = 0usize;
+    let mut all = 0usize;
+    for c in s.chars() {
+        if c.is_alphabetic() {
+            all += 1;
+            if is_arabic(c) {
+                ar += 1;
+            }
+        }
+    }
+    if all == 0 { 0.0 } else { ar as f32 / all as f32 }
+}
+
+/// Inline spans: **bold**, *italic*, `code`, [text](url). Anything else is
+/// literal, so a stray asterisk costs nothing.
+fn md_spans(s: &str, base: Color, size: f32) -> Vec<iced::widget::text::Span<'static, (), iced::Font>> {
+    use iced::widget::text::Span;
+    let bright = Color::from_rgb(
+        (base.r + (1.0 - base.r) * 0.55).min(1.0),
+        (base.g + (1.0 - base.g) * 0.55).min(1.0),
+        (base.b + (1.0 - base.b) * 0.55).min(1.0),
+    );
+    let code_col = hex(0x9C, 0xDC, 0xFE);
+    let link_col = hex(0x6E, 0xA8, 0xFF);
+    let cs: Vec<char> = emit(s).chars().collect();
+    let mut out: Vec<Span<'static, (), iced::Font>> = Vec::new();
+    let mut buf = String::new();
+    let push_buf = |buf: &mut String, out: &mut Vec<Span<'static, (), iced::Font>>| {
+        if !buf.is_empty() {
+            out.push(Span::new(std::mem::take(buf)).color(base));
+        }
+    };
+    let mut i = 0usize;
+    let find = |from: usize, needle: &[char]| -> Option<usize> {
+        let mut k = from;
+        while k + needle.len() <= cs.len() {
+            if &cs[k..k + needle.len()] == needle {
+                return Some(k);
+            }
+            k += 1;
+        }
+        None
+    };
+    while i < cs.len() {
+        let c = cs[i];
+        if c == '`' {
+            if let Some(end) = find(i + 1, &['`']) {
+                push_buf(&mut buf, &mut out);
+                let body: String = cs[i + 1..end].iter().collect();
+                out.push(
+                    Span::new(body)
+                        .color(code_col)
+                        .font(iced::Font::MONOSPACE),
+                );
+                i = end + 1;
+                continue;
+            }
+        }
+        if c == '*' && i + 1 < cs.len() && cs[i + 1] == '*' {
+            if let Some(end) = find(i + 2, &['*', '*']) {
+                push_buf(&mut buf, &mut out);
+                let body: String = cs[i + 2..end].iter().collect();
+                out.push(
+                    Span::new(body)
+                        .color(bright)
+                        .font(iced::Font {
+                            weight: iced::font::Weight::Bold,
+                            ..iced::Font::DEFAULT
+                        })
+                        .size(size),
+                );
+                i = end + 2;
+                continue;
+            }
+        }
+        if c == '*' {
+            if let Some(end) = find(i + 1, &['*']) {
+                push_buf(&mut buf, &mut out);
+                let body: String = cs[i + 1..end].iter().collect();
+                out.push(
+                    Span::new(body).color(base).font(iced::Font {
+                        style: iced::font::Style::Italic,
+                        ..iced::Font::DEFAULT
+                    }),
+                );
+                i = end + 1;
+                continue;
+            }
+        }
+        if c == '[' {
+            if let Some(close) = cs[i + 1..].iter().position(|x| *x == ']') {
+                let close = i + 1 + close;
+                if close + 1 < cs.len() && cs[close + 1] == '(' {
+                    if let Some(par) = cs[close + 2..].iter().position(|x| *x == ')') {
+                        let par = close + 2 + par;
+                        push_buf(&mut buf, &mut out);
+                        let label: String = cs[i + 1..close].iter().collect();
+                        let url: String = cs[close + 2..par].iter().collect();
+                        out.push(Span::new(label).color(link_col));
+                        out.push(
+                            Span::new(format!(" {}", url))
+                                .color(DIM)
+                                .size(size - 1.0),
+                        );
+                        i = par + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        buf.push(c);
+        i += 1;
+    }
+    push_buf(&mut buf, &mut out);
+    out
+}
+
+impl App {
+    fn md_inline(&self, s: String, base: Color, size: f32) -> Element<'static, Msg> {
+        let spans = md_spans(&s, base, size);
+        iced::widget::rich_text(spans)
+            .size(size)
+            .width(Length::Fill)
+            .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+            .into()
+    }
+
+    /// One reply, laid out. The width is capped by the bubble, so a table that
+    /// is too wide scrolls inside its own container rather than pushing the
+    /// column sideways.
+    fn md_view(&self, src: String, base: Color) -> Element<'static, Msg> {
+        let blocks = md_parse(&src);
+        if blocks.is_empty() {
+            return self.md_inline(src, base, 12.5);
+        }
+        let mut col: Vec<Element<'static, Msg>> = Vec::new();
+        let align = self.align();
+        for b in blocks {
+            match b {
+                MdBlock::Head(level, t) => {
+                    let size = match level {
+                        1 => 16.5,
+                        2 => 15.0,
+                        3 => 14.0,
+                        4 => 13.2,
+                        5 => 12.8,
+                        _ => 12.5,
+                    };
+                    if !col.is_empty() {
+                        col.push(Space::new().height(4).into());
+                    }
+                    col.push(self.md_inline(t, WHITE, size));
+                }
+                MdBlock::Para(t) => {
+                    if !col.is_empty() {
+                        col.push(Space::new().height(2).into());
+                    }
+                    col.push(self.md_inline(t, base, 12.5));
+                }
+                MdBlock::Code(t) => {
+                    if !col.is_empty() {
+                        col.push(Space::new().height(2).into());
+                    }
+                    let body = iced::widget::rich_text(md_spans(&t, hex(0xD7, 0xE3, 0xF4), 11.5))
+                        .size(11.5)
+                        .font(iced::Font::MONOSPACE)
+                        .width(Length::Fill)
+                        .wrapping(iced::widget::text::Wrapping::Glyph);
+                    col.push(
+                        container(body)
+                            .padding([7, 9])
+                            .width(Length::Fill)
+                            .style(|_t: &Theme| container::Style {
+                                background: Some(Background::Color(Color::from_rgba(
+                                    0.0, 0.0, 0.0, 0.28,
+                                ))),
+                                border: Border {
+                                    radius: 7.0.into(),
+                                    width: 1.0,
+                                    color: Color::from_rgba(1.0, 1.0, 1.0, 0.08),
+                                },
+                                ..Default::default()
+                            })
+                            .into(),
+                    );
+                }
+                MdBlock::Items(items) => {
+                    if !col.is_empty() {
+                        col.push(Space::new().height(2).into());
+                    }
+                    for (mark, text) in items {
+                        let mut r: Vec<Element<'static, Msg>> = Vec::new();
+                        // The marker sits on the reading side: right of the text
+                        // in Arabic, left of it in English.
+                        let marker = container(say_colored(&mark, 12.5, DIM))
+                            .width(Length::Fixed(20.0))
+                            .align_x(if self.rtl() {
+                                Alignment::End
+                            } else {
+                                Alignment::Start
+                            });
+                        if self.rtl() {
+                            r.push(self.md_inline(text, base, 12.5));
+                            r.push(marker.into());
+                        } else {
+                            r.push(marker.into());
+                            r.push(self.md_inline(text, base, 12.5));
+                        }
+                        let mut row = Row::with_children(r).spacing(2);
+                        if self.rtl() {
+                            row = row.align_y(Alignment::Start);
+                        }
+                        col.push(row.into());
+                    }
+                }
+                MdBlock::Quote(t) => {
+                    if !col.is_empty() {
+                        col.push(Space::new().height(2).into());
+                    }
+                    let body = self.md_inline(t, DIM, 12.0);
+                    col.push(
+                        container(body)
+                            .padding([4, 8])
+                            .width(Length::Fill)
+                            .style(|_t: &Theme| container::Style {
+                                border: Border {
+                                    width: 2.0,
+                                    radius: 3.0.into(),
+                                    color: Color::from_rgba(1.0, 1.0, 1.0, 0.18),
+                                },
+                                ..Default::default()
+                            })
+                            .into(),
+                    );
+                }
+                MdBlock::Rule => {
+                    col.push(Space::new().height(4).into());
+                    col.push(
+                        container(Space::new().height(1).width(Length::Fill)).style(
+                            |_t: &Theme| container::Style {
+                                background: Some(Background::Color(Color::from_rgba(
+                                    1.0, 1.0, 1.0, 0.14,
+                                ))),
+                                ..Default::default()
+                            },
+                        ).into(),
+                    );
+                }
+                MdBlock::Table(header, rows) => {
+                    if !col.is_empty() {
+                        col.push(Space::new().height(3).into());
+                    }
+                    col.push(self.md_table(header, rows, base));
+                    col.push(Space::new().height(3).into());
+                }
+            }
+        }
+        Column::with_children(col)
+            .spacing(2)
+            .align_x(align)
+            .width(Length::Fill)
+            .into()
+    }
+
+    /// A table laid out as a table: one cell per column, header distinct, cells
+    /// wrapping instead of clipping. An Arabic table reads right to left, so its
+    /// columns are reversed and each cell is aligned to the reading side.
+    fn md_table(&self, header: Vec<String>, rows: Vec<Vec<String>>, base: Color) -> Element<'static, Msg> {
+        let cols = header.len().max(1);
+        let mut all_text = header.join(" ");
+        for r in &rows {
+            all_text.push(' ');
+            all_text.push_str(&r.join(" "));
+        }
+        let table_rtl = md_arabic_share(&all_text) >= 0.5;
+        let wide = cols > 4;
+        let cell_w = if wide { 150.0 } else { 0.0 };
+
+        let mut body: Vec<Element<'static, Msg>> = Vec::new();
+        // header
+        let mut hcells: Vec<Element<'static, Msg>> = Vec::new();
+        let mut hs: Vec<String> = header.clone();
+        hs.resize(cols, String::new());
+        if table_rtl {
+            hs.reverse();
+        }
+        for h in hs {
+            let inner = self.md_inline(h, WHITE, 12.0);
+            let c = container(inner).padding([5, 7]);
+            let c = if wide { c.width(Length::Fixed(cell_w)) } else { c.width(Length::FillPortion(1)) };
+            hcells.push(c.into());
+        }
+        body.push(
+            container(Row::with_children(hcells).width(Length::Fill))
+                .width(if wide { Length::Shrink } else { Length::Fill })
+                .style(|_t: &Theme| container::Style {
+                    background: Some(Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.07))),
+                    border: Border {
+                        radius: 5.0.into(),
+                        width: 1.0,
+                        color: Color::from_rgba(1.0, 1.0, 1.0, 0.12),
+                    },
+                    ..Default::default()
+                })
+                .into(),
+        );
+        for (ri, r) in rows.iter().enumerate() {
+            let mut cells: Vec<Element<'static, Msg>> = Vec::new();
+            let mut cs = r.clone();
+            cs.resize(cols, String::new());
+            if table_rtl {
+                cs.reverse();
+            }
+            for c in cs {
+                let inner = self.md_inline(c, base, 12.0);
+                let c = container(inner).padding([4, 7]);
+                let c = if wide { c.width(Length::Fixed(cell_w)) } else { c.width(Length::FillPortion(1)) };
+                cells.push(c.into());
+            }
+            body.push(
+                container(Row::with_children(cells).width(Length::Fill))
+                    .width(if wide { Length::Shrink } else { Length::Fill })
+                    .padding([0, 0])
+                    .style(move |_t: &Theme| container::Style {
+                        background: if ri % 2 == 1 {
+                            Some(Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.035)))
+                        } else {
+                            None
+                        },
+                        ..Default::default()
+                    })
+                    .into(),
+            );
+        }
+        let table = Column::with_children(body).spacing(1);
+        if wide {
+            // Too wide for the bubble: it scrolls inside its own box, and the
+            // bubble keeps its width. No bar, same as everywhere else.
+            scrollable(table)
+                .direction(scrollable::Direction::Horizontal(
+                    scrollable::Scrollbar::new().width(0.0).scroller_width(0.0).margin(0.0),
+                ))
+                .width(Length::Fill)
+                .into()
+        } else {
+            table.width(Length::Fill).into()
+        }
+    }
+}

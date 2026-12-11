@@ -1,0 +1,14 @@
+FIXTURE ONLY - exercises the parser. Titles below are synthetic, not MasterFormat content.
+DIVISION 03 - Concrete
+03 00 00 Concrete
+03 10 00 Synthetic Title A
+03 11 00 Synthetic Title B
+03 11 13 Synthetic Title C
+03 11 13.13 Synthetic Title D
+03 05 00 - Synthetic Title E
+033000 Synthetic Title F
+04 00 00 Masonry Renamed By Official File
+04 10 00 Synthetic Title G
+04 10 00 Different Title For Same Number
+17 10 00 Synthetic Orphan In Reserved Division
+page 12 of 400

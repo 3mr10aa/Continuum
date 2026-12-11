@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "continuum": {
+      "command": "continuum-mcp",
+      "args": [],
+      "env": {
+        "CONTINUUM_DATA_DIR": "./data",
+        "CONTINUUM_WORKSPACE_ROOTS": "./workspace",
+        "CONTINUUM_FILESYSTEM_MODE": "read_only",
+        "CONTINUUM_ALLOW_FILE_WRITES": "false"
+      }
+    }
+  }
+}

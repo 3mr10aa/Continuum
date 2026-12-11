@@ -1,0 +1,677 @@
+"""The local HTTP surface the shell talks to: 127.0.0.1 only, bearer token, JSON + SSE + NDJSON.
+
+Binding: the platform binds a free port first, then writes {port, pid, version, token, endpoint,
+created_at} to session.json with owner-only permissions. A second instance refuses to overwrite a
+live one. Auth: every request needs the bearer token from that file, and the Host header must be
+127.0.0.1:<port> so a web page cannot reach this server through DNS rebinding.
+"""
+from __future__ import annotations
+import hashlib, json, os, secrets, sys, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit, parse_qs
+
+from .security.permission import PermissionDenied, read_automation_words
+from .security.keystore import KeyStoreError
+from .instructions import FORMATTING_CONTRACT
+from .security.keystate import KeyStateRegistry
+from .security.model_call import ModelCallError, answered_call, unanswered_status
+from .collector import Collector
+from .orchestration.panel import ModelSpec
+from .orchestration.arena import Arena
+
+from . import __version__ as VERSION  # one source: what pyproject.toml builds the package as
+CODES = {PermissionDenied: (403, "permission_denied"), KeyError: (404, "not_found"),
+         KeyStoreError: (503, "keystore_unavailable")}
+
+
+def default_providers_path() -> Path:
+    """The packaged catalogue ships with the app; a user copy at data/providers.json wins if present."""
+    return Path(__file__).resolve().parent / "data" / "providers.json"
+
+
+def load_providers(path: Path | None = None) -> list:
+    path = Path(path) if path else default_providers_path()
+    if not path.exists():
+        path = default_providers_path()
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    # Two catalogue schemas ship in this product: rev 3 in the platform's own file, rev 10 in the
+    # builder pack, and the shell embeds rev 7 which we do not control. They name their states
+    # differently and one of them has a fourth state, so each bucket maps to its own name. Nothing
+    # is collapsed: "one step short of a key link" and "no link at all" are different facts.
+    buckets = (("key_route_verified", "verified"), ("verified_key_link", "verified"),
+               ("key_route_gated_login", "gated_login"),
+               ("key_route_one_step_short", "one_step_short"),
+               ("homepage_only_listed", "homepage_only"), ("homepage_only", "homepage_only"),
+               ("no_link", "no_link"))
+    rows = []
+    for key, state in buckets:
+        for row in data.get(key, []):
+            facts = row.get("capability_facts") or {}
+            key_url = row.get("key_url") or row.get("key_link")
+            if isinstance(key_url, dict):  # rev 10 carries the page evidence, not just the URL
+                key_url = key_url.get("url")
+            rows.append({"id": row.get("id"), "name": row.get("display_name") or row.get("id"),
+                         "homepage": row.get("homepage") or row.get("provider_site_url"),
+                         "key_url": key_url,
+                         "api_base": row.get("api_base"), "state": state,
+                         "openai_compatible": facts.get("openai_compatible") or row.get("openai_compatible") or "unknown",
+                         "docs": row.get("docs") or row.get("doc_url"),
+                         "category": row.get("category")})
+    return rows
+
+
+STATE_ALIAS = {"verified": "verified", "gated_login": "gated", "one_step_short": "gated",
+              "homepage_only": "homepage_only", "no_link": "no_link"}
+
+
+class ApiApp:
+    """Holds the pieces the HTTP layer serves; the shell never sees a key or a raw provider object."""
+
+    def __init__(self, *, providers_path, key_store, run_log, permissions, panel, model_caller,
+                 catalog=None, clarifier=None, version: str = VERSION, key_states=None,
+                 prober=None, collector=None):
+        self.providers = load_providers(providers_path)
+        self.by_id = {p["id"]: p for p in self.providers}
+        self.key_store, self.run_log, self.permissions = key_store, run_log, permissions
+        self.panel, self.model_caller, self.catalog, self.clarifier = panel, model_caller, catalog, clarifier
+        self.key_states = key_states or KeyStateRegistry()
+        self.prober = prober or self._probe_with_httpx
+        self.collector = collector or Collector(Path(getattr(run_log, "dir", Path("data/run_log"))) / "collector")
+        self.version = version
+        self.started_at = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+
+    def provider_rows(self) -> list:
+        described = self.key_store.describe()
+        stored = set(described.get("providers", []))
+        # A provider is callable when it has answered a call. The key, the base URL and the
+        # OpenAI-compatible flag are what makes a row *configured* for calls; none of them is
+        # evidence that the provider answers, and a count of them is a count of predictions.
+        # A run-log row counts as an answered call only when the caller recorded that a completion
+        # came back. A 200 that carried a block page is a 200, not an answer.
+        answered = {row.get("provider") for row in self.run_log.read(limit=10000)
+                    if row.get("event") == "model_call" and row.get("answered") is True}
+        out = []
+        for p in self.providers:
+            row = dict(p)
+            row["has_key"] = p["id"] in stored
+            row["configured"] = bool(row["has_key"] and p.get("api_base") and p.get("openai_compatible") == "yes")
+            state = self.key_states.state(p["id"], has_key=row["has_key"])
+            row["key_state"] = state
+            # `callable` is one claim with one source: a call that really happened. Two records can
+            # carry that evidence - the run log's model_call rows, and the key-state registry,
+            # which reaches "verified" only through record_call (a real probe or a real chat
+            # completion; nothing sets it from configuration). Neither a stored key nor the
+            # OpenAI-compatible flag may produce it, so the flag cannot make a provider callable.
+            # Last call wins: a key state of "verified" means the most recent call answered, and a
+            # later failure downgrades it. The run log is the fallback for a path that called the
+            # provider without touching the registry, and only while the state is still unexercised.
+            state_name = state.get("state")
+            row["callable"] = bool(state_name == "verified" or
+                                   (state_name == "stored_unverified" and p["id"] in answered))
+            row["fingerprint_scheme"] = described.get("fingerprint_scheme", "sha256-8")
+            # The shell matches verified / gated / homepage_only. `state` keeps the four internal
+            # states apart; `state_alias` is the wire name the shell matches. Both are sent so a
+            # caller can use the coarse name without us collapsing two facts into one.
+            row["state_alias"] = STATE_ALIAS.get(row.get("state"), row.get("state"))
+            out.append(row)
+        return out
+
+    def check_provider(self, provider: str) -> dict:
+        """One cheap real call, recorded. This is what turns `callable` into a measurement."""
+        row = self.by_id[provider]
+        if provider not in set(self.key_store.describe().get("providers", [])):
+            raise KeyError(f"No key stored for provider {provider!r}.")
+        result = self.prober(row) or {}
+        # A probe answers "does this key authenticate?", which is not "did a completion come back".
+        # It is recorded as its own fact and cannot downgrade a key that has an answered call.
+        state = self.key_states.record_check(provider, status=result.get("status"),
+                                             error_code=result.get("error_code", ""),
+                                             latency_ms=result.get("latency_ms"))
+        self.run_log.append({"event": "key_check", "provider": provider,
+                             "status": result.get("status"), "state": state["state"]})
+        self.collector.record("key_check", {"provider": provider, "state": state["state"],
+                                            "status": result.get("status")})
+        return state
+
+    def _probe_with_httpx(self, row: dict) -> dict:
+        import time
+        import httpx
+        base = (row.get("api_base") or "").rstrip("/")
+        if not base:
+            return {"status": None, "error_code": "no_api_base"}
+        started = time.time()
+        try:
+            key = self.key_store.load(row["id"])
+            with httpx.Client(timeout=20.0) as client:
+                response = client.get(base + "/models",
+                                      headers={"Authorization": f"Bearer {key}", "Accept": "application/json"})
+            return {"status": response.status_code, "latency_ms": round((time.time() - started) * 1000)}
+        except Exception as exc:
+            return {"status": None, "error_code": type(exc).__name__,
+                    "latency_ms": round((time.time() - started) * 1000)}
+
+
+def _write_session(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        try:
+            old = json.loads(path.read_text(encoding="utf-8"))
+            pid = int(old.get("pid") or 0)
+            if pid and pid != os.getpid() and _alive(pid):
+                raise RuntimeError(f"Continuum is already running (pid {pid}); refusing to overwrite session.json.")
+        except (ValueError, OSError):
+            pass
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(payload), encoding="utf-8")
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    os.replace(tmp, path)
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def _read_session(path) -> dict:
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _pid_alive(pid) -> bool:
+    """Whether a session file's pid still exists. A file whose pid is gone points at a dead port."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+class ApiServer:
+    def __init__(self, app: ApiApp, *, port: int = 0, session_path: Path | None = None):
+        self.app = app
+        self.token = secrets.token_urlsafe(32)
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", port), self._handler())
+        self.httpd.daemon_threads = True
+        self.port = self.httpd.server_address[1]
+        self.session_path = Path(session_path) if session_path else None
+        if self.session_path is not None:
+            self.app.session_path = self.session_path
+        self.info = {"port": self.port, "pid": os.getpid(), "version": app.version, "token": self.token,
+                     "endpoint": f"http://127.0.0.1:{self.port}", "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+
+    def start(self) -> dict:
+        if self.session_path is not None:
+            previous = _read_session(self.session_path)
+            if previous and not _pid_alive(previous.get("pid")):
+                # A session file left by a dead process points at a port nobody listens on. Say so
+                # instead of overwriting it in silence and leaving a shell to guess why it failed.
+                print(f"replacing a stale session file: pid {previous.get('pid')} is gone",
+                      flush=True)
+            _write_session(self.session_path, self.info)
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+        return self.info
+
+    def stop(self) -> None:
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        if self.session_path is not None and self.session_path.exists():
+            try:
+                if json.loads(self.session_path.read_text()).get("pid") == os.getpid():
+                    self.session_path.unlink()
+            except (ValueError, OSError):
+                pass
+
+    # ---- request handling -------------------------------------------------
+    def _handler(self):
+        app, token = self.app, self.token
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *_a):  # never write request lines anywhere
+                pass
+
+            # helpers
+            def _send(self, code: int, payload: dict, ctype: str = "application/json"):
+                body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+
+            def _fail(self, code: int, err: str, message: str, extra: dict | None = None):
+                payload = {"ok": False, "error": {"code": err, "message": message}}
+                if extra:
+                    payload.update(extra)
+                self._send(code, payload)
+
+            def _body(self) -> dict:
+                length = int(self.headers.get("Content-Length") or 0)
+                if not length:
+                    return {}
+                raw = self.rfile.read(length)
+                try:
+                    return json.loads(raw.decode("utf-8"))
+                except Exception:
+                    raise ValueError("Request body is not valid JSON.")
+
+            def _authorised(self) -> bool:
+                host = (self.headers.get("Host") or "")
+                expected = f"127.0.0.1:{self.server.server_address[1]}"
+                if host != expected:
+                    self._fail(403, "unauthorized", "Host is not the local loopback address.")
+                    return False
+                if self.headers.get("Authorization") != f"Bearer {token}":
+                    self._fail(401, "unauthorized", "Missing or wrong bearer token.")
+                    return False
+                return True
+
+            def _route(self):
+                return [s for s in urlsplit(self.path).path.split("/") if s]
+
+            def do_GET(self):
+                if not self._authorised():
+                    return
+                try:
+                    self._get()
+                except Exception as exc:
+                    self._error(exc)
+
+            def do_POST(self):
+                if not self._authorised():
+                    return
+                try:
+                    self._post()
+                except Exception as exc:
+                    self._error(exc)
+
+            def _error(self, exc):
+                for cls, (code, name) in CODES.items():
+                    if isinstance(exc, cls):
+                        self._fail(code, name, str(exc))
+                        return
+                if isinstance(exc, ValueError):
+                    code = "bad_panel_size" if "3 or 5" in str(exc) else "bad_request"
+                    self._fail(400, code, str(exc))
+                    return
+                if isinstance(exc, RuntimeError) and "awaiting approval" in str(exc):
+                    self._fail(409, "run_not_awaiting_approval", str(exc))
+                    return
+                self._fail(500, "provider_error", f"{type(exc).__name__}: {exc}")
+
+            def _get(self):
+                parts, query = self._route(), parse_qs(urlsplit(self.path).query)
+                if parts == ["health"]:
+                    # The shell's contract probes /health; refusing it told a live engine it was dead.
+                    parts = ["v1", "health"]
+                if parts[:1] != ["v1"]:
+                    return self._fail(404, "not_found", "Unknown path.")
+                rest = parts[1:]
+                if rest == ["health"]:
+                    session = _read_session(app.session_path) if app.session_path else {}
+                    return self._send(200, {"ok": True, "version": app.version, "uptime_s": 0,
+                                            "started_at": app.started_at,
+                                            "session_pid": session.get("pid"),
+                                            "session_pid_alive": _pid_alive(session.get("pid")),
+                                            # Which store this process actually reads. A run once
+                                            # picked up a key from a default path nobody chose; the
+                                            # path is answerable here without reading the code. The
+                                            # path only, never a key.
+                                            "key_store_path": str(getattr(app.key_store, "dir", ""))})
+                if rest == ["providers"]:
+                    rows = app.provider_rows()
+                    return self._send(200, {"ok": True, "providers": rows,
+                                            "callable_now": sum(1 for r in rows if r["callable"])})
+                if rest == ["history"]:
+                    session_id = (query.get("session_id") or [""])[0]
+                    since = (query.get("since") or [""])[0]
+                    return self._send(200, {"ok": True,
+                                            "records": app.collector.read(session_id=session_id, since=since),
+                                            "sessions": app.collector.sessions() if not session_id else []})
+                if rest == ["log"]:
+                    since = (query.get("since") or [""])[0]
+                    rows = app.run_log.read(limit=10000)
+                    if since:
+                        rows = [r for r in rows if str(r.get("ts", "")) >= since]
+                    body = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/x-ndjson")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    return self.wfile.write(body)
+                if rest == ["settings", "automation"]:
+                    # The settings surface reads the one record it writes.
+                    return self._send(200, {"ok": True, "automation": app.permissions.automation_records()})
+                if len(rest) == 2 and rest[0] == "runs":
+                    record = app.panel.get(rest[1])
+                    return self._send(200, {"ok": True, "run": _run_view(record)})
+                return self._fail(404, "not_found", "Unknown path.")
+
+            def _post(self):
+                parts = self._route()
+                if parts[:1] != ["v1"]:
+                    return self._fail(404, "not_found", "Unknown path.")
+                rest = parts[1:]
+                if len(rest) == 3 and rest[0] == "providers" and rest[2] == "key":
+                    provider = rest[1]
+                    if provider not in app.by_id:
+                        raise KeyError(f"Unknown provider {provider!r}.")
+                    body = self._body() or {}
+                    # `key` is the field the shell's contract sends; `api_key` is ours. Both are
+                    # accepted because refusing the contract's name is our bug, not the caller's.
+                    api_key = body.get("api_key") or body.get("key") or ""
+                    stored = app.key_store.save(provider, api_key)
+                    fingerprint = stored.get("fingerprint") or hashlib.sha256(api_key.encode()).hexdigest()[:8]
+                    scheme = stored.get("fingerprint_scheme", "sha256-8")
+                    state = app.key_states.record(provider, state="stored_unverified",
+                                                  generation=stored.get("generation"))
+                    app.collector.record("key_saved", {"provider": provider,
+                                                       "fingerprint": fingerprint, "scheme": scheme})
+                    return self._send(200, {"ok": True, "provider": provider,
+                                            "fingerprint": fingerprint, "fingerprint_scheme": scheme,
+                                            "protection": stored.get("protection"),
+                                            "generation": stored.get("generation"),
+                                            "key_state": state})
+                if len(rest) == 3 and rest[0] == "providers" and rest[2] == "rotate":
+                    provider = rest[1]
+                    if provider not in app.by_id:
+                        raise KeyError(f"Unknown provider {provider!r}.")
+                    if not hasattr(app.key_store, "rotate"):
+                        return self._fail(400, "bad_request",
+                                          "This key store has no rotation; the key was not replaced.")
+                    rotated = app.key_store.rotate(provider, (self._body() or {}).get("api_key") or "")
+                    state = app.key_states.record(provider, state="stored_unverified",
+                                                  generation=rotated.get("generation"))
+                    return self._send(200, {"ok": True, **rotated, "key_state": state})
+                if len(rest) == 3 and rest[0] == "providers" and rest[2] == "check":
+                    provider = rest[1]
+                    if provider not in app.by_id:
+                        raise KeyError(f"Unknown provider {provider!r}.")
+                    return self._send(200, {"ok": True, "provider": provider,
+                                            "key_state": app.check_provider(provider)})
+                if rest == ["settings", "automation"]:
+                    body = self._body() or {}
+                    if "automatic" not in body:
+                        raise ValueError("settings/automation needs an explicit 'automatic' true or false.")
+                    record = app.permissions.set_automation(
+                        automatic=bool(body.get("automatic")),
+                        surface="settings",
+                        chat_id=(body.get("chat_id") or None))
+                    return self._send(200, {"ok": True, "record": record,
+                                            "automation": app.permissions.automation_records()})
+                if rest == ["chat"]:
+                    return self._chat()
+                if rest == ["plan"]:
+                    body = self._body() or {}
+                    request = body.get("request", "")
+                    plan, questions = [], []
+                    if app.clarifier is not None:
+                        questions = list(app.clarifier.check(body.get("operation") or request, body.get("facts") or {}))
+                    return self._send(200, {"ok": True, "plan": plan, "questions": questions})
+                if rest == ["runs"]:
+                    body = self._body()
+                    specs = [ModelSpec(m["name"], m["provider"], m["base_url"], m["model"], bool(m.get("keyless")))
+                             for m in body.get("models", [])]
+                    messages = body.get("messages") or [{"role": "user", "content": body.get("request", "")}]
+                    purpose = body.get("purpose", "run")
+                    if body.get("arena"):
+                        record = Arena(app.panel).run(specs, messages, purpose,
+                                                      blinded=body.get("blinded", True),
+                                                      batched=body.get("batched", True))
+                    else:
+                        record = app.panel.run(specs, messages, purpose)
+                    return self._send(200, {"ok": True, "run": _run_view(record)})
+                if len(rest) == 3 and rest[0] == "runs" and rest[2] == "approve":
+                    body = self._body() or {}
+                    record = app.panel.approve(rest[1], chat_id=(body.get("chat_id") or None))
+                    return self._send(200, {"ok": True, "run": _run_view(record)})
+                return self._fail(404, "not_found", "Unknown path.")
+
+            def _chat(self):
+                body = self._body()
+                # The person's own message is a surface that may set the automation record; a field
+                # in the request body is not, so it is dropped rather than read.
+                body.pop("automation", None)
+                asked = read_automation_words(body.get("message") or "", chat_id=body.get("session_id"))
+                if asked is not None and asked.understood:
+                    app.permissions.set_automation(automatic=asked.automatic, surface="person_words",
+                                                   chat_id=asked.chat_id, user_words=asked.phrase)
+                elif asked is not None:
+                    # Not understood: it goes in the file he can read, and he gets a question back
+                    # instead of a guess. Nothing about the setting changes.
+                    app.permissions.note_unmatched(asked)
+                model = body.get("model") or {}
+                if not (isinstance(model, dict) and model.get("provider") and model.get("model")):
+                    # An engine that picks a model spends someone's key on a provider they did not
+                    # choose, and a 200 stream carrying an error is an error dressed as an answer.
+                    # So: a named refusal, with the providers that are actually configured - a key
+                    # stored and an api_base present - and explicitly not "callable", which still
+                    # means a call really happened.
+                    configured = [{"id": row["id"], "name": row["name"],
+                                   "api_base": row.get("api_base"),
+                                   "callable": row.get("callable", False)}
+                                  for row in app.provider_rows() if row.get("configured")]
+                    return self._fail(400, "model_required",
+                                      "Send a model: {provider, model}. Configured providers are "
+                                      "listed in this body under 'configured'.",
+                                      extra={"configured": configured})
+                # A base_url in the body is a host the caller chose. A stored key belongs to the
+                # host the provider record names, so it is never sent to another one: an override
+                # to a foreign host is refused unless the request carries its own key. Loopback is
+                # allowed, because a local test server is a legitimate use and holds no secret.
+                requested_base = str(model.get("base_url") or "")
+                requested_host = (urlsplit(requested_base).hostname or "").lower()
+                record = app.by_id.get(str(model.get("provider") or "")) or {}
+                record_host = (urlsplit(str(record.get("api_base") or "")).hostname or "").lower()
+                own_key = str(model.get("api_key") or "")
+                loopback = requested_host in ("127.0.0.1", "localhost", "::1", "")
+                if requested_host and record_host and requested_host != record_host \
+                        and not loopback and not own_key:
+                    return self._fail(
+                        400, "base_url_refused",
+                        "That host is not the provider's own, and the request carries no key of "
+                        "its own, so the stored key will not be sent to it. Send the key with the "
+                        "request, or use the provider's recorded api_base.")
+                messages = body.get("messages") or [{"role": "user", "content": body.get("message", "")}]
+                attachments = body.get("attachments") or []
+                attachment_names = [str(a.get("name") or "") for a in attachments if isinstance(a, dict)]
+                if attachments:
+                    messages = _with_attachments(messages, attachments)
+                # The chat route is not an MCP client, so it never receives the server's
+                # instructions. The same contract is prepended here: ours first, the caller's own
+                # system message after it, and theirs is never overwritten or dropped.
+                messages = [{"role": "system", "content": FORMATTING_CONTRACT}] + list(messages)
+                session_id = str(body.get("session_id") or "")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "close")
+                self.end_headers()
+
+                def emit(event: str, data: dict):
+                    # The shell parses `data: {"event": "...", ...}`. The event name travels inside
+                    # the payload, and every field we used to put beside it stays inside the same
+                    # envelope, so nothing is lost and one parser reads it.
+                    payload = {"event": event}
+                    payload.update(data)
+                    self.wfile.write(("data: " + json.dumps(payload, ensure_ascii=False) + "\n\n").encode("utf-8"))
+                    self.wfile.flush()
+
+                if not body.get("session_id"):
+                    # Silent absence cost a shell its per-chat automation and history without a word.
+                    emit("notice", {"session_id_missing": True,
+                                    "effect": "no per-chat automation and no history for this turn"})
+                if asked is not None and not asked.understood:
+                    emit("question", {"text": asked.question, "scopes": ["project", "chat"],
+                                      "chat_id": body.get("session_id"), "phrase": asked.phrase})
+                    emit("done", {"text": asked.question, "session_id": body.get("session_id"),
+                                  "model": None, "asked": True})
+                    return
+
+                text, finish_reason, usage, latency = "", "", {}, None
+                outcome = {"status": None, "text": "", "choices": 0, "tool_calls": []}
+                app.collector.record("chat_request", {"provider": model.get("provider"),
+                                                      "model": model.get("model"),
+                                                      "attachments": attachment_names},
+                                     session_id=session_id)
+                try:
+                    if hasattr(app.model_caller, "stream"):
+                        # This branch is dead today and would be the next hole the moment a stream
+                        # method exists: an error payload does not raise out of the loop, so the
+                        # caller would fall through to the success record. It now carries its own
+                        # outcome and never sets success without a finish that carried text.
+                        for kind, payload in app.model_caller.stream(
+                                provider=model.get("provider", ""), base_url=model.get("base_url", ""),
+                                model=model.get("model", ""), messages=messages,
+                                purpose=body.get("purpose", "chat"), keyless=bool(model.get("keyless")),
+                                api_key=own_key or None):
+                            if kind == "delta":
+                                emit("delta", {"text": payload})
+                            elif kind == "finish":
+                                text = payload.get("text") or ""
+                                finish_reason = payload.get("finish_reason", "")
+                                usage = payload.get("usage") or {}
+                                latency = payload.get("latency_ms")
+                                outcome.update({"status": payload.get("status"), "text": text,
+                                                "choices": payload.get("choices", 0),
+                                                "tool_calls": payload.get("tool_calls") or []})
+                                if payload.get("empty_reason"):
+                                    emit("log", {"event": "empty_reply", "reason": payload["empty_reason"],
+                                                 "finish_reason": finish_reason, "model": model.get("model")})
+                            elif kind == "error":
+                                text = payload.get("partial_text") or ""
+                                outcome.update({"status": payload.get("status"),
+                                                "text": "", "choices": 0})
+                                emit("error", payload)
+                    else:
+                        out = app.model_caller.call(provider=model.get("provider", ""),
+                                                    base_url=model.get("base_url", ""),
+                                                    model=model.get("model", ""), messages=messages,
+                                                    purpose=body.get("purpose", "chat"),
+                                                    keyless=bool(model.get("keyless")),
+                                                    api_key=own_key or None)
+                        text = out.get("text") or ""
+                        finish_reason = out.get("finish_reason", "")
+                        usage = out.get("usage") or {}
+                        latency = out.get("latency_ms")
+                        outcome.update({"status": out.get("status"), "text": text,
+                                        "choices": out.get("choices", 0),
+                                        "tool_calls": out.get("tool_calls") or []})
+                        for i in range(0, len(text), 120):
+                            emit("delta", {"text": text[i:i + 120]})
+                        if out.get("empty_reason"):
+                            emit("log", {"event": "empty_reply", "reason": out["empty_reason"],
+                                         "finish_reason": finish_reason, "model": model.get("model")})
+                    if finish_reason in ("length", "max_tokens"):
+                        emit("log", {"event": "reply_cut_short", "finish_reason": finish_reason,
+                                     "chars_delivered": len(text)})
+                    if model.get("provider"):
+                        # The status recorded is the response's own, never a literal. A call counts
+                        # as answered only when a completion came back; a redirect, a block page or
+                        # an empty choices list records a failure and downgrades a verified key.
+                        answered = answered_call(outcome)
+                        # The response's own status is recorded whether or not it answered, so the
+                        # key state and the run log cannot disagree inside one request.
+                        state = app.key_states.record_call(
+                            model["provider"], answered=answered,
+                            status=outcome.get("status"), latency_ms=latency)
+                        emit("log", {"event": "model_call", "provider": model.get("provider"),
+                                     "model": model.get("model"), "latency_ms": latency,
+                                     "usage": usage, "key_state": state["state"],
+                                     "finish_reason": finish_reason})
+                    app.collector.record_reply(session_id=session_id, provider=model.get("provider", ""),
+                                               model=model.get("model", ""), text=text,
+                                               finish_reason=finish_reason, usage=usage,
+                                               attachments=attachment_names, latency_ms=latency)
+                    emit("done", {"text": text, "session_id": session_id,
+                                  "model": model.get("model"), "usage": usage,
+                                  "finish_reason": finish_reason})
+                except PermissionDenied as exc:
+                    emit("error", {"code": "permission_denied", "message": str(exc)})
+                except Exception as exc:
+                    if isinstance(exc, ModelCallError) and exc.provider:
+                        # A failed call must be able to downgrade a verified key. It used to raise
+                        # past the recording line, so a 401 left the row reading "verified".
+                        app.key_states.record_call(exc.provider, answered=False, status=exc.status)
+                    emit("error", {"code": "provider_error", "message": f"{type(exc).__name__}: {exc}"})
+
+        return Handler
+
+
+MAX_ATTACHMENTS = 10
+MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024
+
+
+def _with_attachments(messages: list, attachments: list) -> list:
+    """Turn the contract's `attachments` into content the model receives."""
+    import base64
+    if not isinstance(attachments, list):
+        raise ValueError("attachments must be a list")
+    if len(attachments) > MAX_ATTACHMENTS:
+        raise ValueError(f"at most {MAX_ATTACHMENTS} attachments per message")
+    parts, total = [], 0
+    for index, item in enumerate(attachments):
+        if not isinstance(item, dict):
+            raise ValueError(f"attachment {index} is not an object")
+        kind = str(item.get("kind") or "").lower()
+        name = str(item.get("name") or f"attachment-{index}")
+        if kind == "image":
+            mime = str(item.get("mime") or "image/png")
+            raw = item.get("data_b64")
+            if not mime.startswith("image/") or not raw:
+                raise ValueError(f"attachment {name!r} is not a usable image")
+            payload = base64.b64decode(raw, validate=True)
+            total += len(payload)
+            if total > MAX_ATTACHMENT_BYTES:
+                raise ValueError("attachments exceed the 8 MB limit")
+            parts.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{raw}"}})
+        elif kind == "text":
+            body = item.get("text")
+            if body is None and item.get("data_b64"):
+                body = base64.b64decode(item["data_b64"]).decode("utf-8", "replace")
+            if body is None:
+                raise ValueError(f"attachment {name!r} has neither text nor data_b64")
+            total += len(body.encode("utf-8"))
+            if total > MAX_ATTACHMENT_BYTES:
+                raise ValueError("attachments exceed the 8 MB limit")
+            parts.append({"type": "text", "text": f"[attachment: {name}]\n{body}"})
+        else:
+            raise ValueError(f"attachment {name!r} has an unsupported kind {kind!r}")
+    if not parts:
+        return messages
+    out = [dict(m) for m in messages]
+    content = out[-1].get("content")
+    out[-1]["content"] = ([{"type": "text", "text": str(content or "")}] if not isinstance(content, list) else list(content)) + parts
+    return out
+
+
+def _run_view(record: dict) -> dict:
+    return {"run_id": record.get("run_id"), "status": record.get("status"), "created_at": record.get("created_at"),
+            "input_hash": record.get("input_hash"), "purpose": record.get("purpose"),
+            "models": [{"name": r.get("model"), "started_at": r.get("started_at"),
+                        "finished_at": r.get("finished_at"), "output": r.get("output"),
+                        "artifact_path": r.get("artifact_path") or "", "error": r.get("error")}
+                       for r in record.get("results", [])],
+            "arena": record.get("arena"), "table": record.get("table"), "decision": record.get("decision")}

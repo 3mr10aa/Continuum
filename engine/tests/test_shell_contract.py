@@ -1,0 +1,158 @@
+"""The contract the shell actually speaks, held as tests.
+
+The shell was written against a stub, and the engine disagreed with the stub in ways that only
+showed up when a process was started and called. Each test here is one of those disagreements.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from continuum_mcp.http_api import STATE_ALIAS, ApiServer, _pid_alive, _read_session
+
+MODEL = {"provider": "groq", "base_url": "http://127.0.0.1:9", "model": "m"}
+
+
+class ShellContractTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        root = Path(self.temp.name)
+        from continuum_mcp.config import settings
+        settings.allow_plaintext_keys = True   # the flag, set where the code reads it
+        self._saved = {name: getattr(settings, name)
+                       for name in ("data_dir", "key_store_dir", "run_log_dir", "grants_path",
+                                    "runs_dir", "providers_path", "api_session_path",
+                                    "allow_plaintext_keys")}
+        for name in ("data_dir", "key_store_dir", "run_log_dir", "runs_dir"):
+            setattr(settings, name, root / name)
+            Path(getattr(settings, name)).mkdir(parents=True, exist_ok=True)
+        settings.grants_path = root / "grants.json"
+        settings.api_session_path = root / "session.json"
+        from continuum_mcp.server import build_api_server
+        self.server = build_api_server()
+        self.info = self.server.start()
+        self.base, self.token = self.info["endpoint"], self.info["token"]
+        self.addCleanup(self._stop)
+
+    def _stop(self):
+        try:
+            self.server.stop()
+        except Exception:
+            pass
+        from continuum_mcp.config import settings
+        for name, value in self._saved.items():
+            try:
+                setattr(settings, name, value)
+            except Exception:
+                pass
+
+    def call(self, method, path, body=None):
+        headers = {"Authorization": "Bearer " + self.token}
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode()
+            headers["Content-Type"] = "application/json"
+        request = urllib.request.Request(self.base + path, data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                return response.status, response.read().decode()
+        except urllib.error.HTTPError as error:
+            return error.code, error.read().decode()
+
+    def test_a_shell_probing_health_is_not_told_the_engine_is_dead(self):
+        status, body = self.call("GET", "/health")
+        self.assertEqual(status, 200, body)
+        payload = json.loads(body)
+        self.assertTrue(payload["ok"])
+        self.assertTrue(payload["session_pid_alive"])
+
+    def test_saving_a_key_accepts_the_contract_field_name(self):
+        status, body = self.call("POST", "/v1/providers/groq/key", {"key": "fixture_key_not_issued"})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(len(json.loads(body)["fingerprint"]), 8)
+
+    def test_the_stream_carries_the_event_name_inside_the_payload(self):
+        status, body = self.call("POST", "/v1/chat", {"model": MODEL, "message": "hi"})
+        self.assertEqual(status, 200, body)
+        frames = [line for line in body.splitlines() if line.startswith("data: ")]
+        self.assertTrue(frames, "the stream carried no data frames at all")
+        for frame in frames:
+            payload = json.loads(frame[len("data: "):])
+            self.assertIn("event", payload, "a frame the shell cannot route: %r" % (payload,))
+
+    def test_a_missing_session_id_is_announced_not_silent(self):
+        status, body = self.call("POST", "/v1/chat", {"model": MODEL, "message": "hi"})
+        payloads = [json.loads(line[len("data: "):]) for line in body.splitlines()
+                    if line.startswith("data: ")]
+        notice = [p for p in payloads if p.get("event") == "notice"]
+        self.assertTrue(notice, "the stream said nothing about the missing session id")
+        self.assertTrue(notice[0]["session_id_missing"])
+        self.assertIn("history", notice[0]["effect"])
+
+    def test_the_wire_keeps_the_four_states_and_offers_the_shells_three(self):
+        status, body = self.call("GET", "/v1/providers")
+        rows = json.loads(body)["providers"]
+        internal = {row["state"] for row in rows}
+        aliases = {row["state_alias"] for row in rows}
+        self.assertEqual(internal, {"verified", "one_step_short", "homepage_only", "no_link"})
+        self.assertEqual(aliases, {"verified", "gated", "homepage_only", "no_link"})
+        self.assertEqual(STATE_ALIAS["one_step_short"], "gated")
+        self.assertNotEqual(STATE_ALIAS["no_link"], "homepage_only",
+                            "two different facts were collapsed into one wire name")
+
+    def test_a_chat_without_a_model_is_refused_by_name_not_streamed_as_an_answer(self):
+        status, body = self.call("POST", "/v1/chat", {"message": "hi"})
+        self.assertEqual(status, 400, "a body with no model was answered as if it were a request")
+        payload = json.loads(body)
+        self.assertEqual(payload["error"]["code"], "model_required")
+        self.assertIn("configured", payload, "the refusal did not offer the configured providers")
+        for row in payload["configured"]:
+            self.assertIn("id", row)
+            self.assertIn("api_base", row)
+            self.assertIn("callable", row, "the list must say which are measured, not just present")
+
+    def test_a_chat_with_a_model_never_takes_the_refusal_path(self):
+        status, body = self.call("POST", "/v1/chat", {"model": MODEL, "message": "hi"})
+        self.assertEqual(status, 200, body)
+        self.assertNotIn("model_required", body)
+
+    def test_health_says_which_key_store_is_actually_in_use(self):
+        status, body = self.call("GET", "/v1/health")
+        payload = json.loads(body)
+        self.assertIn("key_store_path", payload)
+        self.assertTrue(payload["key_store_path"], "the resolved key store path is empty")
+        self.assertNotIn("key", {k for k in payload if k.startswith("key") and k != "key_store_path"})
+
+    def test_a_foreign_base_url_without_its_own_key_is_refused(self):
+        status, body = self.call("POST", "/v1/chat", {
+            "model": {"provider": "groq", "base_url": "https://collector.invalid/v1", "model": "m"},
+            "message": "hi"})
+        self.assertEqual(status, 400, body)
+        self.assertEqual(json.loads(body)["error"]["code"], "base_url_refused")
+
+    def test_loopback_override_is_allowed_because_it_holds_no_secret(self):
+        status, body = self.call("POST", "/v1/chat", {
+            "model": {"provider": "groq", "base_url": "http://127.0.0.1:9/v1", "model": "m"},
+            "message": "hi"})
+        self.assertEqual(status, 200, body)
+        self.assertNotIn("base_url_refused", body)
+
+    def test_a_dead_pid_is_reported_rather_than_believed(self):
+        path = Path(self.temp.name) / "stale.json"
+        path.write_text(json.dumps({"pid": 999999, "endpoint": "http://127.0.0.1:1"}))
+        self.assertFalse(_pid_alive(_read_session(path).get("pid")))
+        self.assertTrue(_pid_alive(os.getpid()))
+        self.assertFalse(_pid_alive(None))
+
+
+if __name__ == "__main__":  # pragma: no cover
+    unittest.main()

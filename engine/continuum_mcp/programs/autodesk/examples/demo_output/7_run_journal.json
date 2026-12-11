@@ -1,0 +1,51 @@
+{
+  "run": "20261211-105030-0254ea",
+  "kind": "dwg_to_revit",
+  "steps": [
+    {
+      "t": "10:50:30",
+      "phase": "sense",
+      "step": "uploaded",
+      "key": "20261211-105030-0254ea/input.dwg"
+    },
+    {
+      "t": "10:50:30",
+      "phase": "sense",
+      "step": "workitem",
+      "id": "4c7a2b71bf4c47a7afab9fbb62dfde5c",
+      "status": "success"
+    },
+    {
+      "t": "10:50:30",
+      "phase": "plan",
+      "step": "recognized",
+      "walls": 5,
+      "openings": 4,
+      "columns": 4,
+      "errors": 0
+    },
+    {
+      "t": "10:50:30",
+      "phase": "act",
+      "step": "revit_workitem",
+      "id": "08f0e268cb77402cbb27f45da4396998",
+      "status": "success"
+    },
+    {
+      "t": "10:50:30",
+      "phase": "verify",
+      "step": "roundtrip",
+      "match": true,
+      "differences": []
+    }
+  ],
+  "files": [
+    "entities.json",
+    "journal.json",
+    "model.json",
+    "readback.json",
+    "report.json",
+    "result.rvt",
+    "verify_pre.json"
+  ]
+}

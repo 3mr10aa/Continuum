@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RevitAddIns>
+  <AddIn Type="DBApplication">
+    <Name>CanonicalToRevit</Name>
+    <Assembly>.\CanonicalToRevit.dll</Assembly>
+    <AddInId>6E0F2A4B-9C1D-4B8E-A7F3-2D5C8E1B0A94</AddInId>
+    <FullClassName>CanonicalToRevit.App</FullClassName>
+    <VendorId>AGBIM</VendorId>
+  </AddIn>
+</RevitAddIns>

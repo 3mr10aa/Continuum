@@ -1,0 +1,167 @@
+{
+  "schema": "canonical-bim/1",
+  "units": "mm",
+  "levels": [
+    {
+      "id": "L1",
+      "name": "Ground",
+      "elevation": 0
+    }
+  ],
+  "walls": [
+    {
+      "id": "W1",
+      "level": "L1",
+      "start": [
+        0,
+        0
+      ],
+      "end": [
+        12000,
+        0
+      ],
+      "thickness": 200.0,
+      "height": 3000.0
+    },
+    {
+      "id": "W2",
+      "level": "L1",
+      "start": [
+        12000,
+        0
+      ],
+      "end": [
+        12000,
+        8000
+      ],
+      "thickness": 200.0,
+      "height": 3000.0
+    },
+    {
+      "id": "W3",
+      "level": "L1",
+      "start": [
+        12000,
+        8000
+      ],
+      "end": [
+        0,
+        8000
+      ],
+      "thickness": 200.0,
+      "height": 3000.0
+    },
+    {
+      "id": "W4",
+      "level": "L1",
+      "start": [
+        0,
+        8000
+      ],
+      "end": [
+        0,
+        0
+      ],
+      "thickness": 200.0,
+      "height": 3000.0
+    },
+    {
+      "id": "W5",
+      "level": "L1",
+      "start": [
+        6000,
+        200
+      ],
+      "end": [
+        6000,
+        7800
+      ],
+      "thickness": 200.0,
+      "height": 3000.0
+    }
+  ],
+  "openings": [
+    {
+      "id": "O1",
+      "kind": "door",
+      "host": "W1",
+      "offset": 3000,
+      "width": 900,
+      "height": 2100,
+      "sill": 0
+    },
+    {
+      "id": "O2",
+      "kind": "door",
+      "host": "W1",
+      "offset": 9000,
+      "width": 900,
+      "height": 2100,
+      "sill": 0
+    },
+    {
+      "id": "O3",
+      "kind": "window",
+      "host": "W3",
+      "offset": 3000,
+      "width": 1350,
+      "height": 1200,
+      "sill": 900
+    },
+    {
+      "id": "O4",
+      "kind": "window",
+      "host": "W3",
+      "offset": 9000,
+      "width": 1350,
+      "height": 1200,
+      "sill": 900
+    }
+  ],
+  "columns": [
+    {
+      "id": "C1",
+      "level": "L1",
+      "center": [
+        400,
+        400
+      ],
+      "width": 300,
+      "depth": 300,
+      "height": 3000
+    },
+    {
+      "id": "C2",
+      "level": "L1",
+      "center": [
+        11600,
+        400
+      ],
+      "width": 300,
+      "depth": 300,
+      "height": 3000
+    },
+    {
+      "id": "C3",
+      "level": "L1",
+      "center": [
+        11600,
+        7600
+      ],
+      "width": 300,
+      "depth": 300,
+      "height": 3000
+    },
+    {
+      "id": "C4",
+      "level": "L1",
+      "center": [
+        400,
+        7600
+      ],
+      "width": 300,
+      "depth": 300,
+      "height": 3000
+    }
+  ]
+}

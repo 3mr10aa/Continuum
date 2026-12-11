@@ -1,0 +1,261 @@
+"""Canonical building model (the contract between all agents/products) +
+recognition from raw CAD geometry + deterministic verification + quantities.
+
+Units: millimetres. Coordinates: 2D plan (x, y); elevations in level.elevation.
+Schema:
+{
+  "schema": "canonical-bim/1",
+  "units": "mm",
+  "levels":  [{"id","name","elevation"}],
+  "walls":   [{"id","level","start":[x,y],"end":[x,y],"thickness","height","source"}],
+  "openings":[{"id","kind":"door|window","host","offset","width","height","sill","source"}],
+  "columns": [{"id","level","center":[x,y],"width","depth","height","source"}]
+}
+"""
+from __future__ import annotations
+
+import math
+import re
+
+SCHEMA = "canonical-bim/1"
+WALL_LAYER = re.compile(r"wall|جدار|حائط|حوائط|A-WALL|مباني", re.I)
+COL_LAYER = re.compile(r"col|عمود|أعمدة|اعمدة|S-COLS", re.I)
+DOOR_BLK = re.compile(r"door|باب|DR", re.I)
+WIN_BLK = re.compile(r"win|شباك|نافذة|WD", re.I)
+
+
+# ------------------------------------------------------------- geometry utils
+def _sub(a, b): return (a[0] - b[0], a[1] - b[1])
+def _dot(a, b): return a[0] * b[0] + a[1] * b[1]
+def _len(v): return math.hypot(v[0], v[1])
+
+
+def _segments(entities, layer_re):
+    segs = []
+    use_all = not any(layer_re.search(e.get("layer", "")) for e in entities)
+    for e in entities:
+        if e["type"] not in ("LINE", "LWPOLYLINE", "POLYLINE"):
+            continue
+        if not use_all and not layer_re.search(e.get("layer", "")):
+            continue
+        pts = e["pts"]
+        pairs = list(zip(pts, pts[1:]))
+        if e.get("closed") and len(pts) > 2:
+            pairs.append((pts[-1], pts[0]))
+        segs += [(tuple(a), tuple(b)) for a, b in pairs if _len(_sub(b, a)) > 1]
+    return segs
+
+
+def recognize(entities: list[dict], height=3000.0, t_min=50.0, t_max=600.0,
+              level_name="Level 1") -> dict:
+    """Raw CAD entities -> canonical model. Walls from parallel line pairs."""
+    lvl = {"id": "L1", "name": level_name, "elevation": 0.0}
+    segs = _segments(entities, WALL_LAYER)
+    used, walls = set(), []
+    # pair each segment with the closest parallel, overlapping partner
+    for i, (a1, b1) in enumerate(segs):
+        if i in used:
+            continue
+        d1 = _sub(b1, a1); L1 = _len(d1); u = (d1[0] / L1, d1[1] / L1)
+        n = (-u[1], u[0])
+        best = None
+        for j, (a2, b2) in enumerate(segs):
+            if j <= i or j in used:
+                continue
+            d2 = _sub(b2, a2)
+            if abs(abs(_dot(u, d2) / _len(d2)) - 1) > 1e-3:
+                continue
+            dist = abs(_dot(_sub(a2, a1), n))
+            if not (t_min <= dist <= t_max):
+                continue
+            s = sorted([_dot(_sub(a2, a1), u), _dot(_sub(b2, a1), u)])
+            lo, hi = max(0.0, s[0]), min(L1, s[1])
+            if hi - lo < 0.5 * min(L1, s[1] - s[0]):
+                continue
+            if best is None or dist < best[1]:
+                best = (j, dist, lo, hi, _dot(_sub(a2, a1), n))
+        if best:
+            j, t, lo, hi, side = best
+            used |= {i, j}
+            off = side / 2
+            p = lambda s: [round(a1[0] + u[0] * s + n[0] * off, 3), round(a1[1] + u[1] * s + n[1] * off, 3)]
+            walls.append({"id": f"W{len(walls)+1}", "level": "L1", "start": p(lo), "end": p(hi),
+                          "thickness": round(t, 3), "height": height,
+                          "source": {"segments": [i, j]}})
+    model = {"schema": SCHEMA, "units": "mm", "levels": [lvl], "walls": walls,
+             "openings": [], "columns": []}
+    _recognize_openings(entities, model)
+    _recognize_columns(entities, model, height)
+    return model
+
+
+def _recognize_openings(entities, model):
+    for e in entities:
+        if e["type"] != "INSERT":
+            continue
+        name = e.get("name", "")
+        kind = "door" if DOOR_BLK.search(name) else "window" if WIN_BLK.search(name) else None
+        if not kind:
+            continue
+        pt = e["pts"][0]
+        host, off, dmin = None, 0.0, float("inf")
+        for w in model["walls"]:
+            d = _sub(w["end"], w["start"]); L = _len(d); u = (d[0] / L, d[1] / L)
+            s = _dot(_sub(pt, w["start"]), u)
+            perp = abs(_dot(_sub(pt, w["start"]), (-u[1], u[0])))
+            if -1 <= s <= L + 1 and perp <= w["thickness"] and perp < dmin:
+                host, off, dmin = w["id"], s, perp
+        if e.get("width"):
+            width = float(e["width"])
+        elif name.upper() in ("DOOR", "WINDOW") and e.get("scale"):  # blocks written by dxf.write_dxf
+            width = round(900.0 * float(e["scale"]), 3)
+        else:
+            width = 900.0 if kind == "door" else 1200.0
+        model["openings"].append({"id": f"O{len(model['openings'])+1}", "kind": kind, "host": host,
+                                  "offset": round(off, 3), "width": width,
+                                  "height": 2100.0 if kind == "door" else 1200.0,
+                                  "sill": 0.0 if kind == "door" else 900.0,
+                                  "source": {"block": name, "insert": pt}})
+
+
+def _recognize_columns(entities, model, height):
+    for e in entities:
+        if e["type"] not in ("LWPOLYLINE", "POLYLINE") or not e.get("closed"):
+            continue
+        if not COL_LAYER.search(e.get("layer", "")):
+            continue
+        xs = [p[0] for p in e["pts"]]; ys = [p[1] for p in e["pts"]]
+        w, d = max(xs) - min(xs), max(ys) - min(ys)
+        if 150 <= w <= 2000 and 150 <= d <= 2000:
+            model["columns"].append({"id": f"C{len(model['columns'])+1}", "level": "L1",
+                                     "center": [round((max(xs) + min(xs)) / 2, 3), round((max(ys) + min(ys)) / 2, 3)],
+                                     "width": round(w, 3), "depth": round(d, 3), "height": height,
+                                     "source": {"layer": e.get("layer")}})
+
+
+# ------------------------------------------------------------- verification
+DEFAULT_RULES = {"wall_min_length": 300, "wall_t_min": 75, "wall_t_max": 600,
+                 "door_min_width": 700, "window_min_width": 400, "opening_edge_clearance": 50,
+                 "column_min_size": 200}
+
+
+def verify(model: dict, rules: dict | None = None) -> dict:
+    """Deterministic checks. Returns {ok, errors, warnings, issues:[...]}. Each issue has
+    a fix hint so an agent can self-correct before anything reaches the engineer.
+    NOTE: geometric/code-sanity checks only — not a structural design check."""
+    r = {**DEFAULT_RULES, **(rules or {})}
+    issues = []
+
+    def add(sev, code, ids, msg, fix):
+        issues.append({"severity": sev, "code": code, "elements": ids, "message": msg, "fix": fix})
+
+    if model.get("schema") != SCHEMA:
+        add("error", "SCHEMA", [], f"schema must be {SCHEMA}", "regenerate with geometry_to_model")
+    level_ids = {l["id"] for l in model.get("levels", [])}
+    if not level_ids:
+        add("error", "NO_LEVEL", [], "no levels", "add a level")
+    walls = {w["id"]: w for w in model.get("walls", [])}
+    ids = [x["id"] for k in ("walls", "openings", "columns") for x in model.get(k, [])]
+    for d in {i for i in ids if ids.count(i) > 1}:
+        add("error", "DUP_ID", [d], "duplicate id", "renumber")
+
+    for w in walls.values():
+        L = _len(_sub(w["end"], w["start"]))
+        if w.get("level") not in level_ids:
+            add("error", "WALL_LEVEL", [w["id"]], "wall on unknown level", "assign existing level")
+        if L < r["wall_min_length"]:
+            add("warning", "WALL_SHORT", [w["id"]], f"length {L:.0f} < {r['wall_min_length']}", "merge or delete")
+        if not (r["wall_t_min"] <= w["thickness"] <= r["wall_t_max"]):
+            add("error", "WALL_THICKNESS", [w["id"]], f"thickness {w['thickness']}", "check pairing tolerance")
+        if w.get("height", 0) <= 0:
+            add("error", "WALL_HEIGHT", [w["id"]], "non-positive height", "set height")
+
+    wl = list(walls.values())
+    for i in range(len(wl)):
+        for j in range(i + 1, len(wl)):
+            ov = _collinear_overlap(wl[i], wl[j])
+            if ov > 10:
+                add("error", "WALL_OVERLAP", [wl[i]["id"], wl[j]["id"]], f"overlap {ov:.0f} mm", "merge walls")
+
+    by_host: dict[str, list] = {}
+    for o in model.get("openings", []):
+        w = walls.get(o.get("host"))
+        if not w:
+            add("error", "OPENING_NO_HOST", [o["id"]], "opening not on any wall", "move onto wall or delete")
+            continue
+        L = _len(_sub(w["end"], w["start"]))
+        lo, hi = o["offset"] - o["width"] / 2, o["offset"] + o["width"] / 2
+        c = r["opening_edge_clearance"]
+        if lo < c or hi > L - c:
+            add("error", "OPENING_OUTSIDE", [o["id"], w["id"]], "opening exceeds wall extents", "shift offset")
+        if o.get("sill", 0) + o["height"] > w["height"]:
+            add("error", "OPENING_TOO_TALL", [o["id"]], "opening top above wall", "reduce height/sill")
+        mn = r["door_min_width"] if o["kind"] == "door" else r["window_min_width"]
+        if o["width"] < mn:
+            add("warning", "OPENING_NARROW", [o["id"]], f"width {o['width']} < {mn}", "verify against local code")
+        by_host.setdefault(w["id"], []).append((lo, hi, o["id"]))
+    for host, spans in by_host.items():
+        spans.sort()
+        for a, b in zip(spans, spans[1:]):
+            if b[0] < a[1]:
+                add("error", "OPENING_CLASH", [a[2], b[2]], f"openings overlap on {host}", "space them apart")
+
+    cols = model.get("columns", [])
+    for c in cols:
+        if min(c["width"], c["depth"]) < r["column_min_size"]:
+            add("warning", "COLUMN_SMALL", [c["id"]], "column below minimum size", "engineer to confirm")
+    for i in range(len(cols)):
+        for j in range(i + 1, len(cols)):
+            a, b = cols[i], cols[j]
+            if (abs(a["center"][0] - b["center"][0]) < (a["width"] + b["width"]) / 2 and
+                    abs(a["center"][1] - b["center"][1]) < (a["depth"] + b["depth"]) / 2):
+                add("error", "COLUMN_CLASH", [a["id"], b["id"]], "columns overlap", "remove duplicate")
+
+    errs = sum(i["severity"] == "error" for i in issues)
+    return {"ok": errs == 0, "errors": errs, "warnings": len(issues) - errs, "issues": issues,
+            "disclaimer": "Draft geometry checks only. Structural adequacy and code compliance "
+                          "require review and approval by the licensed engineer."}
+
+
+def _collinear_overlap(w1, w2) -> float:
+    d = _sub(w1["end"], w1["start"]); L = _len(d)
+    if L == 0:
+        return 0
+    u = (d[0] / L, d[1] / L); n = (-u[1], u[0])
+    for p in (w2["start"], w2["end"]):
+        if abs(_dot(_sub(p, w1["start"]), n)) > (w1["thickness"] + w2["thickness"]) / 2:
+            return 0
+    s = sorted([_dot(_sub(w2["start"], w1["start"]), u), _dot(_sub(w2["end"], w1["start"]), u)])
+    return max(0.0, min(L, s[1]) - max(0.0, s[0]))
+
+
+def quantities(model: dict) -> dict:
+    walls = model.get("walls", [])
+    ops = model.get("openings", [])
+    length = sum(_len(_sub(w["end"], w["start"])) for w in walls)
+    gross = sum(_len(_sub(w["end"], w["start"])) * w["height"] for w in walls)
+    op_area = sum(o["width"] * o["height"] for o in ops)
+    vol = sum(_len(_sub(w["end"], w["start"])) * w["height"] * w["thickness"] for w in walls)
+    op_vol = sum(o["width"] * o["height"] * next((w["thickness"] for w in walls if w["id"] == o.get("host")), 0)
+                 for o in ops)
+    cols = model.get("columns", [])
+    return {"walls": {"count": len(walls), "length_m": round(length / 1e3, 3),
+                      "net_area_m2": round((gross - op_area) / 1e6, 3),
+                      "net_volume_m3": round((vol - op_vol) / 1e9, 3)},
+            "doors": sum(o["kind"] == "door" for o in ops),
+            "windows": sum(o["kind"] == "window" for o in ops),
+            "columns": {"count": len(cols),
+                        "concrete_m3": round(sum(c["width"] * c["depth"] * c["height"] for c in cols) / 1e9, 3)}}
+
+
+def compare(expected: dict, actual: dict, tol=5.0) -> dict:
+    """Round-trip check: model we sent vs what was read back from the product."""
+    diffs = []
+    for kind in ("walls", "openings", "columns"):
+        e, a = len(expected.get(kind, [])), len(actual.get(kind, []))
+        if e != a:
+            diffs.append(f"{kind}: expected {e}, got {a}")
+    qe, qa = quantities(expected), quantities(actual)
+    if abs(qe["walls"]["length_m"] - qa["walls"]["length_m"]) * 1000 > tol * max(1, len(expected.get("walls", []))):
+        diffs.append(f"wall length {qe['walls']['length_m']} vs {qa['walls']['length_m']} m")
+    return {"match": not diffs, "differences": diffs}

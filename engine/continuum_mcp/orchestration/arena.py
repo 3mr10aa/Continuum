@@ -1,0 +1,242 @@
+"""The arena tab, as Amr described it.
+
+Five models on one request with byte-identical input; every model's raw output stored with its
+exact start and finish time and latency; then each model reviews the others; then the strongest
+model judges the collected replies and says which wins and why.
+
+Anonymity is the rule: what travels to a model is the answer text only - no model name, no
+provider, no timestamp, no run id, and the answers are shuffled so position carries no identity.
+The label -> real model mapping lives here, is written to the local run log, and is never sent to
+a model. The judge is blind too: it answers in labels, and this module resolves them back before
+anything is stored or shown. The stored record and the table carry true authorship next to every
+score and critique.
+
+Nothing executes until the user approves.
+"""
+from __future__ import annotations
+import json, random
+from dataclasses import dataclass
+
+LABELS = "ABCDEFGH"
+
+
+@dataclass
+class ArenaSettings:
+    blinded: bool = True      # a reviewer or judge never learns which model wrote an answer
+    batched: bool = True      # one review call per model scoring all the others at once
+
+
+def _normalise(label: str, labels: dict) -> str | None:
+    """Models answer 'A', 'Answer A' or the full label; all three resolve to the same key."""
+    label = str(label or "").strip()
+    if label in labels:
+        return label
+    for candidate in (f"Answer {label}", label.replace("Answer ", ""), label.upper()):
+        if candidate in labels:
+            return candidate
+    return None
+
+
+class Arena:
+    """Owns the review and judge steps; Panel owns the raw run, the run file and the permission gate."""
+
+    def __init__(self, panel, rng=None):
+        self.panel = panel
+        self.rng = rng or random.SystemRandom()
+
+    # ---- prompts carry text, never identity ------------------------------
+    def _block(self, rows: list, blinded: bool, prefix: str = "Answer") -> tuple[str, dict]:
+        order = list(rows)
+        if blinded:
+            self.rng.shuffle(order)
+        labels, parts = {}, []
+        for i, row in enumerate(order):
+            label = f"{prefix} {LABELS[i]}" if blinded else row["model"]
+            labels[label] = row["model"]
+            parts.append(f"### {label}\n{row['output']}")
+        return "\n\n".join(parts), labels
+
+    def _ask(self, spec, messages, purpose) -> dict:
+        return self.panel._call(spec, messages, purpose)
+
+    @staticmethod
+    def _parse(text: str) -> dict:
+        try:
+            return json.loads(text[text.find("{"):text.rfind("}") + 1])
+        except Exception:
+            return {}
+
+    # ---- the review step -------------------------------------------------
+    def _review(self, spec, answered: list, messages: list, settings: ArenaSettings) -> tuple[list, dict]:
+        others = [r for r in answered if r["model"] != spec.name]
+        if not others:
+            return [], {}
+        if settings.batched:
+            block, labels = self._block(others, settings.blinded)
+            prompt = (f"You are reviewing {len(others)} answers to the same request.\n\n"
+                      f"Answers:\n{block}\n\n--- end of answers ---\n\n"
+                      f"Score every answer 0-10 for correctness and usefulness. Reply with JSON only:\n"
+                      f'{{"reviews": [{{"answer": "<label>", "score": <int>, "strengths": "...", "weaknesses": "..."}}]}}')
+            out = self._ask(spec, list(messages) + [{"role": "user", "content": prompt}], f"review by {spec.name}")
+            parsed = self._parse(out.get("output", ""))
+            reviews = []
+            for row in parsed.get("reviews") or []:
+                key = _normalise(row.get("answer"), labels)
+                if key is None:
+                    continue
+                reviews.append({"reviewer": spec.name, "target": labels[key], "label": key,
+                                "score": row.get("score"), "strengths": row.get("strengths", ""),
+                                "weaknesses": row.get("weaknesses", ""), "mode": "batched",
+                                "blinded": settings.blinded, "started_at": out.get("started_at"),
+                                "finished_at": out.get("finished_at"), "latency_ms": out.get("latency_ms"),
+                                "raw": out.get("output", ""), "error": out.get("error")})
+            if not reviews:
+                reviews.append({"reviewer": spec.name, "target": None, "label": None, "score": None,
+                                "strengths": "", "weaknesses": "", "mode": "batched",
+                                "blinded": settings.blinded, "started_at": out.get("started_at"),
+                                "finished_at": out.get("finished_at"), "latency_ms": out.get("latency_ms"),
+                                "raw": out.get("output", ""),
+                                "error": out.get("error") or "review reply was not parseable JSON"})
+            return reviews, {"phase": "review", "reviewer": spec.name, "mode": "batched", "map": labels}
+        reviews = []
+        for target_row in others:
+            block, labels = self._block([target_row], settings.blinded)
+            prompt = ("Score this answer 0-10 for correctness and usefulness and name its strengths and weaknesses.\n\n"
+                      f"Answer:\n{block}\n\n--- end of answer ---\n\n"
+                      f'Reply with JSON only: {{"score": <int>, "strengths": "...", "weaknesses": "..."}}')
+            out = self._ask(spec, list(messages) + [{"role": "user", "content": prompt}],
+                            f"review {target_row['model']} by {spec.name}")
+            parsed = self._parse(out.get("output", ""))
+            reviews.append({"reviewer": spec.name, "target": target_row["model"], "label": list(labels)[0],
+                            "score": parsed.get("score"), "strengths": parsed.get("strengths", ""),
+                            "weaknesses": parsed.get("weaknesses", ""), "mode": "pairwise",
+                            "blinded": settings.blinded, "started_at": out.get("started_at"),
+                            "finished_at": out.get("finished_at"), "latency_ms": out.get("latency_ms"),
+                            "raw": out.get("output", ""),
+                            "error": out.get("error") or (None if parsed else "review reply was not parseable JSON")})
+        return reviews, {"phase": "review", "reviewer": spec.name, "mode": "pairwise",
+                         "map": {r["label"]: r["target"] for r in reviews if r["label"]}}
+
+    # ---- the whole arena -------------------------------------------------
+    def run(self, specs: list, messages: list, purpose: str, *, blinded: bool = True, batched: bool = True,
+            judge=None) -> dict:
+        if len(specs) not in (3, 5):
+            raise ValueError("The arena takes exactly 3 or 5 models.")
+        settings = ArenaSettings(blinded=blinded, batched=batched)
+        base = self.panel.run(specs, messages, purpose)
+        answered = [r for r in base["results"] if not r["error"] and r["output"]]
+        if len(answered) < 2:
+            raise RuntimeError("Fewer than two models answered; nothing to review.")
+
+        reviews, maps = [], []
+        for spec in specs:
+            if any(r["model"] == spec.name and not r["error"] for r in answered):
+                got, label_map = self._review(spec, answered, messages, settings)
+                reviews.extend(got)
+                if label_map:
+                    maps.append(label_map)
+
+        totals = {r["model"]: [] for r in answered}
+        for row in reviews:
+            if row["target"] in totals and isinstance(row["score"], (int, float)):
+                totals[row["target"]].append(float(row["score"]))
+        ranking = sorted(answered, key=lambda r: (sum(totals[r["model"]]) / len(totals[r["model"]]) if totals[r["model"]] else -1),
+                         reverse=True)
+        strongest = ranking[0]
+
+        # the judge sees answers and critiques anonymised too, and answers in labels
+        answer_block, answer_labels = self._block(answered, settings.blinded)
+        reverse = {v: k for k, v in answer_labels.items()}
+        if settings.blinded:
+            reviewers = [r["model"] for r in answered]
+            self.rng.shuffle(reviewers)
+            reviewer_labels = {name: f"Reviewer {LABELS[i]}" for i, name in enumerate(reviewers)}
+        else:
+            reviewer_labels = {r["model"]: r["model"] for r in answered}
+        critique_lines = []
+        for row in reviews:
+            if row["target"] is None:
+                continue
+            critique_lines.append(
+                f"- {reviewer_labels.get(row['reviewer'], 'Reviewer')} on {reverse.get(row['target'], 'an answer')}: "
+                f"score {row['score']}; strengths: {row['strengths']}; weaknesses: {row['weaknesses']}")
+        judge_spec = judge or next((s for s in specs if s.name == strongest["model"]), None)
+        verdict_prompt = (f"These answers respond to the same request. Decide which one wins and why.\n\n"
+                          f"{answer_block}\n\n--- end of answers ---\n\nCritiques:\n" + ("\n".join(critique_lines) or "- none") +
+                          f'\n\nReply with JSON only: {{"winner": "<label>", "reasons": "...", "ranking": ["<label>", ...]}}')
+        verdict = self._ask(judge_spec, list(messages) + [{"role": "user", "content": verdict_prompt}],
+                            f"judge ({judge_spec.name})") if judge_spec is not None else {"output": ""}
+        parsed = self._parse(verdict.get("output", ""))
+        winner_label = _normalise(parsed.get("winner"), answer_labels)
+        winner = answer_labels.get(winner_label) if winner_label else strongest["model"]
+        reasons = parsed.get("reasons") or "judge reply was not parseable JSON; the review ranking decided it"
+        judge_ranking = [answer_labels.get(_normalise(x, answer_labels)) for x in (parsed.get("ranking") or [])]
+        judge_ranking = [x for x in judge_ranking if x]
+
+        table = []
+        for row in base["results"]:
+            mine = totals.get(row["model"], [])
+            table.append({"model": row["model"], "status": row.get("status"), "started_at": row.get("started_at"),
+                          "finished_at": row.get("finished_at"), "latency_ms": row.get("latency_ms"),
+                          "tokens": row.get("tokens"), "artifact_path": row.get("artifact_path") or "",
+                          "reviews_received": len(mine),
+                          "review_average": round(sum(mine) / len(mine), 2) if mine else None,
+                          "critiques": [{"reviewer": r["reviewer"], "score": r["score"],
+                                         "strengths": r["strengths"], "weaknesses": r["weaknesses"]}
+                                        for r in reviews if r["target"] == row["model"]],
+                          "strengths": _unique([r["strengths"] for r in reviews if r["target"] == row["model"] and r["strengths"]]),
+                          "weaknesses": _unique([r["weaknesses"] for r in reviews if r["target"] == row["model"] and r["weaknesses"]]),
+                          "error": row.get("error")})
+
+        record = dict(base)
+        record.update({"status": "awaiting_approval",
+                       "arena": {"settings": {"blinded": blinded, "batched": batched},
+                                 "calls": len(base["results"]) + (len(specs) if batched else len(reviews)) + 1,
+                                 "reviews": reviews,
+                                 "label_maps": {"answers": answer_labels, "reviewers": reviewer_labels,
+                                                "reviews": maps},
+                                 "ranking": [r["model"] for r in ranking],
+                                 "strongest": strongest["model"],
+                                 "judge": {"model": getattr(judge_spec, "name", None), "winner": winner,
+                                           "winner_label": winner_label, "reasons": reasons,
+                                           "ranking": judge_ranking,
+                                           "started_at": verdict.get("started_at"),
+                                           "finished_at": verdict.get("finished_at"),
+                                           "raw": verdict.get("output", "")},
+                                 "executed": None},
+                       "table": table,
+                       "table_markdown": _markdown(table, {"winner": winner, "strongest": strongest["model"]}),
+                       "decision": None})
+        path = self.panel._write(record)
+        self.panel.runlog.append({"event": "arena_labels", "run_id": record["run_id"],
+                                  "answers": answer_labels, "reviewers": reviewer_labels,
+                                  "note": "anonymous label -> real model; local only, never sent to a model"})
+        self.panel.runlog.append({"event": "arena_complete", "run_id": record["run_id"], "purpose": purpose,
+                                  "settings": record["arena"]["settings"], "calls": record["arena"]["calls"],
+                                  "strongest": record["arena"]["strongest"], "winner": winner,
+                                  "status": "awaiting_approval", "file": str(path)})
+        self.panel._index(record)
+        return record
+
+
+def _unique(items: list) -> list:
+    seen, out = set(), []
+    for item in items:
+        key = str(item).strip().lower()
+        if key and key not in seen:
+            seen.add(key); out.append(item)
+    return out
+
+
+def _markdown(table: list, result: dict) -> str:
+    head = ("| model | start | finish | latency ms | tokens | reviews | avg | strengths | weaknesses |\n"
+            "|---|---|---|---|---|---|---|---|---|")
+    rows = []
+    for r in table:
+        tokens = (r.get("tokens") or {}).get("total_tokens") if isinstance(r.get("tokens"), dict) else r.get("tokens")
+        rows.append("| {} | {} | {} | {} | {} | {} | {} | {} | {} |".format(
+            r["model"], r.get("started_at", ""), r.get("finished_at", ""), r.get("latency_ms", ""), tokens or "",
+            r.get("reviews_received", 0), r.get("review_average", ""),
+            "; ".join(r.get("strengths") or [])[:160], "; ".join(r.get("weaknesses") or [])[:160]))
+    tail = f"\n\nWinner: {result['winner']} (strongest by review: {result['strongest']}). Nothing executed: awaiting your approval."
+    return "\n".join([head] + rows) + tail

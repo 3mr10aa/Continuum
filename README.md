@@ -30,6 +30,8 @@ file-by-file state.
 | `run-record/` | The one live run: marker log, saved drawing, job record, submitted payload, the service's report, and a dry run |
 | `mass-report/` | The mass-report route: the .NET command, the AppBundle manifest, the activity, and the argument for why the console route cannot do it. DESIGNED, not built |
 | `reference/` | Source documents: the headless route matrix, the capability check script, the other account's brief, and the alignment note |
+| `engine/` | The application's engine: the MCP server and its `/v1` HTTP API, the provider registry, the key store, the knowledge hub reader, the arena, and the tests that hold the shell contract. `python -m continuum_mcp --api-only`. |
+| `shell/` | The application's shell: the five-tab desktop client, one Rust file, `cargo build --release`, pointed at the engine's session file. |
 | `MANIFEST.json` | Every file with its size, its sha256 and its state |
 
 ## The project, in the user's terms

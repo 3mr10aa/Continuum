@@ -1,0 +1,12 @@
+[project]
+name = "autodesk-unified-mcp"
+version = "0.3.0"
+description = "Unified Autodesk MCP server (APS Automation, Model Derivative, DWG->Revit, verification)"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+autodesk-mcp = "autodesk_mcp.server:main"
+
+[tool.setuptools.package-data]
+autodesk_mcp = ["resources/*.lsp", "data/*.json"]

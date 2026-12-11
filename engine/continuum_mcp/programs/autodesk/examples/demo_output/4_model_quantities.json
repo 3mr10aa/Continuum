@@ -1,0 +1,14 @@
+{
+  "walls": {
+    "count": 5,
+    "length_m": 47.6,
+    "net_area_m2": 135.78,
+    "net_volume_m3": 27.156
+  },
+  "doors": 2,
+  "windows": 2,
+  "columns": {
+    "count": 4,
+    "concrete_m3": 1.08
+  }
+}

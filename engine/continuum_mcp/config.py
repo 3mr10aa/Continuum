@@ -1,0 +1,77 @@
+"""Validated configuration. Secrets are never included in repr output."""
+from __future__ import annotations
+from pathlib import Path
+from pydantic import Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="CONTINUUM_", env_file=".env", extra="ignore", case_sensitive=False)
+    log_level: str = "INFO"
+    data_dir: Path = Path("./data")
+    workspace_roots: str = "./workspace"
+    max_tool_steps: int = Field(default=12, ge=1, le=100)
+    agent_model: str = ""
+    # The knowledge hub, by public link. It lives here and nowhere else: not in a client bundle,
+    # not in a log line, not in an error message. `hub.redact()` strips it before anything is
+    # written, and the reader never needs a Google credential because the access is the link's.
+    hub_url: str = ""
+    agent_base_url: str = "http://127.0.0.1:11434"
+    agent_timeout_seconds: float = Field(default=60, gt=0, le=300)
+    vector_backend: str = "chroma"
+    chroma_path: Path = Path("./data/vectorstore/chroma")
+    lancedb_path: Path = Path("./data/vectorstore/lancedb")
+    text_embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
+    clip_model: str = "openai/clip-vit-base-patch32"
+    model_cache: Path = Path("./data/models")
+    embedding_device: str = "cpu"
+    search_provider: str = "duckduckgo"
+    allow_plaintext_keys: bool = False
+    key_store_dir: Path = Path("./data/secrets")
+    run_log_dir: Path = Path("./data/run_log")
+    grants_path: Path = Path("./data/grants.json")
+    runs_dir: Path = Path("./data/runs")
+    providers_path: Path = Path("./data/providers.json")
+    models_catalog_path: Path = Path("./data/models_catalog.json")
+    api_session_path: Path = Path("./data/session.json")
+    retrieval_mode: str = "vector"
+    hybrid_text_collection: str = "continuum_text_400"
+    hybrid_chunk_size: int = Field(default=400, ge=100, le=2000)
+    hybrid_overlap: int = Field(default=80, ge=0, le=1000)
+    web_fetch_timeout_seconds: float = Field(default=10, gt=0, le=60)
+    web_max_response_bytes: int = Field(default=5_000_000, ge=1024, le=50_000_000)
+    web_max_redirects: int = Field(default=3, ge=0, le=10)
+    filesystem_mode: str = "read_only"
+    allow_file_writes: bool = False
+    revit_exe: str = ""
+    revit_base_dir: str = ""
+    require_approval_for_overwrite: bool = True
+    require_approval_for_delete: bool = True
+    aps_client_id: str | None = Field(default=None, validation_alias="APS_CLIENT_ID")
+    aps_client_secret: SecretStr | None = Field(default=None, repr=False, validation_alias="APS_CLIENT_SECRET")
+    aps_scope: str = Field(default="data:read", validation_alias="APS_SCOPE")
+
+    @field_validator("retrieval_mode")
+    @classmethod
+    def valid_retrieval_mode(cls, v: str) -> str:
+        v = v.lower()
+        if v not in {"vector", "hybrid"}: raise ValueError("retrieval_mode must be vector or hybrid")
+        return v
+
+    @field_validator("vector_backend")
+    @classmethod
+    def valid_backend(cls, v: str) -> str:
+        v = v.lower()
+        if v not in {"chroma", "lancedb"}: raise ValueError("vector_backend must be chroma or lancedb")
+        return v
+
+    @field_validator("filesystem_mode")
+    @classmethod
+    def valid_fs_mode(cls, v: str) -> str:
+        v = v.lower()
+        if v not in {"read_only", "read_write"}: raise ValueError("filesystem_mode must be read_only or read_write")
+        return v
+
+    def workspace_paths(self) -> list[Path]:
+        return [Path(p.strip()).expanduser().resolve() for p in self.workspace_roots.split(";") if p.strip()]
+
+settings = Settings()

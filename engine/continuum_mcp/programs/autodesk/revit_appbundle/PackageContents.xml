@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ApplicationPackage SchemaVersion="1.0" Name="CanonicalToRevit" Version="1.0.0"
+                    AutodeskProduct="Revit" ProductType="Application" Description="canonical-bim/1 to Revit">
+  <CompanyDetails Name="AgenticBIM" />
+  <Components Description="Revit 2026">
+    <RuntimeRequirements SeriesMin="R2026" SeriesMax="R2026" Platform="Revit" OS="Win64" />
+    <ComponentEntry LoadOnRevitStartup="True" LoadOnCommandInvocation="False"
+                    AppName="CanonicalToRevit" ModuleName="./Contents/CanonicalToRevit.addin" />
+  </Components>
+</ApplicationPackage>

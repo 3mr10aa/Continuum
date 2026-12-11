@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Build (Windows, .NET 8 SDK):
+      dotnet build -c Release -p:AcadDir="C:\Program Files\Autodesk\AutoCAD 2026"
+    If "C3D" subfolder exists in AcadDir (Civil 3D install), Civil features are compiled in.
+    Load in AutoCAD/Civil 3D:  NETLOAD -> bin\Release\net8.0-windows\AgbimBridge.dll
+  -->
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <PlatformTarget>x64</PlatformTarget>
+    <AcadDir Condition="'$(AcadDir)'==''">C:\Program Files\Autodesk\AutoCAD 2026</AcadDir>
+    <HasCivil Condition="Exists('$(AcadDir)\C3D\AeccDbMgd.dll')">true</HasCivil>
+    <DefineConstants Condition="'$(HasCivil)'=='true'">$(DefineConstants);CIVIL</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="accoremgd"><HintPath>$(AcadDir)\accoremgd.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="acdbmgd"><HintPath>$(AcadDir)\acdbmgd.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="acmgd"><HintPath>$(AcadDir)\acmgd.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+  <ItemGroup Condition="'$(HasCivil)'=='true'">
+    <Reference Include="AeccDbMgd"><HintPath>$(AcadDir)\C3D\AeccDbMgd.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+</Project>
