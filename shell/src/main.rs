@@ -1816,12 +1816,39 @@ mod dwm {
         ) -> i32;
         pub fn DwmExtendFrameIntoClientArea(hwnd: isize, margins: *const Margins) -> i32;
     }
-    #[link(name = "user32")]
+    // SetWindowCompositionAttribute is an undocumented user32 export: the Windows SDK's
+    // user32.lib does not carry it, so a direct extern links with MinGW (whose libuser32.a
+    // does export it) and fails with LNK2019 under MSVC. That difference is the whole reason
+    // the cross build linked and the Windows build did not. So it is resolved at runtime,
+    // once, and called through the pointer.
+    pub type SetWindowCompositionAttributeFn =
+        unsafe extern "system" fn(isize, *mut WindowCompositionAttribData) -> i32;
+
+    #[link(name = "kernel32")]
     extern "system" {
-        pub fn SetWindowCompositionAttribute(
-            hwnd: isize,
-            data: *mut WindowCompositionAttribData,
-        ) -> i32;
+        fn GetModuleHandleA(name: *const u8) -> isize;
+        fn GetProcAddress(module: isize, name: *const u8) -> *const c_void;
+    }
+
+    /// The composition call, or None when this Windows does not export it. Resolved once
+    /// and cached; a missing export is not an error, it only means the painted tint stays.
+    pub fn set_window_composition_attribute() -> Option<SetWindowCompositionAttributeFn> {
+        static RESOLVED: std::sync::OnceLock<Option<SetWindowCompositionAttributeFn>> =
+            std::sync::OnceLock::new();
+        *RESOLVED.get_or_init(|| unsafe {
+            let module = GetModuleHandleA(b"user32.dll\0".as_ptr());
+            if module == 0 {
+                return None;
+            }
+            let proc = GetProcAddress(module, b"SetWindowCompositionAttribute\0".as_ptr());
+            if proc.is_null() {
+                return None;
+            }
+            Some(std::mem::transmute::<
+                *const c_void,
+                SetWindowCompositionAttributeFn,
+            >(proc))
+        })
     }
 }
 
@@ -1864,7 +1891,19 @@ fn apply_backdrop(hwnd: isize) {
             data: &mut policy as *mut _ as *mut core::ffi::c_void,
             size: std::mem::size_of::<dwm::AccentPolicy>(),
         };
-        dwm::SetWindowCompositionAttribute(hwnd, &mut data);
+        match dwm::set_window_composition_attribute() {
+            Some(call) => {
+                call(hwnd, &mut data);
+            }
+            None => {
+                // Not fatal: the window keeps the painted tint, which is the same surface
+                // every non-Windows capture shows. Said once, so it is not a silent no-op.
+                eprintln!(
+                    "continuum: SetWindowCompositionAttribute is not exported by this Windows; \
+                     keeping the painted tint instead of the acrylic surface"
+                );
+            }
+        }
     }
 }
 

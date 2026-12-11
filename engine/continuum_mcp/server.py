@@ -24,7 +24,13 @@ __all__ = ["MCPServer", "run_stdio", "legacy_main", "_configure_logging",
 try:
     from mcp.server.fastmcp import FastMCP, Context
     from mcp.types import PromptMessage, TextContent
+    _import_error = None
 except ImportError:
+    # Keep the cause. Without it every failure reads as "the SDK is not installed", which is one of
+    # several reasons this import can fail - a missing module, a DLL that will not load, a version
+    # mismatch - and the traceback is the only place the real one is visible.
+    import sys as _sys
+    _import_error = _sys.exc_info()[1]
     FastMCP = None  # type: ignore[assignment,misc]
     Context = Any  # type: ignore[misc,assignment]
 
@@ -61,7 +67,7 @@ def _program_category(name: str) -> str:
 
 def create_mcp_server():
     if FastMCP is None:
-        raise RuntimeError("The official MCP SDK is not installed. CONTINUUM requires mcp>=1.9,<2; install it with `pip install \"mcp>=1.9,<2\"` (mcp 2.x renamed FastMCP to MCPServer and is not supported by this tree).")
+        raise RuntimeError("The official MCP SDK is not installed. CONTINUUM requires mcp>=1.9,<2; install it with `pip install \"mcp>=1.9,<2\"` (mcp 2.x renamed FastMCP to MCPServer and is not supported by this tree).") from _import_error
     from .aps.auth import AsyncAPSAuthClient
     from .filesystem.workspace import Workspace
     from .web.fetch import SafeWebFetcher

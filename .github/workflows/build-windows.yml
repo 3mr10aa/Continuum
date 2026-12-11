@@ -111,8 +111,18 @@ jobs:
           $py = 'package/py/python.exe'
           & $py -c "from mcp.server.fastmcp import FastMCP, Context; print('ok')"
           if ($LASTEXITCODE -ne 0) { throw "from mcp.server.fastmcp import FastMCP, Context failed (exit $LASTEXITCODE)" }
-          & $py -c "import mcp, pywintypes, win32api, win32con, win32job, jwt; print('imports ok')"
-          if ($LASTEXITCODE -ne 0) { throw "import mcp, pywintypes, win32api, win32con, win32job, jwt failed (exit $LASTEXITCODE)" }
+          $probe = & $py -c "import mcp, pywintypes, win32api, win32con, win32job, jwt, continuum_mcp.server; print('runtime ok')" 2>&1
+          $text = ($probe | Out-String)
+          Write-Host $text
+          if ($LASTEXITCODE -ne 0) {
+            # The engine's import block keeps the original exception and chains it, so the real
+            # reason (missing module, DLL that will not load, version mismatch) is in this log
+            # above the RuntimeError. If it is not, say that too instead of reporting success.
+            if ($text -notmatch 'ImportError') {
+              throw "the packaged interpreter could not import the engine's modules (exit $LASTEXITCODE) and the traceback carries no ImportError cause, so the real reason is still hidden. Output above."
+            }
+            throw "the packaged interpreter could not import the engine's modules (exit $LASTEXITCODE); the chained ImportError cause is in the output above."
+          }
           "check 1: the packaged interpreter imports the MCP SDK, pywin32 and jwt" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: CHECK 2 - the engine starts and answers /v1/health

@@ -107,6 +107,40 @@ if (-not (Test-Path $python)) { Fail "The bundled Python is missing: $python" }
 if (Test-Path $session) { Remove-Item $session -Force -ErrorAction SilentlyContinue }
 Remove-Item $engineOut, $engineErr -Force -ErrorAction SilentlyContinue
 
+# Self-check before anything else: the engine's own imports, run in the same interpreter
+# that will run the engine. If a module is missing or an extension will not load, its
+# traceback is printed here, in this window, instead of surfacing later as "the platform
+# is unavailable" with no reason.
+Write-Host 'Checking the Python runtime...'
+Write-Host "  interpreter: $python"
+& $python -c "import sys; print('  sys.path:'); [print('    ' + p) for p in sys.path]" 2>&1 | ForEach-Object { Write-Host $_ }
+# The version lookup matters on its own: fastmcp/__init__.py calls version("mcp"), and a
+# dist-info that did not survive extraction raises PackageNotFoundError, which IS a
+# ModuleNotFoundError - so a missing dist-info shows up as "the SDK is not installed".
+$verOut = & $python -c "import importlib.metadata as m; print('  mcp ' + m.version('mcp')); print('  pyjwt ' + m.version('pyjwt'))" 2>&1
+if ($LASTEXITCODE -ne 0) {
+  Write-Host ''
+  Write-Host 'The installed distributions cannot be read. This is the traceback:' -ForegroundColor Red
+  $verOut | ForEach-Object { Write-Host $_ }
+  Write-Host ''
+  Write-Host 'That means a .dist-info folder is missing or damaged in py\Lib\site-packages.' -ForegroundColor Yellow
+  Write-Host 'Press any key to close this window.'
+  try { $null = $Host.UI.RawUI.ReadKey('NoEcho,IncludeKeyDown') } catch { $null = Read-Host 'Press Enter to close' }
+  exit 1
+}
+$verOut | ForEach-Object { Write-Host $_ }
+$probeOut = & $python -c "import mcp.server.fastmcp, mcp.types, pydantic, pydantic_core, jwt, pywintypes, win32api, win32con, win32job, continuum_mcp.server; print('runtime ok')" 2>&1
+if ($LASTEXITCODE -ne 0) {
+  Write-Host ''
+  Write-Host 'The Python runtime cannot import what the engine needs. This is the traceback:' -ForegroundColor Red
+  $probeOut | ForEach-Object { Write-Host $_ }
+  Write-Host ''
+  Write-Host 'Nothing has been started. The lines above name the missing piece.' -ForegroundColor Yellow
+  Write-Host 'Press any key to close this window.'
+  try { $null = $Host.UI.RawUI.ReadKey('NoEcho,IncludeKeyDown') } catch { $null = Read-Host 'Press Enter to close' }
+  exit 1
+}
+
 Write-Host 'Starting the engine...'
 $engine = StartEngine
 $state = WaitForSession $engine 90

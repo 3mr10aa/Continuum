@@ -75,11 +75,31 @@ package\py\python.exe -c "import mcp, pywintypes, win32api, win32con, win32job, 
 powershell -NoProfile -File package\launcher.ps1
 ```
 
+## The launcher's runtime self-check
+
+Before it starts anything, `launcher.ps1` runs these in the engine's own interpreter and
+prints the answers into the window, so a broken runtime is a message rather than a mystery:
+
+```
+py\python.exe -c "import sys; print('  sys.path:'); [print('    ' + p) for p in sys.path]"
+py\python.exe -c "import importlib.metadata as m; print('  mcp ' + m.version('mcp')); print('  pyjwt ' + m.version('pyjwt'))"
+py\python.exe -c "import mcp.server.fastmcp, mcp.types, pydantic, pydantic_core, jwt, pywintypes, win32api, win32con, win32job, continuum_mcp.server; print('runtime ok')"
+```
+
+The version line is not decoration: `mcp/server/fastmcp/__init__.py` calls `version("mcp")`,
+and `importlib.metadata.PackageNotFoundError` is a subclass of `ModuleNotFoundError`. A
+`.dist-info` that did not survive extraction therefore surfaces as "the official MCP SDK is
+not installed" even though every module is on disk. If the version line fails, the dist-info
+is the problem, not the code.
+
 ## Known state
 
 - The installer is unsigned. SmartScreen may offer "More info / Run anyway" on first run.
 - The voice model is not in the package: the launcher offers a one-time 874 MB download
   (`ggml-large-v3-turbo-q8_0.bin`, sha256 `317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1`),
   defaults to No, and hash-checks what it fetches.
+- `msvcp140.dll` is not in the embeddable Python and nothing in this tree imports it today. A future
+  wheel built against the MSVC C++ runtime will fail with "DLL load failed" and the lock cannot see
+  it, because it is a runtime file and not a distribution. Check any new compiled wheel's imports.
 - `PrivilegesRequired=lowest`: the app installs under `%LOCALAPPDATA%\Continuum` and writes its
   own `data\`, `workspace\` and `models\` there, so it must not live in Program Files.
