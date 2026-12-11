@@ -20,6 +20,9 @@ tokio = { version = "1", features = ["rt"] }
 # to use the crate's checked-in bindings.
 whisper-rs = { version = "0.16.0", default-features = false }
 sha2 = { version = "0.11.3", default-features = false }
+# Live microphone capture. cpal is pure Rust and uses WASAPI on Windows, ALSA on
+# Linux; no key, no network, no native build step on the runner.
+cpal = "0.15"
 
 # Linux needs a windowing backend; Windows must not enable the X11/Wayland
 # features, so the dependency is split by target.
@@ -33,8 +36,8 @@ iced = { version = "0.14", default-features = false, features = ["wgpu", "advanc
 version = "0.6"
 
 [profile.release]
-opt-level = "s"
-lto = "thin"
+opt-level = "z"
+lto = true
 codegen-units = 1
 panic = "abort"
 strip = true

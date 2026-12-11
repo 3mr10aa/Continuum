@@ -188,14 +188,14 @@ if (-not $ok) { Fail "The engine is running but did not answer /v1/health at $en
 # visible, hash-checked, and skippable: without it the app still opens, Transcribe stays off.
 $modelDir = Join-Path $app 'models'
 New-Item -ItemType Directory -Force -Path $modelDir | Out-Null
-$modelFile = Join-Path $modelDir 'ggml-large-v3-turbo-q8_0.bin'
-$modelUrl = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q8_0.bin'
-$modelSha = '317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1'
-$modelBytes = 874188075
+$modelFile = Join-Path $modelDir 'ggml-large-v3-turbo-q5_0.bin'
+$modelUrl = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin'
+$modelSha = '394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2'
+$modelBytes = 574041195
 if ((-not (Test-Path $modelFile)) -and ($env:CONTINUUM_NO_MODEL -ne '1')) {
   Write-Host ''
   Write-Host 'Voice needs its speech model on this machine, and it is not here yet.' -ForegroundColor Yellow
-  Write-Host '  q8_0, 874 MB, one time, from Hugging Face (ggerganov/whisper.cpp).'
+  Write-Host '  q5_0, 574 MB, one time, from Hugging Face (ggerganov/whisper.cpp).'
   Write-Host '  It downloads with a progress line and is hash-checked before it is used.'
   Write-Host '  Say no and the app still opens; Transcribe stays off until the file is there.'
   # Default is N: nothing is downloaded unless a person presses Y here. A silent or
@@ -229,7 +229,7 @@ if ((-not (Test-Path $modelFile)) -and ($env:CONTINUUM_NO_MODEL -ne '1')) {
       Write-Host 'The app still opens. Transcribe stays off until the file is in place.' -ForegroundColor Yellow
     }
   } else {
-    Write-Host 'Skipped. Transcribe stays off until models\ggml-large-v3-turbo-q8_0.bin is there.'
+    Write-Host 'Skipped. Transcribe stays off until models\ggml-large-v3-turbo-q5_0.bin is there.'
   }
 }
 

@@ -5,9 +5,9 @@ Double-click Continuum.bat.
 It starts the local platform, waits until it answers, then opens the app.
 If something goes wrong it says why in that window and waits for a key instead of closing.
 
-Voice: the speech model is a one-time 874 MB download. The launcher asks first (Y/N,
+Voice: the speech model is a one-time 574 MB download. The launcher asks first (Y/N,
 default N after ten seconds). Say no and the app still opens; Transcribe stays off until
-models\ggml-large-v3-turbo-q8_0.bin is there. To fetch it without the question, run the
+models\ggml-large-v3-turbo-q5_0.bin is there. To fetch it without the question, run the
 launcher from a console with CONTINUUM_MODEL_DOWNLOAD=1. To never ask, set CONTINUUM_NO_MODEL=1.
 
 Everything Continuum writes stays inside this folder: data\ (session, keys, logs),

@@ -52,6 +52,8 @@ fn say_colored(s: &str, size: f32, color: Color) -> Text<'static> {
 const DIM: Color = Color::from_rgb(0.545, 0.580, 0.639);
 const WARN: Color = Color::from_rgb(0.851, 0.631, 0.231);
 const OK: Color = Color::from_rgb(0.247, 0.698, 0.498);
+// The accent from the design sheet: #7FD8C8 on dark, #12A594 on light.
+const ACCENT: Color = Color::from_rgb(0.498, 0.847, 0.784);
 
 fn flat_button(_theme: &Theme, status: button::Status) -> button::Style {
     let (bg, edge, ink) = match status {
@@ -328,6 +330,30 @@ fn card_row<'a>(inner: impl Into<Element<'a, Msg>>) -> Element<'a, Msg> {
         .width(Length::Fill)
         .style(card_soft)
         .into()
+}
+
+/// A nav row in the side panel: no border, no fill until it is active.
+fn nav_row(_t: &Theme, status: button::Status) -> button::Style {
+    let bg = match status {
+        button::Status::Hovered => Some(Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.04))),
+        _ => None,
+    };
+    button::Style {
+        background: bg,
+        text_color: Color::WHITE,
+        border: Border { radius: 8.0.into(), ..Default::default() },
+        ..Default::default()
+    }
+}
+
+/// The active nav row: fill .08, the accent bar is drawn in the row itself.
+fn nav_active(_t: &Theme, _status: button::Status) -> button::Style {
+    button::Style {
+        background: Some(Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.08))),
+        text_color: Color::WHITE,
+        border: Border { radius: 8.0.into(), ..Default::default() },
+        ..Default::default()
+    }
 }
 
 fn tab_pill(_t: &Theme, status: button::Status) -> button::Style {
@@ -1271,7 +1297,7 @@ struct Picker {
 
 impl Default for Picker {
     fn default() -> Self {
-        let home = std::env::var("HOME").unwrap_or_else(|_| String::from("/"));
+        let home = home_dir();
         Self {
             open: false,
             dir: home,
@@ -1816,38 +1842,34 @@ mod dwm {
         ) -> i32;
         pub fn DwmExtendFrameIntoClientArea(hwnd: isize, margins: *const Margins) -> i32;
     }
-    // SetWindowCompositionAttribute is an undocumented user32 export: the Windows SDK's
-    // user32.lib does not carry it, so a direct extern links with MinGW (whose libuser32.a
-    // does export it) and fails with LNK2019 under MSVC. That difference is the whole reason
-    // the cross build linked and the Windows build did not. So it is resolved at runtime,
-    // once, and called through the pointer.
-    pub type SetWindowCompositionAttributeFn =
-        unsafe extern "system" fn(isize, *mut WindowCompositionAttribData) -> i32;
-
     #[link(name = "kernel32")]
     extern "system" {
-        fn GetModuleHandleA(name: *const u8) -> isize;
-        fn GetProcAddress(module: isize, name: *const u8) -> *const c_void;
+        pub fn GetModuleHandleA(name: *const u8) -> *mut c_void;
+        pub fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
     }
 
-    /// The composition call, or None when this Windows does not export it. Resolved once
-    /// and cached; a missing export is not an error, it only means the painted tint stays.
-    pub fn set_window_composition_attribute() -> Option<SetWindowCompositionAttributeFn> {
-        static RESOLVED: std::sync::OnceLock<Option<SetWindowCompositionAttributeFn>> =
-            std::sync::OnceLock::new();
+    /// SetWindowCompositionAttribute is not in the Windows SDK's user32.lib, only in
+    /// mingw's import library: linking it directly builds under mingw and fails under
+    /// MSVC. It is resolved at run time instead, and if it is not there the painted
+    /// tint is what the window keeps.
+    pub type Swca = unsafe extern "system" fn(isize, *mut WindowCompositionAttribData) -> i32;
+
+    pub fn set_window_composition_attribute() -> Option<Swca> {
+        static RESOLVED: std::sync::OnceLock<Option<Swca>> = std::sync::OnceLock::new();
         *RESOLVED.get_or_init(|| unsafe {
-            let module = GetModuleHandleA(b"user32.dll\0".as_ptr());
-            if module == 0 {
+            let user32 = GetModuleHandleA(b"user32.dll\0".as_ptr());
+            if user32.is_null() {
+                eprintln!("continuum: user32.dll is not loaded; keeping the painted tint");
                 return None;
             }
-            let proc = GetProcAddress(module, b"SetWindowCompositionAttribute\0".as_ptr());
+            let proc = GetProcAddress(user32, b"SetWindowCompositionAttribute\0".as_ptr());
             if proc.is_null() {
+                eprintln!(
+                    "continuum: SetWindowCompositionAttribute is not exported here; keeping the painted tint"
+                );
                 return None;
             }
-            Some(std::mem::transmute::<
-                *const c_void,
-                SetWindowCompositionAttributeFn,
-            >(proc))
+            Some(std::mem::transmute::<*mut c_void, Swca>(proc))
         })
     }
 }
@@ -1891,18 +1913,8 @@ fn apply_backdrop(hwnd: isize) {
             data: &mut policy as *mut _ as *mut core::ffi::c_void,
             size: std::mem::size_of::<dwm::AccentPolicy>(),
         };
-        match dwm::set_window_composition_attribute() {
-            Some(call) => {
-                call(hwnd, &mut data);
-            }
-            None => {
-                // Not fatal: the window keeps the painted tint, which is the same surface
-                // every non-Windows capture shows. Said once, so it is not a silent no-op.
-                eprintln!(
-                    "continuum: SetWindowCompositionAttribute is not exported by this Windows; \
-                     keeping the painted tint instead of the acrylic surface"
-                );
-            }
+        if let Some(swca) = dwm::set_window_composition_attribute() {
+            swca(hwnd, &mut data);
         }
     }
 }
@@ -1939,10 +1951,12 @@ fn main() -> iced::Result {
             // forces an opaque surface for stills, because this sandbox has no
             // compositor and a transparent window presents nothing here.
             transparent: std::env::var("PROTO_OPAQUE").is_err(),
-            // The native caption stays: Windows keeps minimise, maximise,
-            // close, snap layouts, keyboard and accessibility. It is made part
-            // of the same glass surface by DWM (see apply_backdrop), not by us.
-            decorations: true,
+            // Full bleed: the page owns the window. No native caption - the app
+            // draws its own minimise, maximise and close in the header - and the
+            // DWM calls in apply_backdrop extend the frame to all four edges.
+            // `resizable` stays true, so Windows still gives the invisible resize
+            // border on every edge.
+            decorations: false,
             ..Default::default()
             }
         })
@@ -1999,6 +2013,14 @@ struct App {
     /// running. Both are needed because a whisper run takes seconds, not frames.
     voice_pick: Arc<Mutex<Option<Option<String>>>>,
     voice_busy: bool,
+    // Microphone: the stream lives on its own thread (a cpal Stream is not Send),
+    // so the app holds only the stop switch and the slot the result lands in.
+    panel_open: bool,
+    panel_k: Anim,
+    mic_on: bool,
+    mic_started: Option<std::time::Instant>,
+    mic_stop: Option<std::sync::mpsc::Sender<()>>,
+    mic_done: std::sync::Arc<std::sync::Mutex<Option<Result<String, String>>>>,
     /// Bytes done / bytes expected for the model download, and its result.
     model_prog: Arc<Mutex<(u64, u64)>>,
     model_dl: Arc<Mutex<Option<Result<String, String>>>>,
@@ -2117,6 +2139,12 @@ impl Default for App {
             update_rx: Arc::new(Mutex::new(None)),
             voice_pick: Arc::new(Mutex::new(None)),
             voice_busy: false,
+            panel_open: false,
+            panel_k: Anim::at(0.0),
+            mic_on: false,
+            mic_started: None,
+            mic_stop: None,
+            mic_done: std::sync::Arc::new(std::sync::Mutex::new(None)),
             model_prog: Arc::new(Mutex::new((0, 0))),
             model_dl: Arc::new(Mutex::new(None)),
             model_busy: false,
@@ -2173,7 +2201,6 @@ impl Default for App {
 
 #[derive(Debug, Clone)]
 enum Msg {
-    Noop,
     Tick(std::time::Instant),
     PrimaryEnter,
     PrimaryExit,
@@ -2236,6 +2263,10 @@ enum Msg {
     NativePick(Option<String>),
     UpdateCheck,
     VoicePick,
+    MicToggle,
+    PanelToggle,
+    Key(iced::keyboard::Event),
+    MicDone(Result<String, String>),
     VoiceDone(Result<String, String>),
     ModelGet(usize),
     ModelDone(Result<String, String>),
@@ -2246,9 +2277,11 @@ impl App {
     /// costs nothing.
     fn subscription(&self) -> Subscription<Msg> {
         let wins = iced::window::events().map(|(id, ev)| Msg::Win(id, ev));
+        let keys = iced::keyboard::listen().map(Msg::Key);
         if self.fade.moving()
             || self.slide.moving()
             || self.panel.moving()
+            || self.panel_k.moving()
             || self.hover.moving()
             || self.press.moving()
             || self.focus.moving()
@@ -2259,6 +2292,7 @@ impl App {
             || self.model_busy
         {
             Subscription::batch(vec![
+                keys,
                 iced::time::every(std::time::Duration::from_millis(16)).map(Msg::Tick),
                 wins,
             ])
@@ -2269,7 +2303,6 @@ impl App {
 
     fn update(&mut self, msg: Msg) -> Task<Msg> {
         match msg {
-            Msg::Noop => {}
             Msg::Platform => {
                 self.busy = true;
                 self.platform_line = String::from("المنصة المحلية: أقرأ القائمة…");
@@ -2446,6 +2479,7 @@ impl App {
                 self.fade.step(dt, TAB_FADE_MS);
                 self.slide.step(dt, TAB_SLIDE_MS);
                 self.panel.step(dt, PANEL_MS);
+                self.panel_k.step(dt, if self.panel_open { 260.0 } else { 200.0 });
                 self.hover.step(dt, HOVER_MS);
                 self.press.step(dt, PRESS_MS);
                 self.focus.step(dt, FOCUS_MS);
@@ -2469,6 +2503,10 @@ impl App {
                 }
                 if let Some(r) = self.model_dl.lock().unwrap().take() {
                     return Task::perform(async move { Msg::ModelDone(r) }, |m| m);
+                }
+                let mic = self.mic_done.lock().unwrap().take();
+                if let Some(r) = mic {
+                    return Task::perform(async move { Msg::MicDone(r) }, |m| m);
                 }
                 let vp = self.voice_pick.lock().unwrap().take();
                 if let Some(None) = vp {
@@ -2499,8 +2537,19 @@ impl App {
                 }
             }
             Msg::NativePick(path) => {
-                if let Some(p) = path {
-                    self.add_att(p);
+                match path {
+                    Some(p) => self.add_att(p),
+                    // The OS dialog was dismissed or could not open. Show the in-app
+                    // list rather than leaving the person with a button that did nothing.
+                    None => {
+                        self.picker.open = true;
+                        if self.picker.dir.is_empty()
+                            || !std::path::Path::new(&self.picker.dir).is_dir()
+                        {
+                            self.picker.dir = home_dir();
+                        }
+                        self.picker.read();
+                    }
                 }
             }
             Msg::ModelGet(i) => {
@@ -2569,6 +2618,81 @@ impl App {
                     *slot.lock().unwrap() = Some(picked);
                 });
                 return Task::none();
+            }
+            Msg::PanelToggle => {
+                self.panel_open = !self.panel_open;
+                // 260 ms opening, 200 ms closing: the sheet's numbers, driven by the
+                // same tick that moves every other animation in the app.
+                self.panel_k.go(if self.panel_open { 1.0 } else { 0.0 });
+            }
+            Msg::Key(iced::keyboard::Event::KeyPressed {
+                key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
+                ..
+            }) => {
+                if self.panel_open {
+                    self.panel_open = false;
+                }
+            }
+            Msg::Key(_) => {}
+            Msg::MicToggle => {
+                if self.mic_on {
+                    // Second press stops it; the thread writes the WAV and puts the
+                    // path in mic_done, which Tick picks up.
+                    if let Some(tx) = self.mic_stop.take() {
+                        let _ = tx.send(());
+                    }
+                    self.mic_on = false;
+                    self.attach_err = self
+                        .t("بجهّز الصوت اللي اتسجل…", "preparing the recording…")
+                        .to_string();
+                    return Task::none();
+                }
+                if !model_state().0 {
+                    self.attach_err = self
+                        .t(
+                            "مفيش موديل صوت متحمّل على الجهاز لسه، فمفيش تفريغ.",
+                            "no voice model on this machine yet, so nothing to transcribe with.",
+                        )
+                        .to_string();
+                    return Task::none();
+                }
+                let (tx, rx) = std::sync::mpsc::channel::<()>();
+                let slot = self.mic_done.clone();
+                start_capture(rx, slot, 120);
+                self.mic_stop = Some(tx);
+                self.mic_on = true;
+                self.mic_started = Some(std::time::Instant::now());
+                self.attach_err = self
+                    .t("بسجّل من الميكروفون… دوس تاني لما تخلص.", "recording from the microphone… press again to stop.")
+                    .to_string();
+            }
+            Msg::MicDone(res) => {
+                match res {
+                    Ok(path) => {
+                        self.voice_busy = true;
+                        self.attach_err = self
+                            .t("بفرّغ الصوت على الجهاز…", "transcribing on this machine…")
+                            .to_string();
+                        return Task::perform(
+                            async move {
+                                let p = path.clone();
+                                let r = match tokio::task::spawn_blocking(move || transcribe(p)).await
+                                {
+                                    Ok(r) => r,
+                                    Err(e) => Err(format!("{e}")),
+                                };
+                                // The recording is a temporary: the text is what stays.
+                                let _ = std::fs::remove_file(&path);
+                                r
+                            },
+                            Msg::VoiceDone,
+                        );
+                    }
+                    Err(e) => {
+                        self.attach_err = e;
+                        self.mic_on = false;
+                    }
+                }
             }
             Msg::VoiceDone(res) => {
                 self.voice_busy = false;
@@ -2654,7 +2778,7 @@ impl App {
                 }
                 self.picker.open = true;
                 if self.picker.dir.is_empty() || !std::path::Path::new(&self.picker.dir).is_dir() {
-                    self.picker.dir = std::env::var("HOME").unwrap_or_else(|_| String::from("/"));
+                    self.picker.dir = home_dir();
                 }
                 self.picker.read();
             }
@@ -3056,53 +3180,6 @@ impl App {
             .on_release(Msg::FieldFocus(false))
             .into()
     }
-
-    fn provider_row<'a>(
-        &'a self,
-        name: &str,
-        phrase: &str,
-        link: &str,
-        colour: Color,
-    ) -> Element<'a, Msg> {
-        let icon = container(Space::new().width(8).height(8)).style(move |_t: &Theme| {
-            container::Style {
-                background: Some(Background::Color(colour)),
-                border: Border {
-                    radius: 4.0.into(),
-                    ..Default::default()
-                },
-                ..Default::default()
-            }
-        });
-        let chip = container(say_colored(phrase, 11.5, colour))
-            .padding([3, 9])
-            .style(move |_t: &Theme| container::Style {
-                background: Some(Background::Color(mix(colour, hex(0x17, 0x1A, 0x20), 0.20))),
-                border: Border {
-                    radius: 999.0.into(),
-                    width: 1.0,
-                    color: mix(colour, hex(0x17, 0x1A, 0x20), 0.62),
-                },
-                ..Default::default()
-            });
-        let anchor = button(say_colored(link, 11.5, Color::from_rgb(0.310, 0.612, 0.976)))
-            .padding([2, 6])
-            .style(ghost_glass);
-        let inner = row![
-            anchor,
-            Space::new().width(10),
-            chip,
-            Space::new().width(10),
-            say("محادثة", 11.5),
-            Space::new().width(10),
-            say(name, 13.5),
-            Space::new().width(10),
-            icon
-        ]
-        .align_y(Alignment::Center);
-        card_row(inner)
-    }
-
     fn right<'a>(content: impl Into<Element<'a, Msg>>) -> Element<'a, Msg> {
         container(content)
             .width(Length::Fill)
@@ -3434,29 +3511,51 @@ impl App {
         for b in self.msgs.iter() {
             lines.push(self.bubble(b));
         }
+        // Empty state: with no messages the surface says what it is for, once,
+        // quietly, instead of being a blank rectangle.
+        if self.msgs.is_empty() {
+            lines.push(
+                container(say_colored(
+                    &self.t(
+                        "اكتب رسالة، أو ابدأ بميكروفون، أو ارفق ملف بالزر + .",
+                        "Type a message, start with the microphone, or attach a file with +.",
+                    ),
+                    13.0,
+                    DIM,
+                ))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_x(Alignment::Center)
+                .align_y(Alignment::Center)
+                .into(),
+            );
+        }
         let lines_col = Column::with_children(lines)
             .spacing(7)
             .width(Length::Fill)
             .align_x(self.align());
+        // The transcript is not a card: one surface, edge to edge, from the band to the
+        // toolbar, with the 640 wide reading column centred inside it.
         items.push(
-            container(self.scrolled_dot(0, lines_col.into()))
+            container(
+                container(self.scrolled_dot(0, lines_col.into()))
+                    .width(Length::Fixed(640.0))
+                    .height(Length::Fill)
+                    .align_x(Alignment::Center),
+            )
                 .width(Length::Fill)
                 .height(Length::Fill)
+                .align_x(Alignment::Center)
                 .padding([8, 10])
-                .style(card_soft)
                 .into(),
         );
 
         // Attachments: picked from a real file list, shown with their own picture
         // where there is one, each removable, and sent as bytes.
         let mut attach_row: Vec<Element<'a, Msg>> = Vec::new();
+
         attach_row.push(
             row![
-                button(say(&self.t("أرفق ملف", "Attach a file"), 12.5))
-                    .padding([4, 12])
-                    .style(ghost_glass)
-                    .on_press(Msg::PickerOpen),
-                Space::new().width(6),
                 {
                     let (has_model, _, _) = model_state();
                     let label = if self.voice_busy {
@@ -3476,6 +3575,33 @@ impl App {
                     } else {
                         b
                     }
+                },
+                Space::new().width(6),
+                // The microphone: press to record, press again to stop and transcribe.
+                // It shows that it is recording, and if there is no device it says so
+                // in the same line the rest of the app uses for reasons.
+                {
+                    let label = if self.mic_on {
+                        let secs = self
+                            .mic_started
+                            .map(|t| t.elapsed().as_secs())
+                            .unwrap_or(0);
+                        format!("● {}:{:02}", secs / 60, secs % 60)
+                    } else {
+                        self.t("سجّل", "Record").to_string()
+                    };
+                    let b = button(say_colored(
+                        &label,
+                        12.5,
+                        if self.mic_on { WARN } else { Color::WHITE },
+                    ))
+                    .padding([4, 12])
+                    .style(ghost_glass);
+                    if self.voice_busy {
+                        b
+                    } else {
+                        b.on_press(Msg::MicToggle)
+                    }
                 }
             ]
             .align_y(Alignment::Center)
@@ -3489,7 +3615,7 @@ impl App {
                 .on_input(Msg::AttachIn)
                 .on_submit(Msg::AddAttach)
                 .style(move |t: &Theme, st: text_input::Status| field_anim(t, st, attach_focus))
-                .width(Length::Fixed(240.0))
+                .width(Length::Fixed(200.0))
                 .into(),
         );
         attach_row.push(Space::new().width(8).into());
@@ -3529,16 +3655,17 @@ impl App {
                 .map(|p| p.name.clone())
                 .unwrap_or_else(|| self.prefs.provider.clone());
             let model = &self.prefs.model;
-            let short: String = if model.chars().count() > 16 {
-                model.chars().take(15).collect::<String>() + "…"
+            let short: String = if model.chars().count() > 12 {
+                model.chars().take(11).collect::<String>() + "…"
             } else {
                 model.clone()
             };
             format!("{} · {}", name, short)
         };
+        attach_row.push(Space::new().width(12).into());
         attach_row.push(
             container(say_colored(&prov_line, 11.0, if self.prefs.provider.is_empty() { WARN } else { DIM }))
-                .width(Length::Fixed(190.0))
+                .width(Length::Fixed(140.0))
                 .align_x(if self.rtl() { Alignment::End } else { Alignment::Start })
                 .into(),
         );
@@ -3641,15 +3768,35 @@ impl App {
         } else {
             send.on_press(Msg::Send)
         };
+        // One composer, one box: the field, the send and the plus live inside the
+        // same border, so it cannot read as two message boxes.
         items.push(self.side(
-            row![
-                send,
-                Space::new().width(8),
-                iced::widget::mouse_area(composer_field)
-                    .on_press(Msg::FieldFocus(true))
-                    .on_release(Msg::FieldFocus(false))
-            ]
-            .align_y(Alignment::Center),
+            container(
+                row![
+                    iced::widget::mouse_area(composer_field)
+                        .on_press(Msg::FieldFocus(true))
+                        .on_release(Msg::FieldFocus(false)),
+                    Space::new().width(6),
+                    send,
+                    Space::new().width(6),
+                    button(say("+", 17.0))
+                        .padding([4, 10])
+                        .style(ghost_glass)
+                        .on_press(Msg::PickerOpen)
+                ]
+                .align_y(Alignment::Center),
+            )
+            .padding([4, 6])
+            .width(Length::Fill)
+            .style(move |_t: &Theme| container::Style {
+                background: Some(Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.05))),
+                border: Border {
+                    radius: 10.0.into(),
+                    width: 1.0,
+                    color: Color::from_rgba(1.0, 1.0, 1.0, if focus_k > 0.5 { 0.28 } else { 0.12 }),
+                },
+                ..Default::default()
+            }),
         ));
         if self.chat_busy {
             let (secs, chars, gap) = {
@@ -3916,62 +4063,6 @@ impl App {
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .into(),
-        ]
-    }
-
-    fn keys_tab<'a>(&'a self) -> Vec<Element<'a, Msg>> {
-        let subs = ["الفحص", "المفتاح المحفوظ", "المزوّدون"];
-        let strip_items: Vec<Element<'a, Msg>> = subs
-            .iter()
-            .enumerate()
-            .map(|(k, s)| self.sub_button(s, 2 - k))
-            .collect();
-        let strip = Row::with_children(strip_items)
-            .spacing(6)
-            .align_y(Alignment::Center);
-        let mut rows: Vec<Element<'a, Msg>> = Vec::new();
-        rows.push(self.side(self.provider_row("Groq", "صفحة مفاتيح موثَّقة", "صفحة المفاتيح ↗", OK)));
-        rows.push(self.side(self.provider_row("OpenAI", "صفحة مفاتيح موثَّقة", "صفحة المفاتيح ↗", OK)));
-        rows.push(self.side(self.provider_row("Cerebras", "مسار المفتاح وراء تسجيل دخول", "الموقع الرسمي ↗", WARN)));
-        rows.push(self.side(self.provider_row("Typhoon", "الموقع الرسمي بس", "الموقع الرسمي ↗", DIM)));
-        let rows_col = Column::with_children(rows)
-            .spacing(6)
-            .width(Length::Fill)
-            .align_x(Alignment::End);
-        vec![
-            self.side(strip),
-            self.side(say("اختر مزوّد", 13.5)),
-            self.side(self.input(6, &self.note, Msg::Note, 520.0)),
-            container(scrollable(rows_col).height(Length::Fixed(170.0)))
-                .width(Length::Fill)
-                .align_x(Alignment::End)
-                .into(),
-            self.side(say_colored("لا اسم نموذج بعد", 14.0, DIM)),
-            self.side(say("gsk_ ••••••••••••••••••••••••••••••••", 13.0)),
-            self.side(say_colored("المفتاح المحفوظ: البصمة والتسمية بس، ولا تعرض مرة أخرى.", 12.0, DIM)),
-            self.side(say_colored("البصمة a1b2c3d4 · لم يُفحص بعد", 12.0, DIM)),
-            self.side(
-                row![
-                    {
-                        let lift = self.hover.v;
-                        let press = self.press.v;
-                        iced::widget::mouse_area(
-                            button(say("أضف المفتاح", 13.5))
-                                .style(move |t: &Theme, s: button::Status| primary_glass_anim(t, s, lift, press))
-                                .on_press(Msg::Noop),
-                        )
-                        .on_enter(Msg::PrimaryEnter)
-                        .on_exit(Msg::PrimaryExit)
-                        .on_press(Msg::PrimaryPress(true))
-                        .on_release(Msg::PrimaryPress(false))
-                    },
-                    Space::new().width(6.0),
-                    button(say("افحص المفتاح", 13.5)).style(ghost_glass).on_press(Msg::Noop),
-                    Space::new().width(6.0),
-                    button(say("بدّل المفتاح", 13.5)).style(dead_glass),
-                ]
-                .align_y(Alignment::Center),
-            ),
         ]
     }
 
@@ -5121,6 +5212,128 @@ impl App {
         .into()
     }
 
+    /// The side panel: the app's own sections, plus a new-conversation row. Its
+    /// width, radii and spacing come from the design sheet; the structure is here.
+    fn side_panel<'a>(&'a self) -> Element<'a, Msg> {
+        let names = [
+            (self.t("المحادثة", "Chat"), 0usize),
+            (self.t("مساحة العمل", "Workspace"), 0usize),
+            (self.t("المفاتيح", "Keys"), 1),
+            (self.t("السجل", "Logs"), 3),
+            (self.t("الإعدادات", "Settings"), 4),
+        ];
+        let mut rows: Vec<Element<'a, Msg>> = Vec::new();
+        // Header 40: mark 18, name 15/24, close 32x32 r8 at the far end.
+        rows.push(
+            container(
+                row![
+                    say_colored("C", 18.0, ACCENT),
+                    Space::new().width(8),
+                    say("Continuum", 15.0),
+                    Space::new().width(Length::Fill),
+                    button(say("✕", 13.0))
+                        .padding([4, 8])
+                        .style(ghost_glass)
+                        .on_press(Msg::PanelToggle),
+                ]
+                .align_y(Alignment::Center),
+            )
+            .height(Length::Fixed(40.0))
+            .into(),
+        );
+        // Search 36 tall, r8.
+        rows.push(
+            iced::widget::mouse_area(
+                text_input(&self.t("ابحث…", "Search…"), &self.search)
+                    .on_input(Msg::Search)
+                    .style(field)
+                    .padding([6, 10])
+                    .width(Length::Fill),
+            )
+            .on_press(Msg::FieldFocus(true))
+            .on_release(Msg::FieldFocus(false))
+            .into(),
+        );
+        // Five nav rows, 40 tall each, gap 2.
+        for (k, (name, idx)) in names.iter().enumerate() {
+            // Row 0 is "Chat": it opens the workspace, so it is never the highlighted
+            // row - Workspace is.
+            let on = self.tab == *idx && k > 0;
+            let label = say_colored(name, 16.0, if on { Color::WHITE } else { DIM });
+            let inner: Element<'a, Msg> = if on {
+                // Active row: fill .08 plus a 2 px accent bar inset 10 from the ends.
+                row![
+                    container(Space::new().width(2).height(Length::Fixed(20.0)))
+                        .style(|_t: &Theme| container::Style {
+                            background: Some(Background::Color(ACCENT)),
+                            ..Default::default()
+                        }),
+                    Space::new().width(10),
+                    label,
+                ]
+                .align_y(Alignment::Center)
+                .into()
+            } else {
+                label.into()
+            };
+            rows.push(
+                button(inner)
+                    .padding([8, 10])
+                    .width(Length::Fill)
+                    .height(Length::Fixed(40.0))
+                    .style(if on { nav_active } else { nav_row })
+                    .on_press(Msg::Tab(*idx))
+                    .into(),
+            );
+        }
+        // 1 px rule, then the account row pinned to the bottom.
+        rows.push(hairline(0.10));
+        // The account row stays inside the card: a fixed gap, not a Fill that can
+        // push it past the card's own bottom edge when the card is measured to content.
+        rows.push(Space::new().height(Length::Fixed(12.0)).into());
+        rows.push(
+            container(
+                row![
+                    container(Space::new().width(24).height(24)).style(|_t: &Theme| {
+                        container::Style {
+                            background: Some(Background::Color(Color::from_rgba(
+                                0.31, 0.61, 0.98, 0.35,
+                            ))),
+                            border: Border { radius: 12.0.into(), ..Default::default() },
+                            ..Default::default()
+                        }
+                    }),
+                    Space::new().width(10),
+                    say_colored("amr", 14.0, DIM),
+                ]
+                .align_y(Alignment::Center),
+            )
+            .height(Length::Fixed(40.0))
+            .into(),
+        );
+        let col = Column::with_children(rows)
+            .spacing(2)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(self.align());
+        container(col)
+            .width(Length::Fixed(320.0 * ease(self.panel_k.v)))
+            .height(Length::Fill)
+            .max_height(f32::INFINITY)
+            .padding(iced::Padding { top: 14.0, right: 12.0, bottom: 14.0, left: 12.0 })
+            .style(|_t: &Theme| container::Style {
+                background: Some(Background::Color(Color::from_rgba(0.09, 0.10, 0.13, 0.66))),
+                border: Border { radius: 12.0.into(), ..Default::default() },
+                shadow: iced::Shadow {
+                    color: Color::from_rgba(0.0, 0.0, 0.0, 0.45),
+                    offset: iced::Vector::new(0.0, 6.0),
+                    blur_radius: 24.0,
+                },
+                ..Default::default()
+            })
+            .into()
+    }
+
     fn view(&self) -> Element<'_, Msg> {
         set_text_fade(ease(self.fade.v));
         if std::env::var("PROTO_CAL").is_ok() {
@@ -5149,11 +5362,55 @@ impl App {
             tab_items.push(self.tab_button(name.as_str(), *idx));
         }
         tab_items.push(Space::new().width(10.0).into());
-        tab_items.push(say("Continuum", 17.0).into());
+        // The title doubles as the drag handle now that the caption is gone.
+        tab_items.push(
+            iced::widget::mouse_area(say("Continuum", 17.0))
+                .on_press(Msg::Drag)
+                .on_double_click(Msg::Max)
+                .into(),
+        );
         let tabs = Row::with_children(tab_items)
             .spacing(8)
             .align_y(Alignment::Center);
-        let header = self.side(tabs);
+        // Header right side: the three-line panel control and the window controls the
+        // caption used to provide. Without them a borderless window cannot be closed,
+        // maximised or minimised except by keyboard.
+        let mut controls: Vec<Element<'_, Msg>> = Vec::new();
+        controls.push(
+            button(say(if self.panel_open { "▣" } else { "☰" }, 14.0))
+                .padding([2, 9])
+                .style(if self.panel_open { tab_pill } else { ghost_glass })
+                .on_press(Msg::PanelToggle)
+                .into(),
+        );
+        controls.push(Space::new().width(6).into());
+        controls.push(
+            button(say("—", 13.0))
+                .padding([2, 9])
+                .style(ghost_glass)
+                .on_press(Msg::Min)
+                .into(),
+        );
+        controls.push(
+            button(say("▢", 12.0))
+                .padding([2, 9])
+                .style(ghost_glass)
+                .on_press(Msg::Max)
+                .into(),
+        );
+        controls.push(
+            button(say_colored("✕", 13.0, Color::from_rgb(0.95, 0.45, 0.45)))
+                .padding([2, 9])
+                .style(ghost_glass)
+                .on_press(Msg::Close)
+                .into(),
+        );
+        let control_row = Row::with_children(controls)
+            .spacing(4)
+            .align_y(Alignment::Center);
+        let header = self.side(
+            row![control_row, Space::new().width(12), tabs].align_y(Alignment::Center),
+        );
 
         let items = match self.tab {
             0 => self.workspace_tab(),
@@ -5188,25 +5445,72 @@ impl App {
         let footer = self.side(Space::new().height(0));
 
         let panel_k = self.panel.v;
-        let header_card = card_body(header, move |t: &Theme| card_anim(t, panel_k));
+        // The 44 px band is an overlay: content scrolls under it, it reserves no strip.
+        let header_card = container(header)
+            .height(Length::Fixed(44.0))
+            .width(Length::Fill)
+            .padding([0, 14])
+            .align_y(iced::Alignment::Center);
         let enter = (1.0 - ease(self.slide.v)) * 26.0;
-        let body_card = card_body_fill(
-            column![Space::new().height(enter), body],
-            move |t: &Theme| card_anim(t, panel_k),
-        );
+        // No second card: the window edge is the only frame. Content sits on the
+        // same surface as the band and the glass shows in the margins.
+        let body_card = container(column![Space::new().height(enter), body])
+            .width(Length::Fill)
+            .height(Length::Fill);
         let shell = column![header_card, body_card, footer]
             .spacing(10)
             .width(Length::Fill)
-            .height(Length::Fill);
+            .height(Length::Fill)
+            .padding(iced::Padding { top: 0.0, right: 0.0, bottom: 24.0, left: 0.0 });
+        // The side panel. The structure is here and the content is the app's own
+        // sections; the design sheet fills in widths, radii and spacing.
+        // The panel is an overlay: it comes out of the control's edge, pushes nothing
+        // and dims nothing. Left in Arabic, right in English.
+        let shell: Element<'_, Msg> = if self.panel_open {
+            let anchor = if self.rtl() {
+                Alignment::Start
+            } else {
+                Alignment::End
+            };
+            let overlay = container(self.side_panel())
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_x(anchor)
+                .align_y(iced::Alignment::Start)
+                .padding(iced::Padding {
+                    top: 8.0,
+                    right: 8.0,
+                    bottom: 8.0,
+                    left: 8.0,
+                });
+            // The stack measures to its largest child; the base is forced to fill so
+            // the overlay is measured against the window, not against the content.
+            iced::widget::Stack::new()
+                .push(container(shell).width(Length::Fill).height(Length::Fill))
+                .push(overlay)
+                .into()
+        } else {
+            shell.into()
+        };
 
         let base = container(Space::new().width(Length::Fill).height(Length::Fill)).style(bg_base);
         let tint = container(Space::new().width(Length::Fill).height(Length::Fill)).style(bg_tint);
         let teal = container(Space::new().width(Length::Fill).height(Length::Fill)).style(bg_teal);
         let violet = container(Space::new().width(Length::Fill).height(Length::Fill)).style(bg_violet);
+        // Full bleed: 0 inset on all four sides. The only things at the boundary
+        // are the 1 px hairline and the 10 px radius the app clips itself.
         let content = container(shell)
             .width(Length::Fill)
             .height(Length::Fill)
-            .padding([10, 18]);
+            .padding(0)
+            .style(|_t: &Theme| container::Style {
+                border: Border {
+                    radius: 10.0.into(),
+                    width: 1.0,
+                    color: Color::from_rgba(1.0, 1.0, 1.0, 0.10),
+                },
+                ..Default::default()
+            });
 
         let mut layers: Vec<Element<'_, Msg>> = Vec::new();
         layers.push(base.into());
@@ -5583,41 +5887,16 @@ struct ModelChoice {
     label_ar: &'static str,
     label_en: &'static str,
 }
-const LADDER: [ModelChoice; 5] = [
-    ModelChoice {
-        file: "ggml-large-v3-turbo-q8_0.bin",
-        sha256: "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1",
-        bytes: 874_188_075,
-        label_ar: "q8_0",
-        label_en: "q8_0",
-    },
+const LADDER: [ModelChoice; 1] = [
+    // One model, the one measured on his own clips: q5_0, 574 MB, 21.6% pooled
+    // word error. q8_0 is 300 MB bigger and measured worse (36.1% at q4_0, 21.6%
+    // at q5_0, and the bigger file buys nothing he can hear).
     ModelChoice {
         file: "ggml-large-v3-turbo-q5_0.bin",
         sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
         bytes: 574_041_195,
         label_ar: "q5_0",
         label_en: "q5_0",
-    },
-    ModelChoice {
-        file: "ggml-large-v3-turbo-q5_1.bin",
-        sha256: "05265418cae607e28c62db4095612e2c1967885d87cbda5a104834414b563ac8",
-        bytes: 624_065_675,
-        label_ar: "q5_1",
-        label_en: "q5_1",
-    },
-    ModelChoice {
-        file: "ggml-large-v3-turbo-q4_1.bin",
-        sha256: "ad450460827207479eabd4e2561f28b90df61aed8fe0e3e40a296cf0d297fa55",
-        bytes: 524_016_715,
-        label_ar: "q4_1",
-        label_en: "q4_1",
-    },
-    ModelChoice {
-        file: "ggml-large-v3-turbo-q4_0.bin",
-        sha256: "2ceb779ca61ce46ed6e9aa43c4a0f8a89a37f683df3c0ba3119238fcd5852155",
-        bytes: 473_992_235,
-        label_ar: "q4_0",
-        label_en: "q4_0",
     },
 ];
 
@@ -5763,6 +6042,189 @@ fn wav_to_pcm(path: &std::path::Path) -> Result<Vec<f32>, String> {
     Ok(out)
 }
 
+// ---- Microphone capture ---------------------------------------------------
+// A cpal Stream is not Send, so it never enters the app state: a thread owns the
+// device, collects samples, and writes a 16 kHz mono WAV when it is told to stop
+// or when it hits the maximum length. The path (or the reason it failed) lands in
+// the shared slot the app polls.
+
+fn rec_dir() -> std::path::PathBuf {
+    let dir = prefs_path().with_file_name("data");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+fn start_capture(
+    stop: std::sync::mpsc::Receiver<()>,
+    out: std::sync::Arc<std::sync::Mutex<Option<Result<String, String>>>>,
+    max_secs: u64,
+) {
+    std::thread::spawn(move || {
+        let r = capture_blocking(stop, max_secs);
+        *out.lock().unwrap() = Some(r);
+    });
+}
+
+fn capture_blocking(
+    stop: std::sync::mpsc::Receiver<()>,
+    max_secs: u64,
+) -> Result<String, String> {
+    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    let host = cpal::default_host();
+    let device = host
+        .default_input_device()
+        .ok_or_else(|| String::from("مفيش ميكروفون على الجهاز. / no microphone on this machine."))?;
+    let supported = device
+        .default_input_config()
+        .map_err(|e| format!("could not read the microphone's format: {e}"))?;
+    let rate = supported.sample_rate().0;
+    let channels = supported.channels() as usize;
+    let format = supported.sample_format();
+    let cfg: cpal::StreamConfig = supported.into();
+
+    let buf: std::sync::Arc<std::sync::Mutex<Vec<f32>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let err_slot: std::sync::Arc<std::sync::Mutex<Option<String>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(None));
+
+    let b = buf.clone();
+    let e = err_slot.clone();
+    let on_err = move |err: cpal::StreamError| {
+        *e.lock().unwrap() = Some(format!("{err}"));
+    };
+    let stream = match format {
+        cpal::SampleFormat::F32 => {
+            let b = b.clone();
+            device.build_input_stream(
+                &cfg,
+                move |data: &[f32], _: &cpal::InputCallbackInfo| {
+                    b.lock().unwrap().extend_from_slice(data);
+                },
+                on_err,
+                None,
+            )
+        }
+        cpal::SampleFormat::I16 => {
+            let b = b.clone();
+            device.build_input_stream(
+                &cfg,
+                move |data: &[i16], _: &cpal::InputCallbackInfo| {
+                    let mut v = b.lock().unwrap();
+                    v.extend(data.iter().map(|s| *s as f32 / 32768.0));
+                },
+                on_err,
+                None,
+            )
+        }
+        cpal::SampleFormat::U16 => {
+            let b = b.clone();
+            device.build_input_stream(
+                &cfg,
+                move |data: &[u16], _: &cpal::InputCallbackInfo| {
+                    let mut v = b.lock().unwrap();
+                    v.extend(data.iter().map(|s| (*s as f32 - 32768.0) / 32768.0));
+                },
+                on_err,
+                None,
+            )
+        }
+        other => return Err(format!("the microphone's sample format is not supported: {other:?}")),
+    }
+    .map_err(|e| format!("could not open the microphone: {e}"))?;
+    stream
+        .play()
+        .map_err(|e| format!("could not start the microphone: {e}"))?;
+
+    let started = std::time::Instant::now();
+    loop {
+        if stop.recv_timeout(std::time::Duration::from_millis(80)).is_ok() {
+            break;
+        }
+        if started.elapsed().as_secs() >= max_secs {
+            break;
+        }
+        if err_slot.lock().unwrap().is_some() {
+            break;
+        }
+    }
+    drop(stream);
+    if let Some(e) = err_slot.lock().unwrap().take() {
+        return Err(format!("the microphone stopped: {e}"));
+    }
+    let raw = buf.lock().unwrap().clone();
+    if raw.is_empty() {
+        return Err(String::from(
+            "الميكروفون مالوش صوت. / the microphone produced no sound.",
+        ));
+    }
+    let mono: Vec<f32> = if channels > 1 {
+        raw.chunks(channels)
+            .map(|c| c.iter().sum::<f32>() / channels as f32)
+            .collect()
+    } else {
+        raw
+    };
+    let pcm = resample_to_16k(&mono, rate);
+    let path = rec_dir().join(format!(
+        "rec-{}.wav",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+    ));
+    write_wav_16k(&path, &pcm)?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+/// Linear resampling to the 16 kHz whisper wants. The device usually runs at
+/// 44.1 or 48 kHz; the arithmetic is a few samples of error, which the model
+/// does not notice and which is honest about what it is.
+fn resample_to_16k(input: &[f32], from: u32) -> Vec<f32> {
+    if from == 16_000 {
+        return input.to_vec();
+    }
+    let ratio = 16_000.0f32 / from as f32;
+    let n = (input.len() as f32 * ratio) as usize;
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let src = i as f32 / ratio;
+        let i0 = src.floor() as usize;
+        let frac = src - i0 as f32;
+        let a = *input.get(i0).unwrap_or(&0.0);
+        let b = *input.get(i0 + 1).unwrap_or(&a);
+        out.push(a + (b - a) * frac);
+    }
+    out
+}
+
+/// 44-byte RIFF header, mono, 16-bit, 16 kHz - the shape wav_to_pcm accepts.
+fn write_wav_16k(path: &std::path::Path, samples: &[f32]) -> Result<(), String> {
+    use std::io::Write;
+    let data_len = samples.len() * 2;
+    let mut f = std::fs::File::create(path).map_err(|e| format!("could not write the recording: {e}"))?;
+    let mut h: Vec<u8> = Vec::with_capacity(44);
+    h.extend_from_slice(b"RIFF");
+    h.extend_from_slice(&((36 + data_len) as u32).to_le_bytes());
+    h.extend_from_slice(b"WAVEfmt ");
+    h.extend_from_slice(&16u32.to_le_bytes());
+    h.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    h.extend_from_slice(&1u16.to_le_bytes()); // mono
+    h.extend_from_slice(&16_000u32.to_le_bytes());
+    h.extend_from_slice(&(16_000u32 * 2).to_le_bytes());
+    h.extend_from_slice(&2u16.to_le_bytes());
+    h.extend_from_slice(&16u16.to_le_bytes());
+    h.extend_from_slice(b"data");
+    h.extend_from_slice(&(data_len as u32).to_le_bytes());
+    f.write_all(&h).map_err(|e| format!("{e}"))?;
+    let mut bytes = Vec::with_capacity(data_len);
+    for s in samples {
+        let v = (s.clamp(-1.0, 1.0) * 32767.0) as i16;
+        bytes.extend_from_slice(&v.to_le_bytes());
+    }
+    f.write_all(&bytes).map_err(|e| format!("{e}"))?;
+    Ok(())
+}
+
 fn transcribe(path: String) -> Result<String, String> {
     let (ok, _, model) = model_state();
     if !ok {
@@ -5796,6 +6258,27 @@ fn transcribe(path: String) -> Result<String, String> {
         return Err(String::from("heard nothing"));
     }
     Ok(out)
+}
+
+/// The folder the file list starts in. Windows sets USERPROFILE, not HOME, so a
+/// HOME-only fallback landed on "/" and the list came up empty.
+fn home_dir() -> String {
+    for key in ["HOME", "USERPROFILE"] {
+        if let Ok(v) = std::env::var(key) {
+            if !v.is_empty() && std::path::Path::new(&v).is_dir() {
+                return v;
+            }
+        }
+    }
+    if let (Ok(d), Ok(p)) = (std::env::var("HOMEDRIVE"), std::env::var("HOMEPATH")) {
+        let full = format!("{d}{p}");
+        if std::path::Path::new(&full).is_dir() {
+            return full;
+        }
+    }
+    std::env::current_dir()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|_| String::from("."))
 }
 
 fn native_dialog_available() -> bool {
