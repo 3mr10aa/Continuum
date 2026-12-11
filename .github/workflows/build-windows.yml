@@ -2,11 +2,13 @@
 # embeddable Python runtime and wheels the engine needs, the app folder, and one Inno
 # Setup installer. Nothing is cross-compiled from Linux.
 #
-# It runs on demand and on pushes to the build branch. Three checks run after the build
-# and before packaging, and the job fails if any of them fails:
-#   1. the packaged interpreter imports the MCP SDK and pywin32,
+# It runs on demand and on pushes to the build branch. Four checks run after the build and
+# before packaging, and the job fails if any of them fails:
+#   1. the packaged interpreter imports the MCP SDK, pywin32, pyjwt and the engine,
 #   2. the engine starts the way the launcher starts it and answers /v1/health,
-#   3. the shell binary is a real PE32+ x86-64 Windows executable.
+#   3. the shell binary is a real PE32+ x86-64 Windows executable,
+#   4. the shell starts against that engine and stays up for 12s with no panic - a binary
+#      that links and then dies on first paint has passed 1 to 3 and is still worthless.
 name: build-windows
 
 on:
@@ -142,7 +144,7 @@ jobs:
           }
           "check 1: the packaged interpreter imports the MCP SDK, pywin32 and jwt" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
-      - name: CHECK 2 - the engine starts and answers /v1/health
+      - name: CHECK 2 and CHECK 4 - the engine answers, and the shell starts and stays up
         run: |
           $ErrorActionPreference = 'Stop'
           $app  = (Resolve-Path 'package').Path
@@ -174,8 +176,34 @@ jobs:
           Write-Host "GET /v1/health -> $($r.StatusCode)"
           Write-Host $r.Content
           if ($r.StatusCode -ne 200) { throw "GET /v1/health returned $($r.StatusCode)" }
-          Stop-Process -Id $p.Id -Force
           "check 2: engine started from the app folder and GET /v1/health -> $($r.StatusCode)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+          # CHECK 4 - the shell must actually start and stay up. A binary that links and then
+          # dies on first paint has passed checks 1 to 3 and is still worthless. The engine from
+          # check 2 is left running for this, and the shell is pointed at the same session file.
+          $env:PROTO_SESSION = $session
+          $env:PROTO_OPAQUE = '1'
+          $shOut = Join-Path $env:RUNNER_TEMP 'shell.out'
+          $shErr = Join-Path $env:RUNNER_TEMP 'shell.err'
+          $sh = Start-Process -FilePath (Join-Path $app 'shell\continuum-shell.exe') -WorkingDirectory $app -PassThru -RedirectStandardOutput $shOut -RedirectStandardError $shErr
+          Start-Sleep -Seconds 12
+          $shellAlive = -not $sh.HasExited
+          $shErrText = (Get-Content $shErr -Raw -ErrorAction SilentlyContinue)
+          $shOutText = (Get-Content $shOut -Raw -ErrorAction SilentlyContinue)
+          Write-Host "--- shell stdout ---"; if ($shOutText) { Write-Host $shOutText }
+          Write-Host "--- shell stderr ---"; if ($shErrText) { Write-Host $shErrText }
+          if ($sh.HasExited) {
+            Stop-Process -Id $p.Id -Force
+            throw "the shell exited with code $($sh.ExitCode) within 12s of starting"
+          }
+          if ($shErrText -match 'panic') {
+            Stop-Process -Id $sh.Id -Force; Stop-Process -Id $p.Id -Force
+            throw "the shell printed a panic in its first 12 seconds; see stderr above"
+          }
+          Write-Host "check 4: the shell stayed up for 12s with no panic (pid $($sh.Id))"
+          "check 4: the shell stayed up for 12s with no panic" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          Stop-Process -Id $sh.Id -Force
+          Stop-Process -Id $p.Id -Force
 
       - name: Install Inno Setup
         run: |
