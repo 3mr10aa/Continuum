@@ -14,6 +14,8 @@ from urllib.parse import urlsplit, parse_qs
 from .security.permission import PermissionDenied, read_automation_words
 from .security.keystore import KeyStoreError
 from .instructions import FORMATTING_CONTRACT
+from .knowledge.hub import HubError, HubReader, hub_context
+from .config import settings
 from .security.keystate import KeyStateRegistry
 from .security.model_call import ModelCallError, answered_call, unanswered_status
 from .collector import Collector
@@ -61,6 +63,56 @@ def load_providers(path: Path | None = None) -> list:
     return rows
 
 
+def hub_decision(app, question: str, *, budget: float | None = None) -> dict:
+    """What the hub contributed to this answer, and which of the five states it is in.
+
+    A cold index is built in the background. The question waits for it only up to a budget, and
+    when the budget runs out the state is `timed_out` - never `no_match`, because telling a person
+    there was no match while the base was still being read is a lie they cannot detect.
+    """
+    import threading
+    index = getattr(app, "hub_index", None)
+    if index is None:
+        return {"state": "not_configured", "attached": [], "note": "", "error": ""}
+    budget = float(getattr(settings, "hub_budget_seconds", 8.0) if budget is None else budget)
+    built = bool(index.meta.get("files"))
+    if index.is_stale() and not app.hub_building:
+        app.hub_building = True
+        done = threading.Event()
+
+        def build():
+            try:
+                index.refresh()
+            except Exception:
+                pass
+            finally:
+                app.hub_building = False
+                done.set()
+
+        threading.Thread(target=build, daemon=True).start()
+        if not built:
+            done.wait(timeout=budget)
+            built = bool(index.meta.get("files"))
+            if not built:
+                return {"state": "timed_out", "attached": [],
+                        "note": "The knowledge base is still being read, so this answer may not use "
+                                "it. Say so if the question needs the hub.", "error": ""}
+    try:
+        hits = index.search(question)
+    except HubError as exc:
+        return {"state": "error", "attached": [], "note": "", "error": str(exc)}
+    if not hits:
+        return {"state": "no_match", "attached": [],
+                "note": "The knowledge hub was searched and has no match for this question. If the "
+                        "answer needs the hub, say that it has no match rather than answering from "
+                        "general knowledge.", "error": ""}
+    lines = ["The knowledge hub matched these passages. Use them, and name the file each fact came "
+             "from:"]
+    for hit in hits:
+        lines.append(f"- {hit['file']} ({hit.get('chars', 0)} characters): {hit['excerpt']}")
+    return {"state": "attached", "attached": hits, "note": "\n".join(lines), "error": ""}
+
+
 STATE_ALIAS = {"verified": "verified", "gated_login": "gated", "one_step_short": "gated",
               "homepage_only": "homepage_only", "no_link": "no_link"}
 
@@ -79,6 +131,17 @@ class ApiApp:
         self.prober = prober or self._probe_with_httpx
         self.collector = collector or Collector(Path(getattr(run_log, "dir", Path("data/run_log"))) / "collector")
         self.version = version
+        # One reader, built from the one configuration value. None when no hub is configured, and
+        # then the retrieval step does nothing and says nothing.
+        self.hub = HubReader(hub_url) if (hub_url := getattr(settings, "hub_url", "")) else None
+        # The index is what makes the first question of a session fast. It is built in the
+        # background on first use, and a question never waits longer than the budget for it.
+        self.hub_index = None
+        self.hub_building = False
+        if self.hub is not None:
+            from .knowledge.hub_index import HubIndex
+            self.hub_index = HubIndex(self.hub, data_dir=Path(settings.data_dir) / "hub",
+                                      progress=lambda _m: None)
         self.started_at = time.strftime("%Y-%m-%dT%H:%M:%S%z")
 
     def provider_rows(self) -> list:
@@ -503,6 +566,20 @@ class ApiServer:
                 # instructions. The same contract is prepended here: ours first, the caller's own
                 # system message after it, and theirs is never overwritten or dropped.
                 messages = [{"role": "system", "content": FORMATTING_CONTRACT}] + list(messages)
+                # Retrieval before the model sees the question, so a model that cannot call tools
+                # still answers from the hub. The same hub_context() is what the tool exposes.
+                hub = hub_decision(app, str(body.get("message") or ""))
+                # Every answer carries a hub decision: attached, no_match, timed_out,
+                # not_configured or error. Silence is what let a shell answer look normal while
+                # the knowledge base was never consulted.
+                if hub["note"]:
+                    messages.append({"role": "system", "content": hub["note"]})
+                app.collector.record("hub_decision",
+                                     {"state": hub["state"], "files": [h["file"] for h in hub["attached"]],
+                                      "error": hub.get("error", "")},
+                                     session_id=str(body.get("session_id") or ""))
+                app.run_log.append({"event": "hub_decision", "state": hub["state"],
+                                    "files": [h["file"] for h in hub["attached"]]})
                 session_id = str(body.get("session_id") or "")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")

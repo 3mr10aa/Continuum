@@ -4,7 +4,13 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-ureq = { version = "2", default-features = false }
+# A real OS file dialog. iced ships none, and the shell must open the system
+# picker rather than an in-app list of one folder.
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
+# The update check asks GitHub over HTTPS, and nothing in this tree spoke TLS
+# before. ureq's `tls` feature brings rustls + ring + webpki-roots; it is the
+# smallest way to make one GET to api.github.com.
+ureq = { version = "2", default-features = false, features = ["tls"] }
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["rt"] }

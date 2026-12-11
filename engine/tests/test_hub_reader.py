@@ -107,3 +107,72 @@ class HubReaderTests(unittest.TestCase):
 
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()
+
+
+class HubDecisionTests(unittest.TestCase):
+    """Every chat answer must carry one of five hub states. Silence is the defect."""
+
+    def app_with(self, index):
+        from continuum_mcp.http_api import ApiApp
+        app = ApiApp.__new__(ApiApp)
+        app.hub_index = index
+        app.hub_building = False
+        return app
+
+    def test_no_hub_configured_is_its_own_state(self):
+        from continuum_mcp.http_api import hub_decision
+        self.assertEqual(hub_decision(self.app_with(None), "سؤال")["state"], "not_configured")
+
+    def test_a_warm_index_attaches_and_names_the_file(self):
+        from continuum_mcp.http_api import hub_decision
+
+        class Warm:
+            meta = {"files": {"f1": {"name": "ملف.md"}}}
+
+            def is_stale(self):
+                return False
+
+            def search(self, question, limit=3):
+                return [{"file": "ملف.md", "id": "f1", "chars": 40, "excerpt": "نص"}]
+
+        decision = hub_decision(self.app_with(Warm()), "سؤال")
+        self.assertEqual(decision["state"], "attached")
+        self.assertIn("ملف.md", decision["note"])
+
+    def test_no_hits_is_no_match_not_an_empty_answer(self):
+        from continuum_mcp.http_api import hub_decision
+
+        class Empty:
+            meta = {"files": {"f1": {"name": "ملف.md"}}}
+
+            def is_stale(self):
+                return False
+
+            def search(self, question, limit=3):
+                return []
+
+        decision = hub_decision(self.app_with(Empty()), "سؤال")
+        self.assertEqual(decision["state"], "no_match")
+        self.assertIn("no match", decision["note"])
+
+    def test_a_cold_index_that_misses_its_budget_says_still_reading_not_no_match(self):
+        import time as _time
+        from continuum_mcp.http_api import hub_decision
+
+        class Slow:
+            meta = {"files": {}}
+
+            def is_stale(self):
+                return True
+
+            def refresh(self, **_kwargs):
+                _time.sleep(0.6)   # longer than the budget below
+                return {}
+
+            def search(self, question, limit=3):
+                return []
+
+        decision = hub_decision(self.app_with(Slow()), "سؤال", budget=0.1)
+        self.assertEqual(decision["state"], "timed_out")
+        self.assertIn("still being read", decision["note"])
+        self.assertNotIn("no match", decision["note"])

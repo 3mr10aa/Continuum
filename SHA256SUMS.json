@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-11T12:47Z",
+ "generated_at": "2026-12-11T14:26Z",
  "root": "continuum",
  "excludes": [
   "SHA256SUMS.json",
@@ -10,8 +10,8 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "file_count": 342,
- "total_bytes": 8177457,
+ "file_count": 344,
+ "total_bytes": 8222667,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -341,8 +341,8 @@
   },
   {
    "path": "engine/continuum_mcp/config.py",
-   "bytes": 3674,
-   "sha256": "9a4da275f7c4e75d68894386afe1f4ab335afe6381a448dc57fddfcd9ab13762"
+   "bytes": 3869,
+   "sha256": "96500ef4ef0f499297fa697b39c913969815ae871faebb93a6d58b939ab59f98"
   },
   {
    "path": "engine/continuum_mcp/data/providers.json",
@@ -581,8 +581,8 @@
   },
   {
    "path": "engine/continuum_mcp/http_api.py",
-   "bytes": 40117,
-   "sha256": "f18ab18cd6bb48af7494afb2cd4b66a2317b478f615373fbd8ae451d945151c2"
+   "bytes": 44413,
+   "sha256": "6143391c32206dc8eb170fcea9af02d08946e6e43b1f34cf1026ae698658a6cc"
   },
   {
    "path": "engine/continuum_mcp/instructions.py",
@@ -611,8 +611,13 @@
   },
   {
    "path": "engine/continuum_mcp/knowledge/hub.py",
-   "bytes": 5873,
-   "sha256": "f2e60e18c43258254cbe15dad36e21bc65d1d3d971659a246d497d556115e813"
+   "bytes": 8888,
+   "sha256": "6ea3f415091803c508f04153e75df39597ca05b28c693bf5703a497ad9099eb8"
+  },
+  {
+   "path": "engine/continuum_mcp/knowledge/hub_index.py",
+   "bytes": 7949,
+   "sha256": "88a0fb140d935c4f5c7d3a538890b4727de96973dc67694a74b0865d4161077d"
   },
   {
    "path": "engine/continuum_mcp/knowledge/hybrid.py",
@@ -1001,8 +1006,8 @@
   },
   {
    "path": "engine/continuum_mcp/server.py",
-   "bytes": 44879,
-   "sha256": "c0c2305b2d82834b23dd0d49bb0b0beafa424398dec07d5990485466b181a54a"
+   "bytes": 46006,
+   "sha256": "e1e46adea3660c0a1783666ce71bbedd35cd62141a3777754d00c140cff3a7ee"
   },
   {
    "path": "engine/continuum_mcp/vectorstores/__init__.py",
@@ -1192,7 +1197,7 @@
   {
    "path": "engine/tests/test_autodesk_program.py",
    "bytes": 10577,
-   "sha256": "5d04dfa26e801da4f7b31f89ff612a599142a9372c25cedb1b1111975947cb00"
+   "sha256": "a33ae8eff7dedef070c5abd9c28e3f332eca533971780af8196cea3c520bd4f5"
   },
   {
    "path": "engine/tests/test_automation_scope.py",
@@ -1236,8 +1241,8 @@
   },
   {
    "path": "engine/tests/test_hub_reader.py",
-   "bytes": 4609,
-   "sha256": "b1105a1df669be2fb63d5567d0a41142a02a9e4f382fe67723ae7d07204792ff"
+   "bytes": 6997,
+   "sha256": "87a47a0309579248dbcbf473015268073d072d13984531175862fd17c245a1f5"
   },
   {
    "path": "engine/tests/test_ingest_progress_delivery.py",
@@ -1267,7 +1272,7 @@
   {
    "path": "engine/tests/test_one_tool_surface.py",
    "bytes": 11422,
-   "sha256": "32902919868b161a34149416f89643abec13328d5ee5473e52f17557134a9461"
+   "sha256": "9e76772b38bd90b7f4446c2130c0486ad102253b28a2c4ac7332c397eff699e9"
   },
   {
    "path": "engine/tests/test_orchestration.py",
@@ -1621,8 +1626,8 @@
   },
   {
    "path": "native/tools/make-manifest.py",
-   "bytes": 7945,
-   "sha256": "4b6f652295978e8ebb1d4354c9f9dbc36916b519b3665d693c4fccfd37dad398"
+   "bytes": 9601,
+   "sha256": "16353205b3e5ae9ae0d07d3546d7eb1178ded12ffc4548fe33d7a4f7e02daf1c"
   },
   {
    "path": "native/tools/refprobe/Program.cs",
@@ -1721,13 +1726,13 @@
   },
   {
    "path": "shell/Cargo.lock",
-   "bytes": 110036,
-   "sha256": "541fea8e5ca87920b033e05cf48d0d254f1757a384e2dbe89972e0df4f70aa00"
+   "bytes": 121951,
+   "sha256": "82aad61e42863434ad3149c01b399d64ae415e66e4c68f230d76cc6372311976"
   },
   {
    "path": "shell/Cargo.toml",
-   "bytes": 836,
-   "sha256": "7a5efeaed77b853a84803c19c31502613b7f3a0e22c8ba8d976f0c4a47c848ae"
+   "bytes": 1279,
+   "sha256": "5853005ce95605e7896b47ac0897ed4d4e9ea30452a7ca41548880084131cf6b"
   },
   {
    "path": "shell/DejaVuSans.ttf",
@@ -1750,6 +1755,11 @@
    "sha256": "46ee7c5a77f79ba08972fc0fba22fd52e2a492817448be888aba7de5c765fae0"
   },
   {
+   "path": "shell/build.rs",
+   "bytes": 415,
+   "sha256": "089463af14e5a0bf29434ed273a1bfea49a7f3b5639e893862e986bbf5ba2995"
+  },
+  {
    "path": "shell/icon256.rgba",
    "bytes": 262144,
    "sha256": "c793b3c17bf5b7e160b0e31257fa4e4b5d8841418d5a25044873a3859606937a"
@@ -1766,8 +1776,8 @@
   },
   {
    "path": "shell/src/main.rs",
-   "bytes": 197548,
-   "sha256": "0d03b958a8807603d756287a64b5fab09b0be992afb6190b7fe2da56750399df"
+   "bytes": 209359,
+   "sha256": "1ff9b0d7ee4b72f013b83c1755907128116c4f4edac78d0c26572e7a78b34b79"
   },
   {
    "path": "shell/stub/stub.py",

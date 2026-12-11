@@ -1832,6 +1832,12 @@ struct App {
     attach_err: String,
     chat_busy: bool,
     picker: Picker,
+    /// Where the OS file dialog drops its answer. The dialog runs on its own
+    /// thread, so the result comes back here and the frame timer collects it.
+    native_pick: Arc<Mutex<Option<Option<String>>>>,
+    /// The update check runs on its own thread too, and drops its answer here.
+    update_rx: Arc<Mutex<Option<Result<UpdateInfo, String>>>>,
+    upd: UpdateState,
     stream: Arc<Mutex<Stream>>,
     session_id: String,
     cat: Vec<Cat>,
@@ -1932,6 +1938,9 @@ impl Default for App {
             attach_err: String::new(),
             chat_busy: false,
             picker: Picker::default(),
+            native_pick: Arc::new(Mutex::new(None)),
+            update_rx: Arc::new(Mutex::new(None)),
+            upd: UpdateState::Idle,
             stream: Arc::new(Mutex::new(Stream::default())),
             session_id: format!(
                 "shell-{}",
@@ -2041,6 +2050,8 @@ enum Msg {
     Scrolled(usize, f32, bool),
     DotHover(usize, bool),
     AutoDone(Result<serde_json::Value, String>),
+    NativePick(Option<String>),
+    UpdateCheck,
 }
 
 impl App {
@@ -2056,6 +2067,7 @@ impl App {
             || self.focus.moving()
             || self.chat_busy
             || self.arena_busy
+            || matches!(self.upd, UpdateState::Checking)
         {
             Subscription::batch(vec![
                 iced::time::every(std::time::Duration::from_millis(16)).map(Msg::Tick),
@@ -2223,6 +2235,31 @@ impl App {
                 if self.chat_busy {
                     self.poll_stream();
                 }
+                let picked = self.native_pick.lock().unwrap().take();
+                if let Some(p) = picked {
+                    return Task::perform(async move { Msg::NativePick(p) }, |m| m);
+                }
+                let upd = self.update_rx.lock().unwrap().take();
+                if let Some(r) = upd {
+                    self.upd = match r {
+                        Ok(i) => UpdateState::Ready(i),
+                        Err(e) => UpdateState::Failed(e),
+                    };
+                }
+            }
+            Msg::NativePick(path) => {
+                if let Some(p) = path {
+                    self.add_att(p);
+                }
+            }
+            Msg::UpdateCheck => {
+                self.upd = UpdateState::Checking;
+                let slot = self.update_rx.clone();
+                std::thread::spawn(move || {
+                    let r = fetch_latest_commit();
+                    *slot.lock().unwrap() = Some(r);
+                });
+                return Task::none();
             }
             Msg::PrimaryEnter => self.hover.go(1.0),
             Msg::PrimaryExit => self.hover.go(0.0),
@@ -2270,6 +2307,19 @@ impl App {
                 self.attach_err.clear();
             }
             Msg::PickerOpen => {
+                if native_dialog_available() {
+                    let slot = self.native_pick.clone();
+                    std::thread::spawn(move || {
+                        let picked = rfd::FileDialog::new()
+                            .add_filter("All files", &["*"])
+                            .add_filter("Images", &["png", "jpg", "jpeg", "gif", "bmp", "webp"])
+                            .add_filter("Documents", &["pdf", "txt", "md", "csv", "dwg", "dxf"])
+                            .pick_file()
+                            .map(|p| p.to_string_lossy().to_string());
+                        *slot.lock().unwrap() = Some(picked);
+                    });
+                    return Task::none();
+                }
                 self.picker.open = true;
                 if self.picker.dir.is_empty() || !std::path::Path::new(&self.picker.dir).is_dir() {
                     self.picker.dir = std::env::var("HOME").unwrap_or_else(|_| String::from("/"));
@@ -3038,107 +3088,7 @@ impl App {
 
     fn workspace_tab<'a>(&'a self) -> Vec<Element<'a, Msg>> {
         let mut items: Vec<Element<'a, Msg>> = Vec::new();
-        items.push(self.side(say(
-            &self.t("مساحة واحدة: تكتب، تُرفق، وتُرسل", "One workspace: write, attach, send"),
-            13.0,
-        )));
 
-        // Which model answers. Every chip here is a provider the engine itself
-        // reports as configured; the count and the names come from the engine.
-        let configured: Vec<Prov> = self
-            .providers
-            .iter()
-            .filter(|p| p.has_key || p.configured)
-            .cloned()
-            .collect();
-        let mut mrow: Vec<Element<'a, Msg>> = Vec::new();
-        mrow.push(say_colored(&self.t("النموذج:", "Model:"), 11.5, DIM).into());
-        mrow.push(Space::new().width(6).into());
-        if configured.is_empty() && self.prefs.provider.is_empty() {
-            mrow.push(
-                say_colored(
-                    &self.t(
-                        "مفيش مزوّد مهيّأ في المحرك — سجّل مفتاح الأول",
-                        "no provider is configured in the engine — register a key first",
-                    ),
-                    11.0,
-                    WARN,
-                )
-                .into(),
-            );
-            mrow.push(Space::new().width(8).into());
-            mrow.push(
-                button(say(&self.t("افتح المفاتيح", "Open keys"), 11.0))
-                    .padding([2, 8])
-                    .style(ghost_glass)
-                    .on_press(Msg::Tab(1))
-                    .into(),
-            );
-        } else if configured.is_empty() {
-            // A model chosen by hand, which the engine does not list: said plainly,
-            // with the reason it can still be sent (no key needed) or not.
-            mrow.push(
-                say_colored(
-                    &self.t(
-                        "مختار يدوياً، مش من قائمة المحرك",
-                        "chosen by hand, not from the engine's list",
-                    ),
-                    11.0,
-                    WARN,
-                )
-                .into(),
-            );
-            mrow.push(Space::new().width(6).into());
-            mrow.push(
-                say_colored(
-                    &if self.prefs.keyless {
-                        self.t("بلا مفتاح", "no key needed").to_string()
-                    } else {
-                        self.t("يحتاج مفتاح", "needs a key").to_string()
-                    },
-                    11.0,
-                    if self.prefs.keyless { OK } else { WARN },
-                )
-                .into(),
-            );
-        } else {
-            for p in configured.iter().take(4) {
-                let on = self.prefs.provider == p.id;
-                mrow.push(
-                    button(say_colored(&p.name, 11.0, if on { Color::WHITE } else { DIM }))
-                        .padding([2, 8])
-                        .style(if on { tab_pill } else { ghost_glass })
-                        .on_press(Msg::ModelProvider(p.id.clone()))
-                        .into(),
-                );
-                mrow.push(Space::new().width(4).into());
-            }
-        }
-        mrow.push(Space::new().width(8).into());
-        mrow.push(
-            say_colored(
-                &format!(
-                    "{} {} / {}",
-                    self.t("المختار:", "selected:"),
-                    if self.prefs.provider.is_empty() {
-                        "—"
-                    } else {
-                        self.prefs.provider.as_str()
-                    },
-                    if self.prefs.model.is_empty() {
-                        "—"
-                    } else {
-                        self.prefs.model.as_str()
-                    }
-                ),
-                10.5,
-                if self.prefs.provider.is_empty() { WARN } else { DIM },
-            )
-            .into(),
-        );
-        items.push(
-            self.side(Row::with_children(mrow).align_y(Alignment::Center)),
-        );
 
         // Transcript.
         let mut lines: Vec<Element<'a, Msg>> = Vec::new();
@@ -3212,6 +3162,33 @@ impl App {
             )
             .into(),
         );
+        // The provider that answers sits at the far end of this row, as a status
+        // on the same baseline as the rest of the bar. The model id is truncated
+        // so a long one cannot wrap the row or push the buttons.
+        attach_row.push(Space::new().width(12).into());
+        let prov_line = if self.prefs.provider.is_empty() {
+            self.t("مفيش مزوّد مختار", "no provider chosen")
+        } else {
+            let name = self
+                .providers
+                .iter()
+                .find(|p| p.id == self.prefs.provider)
+                .map(|p| p.name.clone())
+                .unwrap_or_else(|| self.prefs.provider.clone());
+            let model = &self.prefs.model;
+            let short: String = if model.chars().count() > 16 {
+                model.chars().take(15).collect::<String>() + "…"
+            } else {
+                model.clone()
+            };
+            format!("{} · {}", name, short)
+        };
+        attach_row.push(
+            container(say_colored(&prov_line, 11.0, if self.prefs.provider.is_empty() { WARN } else { DIM }))
+                .width(Length::Fixed(190.0))
+                .align_x(if self.rtl() { Alignment::End } else { Alignment::Start })
+                .into(),
+        );
         items.push(self.side(
             Row::with_children(attach_row)
                 .spacing(0)
@@ -3223,11 +3200,26 @@ impl App {
             for (i, a) in self.att.iter().enumerate() {
                 let thumb: Element<'a, Msg> = match a.kind {
                     AttKind::Image => {
-                        iced::widget::image(iced::widget::image::Handle::from_path(&a.path))
-                            .width(36)
-                            .height(36)
-                            .content_fit(iced::ContentFit::Cover)
-                            .into()
+                        // A plan drawing is thin coloured lines on a dark sheet, so a
+                        // 36px crop of it reads as an empty box. The plate and Contain
+                        // show the whole sheet instead.
+                        container(
+                            iced::widget::image(iced::widget::image::Handle::from_path(&a.path))
+                                .width(32)
+                                .height(32)
+                                .content_fit(iced::ContentFit::Contain),
+                        )
+                        .padding(2)
+                        .style(|_t: &Theme| container::Style {
+                            background: Some(Background::Color(Color::from_rgba(0.85, 0.88, 0.95, 0.92))),
+                            border: Border {
+                                radius: 4.0.into(),
+                                width: 1.0,
+                                color: Color::from_rgba(1.0, 1.0, 1.0, 0.18),
+                            },
+                            ..Default::default()
+                        })
+                        .into()
                     }
                     _ => container(say_colored(&a.ext.to_uppercase(), 10.0, DIM))
                         .width(36)
@@ -4148,6 +4140,101 @@ impl App {
         )));
 
         // MCP and token: what the shell is talking to, and how.
+        // ---- Updates ----
+        // Says only what was actually checked. The repo has no releases and no
+        // tags, so this compares times and never claims the build is current.
+        form.push(say_colored(&self.t("التحديثات", "Updates"), 12.0, DIM).into());
+        let stamp = build_stamp();
+        form.push(self.side(say_colored(
+            &format!(
+                "{} {}",
+                self.t("النسخة اللي عندك اتبنت:", "this build was made:"),
+                ltr(&if stamp > 0 {
+                    epoch_label(stamp)
+                } else {
+                    self.t("مش مسجل في الباينري", "not stamped in the binary").to_string()
+                })
+            ),
+            11.0,
+            DIM,
+        )));
+        match &self.upd {
+            UpdateState::Idle => form.push(self.side(say_colored(
+                &self.t(
+                    "لسه ما اتحقشتش. دوس «تحقق» وأنا أقارن وقت البناء بآخر كوميت على main.",
+                    "not checked yet. Press check and I will compare this build's time with the newest commit on main.",
+                ),
+                11.0,
+                DIM,
+            ))),
+            UpdateState::Checking => form.push(self.side(say_colored(
+                &self.t("بيتحقق من المستودع…", "asking the repo…"),
+                11.0,
+                DIM,
+            ))),
+            UpdateState::Ready(i) => {
+                let short = if i.sha.len() >= 7 { &i.sha[..7] } else { &i.sha[..] };
+                form.push(self.side(say_colored(
+                    &format!(
+                        "{} {}",
+                        self.t("آخر كوميت على main:", "newest commit on main:"),
+                        ltr(&format!("{} · {} · {}", short, i.when_iso, i.subject))
+                    ),
+                    11.0,
+                    DIM,
+                )));
+                let newer = stamp > 0 && i.when_epoch > stamp;
+                form.push(self.side(say_colored(
+                    &if newer {
+                        self.t(
+                            "المستودع فيه كوميت أحدث من النسخة اللي عندك. التحديث مش بيتنزل لوحده، لازم تبنيه من المستودع.",
+                            "the repo has a commit newer than this build. It is not downloaded automatically; it has to be built from the repo.",
+                        )
+                    } else {
+                        self.t(
+                            "نسختك مبنية بعد آخر كوميت على main.",
+                            "this build was made after the newest commit on main.",
+                        )
+                    },
+                    11.0,
+                    if newer { WARN } else { OK },
+                )));
+                form.push(self.side(say_colored(
+                    &self.t(
+                        "المستودع ماعندهوش إصدارات منشورة ولا tags، فالمقارنة بالوقت مش برقم إصدار، ومش بقول إن نسختك محدّثة.",
+                        "the repo has no published releases and no tags, so this compares times rather than version numbers, and it does not say the build is up to date.",
+                    ),
+                    10.5,
+                    DIM,
+                )));
+            }
+            UpdateState::Failed(e) => {
+                form.push(self.side(say_colored(
+                    &self.t(
+                        "مش قادر أتأكد من حالة التحديث.",
+                        "could not check for updates.",
+                    ),
+                    11.0,
+                    WARN,
+                )));
+                form.push(self.side(say_colored(
+                    &format!("{} {}", self.t("السبب:", "reason:"), ltr(e)),
+                    10.5,
+                    WARN,
+                )));
+            }
+        }
+        form.push(self.side(
+            button(say_colored(
+                &self.t("تحقق دلوقتي", "check now"),
+                11.5,
+                Color::WHITE,
+            ))
+            .padding([4, 12])
+            .style(tab_pill)
+            .on_press(Msg::UpdateCheck),
+        ));
+
         form.push(
             say_colored(&self.t("الاتصال والتوكن", "Connection and token"), 12.0, DIM).into(),
         );
@@ -4463,7 +4550,7 @@ impl App {
             } else {
                 name.clone()
             };
-            let b = button(say(&label, 12.0)).padding([1, 8]).style(ghost_glass);
+            let b = button(say(&label, 12.0)).padding([4, 10]).style(ghost_glass);
             let b = if *is_dir {
                 b.on_press(Msg::PickerGo(name.clone()))
             } else {
@@ -4504,7 +4591,7 @@ impl App {
         body.push(say_colored(&ltr(&self.picker.dir), 10.5, DIM).into());
         body.push(
             container(
-                scrollable(Column::with_children(list).spacing(1))
+                scrollable(Column::with_children(list).spacing(4))
                     .height(Length::Fixed(250.0))
                     .direction(scrollable::Direction::Vertical(
                         scrollable::Scrollbar::new()
@@ -4669,7 +4756,7 @@ enum MdBlock {
     Head(usize, String),
     Para(String),
     Code(String),
-    Items(Vec<(String, String)>),
+    Items(Vec<(String, String, usize)>),
     Quote(String),
     Table(Vec<String>, Vec<Vec<String>>),
     Rule,
@@ -4788,19 +4875,22 @@ fn md_parse(src: &str) -> Vec<MdBlock> {
         };
         if bullet || numbered {
             flush(&mut para, &mut out);
-            let mut items: Vec<(String, String)> = Vec::new();
+            let mut items: Vec<(String, String, usize)> = Vec::new();
             let mut n = 1usize;
             while i < lines.len() {
+                let raw_lt = lines[i];
+                let indent = raw_lt.len() - raw_lt.trim_start().len();
+                let depth = (indent / 2).min(3);
                 let lt = lines[i].trim();
                 let b = lt.starts_with("- ") || lt.starts_with("* ") || lt.starts_with("+ ");
                 let digits: String = lt.chars().take_while(|c| c.is_ascii_digit()).collect();
                 let num = !digits.is_empty()
                     && (lt[digits.len()..].starts_with(". ") || lt[digits.len()..].starts_with(") "));
                 if b {
-                    items.push((String::from("•"), lt[2..].trim().to_string()));
+                    items.push((String::from("•"), lt[2..].trim().to_string(), depth));
                 } else if num {
                     let mark = digits.clone();
-                    items.push((format!("{}.", mark), lt[digits.len() + 2..].trim().to_string()));
+                    items.push((format!("{}.", mark), lt[digits.len() + 2..].trim().to_string(), depth));
                 } else if lt.is_empty() {
                     break;
                 } else if let Some(last) = items.last_mut() {
@@ -4821,6 +4911,185 @@ fn md_parse(src: &str) -> Vec<MdBlock> {
     }
     flush(&mut para, &mut out);
     out
+}
+
+/// One column separator: a hairline that runs the full height of the row it
+/// sits in. Drawn inside the row, so it can never widen the table.
+fn col_rule(alpha: f32) -> Element<'static, Msg> {
+    container(Space::new().width(1).height(Length::Fill))
+        .width(Length::Fixed(1.0))
+        .height(Length::Fill)
+        .style(move |_t: &Theme| container::Style {
+            background: Some(Background::Color(Color::from_rgba(1.0, 1.0, 1.0, alpha))),
+            ..Default::default()
+        })
+        .into()
+}
+
+/// Whether this desktop can show a real file dialog. On Windows it always can.
+/// On Linux the dialog goes through the desktop portal, so the portal has to be
+/// there; without it the shell keeps its own file list rather than opening a
+/// button that does nothing.
+
+// ---- Update check --------------------------------------------------------
+// The repo publishes no releases and no tags, so there is no version number to
+// compare against. What can be said honestly: this binary carries the time it
+// was built, the repo's newest commit on main carries its own time, and the
+// screen compares the two. It never says "up to date", because nothing here can
+// prove that.
+const UPDATE_URL: &str = "https://api.github.com/repos/3mr10aa/Continuum/commits?per_page=1";
+
+#[derive(Clone, Debug)]
+struct UpdateInfo {
+    sha: String,
+    when_iso: String,
+    when_epoch: i64,
+    subject: String,
+}
+
+#[derive(Clone, Debug)]
+enum UpdateState {
+    Idle,
+    Checking,
+    Ready(UpdateInfo),
+    Failed(String),
+}
+
+fn build_stamp() -> i64 {
+    option_env!("CONTINUUM_BUILD_STAMP")
+        .and_then(|s| s.trim().parse::<i64>().ok())
+        .unwrap_or(0)
+}
+
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// Seconds since the epoch for `2026-12-11T12:48:22Z`. Anything else is None,
+/// which the screen reports rather than guessing.
+fn iso_to_epoch(s: &str) -> Option<i64> {
+    let s = s.trim();
+    if s.len() < 19 {
+        return None;
+    }
+    let y: i64 = s.get(0..4)?.parse().ok()?;
+    let mo: i64 = s.get(5..7)?.parse().ok()?;
+    let d: i64 = s.get(8..10)?.parse().ok()?;
+    let h: i64 = s.get(11..13)?.parse().ok()?;
+    let mi: i64 = s.get(14..16)?.parse().ok()?;
+    let se: i64 = s.get(17..19)?.parse().ok()?;
+    Some(days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + se)
+}
+
+fn epoch_label(e: i64) -> String {
+    let days = e.div_euclid(86400);
+    let rem = e.rem_euclid(86400);
+    let (y, m, d) = civil_from_days(days);
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02} UTC",
+        y,
+        m,
+        d,
+        rem / 3600,
+        (rem % 3600) / 60
+    )
+}
+
+/// One GET to the repo's commits endpoint. Every failure comes back as a string
+/// the screen shows as-is, because "could not check" must never look like "ok".
+fn fetch_latest_commit() -> Result<UpdateInfo, String> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(std::time::Duration::from_secs(6))
+        .timeout_read(std::time::Duration::from_secs(10))
+        .user_agent("continuum-shell")
+        .build();
+    let resp = agent
+        .get(UPDATE_URL)
+        .set("Accept", "application/vnd.github+json")
+        .call();
+    match resp {
+        Ok(r) => {
+            let body = r
+                .into_string()
+                .map_err(|e| format!("read failed: {e}"))?;
+            parse_commit(&body)
+        }
+        Err(ureq::Error::Status(code, r)) => {
+            let left = r.header("x-ratelimit-remaining").unwrap_or("-");
+            let reset = r
+                .header("x-ratelimit-reset")
+                .and_then(|v| v.parse::<i64>().ok())
+                .map(epoch_label)
+                .unwrap_or_else(|| String::from("-"));
+            Err(format!(
+                "HTTP {code} · rate limit left {left} · resets {reset}"
+            ))
+        }
+        Err(ureq::Error::Transport(t)) => Err(format!("network: {t}")),
+    }
+}
+
+fn parse_commit(body: &str) -> Result<UpdateInfo, String> {
+    let v: serde_json::Value =
+        serde_json::from_str(body).map_err(|e| format!("not JSON: {e}"))?;
+    let first = v
+        .as_array()
+        .and_then(|a| a.first())
+        .ok_or_else(|| String::from("no commits came back"))?;
+    let sha = first
+        .get("sha")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    let when_iso = first
+        .get("commit")
+        .and_then(|c| c.get("committer"))
+        .and_then(|c| c.get("date"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    let full = first
+        .get("commit")
+        .and_then(|c| c.get("message"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("");
+    let subject = full.lines().next().unwrap_or("").to_string();
+    let when_epoch =
+        iso_to_epoch(&when_iso).ok_or_else(|| format!("unreadable date: {when_iso}"))?;
+    Ok(UpdateInfo {
+        sha,
+        when_iso,
+        when_epoch,
+        subject,
+    })
+}
+
+fn native_dialog_available() -> bool {
+    if cfg!(windows) {
+        return true;
+    }
+    std::path::Path::new("/usr/libexec/xdg-desktop-portal").exists()
+        || std::path::Path::new("/usr/lib/xdg-desktop-portal").exists()
+        || std::path::Path::new("/usr/share/dbus-1/services/org.freedesktop.portal.Desktop.service").exists()
 }
 
 fn md_arabic_share(s: &str) -> f32 {
@@ -5014,7 +5283,8 @@ impl App {
                     if !col.is_empty() {
                         col.push(Space::new().height(2).into());
                     }
-                    for (mark, text) in items {
+                    for (mark, text, depth) in items {
+                        let indent = 16.0 * depth as f32;
                         let mut r: Vec<Element<'static, Msg>> = Vec::new();
                         // The marker sits on the reading side: right of the text
                         // in Arabic, left of it in English.
@@ -5025,10 +5295,15 @@ impl App {
                             } else {
                                 Alignment::Start
                             });
+                        // A nested item is indented from the reading side, and the
+                        // marker follows the direction of the text at its own level.
+                        let gap = Space::new().width(Length::Fixed(indent));
                         if self.rtl() {
                             r.push(self.md_inline(text, base, 12.5));
                             r.push(marker.into());
+                            r.push(gap.into());
                         } else {
+                            r.push(gap.into());
                             r.push(marker.into());
                             r.push(self.md_inline(text, base, 12.5));
                         }
@@ -5081,6 +5356,9 @@ impl App {
                 }
             }
         }
+        // The reply is laid out at the bubble's measure, not the window's. A Fill
+        // column inside a shrink-wrapping card resolves against the transcript
+        // column instead, which is what pushed the table outside its own bubble.
         Column::with_children(col)
             .spacing(2)
             .align_x(align)
@@ -5103,18 +5381,21 @@ impl App {
         let cell_w = if wide { 150.0 } else { 0.0 };
 
         let mut body: Vec<Element<'static, Msg>> = Vec::new();
-        // header
         let mut hcells: Vec<Element<'static, Msg>> = Vec::new();
         let mut hs: Vec<String> = header.clone();
         hs.resize(cols, String::new());
         if table_rtl {
             hs.reverse();
         }
-        for h in hs {
+        let n_h = hs.len();
+        for (i, h) in hs.into_iter().enumerate() {
             let inner = self.md_inline(h, WHITE, 12.0);
             let c = container(inner).padding([5, 7]);
             let c = if wide { c.width(Length::Fixed(cell_w)) } else { c.width(Length::FillPortion(1)) };
             hcells.push(c.into());
+            if i + 1 < n_h {
+                hcells.push(col_rule(0.20));
+            }
         }
         body.push(
             container(Row::with_children(hcells).width(Length::Fill))
@@ -5137,16 +5418,19 @@ impl App {
             if table_rtl {
                 cs.reverse();
             }
-            for c in cs {
+            let n_c = cs.len();
+            for (i, c) in cs.into_iter().enumerate() {
                 let inner = self.md_inline(c, base, 12.0);
                 let c = container(inner).padding([4, 7]);
                 let c = if wide { c.width(Length::Fixed(cell_w)) } else { c.width(Length::FillPortion(1)) };
                 cells.push(c.into());
+                if i + 1 < n_c {
+                    cells.push(col_rule(0.14));
+                }
             }
             body.push(
                 container(Row::with_children(cells).width(Length::Fill))
                     .width(if wide { Length::Shrink } else { Length::Fill })
-                    .padding([0, 0])
                     .style(move |_t: &Theme| container::Style {
                         background: if ri % 2 == 1 {
                             Some(Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.035)))
@@ -5160,8 +5444,6 @@ impl App {
         }
         let table = Column::with_children(body).spacing(1);
         if wide {
-            // Too wide for the bubble: it scrolls inside its own box, and the
-            // bubble keeps its width. No bar, same as everywhere else.
             scrollable(table)
                 .direction(scrollable::Direction::Horizontal(
                     scrollable::Scrollbar::new().width(0.0).scroller_width(0.0).margin(0.0),

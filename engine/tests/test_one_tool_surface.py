@@ -32,7 +32,7 @@ from continuum_mcp.programs.autodesk import PROGRAM_TOOLS
 from continuum_mcp.security import questions as question_module
 from continuum_mcp.security.questions import QuestionBook
 
-PLATFORM_TOOLS = 30
+PLATFORM_TOOLS = 31
 
 
 class RecordingMCP:

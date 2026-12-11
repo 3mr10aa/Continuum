@@ -55,10 +55,14 @@ def redact(text: str, *, url: str = "") -> str:
 
 
 class HubReader:
-    def __init__(self, url: str, *, timeout: float = 20.0, opener=None):
+    def __init__(self, url: str, *, timeout: float = 20.0, opener=None, max_files: int = 40):
         self.url = url
         self.timeout = timeout
         self._open = opener or urllib.request.urlopen
+        self.max_files = max_files
+        # The hub is a handful of small text files behind a public link; caching the listing and
+        # each file's text keeps one question from re-downloading the whole folder.
+        self._listings, self._texts = {}, {}
 
     # -- transport ---------------------------------------------------------
     def _get(self, url: str, step: str) -> bytes:
@@ -87,6 +91,8 @@ class HubReader:
     def listing(self, folder_id: str = "") -> dict:
         """The folder's subfolders and files, from the server-rendered listing."""
         fid = folder_id or folder_id_from(self.url)
+        if fid in self._listings:
+            return self._listings[fid]
         body = self._get(f"{HUB_HOST}/embeddedfolderview?id={fid}#list", "list").decode("utf-8", "replace")
         # The name sits inside one or more nested tags after the link, so intervening tags are
         # skipped rather than assumed away.
@@ -97,32 +103,57 @@ class HubReader:
                  for i, n in re.findall(r'/file/d/([A-Za-z0-9_-]{10,})[^>]*>' + name, body)]
         if not folders and not files:
             raise HubError("list", "empty", "the link answered, but no files or folders were listed")
-        return {"folders": folders, "files": files}
+        listing = {"folders": folders, "files": files}
+        self._listings[fid] = listing
+        return listing
 
     def fetch(self, file_id: str) -> str:
+        if file_id in self._texts:
+            return self._texts[file_id]
         body = self._get(f"{HUB_HOST}/uc?export=download&id={file_id}", "fetch")
         try:
-            return body.decode("utf-8")
+            text = body.decode("utf-8")
+            self._texts[file_id] = text
+            return text
         except UnicodeDecodeError:
             raise HubError("fetch", "not_text", "the file is not UTF-8 text") from None
 
-    def search(self, query: str, *, limit: int = 5) -> list:
-        """Substring search over the folder's text files, with the file named in every hit."""
-        needle = (query or "").casefold().strip()
-        if not needle:
+    def search(self, query: str, *, limit: int = 5, folder_id: str = "") -> list:
+        """Word search over the folder's text files, best match first, file named in every hit.
+
+        A whole question is never a substring of a document, so the question is split into words
+        of three characters or more and files are ranked by how many of them they contain.
+        """
+        words = [w for w in re.split(r"[^\w\u0600-\u06FF]+", (query or "").casefold()) if len(w) >= 3]
+        if not words:
             raise HubError("search", "empty_query")
-        hits = []
-        for entry in self.listing()["files"]:
+        scored = []
+        for entry in self._files_deep(folder_id)[:self.max_files]:
             try:
                 text = self.fetch(entry["id"])
             except HubError:
                 continue
-            if needle in text.casefold():
-                hits.append({"file": entry["name"], "id": entry["id"],
-                             "excerpt": _excerpt(text, needle)})
-            if len(hits) >= limit:
-                break
-        return hits
+            folded = text.casefold()
+            score = sum(1 for w in words if w in folded)
+            if score:
+                first = next(w for w in words if w in folded)
+                scored.append((score, {"file": entry["name"], "id": entry["id"],
+                                       "folder": entry.get("folder", ""),
+                                       "excerpt": _excerpt(text, first)}))
+        scored.sort(key=lambda pair: -pair[0])
+        return [hit for _score, hit in scored[:limit]]
+
+    def _files_deep(self, folder_id: str = "") -> list:
+        """Files of a folder and of its subfolders, one level down, which is the hub's shape."""
+        listing = self.listing(folder_id)
+        files = [dict(f, folder=folder_id and "") for f in listing["files"]]
+        for folder in listing["folders"]:
+            try:
+                inner = self.listing(folder["id"])
+            except HubError:
+                continue
+            files.extend(dict(f, folder=folder["name"]) for f in inner["files"])
+        return files
 
 
 def _excerpt(text: str, needle: str, width: int = 200) -> str:
@@ -131,3 +162,29 @@ def _excerpt(text: str, needle: str, width: int = 200) -> str:
         return ""
     start = max(0, at - width // 2)
     return text[start:start + width].replace("\n", " ").strip()
+
+
+def hub_context(reader, question: str, *, limit: int = 3) -> dict:
+    """The hub's contribution to one question, as one shape both surfaces use.
+
+    Returns {"attached": [...], "note": str, "error": str}. `attached` is empty when nothing
+    matched, and then `note` says the hub has no match rather than leaving the model to answer
+    from general knowledge as though it came from the hub.
+    """
+    if reader is None:
+        return {"attached": [], "note": "", "error": ""}
+    try:
+        hits = reader.search(question, limit=limit)
+    except HubError as exc:
+        return {"attached": [], "note": "", "error": str(exc)}
+    if not hits:
+        return {"attached": [], "note": "The knowledge hub was searched and has no match for this "
+                                        "question. If the answer needs the hub, say that it has no "
+                                        "match rather than answering from general knowledge.",
+                "error": ""}
+    attached = [{"file": hit["file"], "id": hit.get("id", ""), "excerpt": hit["excerpt"]} for hit in hits]
+    lines = ["The knowledge hub matched these passages. Use them, and name the file each fact "
+             "came from:"]
+    for hit in attached:
+        lines.append(f"- {hit['file']}: {hit['excerpt']}")
+    return {"attached": attached, "note": "\n".join(lines), "error": ""}

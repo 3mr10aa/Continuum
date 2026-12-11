@@ -36,7 +36,7 @@ from continuum_mcp.programs.autodesk import (AUTODESK_TOOLS, PROGRAM_TOOLS,
 from continuum_mcp.security import questions as question_module
 from continuum_mcp.security.questions import QuestionBook
 
-PLATFORM_TOOLS = 30
+PLATFORM_TOOLS = 31
 
 #: Two parallel walls of a 5 x 4 m room, the shape the program's own suite uses.
 ROOM = [

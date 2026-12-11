@@ -38,7 +38,7 @@ _TOOL_NAMES = [
     "clarify_check","model_call","panel_run","panel_discuss","arena_run","run_approve","run_get",
     "models_refresh","chain_run","run_recall","ping","aps_auth_status","workspace_list",
     "workspace_read","workspace_write","knowledge_ingest","knowledge_search",
-    "knowledge_search_images","knowledge_search_by_image","web_search","web_fetch","web_ingest",
+    "knowledge_search_images","knowledge_search_by_image","knowledge_hub_search","web_search","web_fetch","web_ingest",
     "agent_run","agent_execute_plan","discover",
     "dwg.inspect","model.build","rebar.generate","drawing.export","map.list","map.set",
     "run.manifest","entities.list","run.status","run.log","questions.catalog","questions.pending",
@@ -383,6 +383,25 @@ def create_mcp_server():
             cancelled.set()
             await ctx.report_progress(progress=4, total=4, message="knowledge_ingest cancelled")
             raise
+
+    @mcp.tool()
+    def knowledge_hub_search(question:str,limit:int=3)->dict[str,Any]:
+        """Input: a question; output: hub passages with the file each came from; limit: reads the public hub link only, never a Google credential."""
+        from .knowledge.hub import HubReader, HubError
+        from .knowledge.hub_index import HubIndex
+        url=getattr(settings,"hub_url","")
+        if not url:
+            return {"status":"not_configured","hits":[]}
+        index=HubIndex(HubReader(url),data_dir=Path(settings.data_dir)/"hub")
+        # The tool reads; it does not build. Building the index is the chat path's job, and a tool
+        # that quietly writes a cache on first call is a mutation nobody approved.
+        if not index.meta.get("files"):
+            return {"status":"index_not_built","hits":[],
+                    "message":"The hub index has not been built yet; the chat path builds it."}
+        try:
+            return {"status":"ok","hits":index.search(question,limit=limit)}
+        except HubError as exc:
+            return {"status":"error","error":str(exc),"hits":[]}
 
     @mcp.tool()
     def knowledge_search(query:str,top_k:int=5)->list[dict[str,Any]]:

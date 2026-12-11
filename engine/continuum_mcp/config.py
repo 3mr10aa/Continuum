@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     # not in a log line, not in an error message. `hub.redact()` strips it before anything is
     # written, and the reader never needs a Google credential because the access is the link's.
     hub_url: str = ""
+    # How long a question may wait for a cold index before the answer says the base is still being
+    # read. A timeout must never be reported as "no match".
+    hub_budget_seconds: float = 8.0
     agent_base_url: str = "http://127.0.0.1:11434"
     agent_timeout_seconds: float = Field(default=60, gt=0, le=300)
     vector_backend: str = "chroma"
