@@ -15,6 +15,7 @@ evidence:
 """
 
 import datetime
+import subprocess
 import hashlib
 import json
 import os
@@ -29,7 +30,9 @@ EXCLUDES = [
     "native/*/obj/",
     "native/revit-appbundle/Contents/*.dll",
 ]
-SKIP_DIRECTORIES = {".git", "__pycache__", "bin", "obj", ".vs", "internal-notes"}
+SKIP_DIRECTORIES = {".git", "__pycache__", "bin", "obj", ".vs", "internal-notes",
+                    "target", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".venv",
+                    "node_modules"}
 SKIP_FILES = {"SHA256SUMS.json", "SHA256SUMS.txt", ".gitignore"}
 
 BUILD_DEPENDENCIES = [
@@ -153,6 +156,29 @@ REFERENCE_SETS_RULE = (
 )
 
 
+def ignored_paths(root, paths):
+    """Paths in `paths` that git ignores under `root`.
+
+    A hash record that covers build output is a directory listing, not a record: it is
+    large, it changes on every build, and nobody can check a file against it. So the
+    generator asks git which of the files it collected are ignored, and refuses to write
+    anything when the answer is not empty. Outside a git checkout (a plain copy of the
+    tree) there is no ignore list to consult and the SKIP_DIRECTORIES above are the only
+    filter; that is said in the output rather than assumed.
+    """
+    if not paths or not os.path.isdir(os.path.join(root, ".git")):
+        return None
+    try:
+        completed = subprocess.run(["git", "-C", root, "check-ignore", "--stdin"],
+                                   input="\n".join(paths), capture_output=True, text=True)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if completed.returncode not in (0, 1):
+        return None
+    return sorted(line for line in completed.stdout.splitlines() if line.strip())
+
+
+
 def collect(root):
     entries = []
     for directory, dirs, files in os.walk(root):
@@ -175,6 +201,12 @@ def collect(root):
 def main():
     root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
     entries = collect(root)
+    ignored = ignored_paths(root, [item["path"] for item in entries])
+    if ignored:
+        sys.stderr.write("refusing to write a hash record over ignored paths: %d collected "
+                         "path(s) are ignored by git, first %s\n"
+                         % (len(ignored), ", ".join(ignored[:5])))
+        return 2
     document = {
         "generated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"),
         "root": "continuum",
@@ -192,7 +224,9 @@ def main():
     with open(os.path.join(root, "SHA256SUMS.txt"), "w", encoding="utf-8") as handle:
         for item in entries:
             handle.write("%s  %s\n" % (item["sha256"], item["path"]))
-    print("files: %d, bytes: %d, reference sets: %d" % (len(entries), document["total_bytes"], len(REFERENCE_SETS)))
+    print("files: %d, bytes: %d, reference sets: %d, ignored paths: %s"
+          % (len(entries), document["total_bytes"], len(REFERENCE_SETS),
+             "not checked (no git checkout)" if ignored is None else "none"))
     return 0
 
 

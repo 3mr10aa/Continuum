@@ -1,0 +1,374 @@
+{
+ "schema": "csi-tool-map/1",
+ "coverage_scale": {
+  "direct": "a tool produces division-specific results (none claimed today)",
+  "partial": "a tool reads or counts elements that belong to part of this division's scope; 'gap_reason' says what is missing",
+  "none": "no tool; 'gap_reason' says why"
+ },
+ "tier_scale": {
+  "1": "extend existing canonical elements",
+  "2": "site/civil and building services (next big modules)",
+  "3": "other building divisions needing new element types",
+  "4": "building-support divisions, low geometry",
+  "5": "outside current scope"
+ },
+ "tier_note": "Tiers are an editorial judgement written for this map, not CSI data and not measured. Re-rank freely; csi_gaps sorts by tier, then by loaded section count (once sections are loaded), then division number.",
+ "cross_cutting_tools": {
+  "tools": [
+   "aps_status",
+   "products",
+   "engines",
+   "local_status",
+   "oss_upload",
+   "oss_download",
+   "oss_signed_url",
+   "md_translate",
+   "md_manifest",
+   "da_upsert_appbundle",
+   "da_upsert_activity",
+   "da_run",
+   "da_status",
+   "autocad_run_script",
+   "model_to_dxf",
+   "local_draw_model",
+   "local_command",
+   "local_open",
+   "local_saveas",
+   "pipeline_dwg_to_revit",
+   "pipeline_dxf_roundtrip",
+   "model_compare",
+   "lessons_record",
+   "lessons_query",
+   "run_journal"
+  ],
+  "note": "Transport, automation and learning tools work on any content; they are not mapped to a division."
+ },
+ "divisions": {
+  "00": {
+   "coverage": "none",
+   "tools": [],
+   "evidence": "",
+   "gap_reason": "Procurement/contract documents are not geometry; no tool reads or produces them.",
+   "tier": 5,
+   "tier_reason": "Contract/process/industrial divisions outside the DWG-to-Revit scope of this server."
+  },
+  "01": {
+   "coverage": "none",
+   "tools": [],
+   "evidence": "",
+   "gap_reason": "General requirements are administrative; run_journal/lessons record this server's own runs, not project requirements.",
+   "tier": 4,
+   "tier_reason": "Building-support divisions with little drawing geometry or needing new element types."
+  },
+  "02": {
+   "coverage": "partial",
+   "tools": [
+    "dwg_extract",
+    "dxf_extract",
+    "local_extract",
+    "md_properties"
+   ],
+   "evidence": "dwg_extract, dxf_extract and local_extract read geometry (layers, lines, blocks) of existing-condition drawings, and md_properties reads element properties of translated models, but nothing classifies demolition, survey or hazardous-material content.",
+   "gap_reason": "No existing-conditions classification or quantities.",
+   "tier": 4,
+   "tier_reason": "Building-support divisions with little drawing geometry or needing new element types."
+  },
+  "03": {
+   "coverage": "partial",
+   "tools": [
+    "model_quantities",
+    "model_verify"
+   ],
+   "evidence": "model_quantities returns columns.concrete_m3 (width*depth*height of recognized columns; material is assumed, not read); model_verify checks column size/clash.",
+   "gap_reason": "No slabs, footings, beams, rebar or formwork; concrete is assumed from the layer name, not read as a material.",
+   "tier": 1,
+   "tier_reason": "Same element families the canonical model (walls, openings, columns) already holds; next extension of existing code."
+  },
+  "04": {
+   "coverage": "partial",
+   "tools": [
+    "model_quantities"
+   ],
+   "evidence": "model_quantities returns wall length, net area and net volume; material is not classified, so masonry cannot be separated from other wall types.",
+   "gap_reason": "No masonry unit, mortar or reinforcement logic; wall material unknown.",
+   "tier": 1,
+   "tier_reason": "Same element families the canonical model (walls, openings, columns) already holds; next extension of existing code."
+  },
+  "05": {
+   "coverage": "none",
+   "tools": [],
+   "evidence": "",
+   "gap_reason": "Columns are recognized but their material is not read, so nothing can be reported as structural steel; no beams, decking or connections.",
+   "tier": 1,
+   "tier_reason": "Same element families the canonical model (walls, openings, columns) already holds; next extension of existing code."
+  },
+  "06": {
+   "coverage": "none",
+   "tools": [],
+   "evidence": "",
+   "gap_reason": "No framing, sheathing or composite element types in canonical-bim/1.",
+   "tier": 1,
+   "tier_reason": "Same element families the canonical model (walls, openings, columns) already holds; next extension of existing code."
+  },
+  "07": {
+   "coverage": "none",
+   "tools": [],
+   "evidence": "",
+   "gap_reason": "No roofing, insulation, waterproofing or envelope elements; walls carry thickness only.",
+   "tier": 1,
+   "tier_reason": "Same element families the canonical model (walls, openings, columns) already holds; next extension of existing code."
+  },
+  "08": {
+   "coverage": "partial",
+   "tools": [
+    "model_quantities",
+    "model_verify",
+    "model_to_revit",
+    "geometry_to_model"
+   ],
+   "evidence": "Doors and windows are recognized from blocks, hosted on walls, counted by model_quantities, checked by model_verify (host, edge clearance, overlap, size), and created in Revit by the appbundle (unbuilt).",
+   "gap_reason": "Only door/window kind with width/height/sill; no hardware, glazing, frames, storefronts or schedules.",
+   "tier": 1,
+   "tier_reason": "Same element families the canonical model (walls, openings, columns) already holds; next extension of existing code."
+  },
+  "09": {
+   "coverage": "partial",
+   "tools": [
+    "model_quantities"
+   ],
+   "evidence": "model_quantities returns wall net area, which is a basis for finish quantities.",
+   "gap_reason": "No finish elements, rooms, floors or ceilings; no finish quantities per surface.",
+   "tier": 1,
+   "tier_reason": "Same element families the canonical model (walls, openings, columns) already holds; next extension of existing code."
+  },
+  "10": {
+   "coverage": "none",
+   "tools": [],
+   "evidence": "",
+   "gap_reason": "No specialties element types.",
+   "tier": 4,
+   "tier_reason": "Building-support divisions with little drawing geometry or needing new element types."
+  },
+  "11": {
+   "coverage": "none",
+   "tools": [],
+   "evidence": "",
+   "gap_reason": "No equipment element types.",
+   "tier": 4,
+   "tier_reason": "Building-support divisions with little drawing geometry or needing new element types."
+  },
+  "12": {
+   "coverage": "none",
+   "tools": [],
+   "evidence": "",
+   "gap_reason": "No furnishings element types.",
+   "tier": 4,
+   "tier_reason": "Building-support divisions with little drawing geometry or needing new element types."
+  },
+  "13": {
+   "coverage": "none",
+   "tools": [],
+   "evidence": "",
+   "gap_reason": "No special construction handling.",
+   "tier": 4,
+   "tier_reason": "Building-support divisions with little drawing geometry or needing new element types."
+  },
+  "14": {
+   "coverage": "none",
+   "tools": [],
+   "evidence": "",
+   "gap_reason": "No elevators/escalators or conveying equipment.",
+   "tier": 3,
+   "tier_reason": "Building-support divisions with little drawing geometry or needing new element types."
+  },
+  "15": {
+   "coverage": "none",
+   "tools": [],
+   "evidence": "",
+   "gap_reason": "Division existence disputed between sources (see csi_tree). No plumbing/HVAC tooling anyway.",
+   "tier": 3,
+   "tier_reason": "Building services; Revit-side elements, but canonical-bim/1 has no MEP element types yet."
+  },
+  "16": {
+   "coverage": "none",
+   "tools": [],
+   "evidence": "",
+   "gap_reason": "Division existence disputed between sources (see csi_tree). No electrical/lighting tooling anyway.",
+   "tier": 3,
+   "tier_reason": "Building services; Revit-side elements, but canonical-bim/1 has no MEP element types yet."
+  },
+  "20": {
+   "coverage": "none",
+   "tools": [],
+   "evidence": "",
+   "gap_reason": "Division existence disputed between sources (see csi_tree). No mechanical-support tooling.",
+   "tier": 3,
+   "tier_reason": "Building services; Revit-side elements, but canonical-bim/1 has no MEP element types yet."
+  },
+  "21": {
+   "coverage": "none",
+   "tools": [],
+   "evidence": "",
+   "gap_reason": "No sprinkler/fire-suppression elements.",
+   "tier": 2,
+   "tier_reason": "Building services; Revit-side elements, but canonical-bim/1 has no MEP element types yet."
+  },
+  "22": {
+   "coverage": "none",
+   "tools": [],
+   "evidence": "",
+   "gap_reason": "No pipe/plumbing fixture elements; Civil 3D pipe networks are not read by the bridge either.",
+   "tier": 2,
+   "tier_reason": "Building services; Revit-side elements, but canonical-bim/1 has no MEP element types yet."
+  },
+  "23": {
+   "coverage": "none",
+   "tools": [],
+   "evidence": "",
+   "gap_reason": "No ducts, equipment or air-side elements.",
+   "tier": 2,
+   "tier_reason": "Building services; Revit-side elements, but canonical-bim/1 has no MEP element types yet."
+  },
+  "25": {
+   "coverage": "none",
+   "tools": [],
+   "evidence": "",
+   "gap_reason": "No integrated automation handling.",
+   "tier": 4,
+   "tier_reason": "Building-support divisions with little drawing geometry or needing new element types."
+  },
+  "26": {
+   "coverage": "none",
+   "tools": [],
+   "evidence": "",
+   "gap_reason": "No electrical elements (panels, conduits, devices).",
+   "tier": 2,
+   "tier_reason": "Building services; Revit-side elements, but canonical-bim/1 has no MEP element types yet."
+  },
+  "27": {
+   "coverage": "none",
+   "tools": [],
+   "evidence": "",
+   "gap_reason": "No communications elements.",
+   "tier": 3,
+   "tier_reason": "Building services; Revit-side elements, but canonical-bim/1 has no MEP element types yet."
+  },
+  "28": {
+   "coverage": "none",
+   "tools": [],
+   "evidence": "",
+   "gap_reason": "No security or fire-alarm elements.",
+   "tier": 3,
+   "tier_reason": "Building services; Revit-side elements, but canonical-bim/1 has no MEP element types yet."
+  },
+  "31": {
+   "coverage": "partial",
+   "tools": [
+    "civil_surfaces",
+    "md_properties"
+   ],
+   "evidence": "civil_surfaces returns surface elevation range and point count (Civil 3D only, via the UNVERIFIED desktop bridge).",
+   "gap_reason": "No grading, cut/fill volumes, excavation or soil logic; bridge never run.",
+   "tier": 2,
+   "tier_reason": "Site/civil work; a Civil 3D bridge exists in code but is UNVERIFIED (never built or run)."
+  },
+  "32": {
+   "coverage": "partial",
+   "tools": [
+    "civil_alignments"
+   ],
+   "evidence": "civil_alignments returns alignment length, stations and sampled XY (Civil 3D only, UNVERIFIED bridge).",
+   "gap_reason": "No paving, curbs, landscaping or fencing; alignments only.",
+   "tier": 2,
+   "tier_reason": "Site/civil work; a Civil 3D bridge exists in code but is UNVERIFIED (never built or run)."
+  },
+  "33": {
+   "coverage": "none",
+   "tools": [],
+   "evidence": "",
+   "gap_reason": "Civil.cs reads alignments and surfaces only; no pipe networks or structures.",
+   "tier": 2,
+   "tier_reason": "Site/civil work; a Civil 3D bridge exists in code but is UNVERIFIED (never built or run)."
+  },
+  "34": {
+   "coverage": "none",
+   "tools": [],
+   "evidence": "",
+   "gap_reason": "Alignments are read but no rail/transit-specific handling.",
+   "tier": 5,
+   "tier_reason": "Contract/process/industrial divisions outside the DWG-to-Revit scope of this server."
+  },
+  "35": {
+   "coverage": "none",
+   "tools": [],
+   "evidence": "",
+   "gap_reason": "No marine/waterway handling.",
+   "tier": 5,
+   "tier_reason": "Contract/process/industrial divisions outside the DWG-to-Revit scope of this server."
+  },
+  "40": {
+   "coverage": "none",
+   "tools": [],
+   "evidence": "",
+   "gap_reason": "Process divisions are outside this server's scope.",
+   "tier": 5,
+   "tier_reason": "Contract/process/industrial divisions outside the DWG-to-Revit scope of this server."
+  },
+  "41": {
+   "coverage": "none",
+   "tools": [],
+   "evidence": "",
+   "gap_reason": "Process divisions are outside this server's scope.",
+   "tier": 5,
+   "tier_reason": "Contract/process/industrial divisions outside the DWG-to-Revit scope of this server."
+  },
+  "42": {
+   "coverage": "none",
+   "tools": [],
+   "evidence": "",
+   "gap_reason": "Process divisions are outside this server's scope.",
+   "tier": 5,
+   "tier_reason": "Contract/process/industrial divisions outside the DWG-to-Revit scope of this server."
+  },
+  "43": {
+   "coverage": "none",
+   "tools": [],
+   "evidence": "",
+   "gap_reason": "Process divisions are outside this server's scope.",
+   "tier": 5,
+   "tier_reason": "Contract/process/industrial divisions outside the DWG-to-Revit scope of this server."
+  },
+  "44": {
+   "coverage": "none",
+   "tools": [],
+   "evidence": "",
+   "gap_reason": "Process divisions are outside this server's scope.",
+   "tier": 5,
+   "tier_reason": "Contract/process/industrial divisions outside the DWG-to-Revit scope of this server."
+  },
+  "45": {
+   "coverage": "none",
+   "tools": [],
+   "evidence": "",
+   "gap_reason": "Process divisions are outside this server's scope.",
+   "tier": 5,
+   "tier_reason": "Contract/process/industrial divisions outside the DWG-to-Revit scope of this server."
+  },
+  "46": {
+   "coverage": "none",
+   "tools": [],
+   "evidence": "",
+   "gap_reason": "No water/wastewater equipment handling.",
+   "tier": 5,
+   "tier_reason": "Contract/process/industrial divisions outside the DWG-to-Revit scope of this server."
+  },
+  "48": {
+   "coverage": "none",
+   "tools": [],
+   "evidence": "",
+   "gap_reason": "No power-generation handling.",
+   "tier": 5,
+   "tier_reason": "Contract/process/industrial divisions outside the DWG-to-Revit scope of this server."
+  }
+ }
+}

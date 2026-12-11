@@ -9,7 +9,7 @@ __pycache__/
 .ruff_cache/
 .coverage
 htmlcov/
-data/
+/data/
 models/
 *.log
 *.tmp
