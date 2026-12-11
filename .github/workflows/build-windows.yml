@@ -131,7 +131,13 @@ jobs:
           # not shipped. In site-packages: the pywin32 GUI IDE, its COM packages, the help file
           # and the .lib files, plus every test directory - the engine needs win32api, win32con,
           # win32job and pywintypes, nothing else from that wheel.
-          Remove-Item "$app/shell/*.dll" -Force -ErrorAction SilentlyContinue
+          # Only the two MinGW leftovers are removed here. The MSVC runtime DLLs copied above
+          # must survive this step - a wildcard here once deleted them and the payload step
+          # failed with "the payload is missing shell/msvcp140.dll".
+          foreach ($stale in @('libstdc++-6.dll','libgcc_s_seh-1.dll')) {
+            $p = Join-Path "$app/shell" $stale
+            if (Test-Path $p) { Remove-Item $p -Force }
+          }
           foreach ($junk in @('PyWin32.chm','pythonwin','win32com','win32comext','adodbapi','isapi')) {
             $p = Join-Path $sp $junk
             if (Test-Path $p) { Remove-Item $p -Recurse -Force }
