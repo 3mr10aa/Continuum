@@ -14,8 +14,15 @@ AppPublisher=Continuum
 DefaultDirName={localappdata}\Continuum
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
+; Single-user app: never ask for admin, and never ask how to install.
+; PrivilegesRequiredOverridesAllowed=dialog is what produced the "Select install mode" page
+; (install for me only / for all users). With the override gone, setup goes straight to the
+; install: no mode dialog, no elevation prompt.
 PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=dialog
+UsePreviousPrivileges=no
+; The default folder (%LOCALAPPDATA%\Continuum) is the right one for a per-user app, so the
+; directory page would only offer a way to get it wrong.
+DisableDirPage=yes
 OutputDir=..\out
 OutputBaseFilename=Continuum-Setup-{#AppVersion}
 Compression=lzma2/max
