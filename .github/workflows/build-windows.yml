@@ -98,6 +98,27 @@ jobs:
             Expand-Archive -Path $copy -DestinationPath "$app/py/Lib/site-packages" -Force
           }
 
+          # The MSVC-built exe imports MSVCP140.dll, VCRUNTIME140.dll and VCRUNTIME140_1.dll.
+          # A Windows machine without the Visual C++ 2015-2022 x64 redistributable has none of
+          # them, and the app would die at launch with the same missing-DLL dialog the MinGW
+          # build produced. They are copied beside the exe, which is the redistributable's
+          # app-local form: no admin, no silent installer step, nothing to install first.
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          if (-not (Test-Path $vswhere)) { throw "vswhere.exe not found at $vswhere" }
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vsPath) { throw "no Visual Studio with the C++ tools was found by vswhere" }
+          $crt = Get-ChildItem (Join-Path $vsPath 'VC\Redist\MSVC') -Directory |
+                   ForEach-Object { Get-ChildItem $_.FullName -Directory -Filter 'x64' } |
+                   ForEach-Object { Get-ChildItem $_.FullName -Directory -Filter 'Microsoft.VC*.CRT' } |
+                   Sort-Object Name -Descending | Select-Object -First 1
+          if (-not $crt) { throw "no x64 Microsoft.VC*.CRT redist directory under $vsPath" }
+          foreach ($dll in @('msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll')) {
+            $src = Join-Path $crt.FullName $dll
+            if (-not (Test-Path $src)) { throw "$dll is not in $($crt.FullName)" }
+            Copy-Item $src (Join-Path "$app/shell" $dll) -Force
+          }
+          Write-Host "crt: copied msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll from $($crt.FullName)"
+
           $sp = "$app/py/Lib/site-packages"
           $dll = Join-Path $sp 'pywin32_system32/pywintypes312.dll'
           if (-not (Test-Path $dll)) { throw "pywin32 wheel carried no pywin32_system32/pywintypes312.dll" }
@@ -208,13 +229,27 @@ jobs:
       - name: Zip the assembled payload and print the hashes of its key files
         run: |
           $ErrorActionPreference = 'Stop'
+          # Nothing of the build machine travels. CHECK 2 and CHECK 4 started the engine and the
+          # shell from this folder, so by now it holds data/session.json with a live bearer token,
+          # data/secrets and __pycache__ bytecode. All of it is runtime state: removed here, and
+          # the step refuses to go on if any of it survives.
+          Remove-Item 'package/data/*' -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item 'package/data/secrets' -Recurse -Force -ErrorAction SilentlyContinue
+          Get-ChildItem 'package' -Recurse -Directory -Filter '__pycache__' | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          foreach ($forbidden in @('package/data/session.json','package/data/secrets')) {
+            if (Test-Path $forbidden) { throw "$forbidden is still in the payload - it must never ship" }
+          }
+          $pyc = (Get-ChildItem 'package' -Recurse -File -Filter '*.pyc' | Measure-Object).Count
+          if ($pyc -gt 0) { throw "$pyc .pyc files are still in the payload" }
+          Write-Host "payload cleaned: no session.json, no secrets, no __pycache__"
+
           Compress-Archive -Path 'package/*' -DestinationPath 'continuum-payload.zip' -CompressionLevel Optimal -Force
           $zipHash = (Get-FileHash continuum-payload.zip -Algorithm SHA256).Hash.ToLower()
           $zipSize = (Get-Item continuum-payload.zip).Length
           $lines = @("continuum-payload.zip  $zipSize bytes  sha256 $zipHash")
           # The four files the verifier checks first, hashed as they sit in the payload, so the
           # zip and the run's own record can be compared without trusting the installer.
-          foreach ($rel in @('shell/continuum-shell.exe','py/python.exe','py/Lib/site-packages/win32/win32api.pyd','py/pywintypes312.dll')) {
+          foreach ($rel in @('shell/continuum-shell.exe','shell/msvcp140.dll','shell/vcruntime140.dll','shell/vcruntime140_1.dll','py/python.exe','py/Lib/site-packages/win32/win32api.pyd','py/pywintypes312.dll')) {
             $f = Join-Path 'package' $rel
             if (-not (Test-Path $f)) { throw "the payload is missing $rel" }
             $lines += ("  {0}  {1} bytes  sha256 {2}" -f $rel, (Get-Item $f).Length, (Get-FileHash $f -Algorithm SHA256).Hash.ToLower())
