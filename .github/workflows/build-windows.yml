@@ -205,6 +205,30 @@ jobs:
           Stop-Process -Id $sh.Id -Force
           Stop-Process -Id $p.Id -Force
 
+      - name: Zip the assembled payload and print the hashes of its key files
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Compress-Archive -Path 'package/*' -DestinationPath 'continuum-payload.zip' -CompressionLevel Optimal -Force
+          $zipHash = (Get-FileHash continuum-payload.zip -Algorithm SHA256).Hash.ToLower()
+          $zipSize = (Get-Item continuum-payload.zip).Length
+          $lines = @("continuum-payload.zip  $zipSize bytes  sha256 $zipHash")
+          # The four files the verifier checks first, hashed as they sit in the payload, so the
+          # zip and the run's own record can be compared without trusting the installer.
+          foreach ($rel in @('shell/continuum-shell.exe','py/python.exe','py/Lib/site-packages/win32/win32api.pyd','py/pywintypes312.dll')) {
+            $f = Join-Path 'package' $rel
+            if (-not (Test-Path $f)) { throw "the payload is missing $rel" }
+            $lines += ("  {0}  {1} bytes  sha256 {2}" -f $rel, (Get-Item $f).Length, (Get-FileHash $f -Algorithm SHA256).Hash.ToLower())
+          }
+          $lines | ForEach-Object { Write-Host $_ ; $_ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+
+      - name: Upload the payload
+        uses: actions/upload-artifact@v4
+        with:
+          name: continuum-payload
+          path: continuum-payload.zip
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Install Inno Setup
         run: |
           if (-not (Test-Path 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe')) {
