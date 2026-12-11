@@ -34,6 +34,38 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Preflight - what this tree has, and what the build will use
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $required = @('installer/continuum.iss','package/launcher.ps1','package/Continuum.bat',
+                        'package/Continuum.vbs','shell/Cargo.toml')
+          foreach ($r in $required) { if (-not (Test-Path $r)) { throw "the tree is missing $r" } }
+
+          # The binary's name comes from the crate, not from this file: a tree that renames the
+          # crate or adds a [[bin]] must build without editing the workflow.
+          $cargo = Get-Content 'shell/Cargo.toml' -Raw
+          $m = [regex]::Match($cargo, '(?ms)^\[package\].*?^name\s*=\s*"([^"]+)"')
+          if (-not $m.Success) { throw "shell/Cargo.toml has no [package] name" }
+          $bin = $m.Groups[1].Value
+          $b = [regex]::Match($cargo, '(?ms)^\[\[bin\]\].*?^name\s*=\s*"([^"]+)"')
+          if ($b.Success) { $bin = $b.Groups[1].Value }
+
+          # Every top-level engine package is copied, so a tree that adds one does not need a
+          # workflow change. continuum_mcp must be there, because the launcher runs -m continuum_mcp.
+          $pkgs = Get-ChildItem 'engine' -Directory |
+                    Where-Object { Test-Path (Join-Path $_.FullName '__init__.py') } |
+                    Select-Object -ExpandProperty Name
+          if (-not ($pkgs -contains 'continuum_mcp')) { throw "engine/ has no continuum_mcp package" }
+
+          $lock = @('engine/requirements-lock-win.txt','requirements-lock-win.txt') |
+                    Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $lock) { throw "no requirements-lock-win.txt in engine/ or at the repository root" }
+
+          "CONTINUUM_BIN=$bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "CONTINUUM_PKGS=$($pkgs -join ',')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "CONTINUUM_LOCK=$lock" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "preflight: binary=$bin packages=$($pkgs -join ',') lock=$lock"
+
       - name: Rust toolchain (MSVC host target)
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -51,7 +83,7 @@ jobs:
       - name: CHECK 3 - the binary is a real PE32+ x86-64 Windows executable
         run: |
           $ErrorActionPreference = 'Stop'
-          $exe = 'shell/target/release/proto-iced.exe'
+          $exe = "shell/target/release/$env:CONTINUUM_BIN.exe"
           if (-not (Test-Path $exe)) { throw "no exe at $exe" }
           $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path $exe))
           $pe = [System.BitConverter]::ToInt32($bytes, 0x3C)
@@ -72,11 +104,11 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $app = 'package'
           New-Item -ItemType Directory -Force -Path "$app/shell","$app/py","$app/data","$app/workspace","$app/models" | Out-Null
-          Copy-Item 'shell/target/release/proto-iced.exe' "$app/shell/continuum-shell.exe" -Force
-          Copy-Item 'engine/continuum_mcp'   "$app/" -Recurse -Force
-          Copy-Item 'engine/continuum_tokens' "$app/" -Recurse -Force
-          Copy-Item 'engine/autodesk_mcp'    "$app/" -Recurse -Force
-          Copy-Item 'engine/server.py'       "$app/" -Force
+          Copy-Item "shell/target/release/$env:CONTINUUM_BIN.exe" "$app/shell/continuum-shell.exe" -Force
+          foreach ($pkg in ($env:CONTINUUM_PKGS -split ',')) {
+            Copy-Item (Join-Path 'engine' $pkg) "$app/" -Recurse -Force
+          }
+          if (Test-Path 'engine/server.py') { Copy-Item 'engine/server.py' "$app/" -Force }
 
           $zip = 'py-embed.zip'
           Invoke-WebRequest -Uri "https://www.python.org/ftp/python/$env:PY_VER/python-$env:PY_VER-embed-amd64.zip" -OutFile $zip
@@ -89,7 +121,7 @@ jobs:
 
           python --version
           python -m pip --version
-          python -m pip download --only-binary=:all: --platform win_amd64 --python-version 3.12 --implementation cp --abi cp312 --no-deps -d winwheels -r engine/requirements-lock-win.txt
+          python -m pip download --only-binary=:all: --platform win_amd64 --python-version 3.12 --implementation cp --abi cp312 --no-deps -d winwheels -r $env:CONTINUUM_LOCK
           if ($LASTEXITCODE -ne 0) { throw "pip download failed with $LASTEXITCODE" }
           New-Item -ItemType Directory -Force -Path "$app/py/Lib/site-packages" | Out-Null
           Get-ChildItem winwheels/*.whl | ForEach-Object {
