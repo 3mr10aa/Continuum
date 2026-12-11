@@ -5,6 +5,8 @@
 #define AppName "Continuum"
 #define AppVersion "0.1.0"
 #define AppExe "Continuum.bat"
+; The console-free entry point: wscript.exe runs this, and it starts the .bat hidden.
+#define AppLauncher "Continuum.vbs"
 
 [Setup]
 AppId={{7F2C41B6-3B9E-4E6A-9E4C-1C0A7E5B2D31}
@@ -52,9 +54,9 @@ Name: "{app}\workspace"; Permissions: users-full
 Name: "{app}\models"; Permissions: users-full
 
 [Icons]
-Name: "{group}\{#AppName}"; Filename: "{cmd}"; Parameters: "/c """"{app}\{#AppExe}"""""; WorkingDir: "{app}"; IconFilename: "{app}\shell\continuum-shell.exe"; Comment: "Open Continuum"
+Name: "{group}\{#AppName}"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\{#AppLauncher}"""; WorkingDir: "{app}"; IconFilename: "{app}\shell\continuum-shell.exe"; Comment: "Open Continuum"
 Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#AppName}"; Filename: "{cmd}"; Parameters: "/c """"{app}\{#AppExe}"""""; WorkingDir: "{app}"; IconFilename: "{app}\shell\continuum-shell.exe"; Tasks: desktopicon
+Name: "{autodesktop}\{#AppName}"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\{#AppLauncher}"""; WorkingDir: "{app}"; IconFilename: "{app}\shell\continuum-shell.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{cmd}"; Parameters: "/c """"{app}\{#AppExe}"""""; WorkingDir: "{app}"; Description: "Open {#AppName} now"; Flags: postinstall nowait shellexec skipifsilent
+Filename: "{sys}\wscript.exe"; Parameters: """{app}\{#AppLauncher}"""; WorkingDir: "{app}"; Description: "Open {#AppName} now"; Flags: postinstall nowait skipifsilent
