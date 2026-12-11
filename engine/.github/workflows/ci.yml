@@ -1,3 +1,9 @@
+# This workflow does not run. GitHub reads workflows only from the repository root's
+# .github/workflows, and this file sits under engine/, so it has never executed and no
+# green check here means anything. It is kept as documentation of how the engine's checks
+# were meant to be run by hand: ruff, mypy, pytest from engine/. Moving it to the root
+# would start it running on every push, against a tree that also carries the Rust shell,
+# which these steps do not build - so it stays here until someone means it to run.
 name: CI
 on: [push, pull_request]
 jobs:
