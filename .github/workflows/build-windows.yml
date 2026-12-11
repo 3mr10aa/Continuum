@@ -103,7 +103,24 @@ jobs:
           if (-not (Test-Path (Join-Path $sp 'pywin32-win.pth'))) {
             "win32`nwin32/lib" | Set-Content -Path (Join-Path $sp 'pywin32-win.pth') -Encoding ascii
           }
+          # Prune what the engine never imports. The Windows exe is an MSVC build, so the two
+          # MinGW runtime DLLs that used to sit in package/shell are not imported by it and are
+          # not shipped. In site-packages: the pywin32 GUI IDE, its COM packages, the help file
+          # and the .lib files, plus every test directory - the engine needs win32api, win32con,
+          # win32job and pywintypes, nothing else from that wheel.
+          Remove-Item "$app/shell/*.dll" -Force -ErrorAction SilentlyContinue
+          foreach ($junk in @('PyWin32.chm','pythonwin','win32com','win32comext','adodbapi','isapi')) {
+            $p = Join-Path $sp $junk
+            if (Test-Path $p) { Remove-Item $p -Recurse -Force }
+          }
+          Get-ChildItem $sp -Recurse -File -Include '*.lib','*.chm' | Remove-Item -Force
+          Get-ChildItem $sp -Recurse -Directory | Where-Object { $_.Name -in @('tests','test') } | Remove-Item -Recurse -Force
+          Get-ChildItem $app -Recurse -Directory -Filter '__pycache__' | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+
           Write-Host "assembled: $((Get-ChildItem $app -Recurse -File | Measure-Object).Count) files under $app"
+          Write-Host "package size: $([math]::Round((Get-ChildItem $app -Recurse -File | Measure-Object Length -Sum).Sum / 1MB, 1)) MB"
+          Get-ChildItem $app -Recurse -File | Sort-Object Length -Descending | Select-Object -First 10 |
+            ForEach-Object { Write-Host ("  {0,10:N0}  {1}" -f $_.Length, $_.FullName.Replace((Resolve-Path $app).Path, '')) }
 
       - name: CHECK 1 - the packaged interpreter imports the MCP SDK and pywin32
         run: |

@@ -43,7 +43,7 @@ This list is the checklist. Every entry is here because its absence produced a r
 
 | File in the package | Why it has to be there |
 | --- | --- |
-| `shell/libstdc++-6.dll` | `continuum-shell.exe` is a mingw build and imports this DLL. Windows does not have it. Missing -> "The code execution cannot proceed because libstdc++-6.dll was not found". |
+| `shell/libstdc++-6.dll` | **No longer shipped.** It was needed while the exe was a MinGW build; the Windows workflow now builds with MSVC and the exe does not import it. Kept here as the reason it once had to be there. |
 | `shell/libgcc_s_seh-1.dll` | `libstdc++-6.dll` itself imports this. Missing -> the same dialog, one step later. |
 | `py/` (embeddable Python 3.12) | The engine is Python. `launcher.ps1` runs `py\python.exe -m continuum_mcp`. |
 | `py/python312._pth` | Without `import site` the embeddable interpreter ignores `site-packages` and nothing the engine needs is importable. |
