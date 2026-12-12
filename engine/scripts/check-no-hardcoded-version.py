@@ -47,12 +47,20 @@ def main() -> int:
             continue
         for pattern in PATTERNS:
             for match in pattern.finditer(text):
-                line_text = text.splitlines()[text[: match.start()].count("\n")] if text else ""
+                line = text[: match.start()].count("\n") + 1
+                line_text = text.splitlines()[line - 1] if text else ""
                 # A protocol or fixture version is not the product's version. The
                 # marker is explicit and local, so it cannot silence a whole file.
                 if "version-literal: ok" in line_text:
+                    # The marker exists for components, docs and fixtures. It must
+                    # never silence the product's own modules.
+                    product = path.relative_to(ROOT).parts[:1]
+                    if product and product[0] in {"continuum_mcp", "shell"}:
+                        hits.append(
+                            f"{path.relative_to(ROOT)}:{line + 1}: the marker is not allowed in a product module"
+                        )
+                        continue
                     continue
-                line = text[: match.start()].count("\n") + 1
                 hits.append(f"{path.relative_to(ROOT)}:{line}: {match.group(0).strip()}")
     # One file only: a copy inside the package would be a second source for the
     # same number, and the two disagree at the first release.

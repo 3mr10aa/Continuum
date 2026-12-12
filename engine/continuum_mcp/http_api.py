@@ -331,7 +331,16 @@ def _pid_alive(pid) -> bool:
             # another user answers ACCESS_DENIED, which means it is alive and must
             # not be overwritten; only INVALID_PARAMETER means the pid is gone.
             ERROR_ACCESS_DENIED = 5
-            return ctypes.get_last_error() == ERROR_ACCESS_DENIED
+            denied = ctypes.get_last_error() == ERROR_ACCESS_DENIED
+            if denied:
+                # Said out loud, because this answer protects a live session file:
+                # the process exists under another user and must not be overwritten.
+                import logging
+
+                logging.getLogger("continuum.http").info(
+                    "pid %s answered ACCESS_DENIED: it is alive, its session file is left alone", pid
+                )
+            return denied
         try:
             code = wintypes.DWORD()
             if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
