@@ -68,7 +68,7 @@ jobs:
           # fails the build here instead.
           $src = Get-Content 'shell/src/main.rs' -Raw
           $inc = [regex]::Match($src, 'include_str!\("(?<path>[^"]+\.json)"\)')
-          if (-not $inc.Success) { throw "no include_str!(\"...json\") in shell/src/main.rs - cannot tell which pack ships" }
+          if (-not $inc.Success) { throw 'no include_str!(...json) in shell/src/main.rs - cannot tell which pack ships' }
           $pack = [System.IO.Path]::GetFullPath((Join-Path 'shell/src' $inc.Groups['path'].Value))
           if (-not (Test-Path $pack)) { throw "the pack the crate includes is not in the tree: $pack" }
           Write-Host "provider pack: $pack"
