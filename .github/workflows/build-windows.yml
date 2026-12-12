@@ -653,6 +653,40 @@ jobs:
           Write-Host "installed the previous release: version.txt says $installed"
           if ($installed -ne $prevVersion) { throw "the previous installer put $installed on the machine, not $prevVersion" }
 
+          # The app is OPEN while the update arrives. This is the case that usually breaks an
+          # installer and the case Amr meets if he is looking at the window when a new version
+          # is published: the old engine and shell are running, holding their own files. The
+          # update has to close them and take their place.
+          $env:CONTINUUM_DATA_DIR             = Join-Path $dir 'data'
+          $env:CONTINUUM_API_SESSION_PATH     = Join-Path $dir 'data\session.json'
+          $env:CONTINUUM_KEY_STORE_DIR        = Join-Path $dir 'data\secrets'
+          $env:CONTINUUM_WORKSPACE_ROOTS      = Join-Path $dir 'workspace'
+          $env:CONTINUUM_ALLOW_FILE_WRITES    = '1'
+          $env:CONTINUUM_ALLOW_PLAINTEXT_KEYS = '1'
+          Remove-Item (Join-Path $dir 'data\session.json') -Force -ErrorAction SilentlyContinue
+          $oldEngOut = Join-Path $env:RUNNER_TEMP 'old-engine.out'
+          $oldEngErr = Join-Path $env:RUNNER_TEMP 'old-engine.err'
+          $oldEng = Start-Process -FilePath (Join-Path $dir 'py\python.exe') -ArgumentList '-m','continuum_mcp' -WorkingDirectory $dir -RedirectStandardOutput $oldEngOut -RedirectStandardError $oldEngErr -PassThru
+          $oldSess = Join-Path $dir 'data\session.json'
+          $deadline = (Get-Date).AddSeconds(120)
+          while (-not (Test-Path $oldSess) -and (Get-Date) -lt $deadline -and -not $oldEng.HasExited) { Start-Sleep -Seconds 2 }
+          if (-not (Test-Path $oldSess)) {
+            Stop-Process -Id $oldEng.Id -Force -ErrorAction SilentlyContinue
+            Get-Content $oldEngErr -ErrorAction SilentlyContinue | Select-Object -Last 20 | Write-Host
+            throw "the previous version's engine did not start, so the running-app case could not be set up"
+          }
+          $env:PROTO_SESSION = $oldSess
+          $env:PROTO_OPAQUE = '1'
+          $oldOut = Join-Path $env:RUNNER_TEMP 'old-shell.out'
+          $oldErr = Join-Path $env:RUNNER_TEMP 'old-shell.err'
+          $oldShell = Start-Process -FilePath (Join-Path $dir 'shell\continuum-shell.exe') -WorkingDirectory $dir -PassThru -RedirectStandardOutput $oldOut -RedirectStandardError $oldErr
+          Start-Sleep -Seconds 8
+          if ($oldShell.HasExited) {
+            Stop-Process -Id $oldEng.Id -Force -ErrorAction SilentlyContinue
+            throw "the previous version's shell did not stay up, so the running-app case could not be set up"
+          }
+          Write-Host "the previous version is open: engine pid $($oldEng.Id), shell pid $($oldShell.Id), and it stays open while the update runs"
+
           $out = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dir 'update.ps1') -AppDir $dir -Check -Force 2>&1
           $code = $LASTEXITCODE
           $out | ForEach-Object { Write-Host $_ }
@@ -662,6 +696,14 @@ jobs:
           $code2 = $LASTEXITCODE
           $out2 | ForEach-Object { Write-Host $_ }
           if ($code2 -ne 10) { throw "the update did not apply (exit $code2, expected 10)" }
+          # The old shell has to be gone: the installer closed it before it wrote the new
+          # files, and if it were still running those files would have been locked.
+          $null = $oldShell.WaitForExit(60000)
+          $oldShell.Refresh()
+          if (-not $oldShell.HasExited) { throw "the old shell was still running 60s after the update, so the installer did not close it" }
+          Write-Host "the old shell closed itself so the new files could be written (exit $($oldShell.ExitCode))"
+          Stop-Process -Id $oldEng.Id -Force -ErrorAction SilentlyContinue
+
           $after = (Get-Content (Join-Path $dir 'version.txt') -Raw).Trim()
           Write-Host "after the update: version.txt says $after"
           if ($after -ne $env:CONTINUUM_VERSION) { throw "the machine is on $after after the update, expected $env:CONTINUUM_VERSION" }
