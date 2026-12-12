@@ -29,6 +29,8 @@ pub struct ModelView {
     pub plan_zoom: f32,
     pub status: String,
     pub loading: bool,
+    /// The model's own levels, id and elevation, in the order the engine gave them.
+    pub levels: Vec<(String, f32)>,
 }
 
 impl Default for ModelView {
@@ -51,6 +53,7 @@ impl Default for ModelView {
             plan_zoom: 1.0,
             status: String::new(),
             loading: false,
+            levels: Vec::new(),
         };
         // Test hook: PROTO_MODEL=<canonical json> opens a model at start so the
         // renderer can be checked without a click. Harmless when unset.
@@ -97,6 +100,7 @@ impl ModelView {
             (scene.bbox_max[1] - scene.bbox_min[1]).max(1.0),
         ];
         self.generation += 1;
+        self.levels = model.levels.iter().map(|l| (l.name.clone(), l.elevation)).collect();
         self.plan_zoom = 1.0;
         self.scene = Some(Arc::new(scene));
         Ok(())
@@ -157,6 +161,9 @@ impl ModelView {
 
         let body: Element<'_, Msg> = match self.mode {
             Mode::Three => Shader::new(render3d::View {
+                hidden: Vec::new(),
+                elevs: self.levels.iter().map(|(_, e)| *e).collect(),
+                sel: 0,
                 scene,
                 camera: self.camera.clone(),
                 generation: self.generation,

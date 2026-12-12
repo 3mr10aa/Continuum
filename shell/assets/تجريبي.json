@@ -1,0 +1,654 @@
+{
+ "schema": "canonical-bim/1",
+ "units": "mm",
+ "levels": [
+  {
+   "id": "L3",
+   "name": "السطح",
+   "elevation": 7000.0
+  },
+  {
+   "id": "L2",
+   "name": "الدور الأول",
+   "elevation": 3500.0
+  },
+  {
+   "id": "L1",
+   "name": "الدور الأرضي",
+   "elevation": 0.0
+  }
+ ],
+ "walls": [
+  {
+   "id": "L3W1",
+   "level": "L3",
+   "start": [
+    0.0,
+    0.0
+   ],
+   "end": [
+    12000.0,
+    0.0
+   ],
+   "thickness": 200.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "A-WALL",
+    "segments": [
+     0,
+     1
+    ]
+   }
+  },
+  {
+   "id": "L3W2",
+   "level": "L3",
+   "start": [
+    12000.0,
+    0.0
+   ],
+   "end": [
+    12000.0,
+    8000.0
+   ],
+   "thickness": 200.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "A-WALL",
+    "segments": [
+     2,
+     3
+    ]
+   }
+  },
+  {
+   "id": "L3W3",
+   "level": "L3",
+   "start": [
+    12000.0,
+    8000.0
+   ],
+   "end": [
+    0.0,
+    8000.0
+   ],
+   "thickness": 200.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "A-WALL",
+    "segments": [
+     4,
+     5
+    ]
+   }
+  },
+  {
+   "id": "L3W4",
+   "level": "L3",
+   "start": [
+    0.0,
+    8000.0
+   ],
+   "end": [
+    0.0,
+    0.0
+   ],
+   "thickness": 200.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "A-WALL",
+    "segments": [
+     6,
+     7
+    ]
+   }
+  },
+  {
+   "id": "L3P",
+   "level": "L3",
+   "start": [
+    6000.0,
+    0.0
+   ],
+   "end": [
+    6000.0,
+    8000.0
+   ],
+   "thickness": 120.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "A-WALL",
+    "segments": [
+     8,
+     9
+    ]
+   }
+  },
+  {
+   "id": "L2W1",
+   "level": "L2",
+   "start": [
+    0.0,
+    0.0
+   ],
+   "end": [
+    12000.0,
+    0.0
+   ],
+   "thickness": 200.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "A-WALL",
+    "segments": [
+     10,
+     11
+    ]
+   }
+  },
+  {
+   "id": "L2W2",
+   "level": "L2",
+   "start": [
+    12000.0,
+    0.0
+   ],
+   "end": [
+    12000.0,
+    8000.0
+   ],
+   "thickness": 200.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "A-WALL",
+    "segments": [
+     12,
+     13
+    ]
+   }
+  },
+  {
+   "id": "L2W3",
+   "level": "L2",
+   "start": [
+    12000.0,
+    8000.0
+   ],
+   "end": [
+    0.0,
+    8000.0
+   ],
+   "thickness": 200.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "A-WALL",
+    "segments": [
+     14,
+     15
+    ]
+   }
+  },
+  {
+   "id": "L2W4",
+   "level": "L2",
+   "start": [
+    0.0,
+    8000.0
+   ],
+   "end": [
+    0.0,
+    0.0
+   ],
+   "thickness": 200.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "A-WALL",
+    "segments": [
+     16,
+     17
+    ]
+   }
+  },
+  {
+   "id": "L2P",
+   "level": "L2",
+   "start": [
+    6000.0,
+    0.0
+   ],
+   "end": [
+    6000.0,
+    8000.0
+   ],
+   "thickness": 120.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "A-WALL",
+    "segments": [
+     18,
+     19
+    ]
+   }
+  },
+  {
+   "id": "L1W1",
+   "level": "L1",
+   "start": [
+    0.0,
+    0.0
+   ],
+   "end": [
+    12000.0,
+    0.0
+   ],
+   "thickness": 200.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "A-WALL",
+    "segments": [
+     20,
+     21
+    ]
+   }
+  },
+  {
+   "id": "L1W2",
+   "level": "L1",
+   "start": [
+    12000.0,
+    0.0
+   ],
+   "end": [
+    12000.0,
+    8000.0
+   ],
+   "thickness": 200.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "A-WALL",
+    "segments": [
+     22,
+     23
+    ]
+   }
+  },
+  {
+   "id": "L1W3",
+   "level": "L1",
+   "start": [
+    12000.0,
+    8000.0
+   ],
+   "end": [
+    0.0,
+    8000.0
+   ],
+   "thickness": 200.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "A-WALL",
+    "segments": [
+     24,
+     25
+    ]
+   }
+  },
+  {
+   "id": "L1W4",
+   "level": "L1",
+   "start": [
+    0.0,
+    8000.0
+   ],
+   "end": [
+    0.0,
+    0.0
+   ],
+   "thickness": 200.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "A-WALL",
+    "segments": [
+     26,
+     27
+    ]
+   }
+  },
+  {
+   "id": "L1P",
+   "level": "L1",
+   "start": [
+    6000.0,
+    0.0
+   ],
+   "end": [
+    6000.0,
+    8000.0
+   ],
+   "thickness": 120.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "A-WALL",
+    "segments": [
+     28,
+     29
+    ]
+   }
+  }
+ ],
+ "openings": [
+  {
+   "id": "L3D1",
+   "kind": "door",
+   "host": "L3W1",
+   "offset": 3000.0,
+   "width": 1000.0,
+   "height": 2100.0,
+   "sill": 0.0,
+   "source": {
+    "block": "DOOR"
+   }
+  },
+  {
+   "id": "L3D2",
+   "kind": "door",
+   "host": "L3P",
+   "offset": 5500.0,
+   "width": 900.0,
+   "height": 2100.0,
+   "sill": 0.0,
+   "source": {
+    "block": "DOOR"
+   }
+  },
+  {
+   "id": "L3N1",
+   "kind": "window",
+   "host": "L3W2",
+   "offset": 2500.0,
+   "width": 1600.0,
+   "height": 1400.0,
+   "sill": 900.0,
+   "source": {
+    "block": "WINDOW"
+   }
+  },
+  {
+   "id": "L3N2",
+   "kind": "window",
+   "host": "L3W4",
+   "offset": 4000.0,
+   "width": 1600.0,
+   "height": 1400.0,
+   "sill": 900.0,
+   "source": {
+    "block": "WINDOW"
+   }
+  },
+  {
+   "id": "L2D1",
+   "kind": "door",
+   "host": "L2W1",
+   "offset": 3000.0,
+   "width": 1000.0,
+   "height": 2100.0,
+   "sill": 0.0,
+   "source": {
+    "block": "DOOR"
+   }
+  },
+  {
+   "id": "L2D2",
+   "kind": "door",
+   "host": "L2P",
+   "offset": 5500.0,
+   "width": 900.0,
+   "height": 2100.0,
+   "sill": 0.0,
+   "source": {
+    "block": "DOOR"
+   }
+  },
+  {
+   "id": "L2N1",
+   "kind": "window",
+   "host": "L2W2",
+   "offset": 2500.0,
+   "width": 1600.0,
+   "height": 1400.0,
+   "sill": 900.0,
+   "source": {
+    "block": "WINDOW"
+   }
+  },
+  {
+   "id": "L2N2",
+   "kind": "window",
+   "host": "L2W4",
+   "offset": 4000.0,
+   "width": 1600.0,
+   "height": 1400.0,
+   "sill": 900.0,
+   "source": {
+    "block": "WINDOW"
+   }
+  },
+  {
+   "id": "L1D1",
+   "kind": "door",
+   "host": "L1W1",
+   "offset": 3000.0,
+   "width": 1000.0,
+   "height": 2100.0,
+   "sill": 0.0,
+   "source": {
+    "block": "DOOR"
+   }
+  },
+  {
+   "id": "L1D2",
+   "kind": "door",
+   "host": "L1P",
+   "offset": 5500.0,
+   "width": 900.0,
+   "height": 2100.0,
+   "sill": 0.0,
+   "source": {
+    "block": "DOOR"
+   }
+  },
+  {
+   "id": "L1N1",
+   "kind": "window",
+   "host": "L1W2",
+   "offset": 2500.0,
+   "width": 1600.0,
+   "height": 1400.0,
+   "sill": 900.0,
+   "source": {
+    "block": "WINDOW"
+   }
+  },
+  {
+   "id": "L1N2",
+   "kind": "window",
+   "host": "L1W4",
+   "offset": 4000.0,
+   "width": 1600.0,
+   "height": 1400.0,
+   "sill": 900.0,
+   "source": {
+    "block": "WINDOW"
+   }
+  }
+ ],
+ "columns": [
+  {
+   "id": "L3C1",
+   "level": "L3",
+   "center": [
+    400.0,
+    400.0
+   ],
+   "width": 300.0,
+   "depth": 300.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "S-COLS"
+   }
+  },
+  {
+   "id": "L3C2",
+   "level": "L3",
+   "center": [
+    11600.0,
+    400.0
+   ],
+   "width": 300.0,
+   "depth": 300.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "S-COLS"
+   }
+  },
+  {
+   "id": "L3C3",
+   "level": "L3",
+   "center": [
+    11600.0,
+    7600.0
+   ],
+   "width": 300.0,
+   "depth": 300.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "S-COLS"
+   }
+  },
+  {
+   "id": "L3C4",
+   "level": "L3",
+   "center": [
+    400.0,
+    7600.0
+   ],
+   "width": 300.0,
+   "depth": 300.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "S-COLS"
+   }
+  },
+  {
+   "id": "L2C1",
+   "level": "L2",
+   "center": [
+    400.0,
+    400.0
+   ],
+   "width": 300.0,
+   "depth": 300.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "S-COLS"
+   }
+  },
+  {
+   "id": "L2C2",
+   "level": "L2",
+   "center": [
+    11600.0,
+    400.0
+   ],
+   "width": 300.0,
+   "depth": 300.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "S-COLS"
+   }
+  },
+  {
+   "id": "L2C3",
+   "level": "L2",
+   "center": [
+    11600.0,
+    7600.0
+   ],
+   "width": 300.0,
+   "depth": 300.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "S-COLS"
+   }
+  },
+  {
+   "id": "L2C4",
+   "level": "L2",
+   "center": [
+    400.0,
+    7600.0
+   ],
+   "width": 300.0,
+   "depth": 300.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "S-COLS"
+   }
+  },
+  {
+   "id": "L1C1",
+   "level": "L1",
+   "center": [
+    400.0,
+    400.0
+   ],
+   "width": 300.0,
+   "depth": 300.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "S-COLS"
+   }
+  },
+  {
+   "id": "L1C2",
+   "level": "L1",
+   "center": [
+    11600.0,
+    400.0
+   ],
+   "width": 300.0,
+   "depth": 300.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "S-COLS"
+   }
+  },
+  {
+   "id": "L1C3",
+   "level": "L1",
+   "center": [
+    11600.0,
+    7600.0
+   ],
+   "width": 300.0,
+   "depth": 300.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "S-COLS"
+   }
+  },
+  {
+   "id": "L1C4",
+   "level": "L1",
+   "center": [
+    400.0,
+    7600.0
+   ],
+   "width": 300.0,
+   "depth": 300.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "S-COLS"
+   }
+  }
+ ]
+}

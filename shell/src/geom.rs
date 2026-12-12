@@ -13,7 +13,9 @@ pub const C_WALL: [f32; 3] = [0.78, 0.82, 0.90];
 pub const C_COLUMN: [f32; 3] = [0.95, 0.72, 0.35];
 pub const C_DOOR: [f32; 3] = [0.35, 0.72, 0.68];
 pub const C_WINDOW: [f32; 3] = [0.40, 0.62, 0.95];
-pub const C_SLAB: [f32; 3] = [0.20, 0.23, 0.30];
+pub const C_SLAB: [f32; 3] = [0.02, 0.41, 1.0];
+/// The selection marker's line colour: the frame's dashed rectangle.
+pub const C_MARK: [f32; 3] = [0.55, 0.80, 1.0];
 
 // ---------------------------------------------------------------- the model
 
@@ -83,6 +85,9 @@ pub struct Vertex {
     pub pos: [f32; 3],
     pub normal: [f32; 3],
     pub color: [f32; 3],
+    /// Multiplier on the face alpha. 1 = a normal surface; the slab is lighter
+    /// so it reads as the frame's blue plate rather than a wall.
+    pub alpha: f32,
     /// 0 = solid, 1 = opening; kept in the vertex so the shader can tint
     /// changed elements without a second buffer.
     pub kind: f32,
@@ -101,11 +106,11 @@ impl Scene {
         self.indices.len() / 3
     }
 
-    fn push_quad(&mut self, a: [f32; 3], b: [f32; 3], c: [f32; 3], d: [f32; 3], color: [f32; 3], kind: f32) {
+    fn push_quad(&mut self, a: [f32; 3], b: [f32; 3], c: [f32; 3], d: [f32; 3], color: [f32; 3], kind: f32, alpha: f32) {
         let n = normal(a, b, c);
         let base = self.vertices.len() as u32;
         for p in [a, b, c, d] {
-            self.vertices.push(Vertex { pos: p, normal: n, color, kind });
+            self.vertices.push(Vertex { pos: p, normal: n, color, kind, alpha });
             self.note(p);
         }
         self.indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
@@ -260,10 +265,34 @@ pub fn build_scene(model: &Model) -> Scene {
         } else {
             model.levels.iter().map(|l| (l.id.clone(), l.elevation)).collect()
         };
-        for (_, elev) in levels {
-            let c = box_axis(cx, cy, elev - 120.0, elev - 2.0, sx, sy);
+        let slab_on = std::env::var("PROTO_NO_SLAB").is_err();
+        let mark_on = std::env::var("PROTO_NO_MARK").is_err();
+        for (id, elev) in levels {
+            // The level's surface: one flat plate at its elevation, not a thin box
+            // - the frame draws a floor plane, and edge-on a box reads as a sliver.
+            let p = box_axis(cx, cy, elev - 2.0, elev - 2.0, sx, sy);
+            if slab_on {
+                s.push_quad(p[0], p[1], p[2], p[3], C_SLAB, 0.0, 8.5);
+            }
+            // The selection marker for this level: a wire rectangle a hair above the
+            // surface, kind 2 so the shader can dash it and the view can show only
+            // the selected level's.
+            let m = box_axis(cx, cy, elev + 4.0, elev + 4.0, sx, sy);
+            if mark_on {
+                s.push_quad(m[0], m[1], m[2], m[3], C_MARK, 2.0, 0.0);
+            }
+            // The level's own box, wire only: faces at alpha 0 so the edge pass
+            // draws the frame's thin outline and nothing fills it.
+            let ht = model
+                .walls
+                .iter()
+                .filter(|w| w.level == id)
+                .map(|w| w.height)
+                .fold(0.0f32, f32::max);
+            let ht = if ht > 1.0 { ht } else { 3000.0 };
+            let b = box_axis(cx, cy, elev, elev + ht, sx, sy);
             for f in BOX_FACES {
-                s.push_quad(c[f[0]], c[f[1]], c[f[2]], c[f[3]], C_SLAB, 0.0);
+                s.push_quad(b[f[0]], b[f[1]], b[f[2]], b[f[3]], C_WALL, 0.0, 0.0);
             }
         }
     }
@@ -285,7 +314,7 @@ pub fn build_scene(model: &Model) -> Scene {
             let b = [w.start[0] + ux * t1, w.start[1] + uy * t1];
             let c = oriented_box(a, b, ht, z0, z1);
             for f in BOX_FACES {
-                s.push_quad(c[f[0]], c[f[1]], c[f[2]], c[f[3]], color, kind);
+                s.push_quad(c[f[0]], c[f[1]], c[f[2]], c[f[3]], color, kind, 1.0);
             }
         }
     }
@@ -294,7 +323,7 @@ pub fn build_scene(model: &Model) -> Scene {
         let elev = model.elevation(&col.level);
         let c = box_axis(col.center[0], col.center[1], elev, elev + col.height, col.width * 0.5, col.depth * 0.5);
         for f in BOX_FACES {
-            s.push_quad(c[f[0]], c[f[1]], c[f[2]], c[f[3]], C_COLUMN, 0.0);
+            s.push_quad(c[f[0]], c[f[1]], c[f[2]], c[f[3]], C_COLUMN, 0.0, 1.0);
         }
     }
 

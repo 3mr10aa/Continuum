@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod geom;
+mod rail;
 mod model_json;
 mod model_view;
 mod render2d;
@@ -4729,12 +4730,19 @@ struct App {
     /// النواة's model: the render engine's scene, plan and camera. It is fed
     /// the geometry route's own body and draws nothing it was not given.
     model: model_view::ModelView,
+    /// The rail as a unit: items, selection, its own query.
+    rail: rail::Rail,
     /// النواة's own chrome: the segmented control's position, whether the clock
     /// is showing the history, that history, and when the model was last read.
     core_seg: Slide,
     core_hist: bool,
     core_events: Vec<serde_json::Value>,
     core_synced: String,
+    /// Levels switched off with the eyes, by index into the model's level list.
+    core_hidden: Vec<usize>,
+    /// The level the selection marker sits on; MAX means "the last one", which is
+    /// the ground floor, the level the frame marks.
+    core_sel: usize,
     // Logs: the engine's own collector, sessions and records.
     log_sessions: Vec<serde_json::Value>,
     log_records: Vec<serde_json::Value>,
@@ -4792,6 +4800,20 @@ impl Default for App {
                 },
             })
             .collect();
+        let rail = rail::Rail::new(
+            vec![
+                rail::Item { label: "المحادثة".into(), icon: rail::Icon::Chat },
+                rail::Item { label: "مساحة العمل".into(), icon: rail::Icon::Grid },
+                rail::Item { label: "النواة".into(), icon: rail::Icon::Core },
+                rail::Item { label: "التقارير".into(), icon: rail::Icon::Report },
+                rail::Item { label: "المفاتيح".into(), icon: rail::Icon::Key },
+                rail::Item { label: "الساحة".into(), icon: rail::Icon::Cols },
+                rail::Item { label: "السجل".into(), icon: rail::Icon::Log },
+                rail::Item { label: "الإعدادات".into(), icon: rail::Icon::Sliders },
+                rail::Item { label: "حول".into(), icon: rail::Icon::Info },
+            ],
+            2,
+        );
         let model = model_view::ModelView::default();
         let core_synced = if model.scene.is_some() { iso_now() } else { String::new() };
         Self {
@@ -4885,10 +4907,13 @@ impl Default for App {
             reports: load_seeded_reports(),
             report_open: None,
             model,
+            rail,
             core_seg: Slide::at(1.0),
             core_hist: false,
             core_events: load_seeded_history(),
             core_synced,
+            core_hidden: Vec::new(),
+            core_sel: usize::MAX,
             log_sessions: Vec::new(),
             log_records: Vec::new(),
             log_sel: String::new(),
@@ -4953,6 +4978,8 @@ enum Msg {
     Model(model_view::Msg),
     // The clock cell: the drawing box swaps to the model's history.
     CoreClock,
+    CoreEye(usize),
+    CoreLevel(usize),
     // Copy one history line.
     CopyLine(String),
     // التقارير: open one arena's report, and come back to the list.
@@ -5641,6 +5668,16 @@ impl App {
             }
             Msg::FieldFocus(on) => self.focus.go(if on { 1.0 } else { 0.0 }),
             Msg::Model(m) => self.model.update(m),
+            Msg::CoreLevel(i) => {
+                self.core_sel = i;
+            }
+            Msg::CoreEye(i) => {
+                if let Some(at) = self.core_hidden.iter().position(|x| *x == i) {
+                    self.core_hidden.remove(at);
+                } else {
+                    self.core_hidden.push(i);
+                }
+            }
             Msg::CoreClock => {
                 self.core_hist = !self.core_hist;
             }
@@ -6838,7 +6875,7 @@ impl App {
                     .file_stem()
                     .map(|x| x.to_string_lossy().to_string())
                     .unwrap_or_default();
-                format!("{} {}", self.t("نموذج", "model"), ltr(&stem))
+                ltr(&stem)
             }
             None => self.t("مفيش نموذج", "no model"),
         };
@@ -6878,7 +6915,57 @@ impl App {
         if self.core_hist {
             items.push(self.core_history());
         } else if has_model {
-            items.push(self.core_body());
+            // The levels, over the drawing's left edge: the frame's legend, drawn
+            // from the model's own levels and nothing else.
+            let body: Element<'a, Msg> = self.core_body();
+            if self.model.levels.is_empty() {
+                items.push(body);
+            } else {
+                let mut lv: Vec<Element<'a, Msg>> = Vec::new();
+                for (i, (name, _elev)) in self.model.levels.iter().enumerate() {
+                    let on = !self.core_hidden.contains(&i);
+                    lv.push(
+                        row![
+                            button(say_colored(name, 11.0, Color::from_rgba(1.0, 1.0, 1.0, 0.78)))
+                                .on_press(Msg::CoreLevel(i))
+                                .padding(0)
+                                .style(|_t: &Theme, _s| button::Style {
+                                    background: None,
+                                    text_color: Color::WHITE,
+                                    ..Default::default()
+                                }),
+                            Space::new().width(8.0),
+                            Self::eye_glyph(i, on),
+                            Space::new().width(6.0),
+                            // The frame runs a hairline from each level's eye to its box.
+                            container(Space::new().width(Length::Fixed(28.0)).height(Length::Fixed(1.0)))
+                                .style(|_t: &Theme| container::Style {
+                                    background: Some(Background::Color(over_white(0.20))),
+                                    ..Default::default()
+                                }),
+                        ]
+                        .align_y(Alignment::Center)
+                        .into(),
+                    );
+                    // The frame's row pitch: its three levels sit 120 apart.
+                    lv.push(Space::new().height(120.0).into());
+                }
+                let legend = container(Column::with_children(lv).width(Length::Shrink))
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    // The frame's level rows sit at x 432..557 of 1600, not against
+                    // the box's edge: the drawing's left edge is at 225 here.
+                    // The frame's first row sits 156 below the box's top edge.
+                    .padding(iced::Padding { top: 156.0, right: 16.0, bottom: 0.0, left: 205.0 })
+                    .align_x(Alignment::Start)
+                    .align_y(iced::alignment::Vertical::Top);
+                items.push(
+                    Stack::with_children(vec![body, legend.into()])
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .into(),
+                );
+            }
         } else {
             let fill = match std::env::var("PROTO_STAGE_TEST") {
                 Ok(v) if v == "1" => [1.0, 1.0, 1.0, 0.12],
@@ -6998,6 +7085,13 @@ impl App {
                 scene,
                 camera: self.model.camera.clone(),
                 generation: self.model.generation,
+                hidden: self.core_hidden.clone(),
+                elevs: self.model.levels.iter().map(|(_, e)| *e).collect(),
+                sel: if self.core_sel == usize::MAX {
+                    self.model.levels.len().saturating_sub(1)
+                } else {
+                    self.core_sel.min(self.model.levels.len().saturating_sub(1))
+                },
             })
             .width(Length::Fill)
             .height(Length::Fill)
@@ -7017,6 +7111,45 @@ impl App {
     /// The legend under the drawing: who changed what, one entry per model. It
     /// is drawn from the answers the arena recorded, and it is left out when
     /// there are none rather than filled with a guess.
+    /// The eye beside a level: a ring with a pupil, the frame's icon, and the
+    /// control that switches that level's geometry off.
+    fn eye_glyph<'a>(index: usize, on: bool) -> Element<'a, Msg> {
+        button(Self::eye_visual(on))
+            .on_press(Msg::CoreEye(index))
+            .padding(2)
+            .style(|_t: &Theme, _s| button::Style {
+                background: None,
+                text_color: Color::WHITE,
+                ..Default::default()
+            })
+            .into()
+    }
+
+    fn eye_visual<'a>(on: bool) -> Element<'a, Msg> {
+        let ink = if on {
+            Color::from_rgba(1.0, 1.0, 1.0, 0.62)
+        } else {
+            Color::from_rgba(1.0, 1.0, 1.0, 0.26)
+        };
+        let ring = container(Space::new().width(Length::Fixed(13.0)).height(Length::Fixed(8.0)))
+            .style(move |_t: &Theme| container::Style {
+                border: Border { radius: 4.0.into(), width: 1.0, color: ink },
+                ..Default::default()
+            });
+        let pupil = container(Space::new().width(Length::Fixed(3.0)).height(Length::Fixed(3.0)))
+            .style(move |_t: &Theme| container::Style {
+                background: Some(Background::Color(ink)),
+                border: Border { radius: 2.0.into(), ..Default::default() },
+                ..Default::default()
+            });
+        container(Stack::with_children(vec![ring.into(), pupil.into()]))
+            .width(Length::Fixed(13.0))
+            .height(Length::Fixed(8.0))
+            .align_x(Alignment::Center)
+            .align_y(iced::alignment::Vertical::Center)
+            .into()
+    }
+
     fn core_legend<'a>(&'a self) -> Option<Element<'a, Msg>> {
         let mut bits: Vec<Element<'a, Msg>> = Vec::new();
         for (k, ev) in self.core_events.iter().take(3).enumerate() {
@@ -9031,7 +9164,7 @@ impl App {
         col.into()
     }
 
-    fn side_panel<'a>(&'a self) -> Element<'a, Msg> {
+    fn side_panel_old<'a>(&'a self) -> Element<'a, Msg> {
         // The rail from the approved tokens: 200 wide, padding 12 10, content
         // height, header 36, search pill 30, seven rows of 38, foot with the rule
         // and the account row. Nothing here is invented; every number is the
@@ -9208,8 +9341,114 @@ impl App {
             .into()
     }
 
+    /// The side panel the app actually draws: the frozen unit in rail.rs, with the
+    /// same items, the same search and the same selection. Measured, not restyled.
+    fn side_panel<'a>(&'a self) -> Element<'a, Msg> {
+        // (label, icon, tab id, may be selected). The chat row carries tab 0 but is
+        // never the lit one; the workspace row owns tab 0's light. These are the old
+        // rail's own triples - the icon index and the tab id are different numbers.
+        let rows: [(String, rail::Icon, usize, bool); 9] = [
+            (self.t("المحادثة", "Chat"), rail::Icon::Chat, 0, false),
+            (self.t("مساحة العمل", "Workspace"), rail::Icon::Grid, 0, true),
+            (self.t("النواة", "Core"), rail::Icon::Core, 8, true),
+            (self.t("التقارير", "Reports"), rail::Icon::Report, 7, true),
+            (self.t("المفاتيح", "Keys"), rail::Icon::Key, 1, true),
+            (self.t("الساحة", "Arena"), rail::Icon::Cols, 2, true),
+            (self.t("السجل", "Logs"), rail::Icon::Log, 3, true),
+            (self.t("الإعدادات", "Settings"), rail::Icon::Sliders, 4, true),
+            (self.t("حول", "About"), rail::Icon::Info, 6, true),
+        ];
+        let q = self.rail_q.trim().to_lowercase();
+        let mut items: Vec<rail::Item> = Vec::new();
+        let mut tabs: Vec<usize> = Vec::new();
+        let mut selected: Option<usize> = None;
+        for (label, icon, tab, selectable) in rows {
+            if !q.is_empty() && !label.to_lowercase().contains(&q) {
+                continue;
+            }
+            if selectable && selected.is_none() && tab == self.tab {
+                selected = Some(items.len());
+            }
+            tabs.push(tab);
+            items.push(rail::Item { label, icon });
+        }
+        let rtl = self.align() == Alignment::End;
+        let unit = rail::Rail {
+            items,
+            selected: selected.unwrap_or(usize::MAX),
+            query: self.rail_q.clone(),
+            rtl,
+        };
+        unit.view().map(move |m| match m {
+            rail::Msg::Select(i) => Msg::Tab(*tabs.get(i).unwrap_or(&0)),
+            rail::Msg::Query(q) => Msg::RailQuery(q),
+            rail::Msg::Close => Msg::Close,
+        })
+    }
+
     fn view(&self) -> Element<'_, Msg> {
         set_text_fade(ease(self.fade.v));
+        // The rail on its own, over the frame's own backdrop at 1600x1000, so it
+        // can be photographed and diffed against the frame without the rest of
+        // the app in the way. A measuring harness, not a screen.
+        if std::env::var("PROTO_RAIL_ONLY").is_ok() {
+            let items = vec![
+                rail::Item { label: self.t("المحادثة", "Chat"), icon: rail::Icon::Chat },
+                rail::Item { label: self.t("مساحة العمل", "Workspace"), icon: rail::Icon::Grid },
+                rail::Item { label: self.t("النواة", "Core"), icon: rail::Icon::Core },
+                rail::Item { label: self.t("التقارير", "Reports"), icon: rail::Icon::Report },
+                rail::Item { label: self.t("المفاتيح", "Keys"), icon: rail::Icon::Key },
+                rail::Item { label: self.t("الساحة", "Arena"), icon: rail::Icon::Cols },
+                rail::Item { label: self.t("السجل", "Logs"), icon: rail::Icon::Log },
+                rail::Item { label: self.t("الإعدادات", "Settings"), icon: rail::Icon::Sliders },
+                rail::Item { label: self.t("حول", "About"), icon: rail::Icon::Info },
+            ];
+            let _ = items;
+            // Two flat backgrounds let the rail's own alpha be solved out of the
+            // pair, so it can be composited over the frame's own pixels and the
+            // difference then measures the rail and nothing else.
+            let bg: Element<'_, Msg> = match std::env::var("PROTO_RAIL_BG").as_deref() {
+                Ok("black") => container(Space::new().width(Length::Fill).height(Length::Fill))
+                    .style(|_t: &Theme| container::Style {
+                        background: Some(Background::Color(Color::BLACK)),
+                        ..Default::default()
+                    })
+                    .into(),
+                Ok("white") => container(Space::new().width(Length::Fill).height(Length::Fill))
+                    .style(|_t: &Theme| container::Style {
+                        background: Some(Background::Color(Color::WHITE)),
+                        ..Default::default()
+                    })
+                    .into(),
+                _ => iced::widget::image(iced::widget::image::Handle::from_bytes(
+                    include_bytes!("../assets/bg-final-blur.jpg").as_slice().to_vec(),
+                ))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .content_fit(iced::ContentFit::Cover)
+                .into(),
+            };
+            let unit = rail::Rail {
+                items: self.rail.items.clone(),
+                selected: self.rail.selected,
+                query: self.rail.query.clone(),
+                rtl: self.rail.rtl,
+            };
+            let placed = container(unit.view().map(|m| match m {
+                rail::Msg::Select(_) => Msg::Tab(0),
+                rail::Msg::Query(q) => Msg::RailQuery(q),
+                rail::Msg::Close => Msg::Close,
+            }))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding(iced::Padding { top: 8.0, right: 0.0, bottom: 0.0, left: 8.0 })
+            .align_x(Alignment::Start)
+            .align_y(iced::alignment::Vertical::Top);
+            return Stack::with_children(vec![bg, placed.into()])
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into();
+        }
         if std::env::var("PROTO_BLUR_TEST").is_ok() {
             // The smallest case that can draw: the blurred file, full window, and
             // nothing else at all. If this is empty the handle is the problem.
@@ -9378,7 +9617,7 @@ impl App {
         // stays in assets for the bake; drawing it here made the margin read as
         // the desktop behind the window, which is what made the card look outside.
         let sharp = iced::widget::image(iced::widget::image::Handle::from_bytes(
-            include_bytes!("../assets/bg-window.png").as_slice().to_vec(),
+            include_bytes!("../assets/bg-base.png").as_slice().to_vec(),
         ))
         .width(Length::Fill)
         .height(Length::Fill)
@@ -9500,6 +9739,7 @@ impl App {
 
         let mut layers: Vec<Element<'_, Msg>> = Vec::new();
         layers.push(sharp.into());
+
         layers.push(card.into());
         if self.panel_open {
             // The rail's own column, exactly as wide as the panel draws. A Fill

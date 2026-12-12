@@ -24,6 +24,12 @@ pub struct View {
     pub camera: Camera,
     /// Bumped by the page when the user asks for a refit.
     pub generation: u64,
+    /// The levels the user switched off with the eyes, by index into `elevs`.
+    pub hidden: Vec<usize>,
+    /// The model's level elevations, in the order the page lists them.
+    pub elevs: Vec<f32>,
+    /// The level the selection marker sits on, by index into `elevs`.
+    pub sel: usize,
 }
 
 #[derive(Debug, Default)]
@@ -35,6 +41,10 @@ pub struct State {
     pub zoom: f32,
     pub last: Option<iced::Point>,
     pub dragging: bool,
+    pub panning: bool,
+    /// Pan in screen pixels, applied to the camera's target after the fit.
+    pub pan: [f32; 2],
+    pub ctrl: bool,
     pub generation: u64,
 }
 
@@ -45,6 +55,33 @@ impl State {
         c.yaw += self.yaw;
         c.pitch = (c.pitch + self.pitch).clamp(-1.45, 1.45);
         c.distance = (c.distance * self.zoom).clamp(200.0, 400_000.0);
+        // Pan: move the target along the camera's own right and up axes, so a
+        // middle-drag moves the drawing with the hand at any orbit angle.
+        if self.pan != [0.0, 0.0] {
+            let (sy, cy) = (c.yaw.sin(), c.yaw.cos());
+            let (sp, cp) = (c.pitch.sin(), c.pitch.cos());
+            let dir = [cp * cy, cp * sy, sp];
+            let f = [-dir[0], -dir[1], -dir[2]];
+            let mut right = [
+                f[1] * 1.0 - f[2] * 0.0,
+                f[2] * 0.0 - f[0] * 1.0,
+                f[0] * 0.0 - f[1] * 0.0,
+            ];
+            let rl = (right[0] * right[0] + right[1] * right[1] + right[2] * right[2])
+                .sqrt()
+                .max(1e-6);
+            right = [right[0] / rl, right[1] / rl, right[2] / rl];
+            let up = [
+                right[1] * f[2] - right[2] * f[1],
+                right[2] * f[0] - right[0] * f[2],
+                right[0] * f[1] - right[1] * f[0],
+            ];
+            let k = c.distance * 0.0016;
+            for i in 0..3 {
+                c.target[i] -= right[i] * self.pan[0] * k;
+                c.target[i] += up[i] * self.pan[1] * k;
+            }
+        }
         c
     }
 }
@@ -64,6 +101,7 @@ impl<Message> shader::Program<Message> for View {
             state.yaw = 0.0;
             state.pitch = 0.0;
             state.zoom = 1.0;
+            state.pan = [0.0, 0.0];
             state.generation = self.generation;
         }
         match event {
@@ -79,7 +117,31 @@ impl<Message> shader::Program<Message> for View {
                 state.last = None;
                 return Some(shader::Action::capture());
             }
+            // The middle button pans; it does not turn the model.
+            iced::Event::Mouse(iced::mouse::Event::ButtonPressed(mouse::Button::Middle)) => {
+                if cursor.is_over(bounds) {
+                    state.panning = true;
+                    state.last = cursor.position();
+                    return Some(shader::Action::capture());
+                }
+            }
+            iced::Event::Mouse(iced::mouse::Event::ButtonReleased(mouse::Button::Middle)) => {
+                state.panning = false;
+                state.last = None;
+                return Some(shader::Action::capture());
+            }
+            iced::Event::Keyboard(iced::keyboard::Event::ModifiersChanged(m)) => {
+                state.ctrl = m.control();
+            }
             iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
+                if state.panning {
+                    if let Some(last) = state.last {
+                        state.pan[0] += position.x - last.x;
+                        state.pan[1] += position.y - last.y;
+                    }
+                    state.last = Some(*position);
+                    return Some(shader::Action::request_redraw().and_capture());
+                }
                 if state.dragging {
                     if let Some(last) = state.last {
                         state.yaw -= (position.x - last.x) * 0.008;
@@ -90,7 +152,8 @@ impl<Message> shader::Program<Message> for View {
                 }
             }
             iced::Event::Mouse(iced::mouse::Event::WheelScrolled { delta }) => {
-                if cursor.is_over(bounds) {
+                // Zoom is Ctrl+wheel, the rule Amr set; the bare wheel is left alone.
+                if cursor.is_over(bounds) && state.ctrl {
                     let steps = match delta {
                         mouse::ScrollDelta::Lines { y, .. } => *y,
                         mouse::ScrollDelta::Pixels { y, .. } => *y / 40.0,
@@ -113,6 +176,10 @@ impl<Message> shader::Program<Message> for View {
             scene: self.scene.clone(),
             view_proj: cam.view_proj(bounds.width, bounds.height),
             eye: cam.eye(),
+            face_alpha: if state.dragging { 0.15 } else { 0.05 },
+            hidden: self.hidden.clone(),
+            elevs: self.elevs.clone(),
+            sel: self.sel,
         }
     }
 
@@ -132,6 +199,11 @@ pub struct ScenePrimitive {
     scene: Arc<Scene>,
     view_proj: [[f32; 4]; 4],
     eye: [f32; 3],
+    /// .50 at rest, .60 while the model is being turned - the rule's ten points.
+    face_alpha: f32,
+    hidden: Vec<usize>,
+    elevs: Vec<f32>,
+    sel: usize,
 }
 
 #[repr(C)]
@@ -139,6 +211,7 @@ pub struct ScenePrimitive {
 struct Uniforms {
     view_proj: [[f32; 4]; 4],
     eye: [f32; 4],
+    alpha: [f32; 4],
 }
 
 unsafe impl bytemuck::Zeroable for Vertex {}
@@ -163,6 +236,11 @@ pub struct Pipeline {
     vertex_buffer: Option<wgpu::Buffer>,
     index_buffer: Option<wgpu::Buffer>,
     index_count: u32,
+    edge_pipeline: wgpu::RenderPipeline,
+    edge_buffer: Option<wgpu::Buffer>,
+    edge_count: u32,
+    /// The hidden-level set the current buffers were built for.
+    hidden_key: Vec<usize>,
 }
 
 impl shader::Pipeline for Pipeline {
@@ -217,7 +295,11 @@ impl shader::Pipeline for Pipeline {
                         wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 0, shader_location: 0 },
                         wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 12, shader_location: 1 },
                         wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 24, shader_location: 2 },
-                        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32, offset: 36, shader_location: 3 },
+                        // The struct's order is pos, normal, color, alpha, kind - the
+                        // alpha sits at 36 and kind at 40. Swapping them made every
+                        // face transparent (alpha read as kind = 0).
+                        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32, offset: 40, shader_location: 3 },
+                        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32, offset: 36, shader_location: 4 },
                     ],
                 }],
             },
@@ -242,6 +324,59 @@ impl shader::Pipeline for Pipeline {
                 depth_compare: wgpu::CompareFunction::Less,
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        // The edge pass: the same vertices, line topology, C_EDGE, no depth write and
+        // a small bias so an edge sits on its own face instead of fighting it.
+        let edge_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("continuum-3d-edge-pipeline"),
+            layout: Some(&scene_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<Vertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &[
+                        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 0, shader_location: 0 },
+                        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 12, shader_location: 1 },
+                        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 24, shader_location: 2 },
+                        // The struct's order is pos, normal, color, alpha, kind - the
+                        // alpha sits at 36 and kind at 40. Swapping them made every
+                        // face transparent (alpha read as kind = 0).
+                        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32, offset: 40, shader_location: 3 },
+                        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32, offset: 36, shader_location: 4 },
+                    ],
+                }],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_edge"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::LineList,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: false,
+                // Always: the frame's drawing is a full wireframe - the far edges
+                // show through - and a depth-tested line against a coplanar face
+                // comes out dotted.
+                depth_compare: wgpu::CompareFunction::Always,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState { constant: -2, slope_scale: -1.0, clamp: 0.0 },
             }),
             multisample: wgpu::MultisampleState::default(),
             multiview: None,
@@ -322,6 +457,10 @@ impl shader::Pipeline for Pipeline {
             vertex_buffer: None,
             index_buffer: None,
             index_count: 0,
+            edge_pipeline,
+            edge_buffer: None,
+            edge_count: 0,
+            hidden_key: Vec::new(),
         }
     }
 }
@@ -380,9 +519,11 @@ impl Primitive for ScenePrimitive {
             bytemuck::bytes_of(&Uniforms {
                 view_proj: self.view_proj,
                 eye: [self.eye[0], self.eye[1], self.eye[2], 1.0],
+                alpha: [self.face_alpha, 0.0, 0.0, 0.0],
             }),
         );
-        if pipeline.vertex_buffer.is_none() {
+        if pipeline.vertex_buffer.is_none() || pipeline.hidden_key != self.hidden {
+            pipeline.hidden_key = self.hidden.clone();
             let vertices = bytemuck::cast_slice(&self.scene.vertices);
             let vbuf = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("continuum-3d-vertices"),
@@ -391,7 +532,43 @@ impl Primitive for ScenePrimitive {
                 mapped_at_creation: false,
             });
             queue.write_buffer(&vbuf, 0, vertices);
-            let indices = bytemuck::cast_slice(&self.scene.indices);
+            // A triangle belongs to the highest level whose elevation it starts
+            // at or above; a level switched off takes its triangles with it.
+            let level_of = |t: &[u32]| -> usize {
+                let mut min_y = f32::INFINITY;
+                for i in t.iter() {
+                    min_y = min_y.min(self.scene.vertices[*i as usize].pos[2]);
+                }
+                // The highest level at or below the triangle, whatever order the
+                // file lists the levels in (the demo lists the roof first).
+                let mut pick = 0usize;
+                let mut best = f32::NEG_INFINITY;
+                for (k, e) in self.elevs.iter().enumerate() {
+                    if min_y + 1.0 >= *e && *e > best {
+                        best = *e;
+                        pick = k;
+                    }
+                }
+                pick
+            };
+            let kept: Vec<u32> = self
+                .scene
+                .indices
+                .chunks_exact(3)
+                .filter(|t| {
+                    let lv = level_of(t);
+                    if self.hidden.contains(&lv) {
+                        return false;
+                    }
+                    // The selection marker: only the selected level's, and only
+                    // its edges - the quad itself has no fill.
+                    let marker = self.scene.vertices[t[0] as usize].kind > 1.5;
+                    !marker || lv == self.sel
+                })
+                .flatten()
+                .copied()
+                .collect();
+            let indices = bytemuck::cast_slice(&kept);
             let ibuf = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("continuum-3d-indices"),
                 size: indices.len() as u64,
@@ -399,9 +576,72 @@ impl Primitive for ScenePrimitive {
                 mapped_at_creation: false,
             });
             queue.write_buffer(&ibuf, 0, indices);
+            // Every triangle edge as a line: the drawing reads as faces with their
+            // own edges, which is what the rule asks for.
+            // Only the edges that are really edges: an edge two triangles share with the
+            // same facing is a triangulation diagonal, and drawing it would put lines
+            // across flat walls that the drawing does not have.
+            let verts = &self.scene.vertices;
+            let pos = |i: u32| verts[i as usize].pos;
+            // Keyed by POSITION, not by vertex index: the geometry gives every triangle its
+            // own vertices, so two triangles of the same quad never share an index.
+            let key_of = |p: [f32; 3]| {
+                [
+                    (p[0] * 1000.0).round() as i32,
+                    (p[1] * 1000.0).round() as i32,
+                    (p[2] * 1000.0).round() as i32,
+                ]
+            };
+            // Collect first, emit after: an edge is drawn when it is a boundary
+            // (only one triangle has it) or when the two triangles that share it
+            // face different ways. A quad's diagonal is neither, so it stays out.
+            let mut seen: std::collections::HashMap<
+                ([i32; 3], [i32; 3]),
+                ([f32; 3], u32, u32, bool),
+            > = std::collections::HashMap::new();
+            for tri in kept.chunks_exact(3) {
+                let (a, b, c) = (pos(tri[0]), pos(tri[1]), pos(tri[2]));
+                let u1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                let v1 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+                let mut n = [
+                    u1[1] * v1[2] - u1[2] * v1[1],
+                    u1[2] * v1[0] - u1[0] * v1[2],
+                    u1[0] * v1[1] - u1[1] * v1[0],
+                ];
+                let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-6);
+                n = [n[0] / len, n[1] / len, n[2] / len];
+                for (i, j) in [(tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])] {
+                    let (ka, kb) = (key_of(pos(i)), key_of(pos(j)));
+                    let key = if ka <= kb { (ka, kb) } else { (kb, ka) };
+                    let slot = seen.entry(key).or_insert((n, i, j, false));
+                    let dot = (slot.0[0] * n[0] + slot.0[1] * n[1] + slot.0[2] * n[2]).abs();
+                    if dot < 0.995 {
+                        slot.3 = true;
+                    }
+                }
+            }
+            let mut edges: Vec<u32> = Vec::new();
+            for (_, (_, i, j, crease)) in seen.iter() {
+                if *crease {
+                    edges.extend_from_slice(&[*i, *j]);
+                }
+            }
+            let ebytes = bytemuck::cast_slice(&edges);
+            let ebuf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("continuum-3d-edges"),
+                size: ebytes.len() as u64,
+                usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            queue.write_buffer(&ebuf, 0, ebytes);
+            pipeline.edge_buffer = Some(ebuf);
+            pipeline.edge_count = edges.len() as u32;
+            if std::env::var("PROTO_DEBUG_VIEW").is_ok() {
+                eprintln!("edges {} of {} indices", edges.len(), kept.len());
+            }
             pipeline.vertex_buffer = Some(vbuf);
             pipeline.index_buffer = Some(ibuf);
-            pipeline.index_count = self.scene.indices.len() as u32;
+            pipeline.index_count = kept.len() as u32;
         }
     }
 
@@ -457,11 +697,22 @@ impl Primitive for ScenePrimitive {
                 1.0,
             );
             pass.set_scissor_rect(clip_bounds.x, clip_bounds.y, clip_bounds.width.max(1), clip_bounds.height.max(1));
-            pass.set_pipeline(&pipeline.scene_pipeline);
-            pass.set_bind_group(0, &pipeline.scene_bind, &[]);
-            pass.set_vertex_buffer(0, vb.slice(..));
-            pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..pipeline.index_count, 0, 0..1);
+            // Every level can be switched off, and an empty slice is a panic in
+            // wgpu: no geometry means no draw, not a zero-length one.
+            if pipeline.index_count > 0 {
+                pass.set_pipeline(&pipeline.scene_pipeline);
+                pass.set_bind_group(0, &pipeline.scene_bind, &[]);
+                pass.set_vertex_buffer(0, vb.slice(..));
+                pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..pipeline.index_count, 0, 0..1);
+            }
+            if let Some(eb) = &pipeline.edge_buffer {
+                if pipeline.edge_count > 0 {
+                    pass.set_pipeline(&pipeline.edge_pipeline);
+                    pass.set_index_buffer(eb.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..pipeline.edge_count, 0, 0..1);
+                }
+            }
         }
 
         {
