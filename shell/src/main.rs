@@ -187,9 +187,19 @@ const ABOUT_LINKS: [&str; 2] = [
     "linkedin.com/in/amr-eg",
 ];
 const BUILD_STAMP: &str = env!("CONTINUUM_BUILD_STAMP");
-/// The program's own version, from the package, so the page and the binary can
-/// never disagree about which release is in hand.
-const VERSION: (u32, u32, u32) = (0, 1, 0);
+// The installer ships one version file at {app}, above the shell directory.
+// Cargo's package metadata is not the release version, and is never a fallback.
+fn product_version() -> Option<&'static str> {
+    static VERSION: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    VERSION.get_or_init(|| {
+        let exe = std::env::current_exe().ok()?;
+        let path = exe.parent()?.parent()?.join("version.txt");
+        let raw = std::fs::read_to_string(path).ok()?;
+        let version = raw.trim();
+        let fields: Vec<_> = version.split('.').collect();
+        (fields.len() == 3 && fields.iter().all(|n| n.parse::<u32>().is_ok())).then(|| version.to_owned())
+    }).as_deref()
+}
 // The provider list for the Keys screen: 58 rows, each one fetched on the
 // provider's own domain with its HTTP status and the page it lands on. It is
 // data, not code, so a row can be corrected without a rebuild of the logic.
@@ -238,165 +248,6 @@ struct KeyRow {
     engine_mode: String,
     #[serde(default)]
     hint: String,
-}
-
-// ---- The keys' own store --------------------------------------------------
-// A key is written to the app's own data folder before the engine is asked
-// anything, and it survives a restart with the engine down. On Windows the file
-// is sealed with DPAPI (CryptProtectData) so it is unreadable to any other user
-// and to a copy taken off the machine; on any other platform nothing is written
-// at all, because a plain file with keys in it is worse than no local store.
-// Nothing here ever formats a key into a log, an error or a screenshot.
-#[cfg(windows)]
-mod dpapi {
-    use core::ffi::c_void;
-
-    #[repr(C)]
-    struct Blob {
-        cb: u32,
-        pb: *mut u8,
-    }
-
-    #[link(name = "crypt32")]
-    extern "system" {
-        fn CryptProtectData(
-            pin: *const Blob,
-            desc: *const u16,
-            entropy: *const Blob,
-            reserved: *mut c_void,
-            prompt: *mut c_void,
-            flags: u32,
-            pout: *mut Blob,
-        ) -> i32;
-        fn CryptUnprotectData(
-            pin: *const Blob,
-            desc: *mut *mut u16,
-            entropy: *const Blob,
-            reserved: *mut c_void,
-            prompt: *mut c_void,
-            flags: u32,
-            pout: *mut Blob,
-        ) -> i32;
-    }
-
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn LocalFree(p: *mut c_void) -> *mut c_void;
-    }
-
-    pub fn protect(plain: &[u8]) -> Option<Vec<u8>> {
-        let mut inp = Blob { cb: plain.len() as u32, pb: plain.as_ptr() as *mut u8 };
-        let mut out = Blob { cb: 0, pb: std::ptr::null_mut() };
-        let ok = unsafe {
-            CryptProtectData(&mut inp, std::ptr::null(), std::ptr::null(), std::ptr::null_mut(), std::ptr::null_mut(), 0, &mut out)
-        };
-        if ok == 0 || out.pb.is_null() {
-            return None;
-        }
-        let v = unsafe { std::slice::from_raw_parts(out.pb, out.cb as usize).to_vec() };
-        unsafe { LocalFree(out.pb as *mut c_void) };
-        Some(v)
-    }
-
-    pub fn unprotect(sealed: &[u8]) -> Option<Vec<u8>> {
-        let mut inp = Blob { cb: sealed.len() as u32, pb: sealed.as_ptr() as *mut u8 };
-        let mut out = Blob { cb: 0, pb: std::ptr::null_mut() };
-        let ok = unsafe {
-            CryptUnprotectData(&mut inp, std::ptr::null_mut(), std::ptr::null(), std::ptr::null_mut(), std::ptr::null_mut(), 0, &mut out)
-        };
-        if ok == 0 || out.pb.is_null() {
-            return None;
-        }
-        let v = unsafe { std::slice::from_raw_parts(out.pb, out.cb as usize).to_vec() };
-        unsafe { LocalFree(out.pb as *mut c_void) };
-        Some(v)
-    }
-}
-
-fn keys_store_path() -> std::path::PathBuf {
-    let dir = prefs_path().with_file_name("data");
-    let _ = std::fs::create_dir_all(&dir);
-    dir.join("keys.bin")
-}
-
-/// Every stored key, decrypted once per process. A sealed file that will not
-/// open (another machine, another user) is reported as empty and left alone:
-/// the person is asked for the key again instead of the app falling over.
-fn local_keys() -> std::collections::BTreeMap<String, String> {
-    use std::sync::{Mutex, OnceLock};
-    static CACHE: OnceLock<Mutex<Option<std::collections::BTreeMap<String, String>>>> = OnceLock::new();
-    let m = CACHE.get_or_init(|| Mutex::new(None));
-    let mut g = match m.lock() {
-        Ok(g) => g,
-        Err(_) => return Default::default(),
-    };
-    if let Some(v) = g.as_ref() {
-        return v.clone();
-    }
-    #[cfg(windows)]
-    let loaded: std::collections::BTreeMap<String, String> = std::fs::read(keys_store_path())
-        .ok()
-        .and_then(|b| dpapi::unprotect(&b))
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default();
-    #[cfg(not(windows))]
-    let loaded: std::collections::BTreeMap<String, String> = Default::default();
-    *g = Some(loaded.clone());
-    loaded
-}
-
-fn local_key(id: &str) -> Option<String> {
-    local_keys().get(id).cloned()
-}
-
-/// Writes the whole map back, sealed. Returns whether it reached the disk: a
-/// caller that gets false must not tell the person their key was saved.
-fn local_key_put(id: &str, key: &str) -> bool {
-    use std::sync::{Mutex, OnceLock};
-    static CACHE: OnceLock<Mutex<Option<std::collections::BTreeMap<String, String>>>> = OnceLock::new();
-    let mut all = local_keys();
-    all.insert(id.to_string(), key.to_string());
-    let body = match serde_json::to_vec(&all) {
-        Ok(b) => b,
-        Err(_) => return false,
-    };
-    #[cfg(windows)]
-    {
-        if let Some(sealed) = dpapi::protect(&body) {
-            if std::fs::write(keys_store_path(), sealed).is_ok() {
-                if let Ok(mut g) = CACHE.get_or_init(|| Mutex::new(None)).lock() {
-                    *g = Some(all);
-                }
-                return true;
-            }
-        }
-        false
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = body;
-        false
-    }
-}
-
-fn local_key_del(id: &str) {
-    use std::sync::{Mutex, OnceLock};
-    static CACHE: OnceLock<Mutex<Option<std::collections::BTreeMap<String, String>>>> = OnceLock::new();
-    let mut all = local_keys();
-    all.remove(id);
-    let body = match serde_json::to_vec(&all) {
-        Ok(b) => b,
-        Err(_) => return,
-    };
-    #[cfg(windows)]
-    if let Some(sealed) = dpapi::protect(&body) {
-        let _ = std::fs::write(keys_store_path(), sealed);
-    }
-    #[cfg(not(windows))]
-    let _ = body;
-    if let Ok(mut g) = CACHE.get_or_init(|| Mutex::new(None)).lock() {
-        *g = Some(all);
-    }
 }
 
 // ---- Provider marks ------------------------------------------------------
@@ -2047,6 +1898,7 @@ struct Prov {
     api_base: String,
     configured: bool,
     has_key: bool,
+    fingerprint: String,
     callable: bool,
     // The registry's own state for this key: what was measured, not predicted.
     key_state: String,
@@ -3350,6 +3202,7 @@ fn parse_providers(v: &serde_json::Value) -> Vec<Prov> {
                 .and_then(|x| x.as_i64()),
             configured: p.get("configured").and_then(|x| x.as_bool()).unwrap_or(false),
             has_key: p.get("has_key").and_then(|x| x.as_bool()).unwrap_or(false),
+            fingerprint: key_fingerprint(p),
             raw_error: p
                 .get("key_state")
                 .and_then(|x| x.get("last_error"))
@@ -3398,10 +3251,7 @@ struct Prefs {
     // once is not a thing to ask for again on every start.
     #[serde(default)]
     projects: String,
-    // The last four characters of each saved key, so the row can show which key it
-    // is. The key itself never comes back to the shell.
-    #[serde(default)]
-    key_tails: std::collections::BTreeMap<String, String>,
+
 }
 
 impl Default for Prefs {
@@ -3420,7 +3270,6 @@ impl Default for Prefs {
             keyless: false,
             core_solid: true,
             projects: String::new(),
-            key_tails: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -3430,6 +3279,45 @@ fn prefs_path() -> std::path::PathBuf {
         return p.into();
     }
     session_path().with_file_name("shell-prefs.json")
+}
+
+static LEGACY_CLEANUP_ERROR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// The old shell kept a sealed copy of every key beside its preferences. Two
+/// install layouts produced two paths for it: with the launcher the preferences
+/// sit in {app}\data and the file is {app}\data\data\keys.bin; standalone the
+/// preferences sit one level up and the file is {app}\data\keys.bin. Both are
+/// removed here, by exact name, before anything reads preferences. Nothing else
+/// in those folders is touched: {app}\data holds the person's files and
+/// {app}\data\secrets belongs to the engine.
+fn clean_legacy_shell_credentials() -> std::io::Result<()> {
+    let prefs = prefs_path();
+    let data = prefs.with_file_name("data");
+    let mut paths = vec![data.join("keys.bin"), data.join("keys.bin.tmp"),
+                         data.join("data").join("keys.bin"), data.join("data").join("keys.bin.tmp"),
+                         prefs.with_extension("json.tmp")];
+    paths.dedup();
+    for path in paths {
+        match std::fs::remove_file(&path) {
+            Ok(()) => {},
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
+            Err(e) => return Err(std::io::Error::new(e.kind(), format!("{}: {e}", path.display()))),
+        }
+    }
+    match std::fs::read(&prefs) {
+        Ok(bytes) => {
+            if let Ok(serde_json::Value::Object(mut fields)) = serde_json::from_slice(&bytes) {
+                if fields.remove("key_tails").is_some() {
+                    let tmp = prefs.with_extension("json.tmp");
+                    std::fs::write(&tmp, serde_json::to_vec_pretty(&fields)?)?;
+                    std::fs::rename(&tmp, &prefs)?;
+                }
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
+        Err(e) => return Err(e),
+    }
+    Ok(())
 }
 
 fn load_prefs() -> Prefs {
@@ -3519,15 +3407,43 @@ fn load_prefs_reported() -> (Prefs, String, bool) {
 }
 
 fn save_prefs(p: &Prefs) {
+    let _ = write_prefs(p);
+}
+
+fn write_prefs(p: &Prefs) -> std::io::Result<()> {
     let path = prefs_path();
     if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
+        std::fs::create_dir_all(dir)?;
     }
     let tmp = path.with_extension("json.tmp");
-    let body = serde_json::to_string_pretty(p).unwrap_or_default();
-    if std::fs::write(&tmp, body).is_ok() {
-        let _ = std::fs::rename(&tmp, &path);
-    }
+    let body = serde_json::to_vec_pretty(p)?;
+    std::fs::write(&tmp, body)?;
+    std::fs::rename(&tmp, &path)
+}
+
+async fn fetch_provider_models(id: String) -> Result<Vec<String>, String> {
+    tokio::task::spawn_blocking(move || {
+        if id.is_empty() || !id.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c)) {
+            return Err("invalid_provider".to_string());
+        }
+        let sess = load_session().map_err(|_| "engine_unavailable".to_string())?;
+        let url = format!("{}/v1/providers/{}/models", sess.endpoint.trim_end_matches('/'), id);
+        let response = ureq::get(&url)
+            .timeout(std::time::Duration::from_secs(25))
+            .set("Authorization", &format!("Bearer {}", sess.token))
+            .call().map_err(|_| "engine_request_failed".to_string())?;
+        let body = response.into_string().map_err(|_| "invalid_response".to_string())?;
+        let reply: serde_json::Value = serde_json::from_str(&body).map_err(|_| "invalid_response".to_string())?;
+        let mut items: Vec<String> = reply["models"].as_array().into_iter().flatten()
+            .filter_map(|row| row["id"].as_str()).filter(|id| !id.is_empty()).map(str::to_owned).collect();
+        items.sort();
+        items.dedup();
+        if items.is_empty() {
+            let code = reply["error"].as_str().filter(|v| !v.is_empty() && v.len() <= 48 && v.bytes().all(|x| x.is_ascii_alphanumeric() || x == b'_'));
+            return Err(code.unwrap_or("no_models").to_owned());
+        }
+        Ok(items)
+    }).await.map_err(|_| "engine_request_failed".to_string())?
 }
 
 fn providers_blocking() -> Result<(Session, Vec<Prov>, String), String> {
@@ -3601,40 +3517,10 @@ async fn do_update_check(apply: bool) -> (i32, String, String) {
     }
 }
 
-/// Fetch one stored key from the engine for the copy button and the eye. The
-/// value never reaches a log: the http event records the path, which carries the
-/// provider id, and no branch here formats the secret.
-async fn do_peek(provider: String) -> (String, Result<String, String>) {
-    let id = provider.clone();
-    // The shell's own sealed copy first: it is the one that exists when the
-    // engine is down, and it is the one the person just typed.
-    if let Some(k) = local_key(&provider) {
-        return (id, Ok(k));
-    }
-    let join = tokio::task::spawn_blocking(move || {
-        let s = load_session()?;
-        let v = api(&s, "GET", &format!("/providers/{}/key", provider), None)?;
-        let key = v.get("key").and_then(|k| k.as_str()).unwrap_or("").to_string();
-        if key.is_empty() {
-            Err("المحرّك ما رجّعش المفتاح".to_string())
-        } else {
-            Ok(key)
-        }
-    })
-    .await;
-    let r = match join {
-        Ok(r) => r,
-        Err(_) => Err("تعذّر تنفيذ الطلب".to_string()),
-    };
-    (id, r)
-}
-
 async fn do_providers() -> Result<(String, Vec<Prov>), String> {
+    static LOGO_WORKER: std::sync::Once = std::sync::Once::new();
+    LOGO_WORKER.call_once(|| { std::thread::spawn(ensure_logos); });
     let join = tokio::task::spawn_blocking(|| {
-        // The provider marks are fetched here, off the UI thread, and before the
-        // engine is asked anything: the list has to carry them whether or not the
-        // engine is up.
-        ensure_logos();
         let s = load_session()?;
         let v = api(&s, "GET", "/providers", None)?;
         Ok::<(String, Vec<Prov>), String>((s.endpoint.clone(), parse_providers(&v)))
@@ -3671,27 +3557,36 @@ async fn do_delete(prov: String) -> Result<String, String> {
     .map_err(|e| e.to_string())?
 }
 
-async fn do_save(prov: String, key: String) -> Result<String, String> {
-    let join = tokio::task::spawn_blocking(move || {
-        let s = load_session()?;
-        let v = api(
-            &s,
-            "POST",
-            &format!("/providers/{}/key", prov),
-            // The engine reads `api_key`; the contract's own name for the same field
-            // is `key`. Send both, so a build that knows only one of the two still
-            // stores the key instead of an empty string.
-            Some(serde_json::json!({ "api_key": key, "key": key })),
-        )?;
-        let fp = v.get("fingerprint").and_then(|x| x.as_str()).unwrap_or("");
-        let prot = v.get("protection").and_then(|x| x.as_str()).unwrap_or("");
-        Ok::<String, String>(format!("{} · {}", fp, prot))
-    })
-    .await;
-    match join {
-        Ok(r) => r,
-        Err(_) => Err("تعذّر تنفيذ الطلب".to_string()),
-    }
+fn key_fingerprint(reply: &serde_json::Value) -> String {
+    reply.get("fingerprint").and_then(|v| v.as_str())
+        .filter(|v| v.len() == 8 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+        .unwrap_or("").to_owned()
+}
+
+#[derive(Debug, Clone)]
+enum SaveKeyError { Offline, Refused }
+
+async fn do_save(prov: String, key: String) -> Result<String, SaveKeyError> {
+    tokio::task::spawn_blocking(move || {
+        let s = load_session().map_err(|_| SaveKeyError::Offline)?;
+        let url = format!("{}/v1/providers/{}/key", s.endpoint.trim_end_matches('/'), prov);
+        let result = ureq::post(&url).timeout(std::time::Duration::from_secs(4))
+            .set("Authorization", &format!("Bearer {}", s.token))
+            .set("Content-Type", "application/json")
+            .send_string(&serde_json::json!({"key": key}).to_string());
+        let response = match result {
+            Ok(response) => response,
+            Err(ureq::Error::Transport(_)) => return Err(SaveKeyError::Offline),
+            Err(ureq::Error::Status(401 | 403 | 503, _)) => return Err(SaveKeyError::Offline),
+            Err(_) => return Err(SaveKeyError::Refused),
+        };
+        let body = response.into_string().map_err(|_| SaveKeyError::Refused)?;
+        let reply: serde_json::Value = serde_json::from_str(&body).map_err(|_| SaveKeyError::Refused)?;
+        if reply["ok"].as_bool() != Some(true) || reply["provider"].as_str() != Some(prov.as_str()) {
+            return Err(SaveKeyError::Refused);
+        }
+        Ok(key_fingerprint(&reply))
+    }).await.unwrap_or(Err(SaveKeyError::Refused))
 }
 
 fn sse_field<'v>(v: &'v serde_json::Value, keys: &[&str]) -> Option<&'v str> {
@@ -5760,27 +5655,13 @@ fn stamp(iso: &str) -> String {
     format!("{} {} {}", day, mon, hhmm)
 }
 
-/// التقارير until the engine has a reports route: a file of reports in the
-/// shape the route will return, read once at startup. Off by default - without
-/// the variable the page has nothing, which is the truth today - and it writes
-/// nothing anywhere.
-fn load_seeded_reports() -> Vec<serde_json::Value> {
-    let Ok(path) = std::env::var("CONTINUUM_SEED_REPORTS") else {
-        return Vec::new();
-    };
-    let Ok(raw) = std::fs::read_to_string(&path) else {
-        return Vec::new();
-    };
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        return Vec::new();
-    };
-    v.get("arenas")
-        .and_then(|x| x.as_array())
-        .cloned()
-        .unwrap_or_default()
-}
-
 fn main() -> iced::Result {
+    if let Err(e) = clean_legacy_shell_credentials() {
+        eprintln!("legacy credential file could not be removed: {e}");
+        let _ = LEGACY_CLEANUP_ERROR.set(format!(
+            "الملف القديم للمفاتيح ما اتمسحش ({e}) — المفتاح لسه على الجهاز.",
+            e = e));
+    }
     if std::env::var("PROTO_ARENA_SELFTEST").is_ok() {
         arena_selftest();
         std::process::exit(0);
@@ -5873,6 +5754,10 @@ struct App {
     engine_try: Option<std::time::Instant>,
     engine_starting: bool,
     providers: Vec<Prov>,
+    model_source: Option<String>,
+    model_choices: Vec<String>,
+    model_status: Option<String>,
+    model_request: u64,
     sel: Option<String>,
     keyin: String,
     keyline: String,
@@ -5892,7 +5777,7 @@ struct App {
     scroll_at: u64,
     scroll_seq: u64,
     keys_q_open: bool,
-    peek: Option<(String, String)>,
+    draft_visible: Option<String>,
     // The provider whose key was just copied, so the row can say so once.
     copied: Option<String>,
     // The updater's own answer, kept so the page can say what happened and when.
@@ -5926,6 +5811,7 @@ struct App {
     // panel rather than a row, so a refusal can put it back where it came from
     // instead of throwing the typing away.
     pending_save: Option<(String, String, bool)>,
+    save_waiting: bool,
     confirm_delete: Option<String>,
     // The one provider whose detail is open. Everything else is marks and names.
     open_row: Option<String>,
@@ -6126,6 +6012,10 @@ impl Default for App {
             engine_try: None,
             engine_starting: false,
             providers,
+            model_source: None,
+            model_choices: Vec::new(),
+            model_status: None,
+            model_request: 0,
             sel: None,
             keyin: String::new(),
             keyline: String::from("لا مفتاح محفوظ"),
@@ -6143,7 +6033,7 @@ impl Default for App {
             // The stills harness opens the field's panel, which a press cannot do
             // on a machine with no window manager.
             keys_q_open: std::env::var("PROTO_KEYSQ").is_ok(),
-            peek: None,
+            draft_visible: None,
             copied: None,
             upd_busy: false,
             upd_apply: false,
@@ -6167,6 +6057,7 @@ impl Default for App {
             key_draft: None,
             key_err: None,
             pending_save: None,
+            save_waiting: false,
             confirm_delete: None,
             open_row: None,
             add_open: false,
@@ -6217,7 +6108,7 @@ impl Default for App {
             core_verify: None,
             core_summary: None,
             core_tried: false,
-            reports: load_seeded_reports(),
+            reports: reports_read(),
             report_open: None,
             model,
             rail,
@@ -6351,7 +6242,7 @@ enum Msg {
     KeyChecked(String, Result<serde_json::Value, String>),
     KeyIn(String),
     SaveKey,
-    KeySaved(Result<String, String>),
+    KeySaved(Result<String, SaveKeyError>),
     KeyDeleted(Result<String, String>),
     TestCall,
     TestDone(Result<String, String>),
@@ -6373,6 +6264,7 @@ enum Msg {
     PickerFilter(usize),
     PickerPick(String),
     ModelProvider(String),
+    ModelChoices(u64, Result<Vec<String>, String>),
     ModelName(String),
     BaseUrl(String),
     KeylessToggle,
@@ -6410,11 +6302,8 @@ enum Msg {
     ScrollSettled(u64),
     KeysQOpen(bool),
     KeysPick(String),
-    KeyPeek(String),
-    KeyPeeked(String, Result<String, String>),
-    KeyPeekDone(String),
-    KeyCopy(String),
-    KeyCopied(String, Result<String, String>),
+    DraftReveal(String),
+    DraftCopy(String),
     UpdCheck,
     UpdApply,
     UpdDone(i32, String, String),
@@ -6459,23 +6348,14 @@ impl App {
                 wins,
             ])
         } else {
-            wins
+            // Keys stay subscribed when nothing is moving. Without this the app went
+            // deaf once it settled: a field could be focused and typing did nothing,
+            // which is the one failure that makes a screen look broken.
+            Subscription::batch(vec![keys, wins])
         }
     }
 
     fn update(&mut self, msg: Msg) -> Task<Msg> {
-        // Diagnostics only, off unless asked: every message that reaches update,
-        // in the order it arrives, in a file (a GUI app's stderr goes nowhere).
-        if std::env::var("PROTO_DEBUG_EVENTS").is_ok() {
-            use std::io::Write;
-            if let Ok(mut f) = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open("/tmp/events.log")
-            {
-                let _ = writeln!(f, "{:?}", msg);
-            }
-        }
         match msg {
             Msg::Platform => {
                 self.busy = true;
@@ -6512,6 +6392,12 @@ impl App {
                             callable
                         );
                         self.providers = list;
+                        if self.save_waiting && self.sess.is_some() {
+                            self.save_waiting = false;
+                            if let Some((id, key, _)) = &self.pending_save {
+                                return Task::perform(do_save(id.clone(), key.clone()), Msg::KeySaved);
+                            }
+                        }
                     }
                     Err(e) => {
                         self.sess = None;
@@ -6530,6 +6416,7 @@ impl App {
                 }
             }
             Msg::KeyDraft(id, v) => {
+                self.copied = None;
                 // Typing is the answer to a refusal, so the refusal goes away with it.
                 if self.key_err.as_ref().map(|(i, _)| i.as_str()) == Some(id.as_str()) {
                     self.key_err = None;
@@ -6537,6 +6424,8 @@ impl App {
                 self.key_draft = Some((id, v));
             }
             Msg::ToggleRow(id) => {
+                self.draft_visible = None;
+                self.copied = None;
                 self.open_row = if self.open_row.as_deref() == Some(id.as_str()) {
                     None
                 } else {
@@ -6570,7 +6459,6 @@ impl App {
             Msg::KeyDeleteAsk(id) => self.confirm_delete = Some(id),
             Msg::KeyDeleteCancel => self.confirm_delete = None,
             Msg::KeyDelete(id) => {
-                local_key_del(&id);
                 self.confirm_delete = None;
                 self.busy = true;
                 self.keyline = String::from("أمسح المفتاح…");
@@ -6582,6 +6470,7 @@ impl App {
                     Ok(id) => {
                         if let Some(p) = self.providers.iter_mut().find(|p| p.id == id) {
                             p.has_key = false;
+                            p.fingerprint.clear();
                             p.callable = false;
                             p.key_state = String::from("not_configured");
                         }
@@ -6594,6 +6483,9 @@ impl App {
                 open_url(&u);
             }
             Msg::KeySaveFor(id) => {
+                if self.pending_save.is_some() { return Task::none(); }
+                self.draft_visible = None;
+                self.copied = None;
                 let key = self
                     .key_draft
                     .take()
@@ -6607,25 +6499,11 @@ impl App {
                     self.key_err = Some((id, msg));
                     return Task::none();
                 }
-                // Keep the last four characters for the row's label; the key goes
-                // to the engine and is never held here again.
-                let tail: String = {
-                    let t: String = key.trim().chars().rev().take(4).collect();
-                    t.chars().rev().collect()
-                };
-                if tail.chars().count() == 4 {
-                    self.prefs.key_tails.insert(id.clone(), tail);
-                    save_prefs(&self.prefs);
-                }
-                // The key is sealed to this machine first, so a key saved with the
-                // engine down is still there on the next start. The engine is told
-                // after, and its refusal no longer loses the key.
-                let kept = local_key_put(&id, key.trim());
                 self.sel = Some(id.clone());
                 self.busy = true;
                 self.keyline = String::from("أحفظ المفتاح…");
                 self.key_err = None;
-                self.pending_save = Some((id.clone(), key.clone(), kept));
+                self.pending_save = Some((id.clone(), key.clone(), false));
                 return Task::perform(do_save(id, key), Msg::KeySaved);
             }
             Msg::AddToggle => {
@@ -6661,6 +6539,7 @@ impl App {
             }
             Msg::KeyIn(v) => self.keyin = v,
             Msg::SaveKey => {
+                if self.pending_save.is_some() { return Task::none(); }
                 let key = std::mem::take(&mut self.keyin);
                 match self.sel.clone() {
                     Some(id) if !key.trim().is_empty() => {
@@ -6677,56 +6556,31 @@ impl App {
             }
             Msg::KeySaved(res) => {
                 self.busy = false;
-                let pending = self.pending_save.take();
                 match res {
-                    Ok(info) => {
-                        if let Some(id) = self.sel.clone() {
-                            if let Some(p) = self.providers.iter_mut().find(|p| p.id == id) {
-                                p.has_key = true;
-                                // A saved key is unverified until a real call answers;
-                                // the chip says exactly that rather than going blank.
-                                p.key_state = String::from("stored_unverified");
-                                p.callable = false;
-                            }
-                        }
+                    Ok(_) => {
+                        self.pending_save = None;
+                        self.save_waiting = false;
                         self.key_err = None;
-                        self.keyline = format!("محفوظ · {}", info);
+                        self.keyline = self.t("المحرّك حفظ المفتاح", "Engine saved the key");
+                        return Task::perform(do_providers(), Msg::Providers);
                     }
-                    Err(e) => {
-                        // Kept on this machine but the engine did not take it: say
-                        // both halves plainly instead of reporting a failure that
-                        // did not happen.
-                        if let Some((id, _, true)) = pending.clone() {
-                            if let Some(p) = self.providers.iter_mut().find(|p| p.id == id) {
-                                p.has_key = true;
-                                p.key_state = String::from("stored_unverified");
-                            }
-                            self.key_err = None;
-                            self.keyline = format!(
-                                "{} — {}",
-                                self.t(
-                                    "اتحفظ على الجهاز",
-                                    "saved on this machine"
-                                ),
-                                e
-                            );
-                            return Task::none();
+                    Err(SaveKeyError::Offline) => {
+                        self.sess = None;
+                        self.save_waiting = true;
+                        let message = self.t("المفتاح ما اتحفظش: المحرّك مش بيرد. لما المحرّك يشتغل، دوس إضافة تاني عشان يتحفظ.", "The key was not saved: the engine is not answering. Once the engine is running, press Add again to save it.");
+                        if let Some((id, _, _)) = &self.pending_save {
+                            self.key_err = Some((id.clone(), message.clone()));
                         }
-                        // The engine's own words, verbatim and with nothing of ours
-                        // wrapped around them, under the field that was refused. The
-                        // typed key goes back into the field so the next press can
-                        // succeed, and the control is never disabled.
-                        match pending {
-                            Some((id, key, true)) => {
-                                self.keyin = key;
-                                self.keyline = e;
-                            }
-                            Some((id, key, false)) => {
-                                self.key_draft = Some((id.clone(), key));
-                                self.key_err = Some((id, e));
-                                self.keyline = String::new();
-                            }
-                            None => self.keyline = e,
+                        self.keyline = message;
+                    }
+                    Err(SaveKeyError::Refused) => {
+                        self.save_waiting = false;
+                        if let Some((id, key, legacy)) = self.pending_save.take() {
+                            let message = self.t("المحرّك ما أكّدش الحفظ", "The engine did not confirm the save");
+                            if legacy { self.keyin = key; }
+                            else { self.key_draft = Some((id.clone(), key)); }
+                            self.key_err = Some((id, message.clone()));
+                            self.keyline = message;
                         }
                     }
                 }
@@ -7074,42 +6928,19 @@ impl App {
                 self.keys_q = name;
                 self.keys_q_open = false;
             }
-            Msg::KeyPeek(id) => {
-                self.copied = None;
-                return Task::perform(do_peek(id), |(id, r)| Msg::KeyPeeked(id, r));
-            }
-            Msg::KeyCopy(id) => {
-                self.copied = None;
-                return Task::perform(do_peek(id), |(id, r)| Msg::KeyCopied(id, r));
-            }
-            Msg::KeyPeeked(id, Ok(secret)) => {
-                self.peek = Some((id.clone(), secret));
-                // Five seconds, then the row goes back to its dots.
-                let id2 = id.clone();
-                return Task::perform(
-                    async move {
-                        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-                        id2
-                    },
-                    Msg::KeyPeekDone,
-                );
-            }
-            Msg::KeyPeeked(_id, Err(e)) => {
-                self.peek = None;
-                self.keyline = e;
-            }
-            Msg::KeyPeekDone(id) => {
-                if matches!(&self.peek, Some((p, _)) if *p == id) {
-                    self.peek = None;
+            Msg::DraftReveal(id) => {
+                if self.open_row.as_deref() == Some(id.as_str())
+                    && self.key_draft.as_ref().is_some_and(|(p, text)| p == &id && !text.is_empty()) {
+                    self.draft_visible = if self.draft_visible.as_ref() == Some(&id) { None } else { Some(id) };
                 }
             }
-            Msg::KeyCopied(id, Ok(secret)) => {
-                self.copied = Some(id);
-                // Straight to the clipboard, never to the screen.
-                return iced::clipboard::write(secret);
-            }
-            Msg::KeyCopied(_id, Err(e)) => {
-                self.keyline = e;
+            Msg::DraftCopy(id) => {
+                if self.open_row.as_deref() == Some(id.as_str()) {
+                    if let Some((_, text)) = self.key_draft.as_ref().filter(|(p, text)| p == &id && !text.is_empty()) {
+                        self.copied = Some(id);
+                        return iced::clipboard::write(text.clone());
+                    }
+                }
             }
             Msg::UpdCheck | Msg::UpdApply => {
                 let apply = matches!(msg, Msg::UpdApply);
@@ -7315,6 +7146,8 @@ impl App {
                 self.fade.v = 0.0;
             }
             Msg::Tab(i) => {
+                self.draft_visible = None;
+                self.copied = None;
                 self.tab = i;
                 let want_logs = i == 3;
                 let want_space = i == 9;
@@ -7426,18 +7259,39 @@ impl App {
                 self.picker.open = false;
             }
             Msg::ModelProvider(id) => {
-                self.prefs.provider = id.clone();
-                // The base url comes from the engine's own row, not from a guess.
-                if let Some(p) = self.providers.iter().find(|p| p.id == id) {
-                    if !p.api_base.is_empty() {
-                        self.prefs.base_url = p.api_base.clone();
+                self.model_source = Some(id.clone());
+                self.model_choices.clear();
+                self.model_status = Some(self.t("بجيب الموديلات…", "Loading models…"));
+                self.model_request = self.model_request.wrapping_add(1);
+                let sequence = self.model_request;
+                return Task::perform(fetch_provider_models(id), move |r| Msg::ModelChoices(sequence, r));
+            }
+            Msg::ModelChoices(sequence, result) => {
+                if sequence == self.model_request {
+                    match result {
+                        Ok(items) => {
+                            self.model_choices = items;
+                            self.model_status = None;
+                        }
+                        Err(reason) => self.model_status = Some(format!("{} ({})", self.t("ماقدرتش أجيب الموديلات", "Could not load models"), reason)),
                     }
                 }
-                save_prefs(&self.prefs);
             }
-            Msg::ModelName(v) => {
-                self.prefs.model = v;
-                save_prefs(&self.prefs);
+            Msg::ModelName(model) => {
+                if let Some(id) = self.model_source.as_ref().filter(|_| self.model_choices.contains(&model)) {
+                    if let Some(provider) = self.providers.iter().find(|p| &p.id == id) {
+                        let mut next = self.prefs.clone();
+                        next.provider = id.clone();
+                        next.model = model;
+                        next.base_url = provider.api_base.clone();
+                        if write_prefs(&next).is_ok() {
+                            self.prefs = next;
+                            self.model_status = None;
+                        } else {
+                            self.model_status = Some(self.t("ماقدرتش أحفظ الاختيار", "Could not save the default"));
+                        }
+                    }
+                }
             }
             Msg::BaseUrl(v) => {
                 // The address the provider is called at is saved, so it has to be
@@ -7721,7 +7575,7 @@ impl App {
                 if text.is_empty() || self.chat_busy {
                     return Task::none();
                 }
-                if self.prefs.provider.trim().is_empty() {
+                if self.prefs.provider.trim().is_empty() || self.prefs.model.trim().is_empty() {
                     self.msgs.push(Bubble {
                         mine: false,
                         text: String::from(
@@ -8077,8 +7931,9 @@ impl App {
         report_write(serde_json::json!({
             "ts": ts,
             "title": format!("{} · {}/{}", status_word, self.prefs.provider, self.prefs.model),
-            "scopes": chars,
-            "judge": "",
+            "updated_at": ts,
+            "status": status_word,
+            "status_tone": if status == "ok" { "ok" } else { "warn" },
             "question": question,
             "answer": if status == "failed" { failure } else { reply },
             "answers": [{
@@ -8087,6 +7942,7 @@ impl App {
                 "line": format!("{} · {} {} · {} ms", status_word, toks, self.t("توكن", "tokens"), lat),
             }],
         }));
+        self.reports = reports_read();
     }
 
     fn tab_button<'a>(&'a self, label: &str, i: usize) -> Element<'a, Msg> {
@@ -8602,23 +8458,13 @@ impl App {
                 Color::from_rgba(1.0, 1.0, 1.0, 0.38),
             )
             .into(),
-            say_colored(&stamp(get("updated_at")), 10.5, Color::from_rgba(1.0, 1.0, 1.0, 0.62))
+            say_colored(&stamp(if get("updated_at").is_empty() { get("ts") } else { get("updated_at") }), 10.5, Color::from_rgba(1.0, 1.0, 1.0, 0.62))
                 .into(),
         ])
         .spacing(2)
         .align_x(self.align());
-        let icon = container(say_colored("↓", 12.0, DIM))
-            .width(Length::Fixed(28.0))
-            .height(Length::Fixed(28.0))
-            .center_x(Length::Fill)
-            .center_y(Length::Fill)
-            .style(|_t: &Theme| container::Style {
-                background: Some(Background::Color(over_white(0.04))),
-                border: Border { radius: 9.0.into(), width: 1.0, color: over_white(0.10) },
-                ..Default::default()
-            });
         button(
-            row![icon, Space::new().width(12.0), date, Space::new().width(16.0), text]
+            row![date, Space::new().width(16.0), text]
                 .align_y(Alignment::Center)
                 .padding([11, 14]),
         )
@@ -8662,18 +8508,16 @@ impl App {
                 .align_x(self.align())
                 .into(),
         );
-        let scopes = a.get("scopes").and_then(|x| x.as_u64()).unwrap_or(0);
-        col.push(
-            row![
-                say_colored(&format!("{} {}", scopes, self.t("نطاق", "scopes")), 10.5, DIM),
-                Space::new().width(Length::Fill),
-                say_colored(&self.t("النطاق اللي اتغطى", "what was covered"), 10.5, DIM),
-            ]
-            .width(Length::Fill)
-            .align_y(Alignment::Center)
-            .into(),
-        );
-        col.push(Space::new().height(10.0).into());
+        for (field, heading) in [
+            ("question", self.t("السؤال", "Question")),
+            ("answer", self.t("النتيجة", "Result")),
+        ] {
+            let value = get(field);
+            if !value.is_empty() {
+                col.push(self.side(say_colored(&heading, 11.0, DIM)));
+                col.push(self.side(say_colored(value, 13.0, Color::WHITE)));
+            }
+        }
 
         // The models' card.
         let mut rows: Vec<Element<'a, Msg>> = Vec::new();
@@ -8684,22 +8528,6 @@ impl App {
             .unwrap_or_default();
         for (k, ans) in answers.iter().enumerate() {
             let g = |key: &str| ans.get(key).and_then(|x| x.as_str()).unwrap_or("");
-            let colour = match k % 4 {
-                0 => Color::from_rgb(0.886, 0.435, 0.216),
-                1 => Color::from_rgb(0.545, 0.361, 0.965),
-                2 => Color::from_rgb(0.231, 0.510, 0.965),
-                _ => Color::from_rgb(0.960, 0.620, 0.043),
-            };
-            let badge = container(say_colored(&format!("{}", k + 1), 10.5, Color::WHITE))
-                .width(Length::Fixed(26.0))
-                .height(Length::Fixed(26.0))
-                .center_x(Length::Fill)
-                .center_y(Length::Fill)
-                .style(move |_t: &Theme| container::Style {
-                    background: Some(Background::Color(colour)),
-                    border: Border { radius: 13.0.into(), ..Default::default() },
-                    ..Default::default()
-                });
             let text = Column::with_children(vec![
                 say_colored(g("model"), 13.0, Color::WHITE).into(),
                 Space::new().height(3.0).into(),
@@ -8715,26 +8543,19 @@ impl App {
                     say_colored(&stamp(g("at")), 10.5, DIM),
                     Space::new().width(14.0),
                     text,
-                    Space::new().width(10.0),
-                    badge,
                 ]
                 .align_y(Alignment::Center)
                 .padding([11, 14])
                 .into(),
             );
         }
-        col.push(
-            with_glint(
-                container(Column::with_children(rows).width(Length::Fill))
-                    .width(Length::Fill)
-                    .style(card)
-                    .into(),
-                14.0,
-            ),
-        );
+        if !rows.is_empty() {
+            col.push(hairline(0.06));
+            col.push(Column::with_children(rows).width(Length::Fill).into());
+        }
 
         // The judge's card.
-        if let Some(j) = a.get("judge") {
+        if let Some(j) = a.get("judge").filter(|j| j.as_object().is_some_and(|v| !v.is_empty())) {
             let jl = |k: &str| j.get(k).and_then(|x| x.as_str()).unwrap_or("");
             let pill: Element<'a, Msg> = container(say_colored(jl("label"), 10.0, WARN))
                 .padding([3, 8])
@@ -8813,8 +8634,8 @@ impl App {
                         container(
                             container(say_colored(
                                 &self.t(
-                                    "لسه مفيش حاجة تفتح: مساحة العمل فاضية، أول ما يبقى فيها شغل، القاضي بيكتب عنه تقرير هنا.",
-                                    "Nothing to open yet: the workspace is empty. Once there is work in it, the judge writes a report about it here.",
+                                    "لسه مفيش تقارير محفوظة. بعد ما المحادثة ترد، هتلاقي النتيجة هنا.",
+                                    "No saved reports yet. A completed chat turn will appear here.",
                                 ),
                                 11.5,
                                 DIM,
@@ -8832,7 +8653,7 @@ impl App {
             } else {
                 col.push(
                     container(say_colored(
-                        &format!("{} {}", self.reports.len(), self.t("مسارات", "arenas")),
+                        &format!("{} {}", self.reports.len(), self.t("تقارير محفوظة", "saved reports")),
                         10.5,
                         DIM,
                     ))
@@ -10138,6 +9959,12 @@ fn field_val(v: &serde_json::Value) -> String {
         // The Keys page as the picture has it: a toolbar row with the counter, then one
         // card holding every provider, filling the column.
         let mut rows: Vec<Element<'a, Msg>> = Vec::new();
+        if let Some(problem) = LEGACY_CLEANUP_ERROR.get() {
+            rows.push(self.side(say_colored(problem, 11.0, WARN)));
+        }
+        if self.pending_save.is_some() || !self.keyline.is_empty() {
+            rows.push(self.side(say_colored(&self.keyline, 11.0, if self.save_waiting { WARN } else { DIM })));
+        }
         let stored = self.providers.iter().filter(|p| p.has_key).count();
 
         // One add control, at the far end of the toolbar. It opens the providers
@@ -10586,9 +10413,7 @@ fn field_val(v: &serde_json::Value) -> String {
             let id = known
                 .map(|p| p.id.clone())
                 .unwrap_or_else(|| r.provider.to_lowercase().replace(' ', "-"));
-            let has_key = known.map(|p| p.has_key).unwrap_or(false)
-                || local_key(&id).is_some()
-                || self.prefs.key_tails.contains_key(&id);
+            let has_key = known.map(|p| p.has_key).unwrap_or(false);
             let initial: String = r.provider.chars().take(1).collect();
             let state_now = known.map(|p| p.key_state.as_str()).unwrap_or("");
             // Three facts on the tile and no sentence anywhere: what the route costs
@@ -10699,42 +10524,9 @@ fn field_val(v: &serde_json::Value) -> String {
             let id_add = id.clone();
             let id_ctl = id.clone();
             let field_cell: Element<'a, Msg> = if has_key {
-                // The value never comes back to the screen; the dots say one is
-                // stored. The eye and the copy sit inside the field's own frame,
-                // because the field is where the key lives.
-                let masked = match self.peek.as_ref().filter(|(p, _)| p == &id) {
-                    Some((_, secret)) => secret.clone(),
-                    None => match self.prefs.key_tails.get(&id) {
-                        Some(tail) => format!("\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}{}", tail),
-                        None => String::from("\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}"),
-                    },
-                };
-                let ink = if matches!(self.peek.as_ref(), Some((p, _)) if p == &id) {
-                    Color::WHITE
-                } else {
-                    Color::from_rgba(G_MUTED_FG, G_MUTED_FG, G_MUTED_FG, 0.9)
-                };
-                (
-                    container(
-                        row![
-                            say_colored(&masked, 11.0, ink).width(Length::Fill),
-                            button(rail::glyph(
-                                rail::Icon::Eye,
-                                Color::from_rgba(1.0, 1.0, 1.0, 0.75),
-                                12.0
-                            ))
-                            .padding([2, 4])
-                            .style(flat_icon)
-                            .on_press(Msg::KeyPeek(id_ctl.clone())),
-                            Space::new().width(2),
-                            button(say_colored(&self.t("نسخ", "Copy"), 10.0, Color::WHITE))
-                                .padding([2, 5])
-                                .style(ghost_glass)
-                                .on_press(Msg::KeyCopy(id_ctl.clone())),
-                        ]
-                        .align_y(Alignment::Center)
-                        .spacing(0),
-                    )
+                let fingerprint = known.map(|p| p.fingerprint.as_str()).unwrap_or("");
+                let masked = if fingerprint.is_empty() { "••••••••".to_owned() } else { ltr(&format!("{} ••••••••", fingerprint)) };
+                container(say_colored(&masked, 11.0, DIM))
                     .width(Length::Fill)
                     .height(Length::Fixed(28.0))
                     .padding([2, 4])
@@ -10749,18 +10541,24 @@ fn field_val(v: &serde_json::Value) -> String {
                         ..Default::default()
                     })
                     .into()
-                )
             } else if self.open_row.as_deref() == Some(id.as_str()) {
-                // The field appears only for the row the person chose: 147 paste
-                // fields at once is not a page.
-                (
-                    text_input(&placeholder, &draft)
-                        .on_input(move |v| Msg::KeyDraft(id_in.clone(), v))
-                        .padding([5, 9])
-                        .style(field)
-                        .width(Length::Fill)
-                        .into()
-                )
+                let input = text_input(&placeholder, &draft)
+                    .secure(self.draft_visible.as_deref() != Some(id.as_str()))
+                    .on_input(move |v| Msg::KeyDraft(id_in.clone(), v))
+                    .padding([5, 9]).style(field).width(Length::Fill);
+                // The row keeps its shape whether or not there is text yet. Adding
+                // the eye and Copy only once the draft was non-empty rebuilt the
+                // widget tree, and the field lost focus after the first character.
+                let (eye_fg, copy_fg) = if draft.is_empty() {
+                    (Color::TRANSPARENT, Color::TRANSPARENT)
+                } else {
+                    (DIM, Color::WHITE)
+                };
+                let eye = button(rail::glyph(rail::Icon::Eye, eye_fg, 12.0)).padding([2, 4])
+                    .style(flat_icon).on_press(Msg::DraftReveal(id_ctl.clone()));
+                let copy = button(say_colored(&self.t("نسخ", "Copy"), 10.0, copy_fg)).padding([2, 5])
+                    .style(ghost_glass).on_press(Msg::DraftCopy(id_ctl.clone()));
+                row![input, eye, copy].align_y(Alignment::Center).spacing(4).into()
             } else {
                 let id_open = id.clone();
                 // A field, not a button: the row's left end is the key's own place
@@ -10804,31 +10602,15 @@ fn field_val(v: &serde_json::Value) -> String {
                         .into(),
                 );
             }
-            if has_key {
-                ctl.push(Space::new().width(6).into());
-                // The eye asks the engine for the key and shows it for five seconds;
-                // the copy button puts it on the clipboard and never on the screen.
-                ctl.push(
-                    button(rail::glyph(rail::Icon::Eye, Color::from_rgba(1.0, 1.0, 1.0, 0.75), 13.0))
-                        .padding([3, 6])
-                        .style(flat_icon)
-                        .on_press(Msg::KeyPeek(id_ctl.clone()))
-                        .into(),
-                );
-                ctl.push(Space::new().width(6).into());
-                ctl.push(
-                    button(say_colored(&self.t("نسخ", "Copy"), 10.5, Color::WHITE))
-                        .padding([3, 8])
-                        .style(ghost_glass)
-                        .on_press(Msg::KeyCopy(id_ctl.clone()))
-                        .into(),
-                );
+            if !has_key {
                 if self.copied.as_deref() == Some(id.as_str()) {
                     ctl.push(Space::new().width(6).into());
                     ctl.push(
                         say_colored(&self.t("اتنسخ", "copied"), 10.0, MEAN_OK).into(),
                     );
                 }
+            }
+            if has_key {
                 ctl.push(Space::new().width(6).into());
                 ctl.push(
                     button(say_colored(&self.t("افحص", "Verify"), 10.5, Color::WHITE))
@@ -10995,8 +10777,8 @@ fn field_val(v: &serde_json::Value) -> String {
                 // the key page, the endpoint, what the route costs, and what the
                 // verification actually found.
                 let mut det: Vec<Element<'a, Msg>> = Vec::new();
-                // The row's controls, behind the row: the line itself carries only
-                // the name, the value, the copy affordance and the badge.
+                // Reveal and copy stay inside the key field. This line keeps
+                // the save/verify/delete actions and clipboard status.
                 det.push(Row::with_children(ctl).spacing(0).align_y(Alignment::Center).into());
                 // One fixed label column, so every value starts on the same line
                 // down the block instead of drifting with the label's length.
@@ -12210,6 +11992,32 @@ fn field_val(v: &serde_json::Value) -> String {
         // The engine first: it is the thing the whole application depends on, and
         // this is the page that owns starting it.
         grid.push(line_row(self.t("المحرّك", "Engine"), self.engine_block()));
+        let mut provider_ids: Vec<String> = self.providers.iter()
+            .filter(|p| p.configured).map(|p| p.id.clone()).collect();
+        provider_ids.sort();
+        let source = self.model_source.as_ref().or_else(|| provider_ids.iter().find(|id| *id == &self.prefs.provider));
+        let provider_picker = iced::widget::pick_list(provider_ids.clone(), source.cloned(), Msg::ModelProvider)
+            .placeholder(self.t("اختار مزوّد", "Choose a provider"))
+            .width(Length::Fixed(150.0));
+        let selected_model = (source == Some(&self.prefs.provider) && !self.prefs.model.is_empty()).then(|| self.prefs.model.clone());
+        let picker = iced::widget::pick_list(self.model_choices.clone(), selected_model, Msg::ModelName)
+            .placeholder(self.t("اختار موديل", "Choose a model"))
+            .width(Length::Fixed(290.0));
+        let mut control = column![row![provider_picker, picker].spacing(8)].spacing(4);
+        if let Some(id) = source {
+            control = control.push(button(say(&self.t("حمّل قائمة الموديلات", "Load model list"), 11.0))
+                .style(ghost_glass).on_press(Msg::ModelProvider(id.clone())));
+        }
+        if !self.prefs.provider.is_empty() && !self.prefs.model.is_empty() {
+            control = control.push(say(&format!("{}: {} / {}", self.t("الافتراضي المحفوظ", "Saved default"), self.prefs.provider, self.prefs.model), 11.0));
+        }
+        if let Some(status) = &self.model_status {
+            control = control.push(say(status, 11.0));
+        } else if provider_ids.is_empty() {
+            control = control.push(say(&self.t("ضيف مفتاح لمزوّد الأول", "Save a provider key first"), 11.0));
+        }
+        grid.push(line_row(self.t("الموديل الافتراضي", "Default model"), control.into()));
+
         grid.push(hairline(0.06));
 
         // ---- update: the shipped updater's own answer, nothing invented ----
@@ -12264,7 +12072,7 @@ fn field_val(v: &serde_json::Value) -> String {
                 &format!(
                     "{} {}",
                     self.t("الإصدار الحالي", "current version"),
-                    ltr(env!("CARGO_PKG_VERSION"))
+                    ltr(product_version().unwrap_or(&self.t("مش متاح", "unavailable")))
                 ),
                 11.5,
                 Color::WHITE,
@@ -12446,18 +12254,16 @@ fn field_val(v: &serde_json::Value) -> String {
             row![
                 say_colored(
                     &format!(
-                        "{} × {} · {} {}, {}",
+                        "{} × {} {}",
                         self.prefs.width.round() as i64,
                         self.prefs.height.round() as i64,
-                        self.t("الموضع", "at"),
-                        self.prefs.x.round() as i64,
-                        self.prefs.y.round() as i64
+                        self.t("بكسل", "px")
                     ),
                     12.0,
                     Color::WHITE,
                 ),
                 Space::new().width(8),
-                button(say(&self.t("أرجّع الحجم", "Reset size"), 12.0))
+                button(say(&self.t("رجّع حجم النافذة الافتراضي", "Restore default window size"), 12.0))
                     .padding([4, 12])
                     .style(ghost_glass)
                     .on_press(Msg::WinReset),
@@ -13035,7 +12841,7 @@ fn field_val(v: &serde_json::Value) -> String {
         // on its own line, for tracing a build back to its moment.
         items.push(self.side(kv(
             self.t("الإصدار", "version").to_string(),
-            format!("{}.{}.{}", VERSION.0, VERSION.1, VERSION.2),
+            product_version().map(str::to_owned).unwrap_or_else(|| self.t("مش متاح", "unavailable")),
         )));
         items.push(self.side(kv(
             self.t("البناء", "build").to_string(),
@@ -13340,7 +13146,7 @@ fn field_val(v: &serde_json::Value) -> String {
             )),
             2 => Some(("الساحة", "أربعة موديلات وحكم واحد على نفس السؤال")),
             3 => Some(("السجل", "كل حدث في الجلسة · الأحدث فوق")),
-            7 => Some(("التقارير", "تقرير لكل جولة · وفيه الحكم")),
+            7 => None,
             8 => Some(("النواة", "الملخص والمسقط والطبقات وسجل التغييرات")),
             // Settings carries its title but no line under it.
             _ => Some(("الإعدادات", "")),
