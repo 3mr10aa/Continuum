@@ -129,15 +129,6 @@ def tool_da_status(id: str = None, ticket: str = "", answers: dict | None = None
     return dispatch('da_status', {'id': id}, ticket=ticket, answers=answers)
 
 
-def tool_autocad_run_script(dwg_path: str = None, script: str = None, year: int = None,
-                            out_path: str = None, ticket: str = "", answers: dict | None = None) -> dict:
-    """Run an AutoCAD script/AutoLISP headless on a DWG; returns modified DWG. Most AutoCAD tasks need no appbundle.
-
-    mutate tool.
-    """
-    return dispatch('autocad_run_script', {'dwg_path': dwg_path, 'script': script, 'year': year, 'out_path': out_path}, ticket=ticket, answers=answers)
-
-
 def tool_dwg_extract(dwg_path: str = None, year: int = None, include_entities: bool = None,
                      ticket: str = "", answers: dict | None = None) -> dict:
     """SENSE: read every line/polyline/block/text from a DWG via AutoCAD engine (units -> mm).
@@ -156,13 +147,13 @@ def tool_geometry_to_model(entities_path: str = None, entities: list = None, wal
     return dispatch('geometry_to_model', {'entities_path': entities_path, 'entities': entities, 'wall_height': wall_height, 'save_to': save_to}, ticket=ticket, answers=answers)
 
 
-def tool_model_verify(model: dict = None, model_path: str = None, rules: dict = None, ticket: str = "",
+def tool_model_verify(model: dict = None, model_path: str = None, ticket: str = "",
                       answers: dict | None = None) -> dict:
-    """VERIFY: deterministic checks with fix hints (overlaps, hosts, sizes, clashes).
+    """VERIFY: deterministic checks with fix hints (overlaps, hosts, sizes, clashes). The thresholds are the application's, and the answer names them.
 
     read tool.
     """
-    return dispatch('model_verify', {'model': model, 'model_path': model_path, 'rules': rules}, ticket=ticket, answers=answers)
+    return dispatch('model_verify', {'model': model, 'model_path': model_path}, ticket=ticket, answers=answers)
 
 
 def tool_model_quantities(model: dict = None, model_path: str = None, ticket: str = "",
@@ -203,14 +194,13 @@ def tool_pipeline_dwg_to_revit(dwg_path: str = None, autocad_year: int = None, r
     return dispatch('pipeline_dwg_to_revit', {'dwg_path': dwg_path, 'autocad_year': autocad_year, 'revit_year': revit_year, 'wall_height': wall_height, 'template_path': template_path, 'out_dir': out_dir, 'allow_errors': allow_errors}, ticket=ticket, answers=answers)
 
 
-def tool_lessons_record(topic: str = None, problem: str = None, fix: str = None, verified: bool = None,
-                        product: str = None, tags: list = None, ticket: str = "",
-                        answers: dict | None = None) -> dict:
-    """Store a lesson (problem + fix). Set verified only after confirming in the real software.
+def tool_lessons_record(topic: str = None, problem: str = None, fix: str = None, product: str = None,
+                        tags: list = None, ticket: str = "", answers: dict | None = None) -> dict:
+    """Store a lesson (problem + fix). A lesson is recorded unverified: marking one verified is not a caller's decision.
 
     mutate tool.
     """
-    return dispatch('lessons_record', {'topic': topic, 'problem': problem, 'fix': fix, 'verified': verified, 'product': product, 'tags': tags}, ticket=ticket, answers=answers)
+    return dispatch('lessons_record', {'topic': topic, 'problem': problem, 'fix': fix, 'product': product, 'tags': tags}, ticket=ticket, answers=answers)
 
 
 def tool_lessons_query(text: str = None, product: str = None, verified_only: bool = None,
@@ -280,14 +270,6 @@ def tool_local_draw_model(model: dict = None, model_path: str = None, ticket: st
     mutate tool.
     """
     return dispatch('local_draw_model', {'model': model, 'model_path': model_path}, ticket=ticket, answers=answers)
-
-
-def tool_local_command(command: str = None, ticket: str = "", answers: dict | None = None) -> dict:
-    """QUEUE a command line in live AutoCAD (fire-and-forget: returns executed=false). Confirm the effect with local_extract before claiming success.
-
-    mutate tool.
-    """
-    return dispatch('local_command', {'command': command}, ticket=ticket, answers=answers)
 
 
 def tool_local_open(path: str = None, ticket: str = "", answers: dict | None = None) -> dict:

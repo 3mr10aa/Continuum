@@ -131,15 +131,37 @@ PRODUCTS = {
 }
 
 
+#: Channels a call path in this package can actually take. desktop-pipe is not one of them: it is
+#: declared so a refusal can name it, and nothing implements it.
+IMPLEMENTED_CHANNELS = (COM, DA, CLI)
+
+
 class ProductRefusal(RuntimeError):
-    """No channel reaches this product, and the message names the ones that would."""
+    """No channel reaches this product, and the message names only what would actually work.
+
+    A refusal that offers the channel that just failed is worse than no refusal: it sends a person
+    to the one door they already found locked. So the alternatives are split - the channels a call
+    path can take today are offered, and a channel that exists only on paper is named as what it is,
+    with the plain statement that nothing reaches the product yet.
+    """
 
     def __init__(self, product: str, requested: str, alternatives: tuple):
         self.product, self.requested = product, requested
         self.alternatives = tuple(alternatives)
-        names = ", ".join(self.alternatives) or "none"
-        super().__init__(f"{product} is not reachable through {requested!r}. "
-                         f"Channels that would work: {names}.")
+        working = [one for one in self.alternatives if one in IMPLEMENTED_CHANNELS]
+        unbuilt = [one for one in self.alternatives if one not in IMPLEMENTED_CHANNELS]
+        if working:
+            message = (f"{product} is not reachable through {requested!r}. "
+                       f"Channels that work: {', '.join(working)}.")
+            if unbuilt:
+                message += f" Not yet built: {', '.join(unbuilt)}."
+        else:
+            message = (f"{product} is not reachable through {requested!r}: no channel in this build "
+                       f"reaches it yet.")
+            if unbuilt:
+                message += (f" {', '.join(unbuilt)} would, once it exists - nothing here implements "
+                            f"it.")
+        super().__init__(message)
 
 
 @dataclass(frozen=True)

@@ -50,13 +50,13 @@ _TOOL_NAMES = [
     "run.manifest","entities.list","run.status","run.log","questions.catalog","questions.pending",
     "questions.answer","knowledge.list","knowledge.propose","knowledge.test","knowledge.promote",
     "knowledge.coverage","run.resume","plan.renew",
-    # The Autodesk program's forty tools, in the order the program registers them.
+    # The Autodesk program's tools, in the order the program registers them.
     "aps_status","products","engines","oss_upload","oss_download","oss_signed_url",
     "md_translate","md_manifest","md_properties","da_upsert_appbundle","da_upsert_activity","da_run",
-    "da_status","autocad_run_script","dwg_extract","geometry_to_model","model_verify","model_quantities",
+    "da_status","dwg_extract","geometry_to_model","model_verify","model_quantities",
     "model_compare","model_to_revit","pipeline_dwg_to_revit","lessons_record","lessons_query","run_journal",
     "dxf_extract","model_to_dxf","pipeline_dxf_roundtrip","local_status","local_extract","local_draw_model",
-    "local_command","local_open","local_saveas","civil_alignments","civil_surfaces","csi_tree",
+    "local_open","local_saveas","civil_alignments","civil_surfaces","csi_tree",
     "csi_lookup","csi_map","csi_gaps","csi_verify",
 ]
 

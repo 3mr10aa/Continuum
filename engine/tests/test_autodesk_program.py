@@ -114,8 +114,12 @@ class ProgramOnOneSurfaceTests(unittest.TestCase):
     def test_no_autodesk_name_collides_with_the_drawing_server(self):
         self.assertEqual(set(PROGRAM_TOOLS) & set(DRAWING_TOOLS), set())
 
-    def test_the_program_is_forty_tools(self):
-        self.assertEqual(len(PROGRAM_TOOLS), 40)
+    def test_the_program_is_thirty_eight_tools(self):
+        # Two tools were removed on purpose: the raw-command dispatcher and the script runner.
+        # Both handed a caller arbitrary code execution on the person's desktop behind a ticket
+        # the caller answered itself, which is not approval. A test that pins the count is what
+        # makes their return a decision rather than a drift.
+        self.assertEqual(len(PROGRAM_TOOLS), 38)
 
     def test_every_tool_is_classified_as_reading_or_writing(self):
         self.assertEqual(set(AUTODESK_TOOLS), set(PROGRAM_TOOLS))

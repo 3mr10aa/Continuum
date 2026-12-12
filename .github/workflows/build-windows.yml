@@ -66,6 +66,12 @@ jobs:
           # this fails the build when they disagree - the app showed one count on one screen and
           # another on the next on 2026-12-12 (446 against 80). A tree that ships two counts does not
           # ship. The check names the providers that differ, not just the totals.
+          # A raw-command tool and a caller-set verification were removed on purpose. This fails
+          # the build if either comes back, so the next person has to change the check on purpose
+          # rather than reintroduce the capability quietly.
+          python engine/scripts/check-tool-surface.py
+          if ($LASTEXITCODE -ne 0) { throw "a removed capability is back in the tool surface" }
+
           python shell/tools/preflight_providers.py
           if ($LASTEXITCODE -ne 0) { throw "the two halves of the tree carry different providers" }
           "provider tables agree between the Keys page and the engine" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8

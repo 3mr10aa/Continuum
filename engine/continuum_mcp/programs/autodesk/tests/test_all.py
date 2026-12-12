@@ -104,11 +104,15 @@ class TestPipelineDryRun(unittest.TestCase):
         self.assertEqual(res["status"], "needs_input")
 
     def test_lessons(self):
+        # A caller cannot mark its own lesson verified. The record is stored unverified, and the
+        # verified flag is something the person who confirmed it in the software sets, not the
+        # client that asked for the entry.
         server.mcp.call_tool("lessons_record", {"topic": "revit:wall", "problem": "wall type missing",
-                                                "fix": "duplicate basic wall", "verified": True,
-                                                "product": "revit"})
+                                                "fix": "duplicate basic wall", "product": "revit"})
         got = server.mcp.call_tool("lessons_query", {"text": "wall type"})["structuredContent"]
-        self.assertTrue(got["lessons"] and got["lessons"][0]["verified"])
+        self.assertTrue(got["lessons"], got)
+        self.assertFalse(got["lessons"][0]["verified"],
+                         "a caller recorded a lesson as verified")
 
 
 class TestStdio(unittest.TestCase):

@@ -37,6 +37,7 @@ I = {"type": "integer"}
 N = {"type": "number"}
 B = {"type": "boolean"}
 O = {"type": "object"}
+A = {"type": "array"}
 YEAR = {"type": "integer", "description": "Product year, e.g. 2026 or 2027. Omit for latest engine."}
 
 
@@ -139,33 +140,11 @@ def da_status(id: str):
     return aps().workitem(id)
 
 
-@mcp.tool("autocad_run_script",
-          "Run an AutoCAD script/AutoLISP headless on a DWG; returns modified DWG. Most AutoCAD tasks need no appbundle.",
-          {"dwg_path": S, "script": S, "year": YEAR, "out_path": S}, ["dwg_path", "script", "out_path"])
-def autocad_run_script(dwg_path: str, script: str, out_path: str, year=None):
-    a = aps(); run = P.Run("autocad_script"); bucket = P._bucket(a)
-    eng = resolve_engine("autocad", year, a.engines())
-    qid = a.upsert_activity({
-        "id": "JxRunScript", "engine": eng,
-        "commandLine": ['$(engine.path)\\accoreconsole.exe /i "$(args[inputFile].path)" /s "$(settings[script].path)"'],
-        "parameters": {"inputFile": {"verb": "get", "localName": "input.dwg"},
-                       "userScript": {"verb": "get", "localName": "user.scr"},
-                       "result": {"verb": "put", "localName": "input.dwg"}},
-        "settings": {"script": {"value": '(command "_.SCRIPT" "user.scr")\n_.QSAVE\n'}}})
-    a.upload(bucket, f"{run.id}/input.dwg", Path(dwg_path).read_bytes())
-    a.upload(bucket, f"{run.id}/user.scr", script.encode())
-    st = a.wait_workitem(a.submit_workitem(qid, {
-        "inputFile": {"url": a.signed_url(bucket, f"{run.id}/input.dwg")},
-        "userScript": {"url": a.signed_url(bucket, f"{run.id}/user.scr")},
-        "result": {"verb": "put", "url": a.signed_url(bucket, f"{run.id}/out.dwg", "readwrite")}})["id"])
-    if st["status"] != "success":
-        lessons.record("autocad:script", f"{st['status']}: {st.get('reportTail', '')[-1500:]}", product="autocad")
-        raise ToolError(f"workitem {st['status']}")
-    Path(out_path).write_bytes(a.download(bucket, f"{run.id}/out.dwg"))
-    return {"run": run.id, "saved": out_path}
+# The script-runner tool is gone for the same reason as the raw-command tool below: a
+# caller-supplied script body executed by accoreconsole is arbitrary code, and nothing in this
+# package can put a local person's approval in front of it.
 
 
-# ------------------------------------------------------------------ SENSE / PLAN / VERIFY
 @mcp.tool("dwg_extract", "SENSE: read every line/polyline/block/text from a DWG via AutoCAD engine (units -> mm).",
           {"dwg_path": S, "year": YEAR, "include_entities": B}, ["dwg_path"])
 def dwg_extract(dwg_path: str, year=None, include_entities=False):
@@ -187,10 +166,14 @@ def geometry_to_model(entities_path=None, entities=None, wall_height=3000.0, sav
             "summary": {k: len(m[k]) for k in ("walls", "openings", "columns")}}
 
 
-@mcp.tool("model_verify", "VERIFY: deterministic checks with fix hints (overlaps, hosts, sizes, clashes).",
-          {"model": O, "model_path": S, "rules": O})
-def model_verify(model=None, model_path=None, rules=None):
-    return M.verify(_load_model(model, model_path), rules)
+@mcp.tool("model_verify", "VERIFY: deterministic checks with fix hints (overlaps, hosts, sizes, clashes). "
+          "The thresholds are the application's, and the answer names them.",
+          {"model": O, "model_path": S})
+def model_verify(model=None, model_path=None):
+    # No caller-supplied rules. The thresholds are ours because we are the ones claiming the work
+    # passed; a verification whose standard the caller chooses is not a verification, and the
+    # answer looks like a check, which is the part that would hurt someone.
+    return M.verify(_load_model(model, model_path))
 
 
 @mcp.tool("model_quantities", "Quantity takeoff from a canonical model.", {"model": O, "model_path": S})
@@ -228,11 +211,14 @@ def pipeline_dwg_to_revit(dwg_path, autocad_year=None, revit_year=None, wall_hei
 
 
 # ------------------------------------------------------------------ LEARN
-@mcp.tool("lessons_record", "Store a lesson (problem + fix). Set verified only after confirming in the real software.",
-          {"topic": S, "problem": S, "fix": S, "verified": B, "product": S, "tags": {"type": "array", "items": S}},
-          ["topic", "problem"])
-def lessons_record(topic, problem, fix="", verified=False, product="", tags=None):
-    return lessons.record(topic, problem, fix, verified, product, tags)
+@mcp.tool("lessons_record", "Store a lesson (problem + fix). A lesson is recorded unverified: "
+          "marking one verified is not a caller's decision.", {"topic": S, "problem": S, "fix": S,
+                                                             "product": S, "tags": A})
+def lessons_record(topic, problem, fix="", product="", tags=None):
+    # verified is not a parameter: a caller marking its own lesson verified makes the knowledge
+    # base's verified flag worthless. Verification is recorded by whoever confirmed it in the
+    # software, and that is not the caller.
+    return lessons.record(topic, problem, fix, False, product, tags)
 
 
 @mcp.tool("lessons_query", "Search past lessons before retrying a failed step.",
@@ -324,11 +310,12 @@ def local_draw_model(model=None, model_path=None):
     return _local.call("/draw", {"model": _load_model(model, model_path)})
 
 
-@mcp.tool("local_command", "QUEUE a command line in live AutoCAD (fire-and-forget: returns executed=false). "
-          "Confirm the effect with local_extract before claiming success.",
-          {"command": S}, ["command"])
-def local_command(command: str):
-    return _local.call("/command", {"command": command})
+# The raw-command tool is gone on purpose. It queued an arbitrary AutoCAD command line in the live
+# session, which is arbitrary code execution on the person's desktop, and the only thing in front
+# of it was a ticket the caller answered itself. A question the caller answers is not approval.
+# If this capability is ever wanted back it comes back as a local person typing into a prompt they
+# can see, not as a tool a remote caller can invoke - and not behind a flag, because a flag is a
+# promise that someone will turn it on.
 
 
 @mcp.tool("local_open", "Open an existing .dwg/.dxf READ-ONLY in live AutoCAD/Civil 3D.", {"path": S}, ["path"])
@@ -413,19 +400,19 @@ GROUPS = {
     "csi": ["csi_tree", "csi_lookup", "csi_map", "csi_gaps", "csi_verify"],
     "status":["aps_status", "products", "engines", "local_status"],
     "data": ["oss_upload", "oss_download", "oss_signed_url", "md_translate", "md_manifest", "md_properties"],
-    "automation": ["da_upsert_appbundle", "da_upsert_activity", "da_run", "da_status", "autocad_run_script"],
+    "automation": ["da_upsert_appbundle", "da_upsert_activity", "da_run", "da_status"],
     "sense": ["dwg_extract", "dxf_extract", "local_extract", "civil_alignments", "civil_surfaces"],
     "plan": ["geometry_to_model"],
     "verify": ["model_verify", "model_quantities", "model_compare"],
-    "act": ["model_to_revit", "model_to_dxf", "local_draw_model", "local_command", "local_open", "local_saveas"],
+    "act": ["model_to_revit", "model_to_dxf", "local_draw_model", "local_open", "local_saveas"],
     "pipeline": ["pipeline_dwg_to_revit", "pipeline_dxf_roundtrip"],
     "learn": ["lessons_record", "lessons_query", "run_journal"],
 }
 # Every tool that writes a file or changes a drawing is audited (success AND failure).
 mcp.audit_tools = {"oss_upload", "oss_download", "da_upsert_appbundle", "da_upsert_activity", "da_run",
-                   "autocad_run_script", "model_to_revit", "model_to_dxf", "geometry_to_model",
+                   "model_to_revit", "model_to_dxf", "geometry_to_model",
                    "pipeline_dwg_to_revit", "pipeline_dxf_roundtrip", "dxf_extract", "local_draw_model",
-                   "local_command", "local_open", "local_saveas", "lessons_record"}
+                   "local_open", "local_saveas", "lessons_record"}
 for _g, _names in GROUPS.items():
     for _n in _names:
         mcp.tools[_n].group = _g
