@@ -1,6 +1,6 @@
 [project]
 name = "autodesk-unified-mcp"
-version = "0.3.0"
+dynamic = ["version"]
 description = "Unified Autodesk MCP server (APS Automation, Model Derivative, DWG->Revit, verification)"
 requires-python = ">=3.10"
 dependencies = []
@@ -10,3 +10,7 @@ autodesk-mcp = "autodesk_mcp.server:main"
 
 [tool.setuptools.package-data]
 autodesk_mcp = ["resources/*.lsp", "data/*.json"]
+
+[tool.setuptools.dynamic]
+# One source, the same file the product reads.
+version = {file = "../../../version.txt"}

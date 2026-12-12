@@ -80,6 +80,31 @@ class ShellContractTests(unittest.TestCase):
         self.assertEqual(status, 200, body)
         self.assertEqual(len(json.loads(body)["fingerprint"]), 8)
 
+    def test_saved_key_is_write_only_and_delete_clears_provider_metadata(self):
+        path = "/v1/providers/groq"
+        sentinel = "local_fixture_never_a_real_key"
+        status, saved = self.call("POST", path + "/key", {"key": sentinel})
+        self.assertEqual(status, 200)
+        self.assertNotIn(sentinel, saved)
+        def provider():
+            status, body = self.call("GET", "/v1/providers")
+            self.assertEqual(status, 200)
+            self.assertNotIn(sentinel, body)
+            return next(p for p in json.loads(body)["providers"] if p["id"] == "groq")
+        before = provider()
+        self.assertTrue(before["has_key"])
+        self.assertEqual(before["fingerprint"], json.loads(saved)["fingerprint"])
+        status, body = self.call("GET", path + "/key")
+        self.assertEqual(status, 404)
+        self.assertNotIn(sentinel, body)
+        status, body = self.call("POST", path + "/delete", {})
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(body)["deleted"])
+        self.assertNotIn(sentinel, body)
+        after = provider()
+        self.assertFalse(after["has_key"])
+        self.assertNotIn("fingerprint", after)
+
     def test_the_stream_carries_the_event_name_inside_the_payload(self):
         status, body = self.call("POST", "/v1/chat", {"model": MODEL, "message": "hi"})
         self.assertEqual(status, 200, body)

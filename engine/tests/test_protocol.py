@@ -22,7 +22,7 @@ class MCPProtocolTests(unittest.TestCase):
             "params": {
                 "protocolVersion": "2025-11-25",
                 "capabilities": {},
-                "clientInfo": {"name": "independent-test-client", "version": "1.0"},
+                "clientInfo": {"name": "independent-test-client", "version": "1.0"},  # version-literal: ok - MCP protocol version in a fixture
             },
         })
         self.assertEqual(response["result"]["protocolVersion"], "2025-11-25")
@@ -94,7 +94,7 @@ class MCPProtocolTests(unittest.TestCase):
         messages = [
             {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
                 "protocolVersion": "2025-11-25", "capabilities": {},
-                "clientInfo": {"name": "stdio-probe", "version": "1.0"}}},
+                "clientInfo": {"name": "stdio-probe", "version": "1.0"}}},  # version-literal: ok - MCP protocol version in a fixture
             {"jsonrpc": "2.0", "method": "notifications/initialized"},
             {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
             {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {
@@ -332,7 +332,7 @@ raise SystemExit(run_stdio())
         messages = [
             {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
                 "protocolVersion": "2025-11-25", "capabilities": {},
-                "clientInfo": {"name": "step2-discovery-stdio-client", "version": "1.0"}}},
+                "clientInfo": {"name": "step2-discovery-stdio-client", "version": "1.0"}}},  # version-literal: ok - MCP protocol version in a fixture
             {"jsonrpc": "2.0", "method": "notifications/initialized"},
             {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
                 "name": "discover", "arguments": {}}},
