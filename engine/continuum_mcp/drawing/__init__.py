@@ -151,18 +151,32 @@ def questions_for(spec: dict, arguments: dict | None = None) -> list:
 
 
 def register_drawing_tools(mcp, *, collector=None, base_dir: str | None = None,
-                           revit_exe: str | None = None) -> list:
-    """Add the twenty drawing tools to the platform's single tool surface."""
+                           product: str = "revit", **product_params) -> list:
+    """Add the twenty drawing tools to the platform's single tool surface.
+
+    product and everything in product_params belong to the caller's product layer. The engine
+    carries them to the drawing server's ARGS untouched - product under the name the host route
+    reads, host_product - and never interprets, validates or rejects them. The set of product
+    parameters grows as products are added, and an engine that knew what an AutoCAD was could not
+    serve the next product. Passing them through is the whole job.
+    """
     module = _legacy()
     import os
-    resolved_exe = revit_exe or os.environ.get("CONTINUUM_REVIT_EXE") or None
-    if base_dir or resolved_exe:
+    args = getattr(module, "ARGS", None)
+    if args is None:
         class _Args:
             pass
         args = _Args()
-        args.base = base_dir or os.environ.get("CONTINUUM_REVIT_BASE") or None
-        args.revit_exe, args.timeout = resolved_exe, 600
-        module.ARGS = args
+    args.base = (base_dir or os.environ.get("CONTINUUM_REVIT_BASE")
+                 or getattr(args, "base", None))
+    args.host_product = product
+    args.revit_exe = (product_params.get("revit_exe")
+                      or os.environ.get("CONTINUUM_REVIT_EXE") or None)
+    args.timeout = product_params.get("timeout") or getattr(args, "timeout", None) or 600
+    for name, value in product_params.items():
+        if value is not None:
+            setattr(args, name, value)
+    module.ARGS = args
     registered = []
     for spec in module.TOOLS:
         name = spec["name"]
