@@ -307,6 +307,12 @@ jobs:
             }
           }
           if ($same.Count -gt 0) { throw ("the payload carries this build's version in a second file: " + ($same -join ', ')) }
+          # Every version.txt in the payload, named with what it says, so a new one can never
+          # appear without being seen: {app}\version.txt is the product's, the others are a
+          # component's own (the token store, the Autodesk tool server).
+          foreach ($f in @(Get-ChildItem $app -Recurse -File -Filter 'version.txt' -ErrorAction SilentlyContinue)) {
+            Write-Host ("version file: {0} = {1}" -f $f.FullName.Substring((Resolve-Path $app).Path.Length + 1), (Get-Content $f.FullName -Raw).Trim())
+          }
           Write-Host "version: $app\version.txt carries $((Get-Content "$app/version.txt" -Raw).Trim()), and no other file in the payload carries that number"
 
           $zip = 'py-embed.zip'
