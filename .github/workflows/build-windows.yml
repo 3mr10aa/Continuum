@@ -200,6 +200,11 @@ jobs:
           $ver = $v.Groups[1].Value
           if ($ver -notmatch '^\d+\.\d+\.\d+$') { throw "the version '$ver' is not three numbers; the updater compares versions" }
 
+          # The engine's own guard: no version number typed into any source file. It fails the
+          # build here rather than letting a second source for the number ship.
+          python engine/scripts/check-no-hardcoded-version.py
+          if ($LASTEXITCODE -ne 0) { throw "a source file carries a hard-coded version number" }
+
           $pkgs = Get-ChildItem 'engine' -Directory |
                     Where-Object { Test-Path (Join-Path $_.FullName '__init__.py') } |
                     Select-Object -ExpandProperty Name
@@ -288,14 +293,21 @@ jobs:
           # version of its own, so the window, the installer, the update check and /v1/health
           # all read this one file. If a second copy ever appears in the payload, this fails.
 
-          $stray = @()
+          # Components carry their own version.txt (the token store is 1.0.0, the Autodesk tool
+          # server 0.3.0), and that is fine: they version a part, not the product. What must not
+          # exist is a SECOND file carrying this build's number, because then the product has two
+          # sources and they drift.
           $rootVersion = (Resolve-Path (Join-Path $app 'version.txt')).Path
+          $same = @()
           foreach ($where in @($app, (Join-Path $app 'continuum_mcp'), (Join-Path $app 'continuum_tokens'), (Join-Path $app 'autodesk_mcp'))) {
             if (-not (Test-Path $where)) { continue }
-            $stray += @(Get-ChildItem $where -File -Filter 'version.txt' -ErrorAction SilentlyContinue | Where-Object { $_.FullName -ne $rootVersion })
+            foreach ($f in @(Get-ChildItem $where -Recurse -File -Filter 'version.txt' -ErrorAction SilentlyContinue)) {
+              if ($f.FullName -eq $rootVersion) { continue }
+              if ((Get-Content $f.FullName -Raw).Trim() -eq $env:CONTINUUM_VERSION) { $same += $f.FullName }
+            }
           }
-          if ($stray.Count -gt 0) { throw ("the payload carries a second version file: " + (($stray | ForEach-Object { $_.FullName }) -join ', ')) }
-          Write-Host "version: $app\version.txt carries $((Get-Content "$app/version.txt" -Raw).Trim()), and it is the only version file in the payload"
+          if ($same.Count -gt 0) { throw ("the payload carries this build's version in a second file: " + ($same -join ', ')) }
+          Write-Host "version: $app\version.txt carries $((Get-Content "$app/version.txt" -Raw).Trim()), and no other file in the payload carries that number"
 
           $zip = 'py-embed.zip'
           Invoke-WebRequest -Uri "https://www.python.org/ftp/python/$env:PY_VER/python-$env:PY_VER-embed-amd64.zip" -OutFile $zip
