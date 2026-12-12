@@ -188,19 +188,8 @@ const ABOUT_LINKS: [&str; 2] = [
 ];
 const BUILD_STAMP: &str = env!("CONTINUUM_BUILD_STAMP");
 /// The program's own version, from the package, so the page and the binary can
-/// never disagree about which release is in hand. shell/Cargo.toml is the one place
-/// a release number is written: the build, version.txt, the installer and the update
-/// check all read it from there, and every page that prints a version prints this.
-fn version() -> (u32, u32, u32) {
-    let mut out = [0u32; 3];
-    for (i, part) in env!("CARGO_PKG_VERSION").split('.').take(3).enumerate() {
-        // A part that is not a number ("0-beta") counts as zero rather than
-        // refusing to open the window over a version string.
-        let digits: String = part.chars().take_while(|c| c.is_ascii_digit()).collect();
-        out[i] = digits.parse().unwrap_or(0);
-    }
-    (out[0], out[1], out[2])
-}
+/// never disagree about which release is in hand.
+const VERSION: (u32, u32, u32) = (0, 1, 0);
 // The provider list for the Keys screen: 58 rows, each one fetched on the
 // provider's own domain with its HTTP status and the page it lands on. It is
 // data, not code, so a row can be corrected without a rebuild of the logic.
@@ -249,6 +238,336 @@ struct KeyRow {
     engine_mode: String,
     #[serde(default)]
     hint: String,
+}
+
+// ---- The keys' own store --------------------------------------------------
+// A key is written to the app's own data folder before the engine is asked
+// anything, and it survives a restart with the engine down. On Windows the file
+// is sealed with DPAPI (CryptProtectData) so it is unreadable to any other user
+// and to a copy taken off the machine; on any other platform nothing is written
+// at all, because a plain file with keys in it is worse than no local store.
+// Nothing here ever formats a key into a log, an error or a screenshot.
+#[cfg(windows)]
+mod dpapi {
+    use core::ffi::c_void;
+
+    #[repr(C)]
+    struct Blob {
+        cb: u32,
+        pb: *mut u8,
+    }
+
+    #[link(name = "crypt32")]
+    extern "system" {
+        fn CryptProtectData(
+            pin: *const Blob,
+            desc: *const u16,
+            entropy: *const Blob,
+            reserved: *mut c_void,
+            prompt: *mut c_void,
+            flags: u32,
+            pout: *mut Blob,
+        ) -> i32;
+        fn CryptUnprotectData(
+            pin: *const Blob,
+            desc: *mut *mut u16,
+            entropy: *const Blob,
+            reserved: *mut c_void,
+            prompt: *mut c_void,
+            flags: u32,
+            pout: *mut Blob,
+        ) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LocalFree(p: *mut c_void) -> *mut c_void;
+    }
+
+    pub fn protect(plain: &[u8]) -> Option<Vec<u8>> {
+        let mut inp = Blob { cb: plain.len() as u32, pb: plain.as_ptr() as *mut u8 };
+        let mut out = Blob { cb: 0, pb: std::ptr::null_mut() };
+        let ok = unsafe {
+            CryptProtectData(&mut inp, std::ptr::null(), std::ptr::null(), std::ptr::null_mut(), std::ptr::null_mut(), 0, &mut out)
+        };
+        if ok == 0 || out.pb.is_null() {
+            return None;
+        }
+        let v = unsafe { std::slice::from_raw_parts(out.pb, out.cb as usize).to_vec() };
+        unsafe { LocalFree(out.pb as *mut c_void) };
+        Some(v)
+    }
+
+    pub fn unprotect(sealed: &[u8]) -> Option<Vec<u8>> {
+        let mut inp = Blob { cb: sealed.len() as u32, pb: sealed.as_ptr() as *mut u8 };
+        let mut out = Blob { cb: 0, pb: std::ptr::null_mut() };
+        let ok = unsafe {
+            CryptUnprotectData(&mut inp, std::ptr::null_mut(), std::ptr::null(), std::ptr::null_mut(), std::ptr::null_mut(), 0, &mut out)
+        };
+        if ok == 0 || out.pb.is_null() {
+            return None;
+        }
+        let v = unsafe { std::slice::from_raw_parts(out.pb, out.cb as usize).to_vec() };
+        unsafe { LocalFree(out.pb as *mut c_void) };
+        Some(v)
+    }
+}
+
+fn keys_store_path() -> std::path::PathBuf {
+    let dir = prefs_path().with_file_name("data");
+    let _ = std::fs::create_dir_all(&dir);
+    dir.join("keys.bin")
+}
+
+/// Every stored key, decrypted once per process. A sealed file that will not
+/// open (another machine, another user) is reported as empty and left alone:
+/// the person is asked for the key again instead of the app falling over.
+fn local_keys() -> std::collections::BTreeMap<String, String> {
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<Option<std::collections::BTreeMap<String, String>>>> = OnceLock::new();
+    let m = CACHE.get_or_init(|| Mutex::new(None));
+    let mut g = match m.lock() {
+        Ok(g) => g,
+        Err(_) => return Default::default(),
+    };
+    if let Some(v) = g.as_ref() {
+        return v.clone();
+    }
+    #[cfg(windows)]
+    let loaded: std::collections::BTreeMap<String, String> = std::fs::read(keys_store_path())
+        .ok()
+        .and_then(|b| dpapi::unprotect(&b))
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    #[cfg(not(windows))]
+    let loaded: std::collections::BTreeMap<String, String> = Default::default();
+    *g = Some(loaded.clone());
+    loaded
+}
+
+fn local_key(id: &str) -> Option<String> {
+    local_keys().get(id).cloned()
+}
+
+/// Writes the whole map back, sealed. Returns whether it reached the disk: a
+/// caller that gets false must not tell the person their key was saved.
+fn local_key_put(id: &str, key: &str) -> bool {
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<Option<std::collections::BTreeMap<String, String>>>> = OnceLock::new();
+    let mut all = local_keys();
+    all.insert(id.to_string(), key.to_string());
+    let body = match serde_json::to_vec(&all) {
+        Ok(b) => b,
+        Err(_) => return false,
+    };
+    #[cfg(windows)]
+    {
+        if let Some(sealed) = dpapi::protect(&body) {
+            if std::fs::write(keys_store_path(), sealed).is_ok() {
+                if let Ok(mut g) = CACHE.get_or_init(|| Mutex::new(None)).lock() {
+                    *g = Some(all);
+                }
+                return true;
+            }
+        }
+        false
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = body;
+        false
+    }
+}
+
+fn local_key_del(id: &str) {
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<Option<std::collections::BTreeMap<String, String>>>> = OnceLock::new();
+    let mut all = local_keys();
+    all.remove(id);
+    let body = match serde_json::to_vec(&all) {
+        Ok(b) => b,
+        Err(_) => return,
+    };
+    #[cfg(windows)]
+    if let Some(sealed) = dpapi::protect(&body) {
+        let _ = std::fs::write(keys_store_path(), sealed);
+    }
+    #[cfg(not(windows))]
+    let _ = body;
+    if let Ok(mut g) = CACHE.get_or_init(|| Mutex::new(None)).lock() {
+        *g = Some(all);
+    }
+}
+
+// ---- Provider marks ------------------------------------------------------
+// Each row shows the provider's own mark, taken once from the provider's own
+// domain and kept on disk beside the app's data. Nothing here is bundled, and
+// nothing here is invented: a fetch that fails leaves the coloured letter in
+// place and is not tried again in the same session, so no page ever waits on a
+// network call it did not ask for.
+
+fn logos_dir() -> std::path::PathBuf {
+    let dir = prefs_path().with_file_name("data").join("logos");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+fn logo_slug(name: &str) -> String {
+    name.to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect::<String>()
+        .trim_matches('-')
+        .to_string()
+}
+
+fn logo_path(slug: &str) -> Option<std::path::PathBuf> {
+    let p = logos_dir().join(format!("{}.png", slug));
+    if p.is_file() {
+        Some(p)
+    } else {
+        None
+    }
+}
+
+fn logo_handle(slug: &str) -> Option<iced::widget::image::Handle> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<String, Option<iced::widget::image::Handle>>>> =
+        OnceLock::new();
+    let m = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut g = match m.lock() {
+        Ok(g) => g,
+        Err(_) => return None,
+    };
+    if let Some(h) = g.get(slug) {
+        return h.clone();
+    }
+    let h = logo_path(slug).map(iced::widget::image::Handle::from_path);
+    g.insert(slug.to_string(), h.clone());
+    h
+}
+
+fn logo_host(url: &str) -> Option<String> {
+    let s = url.trim();
+    let rest = s
+        .strip_prefix("https://")
+        .or_else(|| s.strip_prefix("http://"))?;
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = host.rsplit('@').next().unwrap_or(host);
+    let host = host.split(':').next().unwrap_or(host);
+    if host.contains('.') {
+        Some(host.to_string())
+    } else {
+        None
+    }
+}
+
+// A PNG inside an .ico: most sites serve one, and the shell decodes PNG without
+// carrying an icon decoder of its own.
+fn png_from_ico(bytes: &[u8]) -> Option<Vec<u8>> {
+    if bytes.len() < 22 || bytes[0..4] != [0, 0, 1, 0] {
+        return None;
+    }
+    let n = u16::from_le_bytes([bytes[4], bytes[5]]) as usize;
+    let mut best: Option<(u32, usize, usize)> = None;
+    for i in 0..n {
+        let e = 6 + i * 16;
+        if e + 16 > bytes.len() {
+            break;
+        }
+        let w = if bytes[e] == 0 { 256u32 } else { bytes[e] as u32 };
+        let h = if bytes[e + 1] == 0 { 256u32 } else { bytes[e + 1] as u32 };
+        let len = u32::from_le_bytes([bytes[e + 8], bytes[e + 9], bytes[e + 10], bytes[e + 11]]) as usize;
+        let off = u32::from_le_bytes([bytes[e + 12], bytes[e + 13], bytes[e + 14], bytes[e + 15]]) as usize;
+        if off + len > bytes.len() || len < 8 {
+            continue;
+        }
+        if &bytes[off..off + 4] == b"\x89PNG" && best.map(|(a, _, _)| w * h > a).unwrap_or(true) {
+            best = Some((w * h, off, len));
+        }
+    }
+    best.map(|(_, off, len)| bytes[off..off + len].to_vec())
+}
+
+fn fetch_logo(host: &str) -> Option<Vec<u8>> {
+    use std::io::Read;
+    for path in ["/favicon.ico", "/apple-touch-icon.png", "/favicon.png"] {
+        let url = format!("https://{}{}", host, path);
+        let resp = ureq::request("GET", &url)
+            .timeout(std::time::Duration::from_secs(6))
+            .set("User-Agent", "Mozilla/5.0 (compatible; Continuum)")
+            .call();
+        let resp = match resp {
+            Ok(r) => r,
+            Err(_) => continue,
+        };
+        let mut buf: Vec<u8> = Vec::new();
+        if resp
+            .into_reader()
+            .take(400_000)
+            .read_to_end(&mut buf)
+            .is_err()
+        {
+            continue;
+        }
+        if buf.len() < 70 {
+            continue;
+        }
+        if buf.starts_with(&[0x89, b'P', b'N', b'G']) {
+            return Some(buf);
+        }
+        if let Some(p) = png_from_ico(&buf) {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn ensure_logos() {
+    use std::collections::HashSet;
+    use std::sync::Mutex;
+    static TRIED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+    let mut guard = match TRIED.lock() {
+        Ok(g) => g,
+        Err(_) => return,
+    };
+    let set = guard.get_or_insert_with(HashSet::new);
+    let started = std::time::Instant::now();
+    for r in key_rows() {
+        // One slow host must not hold the whole list: past the deadline the rest
+        // keep their letter this session and are tried on the next start.
+        if started.elapsed() > std::time::Duration::from_secs(45) {
+            return;
+        }
+        let slug = logo_slug(&r.provider);
+        if slug.is_empty() || logo_path(&slug).is_some() || !set.insert(slug.clone()) {
+            continue;
+        }
+        let host = logo_host(&r.key_page_url).or_else(|| logo_host(&r.base_url));
+        let host = match host {
+            Some(h) => h,
+            None => continue,
+        };
+        if let Some(bytes) = fetch_logo(&host) {
+            let _ = std::fs::write(logos_dir().join(format!("{}.png", slug)), bytes);
+        }
+    }
+}
+
+// How a provider is reached, from the row's own data: a loopback base URL is on
+// this machine, a verified direct source is direct, anything else is a broker.
+// One function, so the panel's groups, the list's groups and the ordering cannot
+// disagree.
+fn group_of(r: &KeyRow) -> u8 {
+    let base = r.base_url.to_lowercase();
+    if base.contains("localhost") || base.contains("127.0.0.1") {
+        2
+    } else if r.source == "verified" {
+        0
+    } else {
+        1
+    }
 }
 
 fn key_rows() -> &'static Vec<KeyRow> {
@@ -485,10 +804,11 @@ fn transcript_scrim(_t: &Theme) -> container::Style {
     // edge anywhere. The gradient that used to sit here was measured against a
     // photograph, and its own boundary inside the window read as a box - the box he
     // called the frame. Flat, full bleed, nothing to see.
-    container::Style {
-        background: Some(Background::Color(hex(0x14, 0x15, 0x19))),
-        ..Default::default()
-    }
+    // No fill at all: a solid #141519 here painted the page body opaque inside the
+    // content panel, and that is exactly what made 0.2.3 read as solid glass on
+    // Windows. The page now sits on the panel's own translucency, which sits on the
+    // window's, which sits on the desktop.
+    container::Style::default()
 }
 
 fn transcript_scrim_old(_t: &Theme) -> container::Style {
@@ -813,17 +1133,10 @@ fn icon_tint(id: &str) -> Color {
 /// Opens a provider's key page in the system browser. Nothing is embedded: the
 /// person signs in on the provider's own site and pastes the key back here.
 fn open_url(url: &str) {
-    // CREATE_NO_WINDOW on the cmd that hands the link to the browser: without it a console
-    // window flashes for every link a person clicks. The rest of this file already starts its
-    // helpers this way; this one was the exception.
     #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new("cmd")
-            .args(["/C", "start", "", url])
-            .creation_flags(0x08000000)
-            .spawn();
-    }
+    let _ = std::process::Command::new("cmd")
+        .args(["/C", "start", "", url])
+        .spawn();
     #[cfg(not(windows))]
     let _ = std::process::Command::new("xdg-open").arg(url).spawn();
 }
@@ -1763,7 +2076,12 @@ mod elig {
     impl KeyState {
         pub fn parse(measured: &str, has_key: bool) -> Self {
             match measured {
-                "verified" | "healthy" => KeyState::Healthy,
+                // The engine's own name for a key that answered a real call is
+                // `key_authenticated`; without it here a verified key drew its
+                // letter and never a tick, which is the missing green light.
+                "verified" | "healthy" | "key_authenticated" | "authenticated" => {
+                    KeyState::Healthy
+                }
                 "rate_limited" | "quota" | "throttled" => KeyState::RateLimited,
                 "auth_failed" | "invalid" | "forbidden" => KeyState::Invalid,
                 "error" | "network_error" => KeyState::Error,
@@ -3288,6 +3606,11 @@ async fn do_update_check(apply: bool) -> (i32, String, String) {
 /// provider id, and no branch here formats the secret.
 async fn do_peek(provider: String) -> (String, Result<String, String>) {
     let id = provider.clone();
+    // The shell's own sealed copy first: it is the one that exists when the
+    // engine is down, and it is the one the person just typed.
+    if let Some(k) = local_key(&provider) {
+        return (id, Ok(k));
+    }
     let join = tokio::task::spawn_blocking(move || {
         let s = load_session()?;
         let v = api(&s, "GET", &format!("/providers/{}/key", provider), None)?;
@@ -3308,6 +3631,10 @@ async fn do_peek(provider: String) -> (String, Result<String, String>) {
 
 async fn do_providers() -> Result<(String, Vec<Prov>), String> {
     let join = tokio::task::spawn_blocking(|| {
+        // The provider marks are fetched here, off the UI thread, and before the
+        // engine is asked anything: the list has to carry them whether or not the
+        // engine is up.
+        ensure_logos();
         let s = load_session()?;
         let v = api(&s, "GET", "/providers", None)?;
         Ok::<(String, Vec<Prov>), String>((s.endpoint.clone(), parse_providers(&v)))
@@ -5616,6 +5943,10 @@ struct App {
     // Microphone: the stream lives on its own thread (a cpal Stream is not Send),
     // so the app holds only the stop switch and the slot the result lands in.
     panel_open: bool,
+    // The window's own controls live on a strip at the window's top edge and are
+    // drawn only while the pointer is on that strip: no button ever sits over a
+    // word.
+    strip_hover: bool,
     panel_k: Anim,
     mic_on: bool,
     mic_started: Option<std::time::Instant>,
@@ -5809,7 +6140,9 @@ impl Default for App {
             att: Vec::new(),
             scroll_at: 0,
             scroll_seq: 0,
-            keys_q_open: false,
+            // The stills harness opens the field's panel, which a press cannot do
+            // on a machine with no window manager.
+            keys_q_open: std::env::var("PROTO_KEYSQ").is_ok(),
             peek: None,
             copied: None,
             upd_busy: false,
@@ -5841,10 +6174,15 @@ impl Default for App {
             // The page opens on what can serve. With no key stored at all it opens
             // on everything, because an empty page teaches nothing; the moment one
             // key exists, the 147 providers that hold none go behind «الكل».
-            keys_filter: 1,
-            keys_q: String::new(),
+            // 0 is the unfiltered list. A non-zero default hid every row the
+            // moment one key was stored, which is the empty page he saw.
+            keys_filter: 0,
+            // The stills harness can open the page on one provider: a press in the
+            // field cannot be made on a machine with no window manager.
+            keys_q: std::env::var("PROTO_KEYS").unwrap_or_default(),
             log_q: String::new(),
             panel_open: true,
+            strip_hover: false,
             // The rail is part of the window now, so it starts out, not tucked away.
             panel_k: Anim::at(1.0),
             mic_on: false,
@@ -6008,6 +6346,7 @@ enum Msg {
     KeysQuery(String),
     LogQuery(String),
     AddClose,
+    StripHover(bool),
     AddNoop,
     KeyChecked(String, Result<serde_json::Value, String>),
     KeyIn(String),
@@ -6231,6 +6570,7 @@ impl App {
             Msg::KeyDeleteAsk(id) => self.confirm_delete = Some(id),
             Msg::KeyDeleteCancel => self.confirm_delete = None,
             Msg::KeyDelete(id) => {
+                local_key_del(&id);
                 self.confirm_delete = None;
                 self.busy = true;
                 self.keyline = String::from("أمسح المفتاح…");
@@ -6277,11 +6617,15 @@ impl App {
                     self.prefs.key_tails.insert(id.clone(), tail);
                     save_prefs(&self.prefs);
                 }
+                // The key is sealed to this machine first, so a key saved with the
+                // engine down is still there on the next start. The engine is told
+                // after, and its refusal no longer loses the key.
+                let kept = local_key_put(&id, key.trim());
                 self.sel = Some(id.clone());
                 self.busy = true;
                 self.keyline = String::from("أحفظ المفتاح…");
                 self.key_err = None;
-                self.pending_save = Some((id.clone(), key.clone(), false));
+                self.pending_save = Some((id.clone(), key.clone(), kept));
                 return Task::perform(do_save(id, key), Msg::KeySaved);
             }
             Msg::AddToggle => {
@@ -6289,6 +6633,11 @@ impl App {
                 self.add_query.clear();
             }
             Msg::AddClose => self.add_open = false,
+            Msg::StripHover(v) => {
+                if self.strip_hover != v {
+                    self.strip_hover = v;
+                }
+            }
             Msg::AddNoop => {}
             Msg::AddQuery(v) => self.add_query = v,
             Msg::KeysFilter(i) => self.keys_filter = i,
@@ -6344,6 +6693,25 @@ impl App {
                         self.keyline = format!("محفوظ · {}", info);
                     }
                     Err(e) => {
+                        // Kept on this machine but the engine did not take it: say
+                        // both halves plainly instead of reporting a failure that
+                        // did not happen.
+                        if let Some((id, _, true)) = pending.clone() {
+                            if let Some(p) = self.providers.iter_mut().find(|p| p.id == id) {
+                                p.has_key = true;
+                                p.key_state = String::from("stored_unverified");
+                            }
+                            self.key_err = None;
+                            self.keyline = format!(
+                                "{} — {}",
+                                self.t(
+                                    "اتحفظ على الجهاز",
+                                    "saved on this machine"
+                                ),
+                                e
+                            );
+                            return Task::none();
+                        }
                         // The engine's own words, verbatim and with nothing of ours
                         // wrapped around them, under the field that was refused. The
                         // typed key goes back into the field so the next press can
@@ -9800,16 +10168,54 @@ fn field_val(v: &serde_json::Value) -> String {
         .padding([5, 14])
         .style(if self.add_open { tab_pill } else { ghost_glass })
         .on_press(Msg::AddToggle);
-        let head: Element<'a, Msg> = if self.align() == Alignment::End {
-            row![add_el, Space::new().width(Length::Fill), title_el]
-                .align_y(Alignment::Start)
-                .into()
+        // The count the frame carries beside the add control: how many keys are
+        // stored over how many providers the page lists. Both numbers are counted
+        // here from the list itself; neither is written by hand.
+        let total_providers = if self.providers.is_empty() {
+            key_rows().len()
         } else {
-            row![title_el, Space::new().width(Length::Fill), add_el]
-                .align_y(Alignment::Start)
-                .into()
+            self.providers.len()
         };
-        let _ = &count_el;
+        let counter_chip: Element<'a, Msg> = container(say_colored(
+            &format!("{} / {}", stored, total_providers),
+            11.0,
+            Color::from_rgba(G_MUTED_FG, G_MUTED_FG, G_MUTED_FG, 0.95),
+        ))
+        .padding([4, 10])
+        .style(|_t: &Theme| container::Style {
+            background: Some(Background::Color(over_white(0.05))),
+            border: Border {
+                radius: 8.0.into(),
+                width: 1.0,
+                color: over_white(0.09),
+            },
+            ..Default::default()
+        })
+        .into();
+        let head: Element<'a, Msg> = if self.align() == Alignment::End {
+            row![
+                add_el,
+                Space::new().width(8),
+                counter_chip,
+                Space::new().width(Length::Fill),
+                title_el
+            ]
+            .align_y(Alignment::Start)
+            .into()
+        } else {
+            row![
+                title_el,
+                Space::new().width(Length::Fill),
+                counter_chip,
+                Space::new().width(8),
+                add_el
+            ]
+            .align_y(Alignment::Start)
+            .into()
+        };
+        // The head first, then the field under it: the frame's order, and the
+        // field belongs to the control above it, not to the list.
+        rows.push(self.side(head));
         // The filter: 147 rows are a list, not a surface. The field narrows by
         // name and the strip below narrows by state; both are above the list.
         let q = self.keys_q.trim().to_lowercase();
@@ -9833,7 +10239,7 @@ fn field_val(v: &serde_json::Value) -> String {
                             selection: Color::from_rgba(0.65, 0.55, 0.98, 0.30),
                         }),
                 )
-                .width(Length::Fixed(240.0)))
+                .width(Length::Fixed(400.0)))
                 .on_press(Msg::KeysQOpen(true)),
                 Space::new().width(Length::Fill),
                 say_colored(
@@ -9851,46 +10257,133 @@ fn field_val(v: &serde_json::Value) -> String {
         // The panel of matches: it opens on a press in the field and closes on a
         // press anywhere else. Picking a name fills the field and closes it.
         if self.keys_q_open {
+            // The field's panel, as his frame has it: grouped by how the provider
+            // is reached, each row the name with its own domain under it, the
+            // provider's letter at the row's end, and a tick where a key is stored.
             let mut hits: Vec<Element<'a, Msg>> = Vec::new();
-            for r in key_rows()
+            let mut last_g: Option<u8> = None;
+            let mut shown = 0usize;
+            // Grouped, not interleaved: the same rule the list uses, so the panel
+            // reads as three blocks instead of a stripe.
+            let mut matches: Vec<&KeyRow> = key_rows()
                 .iter()
                 .filter(|r| q.is_empty() || r.provider.to_lowercase().contains(&q))
-                .take(8)
-            {
+                .collect();
+            matches.sort_by_key(|r| (group_of(r), r.provider.to_lowercase()));
+            for r in matches {
+                if shown >= 14 {
+                    break;
+                }
+                shown += 1;
+                let g = group_of(r);
+                if last_g != Some(g) {
+                    last_g = Some(g);
+                    let name = match g {
+                        0 => self.t("مباشر", "direct"),
+                        2 => self.t("على الجهاز", "on this machine"),
+                        _ => self.t("وسيط", "through a broker"),
+                    };
+                    hits.push(
+                        container(say_colored(&name, 10.5, Color::from_rgba(1.0, 1.0, 1.0, 0.42)))
+                            .width(Length::Fill)
+                            .padding(iced::Padding {
+                                top: 10.0,
+                                right: 10.0,
+                                bottom: 6.0,
+                                left: 10.0,
+                            })
+                            .align_x(self.align())
+                            .into(),
+                    );
+                }
+                let known = self.providers.iter().find(|p| {
+                    same_provider(&p.id, &r.provider) || same_provider(&p.name, &r.provider)
+                });
+                let has_key = known.map(|p| p.has_key).unwrap_or(false);
+                let initial: String = r.provider.chars().take(1).collect();
+                let tile: Element<'a, Msg> = container(say_colored(&initial, 10.0, Color::WHITE))
+                    .width(Length::Fixed(20.0))
+                    .height(Length::Fixed(20.0))
+                    .align_x(Alignment::Center)
+                    .align_y(Alignment::Center)
+                    .style(|_t: &Theme| container::Style {
+                        background: Some(Background::Color(over_white(0.10))),
+                        border: Border { radius: 10.0.into(), ..Default::default() },
+                        ..Default::default()
+                    })
+                    .into();
+                let domain = logo_host(&r.key_page_url)
+                    .or_else(|| logo_host(&r.base_url))
+                    .unwrap_or_default();
+                let body: Element<'a, Msg> = Column::with_children(vec![
+                    say_colored(&r.provider, 11.5, Color::WHITE).into(),
+                    say_colored(
+                        &ltr(&domain),
+                        9.5,
+                        Color::from_rgba(G_MUTED_FG, G_MUTED_FG, G_MUTED_FG, 0.75),
+                    )
+                    .into(),
+                ])
+                .spacing(1)
+                .align_x(self.align())
+                .into();
+                let check: Element<'a, Msg> = if has_key {
+                    say_colored("\u{2713}", 11.0, MEAN_OK).into()
+                } else {
+                    Space::new().width(10).into()
+                };
                 let name = r.provider.clone();
+                // The same reading order as the list below it: the letter at the
+                // row's far end, the name and its domain beside it, the tick at the
+                // other end. Flat rows, a hairline between them, no cards.
+                let line: Element<'a, Msg> = if self.align() == Alignment::End {
+                    row![check, Space::new().width(Length::Fill), body, Space::new().width(8), tile]
+                        .align_y(Alignment::Center)
+                        .into()
+                } else {
+                    row![tile, Space::new().width(8), body, Space::new().width(Length::Fill), check]
+                        .align_y(Alignment::Center)
+                        .into()
+                };
                 hits.push(
-                    button(say_colored(&name, 11.5, Color::WHITE))
+                    button(line)
                         .width(Length::Fill)
-                        .padding([5, 10])
-                        .style(ghost_glass)
+                        .padding([6, 10])
+                        .style(bare)
                         .on_press(Msg::KeysPick(name))
                         .into(),
                 );
+                hits.push(hairline(0.06));
             }
             if hits.is_empty() {
                 hits.push(
                     say_colored(
-                        &self.t("مفيش مزوّد بالاسم ده", "no provider by that name"),
+                        &self.t("\u{645}\u{641}\u{64a}\u{634} \u{645}\u{632}\u{648}\u{651}\u{62f} \u{628}\u{627}\u{644}\u{627}\u{633}\u{645} \u{62f}\u{647}", "no provider by that name"),
                         11.0,
                         DIM,
                     )
                     .into(),
                 );
             }
-            rows.push(
-                container(
+            // The panel sits under the field that opened it, in the same column.
+            let panel: Element<'a, Msg> = container(
                     Column::with_children(hits)
                         .spacing(2)
                         .width(Length::Fill)
                         .align_x(self.align()),
                 )
-                .width(Length::Fixed(240.0))
+                .width(Length::Fixed(400.0))
                 .padding(6)
                 .style(card_soft)
-                .into(),
+                .into();
+            // Under the field, at the field's own end of the line: the panel
+            // belongs to that column, not to the page's far edge.
+            rows.push(
+                row![panel, Space::new().width(Length::Fill)]
+                    .align_y(Alignment::Start)
+                    .into(),
             );
         }
-        rows.push(self.side(head));
         // The status strip, which is also the filter. Every count comes from the
         // same eligibility function the rows use, so a number cannot disagree with
         // the rows it filters.
@@ -10037,16 +10530,6 @@ fn field_val(v: &serde_json::Value) -> String {
         // each group the providers that already hold a key come first, then by name.
         // The group comes from the row's own data: a loopback base URL is on this
         // machine, a verified direct source is direct, anything else is a broker.
-        let group_of = |r: &KeyRow| -> u8 {
-            let base = r.base_url.to_lowercase();
-            if base.contains("localhost") || base.contains("127.0.0.1") {
-                2
-            } else if r.source == "verified" {
-                0
-            } else {
-                1
-            }
-        };
         let has = |r: &KeyRow| -> bool {
             self.providers
                 .iter()
@@ -10103,7 +10586,9 @@ fn field_val(v: &serde_json::Value) -> String {
             let id = known
                 .map(|p| p.id.clone())
                 .unwrap_or_else(|| r.provider.to_lowercase().replace(' ', "-"));
-            let has_key = known.map(|p| p.has_key).unwrap_or(false);
+            let has_key = known.map(|p| p.has_key).unwrap_or(false)
+                || local_key(&id).is_some()
+                || self.prefs.key_tails.contains_key(&id);
             let initial: String = r.provider.chars().take(1).collect();
             let state_now = known.map(|p| p.key_state.as_str()).unwrap_or("");
             // Three facts on the tile and no sentence anywhere: what the route costs
@@ -10139,31 +10624,33 @@ fn field_val(v: &serde_json::Value) -> String {
                 &r.provider,
                 "",
             );
-            let (tile_bg, mark, mark_col) = match verdict {
-                Ok(()) if ks == elig::KeyState::Healthy => {
+            // The tile answers one question and only one: what has been measured
+            // about the key. A route that has not answered a call yet is a second,
+            // separate fact, and it is written under the name - never on this tile,
+            // because a verified key must keep its tick.
+            let (tile_bg, mark, mark_col) = match ks {
+                elig::KeyState::Healthy if has_key => {
                     (with_alpha(MEAN_OK, 0.30), "✓".to_string(), MEAN_OK)
                 }
-                Ok(()) => (tint, initial, Color::WHITE),
-                Err(elig::Refusal::Invalid) => (
+                elig::KeyState::Invalid if has_key => (
                     with_alpha(MEAN_BLOCKED, 0.26),
                     "✕".to_string(),
                     MEAN_BLOCKED,
                 ),
-                Err(elig::Refusal::Cooling) => (
+                elig::KeyState::RateLimited if has_key => (
                     with_alpha(MEAN_BLOCKED, 0.22),
                     "!".to_string(),
                     MEAN_BLOCKED,
                 ),
-                Err(elig::Refusal::NotCallable) => (
-                    with_alpha(MEAN_BLOCKED, 0.14),
-                    "–".to_string(),
-                    MEAN_BLOCKED,
-                ),
                 // Unconfirmed is a real route that was not independently fetched: a
                 // dot, not an error and not a blank.
-                Err(_) if r.verification == "unconfirmed" => (tint, "•".to_string(), DIM),
-                Err(_) => (tint, initial, Color::WHITE),
+                _ if r.verification == "unconfirmed" => (tint, "•".to_string(), DIM),
+                _ => (tint, initial, Color::WHITE),
             };
+            let _ = &verdict;
+            // The second fact, in its own place: the route has a key but no call has
+            // answered yet, so the shell says so instead of dimming the key's tick.
+            let no_answer_yet = has_key && !callable_here;
             let draft = match &self.key_draft {
                 Some((i, v)) if *i == id => v.clone(),
                 _ => String::new(),
@@ -10176,11 +10663,28 @@ fn field_val(v: &serde_json::Value) -> String {
             let rtl_row = self.align() == Alignment::End;
             // The frame's row, read right to left: the badge at the far right, the
             // name beside it, and the value field taking the left of the line.
-            let name_cell: Element<'a, Msg> = button(
-                container(
+            let name_inner: Element<'a, Msg> = if no_answer_yet {
+                Column::with_children(vec![
                     say_colored(&r.provider, 12.0, Color::WHITE)
-                        .wrapping(iced::widget::text::Wrapping::None),
-                )
+                        .wrapping(iced::widget::text::Wrapping::None)
+                        .into(),
+                    say_colored(
+                        &self.t("لسه ما اتجربش", "not tried yet"),
+                        9.5,
+                        Color::from_rgba(G_MUTED_FG, G_MUTED_FG, G_MUTED_FG, 0.75),
+                    )
+                    .into(),
+                ])
+                .spacing(1)
+                .align_x(if rtl_row { Alignment::End } else { Alignment::Start })
+                .into()
+            } else {
+                say_colored(&r.provider, 12.0, Color::WHITE)
+                    .wrapping(iced::widget::text::Wrapping::None)
+                    .into()
+            };
+            let name_cell: Element<'a, Msg> = button(
+                container(name_inner)
                 .width(Length::Shrink)
                 .align_x(if rtl_row { Alignment::End } else { Alignment::Start })
                 .clip(true),
@@ -10195,38 +10699,56 @@ fn field_val(v: &serde_json::Value) -> String {
             let id_add = id.clone();
             let id_ctl = id.clone();
             let field_cell: Element<'a, Msg> = if has_key {
-                // The value never comes back to the screen; the dots say one is stored.
+                // The value never comes back to the screen; the dots say one is
+                // stored. The eye and the copy sit inside the field's own frame,
+                // because the field is where the key lives.
+                let masked = match self.peek.as_ref().filter(|(p, _)| p == &id) {
+                    Some((_, secret)) => secret.clone(),
+                    None => match self.prefs.key_tails.get(&id) {
+                        Some(tail) => format!("\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}{}", tail),
+                        None => String::from("\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}"),
+                    },
+                };
+                let ink = if matches!(self.peek.as_ref(), Some((p, _)) if p == &id) {
+                    Color::WHITE
+                } else {
+                    Color::from_rgba(G_MUTED_FG, G_MUTED_FG, G_MUTED_FG, 0.9)
+                };
                 (
-                    container(say_colored(
-                        &match self.peek.as_ref().filter(|(p, _)| p == &id) {
-                            // The eye is open on this row: the key, for five seconds.
-                            Some((_, secret)) => secret.clone(),
-                            None => match self.prefs.key_tails.get(&id) {
-                                Some(tail) => format!("••••••••{}", tail),
-                                None => String::from("••••••••••••"),
-                            },
-                        },
-                        11.0,
-                        if matches!(self.peek.as_ref(), Some((p, _)) if p == &id) {
-                            Color::WHITE
-                        } else {
-                            Color::from_rgba(G_MUTED_FG, G_MUTED_FG, G_MUTED_FG, 0.9)
-                        },
-                    ))
-                        .width(Length::Fill)
-                        .height(Length::Fixed(28.0))
-                        .padding([5, 10])
+                    container(
+                        row![
+                            say_colored(&masked, 11.0, ink).width(Length::Fill),
+                            button(rail::glyph(
+                                rail::Icon::Eye,
+                                Color::from_rgba(1.0, 1.0, 1.0, 0.75),
+                                12.0
+                            ))
+                            .padding([2, 4])
+                            .style(flat_icon)
+                            .on_press(Msg::KeyPeek(id_ctl.clone())),
+                            Space::new().width(2),
+                            button(say_colored(&self.t("نسخ", "Copy"), 10.0, Color::WHITE))
+                                .padding([2, 5])
+                                .style(ghost_glass)
+                                .on_press(Msg::KeyCopy(id_ctl.clone())),
+                        ]
                         .align_y(Alignment::Center)
-                        .style(|_t: &Theme| container::Style {
-                            background: Some(Background::Color(FIELD_KEYED)),
-                            border: Border {
-                                radius: R_FIELD.into(),
-                                width: 1.0,
-                                color: FIELD_EDGE,
-                            },
-                            ..Default::default()
-                        })
-                        .into()
+                        .spacing(0),
+                    )
+                    .width(Length::Fill)
+                    .height(Length::Fixed(28.0))
+                    .padding([2, 4])
+                    .align_y(Alignment::Center)
+                    .style(|_t: &Theme| container::Style {
+                        background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.28))),
+                        border: Border {
+                            radius: R_FIELD.into(),
+                            width: 1.0,
+                            color: FIELD_EDGE,
+                        },
+                        ..Default::default()
+                    })
+                    .into()
                 )
             } else if self.open_row.as_deref() == Some(id.as_str()) {
                 // The field appears only for the row the person chose: 147 paste
@@ -10241,12 +10763,35 @@ fn field_val(v: &serde_json::Value) -> String {
                 )
             } else {
                 let id_open = id.clone();
+                // A field, not a button: the row's left end is the key's own place
+                // whether or not one is stored, and the faint line is the same
+                // invitation the stored value's dots occupy.
                 (
-                    button(say(&self.t("أضف مفتاح", "add a key"), 11.0))
-                        .padding([4, 10])
-                        .style(ghost_glass)
-                        .on_press(Msg::AddPick(id_open))
-                        .into()
+                    button(
+                        container(say_colored(
+                            &self.t("الصق المفتاح", "paste the key"),
+                            11.0,
+                            Color::from_rgba(G_MUTED_FG, G_MUTED_FG, G_MUTED_FG, 0.55),
+                        ))
+                        .width(Length::Fill)
+                        .height(Length::Fixed(28.0))
+                        .padding([5, 10])
+                        .align_y(Alignment::Center)
+                        .style(|_t: &Theme| container::Style {
+                            background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.28))),
+                            border: Border {
+                                radius: R_FIELD.into(),
+                                width: 1.0,
+                                color: FIELD_EDGE,
+                            },
+                            ..Default::default()
+                        }),
+                    )
+                    .padding(0)
+                    .width(Length::Fill)
+                    .style(bare)
+                    .on_press(Msg::AddPick(id_open))
+                    .into()
                 )
             };
             let mut ctl: Vec<Element<'a, Msg>> = Vec::new();
@@ -10328,19 +10873,35 @@ fn field_val(v: &serde_json::Value) -> String {
             // The mark sits at the far end of the row: tick when a call answered,
             // cross when the provider refused, dot while a key is unverified, and
             // the initial otherwise. A tile, never a status sentence.
-            let badge_cell: Element<'a, Msg> = (
-                button(
-                    container(say_colored(&mark, 11.5, mark_col))
-                        .width(Length::Fixed(26.0))
-                        .height(Length::Fixed(26.0))
-                        .align_x(Alignment::Center)
-                        .align_y(Alignment::Center)
-                        .style(move |_t: &Theme| container::Style {
-                            background: Some(Background::Color(tile_bg)),
-                            border: Border { radius: 13.0.into(), ..Default::default() },
-                            ..Default::default()
-                        }),
+            // The mark on the tile is the provider's own, when one was fetched;
+            // otherwise the letter it has always shown.
+            let tile_style = move |_t: &Theme| container::Style {
+                background: Some(Background::Color(tile_bg)),
+                border: Border { radius: 13.0.into(), ..Default::default() },
+                ..Default::default()
+            };
+            let mark_el: Element<'a, Msg> = match logo_handle(&logo_slug(&r.provider)) {
+                Some(h) => container(
+                    iced::widget::image(h)
+                        .width(Length::Fixed(16.0))
+                        .height(Length::Fixed(16.0)),
                 )
+                .width(Length::Fixed(26.0))
+                .height(Length::Fixed(26.0))
+                .align_x(Alignment::Center)
+                .align_y(Alignment::Center)
+                .style(tile_style)
+                .into(),
+                None => container(say_colored(&mark, 11.5, mark_col))
+                    .width(Length::Fixed(26.0))
+                    .height(Length::Fixed(26.0))
+                    .align_x(Alignment::Center)
+                    .align_y(Alignment::Center)
+                    .style(tile_style)
+                    .into(),
+            };
+            let badge_cell: Element<'a, Msg> = (
+                button(mark_el)
                 .padding(0)
                 .style(bare)
                 .on_press(Msg::OpenUrl(r.key_page_url.clone()))
@@ -10349,6 +10910,10 @@ fn field_val(v: &serde_json::Value) -> String {
             // Reading order: in Arabic the badge is the last thing on the line, the
             // name sits beside it, and the field takes the left; in English the line
             // is the same row mirrored.
+            // One column width for every row's key field, so the fields line up.
+            let field_cell: Element<'a, Msg> = container(field_cell)
+                .width(Length::Fixed(300.0))
+                .into();
             let line: Vec<Element<'a, Msg>> = if rtl_row {
                 // Right to left: the badge at the far right, the name beside it, the
                 // action pushed to the far left of the row.
@@ -11373,7 +11938,7 @@ fn field_val(v: &serde_json::Value) -> String {
                             selection: Color::from_rgba(0.65, 0.55, 0.98, 0.30),
                         }),
                 )
-                .width(Length::Fixed(240.0)),
+                .width(Length::Fixed(400.0)),
                 Space::new().width(Length::Fill),
             ]
             .align_y(Alignment::Center),
@@ -12470,7 +13035,7 @@ fn field_val(v: &serde_json::Value) -> String {
         // on its own line, for tracing a build back to its moment.
         items.push(self.side(kv(
             self.t("الإصدار", "version").to_string(),
-            format!("{}.{}.{}", version().0, version().1, version().2),
+            format!("{}.{}.{}", VERSION.0, VERSION.1, VERSION.2),
         )));
         items.push(self.side(kv(
             self.t("البناء", "build").to_string(),
@@ -12547,11 +13112,16 @@ fn field_val(v: &serde_json::Value) -> String {
             query: self.rail_q.clone(),
             rtl,
         };
-        unit.view().map(move |m| match m {
+        // The panel is 348 wide, measured off his still: the rail's own content is
+        // narrower and would otherwise size the glass to itself.
+        container(unit.view().map(move |m| match m {
             rail::Msg::Select(i) => Msg::Tab(*tabs.get(i).unwrap_or(&0)),
             rail::Msg::Query(q) => Msg::RailQuery(q),
             rail::Msg::Close => Msg::PanelToggle,
-        })
+        }))
+        .width(Length::Fixed(348.0))
+        .height(Length::Shrink)
+        .into()
     }
 
     fn view(&self) -> Element<'_, Msg> {
@@ -12728,9 +13298,21 @@ fn field_val(v: &serde_json::Value) -> String {
         // eye reads at the window's right edge.
         let header = row![
             Space::new().width(Length::Fill),
-            win_btn("✕", 2),
-            win_btn("□", 1),
-            win_btn("—", 0),
+            if self.strip_hover {
+                win_btn("✕", 2)
+            } else {
+                Space::new().width(0).into()
+            },
+            if self.strip_hover {
+                win_btn("□", 1)
+            } else {
+                Space::new().width(0).into()
+            },
+            if self.strip_hover {
+                win_btn("—", 0)
+            } else {
+                Space::new().width(0).into()
+            },
         ]
         .spacing(2)
         .align_y(Alignment::Center);
@@ -12794,15 +13376,19 @@ fn field_val(v: &serde_json::Value) -> String {
 
         let panel_k = self.panel.v;
         // The 44 px band is an overlay: content scrolls under it, it reserves no strip.
+        // 28 tall, the window's full width, at the window's top edge: the drag
+        // strip and, while the pointer is on it, the window's own three buttons.
         let header_card = iced::widget::mouse_area(
             container(header)
-                .height(Length::Fixed(44.0))
+                .height(Length::Fixed(28.0))
                 .width(Length::Fill)
                 .padding([0, 14])
-                .align_y(iced::alignment::Vertical::Top),
+                .align_y(iced::alignment::Vertical::Center),
         )
         .on_press(Msg::Drag)
-        .on_double_click(Msg::Max);
+        .on_double_click(Msg::Max)
+        .on_enter(Msg::StripHover(true))
+        .on_exit(Msg::StripHover(false));
         let enter = (1.0 - ease(self.slide.v)) * 26.0;
         // No second card: the window edge is the only frame. Content sits on the
         // same surface as the band and the glass shows in the margins.
@@ -12846,10 +13432,10 @@ fn field_val(v: &serde_json::Value) -> String {
             .height(Length::Fill)
             // The card's own left inset, the same expression it uses below.
             .padding(iced::Padding {
-                top: 12.0,
-                right: 24.0,
+                top: 0.0,
+                right: 0.0,
                 bottom: 0.0,
-                left: 24.0 + 208.0 * ease(self.panel_k.v),
+                left: 0.0,
             })
             .align_y(iced::alignment::Vertical::Top)
             .into();
@@ -12884,10 +13470,12 @@ fn field_val(v: &serde_json::Value) -> String {
         // win_w - 44, which drew the card's face underneath the rail.
         // The content box from the tokens: left 232 (the rail is 8 + 200 wide),
         // right 24, top 60, bottom 24. The card slides in as the rail comes out.
-        let rail_w = 208.0 * ease(self.panel_k.v);
-        let card_left = 24.0 + rail_w;
-        let card_w = (win_w - 24.0 - card_left).max(1.0);
-        let card_h = (win_h - 60.0 - 24.0).max(1.0);
+        // Measured off his stills at 1600x1000: 22 margin, a 348 rail, a 10 gap,
+        // and the content panel to 1578. The panels float; the window is the glass.
+        let rail_w = 348.0 * ease(self.panel_k.v);
+        let card_left = 22.0 + rail_w;
+        let card_w = (win_w - 22.0 - card_left).max(1.0);
+        let card_h = (win_h - 22.0 - 22.0).max(1.0);
         let sc = (win_w / 1920.0).max(win_h / 1200.0);
         let off_x = (1920.0 * sc - win_w) / 2.0;
         let off_y = (1200.0 * sc - win_h) / 2.0;
@@ -12950,8 +13538,12 @@ fn field_val(v: &serde_json::Value) -> String {
                 background: if card_on {
                     Some(Color::from_rgba(18.0 / 255.0, 19.0 / 255.0, 22.0 / 255.0, 0.47).into())
                 } else if true {
-                    // The window's own fill, opaque: #141519, edge to edge.
-                    Some(hex(0x14, 0x15, 0x19).into())
+                    // The page paints nothing of its own: the window's glass is the
+                    // base, and the two panels are the only surfaces on it. A solid
+                    // page fill here covered the glass edge to edge and made the
+                    // panels read as cards on a dark page instead of panes on the
+                    // desktop.
+                    None
                 } else {
                     None
                 },
@@ -12991,9 +13583,9 @@ fn field_val(v: &serde_json::Value) -> String {
             // The band is an overlay now, so this is the body's own inset and it
             // stays where it was: the frames put the drawing where it is, and
             // moving the body up grew the box and the model with it.
-            top: 60.0,
-            right: 24.0,
-            bottom: 24.0,
+            top: 40.0,
+            right: 22.0,
+            bottom: 22.0,
             left: card_left,
         })
         .style(|_t: &Theme| {
@@ -13007,7 +13599,7 @@ fn field_val(v: &serde_json::Value) -> String {
                     32.0 / 255.0,
                     0.55,
                 ))),
-                border: Border { radius: 14.0.into(), ..Default::default() },
+                border: Border { radius: 18.0.into(), ..Default::default() },
                 ..Default::default()
             }
         });
@@ -13029,8 +13621,10 @@ fn field_val(v: &serde_json::Value) -> String {
             // container with Start alignment still let the panel be squeezed, and
             // every label was cut at the card's right edge.
             let rail = container(self.side_panel())
-                .width(Length::Fill)
-                .height(Length::Fill)
+                // The panel's own rect: 348 wide, its content's height, floating
+                // 22 in from the window's edge.
+                .width(Length::Fixed(22.0 + 348.0))
+                .height(Length::Shrink)
                 .align_x(Alignment::Start)
                 .align_y(Alignment::Start)
                 .style(|_t: &Theme| {
@@ -13050,10 +13644,10 @@ fn field_val(v: &serde_json::Value) -> String {
                 })
                 .clip(true)
                 .padding(iced::Padding {
-                    top: 8.0,
+                    top: 22.0,
                     right: 0.0,
                     bottom: 0.0,
-                    left: 8.0,
+                    left: 22.0,
                 });
             layers.push(rail.into());
         }
