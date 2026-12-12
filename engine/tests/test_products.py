@@ -27,11 +27,20 @@ class DeclarationTests(unittest.TestCase):
 
     def test_plant3d_is_registered_not_a_comment(self):
         self.assertIn("plant3d", PRODUCTS)
-        self.assertTrue(PRODUCTS["plant3d"].channels)
+        # Plant 3D has no call path in this package, so it declares no channel and refuses by name.
+        # A channel here would be a promise nothing keeps.
+        self.assertTrue(PRODUCTS["plant3d"].refusal_names)
 
-    def test_every_product_declares_channels_formats_and_a_named_refusal(self):
+    def test_every_product_declares_what_reaches_it_or_what_would(self):
+        """A product either has a channel a call path can take, or it refuses and names one.
+
+        Declaring a channel nothing implements is the defect this table exists to prevent, so an
+        empty channel list is correct for a product with no call path - what is not allowed is
+        having neither a channel nor a refusal that names what would work.
+        """
         for key, product in PRODUCTS.items():
-            self.assertTrue(product.channels, f"{key} declares no channel")
+            self.assertTrue(product.channels or product.refusal_names,
+                            f"{key} declares neither a channel nor a refusal")
             self.assertTrue(product.formats, f"{key} declares no input format")
             self.assertTrue(product.cannot, f"{key} does not say what it cannot do")
             self.assertTrue(product.refusal_names, f"{key} has no refusal to offer")

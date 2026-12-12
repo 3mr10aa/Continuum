@@ -1,0 +1,2 @@
+[console_scripts]
+continuum-mcp = continuum_mcp.server:main

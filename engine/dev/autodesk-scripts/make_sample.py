@@ -1,7 +1,7 @@
 """Regenerates examples/sample_plan.dxf (two units, 200 mm walls, doors, windows, columns)."""
 import json, sys
 from pathlib import Path
-ROOT = Path(__file__).resolve().parents[1]; sys.path.insert(0, str(ROOT))
+ROOT = Path(__file__).resolve().parents[2]; sys.path.insert(0, str(ROOT))
 from autodesk_mcp import dxf
 
 W = lambda i, a, b: {"id": f"W{i}", "level": "L1", "start": a, "end": b, "thickness": 200.0, "height": 3000.0}

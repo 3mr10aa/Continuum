@@ -20,7 +20,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-DESKTOP_PIPE = "desktop-pipe"      # the local plug-in bridge, per product
+# The local plug-in bridge. Declared here as a channel that would reach a product, and never as
+# one that does: nothing in this package implements it, so it is a refusal's alternative, not a
+# capability. A flag is a promise, and this one has nothing behind it yet.
+DESKTOP_PIPE = "desktop-pipe"
 COM = "com"                        # in-process COM automation
 DA = "design-automation"           # APS cloud engines
 CLI = "console"                    # a documented headless console executable
@@ -47,7 +50,7 @@ class Product:
 PRODUCTS = {
     "autocad": Product(
         key="autocad", name="AutoCAD",
-        channels=(DESKTOP_PIPE, COM, DA),
+        channels=(COM, DA),
         engine_prefix="AutoCADIO",
         console="accoreconsole.exe",
         formats=("dwg", "dxf"),
@@ -56,7 +59,7 @@ PRODUCTS = {
         refusal_names=(DESKTOP_PIPE, DA)),
     "revit": Product(
         key="revit", name="Revit",
-        channels=(DESKTOP_PIPE, DA),
+        channels=(DA,),
         engine_prefix="RevitIO",
         console="RevitCoreConsole.exe",
         formats=("rvt", "rfa", "dwg"),
@@ -65,7 +68,7 @@ PRODUCTS = {
         refusal_names=(DESKTOP_PIPE, DA)),
     "civil3d": Product(
         key="civil3d", name="Civil 3D",
-        channels=(DESKTOP_PIPE,),
+        channels=(),
         engine_prefix=None,
         console=None,
         formats=("dwg",),
@@ -74,7 +77,7 @@ PRODUCTS = {
         refusal_names=(DESKTOP_PIPE,)),
     "inventor": Product(
         key="inventor", name="Inventor",
-        channels=(DESKTOP_PIPE, COM),
+        channels=(COM,),
         engine_prefix=None,
         console="Inventor.exe /S",
         formats=("ipt", "iam", "idw", "dwg"),
@@ -83,7 +86,7 @@ PRODUCTS = {
         refusal_names=(DESKTOP_PIPE, COM)),
     "3dsmax": Product(
         key="3dsmax", name="3ds Max",
-        channels=(DESKTOP_PIPE, DA),
+        channels=(DA,),
         engine_prefix="3dsMaxIO",
         console="3dsmaxbatch.exe",
         formats=("max", "fbx", "obj"),
@@ -91,7 +94,7 @@ PRODUCTS = {
         refusal_names=(DESKTOP_PIPE, DA)),
     "fusion": Product(
         key="fusion", name="Fusion",
-        channels=(DESKTOP_PIPE,),
+        channels=(),
         engine_prefix=None,
         console=None,
         formats=("f3d", "step", "iges"),
@@ -100,7 +103,7 @@ PRODUCTS = {
         refusal_names=(DESKTOP_PIPE,)),
     "navisworks": Product(
         key="navisworks", name="Navisworks",
-        channels=(DESKTOP_PIPE,),
+        channels=(),
         engine_prefix=None,
         console="Roamer.exe -Open",
         formats=("nwd", "nwc", "nwf"),
@@ -109,7 +112,7 @@ PRODUCTS = {
         refusal_names=(DESKTOP_PIPE,)),
     "robot": Product(
         key="robot", name="Robot Structural Analysis",
-        channels=(DESKTOP_PIPE,),
+        channels=(),
         engine_prefix=None,
         console=None,
         formats=("rtd", "smxx"),
@@ -118,7 +121,7 @@ PRODUCTS = {
         refusal_names=(DESKTOP_PIPE,)),
     "plant3d": Product(
         key="plant3d", name="Plant 3D",
-        channels=(DESKTOP_PIPE,),
+        channels=(),
         engine_prefix=None,
         console=None,
         formats=("dwg",),

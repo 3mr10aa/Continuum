@@ -120,3 +120,21 @@ Long-running ingestion and agent handlers emit MCP progress updates. Text ingest
 `web_fetch` now resolves each redirect hop, rejects non-global IPs, and pins the request URL to a validated IP while preserving the original `Host` header and TLS SNI. The client does not trust environment proxy settings, avoiding proxy-based loss of the connection pin. DNS and transport behavior are covered by fake-transport tests.
 
 **Phase 4 verification:** `92 passed` with the supplied local test environment, including all 77 inherited tests and 15 Phase 4 tests. The official `mcp` SDK was not installable because DNS resolution for package indexes failed. Consequently, FastMCP startup and the required real SDK client/STDIO transcript remain NOT TESTED; do not treat the MCP protocol integration as production-certified until that gate is run in a network-enabled environment. See `docs/reports/PHASE-4-IMPLEMENTATION-REPORT.md` for the evidence ledger and exact install errors.
+
+## The provider key store, and the one platform that has none
+
+Provider keys are written to one encrypted file per machine
+(`$CONTINUUM_KEY_STORE_DIR/provider_keys.bin`). On Windows the file is protected with DPAPI, which
+is what the installer ships and what needs no warning or setting from anyone.
+
+On a machine with no protected key store - Linux, or a Windows install with no DPAPI - the store
+refuses at startup rather than writing keys in the clear:
+
+    KeyStoreError: No protected key store on this platform; set CONTINUUM_ALLOW_PLAINTEXT_KEYS=1
+    to accept plaintext with a warning.
+
+The refusal is deliberate: a key file in plaintext is the person's credentials on disk, and a silent
+fallback would hide that. `CONTINUUM_ALLOW_PLAINTEXT_KEYS=1` accepts plaintext on purpose, and the
+store then reports `protection='plaintext-fallback'` in its repr so nothing has to guess which mode
+it is in. The local API does not start without a store; the stdio MCP surface continues and the
+shell reports the platform as unreachable.

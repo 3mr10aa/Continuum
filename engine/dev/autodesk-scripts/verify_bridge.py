@@ -6,7 +6,7 @@ the bridge status in RUNBOOK.md stays UNVERIFIED (enforced by tests).
 Exit code 0 only if every check passed."""
 import json, platform, sys, time
 from pathlib import Path
-ROOT = Path(__file__).resolve().parents[1]; sys.path.insert(0, str(ROOT))
+ROOT = Path(__file__).resolve().parents[2]; sys.path.insert(0, str(ROOT))
 from autodesk_mcp import local, model as M
 
 checks, ev = [], {"started": time.strftime("%Y-%m-%dT%H:%M:%S"), "host": platform.platform()}

@@ -19,7 +19,9 @@ from . import model_listing
 from .orchestration.panel import ModelSpec, RunNotDecidable, RunStopped
 from .orchestration.arena import Arena
 
-VERSION = "0.1.0"
+from .version import app_version
+
+VERSION = app_version()
 CODES = {PermissionDenied: (403, "permission_denied"), KeyError: (404, "not_found"),
          KeyStoreError: (503, "keystore_unavailable")}
 

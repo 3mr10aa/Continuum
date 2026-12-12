@@ -4,7 +4,7 @@ Writes real outputs to examples/demo_output/ — RUNBOOK.md quotes them.
 """
 import json, os, sys, tempfile
 from pathlib import Path
-ROOT = Path(__file__).resolve().parents[1]; sys.path.insert(0, str(ROOT))
+ROOT = Path(__file__).resolve().parents[2]; sys.path.insert(0, str(ROOT))
 os.environ.setdefault("AUTODESK_MCP_HOME", tempfile.mkdtemp())
 from autodesk_mcp import server, dxf, model as M
 from autodesk_mcp.aps import APS, FakeTransport

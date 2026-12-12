@@ -1,0 +1,566 @@
+{
+ "schema": "csi-tree/1",
+ "scope": "CSI MasterFormat (50-division system): division list (level 1) only. Sections (levels 2-4) are NOT loaded - see sections_status.",
+ "sources": {
+  "S1": {
+   "kind": "secondary_web",
+   "name": "Wikipedia article '50 Divisions'",
+   "url": "https://en.wikipedia.com/wiki/50_Divisions",
+   "read_via": "WebFetch tool, stored copy retrieved 2026-09-04 03:29 UTC",
+   "states_edition": "2018 Edition (page calls it the latest officially released)",
+   "caveat": "Secondary source; not CSI itself."
+  },
+  "S2": {
+   "kind": "secondary_web",
+   "name": "WBDG SpecsIntact help page 'CSI MasterFormat'",
+   "url": "https://www.wbdg.org/tools/specsintact/Help/SIGeneral/CSIMasterFormat.htm",
+   "read_via": "WebFetch tool, retrieval time not reported",
+   "states_edition": "2004 revision (older)",
+   "caveat": "Older edition; shows more numbers as reserved."
+  }
+ },
+ "edition_caveat": "CSI's own site (https://www.csiresources.org/standards/masterformat2026) lists MasterFormat 2026, available through CSI Dynamic Standards. Neither S1 nor S2 is that edition, so any division here may differ from the current official list.",
+ "sections_status": {
+  "loaded": false,
+  "reason": "No machine-readable copy of the official numbers-and-titles list was reachable from this build environment: the shell has no internet access, and the page-fetch tool declined to reproduce the standard's entries verbatim (tested on the 2016 numbers-and-titles PDF and on Division 03). Titles recalled from memory were not entered, because they would have no nameable source.",
+  "how_to_load": "Obtain the official numbers-and-titles list under your CSI licence, then run: python scripts/csi_import.py <file> --edition <edition name>"
+ },
+ "divisions": [
+  {
+   "number": "00",
+   "title": "Procurement and Contracting Requirements",
+   "status": "titled",
+   "confidence": "both_sources_agree",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "01",
+   "title": "General Requirements",
+   "status": "titled",
+   "confidence": "both_sources_agree",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "02",
+   "title": "Existing Conditions",
+   "status": "titled",
+   "confidence": "both_sources_agree",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "03",
+   "title": "Concrete",
+   "status": "titled",
+   "confidence": "both_sources_agree",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "04",
+   "title": "Masonry",
+   "status": "titled",
+   "confidence": "both_sources_agree",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "05",
+   "title": "Metals",
+   "status": "titled",
+   "confidence": "both_sources_agree",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "06",
+   "title": "Wood, Plastics, and Composites",
+   "status": "titled",
+   "confidence": "both_sources_agree",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "07",
+   "title": "Thermal and Moisture Protection",
+   "status": "titled",
+   "confidence": "both_sources_agree",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "08",
+   "title": "Openings",
+   "status": "titled",
+   "confidence": "both_sources_agree",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "09",
+   "title": "Finishes",
+   "status": "titled",
+   "confidence": "both_sources_agree",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "10",
+   "title": "Specialties",
+   "status": "titled",
+   "confidence": "both_sources_agree",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "11",
+   "title": "Equipment",
+   "status": "titled",
+   "confidence": "both_sources_agree",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "12",
+   "title": "Furnishings",
+   "status": "titled",
+   "confidence": "both_sources_agree",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "13",
+   "title": "Special Construction",
+   "status": "titled",
+   "confidence": "both_sources_agree",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "14",
+   "title": "Conveying Equipment",
+   "status": "titled",
+   "confidence": "both_sources_agree",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "15",
+   "title": "Plumbing + HVAC",
+   "status": "disputed",
+   "confidence": "sources_conflict_on_existence",
+   "sources": [
+    "S1",
+    "S2"
+   ],
+   "conflict": {
+    "S1": "Plumbing + HVAC",
+    "S2": "reserved for future expansion"
+   },
+   "note": "S1 lists a title, S2 lists the number as reserved. Existence of this division in the current edition is NOT confirmed."
+  },
+  {
+   "number": "16",
+   "title": "Electrical + Lighting",
+   "status": "disputed",
+   "confidence": "sources_conflict_on_existence",
+   "sources": [
+    "S1",
+    "S2"
+   ],
+   "conflict": {
+    "S1": "Electrical + Lighting",
+    "S2": "reserved for future expansion"
+   },
+   "note": "S1 lists a title, S2 lists the number as reserved. Existence of this division in the current edition is NOT confirmed."
+  },
+  {
+   "number": "17",
+   "title": null,
+   "status": "reserved",
+   "confidence": "both_sources_say_reserved",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "18",
+   "title": null,
+   "status": "reserved",
+   "confidence": "both_sources_say_reserved",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "19",
+   "title": null,
+   "status": "reserved",
+   "confidence": "both_sources_say_reserved",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "20",
+   "title": "Mechanical Support",
+   "status": "disputed",
+   "confidence": "sources_conflict_on_existence",
+   "sources": [
+    "S1",
+    "S2"
+   ],
+   "conflict": {
+    "S1": "Mechanical Support",
+    "S2": "reserved for future expansion"
+   },
+   "note": "S1 lists a title, S2 lists the number as reserved. Existence of this division in the current edition is NOT confirmed."
+  },
+  {
+   "number": "21",
+   "title": "Fire Suppression",
+   "status": "titled",
+   "confidence": "both_sources_agree",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "22",
+   "title": "Plumbing",
+   "status": "titled",
+   "confidence": "both_sources_agree",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "23",
+   "title": "Heating Ventilating and Air Conditioning",
+   "status": "titled",
+   "confidence": "sources_differ_on_wording",
+   "sources": [
+    "S1",
+    "S2"
+   ],
+   "title_variants": {
+    "S1": "Heating Ventilating and Air Conditioning",
+    "S2": "Heating, Ventilating, and Air Conditioning (HVAC)"
+   },
+   "note": "Title wording differs between sources; which one is the current official wording is NOT confirmed. 'title' holds the S1 wording."
+  },
+  {
+   "number": "24",
+   "title": null,
+   "status": "reserved",
+   "confidence": "both_sources_say_reserved",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "25",
+   "title": "Integrated Automation",
+   "status": "titled",
+   "confidence": "both_sources_agree",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "26",
+   "title": "Electrical",
+   "status": "titled",
+   "confidence": "both_sources_agree",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "27",
+   "title": "Communications",
+   "status": "titled",
+   "confidence": "both_sources_agree",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "28",
+   "title": "Electronic Safety and Security",
+   "status": "titled",
+   "confidence": "both_sources_agree",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "29",
+   "title": null,
+   "status": "reserved",
+   "confidence": "both_sources_say_reserved",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "30",
+   "title": null,
+   "status": "reserved",
+   "confidence": "both_sources_say_reserved",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "31",
+   "title": "Earthwork",
+   "status": "titled",
+   "confidence": "both_sources_agree",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "32",
+   "title": "Exterior Improvements",
+   "status": "titled",
+   "confidence": "both_sources_agree",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "33",
+   "title": "Utilities",
+   "status": "titled",
+   "confidence": "both_sources_agree",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "34",
+   "title": "Transportation",
+   "status": "titled",
+   "confidence": "both_sources_agree",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "35",
+   "title": "Waterways and Marine Construction",
+   "status": "titled",
+   "confidence": "sources_differ_on_wording",
+   "sources": [
+    "S1",
+    "S2"
+   ],
+   "title_variants": {
+    "S1": "Waterways and Marine Construction",
+    "S2": "Waterway and Marine Construction"
+   },
+   "note": "Title wording differs between sources; which one is the current official wording is NOT confirmed. 'title' holds the S1 wording."
+  },
+  {
+   "number": "36",
+   "title": null,
+   "status": "reserved",
+   "confidence": "both_sources_say_reserved",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "37",
+   "title": null,
+   "status": "reserved",
+   "confidence": "both_sources_say_reserved",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "38",
+   "title": null,
+   "status": "reserved",
+   "confidence": "both_sources_say_reserved",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "39",
+   "title": null,
+   "status": "reserved",
+   "confidence": "both_sources_say_reserved",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "40",
+   "title": "Process Interconnections",
+   "status": "titled",
+   "confidence": "both_sources_agree",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "41",
+   "title": "Material Processing and Handling Equipment",
+   "status": "titled",
+   "confidence": "both_sources_agree",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "42",
+   "title": "Process Heating, Cooling, and Drying Equipment",
+   "status": "titled",
+   "confidence": "both_sources_agree",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "43",
+   "title": "Process Gas and Liquid Handling, Purification and Storage Equipment",
+   "status": "titled",
+   "confidence": "sources_differ_on_wording",
+   "sources": [
+    "S1",
+    "S2"
+   ],
+   "title_variants": {
+    "S1": "Process Gas and Liquid Handling, Purification and Storage Equipment",
+    "S2": "Process Gas and Liquid Handling, Purification, and Storage Equipment"
+   },
+   "note": "Title wording differs between sources; which one is the current official wording is NOT confirmed. 'title' holds the S1 wording."
+  },
+  {
+   "number": "44",
+   "title": "Pollution Control Equipment",
+   "status": "titled",
+   "confidence": "sources_differ_on_wording",
+   "sources": [
+    "S1",
+    "S2"
+   ],
+   "title_variants": {
+    "S1": "Pollution Control Equipment",
+    "S2": "Pollution and Waste Control Equipment"
+   },
+   "note": "Title wording differs between sources; which one is the current official wording is NOT confirmed. 'title' holds the S1 wording."
+  },
+  {
+   "number": "45",
+   "title": "Industry-Specific Manufacturing Equipment",
+   "status": "titled",
+   "confidence": "both_sources_agree",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "46",
+   "title": "Water and Wastewater Equipment",
+   "status": "titled",
+   "confidence": "both_sources_agree",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "47",
+   "title": null,
+   "status": "reserved",
+   "confidence": "both_sources_say_reserved",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "48",
+   "title": "Electrical Power Generation",
+   "status": "titled",
+   "confidence": "both_sources_agree",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  },
+  {
+   "number": "49",
+   "title": null,
+   "status": "reserved",
+   "confidence": "both_sources_say_reserved",
+   "sources": [
+    "S1",
+    "S2"
+   ]
+  }
+ ],
+ "sections": []
+}

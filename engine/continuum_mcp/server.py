@@ -1,5 +1,7 @@
 """Canonical official-SDK MCP server plus legacy protocol compatibility exports."""
 from __future__ import annotations
+
+from .version import app_version
 import json
 import os
 import asyncio
@@ -663,6 +665,13 @@ def create_mcp_server():
         mcp._mcp_server.instructions=build_instructions(offered)
     except Exception:
         pass  # an older FastMCP: keep the instructions built at construction
+    # serverInfo reports the application's version. FastMCP has no version parameter in this SDK,
+    # and the low-level server falls back to the SDK's own version when this is None - which is how
+    # a client came to be told 1.30.0 for an application that is 0.2.0.
+    try:
+        mcp._mcp_server.version = app_version()
+    except AttributeError:
+        pass
     return mcp
 
 

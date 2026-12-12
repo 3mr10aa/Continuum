@@ -13,28 +13,22 @@ import re
 # Known engine id per release; anything else is resolved from the live engine list.
 AUTOCAD_YEAR_TO_ENGINE = {2024: "24_3", 2025: "25_0", 2026: "25_1"}
 
-PRODUCTS = {
-    "autocad":  {"engine_prefix": "Autodesk.AutoCAD", "channels": ["cloud", "data"],
-                 "inputs": [".dwg", ".dxf"], "console": "accoreconsole.exe",
-                 "notes": "Scripts (.scr/AutoLISP) run without an appbundle; .NET via appbundle."},
-    "revit":    {"engine_prefix": "Autodesk.Revit", "channels": ["cloud", "data"],
-                 "inputs": [".rvt", ".rfa", ".rte", ".json"], "console": "revitcoreconsole.exe",
-                 "notes": "Requires a DB-only appbundle (no UI, no ActiveView)."},
-    "inventor": {"engine_prefix": "Autodesk.Inventor", "channels": ["cloud", "data"],
-                 "inputs": [".ipt", ".iam", ".idw"], "console": "InventorCoreConsole.exe",
-                 "notes": "One appbundle per activity."},
-    "3dsmax":   {"engine_prefix": "Autodesk.3dsMax", "channels": ["cloud", "data"],
-                 "inputs": [".max"], "console": "3dsmaxbatch.exe", "notes": "MAXScript/Python."},
-    "fusion":   {"engine_prefix": "Autodesk.Fusion", "channels": ["cloud", "data"],
-                 "inputs": [], "console": None, "notes": "TypeScript scripts; needs 3LO token."},
-    "civil3d":  {"engine_prefix": None, "channels": ["data", "local"], "inputs": [".dwg"],
-                 "notes": "No Automation engine. Geometry readable via AutoCAD engine/Model Derivative; "
-                          "corridors/alignments need the local add-in bridge."},
-    "navisworks": {"engine_prefix": None, "channels": ["data", "local"], "inputs": [".nwd", ".nwc"],
-                   "notes": "Read via Model Derivative; clash detective needs local bridge."},
-    "robot":    {"engine_prefix": None, "channels": ["local"], "inputs": [".rtd"],
-                 "notes": "Structural analysis via Robot API on desktop only."},
-}
+# One map, one owner: this is a view of continuum_mcp.products, not a second table. The table that
+# used to live here listed "local" for products with no local call path and called it planned in a
+# docstring, which is the same defect in a different place: a flag that reads as a capability.
+def _view() -> dict:
+    from ....products import PRODUCTS as declared
+    view = {}
+    for key, product in declared.items():
+        view[key] = {"engine_prefix": product.engine_prefix,
+                     "channels": list(product.channels),
+                     "inputs": ["." + one for one in product.formats],
+                     "console": product.console,
+                     "notes": product.cannot}
+    return view
+
+
+PRODUCTS = _view()
 
 
 def resolve_engine(product: str, year: int | None, available: list[str]) -> str:
