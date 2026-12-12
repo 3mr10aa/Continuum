@@ -671,6 +671,18 @@ def slim(payload):
 def tool_dwg_inspect(arguments):
     dwg = arguments.get("dwg_path", "")
     dump = arguments.get("dump_path") or (os.path.splitext(dwg)[0] + ".dump.json")
+    # A product that can read the drawing itself supplies a reader, and this is the whole contract
+    # with it: hand it the path, answer with what it returns. The engine does not know what a
+    # reader is beyond this call - it does not know AutoCAD from Revit, and it must not learn. With
+    # no reader, or with a reader that is not callable, the route answers exactly as it did before.
+    reader = getattr(ARGS, "reader", None)
+    if callable(reader):
+        result = reader(dwg)
+        if isinstance(result, dict):
+            result.setdefault("dump", dump)
+            return result
+        return {"status": "failed", "code": "READER_ANSWERED_NOTHING",
+                "message": "the reader for this route returned no result for " + str(dwg)}
     result = run_job("inspect", dwg, dump=dump)
     if result.get("status") == "ok":
         result["dump"] = dump
