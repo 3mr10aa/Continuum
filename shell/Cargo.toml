@@ -35,6 +35,12 @@ iced = { version = "0.14", default-features = false, features = ["wgpu", "advanc
 [target.'cfg(windows)'.dependencies.raw-window-handle]
 version = "0.6"
 
+# The exe must carry his icon. winres compiles the .ico into the PE resources;
+# it is Windows-only, so it is a build dependency for the Windows target alone
+# and a Linux build of this tree never pulls it in.
+[target.'cfg(windows)'.build-dependencies]
+winres = "0.1"
+
 [profile.release]
 opt-level = "z"
 lto = true

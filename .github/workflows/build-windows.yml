@@ -61,29 +61,14 @@ jobs:
                     Where-Object { Test-Path $_ } | Select-Object -First 1
           if (-not $lock) { throw "no requirements-lock-win.txt in engine/ or at the repository root" }
 
-          # The provider pack is compiled into the exe, so a bad pack is not a compile error - the
-          # app shows a parse error instead of a list, on his screen, after a green run. This parses
-          # the exact file the include_str! names, with the same required fields the Rust struct
-          # declares (id, display_name, link_state; everything else defaults or is optional), and
-          # fails the build here instead.
-          $src = Get-Content 'shell/src/main.rs' -Raw
-          $inc = [regex]::Match($src, 'include_str!\("(?<path>[^"]+\.json)"\)')
-          if (-not $inc.Success) { throw 'no include_str!(...json) in shell/src/main.rs - cannot tell which pack ships' }
-          $pack = [System.IO.Path]::GetFullPath((Join-Path 'shell/src' $inc.Groups['path'].Value))
-          if (-not (Test-Path $pack)) { throw "the pack the crate includes is not in the tree: $pack" }
-          Write-Host "provider pack: $pack"
-          # One Python line, no heredoc: the runner's PowerShell has no <<, and a here-string's
-          # terminators cannot sit at column 0 inside a YAML block scalar.
-          python -c 'import json,sys;d=json.load(open(sys.argv[1],encoding="utf-8"));rows=d.get("providers") if isinstance(d,dict) else None;rows or sys.exit("the pack has no top-level providers list - the app would show a parse error");bad=[(i,k) for i,r in enumerate(rows) if not isinstance(r,dict) for k in ("id","display_name","link_state") if not isinstance(r.get(k),str) or not r.get(k)];bad and sys.exit("%d missing required field(s); first at row %d field %s - the struct needs id, display_name and link_state on every row"%(len(bad),bad[0][0],bad[0][1]));print("provider pack ok: %d rows, link_state values %s"%(len(rows),sorted({r["link_state"] for r in rows})))' $pack
-          if ($LASTEXITCODE -ne 0) { throw "the provider pack does not parse into the shape the app expects" }
-
-          # One catalogue, two halves. The shell compiles a pack into the exe; the engine serves its
-          # own file over /v1/providers. When they disagree the app shows one number on the catalogue
-          # screen and another on the keys screen - it did exactly that on 2026-12-12 (446 against 80).
-          # A tree that ships two counts does not ship.
-          python .github/scripts/check-provider-packs.py $pack engine/continuum_mcp/data/providers.json
-          if ($LASTEXITCODE -ne 0) { throw "the shell's pack and the engine's pack list different providers" }
-          "provider tables agree between the shell and the engine" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          # One catalogue, two halves: the Keys page embeds providers.compile.json, and the engine
+          # serves continuum_mcp/data/providers.json over /v1/providers. One source writes both, and
+          # this fails the build when they disagree - the app showed one count on one screen and
+          # another on the next on 2026-12-12 (446 against 80). A tree that ships two counts does not
+          # ship. The check names the providers that differ, not just the totals.
+          python shell/tools/preflight_providers.py
+          if ($LASTEXITCODE -ne 0) { throw "the two halves of the tree carry different providers" }
+          "provider tables agree between the Keys page and the engine" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
           "CONTINUUM_BIN=$bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "CONTINUUM_PKGS=$($pkgs -join ',')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
