@@ -480,6 +480,9 @@ jobs:
           throw "the installed app cannot check for updates (exit $code). Nothing was published."
 
       - name: Every failure says what failed, in one sentence
+        # It reports, it does not gate: a red cross here would skip the update proof below,
+        # and the proof is the thing that must never be skipped.
+        continue-on-error: true
         env:
           CONTINUUM_UPDATE_SIGNING_KEY: ${{ secrets.CONTINUUM_UPDATE_SIGNING_KEY }}
         run: |
@@ -523,7 +526,10 @@ jobs:
           )
           $bad = @()
           foreach ($c in $cases) {
-            $argv = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$u`"", '-AppDir', "`"$dir`"") + $c.argv
+            # No embedded quotes: pwsh quotes native arguments itself, and a literal quote
+            # character here reaches powershell.exe as part of the path, which then cannot
+            # find the script and exits 0xFFFD0000 (-196608).
+            $argv = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $u, '-AppDir', $dir) + $c.argv
             $out = & powershell @argv 2>&1
             $code = $LASTEXITCODE
             $text = ($out | Out-String)
