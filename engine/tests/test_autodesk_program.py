@@ -133,16 +133,45 @@ class ProgramOnOneSurfaceTests(unittest.TestCase):
         asking = {name for name, kind in AUTODESK_TOOLS.items() if kind == "mutate"}
         self.assertLessEqual(set(program.mcp.audit_tools), asking)
 
-    def test_a_write_asks_the_same_questions_a_platform_write_asks(self):
+    def _granted(self):
+        """A key that allows this write, as the local grant command would write it."""
+        import tempfile
+        from continuum_mcp.programs.autodesk import gate
+        home = tempfile.mkdtemp(prefix="autodesk-grant-")
+        gate.plan_gate().write_key(home, ["geometry_to_model"], targets=["*"])
+        return home
+
+    @staticmethod
+    def _plan(tool="geometry_to_model"):
+        return {"plan_version": 1, "plan_id": "plan-1",
+                "steps": [{"id": 1, "command": tool, "target": "", "args": {}}]}
+
+    def test_a_write_with_no_plan_is_refused_before_it_asks_anything(self):
         answer = self.tools["geometry_to_model"](entities=ROOM)
-        self.assertEqual(answer["status"], "needs_answers")
+        self.assertEqual(answer["status"], "refused")
+        self.assertEqual(answer["code"], "NO_PLAN", answer)
+
+    def test_a_write_asks_the_same_questions_a_platform_write_asks(self):
+        from continuum_mcp.programs.autodesk import gate
+        previous, gate.HOME = gate.HOME, self._granted()
+        try:
+            answer = self.tools["geometry_to_model"](entities=ROOM, plan=self._plan())
+        finally:
+            gate.HOME = previous
+        self.assertEqual(answer["status"], "needs_answers", answer)
         self.assertEqual(answer["tool"], "geometry_to_model")
         self.assertTrue(answer["questions"])
 
     def test_answering_the_question_runs_the_call(self):
-        first = self.tools["geometry_to_model"](entities=ROOM)
-        result = self.tools["geometry_to_model"](entities=ROOM, ticket=first["ticket"],
-                                                 answers={"entities": "yes"})
+        from continuum_mcp.programs.autodesk import gate
+        previous, gate.HOME = gate.HOME, self._granted()
+        try:
+            first = self.tools["geometry_to_model"](entities=ROOM, plan=self._plan())
+            result = self.tools["geometry_to_model"](entities=ROOM, plan=self._plan(),
+                                                     ticket=first["ticket"],
+                                                     answers={"entities": "yes"})
+        finally:
+            gate.HOME = previous
         self.assertEqual(result["model"]["schema"], "canonical-bim/1")
         self.assertIn("summary", result)
 

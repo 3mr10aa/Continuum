@@ -36,6 +36,11 @@ AUTODESK_TOOLS: dict[str, str] = {
 #: The names in the order the program registers them, for the instructions builder and tests.
 PROGRAM_TOOLS = list(_server.mcp.tools)
 
+#: Where this program keeps its own state, set once when the program registers. The write key
+#: lives here, and only a local action writes it.
+HOME = None
+
+
 #: The application's collector, set once when the program registers. One application, one
 #: collector: a call from any program lands in the same record.
 _collector = None
@@ -116,17 +121,83 @@ def call_tool(name: str, arguments: dict) -> dict:
     return payload
 
 
+def plan_gate():
+    """The application's plan gate: one gate for every write, whichever program asks."""
+    from ...drawing import plan_gate as _gate
+    return _gate()
+
+
+def check_write_plan(name: str, arguments: dict):
+    """A write from this program needs a plan and a key, exactly like a drawing write.
+
+    The gate is the application's, not this program's: the five checks, the plan record and the
+    key format all come from continuum_mcp.drawing.legacy.plan, so a write cannot be gated more
+    loosely here than it is there. What this adds is the two things a plan for this program has to
+    name - the tool as the step's command, and the target the step will touch - because these
+    tools write to files, to a cloud account and to the program's own store rather than to a
+    drawing copy.
+
+    Returns None when the write may proceed, or the refusal to answer with.
+    """
+    gate = plan_gate()
+    plan = arguments.get("plan")
+    if not isinstance(plan, dict):
+        return gate.refusal("NO_PLAN", command=name)
+    if plan.get("plan_version") != gate.PLAN_VERSION:
+        return gate.refusal("PLAN_UNREADABLE",
+                            got="plan_version " + repr(plan.get("plan_version")))
+    steps = [one for one in (plan.get("steps") or [])
+             if isinstance(one, dict) and one.get("command") == name]
+    if not steps:
+        return gate.refusal("PLAN_STEP_MISSING", command=name,
+                            steps=", ".join(str(one.get("command"))
+                                            for one in (plan.get("steps") or [])))
+    step = steps[0]
+    target = str(step.get("target") or "")
+    key = gate.load_key(HOME) if HOME else None
+    if key is None:
+        return gate.refusal("OUTSIDE_KEY", step=step.get("id"), command=name,
+                            expected=name,
+                            got="no key at " + str(HOME) + ", so nothing is allowed to write")
+    commands = [str(one) for one in (key.get("commands") or [])]
+    if name not in commands:
+        return gate.refusal("OUTSIDE_KEY", step=step.get("id"), command=name,
+                            expected=", ".join(commands) or "at least one command",
+                            got="a key without " + name)
+    targets = [str(one) for one in (key.get("targets") or [])]
+    if targets and "*" not in targets and target:
+        if not any(target.lower().startswith(one.lower().rstrip("\\/")) for one in targets):
+            return gate.refusal("OUTSIDE_KEY", step=step.get("id"), command=name,
+                                expected="a key whose targets include " + target,
+                                got="a key for " + ", ".join(targets))
+    return None
+
+
 def dispatch(name: str, arguments: dict, *, ticket: str = "", answers: dict | None = None) -> dict:
     """One call: check the arguments, open the question if it writes, run it, record it."""
     collector = _collector
     spec = spec_of(name)
     kind = AUTODESK_TOOLS[name]
-    arguments = {key: value for key, value in arguments.items() if value is not None}
+    # The plan is what the gate checks, not something a person is asked to confirm: a question
+    # "run with plan = {...}?" is noise in front of the one thing the caller must already hold.
+    # It is read here, before it is dropped from the arguments the ticket and the tool see.
+    plan_arguments = dict(arguments or {})
+    arguments = {key: value for key, value in arguments.items()
+                 if value is not None and key not in ("plan", "plan_digest")}
     missing = [field for field in (spec.get("inputSchema") or {}).get("required", [])
                if field not in arguments]
     if missing:
         raise ValueError(f"{name} needs {', '.join(missing)}")
     if kind == "mutate":
+        # A write from this program is gated like a drawing write: a plan first, then the key.
+        # Without this, this program was a write surface with no plan approval at all.
+        refusal = check_write_plan(name, plan_arguments)
+        if refusal is not None:
+            return refusal
+        # The ticket below is a confirmation the caller gives itself, recorded for the journal.
+        # It is not approval by a person: whoever calls answers their own question, and nothing in
+        # this package puts a human between the two. Read it as a record, never as consent. A real
+        # approval has to come from the machine - the bridge work owns that, not this.
         blocked = asks_first_open(tool=name, intent=arguments,
                                   questions=questions_for(spec, arguments), ticket=ticket,
                                   answers=answers)

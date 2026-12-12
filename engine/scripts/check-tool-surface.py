@@ -65,6 +65,17 @@ def main() -> int:
         if re.search(r"['\"]%s['\"]\s*:" % re.escape(parameter), body):
             problems.append(f"{tool!r} still lets the caller set {parameter!r}")
 
+    # Every write in the Autodesk program has to consult the plan gate. A write that reaches the
+    # program without one is the defect this check exists to keep out.
+    autodesk_gate = PACKAGE / "programs" / "autodesk" / "gate.py"
+    gate_text = autodesk_gate.read_text(encoding="utf-8") if autodesk_gate.exists() else ""
+    if "check_write_plan" not in gate_text:
+        problems.append("programs/autodesk/gate.py no longer has a write-plan check")
+    else:
+        dispatch = gate_text[gate_text.index("def dispatch("):]
+        if "check_write_plan(" not in dispatch.split("\ndef ")[0]:
+            problems.append("the Autodesk dispatch no longer consults the plan gate for writes")
+
     for path in PACKAGE.rglob("*.py"):
         if "tests" in path.parts or path.name.startswith("test_"):
             continue
@@ -85,6 +96,7 @@ def main() -> int:
 
     print(f"tool surface: {len(bodies)} tools, none of them a raw-command or script runner")
     print("verification: model_verify takes no rules, lessons_record takes no verified flag")
+    print("writes: the Autodesk dispatch consults the plan gate before it asks anything")
     return 0
 
 

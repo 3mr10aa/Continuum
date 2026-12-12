@@ -45,10 +45,14 @@ _ANNOTATIONS = {"string": "str", "integer": "int", "number": "float",
                 "boolean": "bool", "object": "dict", "array": "list"}
 
 
-def _signature(name: str, parameters: list) -> str:
+def _signature(name: str, parameters: list, writes: bool = False) -> str:
     """One line when it fits, wrapped under the opening bracket when it does not."""
     head = "def " + function_name(name) + "("
     tokens = [field + ": " + annotation + " = None" for field, annotation in parameters]
+    if writes:
+        # A write carries its plan through the surface. Without this the gate could not be given
+        # the plan at all, and the tool would be a write nobody could gate.
+        tokens += ["plan: dict | None = None"]
     tokens += ['ticket: str = ""', "answers: dict | None = None"]
     indent = " " * len(head)
     lines, current = [], head
@@ -73,11 +77,14 @@ def render() -> str:
         pairs = ", ".join(repr(field) + ": " + field for field, _ in parameters)
         description = (spec.get("description") or "").replace('"""', "'''")
         parts.append(
-            "\n\n" + _signature(name, parameters) + "\n"
+            "\n\n" + _signature(name, parameters, writes=AUTODESK_TOOLS[name] == "mutate") + "\n"
             + '    """' + description + "\n\n"
             + "    " + AUTODESK_TOOLS[name] + " tool.\n"
             + '    """\n'
-            + "    return dispatch(" + repr(name) + ", {" + pairs + "}, ticket=ticket, answers=answers)\n"
+            + "    return dispatch(" + repr(name) + ", {" + pairs
+            + (", 'plan': plan" if (AUTODESK_TOOLS[name] == "mutate" and pairs) else
+               ("'plan': plan" if AUTODESK_TOOLS[name] == "mutate" else ""))
+            + "}, ticket=ticket, answers=answers)\n"
         )
     return "".join(parts)
 

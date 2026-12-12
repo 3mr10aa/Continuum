@@ -57,7 +57,7 @@ def autodesk_tool_table() -> list:
 
 
 def register_autodesk_tools(mcp, *, collector=None, home: str | None = None) -> list:
-    """Put the forty Autodesk tools on the application's one tool surface."""
+    """Put the Autodesk tools on the application's one tool surface."""
     import os
 
     if home:
@@ -67,6 +67,9 @@ def register_autodesk_tools(mcp, *, collector=None, home: str | None = None) -> 
     from . import surface
 
     gate.set_collector(collector)
+    # The write key lives in the program's home. It is written by the local grant command and by
+    # nothing else - not by a tool, not by the caller.
+    gate.HOME = os.environ.get("AUTODESK_MCP_HOME") or str(home or "")
     registered = []
     for spec in tool_table():
         name = spec["name"]

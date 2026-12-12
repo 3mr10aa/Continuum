@@ -235,6 +235,19 @@ def write_key(base, commands, targets=None, max_steps=None):
     return payload
 
 
+def revoke_key(base, command):
+    """Withdraw one command from the key, leaving the rest. Returns the key as it now stands."""
+    path = key_path(base)
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8") as handle:
+        payload = json.load(handle)
+    payload["commands"] = [one for one in (payload.get("commands") or []) if one != command]
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(payload, handle, indent=2)
+    return payload
+
+
 def build_plan_body(base, tool, arguments=None, drawing=None):
     """The plan body for one call, in the shape the five checks above expect.
 
