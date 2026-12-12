@@ -220,7 +220,6 @@ class ApiApp:
         out = {"ok": True, "provider": provider, "models": [], "error": ""}
         if not base:
             out["error"] = "no_api_base"
-            cache[provider] = (time.time(), out)
             return out
         try:
             import httpx
@@ -245,7 +244,11 @@ class ApiApp:
                     out["error"] = "empty_list"
         except Exception as exc:
             out["error"] = type(exc).__name__
-        cache[provider] = (time.time(), out)
+        # Only a real list is kept. A failure is not cached: a key stored a moment
+        # later must be able to answer without waiting five minutes for a stale
+        # "no key" to expire.
+        if out["models"]:
+            cache[provider] = (time.time(), out)
         return out
 
     def _probe_with_httpx(self, row: dict) -> dict:
