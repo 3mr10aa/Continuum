@@ -30,7 +30,11 @@ on:
       extra_notes:
         description: "Extra lines for the release notes (optional)"
         type: string
-        default: "" 
+        default: ""
+      prove_update:
+        description: "Prove the update path against the published releases without publishing (used when a release was made another way)"
+        type: boolean
+        default: false
   push:
     branches: ['ci/installer-updater']
 
@@ -482,6 +486,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
           $u = Join-Path $dir 'update.ps1'
+          python -m pip install --disable-pip-version-check --quiet cryptography
           New-Item -ItemType Directory -Force -Path build | Out-Null
           [System.IO.File]::WriteAllText((Join-Path (Get-Location) 'build/key.pem'), ($env:CONTINUUM_UPDATE_SIGNING_KEY.TrimEnd() + "`n"), [System.Text.UTF8Encoding]::new($false))
 
@@ -593,7 +598,7 @@ jobs:
           "installer: $url" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: The installed app now asks the published feed again
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
+        if: ${{ github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.prove_update) }}
         run: |
           $ErrorActionPreference = 'Stop'
           $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
@@ -605,7 +610,7 @@ jobs:
           exit 0
 
       - name: Prove the update path - install the previous release, let it update itself
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
+        if: ${{ github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.prove_update) }}
         run: |
           $ErrorActionPreference = 'Stop'
           $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
