@@ -700,11 +700,17 @@ def tool_dwg_inspect(arguments):
             return {"status": "failed", "code": "READER_FAILED",
                     "message": "the reader for this route failed on " + str(dwg) + ": "
                                + type(failed).__name__ + ": " + str(failed)}
-        if isinstance(result, dict):
-            result.setdefault("dump", dump)
-            return result
-        return {"status": "failed", "code": "READER_ANSWERED_NOTHING",
-                "message": "the reader for this route returned no result for " + str(dwg)}
+        if not isinstance(result, dict):
+            return {"status": "failed", "code": "READER_ANSWERED_NOTHING",
+                    "message": "the reader for this route returned no result for " + str(dwg)}
+        # The read succeeded: the engine is the only party that knows that, so it says so. The
+        # reader's own payload travels inline under `dump` - this route writes nothing, and a read
+        # that names a file it never wrote is a write pretending not to be one.
+        answer = dict(result)
+        answer["status"] = "ok"
+        answer["code"] = "COMPLETE"
+        answer["dump"] = dict(result)
+        return answer
     result = run_job("inspect", dwg, dump=dump)
     if result.get("status") == "ok":
         result["dump"] = dump

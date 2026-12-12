@@ -49,9 +49,11 @@ class ReaderRouteTests(unittest.TestCase):
         self.calls = []
 
     def reader(self, path):
+        # The reader returns facts, not a verdict: stamping the verdict is the engine's job, because
+        # the engine is the only party that knows the call itself succeeded.
         self.calls.append(path)
-        return {"status": "ok", "code": "COMPLETE", "product": "autocad",
-                "route": "desktop-autocad", "layers": [{"name": "L1"}], "entities": []}
+        return {"product": "autocad", "route": "desktop-autocad",
+                "layers": [{"name": "L1"}], "entities": [{"type": "LINE", "layer": "L1"}]}
 
     def test_a_reader_route_answers_without_a_ticket_and_writes_nothing(self):
         registry = Registry()
@@ -59,7 +61,13 @@ class ReaderRouteTests(unittest.TestCase):
         before = snapshot(self.base)
         result = registry.tools["dwg.inspect"](arguments={"dwg_path": self.dwg})
         self.assertEqual(result.get("status"), "ok", result)
+        self.assertEqual(result.get("code"), "COMPLETE", result)
         self.assertEqual(self.calls, [self.dwg], "the reader was not called with the drawing")
+        # The dump travels inline. A read that names a file it never wrote is a write pretending
+        # not to be one, so the answer carries the payload and no path.
+        self.assertIsInstance(result.get("dump"), dict, result.get("dump"))
+        self.assertEqual(result["dump"].get("entities"), [{"type": "LINE", "layer": "L1"}])
+        self.assertEqual(result.get("layers"), [{"name": "L1"}])
         self.assertFalse(os.path.exists(os.path.join(self.base, "job.txt")), "a job file was written")
         self.assertFalse(os.path.exists(os.path.join(self.base, "runs")), "a run directory was written")
         self.assertEqual(snapshot(self.base), before, "the read route wrote something under base")
