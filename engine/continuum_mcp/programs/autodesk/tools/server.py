@@ -12,7 +12,7 @@ from .adapters import PRODUCTS, resolve_engine
 from .aps import APS
 from .protocol import MCPServer, ToolError
 
-__version__ = "0.3.0"
+from . import __version__  # one source: tools/version.txt
 mcp = MCPServer("autodesk-unified", __version__)
 _aps: APS | None = None
 
