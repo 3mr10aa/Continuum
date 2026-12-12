@@ -22,7 +22,7 @@ import plan as gate
 import questions as qpath
 
 PROTOCOL_VERSION = "2025-06-18"
-SERVER_INFO = {"name": "revit-dwg-seed", "version": "0.1.0"}
+SERVER_INFO = {"name": "revit-dwg-seed", "version": "0.1.0"}  # version-literal: ok - wire protocol version, not the product's
 
 ARGS = None
 
