@@ -142,6 +142,16 @@ def ask_or_continue(tool: str, intent: dict, questions: list, *, ticket: str = "
 _DEFAULT: QuestionBook | None = None
 
 
+def build_plan_body(**plan):
+    """The plan body a write is asked about, built by the engine that checks it.
+
+    The product layer asks this module for a plan body and refuses by name when there is none; the
+    body is engine state, so it comes from the gate's own builder and not from the caller.
+    """
+    from continuum_mcp.drawing import plan_gate
+    return plan_gate().build_plan_body(**plan)
+
+
 def default_book() -> QuestionBook:
     global _DEFAULT
     if _DEFAULT is None:

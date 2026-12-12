@@ -60,27 +60,43 @@ DRAWING_TOOLS = {
 }
 
 
+LEGACY_MODULE_NAME = "continuum_drawing_server"
+
+
 def _legacy():
     """Import the drawing server from its own directory, once.
 
-    Loaded by path, not by the bare name `server`: the application has its own `server.py` at the
-    tree root, and a bare import would hand back that module - which has no tool table - depending
-    on what else has already been imported.
+    Loaded by path, under a name of its own, for two reasons. The application has its own
+    `server.py` at the tree root, and a bare import would hand back that module - which has no tool
+    table - depending on what else has already been imported. And `revit_dwg_seed` belongs to the
+    product layer's drawing server, which registers these tools and answers the two product-specific
+    refusals; taking that name would hand back a module with no tool table, or hand the product
+    layer ours.
     """
-    if "revit_dwg_seed" in sys.modules:
-        return sys.modules["revit_dwg_seed"]
+    if LEGACY_MODULE_NAME in sys.modules:
+        return sys.modules[LEGACY_MODULE_NAME]
     path = str(LEGACY_DIR)
     if path not in sys.path:
         sys.path.insert(0, path)
-    spec = importlib.util.spec_from_file_location("revit_dwg_seed", LEGACY_DIR / "server.py")
+    spec = importlib.util.spec_from_file_location(LEGACY_MODULE_NAME, LEGACY_DIR / "server.py")
     module = importlib.util.module_from_spec(spec)
-    sys.modules["revit_dwg_seed"] = module
+    sys.modules[LEGACY_MODULE_NAME] = module
     try:
         spec.loader.exec_module(module)
     except Exception:
-        sys.modules.pop("revit_dwg_seed", None)
+        sys.modules.pop(LEGACY_MODULE_NAME, None)
         raise
     return module
+
+
+def plan_gate():
+    """The plan gate's own module, loaded by the same seam as the drawing server.
+
+    The gate is the engine's: it owns the five checks and the plan record. The product layer asks
+    for a plan body through here rather than assembling one, because a body it built would be
+    inventing the state the gate then checks.
+    """
+    return _legacy().gate
 
 
 def drawing_tool_table() -> list:

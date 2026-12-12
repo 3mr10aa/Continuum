@@ -128,47 +128,20 @@ def plan_source(base, drawing=None):
 
 
 def write_key(base, commands, targets=None, max_steps=None):
-    """Install a key that grants these commands, merging with one already there."""
-    path = os.path.join(base, "key.json")
-    payload = {"key_version": 1, "commands": [], "targets": [], "max_steps": max_steps}
-    if os.path.exists(path):
-        with open(path, encoding="utf-8") as handle:
-            payload.update(json.load(handle))
-    payload["commands"] = sorted(set(payload.get("commands") or []) | set(commands))
-    if targets:
-        payload["targets"] = sorted(set(payload.get("targets") or []) | set(targets))
-    with open(path, "w", encoding="utf-8") as handle:
-        json.dump(payload, handle, indent=2)
-    return payload
-
-
-def _file_identity(path):
-    with open(path, "rb") as handle:
-        payload = handle.read()
-    return {"path": os.path.abspath(path), "sha256": hashlib.sha256(payload).hexdigest(),
-            "size_bytes": len(payload)}
+    """Install a key that grants these commands. The gate owns the shape; this delegates."""
+    return plan.write_key(base, commands, targets=targets, max_steps=max_steps)
 
 
 def plan_body(base, command, arguments, window=600, drawing=None):
     """A plan for one call, in the shape the gate checks: key, copy, checkpoint, one step.
 
-    The gate still does the checking when the server receives it. This only builds the document,
-    because a fixture that is testing something else should not have to hand-write a plan.
+    The builder is the gate's own (plan.build_plan_body) because a plan body is engine state; this
+    keeps the fixture's older signature and the run.resume case, where the step works on the
+    drawing the run's manifest names rather than on the fixture's copy.
     """
-    source, copy = plan_source(base, drawing)
-    if not os.path.exists(source):
-        raise RuntimeError("no drawing at " + source + " to plan against")
-    checkpoint = os.path.join(base, "plan-copy.checkpoint.dwg")
-    with open(copy, "rb") as handle:
-        payload = handle.read()
-    with open(checkpoint, "wb") as handle:
-        handle.write(payload)
-    write_key(base, [command], targets=[os.path.dirname(copy)])
-    step_args = {key: value for key, value in (arguments or {}).items()
-                 if key not in ("plan", "plan_digest")}
-    if command in ("dwg.inspect", "model.build", "drawing.export"):
-        step_args["dwg_path"] = copy
+    body = plan.build_plan_body(base, command, arguments, drawing=drawing)
     if command == "run.resume":
+        step_args = body["steps"][0]["args"]
         record_path = os.path.join(base, "runs", str(step_args.get("run_id") or ""),
                                    "manifest.json")
         if os.path.exists(record_path):
@@ -176,20 +149,7 @@ def plan_body(base, command, arguments, window=600, drawing=None):
                 manifest = json.load(handle)
             if manifest.get("drawing"):
                 step_args["dwg_path"] = manifest["drawing"]
-    target = copy
-    if command == "model.build" and step_args.get("output"):
-        target = step_args["output"]
-    elif command == "drawing.export" and step_args.get("out_dir"):
-        target = step_args["out_dir"]
-    return {
-        "plan_version": 1,
-        "plan_id": uuid.uuid4().hex,
-        "source": _file_identity(source),
-        "target": {"path": copy, "kind": "copy"},
-        "checkpoint": {"kind": "file_copy", "path": checkpoint},
-        "steps": [{"id": 1, "command": command, "target": target, "args": step_args,
-                   "expected": "what this step is meant to produce"}],
-    }
+    return body
 
 
 def grant(server, base, command, arguments, window=600, drawing=None):

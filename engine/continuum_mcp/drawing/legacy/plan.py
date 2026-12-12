@@ -213,6 +213,84 @@ def plans_dir(base):
     return os.path.join(base, "plans")
 
 
+# ---------------------------------------------------------------- the body a question is asked about
+
+def write_key(base, commands, targets=None, max_steps=None):
+    """Record a key that grants these commands, merging with one already there.
+
+    The key is the permission ceiling, and item 3 owns it; this writes the shape it reads, in the
+    one place, so a caller preparing a plan does not write engine state by hand.
+    """
+    path = key_path(base)
+    payload = {"key_version": 1, "commands": [], "targets": [], "max_steps": max_steps}
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as handle:
+            payload.update(json.load(handle))
+    payload["commands"] = sorted(set(payload.get("commands") or []) | set(commands))
+    if targets:
+        payload["targets"] = sorted(set(payload.get("targets") or []) | set(targets))
+    os.makedirs(base, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(payload, handle, indent=2)
+    return payload
+
+
+def build_plan_body(base, tool, arguments=None, drawing=None):
+    """The plan body for one call, in the shape the five checks above expect.
+
+    A write is asked about before it happens, and the question is bound to a plan; this is that
+    plan. It commits to a copy of the drawing, to a checkpoint holding the copy's bytes, and to one
+    step naming the command and the target - and it records the command in the key at base, because
+    a plan is refused before it is read when the key does not cover it.
+
+    It assembles the document and prepares the copy and the checkpoint. It executes nothing: the
+    call still has to pass its ticket and all five checks when it arrives. The body belongs here
+    because it is engine state; a product layer that built one would be inventing what the gate
+    then checks.
+    """
+    if isinstance(drawing, dict):
+        drawing = drawing.get("path")
+    source = os.path.abspath(drawing or os.path.join(base, "input.dwg"))
+    if not os.path.isfile(source):
+        raise ValueError("no drawing at " + source + " to plan against")
+    os.makedirs(base, exist_ok=True)
+    copy = os.path.join(base, "plan-copy.dwg")
+    with open(source, "rb") as handle:
+        payload = handle.read()
+    with open(copy, "wb") as handle:
+        handle.write(payload)
+    checkpoint = os.path.join(base, "plan-copy.checkpoint.dwg")
+    with open(checkpoint, "wb") as handle:
+        handle.write(payload)
+    write_key(base, [tool], targets=[os.path.dirname(copy)])
+
+    step_args = {key: value for key, value in (arguments or {}).items()
+                 if key not in ("plan", "plan_digest")}
+    if tool in ("dwg.inspect", "model.build", "drawing.export"):
+        step_args["dwg_path"] = copy
+    target = copy
+    if tool == "model.build" and step_args.get("output"):
+        target = step_args["output"]
+    elif tool == "drawing.export" and step_args.get("out_dir"):
+        target = step_args["out_dir"]
+    return {
+        "plan_version": PLAN_VERSION,
+        "plan_id": _plan_id(),
+        "source": {"path": source, "sha256": sha256_file(source),
+                   "size_bytes": os.path.getsize(source)},
+        "target": {"path": copy, "kind": "copy"},
+        "checkpoint": {"kind": "file_copy", "path": checkpoint},
+        "steps": [{"id": 1, "command": tool, "target": target, "args": step_args,
+                   "expected": "what this step is meant to produce"}],
+    }
+
+
+def _plan_id():
+    """A plan's own name. A plan runs once, so two identical plans are still two plans."""
+    import uuid
+    return uuid.uuid4().hex
+
+
 def record_path(base, plan_digest):
     return os.path.join(plans_dir(base), str(plan_digest) + ".json")
 
