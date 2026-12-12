@@ -13,6 +13,7 @@ from urllib.parse import urlsplit, parse_qs
 
 from .security.permission import PermissionDenied, read_automation_words
 from .security.keystore import KeyStoreError
+from .security.redaction import redact
 from .instructions import FORMATTING_CONTRACT
 from .knowledge.hub import HubError, HubReader, hub_context
 from .config import settings
@@ -421,6 +422,9 @@ class ApiServer:
                 self.wfile.write(body)
 
             def _fail(self, code: int, err: str, message: str, extra: dict | None = None):
+                # The error path is a place a secret can surface too, so it is
+                # redacted like every other line that leaves the engine.
+                message = redact(str(message))
                 payload = {"ok": False, "error": {"code": err, "message": message}}
                 if extra:
                     payload.update(extra)
@@ -553,8 +557,12 @@ class ApiServer:
                     api_key = body.get("api_key") or body.get("key") or ""
                     stored = app.key_store.save(provider, api_key)
                     getattr(app, "_models_cache", {}).pop(provider, None)
-                    fingerprint = stored["fingerprint"]
-                    scheme = stored["fingerprint_scheme"]
+                    # A store that does not hand back a fingerprint must not turn a
+                    # successful save into a 404 at the worst moment: fall back to the
+                    # store's own reader, and to the store's own scheme name.
+                    fingerprint = stored.get("fingerprint") or app.key_store.fingerprint(provider)
+                    scheme = (stored.get("fingerprint_scheme")
+                              or getattr(app.key_store, "fingerprint_scheme", "sha256-8"))
                     state = app.key_states.record(provider, state="stored_unverified")
                     app.collector.record("key_saved", {"provider": provider,
                                                        "fingerprint": fingerprint, "scheme": scheme})
