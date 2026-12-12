@@ -5758,6 +5758,10 @@ struct App {
     // Microphone: the stream lives on its own thread (a cpal Stream is not Send),
     // so the app holds only the stop switch and the slot the result lands in.
     panel_open: bool,
+    // The window's own controls live on a strip at the window's top edge and are
+    // drawn only while the pointer is on that strip: no button ever sits over a
+    // word.
+    strip_hover: bool,
     panel_k: Anim,
     mic_on: bool,
     mic_started: Option<std::time::Instant>,
@@ -5987,6 +5991,7 @@ impl Default for App {
             keys_q: String::new(),
             log_q: String::new(),
             panel_open: true,
+            strip_hover: false,
             // The rail is part of the window now, so it starts out, not tucked away.
             panel_k: Anim::at(1.0),
             mic_on: false,
@@ -6150,6 +6155,7 @@ enum Msg {
     KeysQuery(String),
     LogQuery(String),
     AddClose,
+    StripHover(bool),
     AddNoop,
     KeyChecked(String, Result<serde_json::Value, String>),
     KeyIn(String),
@@ -6431,6 +6437,11 @@ impl App {
                 self.add_query.clear();
             }
             Msg::AddClose => self.add_open = false,
+            Msg::StripHover(v) => {
+                if self.strip_hover != v {
+                    self.strip_hover = v;
+                }
+            }
             Msg::AddNoop => {}
             Msg::AddQuery(v) => self.add_query = v,
             Msg::KeysFilter(i) => self.keys_filter = i,
@@ -10360,7 +10371,7 @@ fn field_val(v: &serde_json::Value) -> String {
                         .padding([5, 10])
                         .align_y(Alignment::Center)
                         .style(|_t: &Theme| container::Style {
-                            background: Some(Background::Color(FIELD_KEYED)),
+                            background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.28))),
                             border: Border {
                                 radius: R_FIELD.into(),
                                 width: 1.0,
@@ -10383,12 +10394,35 @@ fn field_val(v: &serde_json::Value) -> String {
                 )
             } else {
                 let id_open = id.clone();
+                // A field, not a button: the row's left end is the key's own place
+                // whether or not one is stored, and the faint line is the same
+                // invitation the stored value's dots occupy.
                 (
-                    button(say(&self.t("أضف مفتاح", "add a key"), 11.0))
-                        .padding([4, 10])
-                        .style(ghost_glass)
-                        .on_press(Msg::AddPick(id_open))
-                        .into()
+                    button(
+                        container(say_colored(
+                            &self.t("الصق المفتاح", "paste the key"),
+                            11.0,
+                            Color::from_rgba(G_MUTED_FG, G_MUTED_FG, G_MUTED_FG, 0.55),
+                        ))
+                        .width(Length::Fill)
+                        .height(Length::Fixed(28.0))
+                        .padding([5, 10])
+                        .align_y(Alignment::Center)
+                        .style(|_t: &Theme| container::Style {
+                            background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.28))),
+                            border: Border {
+                                radius: R_FIELD.into(),
+                                width: 1.0,
+                                color: FIELD_EDGE,
+                            },
+                            ..Default::default()
+                        }),
+                    )
+                    .padding(0)
+                    .width(Length::Fill)
+                    .style(bare)
+                    .on_press(Msg::AddPick(id_open))
+                    .into()
                 )
             };
             let mut ctl: Vec<Element<'a, Msg>> = Vec::new();
@@ -12891,9 +12925,21 @@ fn field_val(v: &serde_json::Value) -> String {
         // eye reads at the window's right edge.
         let header = row![
             Space::new().width(Length::Fill),
-            win_btn("✕", 2),
-            win_btn("□", 1),
-            win_btn("—", 0),
+            if self.strip_hover {
+                win_btn("✕", 2)
+            } else {
+                Space::new().width(0).into()
+            },
+            if self.strip_hover {
+                win_btn("□", 1)
+            } else {
+                Space::new().width(0).into()
+            },
+            if self.strip_hover {
+                win_btn("—", 0)
+            } else {
+                Space::new().width(0).into()
+            },
         ]
         .spacing(2)
         .align_y(Alignment::Center);
@@ -12957,15 +13003,19 @@ fn field_val(v: &serde_json::Value) -> String {
 
         let panel_k = self.panel.v;
         // The 44 px band is an overlay: content scrolls under it, it reserves no strip.
+        // 28 tall, the window's full width, at the window's top edge: the drag
+        // strip and, while the pointer is on it, the window's own three buttons.
         let header_card = iced::widget::mouse_area(
             container(header)
-                .height(Length::Fixed(44.0))
+                .height(Length::Fixed(28.0))
                 .width(Length::Fill)
                 .padding([0, 14])
-                .align_y(iced::alignment::Vertical::Top),
+                .align_y(iced::alignment::Vertical::Center),
         )
         .on_press(Msg::Drag)
-        .on_double_click(Msg::Max);
+        .on_double_click(Msg::Max)
+        .on_enter(Msg::StripHover(true))
+        .on_exit(Msg::StripHover(false));
         let enter = (1.0 - ease(self.slide.v)) * 26.0;
         // No second card: the window edge is the only frame. Content sits on the
         // same surface as the band and the glass shows in the margins.
@@ -13009,10 +13059,10 @@ fn field_val(v: &serde_json::Value) -> String {
             .height(Length::Fill)
             // The card's own left inset, the same expression it uses below.
             .padding(iced::Padding {
-                top: 48.0,
-                right: 34.0,
+                top: 0.0,
+                right: 0.0,
                 bottom: 0.0,
-                left: 34.0 + 348.0 * ease(self.panel_k.v),
+                left: 0.0,
             })
             .align_y(iced::alignment::Vertical::Top)
             .into();
