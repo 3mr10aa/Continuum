@@ -7,6 +7,12 @@
 fn set_icon() {
     let mut res = winres::WindowsResource::new();
     res.set_icon("icon-c.ico");
+    // The version the installer, version.txt and the update feed all carry, written into
+    // the exe's own properties so Properties > Details agrees with them.
+    res.set("FileVersion", env!("CARGO_PKG_VERSION"));
+    res.set("ProductVersion", env!("CARGO_PKG_VERSION"));
+    res.set("ProductName", "Continuum");
+    res.set("FileDescription", "Continuum");
     if let Err(e) = res.compile() {
         println!("cargo:warning=icon resource not compiled: {e}");
     }

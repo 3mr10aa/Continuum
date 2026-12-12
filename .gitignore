@@ -18,3 +18,19 @@ native/internal-notes/
 shell/target/
 engine/data/
 engine/.venv/
+
+# installer payload and output: built by .github/workflows/build-windows.yml, never committed
+out/
+winwheels/
+py-embed.zip
+package/shell/
+package/py/
+package/data/
+package/workspace/
+package/models/
+package/version.txt
+package/continuum_mcp/
+package/continuum_tokens/
+package/autodesk_mcp/
+package/server.py
+build-signing-key.pem

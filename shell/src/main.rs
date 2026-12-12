@@ -173,8 +173,19 @@ const ABOUT_LINKS: [&str; 2] = [
 ];
 const BUILD_STAMP: &str = env!("CONTINUUM_BUILD_STAMP");
 /// The program's own version, from the package, so the page and the binary can
-/// never disagree about which release is in hand.
-const VERSION: (u32, u32, u32) = (0, 1, 0);
+/// never disagree about which release is in hand. shell/Cargo.toml is the one place
+/// a release number is written: the build, version.txt, the installer and the update
+/// check all read it from there, and this page prints the same three numbers.
+fn version() -> (u32, u32, u32) {
+    let mut out = [0u32; 3];
+    for (i, part) in env!("CARGO_PKG_VERSION").split('.').take(3).enumerate() {
+        // A part that is not a number ("0-beta") counts as zero rather than
+        // refusing to open the window over a version string.
+        let digits: String = part.chars().take_while(|c| c.is_ascii_digit()).collect();
+        out[i] = digits.parse().unwrap_or(0);
+    }
+    (out[0], out[1], out[2])
+}
 // The provider list for the Keys screen: 58 rows, each one fetched on the
 // provider's own domain with its HTTP status and the page it lands on. It is
 // data, not code, so a row can be corrected without a rebuild of the logic.
@@ -11555,7 +11566,7 @@ fn field_val(v: &serde_json::Value) -> String {
         // on its own line, for tracing a build back to its moment.
         items.push(self.side(kv(
             self.t("الإصدار", "version").to_string(),
-            format!("{}.{}.{}", VERSION.0, VERSION.1, VERSION.2),
+            format!("{}.{}.{}", version().0, version().1, version().2),
         )));
         items.push(self.side(kv(
             self.t("البناء", "build").to_string(),
