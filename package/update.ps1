@@ -1,4 +1,4 @@
-<#
+﻿<#
   Continuum update check and apply.
 
   Order of work, and why it is this order:
@@ -42,6 +42,20 @@ try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::
 # The setup replaces this folder's scripts, and it cannot delete a script that is still open.
 # So an update that is going to apply re-runs itself from a copy in the temp folder and lets
 # the copy do the work: by the time the setup writes to the folder, nothing there is open.
+# Arabic, written as UTF-8 bytes whatever the console code page is. Windows PowerShell 5.1
+# writes its host output in the console's OEM code page, so an Arabic sentence sent through
+# Write-Host reaches a pipe as question marks. The window reads these bytes as UTF-8.
+function Write-Utf8([string]$text) {
+  try {
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($text + "`r`n")
+    $stream = [Console]::OpenStandardOutput()
+    $stream.Write($bytes, 0, $bytes.Length)
+    $stream.Flush()
+  } catch {
+    Write-Host $text
+  }
+}
+
 if ($Apply -and -not $env:CONTINUUM_UPDATER_COPY) {
   $tmpSelf = Join-Path $env:TEMP ("continuum-update-{0}.ps1" -f ([guid]::NewGuid().ToString('N')))
   $argv = @()
@@ -63,7 +77,7 @@ if ($Apply -and -not $env:CONTINUUM_UPDATER_COPY) {
     $innerCode = $LASTEXITCODE
   } catch {
     Write-Host "update: error $($_.Exception.Message)"
-    Write-Host 'التحديث ما اتمش، والنسخة اللي عندك شغالة زي ما هي.'
+    Write-Utf8 'التحديث ما اتمش، والنسخة اللي عندك شغالة زي ما هي.'
   } finally {
     Remove-Item Env:CONTINUUM_UPDATER_COPY -ErrorAction SilentlyContinue
     Remove-Item $tmpSelf -Force -ErrorAction SilentlyContinue
@@ -394,7 +408,8 @@ try {
 }
 catch {
   Write-Note "update: error $($_.Exception.Message)"
-  # Last line, so it is the one left in front of the person.
-  Write-Note ("التحديث ما اتمش: {0} النسخة اللي عندك شغالة زي ما هي، والتفاصيل محفوظة في سجل التحديث جوه مجلد البرنامج." -f (Get-PlainReason $_.Exception.Message))
+  # Last line, so it is the one left in front of the person: Arabic, no path, and written as
+  # UTF-8 so it survives the pipe to the window.
+  Write-Utf8 ("التحديث ما اتمش: {0} النسخة اللي عندك شغالة زي ما هي، والتفاصيل محفوظة في سجل التحديث جوه مجلد البرنامج." -f (Get-PlainReason $_.Exception.Message))
   exit 2
 }
