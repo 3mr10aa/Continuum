@@ -118,7 +118,9 @@ const R_WINDOW: f32 = 18.0;
 // the one-line form, and 70 in the two-line form where the field has moved below
 // the name and the badge is the only thing beside it.
 const ROW_PAD_X: f32 = 32.0;
-const ROW_H_ONE: f32 = 56.0;
+// f_keys2 runs its provider rows at an 86 px pitch (name at 145, next at 230,
+// measured on the frame); the row is 85 and its hairline makes 86.
+const ROW_H_ONE: f32 = 85.0;
 const ROW_PAD_Y_TWO: f32 = 8.0;
 const NAME_RESERVE_ONE: f32 = 284.0;
 const NAME_RESERVE_TWO: f32 = 70.0;
@@ -6892,8 +6894,7 @@ impl App {
             say_colored(&when, 10.5, Color::from_rgba(1.0, 1.0, 1.0, 0.62)),
             Space::new().width(Length::Fill),
             Column::with_children(vec![
-                say_colored(&self.t("النواة", "Core"), 11.0, DIM).into(),
-                Space::new().height(2.0).into(),
+                // The small label lives in the band now; this row is the name.
                 say_colored(&name, 13.0, Color::WHITE).into(),
             ])
             .width(Length::Shrink)
@@ -7535,7 +7536,9 @@ impl App {
         // that hold no key yet, so it is never a button that does nothing.
         // The page head is set in the reading direction: the Arabic title at the
         // right edge, the page's actions at the left, as every frame has it.
-        let title_el = say_colored(&self.t("المفاتيح", "Keys"), 15.0, Color::WHITE);
+        // f_keys2 sets this page's own head word: the rail says المفاتيح and the
+        // page's content head says المزوّدون (providers), at 13.5 and at y=68.
+        let title_el = say_colored(&self.t("المزوّدون", "Providers"), 13.5, Color::WHITE);
         let count_el = say_colored(
             &format!("{}/{}", stored, key_rows().len()),
             11.5,
@@ -7554,11 +7557,11 @@ impl App {
         .on_press(Msg::AddToggle);
         let head: Element<'a, Msg> = if self.align() == Alignment::End {
             row![add_el, Space::new().width(Length::Fill), count_el, Space::new().width(10), title_el]
-                .align_y(Alignment::Center)
+                .align_y(Alignment::Start)
                 .into()
         } else {
             row![title_el, Space::new().width(10), count_el, Space::new().width(Length::Fill), add_el]
-                .align_y(Alignment::Center)
+                .align_y(Alignment::Start)
                 .into()
         };
         rows.push(self.side(head));
@@ -9540,7 +9543,22 @@ impl App {
         // out of the window is the rail's own close control. The band stays as the
         // drag strip.
         let _ = panel_btn;
-        let header = row![Space::new().width(Length::Fill)].align_y(Alignment::Center);
+        // The band carries the page's small label: the Core and Reports frames both
+        // put it at y=12, above the content, and the content starts at 60.
+        let page_label = match self.tab {
+            1 => self.t("المفاتيح", "Keys"),
+            2 => self.t("الساحة", "Arena"),
+            3 => self.t("السجل", "Logs"),
+            7 => self.t("التقارير", "Reports"),
+            8 => self.t("النواة", "Core"),
+            0 => self.t("مساحة العمل", "Workspace"),
+            _ => self.t("الإعدادات", "Settings"),
+        };
+        let header = row![
+            Space::new().width(Length::Fill),
+            say_colored(&page_label, 11.0, DIM),
+        ]
+        .align_y(Alignment::Center);
 
         let items = match self.tab {
             0 => self.workspace_tab(),
@@ -9572,7 +9590,7 @@ impl App {
                 .height(Length::Fixed(44.0))
                 .width(Length::Fill)
                 .padding([0, 14])
-                .align_y(iced::Alignment::Center),
+                .align_y(iced::alignment::Vertical::Top),
         )
         .on_press(Msg::Drag)
         .on_double_click(Msg::Max);
@@ -9591,7 +9609,14 @@ impl App {
                 bottom: 0.0,
                 left: drawer_shift,
             });
-        let shell = column![header_card, body_card, footer]
+        // The band is an overlay, as its own comment says: it used to sit in the
+        // column and push every page down by its 44 plus the 10 spacing. Both the
+        // Core and the Reports frames put their title at y=12, inside the band, so
+        // the body starts at the card's own padding and the band floats over it.
+        // The band is not in this column: it is an overlay on the window, so it
+        // does not push the body down. The body keeps the inset it was measured
+        // at, and the band floats at the frames' y=12 over it.
+        let shell = column![body_card, footer]
             .spacing(10)
             .width(Length::Fill)
             .height(Length::Fill)
@@ -9602,6 +9627,21 @@ impl App {
         // and dims nothing. Left in Arabic, right in English.
         // The rail is a layer of the window now, drawn after the card, so the shell
         // carries no copy of it. Two rails were visible when both existed.
+        let band_layer: Element<'_, Msg> = container(header_card)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            // The card's own left inset, the same expression it uses below.
+            .padding(iced::Padding {
+                top: 12.0,
+                right: 24.0,
+                bottom: 0.0,
+                left: 24.0 + 208.0 * ease(self.panel_k.v),
+            })
+            .align_y(iced::alignment::Vertical::Top)
+            .into();
+        // The band is not in the card's Stack: the card's container is padded 60
+        // at the top, so a layer inside it can never reach the frames' y=12. It
+        // goes on the window's own Stack below, over the card.
         let shell: Element<'_, Msg> = iced::widget::Stack::new()
             .push(shell)
             .push(self.resize_layer())
@@ -9725,6 +9765,9 @@ impl App {
         .width(Length::Fill)
         .height(Length::Fill)
         .padding(iced::Padding {
+            // The band is an overlay now, so this is the body's own inset and it
+            // stays where it was: the frames put the drawing where it is, and
+            // moving the body up grew the box and the model with it.
             top: 60.0,
             right: 24.0,
             bottom: 24.0,
@@ -9741,6 +9784,9 @@ impl App {
         layers.push(sharp.into());
 
         layers.push(card.into());
+        // The band, over the card: it is the window's strip, so it is a layer of
+        // the window, not a child of the padded card.
+        layers.push(band_layer);
         if self.panel_open {
             // The rail's own column, exactly as wide as the panel draws. A Fill
             // container with Start alignment still let the panel be squeezed, and

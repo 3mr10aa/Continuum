@@ -9,7 +9,8 @@ and writes both halves of the tree from it, in each half's own shape:
 
 Neither file is hand-edited. Run: python3 tools/gen_providers.py --engine PATH
 """
-import argparse, json, re, sys, datetime
+import argparse
+import os, json, re, sys, datetime
 
 def slug(name):
     s = re.sub(r'[^a-z0-9]+', '-', name.lower()).strip('-')
@@ -125,7 +126,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--source', default='providers.compile.json')
     ap.add_argument('--shell', default='')  # the shell reads providers.compile.json itself
-    ap.add_argument('--engine', default='/home/sandbox/pkg/Continuum/continuum_mcp/data/providers.json')
+    ap.add_argument('--engine', default=os.environ.get('CONTINUUM_PROVIDERS', 'continuum_mcp/data/providers.json'))
     a = ap.parse_args()
     src = load_source(a.source)
     built = datetime.date.today().isoformat()

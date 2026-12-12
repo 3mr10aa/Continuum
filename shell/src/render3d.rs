@@ -82,6 +82,27 @@ impl State {
                 c.target[i] += up[i] * self.pan[1] * k;
             }
         }
+        // The frame's drawing sits 31 px above the view's centre
+        // (model centre 529 in a 822-high view whose centre is 560), so the
+        // fit is shifted up by that much instead of the layout being bent.
+        {
+            let (sy, cy) = (c.yaw.sin(), c.yaw.cos());
+            let (sp, cp) = (c.pitch.sin(), c.pitch.cos());
+            let dir = [cp * cy, cp * sy, sp];
+            let f = [-dir[0], -dir[1], -dir[2]];
+            let mut right = [f[1], -f[0], 0.0];
+            let rl = (right[0] * right[0] + right[1] * right[1]).sqrt().max(1e-6);
+            right = [right[0] / rl, right[1] / rl, 0.0];
+            let up = [
+                right[1] * f[2] - right[2] * f[1],
+                right[2] * f[0] - right[0] * f[2],
+                right[0] * f[1] - right[1] * f[0],
+            ];
+            let k = c.distance * 0.0016;
+            for i in 0..3 {
+                c.target[i] -= up[i] * 44.0 * k;
+            }
+        }
         c
     }
 }

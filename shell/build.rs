@@ -1,6 +1,6 @@
 // The update section needs to say when this binary was made, so it can compare
 // that with the newest commit on the repo. Nothing else uses this.
-// Item 20: the exe carries the glass C. winres is only present for the Windows
+// The exe carries the designer's own mark (icon-c.ico: six drawn sizes). winres is only present for the Windows
 // target, and it only runs when the host is Windows too, so this same file
 // builds unchanged on Linux.
 #[cfg(windows)]

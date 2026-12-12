@@ -91,9 +91,14 @@ impl Rail {
         let mut rows: Vec<Element<'_, Msg>> = Vec::new();
 
         // Header 36: the mark, the wordmark, the way out.
-        let mark = canvas_widget(MarkCanvas)
-            .width(Length::Fixed(18.0))
-            .height(Length::Fixed(18.0));
+        // The real mark: the designer's SVG, rasterised at 256 and drawn at the
+        // size the rail had, so the row's geometry does not move.
+        let mark = iced::widget::image(iced::widget::image::Handle::from_bytes(
+            include_bytes!("../assets/mark.png").as_slice().to_vec(),
+        ))
+        .width(Length::Fixed(18.0))
+        .height(Length::Fixed(18.0))
+        .content_fit(iced::ContentFit::Contain);
         let word = text("كونتينيوم").size(14.0).color(Color::from_rgb(0.949, 0.953, 0.961));
         let close = button(
             container(text("✕").size(10.0).color(white(0.76)))
@@ -282,7 +287,9 @@ impl Rail {
                 border: Border {
                     radius: BOX_RADIUS.into(),
                     width: 1.0,
-                    color: white(0.13),
+                    // The frame's ring reads 63 over a 31 field; 0.13 of white
+                    // only reached 51.
+                    color: white(0.20),
                 },
                 // The spec's shadow is 0 36 96 -36: the -36 spread is what keeps it
                 // under the box. iced has no spread, so the blur and the offset come
@@ -358,6 +365,7 @@ impl canvas::Program<Msg> for AvatarCanvas {
 /// The product mark: a C, drawn as short arcs so the stroke can sweep from the
 /// cyan at its top to the violet at its foot. The frame carries the real artwork
 /// as an asset; this is the closest a drawn shape gets to it.
+#[allow(dead_code)]
 struct MarkCanvas;
 
 impl canvas::Program<Msg> for MarkCanvas {

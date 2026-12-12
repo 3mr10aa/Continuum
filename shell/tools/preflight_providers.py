@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Fails when the two halves of the tree disagree about the provider table."""
+import os
 import json, sys
 
 SHELL = 'providers.compile.json'
-ENGINE = '/home/sandbox/pkg/Continuum/continuum_mcp/data/providers.json'
+ENGINE = os.environ.get('CONTINUUM_PROVIDERS', 'continuum_mcp/data/providers.json')
 
 def source_rows(path):
     d = json.load(open(path, encoding='utf-8'))

@@ -394,7 +394,10 @@ impl Camera {
                 d = need;
             }
         }
-        self.distance = (d * 1.06).max(200.0);
+        // The frame's own margin: 1.06 fitted the model 10% wider than
+        // f_corelayers_all (824 vs 748 px at 1600), so the fit is opened up to
+        // the frame's size rather than left at the old constant.
+        self.distance = (d * 1.270).max(200.0);
     }
 
     pub fn orbit(&mut self, dx: f32, dy: f32) {
