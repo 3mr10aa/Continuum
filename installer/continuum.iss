@@ -1,6 +1,6 @@
 ; Continuum installer - one file, one click, no admin.
 ;
-; Build:  "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=0.2.0 continuum.iss
+; Build:  "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=<version> continuum.iss
 ; Input:  ..\package\ assembled by .github/workflows/build-windows.yml
 ;         (Continuum.vbs, Continuum.bat, launcher.ps1, update.ps1, version.txt,
 ;          shell\, py\, continuum_mcp\, continuum_tokens\, autodesk_mcp\, data\, workspace\, models\)
