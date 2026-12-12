@@ -848,6 +848,21 @@ jobs:
             $userHashes[$k] = (Get-FileHash (Join-Path $dir $k) -Algorithm SHA256).Hash
           }
 
+          # The previous version's shell kept its own sealed copy of every provider key in a
+          # file inside the app's data folder. A version that stops writing it has to remove the
+          # one an older version left behind, or key material sits there for the life of the
+          # install. The file is planted at the exact path the old shell used: prefs_path() is
+          # {app}\data\shell-prefs.json (the launcher sets PROTO_SESSION), the store is that
+          # path with its file name replaced by "data", joined with keys.bin.
+          $shellKeys = Join-Path $dir 'data\data\keys.bin'
+          New-Item -ItemType Directory -Force -Path (Split-Path -Parent $shellKeys) | Out-Null
+          [System.IO.File]::WriteAllBytes($shellKeys, [byte[]](1..64))
+          Write-Host "upgrade: planted the old shell's sealed key file at $shellKeys"
+          Write-Host 'upgrade: the app data folder before the update:'
+          foreach ($f in @(Get-ChildItem (Join-Path $dir 'data') -Recurse -File -Force)) {
+            Write-Host ("  before: {0} ({1} bytes)" -f $f.FullName.Substring($dir.Length + 1), $f.Length)
+          }
+
           # The app is OPEN while the update arrives. This is the case that usually breaks an
           # installer and the case Amr meets if he is looking at the window when a new version
           # is published: the old engine and shell are running, holding their own files. The
@@ -919,6 +934,21 @@ jobs:
           Write-Host ("the update opened the app again by itself: {0} process(es) running from the install folder ({1})" -f $relaunched.Count, (($relaunched | ForEach-Object { $_.ProcessName }) -join ', '))
           if (@($relaunched | Where-Object { $_.ProcessName -like '*continuum-shell*' }).Count -eq 0) {
             throw "the app was open when the update began, and no window was opened again afterwards"
+          }
+          # The new shell removes the old sealed key file when it starts, so give the window it
+          # just opened a moment to do that before the listing is taken.
+          Start-Sleep -Seconds 8
+          Write-Host 'upgrade: the app data folder after the update:'
+          foreach ($f in @(Get-ChildItem (Join-Path $dir 'data') -Recurse -File -Force)) {
+            Write-Host ("  after: {0} ({1} bytes)" -f $f.FullName.Substring($dir.Length + 1), $f.Length)
+          }
+          if (Test-Path $shellKeys) { throw "the old shell's sealed key file is still there after the update: $shellKeys" }
+          Write-Host "upgrade: the old shell's sealed key file is gone ($shellKeys)"
+          $secrets = Join-Path $dir 'data\secrets'
+          if (Test-Path $secrets) {
+            Write-Host ("upgrade: the engine's own key store is still there: {0} file(s)" -f @(Get-ChildItem $secrets -Recurse -File -Force).Count)
+          } else {
+            Write-Host "upgrade: the engine's own key store folder is not there (nothing was saved in this run)"
           }
           $relaunched | Stop-Process -Force -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 3
