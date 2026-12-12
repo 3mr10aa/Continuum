@@ -110,6 +110,9 @@ jobs:
           $code = $LASTEXITCODE
           if ($code -ne 2) { throw "the verifier accepted a tampered manifest (exit $code, expected 2)" }
           Write-Host "the verifier refused the tampered manifest with exit 2, as it must"
+          # The last native command exited 2 on purpose; the runner would take that as
+          # this step's failure, so the step states its own result.
+          exit 0
           "signature: the key signs, the shipped verifier accepts it, and a one-byte change is refused" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: Remove the key from the machine
@@ -189,6 +192,8 @@ jobs:
           "CONTINUUM_VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "CONTINUUM_PKGS=$($pkgs -join ',')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "preflight: version=$ver binary=$bin packages=$($pkgs -join ',')"
+          # The provider report above may exit 1 on purpose; the step itself is fine.
+          exit 0
 
       - name: Rust toolchain (MSVC host target)
         uses: dtolnay/rust-toolchain@stable
@@ -453,6 +458,7 @@ jobs:
           $out | ForEach-Object { Write-Host $_ }
           "update check before publishing exited $code" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           Write-Host "exit $code (2 is expected here when no setup release is published yet)"
+          exit 0
 
       # ---- publish ---------------------------------------------------------------------
       - name: Write and sign the update feed
@@ -522,6 +528,7 @@ jobs:
           $out | ForEach-Object { Write-Host $_ }
           $out | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           if ($code -ne 0) { throw "the update check against the published feed exited $code, expected 0 (up to date at $env:CONTINUUM_VERSION)" }
+          exit 0
 
       - name: Prove the update path - install the previous release, let it update itself
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
@@ -570,6 +577,7 @@ jobs:
           @(
             "update path proven: $prevVersion installed -> update check saw $($env:CONTINUUM_VERSION) -> downloaded, signature verified, installer applied -> the machine now reports $after"
           ) | ForEach-Object { $_ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+          exit 0
 
       - name: Uninstall it, the way Settings > Apps does
         run: |
