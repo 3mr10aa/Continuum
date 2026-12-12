@@ -560,7 +560,19 @@ jobs:
           $h2 = Invoke-WebRequest -Uri "$($s.endpoint)/v1/health" -Headers @{ Authorization = "Bearer $($s.token)" } -UseBasicParsing -TimeoutSec 10
           Write-Host "GET /v1/health again, 10s after the window opened -> $($h2.StatusCode)"
           if ($h2.StatusCode -ne 200) { throw "the app's engine answered once and then stopped ($($h2.StatusCode)): the window would say running with nothing behind it" }
-          "no console window appeared, and the opened app's engine answers /v1/health with 200 ten seconds after the window opened" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          # The engine that answers must be the one inside the install folder - not a python.exe
+          # from PATH, from %APPDATA%\uv, or from anywhere else. This runner has its own Python
+          # installed, so a packaged runtime that was not the one being used would show up here.
+          $engineProcs = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir, 'OrdinalIgnoreCase') -and $_.ProcessName -like 'python*' })
+          Write-Host ("engine processes running from the install folder: {0}" -f (($engineProcs | ForEach-Object { $_.Path }) -join ', '))
+          if ($engineProcs.Count -eq 0) { throw "no python from the install folder is running the engine" }
+          $own = Join-Path $dir 'py\python.exe'
+          foreach ($ep in $engineProcs) {
+            if (-not ($ep.Path -ieq $own)) { throw "the engine is running from $($ep.Path), not from the install folder's own py\python.exe" }
+          }
+          $foreign = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like 'python*' -and $_.Path -and -not $_.Path.StartsWith($dir, 'OrdinalIgnoreCase') })
+          Write-Host ("python processes on this machine that are not ours: {0}" -f $foreign.Count)
+          "the engine is the install folder's own py\python.exe, and the opened app answers /v1/health with 200 ten seconds after its window appeared" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
           Get-Process -ErrorAction SilentlyContinue |
             Where-Object { $_.Path -and $_.Path.StartsWith($dir) } |
