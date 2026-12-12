@@ -530,7 +530,12 @@ jobs:
           # Continuum.bat hidden, which runs the launcher, which starts the engine and the shell.
           $vbs = Join-Path $dir 'Continuum.vbs'
           $w = Start-Process -FilePath (Join-Path $env:WINDIR 'System32\wscript.exe') -ArgumentList "`"$vbs`"" -PassThru
-          Start-Sleep -Seconds 30
+          # The first start does a hidden update check, starts the engine, waits five seconds to
+          # see it still answering, and offers the voice model; two minutes is the honest bound
+          # for all of that on a machine that has never run this before.
+          $openDeadline = (Get-Date).AddSeconds(120)
+          while ((Get-Date) -lt $openDeadline -and @(Get-Process -Name 'continuum-shell' -ErrorAction SilentlyContinue).Count -eq 0) { Start-Sleep -Seconds 2 }
+          Start-Sleep -Seconds 3
 
           $after = @([WindowProbe]::Consoles())
           Write-Host "console windows on this desktop after: $($after.Count)"

@@ -263,8 +263,18 @@ if ((-not (Test-Path $modelFile)) -and ($env:CONTINUUM_NO_MODEL -ne '1')) {
   # Default is N: nothing is downloaded unless a person presses Y here. A silent or
   # absent answer after 10 seconds means skip, and the app opens with voice off.
   # CONTINUUM_MODEL_DOWNLOAD=1 is the explicit switch for a scripted install.
+  #
+  # A launch from the shortcut has no console at all (Continuum.vbs starts this hidden), so
+  # there is nobody to answer a question and nothing to wait for: asking would only add ten
+  # seconds to every start until the model exists. The question is asked only where someone
+  # can actually see it - a launcher run from a terminal by hand.
+  $canAsk = $true
+  try { $null = [Console]::KeyAvailable } catch { $canAsk = $false }
   $doDownload = ($env:CONTINUUM_MODEL_DOWNLOAD -eq '1')
-  if (-not $doDownload) {
+  if ((-not $doDownload) -and (-not $canAsk)) {
+    Write-Host 'No console to ask in, so the voice model is left for later. Transcribe stays off until it is there.'
+  }
+  if ((-not $doDownload) -and $canAsk) {
     Write-Host 'Press Y to download now, N to skip. Nothing pressed for 10 seconds means skip.' -ForegroundColor Yellow
     $countdown = 10
     try {
