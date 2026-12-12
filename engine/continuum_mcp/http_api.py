@@ -143,6 +143,9 @@ class ApiApp:
             self.hub_index = HubIndex(self.hub, data_dir=Path(settings.data_dir) / "hub",
                                       progress=lambda _m: None)
         self.started_at = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+        # The epoch this process started, so /health answers how long it has run
+        # instead of printing a zero it never computed.
+        self.started_ts = time.time()
 
     def provider_rows(self) -> list:
         described = self.key_store.describe()
@@ -197,6 +200,54 @@ class ApiApp:
                                             "status": result.get("status")})
         return state
 
+    def provider_models(self, provider: str) -> dict:
+        """The models a provider lists, cached for five minutes.
+
+        A failure is reported as a failure: an empty list plus the reason, so the
+        shell can say "the provider did not answer" instead of "there are no
+        models". Nothing here formats a key.
+        """
+        import time
+
+        cache = getattr(self, "_models_cache", None)
+        if cache is None:
+            cache = self._models_cache = {}
+        hit = cache.get(provider)
+        if hit and time.time() - hit[0] < 300:
+            return hit[1]
+        row = self.by_id.get(provider) or {}
+        base = (row.get("api_base") or "").rstrip("/")
+        out = {"ok": True, "provider": provider, "models": [], "error": ""}
+        if not base:
+            out["error"] = "no_api_base"
+            cache[provider] = (time.time(), out)
+            return out
+        try:
+            import httpx
+
+            key = self.key_store.load(provider)
+            with httpx.Client(timeout=20.0) as client:
+                response = client.get(base + "/models",
+                                      headers={"Authorization": f"Bearer {key}", "Accept": "application/json"})
+            if response.status_code != 200:
+                out["error"] = f"http_{response.status_code}"
+            else:
+                body = response.json()
+                rows = body.get("data") if isinstance(body, dict) else body
+                models = []
+                for item in rows or []:
+                    name = item.get("id") if isinstance(item, dict) else item
+                    if isinstance(name, str) and name:
+                        models.append({"id": name})
+                models.sort(key=lambda m: m["id"])
+                out["models"] = models
+                if not models:
+                    out["error"] = "empty_list"
+        except Exception as exc:
+            out["error"] = type(exc).__name__
+        cache[provider] = (time.time(), out)
+        return out
+
     def _probe_with_httpx(self, row: dict) -> dict:
         import time
         import httpx
@@ -235,11 +286,12 @@ def _write_session(path: Path, payload: dict) -> None:
 
 
 def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-        return True
-    except OSError:
-        return False
+    """Kept for its callers; the platform-correct answer lives in `_pid_alive`.
+
+    The old body was `os.kill(pid, 0)`, which on Windows terminates the process
+    it was asked about.
+    """
+    return _pid_alive(pid)
 
 
 def _read_session(path) -> dict:
@@ -250,13 +302,36 @@ def _read_session(path) -> dict:
 
 
 def _pid_alive(pid) -> bool:
-    """Whether a session file's pid still exists. A file whose pid is gone points at a dead port."""
+    """Whether a session file's pid still exists.
+
+    On Windows `os.kill(pid, 0)` is NOT a liveness check: it calls
+    TerminateProcess, so asking whether the engine was alive killed it. The
+    question is asked with OpenProcess + GetExitCodeProcess there, and only the
+    POSIX branch uses signal 0.
+    """
     try:
         pid = int(pid)
     except (TypeError, ValueError):
         return False
     if pid <= 0:
         return False
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        STILL_ACTIVE = 259
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            return False
+        try:
+            code = wintypes.DWORD()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return False
+            return code.value == STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -394,7 +469,8 @@ class ApiServer:
                 rest = parts[1:]
                 if rest == ["health"]:
                     session = _read_session(app.session_path) if app.session_path else {}
-                    return self._send(200, {"ok": True, "version": app.version, "uptime_s": 0,
+                    return self._send(200, {"ok": True, "version": app.version,
+                                            "uptime_s": max(0, int(time.time() - app.started_ts)),
                                             "started_at": app.started_at,
                                             "session_pid": session.get("pid"),
                                             "session_pid_alive": _pid_alive(session.get("pid")),
@@ -407,6 +483,15 @@ class ApiServer:
                     rows = app.provider_rows()
                     return self._send(200, {"ok": True, "providers": rows,
                                             "callable_now": sum(1 for r in rows if r["callable"])})
+                if len(rest) == 3 and rest[0] == "providers" and rest[2] == "models":
+                    # The provider's own model list, asked once and kept for a few
+                    # minutes. A provider that refuses, or a network that is down, is
+                    # an empty list with the reason beside it - never a 500 and never
+                    # a list invented here. No key ever leaves this method.
+                    provider = rest[1]
+                    if provider not in app.by_id:
+                        return self._fail(404, "no_provider", f"No provider {provider}.")
+                    return self._send(200, app.provider_models(provider))
                 if rest == ["history"]:
                     session_id = (query.get("session_id") or [""])[0]
                     since = (query.get("since") or [""])[0]
