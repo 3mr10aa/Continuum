@@ -14,10 +14,12 @@ jobs:
   windows:
     runs-on: windows-latest
     env:
-      # whisper-rs-sys runs bindgen at build time unless this is set, and bindgen needs libclang,
-      # which the runner does not carry. The crate ships its own bindings, so generating them is
-      # not just unnecessary here, it is the thing that fails.
-      WHISPER_DONT_GENERATE_BINDINGS: "1"
+      # WHISPER_DONT_GENERATE_BINDINGS is deliberately NOT set. The first run of this workflow set
+      # it, and the build failed in whisper-rs-sys with three E0080 overflow errors on
+      # _G_fpos_t, _G_fpos64_t and _IO_FILE - the bundled bindings it forces are the Linux ones
+      # (16-byte fpos_t, 216-byte FILE), and their size assertions cannot hold on Windows. bindgen
+      # runs on the runner instead, because windows-latest carries LLVM; the installer pipeline
+      # has been building this same crate on this runner without that variable for days.
       CARGO_TERM_COLOR: always
     steps:
       - uses: actions/checkout@v4
