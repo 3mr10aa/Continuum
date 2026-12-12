@@ -77,6 +77,14 @@ jobs:
           python -c 'import json,sys;d=json.load(open(sys.argv[1],encoding="utf-8"));rows=d.get("providers") if isinstance(d,dict) else None;rows or sys.exit("the pack has no top-level providers list - the app would show a parse error");bad=[(i,k) for i,r in enumerate(rows) if not isinstance(r,dict) for k in ("id","display_name","link_state") if not isinstance(r.get(k),str) or not r.get(k)];bad and sys.exit("%d missing required field(s); first at row %d field %s - the struct needs id, display_name and link_state on every row"%(len(bad),bad[0][0],bad[0][1]));print("provider pack ok: %d rows, link_state values %s"%(len(rows),sorted({r["link_state"] for r in rows})))' $pack
           if ($LASTEXITCODE -ne 0) { throw "the provider pack does not parse into the shape the app expects" }
 
+          # One catalogue, two halves. The shell compiles a pack into the exe; the engine serves its
+          # own file over /v1/providers. When they disagree the app shows one number on the catalogue
+          # screen and another on the keys screen - it did exactly that on 2026-12-12 (446 against 80).
+          # A tree that ships two counts does not ship.
+          python .github/scripts/check-provider-packs.py $pack engine/continuum_mcp/data/providers.json
+          if ($LASTEXITCODE -ne 0) { throw "the shell's pack and the engine's pack list different providers" }
+          "provider tables agree between the shell and the engine" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
           "CONTINUUM_BIN=$bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "CONTINUUM_PKGS=$($pkgs -join ',')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "CONTINUUM_LOCK=$lock" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
