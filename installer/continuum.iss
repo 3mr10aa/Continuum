@@ -60,6 +60,28 @@ RestartApplications=no
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
+[InstallDelete]
+; An update REPLACES the program's files; it does not lay new ones over old ones. Inno on
+; its own only overwrites the names this build ships, so a module, script or binary that the
+; previous version had and this one does not would stay behind and keep being used. These
+; lines clear the program's own folders and scripts before anything is written.
+;
+; Never listed here, and therefore never touched by an update or an uninstall:
+;   {app}\data       the person's settings, keys, session, logs
+;   {app}\workspace  the person's files
+;   {app}\models     the speech model, downloaded once, 574 MB
+;   {app}\updates    the downloaded setup and its log
+Type: filesandordirs; Name: "{app}\shell"
+Type: filesandordirs; Name: "{app}\py"
+Type: filesandordirs; Name: "{app}\continuum_mcp"
+Type: filesandordirs; Name: "{app}\continuum_tokens"
+Type: filesandordirs; Name: "{app}\autodesk_mcp"
+Type: files; Name: "{app}\*.ps1"
+Type: files; Name: "{app}\*.vbs"
+Type: files; Name: "{app}\*.bat"
+Type: files; Name: "{app}\*.py"
+Type: files; Name: "{app}\version.txt"
+
 [Files]
 Source: "..\package\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\package\data\*"; DestDir: "{app}\data"; Flags: recursesubdirs createallsubdirs skipifsourcedoesntexist

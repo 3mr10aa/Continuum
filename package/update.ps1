@@ -39,6 +39,38 @@ param(
 $ErrorActionPreference = 'Stop'
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch { }
 
+# The setup replaces this folder's scripts, and it cannot delete a script that is still open.
+# So an update that is going to apply re-runs itself from a copy in the temp folder and lets
+# the copy do the work: by the time the setup writes to the folder, nothing there is open.
+if ($Apply -and -not $env:CONTINUUM_UPDATER_COPY) {
+  $tmpSelf = Join-Path $env:TEMP ("continuum-update-{0}.ps1" -f ([guid]::NewGuid().ToString('N')))
+  $argv = @()
+  foreach ($name in $PSBoundParameters.Keys) {
+    $value = $PSBoundParameters[$name]
+    if ($value -is [System.Management.Automation.SwitchParameter]) {
+      if ($value.IsPresent) { $argv += "-$name" }
+    } else {
+      $argv += "-$name"
+      $argv += [string]$value
+    }
+  }
+  $innerCode = 2
+  try {
+    Copy-Item $PSCommandPath $tmpSelf -Force
+    $env:CONTINUUM_UPDATER_COPY = '1'
+    $inner = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    & $inner -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $tmpSelf @argv
+    $innerCode = $LASTEXITCODE
+  } catch {
+    Write-Host "update: error $($_.Exception.Message)"
+    Write-Host 'التحديث ما اتمش، والنسخة اللي عندك شغالة زي ما هي.'
+  } finally {
+    Remove-Item Env:CONTINUUM_UPDATER_COPY -ErrorAction SilentlyContinue
+    Remove-Item $tmpSelf -Force -ErrorAction SilentlyContinue
+  }
+  exit $innerCode
+}
+
 # The public half of the update signing key. The private half is a repository secret and
 # exists only inside the build that signs latest.json. RSA-2048, PKCS#1 v1.5, SHA-256.
 $UpdatePublicModulus = 'B417793BE0D16331BF0E992DEA452A33D12505532A786EE8DD94466A757B7BA3990465BE8743FB63482FA7C326D6787AED6825F33DC615C0CE4B93CDB2A52934E2A6079D83763FF8291CCC790C1579BD7ED482F2555444D5A1517D6B115A78B1215E7E4BA11D7501EEF0771BE8A85A7296D2FD4A18D169E88B90B3BBEBDC37AAEB3B96E26E8BFEE2D785FD595BB409E66F86D902CEE212F36AE7AC5339BDD0F5346C46398AD9C12A59160262130DB97271771669BD697DB2940F77952E606790E77499ACF408E55F114A49DABB7FFBCA421B27FD46438BD4C48A1804CB39214E4709786874A60252F44F1EF4EEF4D8B91AAED0BC0917BDE87C92D76A8CB7C21D'
@@ -63,6 +95,59 @@ function Set-LogFile([string]$dir) {
   } catch {
     $Script:LogFile = Join-Path $env:TEMP 'continuum-update.log'
   }
+}
+
+# Every process whose executable sits inside the app folder, and nothing else. A python.exe
+# installed anywhere else on this machine belongs to the person, not to this app, and is
+# never returned here: the update must not end someone else's work.
+function Get-RunningApp([string]$dir) {
+  $root = $dir.TrimEnd('\') + '\'
+  $found = @()
+  foreach ($proc in @(Get-Process -ErrorAction SilentlyContinue)) {
+    $path = $null
+    try { $path = $proc.Path } catch { $path = $null }
+    if (-not $path) { continue }
+    if ($path.StartsWith($root, 'OrdinalIgnoreCase')) { $found += $proc }
+  }
+  return $found
+}
+
+# Closes the running app politely first (the same request the window's close button makes),
+# waits, and only then ends what is left. Returns what it closed, so the caller knows
+# whether the app has to be opened again afterwards.
+function Close-RunningApp([string]$dir) {
+  $running = @(Get-RunningApp $dir)
+  if ($running.Count -eq 0) { return @() }
+  Write-Note ("update: {0} process(es) of the old version are running: {1}" -f $running.Count, (($running | ForEach-Object { "$($_.ProcessName) ($($_.Id))" }) -join ', '))
+  foreach ($proc in $running) {
+    try { if ($proc.MainWindowHandle -ne 0) { $null = $proc.CloseMainWindow() } } catch { }
+  }
+  $deadline = (Get-Date).AddSeconds(15)
+  while ((Get-Date) -lt $deadline -and @(Get-RunningApp $dir).Count -gt 0) { Start-Sleep -Milliseconds 500 }
+  foreach ($proc in @(Get-RunningApp $dir)) {
+    Write-Note ("update: {0} ({1}) did not close by itself, so it is being ended" -f $proc.ProcessName, $proc.Id)
+    try { Stop-Process -Id $proc.Id -Force -ErrorAction Stop } catch { Write-Note "update: could not end $($proc.Id): $($_.Exception.Message)" }
+  }
+  $deadline = (Get-Date).AddSeconds(15)
+  while ((Get-Date) -lt $deadline -and @(Get-RunningApp $dir).Count -gt 0) { Start-Sleep -Milliseconds 500 }
+  $left = @(Get-RunningApp $dir)
+  if ($left.Count -gt 0) {
+    throw ("the old version is still running ({0}), so its files cannot be replaced" -f (($left | ForEach-Object { "$($_.ProcessName) ($($_.Id))" }) -join ', '))
+  }
+  Write-Note 'update: the old version is closed, so the setup can replace its files'
+  return $running
+}
+
+# The one sentence a person reads when an update does not happen. Arabic, no English, no
+# file path: the log is where the detail lives, and the window is not a terminal.
+function Get-PlainReason([string]$msg) {
+  if ($msg -match 'still running') { return 'البرنامج القديم ما قفلش، فالمسطّب ما قدرش يستبدل ملفاته.' }
+  if ($msg -match 'exit 5|cancelled') { return 'المسطّب وقف قبل ما يكتب أي ملف.' }
+  if ($msg -match 'signature') { return 'توقيع التحديث مش صحيح، فما اتحمّلش أي حاجة.' }
+  if ($msg -match 'sha256|size mismatch') { return 'الملف اللي اتحمّل مش مطابق للتوقيع، فاترفض.' }
+  if ($msg -match 'could not fetch|404|proxy|network') { return 'ما قدرناش نوصل لسيرفر التحديث.' }
+  if ($msg -match 'did not finish within') { return 'التحديث خد وقت أطول من المسموح.' }
+  return 'حصل خطأ والتحديث ما كمّلش.'
 }
 
 function Convert-HexToBytes([string]$hex) {
@@ -264,6 +349,13 @@ try {
   Write-Note ("update: downloaded {0} ({1} bytes, sha256 ok)" -f $setup, (Get-Item $setup).Length)
 
   $setupLog = Join-Path $updatesDir ("setup-{0}.log" -f $latestText)
+
+  # The app may be open while its own update arrives: whoever asked for the update is looking
+  # at the window. Windows will not replace a file that is running, and asking Windows' own
+  # Restart Manager to close the engine fails (it is a console program with no window), so
+  # the update closes the app itself before the setup runs.
+  $wasOpen = @(Close-RunningApp $AppDir)
+
   Write-Note "update: applying $setup"
   $p = Start-Process -FilePath $setup -PassThru -ArgumentList @(
     '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS', "/LOG=$setupLog"
@@ -271,7 +363,12 @@ try {
   if (-not $p.WaitForExit($Timeout * 1000)) {
     throw "the installer did not finish within $Timeout seconds; see $setupLog"
   }
-  if ($p.ExitCode -ne 0) { throw "the installer exited with $($p.ExitCode); see $setupLog" }
+  if ($p.ExitCode -ne 0) {
+    # Inno's own log names the file or step that stopped it; a few lines of it here are worth
+    # more than an exit number nobody can act on.
+    foreach ($line in @(Get-Content $setupLog -Tail 12 -ErrorAction SilentlyContinue)) { Write-Note "update: setup log: $line" }
+    throw "the installer exited with $($p.ExitCode); see $setupLog"
+  }
 
   $now = Get-InstalledVersion $AppDir
   if ($now -ne $latest) {
@@ -279,9 +376,25 @@ try {
   }
   Remove-Item $setup -Force -ErrorAction SilentlyContinue
   Write-Note "update: applied $now"
+
+  # It was open when the update started, so it is opened again, on the new version: the person
+  # gets their window back instead of an app that vanished in the middle of an update.
+  if ($wasOpen.Count -gt 0) {
+    $vbs = Join-Path $AppDir 'Continuum.vbs'
+    try {
+      if (Test-Path $vbs) {
+        Start-Process -FilePath (Join-Path $env:WINDIR 'System32\wscript.exe') -ArgumentList "`"$vbs`"" -WorkingDirectory $AppDir | Out-Null
+        Write-Note 'update: the new version is starting again, because it was open when the update began'
+      }
+    } catch {
+      Write-Note "update: the new version could not be started again: $($_.Exception.Message)"
+    }
+  }
   exit 10
 }
 catch {
   Write-Note "update: error $($_.Exception.Message)"
+  # Last line, so it is the one left in front of the person.
+  Write-Note ("التحديث ما اتمش: {0} النسخة اللي عندك شغالة زي ما هي، والتفاصيل محفوظة في سجل التحديث جوه مجلد البرنامج." -f (Get-PlainReason $_.Exception.Message))
   exit 2
 }

@@ -91,10 +91,30 @@ function Fail($msg) {
 # The engine is a console program. "Minimised" is still a window: it appears in the task
 # bar, it flashes on start, and a person sees it. Hidden is what a console nobody asked for
 # should be - the engine's own output goes to its log file instead.
+#
+# --api-only: without it the engine also opens its MCP stdio server, and a hidden launch has
+# no stdin. The server reads end-of-file at once, returns, and its cleanup stops the HTTP API
+# it had just started - so the engine process is still there while nothing answers. That is a
+# window that says the engine is running with no engine behind it. --api-only keeps the API
+# up for as long as the process lives.
 function StartEngine {
   $exe = Join-Path $app 'py\python.exe'
-  return Start-Process -FilePath $exe -ArgumentList '-m','continuum_mcp' -WorkingDirectory $app `
+  return Start-Process -FilePath $exe -ArgumentList '-m','continuum_mcp','--api-only' -WorkingDirectory $app `
     -PassThru -WindowStyle Hidden -RedirectStandardOutput $engineOut -RedirectStandardError $engineErr
+}
+
+# A real answer from the engine, not a guess from a process list. Returns the response, or
+# $null if the engine never answered 200 inside the window.
+function WaitForHealth($endpoint, $token, $seconds) {
+  $deadline = (Get-Date).AddSeconds($seconds)
+  while ((Get-Date) -lt $deadline) {
+    try {
+      $r = Invoke-WebRequest -Uri "$endpoint/v1/health" -Headers @{ Authorization = "Bearer $token" } -UseBasicParsing -TimeoutSec 3
+      if ($r.StatusCode -eq 200) { return $r }
+    } catch { }
+    Start-Sleep -Milliseconds 400
+  }
+  return $null
 }
 
 # Fetches one file and refuses it unless the SHA256 matches. The download goes to .part and
@@ -214,15 +234,17 @@ $token = $s.token
 if (-not $endpoint -or -not $token) { Fail "The session file has no endpoint or token: $session" }
 
 Write-Host "Engine is up at $endpoint. Waiting for it to answer..."
-$ok = $false
-$deadline = (Get-Date).AddSeconds(90)
-while ((Get-Date) -lt $deadline) {
-  try {
-    $r = Invoke-WebRequest -Uri "$endpoint/v1/health" -Headers @{ Authorization = "Bearer $token" } -UseBasicParsing -TimeoutSec 3
-    if ($r.StatusCode -eq 200) { $ok = $true; break }
-  } catch { Start-Sleep -Milliseconds 400 }
-}
-if (-not $ok) { Fail "The engine is running but did not answer /v1/health at $endpoint." }
+$r = WaitForHealth $endpoint $token 90
+if (-not $r) { Fail "The engine is running but did not answer /v1/health at $endpoint." }
+Write-Host ("  GET /v1/health -> {0}" -f $r.StatusCode)
+Write-Host ("  {0}" -f $r.Content)
+
+# One 200 is not enough: an engine that answers once and then stops leaves a window saying it
+# is running with nothing behind it. Five seconds later it has to still be answering.
+Start-Sleep -Seconds 5
+$r2 = WaitForHealth $endpoint $token 20
+if (-not $r2) { Fail "The engine answered /v1/health and then stopped answering: nothing would work in the window." }
+Write-Host ("  GET /v1/health again, 5s later -> {0}" -f $r2.StatusCode)
 
 # Voice needs the speech model on disk; rev18 does not fetch it itself. One download,
 # visible, hash-checked, and skippable: without it the app still opens, Transcribe stays off.

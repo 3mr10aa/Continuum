@@ -39,6 +39,13 @@ on:
         description: "Prove the update path against the published releases without publishing (used when a release was made another way)"
         type: boolean
         default: false
+      feed:
+        # Empty means the real feed. Set it to a prerelease's latest.json to rehearse the
+        # update before the release that people receive exists: the prerelease never shows up
+        # at releases/latest, so no installed copy sees it by accident.
+        description: "Feed URL for the update proof (empty = this project's latest release)"
+        type: string
+        default: ""
   push:
     branches: ['ci/installer-updater']
 
@@ -341,7 +348,7 @@ jobs:
           $env:CONTINUUM_ALLOW_PLAINTEXT_KEYS = '1'
           $log = Join-Path $env:RUNNER_TEMP 'engine.log'
           $err = Join-Path $env:RUNNER_TEMP 'engine.err'
-          $p = Start-Process -FilePath (Join-Path $app 'py\python.exe') -ArgumentList '-m','continuum_mcp' -WorkingDirectory $app -RedirectStandardOutput $log -RedirectStandardError $err -PassThru
+          $p = Start-Process -FilePath (Join-Path $app 'py\python.exe') -ArgumentList '-m','continuum_mcp','--api-only' -WorkingDirectory $app -RedirectStandardOutput $log -RedirectStandardError $err -PassThru
           $session = Join-Path $data 'session.json'
           $deadline = (Get-Date).AddSeconds(120)
           while (-not (Test-Path $session) -and (Get-Date) -lt $deadline -and -not $p.HasExited) { Start-Sleep -Seconds 2 }
@@ -358,6 +365,7 @@ jobs:
           $s = Get-Content $session -Raw | ConvertFrom-Json
           $r = Invoke-WebRequest -Uri "$($s.endpoint)/v1/health" -Headers @{ Authorization = "Bearer $($s.token)" } -UseBasicParsing -TimeoutSec 10
           Write-Host "GET /v1/health -> $($r.StatusCode)"
+          Write-Host "$($r.Content)"
           if ($r.StatusCode -ne 200) { throw "GET /v1/health returned $($r.StatusCode)" }
 
           $env:PROTO_SESSION = $session
@@ -512,7 +520,22 @@ jobs:
           Write-Host "the shell is running: $shellUp"
           if ($new.Count -gt 0) { throw ("a console window appeared while the app started: " + ($new -join ' | ')) }
           if (-not $shellUp) { throw "the app did not open: no continuum-shell process after 30s" }
-          "no console window appeared while the app started from its own shortcut" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+          # A window is only real if the engine behind it answers. The launcher waits for one
+          # 200 before it opens the shell, so this asks again after the window is up: an engine
+          # that answered once and then stopped is exactly "says running, nothing works".
+          $session = Join-Path $dir 'data\session.json'
+          if (-not (Test-Path $session)) { throw "the app opened but published no session file at $session" }
+          $s = Get-Content $session -Raw | ConvertFrom-Json
+          $h = Invoke-WebRequest -Uri "$($s.endpoint)/v1/health" -Headers @{ Authorization = "Bearer $($s.token)" } -UseBasicParsing -TimeoutSec 10
+          Write-Host "GET /v1/health from the app the shortcut opened -> $($h.StatusCode)"
+          Write-Host "$($h.Content)"
+          if ($h.StatusCode -ne 200) { throw "the opened app's engine answered /v1/health with $($h.StatusCode)" }
+          Start-Sleep -Seconds 10
+          $h2 = Invoke-WebRequest -Uri "$($s.endpoint)/v1/health" -Headers @{ Authorization = "Bearer $($s.token)" } -UseBasicParsing -TimeoutSec 10
+          Write-Host "GET /v1/health again, 10s after the window opened -> $($h2.StatusCode)"
+          if ($h2.StatusCode -ne 200) { throw "the app's engine answered once and then stopped ($($h2.StatusCode)): the window would say running with nothing behind it" }
+          "no console window appeared, and the opened app's engine answers /v1/health with 200 ten seconds after the window opened" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
           Get-Process -ErrorAction SilentlyContinue |
             Where-Object { $_.Path -and $_.Path.StartsWith($dir) } |
@@ -680,6 +703,8 @@ jobs:
 
       - name: Prove the update path - install the previous release, let it update itself
         if: ${{ github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.prove_update) }}
+        env:
+          PROOF_FEED: ${{ inputs.feed }}
         run: |
           $ErrorActionPreference = 'Stop'
           $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
@@ -710,6 +735,38 @@ jobs:
           Write-Host "installed the previous release: version.txt says $installed"
           if ($installed -ne $prevVersion) { throw "the previous installer put $installed on the machine, not $prevVersion" }
 
+          # What the update has to prove about FILES, not only about a version number: the
+          # program's files are replaced, files this version ships and the next one does not
+          # are gone, and the person's own files are untouched. Only the program is inventoried;
+          # data\, workspace\, models\ and updates\ are the person's, not the build's.
+          function Get-ProgramInventory([string]$root) {
+            $map = @{}
+            foreach ($f in @(Get-ChildItem -Path $root -Recurse -File -Force)) {
+              $rel = $f.FullName.Substring($root.Length + 1)
+              if ($rel -match '^(data|workspace|models|updates)\\') { continue }
+              if ($rel -match '\\__pycache__\\') { continue }
+              $map[$rel] = (Get-FileHash -Path $f.FullName -Algorithm SHA256).Hash
+            }
+            return $map
+          }
+          $before = Get-ProgramInventory $dir
+          Write-Host ("refresh: {0} program files installed by {1}" -f $before.Count, $prevVersion)
+          # Files this version ships that the next one will not. If they survive the update, the
+          # update laid new files over old ones instead of replacing them.
+          Set-Content -Path (Join-Path $dir 'shell\stale-from-previous.txt') -Value 'a file the next version does not ship' -Encoding utf8
+          Set-Content -Path (Join-Path $dir 'py\stale_from_previous.py') -Value '# a module the next version does not ship' -Encoding utf8
+          Set-Content -Path (Join-Path $dir 'old-script.ps1') -Value '# a script the next version does not ship' -Encoding utf8
+          foreach ($k in @('shell\stale-from-previous.txt', 'py\stale_from_previous.py', 'old-script.ps1')) {
+            $before[$k] = (Get-FileHash (Join-Path $dir $k) -Algorithm SHA256).Hash
+          }
+          # The person's own things, which an update must never touch.
+          Set-Content -Path (Join-Path $dir 'data\my-note.txt') -Value 'my own note' -Encoding utf8
+          Set-Content -Path (Join-Path $dir 'workspace\my-file.txt') -Value 'my own file' -Encoding utf8
+          $userHashes = @{}
+          foreach ($k in @('data\my-note.txt', 'workspace\my-file.txt')) {
+            $userHashes[$k] = (Get-FileHash (Join-Path $dir $k) -Algorithm SHA256).Hash
+          }
+
           # The app is OPEN while the update arrives. This is the case that usually breaks an
           # installer and the case Amr meets if he is looking at the window when a new version
           # is published: the old engine and shell are running, holding their own files. The
@@ -723,7 +780,7 @@ jobs:
           Remove-Item (Join-Path $dir 'data\session.json') -Force -ErrorAction SilentlyContinue
           $oldEngOut = Join-Path $env:RUNNER_TEMP 'old-engine.out'
           $oldEngErr = Join-Path $env:RUNNER_TEMP 'old-engine.err'
-          $oldEng = Start-Process -FilePath (Join-Path $dir 'py\python.exe') -ArgumentList '-m','continuum_mcp' -WorkingDirectory $dir -RedirectStandardOutput $oldEngOut -RedirectStandardError $oldEngErr -PassThru
+          $oldEng = Start-Process -FilePath (Join-Path $dir 'py\python.exe') -ArgumentList '-m','continuum_mcp','--api-only' -WorkingDirectory $dir -RedirectStandardOutput $oldEngOut -RedirectStandardError $oldEngErr -PassThru
           $oldSess = Join-Path $dir 'data\session.json'
           $deadline = (Get-Date).AddSeconds(120)
           while (-not (Test-Path $oldSess) -and (Get-Date) -lt $deadline -and -not $oldEng.HasExited) { Start-Sleep -Seconds 2 }
@@ -744,26 +801,73 @@ jobs:
           }
           Write-Host "the previous version is open: engine pid $($oldEng.Id), shell pid $($oldShell.Id), and it stays open while the update runs"
 
-          $out = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dir 'update.ps1') -AppDir $dir -Check -Force 2>&1
+          $feedArgs = @()
+          if ($env:PROOF_FEED) {
+            $feedArgs = @('-Feed', $env:PROOF_FEED)
+            Write-Host "update proof: asking $($env:PROOF_FEED) instead of the default feed"
+          }
+          $checkArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $dir 'update.ps1'), '-AppDir', $dir, '-Check', '-Force') + $feedArgs
+          $out = & powershell @checkArgs 2>&1
           $code = $LASTEXITCODE
           $out | ForEach-Object { Write-Host $_ }
           if ($code -ne 10) { throw "the old build did not see the new release (exit $code, expected 10)" }
 
-          $out2 = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dir 'update.ps1') -AppDir $dir -Apply -Force -Timeout 900 2>&1
+          $applyArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $dir 'update.ps1'), '-AppDir', $dir, '-Apply', '-Force', '-Timeout', '900') + $feedArgs
+          $out2 = & powershell @applyArgs 2>&1
           $code2 = $LASTEXITCODE
           $out2 | ForEach-Object { Write-Host $_ }
           if ($code2 -ne 10) { throw "the update did not apply (exit $code2, expected 10)" }
-          # The old shell has to be gone: the installer closed it before it wrote the new
-          # files, and if it were still running those files would have been locked.
+          # The old shell has to be gone: the update closed it before the setup wrote the new
+          # files, and if it were still running those files could not have been replaced.
           $null = $oldShell.WaitForExit(60000)
           $oldShell.Refresh()
-          if (-not $oldShell.HasExited) { throw "the old shell was still running 60s after the update, so the installer did not close it" }
+          if (-not $oldShell.HasExited) { throw "the old shell was still running 60s after the update, so the update did not close it" }
           Write-Host "the old shell closed itself so the new files could be written (exit $($oldShell.ExitCode))"
           Stop-Process -Id $oldEng.Id -Force -ErrorAction SilentlyContinue
+
+          # The update opened the app again by itself, because it was open when the update
+          # began. That instance is measured below, so it is cleared first: two windows would
+          # make the reopen test meaningless.
+          $relaunched = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir) })
+          Write-Host ("the update opened the app again by itself: {0} process(es) running from the install folder" -f $relaunched.Count)
+          $relaunched | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 3
 
           $after = (Get-Content (Join-Path $dir 'version.txt') -Raw).Trim()
           Write-Host "after the update: version.txt says $after"
           if ($after -ne $env:CONTINUUM_VERSION) { throw "the machine is on $after after the update, expected $env:CONTINUUM_VERSION" }
+
+          # ---- did the update actually replace the program? -------------------------------
+          $now = Get-ProgramInventory $dir
+          $common = @($before.Keys | Where-Object { $now.ContainsKey($_) })
+          $replaced = @($common | Where-Object { $before[$_] -ne $now[$_] })
+          $same = @($common | Where-Object { $before[$_] -eq $now[$_] })
+          $gone = @($before.Keys | Where-Object { -not $now.ContainsKey($_) })
+          $new = @($now.Keys | Where-Object { -not $before.ContainsKey($_) })
+          Write-Host ("refresh: {0} program files after the update - {1} replaced, {2} unchanged, {3} new, {4} gone" -f $now.Count, $replaced.Count, $same.Count, $new.Count, $gone.Count)
+          foreach ($k in ($replaced | Sort-Object)) { Write-Host "  replaced: $k" }
+          foreach ($k in ($new | Sort-Object)) { Write-Host "  new: $k" }
+          foreach ($k in ($gone | Sort-Object)) { Write-Host "  gone: $k" }
+          foreach ($stale in @('shell\stale-from-previous.txt', 'py\stale_from_previous.py', 'old-script.ps1')) {
+            if (Test-Path (Join-Path $dir $stale)) { throw "the update left $stale behind: the new files were laid over the old ones instead of replacing them" }
+          }
+          Write-Host 'refresh: the files the previous version had and this one does not are gone'
+          foreach ($k in $userHashes.Keys) {
+            $p = Join-Path $dir $k
+            if (-not (Test-Path $p)) { throw "the update removed the person's own file $k" }
+            if ((Get-FileHash $p -Algorithm SHA256).Hash -ne $userHashes[$k]) { throw "the update changed the person's own file $k" }
+          }
+          Write-Host 'refresh: the person''s own files are untouched (data\my-note.txt, workspace\my-file.txt)'
+          $exeVer = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $dir 'shell\continuum-shell.exe')).FileVersion
+          Write-Host "refresh: version.txt says $after and the shell exe itself says $exeVer"
+          if ($exeVer -ne $env:CONTINUUM_VERSION) { throw "the shell exe on the machine says $exeVer, expected $($env:CONTINUUM_VERSION)" }
+          # One install, not two: the same AppId replaces in place, so one folder and one entry.
+          $folders = @(Get-ChildItem $env:LOCALAPPDATA -Directory -Filter 'Continuum*' -ErrorAction SilentlyContinue)
+          Write-Host ("refresh: install folders under LOCALAPPDATA: {0}" -f (($folders | ForEach-Object { $_.Name }) -join ', '))
+          if ($folders.Count -ne 1) { throw "there are $($folders.Count) Continuum folders under LOCALAPPDATA, so a second copy was installed" }
+          $entries = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue | ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object { $_.DisplayName -eq 'Continuum' })
+          Write-Host ("refresh: Programs and Features entries named Continuum: {0}" -f $entries.Count)
+          if ($entries.Count -ne 1) { throw "there are $($entries.Count) Programs and Features entries for Continuum" }
 
           # It opens again, with the new version: the updated folder starts the engine and the
           # shell exactly as the launcher does, and the binary itself reports the new version.
@@ -776,7 +880,7 @@ jobs:
           Remove-Item (Join-Path $dir 'data\session.json') -Force -ErrorAction SilentlyContinue
           $eLog = Join-Path $env:RUNNER_TEMP 'upd-engine.log'
           $eErr = Join-Path $env:RUNNER_TEMP 'upd-engine.err'
-          $eng = Start-Process -FilePath (Join-Path $dir 'py\python.exe') -ArgumentList '-m','continuum_mcp' -WorkingDirectory $dir -RedirectStandardOutput $eLog -RedirectStandardError $eErr -PassThru
+          $eng = Start-Process -FilePath (Join-Path $dir 'py\python.exe') -ArgumentList '-m','continuum_mcp','--api-only' -WorkingDirectory $dir -RedirectStandardOutput $eLog -RedirectStandardError $eErr -PassThru
           $sess = Join-Path $dir 'data\session.json'
           $deadline = (Get-Date).AddSeconds(120)
           while (-not (Test-Path $sess) -and (Get-Date) -lt $deadline -and -not $eng.HasExited) { Start-Sleep -Seconds 2 }
