@@ -854,10 +854,20 @@ jobs:
           # install. The file is planted at the exact path the old shell used: prefs_path() is
           # {app}\data\shell-prefs.json (the launcher sets PROTO_SESSION), the store is that
           # path with its file name replaced by "data", joined with keys.bin.
+          # Two layouts produced two paths. The launcher sets PROTO_SESSION={app}\data\session.json,
+          # so the preferences are {app}\data\shell-prefs.json and the store is
+          # {app}\data\data\keys.bin. A shell started without the launcher reads its session
+          # from %LOCALAPPDATA%\Continuum\session.json, so its preferences are
+          # %LOCALAPPDATA%\Continuum\shell-prefs.json and its store is
+          # %LOCALAPPDATA%\Continuum\data\keys.bin - and the install folder IS
+          # %LOCALAPPDATA%\Continuum, so that second file is {app}\data\keys.bin. Both are
+          # planted, and both are asserted separately.
           $shellKeys = Join-Path $dir 'data\data\keys.bin'
+          $shellKeysStandalone = Join-Path $dir 'data\keys.bin'
           New-Item -ItemType Directory -Force -Path (Split-Path -Parent $shellKeys) | Out-Null
           [System.IO.File]::WriteAllBytes($shellKeys, [byte[]](1..64))
-          Write-Host "upgrade: planted the old shell's sealed key file at $shellKeys"
+          [System.IO.File]::WriteAllBytes($shellKeysStandalone, [byte[]](65..128))
+          Write-Host "upgrade: planted the old shell's sealed key files at $shellKeys (launcher layout) and $shellKeysStandalone (standalone layout)"
           Write-Host 'upgrade: the app data folder before the update:'
           foreach ($f in @(Get-ChildItem (Join-Path $dir 'data') -Recurse -File -Force)) {
             Write-Host ("  before: {0} ({1} bytes)" -f $f.FullName.Substring($dir.Length + 1), $f.Length)
@@ -943,7 +953,33 @@ jobs:
             Write-Host ("  after: {0} ({1} bytes)" -f $f.FullName.Substring($dir.Length + 1), $f.Length)
           }
           if (Test-Path $shellKeys) { throw "the old shell's sealed key file is still there after the update: $shellKeys" }
-          Write-Host "upgrade: the old shell's sealed key file is gone ($shellKeys)"
+          Write-Host "upgrade: the launcher layout's sealed key file is gone ($shellKeys)"
+          if (Test-Path $shellKeysStandalone) { throw "the standalone layout's sealed key file is still there after the update: $shellKeysStandalone" }
+          Write-Host "upgrade: the standalone layout's sealed key file is gone ($shellKeysStandalone)"
+          # The same cleanup, through the other entry point: a shell started with no launcher at
+          # all, which is the only way the standalone location is ever produced. Both files are
+          # planted again so this run has something to remove.
+          [System.IO.File]::WriteAllBytes($shellKeys, [byte[]](1..64))
+          [System.IO.File]::WriteAllBytes($shellKeysStandalone, [byte[]](65..128))
+          Write-Host 'upgrade: planted both files again for the standalone run'
+          $standaloneOut = Join-Path $env:RUNNER_TEMP 'standalone-shell.out'
+          $standaloneErr = Join-Path $env:RUNNER_TEMP 'standalone-shell.err'
+          $savedSession = $env:PROTO_SESSION
+          $savedPrefs = $env:PROTO_PREFS
+          Remove-Item Env:PROTO_SESSION -ErrorAction SilentlyContinue
+          Remove-Item Env:PROTO_PREFS -ErrorAction SilentlyContinue
+          $sa = Start-Process -FilePath (Join-Path $dir 'shell\continuum-shell.exe') -WorkingDirectory $dir -PassThru -RedirectStandardOutput $standaloneOut -RedirectStandardError $standaloneErr
+          Start-Sleep -Seconds 10
+          if (-not $sa.HasExited) { Stop-Process -Id $sa.Id -Force -ErrorAction SilentlyContinue }
+          if ($savedSession) { $env:PROTO_SESSION = $savedSession }
+          if ($savedPrefs) { $env:PROTO_PREFS = $savedPrefs }
+          Write-Host 'upgrade: after a shell run with no launcher:'
+          foreach ($f in @(Get-ChildItem (Join-Path $dir 'data') -Recurse -File -Force)) {
+            Write-Host ("  standalone: {0} ({1} bytes)" -f $f.FullName.Substring($dir.Length + 1), $f.Length)
+          }
+          if (Test-Path $shellKeys) { throw "a shell run with no launcher left the launcher layout's sealed key file: $shellKeys" }
+          if (Test-Path $shellKeysStandalone) { throw "a shell run with no launcher left the standalone layout's sealed key file: $shellKeysStandalone" }
+          Write-Host 'upgrade: both sealed key files are gone after a shell run with no launcher too'
           $secrets = Join-Path $dir 'data\secrets'
           if (Test-Path $secrets) {
             Write-Host ("upgrade: the engine's own key store is still there: {0} file(s)" -f @(Get-ChildItem $secrets -Recurse -File -Force).Count)

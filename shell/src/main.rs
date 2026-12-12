@@ -5658,9 +5658,9 @@ fn stamp(iso: &str) -> String {
 fn main() -> iced::Result {
     if let Err(e) = clean_legacy_shell_credentials() {
         eprintln!("legacy credential file could not be removed: {e}");
-        let _ = LEGACY_CLEANUP_ERROR.set(format!(
-            "الملف القديم للمفاتيح ما اتمسحش ({e}) — المفتاح لسه على الجهاز.",
-            e = e));
+        // The path and the system error go to the run log above, where they belong.
+        // The window says the one true thing a person needs and nothing internal.
+        let _ = LEGACY_CLEANUP_ERROR.set(String::new());
     }
     if std::env::var("PROTO_ARENA_SELFTEST").is_ok() {
         arena_selftest();
@@ -6567,11 +6567,14 @@ impl App {
                     Err(SaveKeyError::Offline) => {
                         self.sess = None;
                         self.save_waiting = true;
-                        let message = self.t("المفتاح ما اتحفظش: المحرّك مش بيرد. لما المحرّك يشتغل، دوس إضافة تاني عشان يتحفظ.", "The key was not saved: the engine is not answering. Once the engine is running, press Add again to save it.");
+                        let message = self.t("ما اتحفظش. المحرّك مش بيرد. دوس إضافة تاني لما يشتغل.", "Not saved. The engine is not answering. Press Add again once it runs.");
+                        // The row carries this one. Leaving it in keyline as well
+                        // redraws it at the panel the moment a retry clears
+                        // save_waiting, which is the same sentence twice.
                         if let Some((id, _, _)) = &self.pending_save {
                             self.key_err = Some((id.clone(), message.clone()));
                         }
-                        self.keyline = message;
+                        self.keyline = String::new();
                     }
                     Err(SaveKeyError::Refused) => {
                         self.save_waiting = false;
@@ -6579,8 +6582,8 @@ impl App {
                             let message = self.t("المحرّك ما أكّدش الحفظ", "The engine did not confirm the save");
                             if legacy { self.keyin = key; }
                             else { self.key_draft = Some((id.clone(), key)); }
-                            self.key_err = Some((id, message.clone()));
-                            self.keyline = message;
+                            self.key_err = Some((id, message));
+                            self.keyline = String::new();
                         }
                     }
                 }
@@ -9959,10 +9962,16 @@ fn field_val(v: &serde_json::Value) -> String {
         // The Keys page as the picture has it: a toolbar row with the counter, then one
         // card holding every provider, filling the column.
         let mut rows: Vec<Element<'a, Msg>> = Vec::new();
-        if let Some(problem) = LEGACY_CLEANUP_ERROR.get() {
-            rows.push(self.side(say_colored(problem, 11.0, WARN)));
+        if LEGACY_CLEANUP_ERROR.get().is_some() {
+            let problem = self.t(
+                "ملف المفاتيح القديم ما اتمسحش، فالمفتاح لسه على الجهاز. المسار في السجل. اقفل البرنامج، امسح الملف، وافتحه تاني.",
+                "The old key file could not be removed, so the key is still on this machine. The path is in Logs. Close the app, delete that file, then reopen.",
+            ).to_string();
+            rows.push(self.side(say_colored(&problem, 11.0, WARN)));
         }
-        if self.pending_save.is_some() || !self.keyline.is_empty() {
+        // The not-saved state speaks once, under the key row where the action is.
+        // Saying it again at the top of the panel is the same sentence twice.
+        if (self.pending_save.is_some() || !self.keyline.is_empty()) && !self.save_waiting {
             rows.push(self.side(say_colored(&self.keyline, 11.0, if self.save_waiting { WARN } else { DIM })));
         }
         let stored = self.providers.iter().filter(|p| p.has_key).count();
