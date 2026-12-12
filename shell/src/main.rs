@@ -813,10 +813,17 @@ fn icon_tint(id: &str) -> Color {
 /// Opens a provider's key page in the system browser. Nothing is embedded: the
 /// person signs in on the provider's own site and pastes the key back here.
 fn open_url(url: &str) {
+    // CREATE_NO_WINDOW on the cmd that hands the link to the browser: without it a console
+    // window flashes for every link a person clicks. The rest of this file already starts its
+    // helpers this way; this one was the exception.
     #[cfg(windows)]
-    let _ = std::process::Command::new("cmd")
-        .args(["/C", "start", "", url])
-        .spawn();
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .creation_flags(0x08000000)
+            .spawn();
+    }
     #[cfg(not(windows))]
     let _ = std::process::Command::new("xdg-open").arg(url).spawn();
 }

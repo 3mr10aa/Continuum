@@ -36,12 +36,18 @@ if ((Test-Path $updater) -and ($env:CONTINUUM_NO_UPDATE -ne '1')) {
   $psExe = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
   try {
     Copy-Item $updater $tmpUpdater -Force
-    $check = Start-Process -FilePath $psExe -NoNewWindow -Wait -PassThru -ArgumentList @(
-      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$tmpUpdater`"", '-AppDir', "`"$app`"", '-Check', '-Timeout', '20')
+    # No console for the check either: it runs hidden, it is not interactive, and what it
+    # says goes to a log file beside the update log rather than to a window.
+    $checkLog = Join-Path $data 'update-check.log'
+    $check = Start-Process -FilePath $psExe -WindowStyle Hidden -Wait -PassThru `
+      -RedirectStandardOutput $checkLog -RedirectStandardError "$checkLog.err" -ArgumentList @(
+      '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "`"$tmpUpdater`"", '-AppDir', "`"$app`"", '-Check', '-Timeout', '20')
     if ($check.ExitCode -eq 10) {
       Write-Host 'A newer version is published. Installing it before the app opens...' -ForegroundColor Cyan
-      $apply = Start-Process -FilePath $psExe -NoNewWindow -Wait -PassThru -ArgumentList @(
-        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$tmpUpdater`"", '-AppDir', "`"$app`"", '-Apply', '-Force', '-Timeout', '900')
+      $applyLog = Join-Path $data 'update-apply.log'
+      $apply = Start-Process -FilePath $psExe -WindowStyle Hidden -Wait -PassThru `
+        -RedirectStandardOutput $applyLog -RedirectStandardError "$applyLog.err" -ArgumentList @(
+        '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "`"$tmpUpdater`"", '-AppDir', "`"$app`"", '-Apply', '-Force', '-Timeout', '900')
       if ($apply.ExitCode -eq 10) {
         $appVersion = if (Test-Path $versionFile) { (Get-Content $versionFile -Raw).Trim() } else { $appVersion }
         Write-Host "Updated. Opening Continuum $appVersion." -ForegroundColor Green
@@ -82,10 +88,13 @@ function Fail($msg) {
   exit 1
 }
 
+# The engine is a console program. "Minimised" is still a window: it appears in the task
+# bar, it flashes on start, and a person sees it. Hidden is what a console nobody asked for
+# should be - the engine's own output goes to its log file instead.
 function StartEngine {
   $exe = Join-Path $app 'py\python.exe'
   return Start-Process -FilePath $exe -ArgumentList '-m','continuum_mcp' -WorkingDirectory $app `
-    -PassThru -WindowStyle Minimized -RedirectStandardOutput $engineOut -RedirectStandardError $engineErr
+    -PassThru -WindowStyle Hidden -RedirectStandardOutput $engineOut -RedirectStandardError $engineErr
 }
 
 # Fetches one file and refuses it unless the SHA256 matches. The download goes to .part and

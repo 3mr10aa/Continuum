@@ -463,6 +463,63 @@ jobs:
           if ($info.FileVersion -ne $env:CONTINUUM_VERSION) { throw "the installed shell says $($info.FileVersion), the build is $($env:CONTINUUM_VERSION)" }
           if ($entry.DisplayVersion -ne $env:CONTINUUM_VERSION) { throw "Programs and Features says $($entry.DisplayVersion), the build is $($env:CONTINUUM_VERSION)" }
 
+      - name: Launch it the way the shortcut does - no console window may appear
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
+          Add-Type @"
+          using System;
+          using System.Text;
+          using System.Collections.Generic;
+          using System.Runtime.InteropServices;
+          public class WindowProbe {
+            delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+            [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc cb, IntPtr l);
+            [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+            [DllImport("user32.dll", CharSet = CharSet.Auto)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+            [DllImport("user32.dll", CharSet = CharSet.Auto)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+            public static List<string> Consoles() {
+              var found = new List<string>();
+              EnumWindows((h, l) => {
+                if (!IsWindowVisible(h)) return true;
+                var cls = new StringBuilder(256); GetClassName(h, cls, 256);
+                var name = cls.ToString();
+                if (name == "ConsoleWindowClass" || name == "CASCADIA_HOSTING_WINDOW_CLASS") {
+                  var t = new StringBuilder(512); GetWindowText(h, t, 512);
+                  found.Add(name + " :: " + t.ToString());
+                }
+                return true;
+              }, IntPtr.Zero);
+              return found;
+            }
+          }
+          "@
+          $before = @([WindowProbe]::Consoles())
+          Write-Host "console windows on this desktop before: $($before.Count)"
+          $before | ForEach-Object { Write-Host "  before: $_" }
+
+          # Exactly what the Start Menu shortcut does: wscript runs Continuum.vbs, which starts
+          # Continuum.bat hidden, which runs the launcher, which starts the engine and the shell.
+          $vbs = Join-Path $dir 'Continuum.vbs'
+          $w = Start-Process -FilePath (Join-Path $env:WINDIR 'System32\wscript.exe') -ArgumentList "`"$vbs`"" -PassThru
+          Start-Sleep -Seconds 30
+
+          $after = @([WindowProbe]::Consoles())
+          Write-Host "console windows on this desktop after: $($after.Count)"
+          $after | ForEach-Object { Write-Host "  after: $_" }
+          $new = @($after | Where-Object { $before -notcontains $_ })
+          $shellUp = @(Get-Process -Name 'continuum-shell' -ErrorAction SilentlyContinue).Count -gt 0
+          Write-Host "the shell is running: $shellUp"
+          if ($new.Count -gt 0) { throw ("a console window appeared while the app started: " + ($new -join ' | ')) }
+          if (-not $shellUp) { throw "the app did not open: no continuum-shell process after 30s" }
+          "no console window appeared while the app started from its own shortcut" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+          Get-Process -ErrorAction SilentlyContinue |
+            Where-Object { $_.Path -and $_.Path.StartsWith($dir) } |
+            Stop-Process -Force -ErrorAction SilentlyContinue
+          Stop-Process -Id $w.Id -Force -ErrorAction SilentlyContinue
+          exit 0
+
       - name: The installed app asks the release feed what the latest version is
         run: |
           $ErrorActionPreference = 'Stop'
