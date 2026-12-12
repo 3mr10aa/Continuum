@@ -1,0 +1,60 @@
+# One job: build the Windows exe and hand it back.
+#
+# The crate lives in shell/, so the build runs there and the artifact is
+# shell/target/release/proto-iced.exe. Nothing else is built, packaged or installed.
+name: build-exe
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      # whisper-rs-sys runs bindgen at build time unless this is set, and bindgen needs libclang,
+      # which the runner does not carry. The crate ships its own bindings, so generating them is
+      # not just unnecessary here, it is the thing that fails.
+      WHISPER_DONT_GENERATE_BINDINGS: "1"
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain (stable, MSVC host)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: shell
+
+      - name: Build (release)
+        working-directory: shell
+        run: cargo build --release
+
+      - name: Check the binary is a real PE32+ x86-64 Windows executable
+        shell: pwsh
+        run: |
+          $exe = 'shell/target/release/proto-iced.exe'
+          if (-not (Test-Path $exe)) { throw "no binary at $exe" }
+          $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path $exe))
+          $pe = [BitConverter]::ToInt32($bytes, 0x3C)
+          if ([System.Text.Encoding]::ASCII.GetString($bytes, $pe, 4) -ne "PE`0`0") { throw "$exe has no PE header" }
+          $machine = [BitConverter]::ToUInt16($bytes, $pe + 4)
+          if ($machine -ne 0x8664) { throw ("not x86-64: machine 0x{0:X4}" -f $machine) }
+          $magic = [BitConverter]::ToUInt16($bytes, $pe + 24)
+          if ($magic -ne 0x20B) { throw ("not PE32+: magic 0x{0:X4}" -f $magic) }
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          "proto-iced.exe  $((Get-Item $exe).Length) bytes  sha256 $hash"
+
+      - name: Upload the exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: proto-iced
+          path: shell/target/release/proto-iced.exe
+          if-no-files-found: error
+          retention-days: 30

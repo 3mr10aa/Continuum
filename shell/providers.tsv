@@ -1,0 +1,148 @@
+name	base_url	route_cost	verification	key_page_url
+Agnes AI	https://apihub.agnes-ai.com/v1	free	verified	https://platform.agnes-ai.com
+AI Horde	https://oai.aihorde.net/v1	free	verified	https://aihorde.net/register
+AI SENSE		free	verified	https://www.aisense.no/free-public-api-decide-api-endpoint
+Aion Labs	https://api.aionlabs.ai/v1	free	verified	https://www.aionlabs.ai
+Alibaba Cloud Model Studio (Qwen)		free	verified	https://modelstudio.console.alibabacloud.com/
+AMD Radeon Cloud	https://developer.amd.com.cn/radeon/api/v1	free	verified	https://developer.amd.com.cn/radeon/tokenfactory
+AnyAPI	https://api.anyapi.ai/v1	free	verified	https://anyapi.ai
+Api.Airforce	https://api.airforce/v1	free	verified	https://api.airforce
+Apify	https://api.apify.com	free	verified	https://console.apify.com/settings/integrations
+APINex	https://api.apinex.bond/v1	free	verified	https://apinex.bond/keys
+AssemblyAI		free	verified	https://www.assemblyai.com/dashboard
+B.AI	https://api.b.ai/v1	free	verified	https://b.ai
+Baidu Qianfan (ERNIE)	https://qianfan.baidubce.com/v2	free	verified	https://console.bce.baidu.com/qianfan/ais/console/applicationConsole/application
+BazaarLink	https://bazaarlink.ai/api/v1	free	verified	https://bazaarlink.ai
+BeatAPI	https://api.beatapi.io/v1	free	verified	https://beatapi.io
+BlazeAPI	https://api.blazeapi.org/paid/v1	free	verified	https://blazeapi.org/dashboard
+BytePlus ModelArk		free	verified	https://console.byteplus.com/ark
+Cartesia		free	failed	https://play.cartesia.ai/keys
+cheapllm.shop	https://cheapllm.shop/v1	free	verified	https://cheapllm.shop/signup
+classifier.dev		free	verified	https://classifier.dev/developers
+Cloudflare Workers AI	https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/v1/chat/completions`;	free	verified	https://dash.cloudflare.com/profile/api-tokens
+CLōD	https://api.clod.io/v1	free	failed	https://app.clod.io
+Cohere	https://api.cohere.ai/compatibility/v1	free	verified	https://dashboard.cohere.com/api-keys
+Deepgram		free	verified	https://console.deepgram.com/
+DreamPrompting	https://dreamprompting.com/api/v1	free	verified	https://dreamprompting.com
+ElevenLabs		free	verified	https://elevenlabs.io/app/settings/api-keys
+Free.ai	https://api.free.ai	free	verified	https://free.ai/account/#api-keys
+FriendliAI		free	verified	https://suite.friendli.ai/
+Gizmo	https://api.gizmoplatforms.com/api/v1	free	verified	https://gizmoplatforms.com/developers
+Gladia		free	verified	https://app.gladia.io/
+Google AI Studio (Gemini API)	https://generativelanguage.googleapis.com/v1beta	free	verified	https://aistudio.google.com/apikey
+Groq	https://api.groq.com/openai/v1	free	verified	https://console.groq.com/keys
+HAL-X		free	verified	https://hal-x.ai
+Hugging Face Spaces		free	verified	https://huggingface.co/settings/tokens
+Ideogram		free	verified	https://ideogram.ai/manage-api
+iFlytek Spark	https://spark-api-open.xf-yun.com/v1	free	verified	https://console.xfyun.cn
+IteraCompute	https://api.iteracompute.com/v1	free	verified	https://iteracompute.com/free/
+Kenari	https://kenari.id/v1	free	verified	https://kenari.id
+Kilo Gateway	https://api.kilo.ai/api/gateway/v1	free	verified	https://app.kilo.ai
+KiosAPI	https://api.kiosapi.id/v1	free	verified	https://kiosapi.id/dashboard/keys
+LLM.kiwi	https://api.llm.kiwi/v1	free	failed	https://llm.kiwi/dashboard
+LLMTR	https://llmtr.com/v1	free	verified	https://llmtr.com
+Logfare	https://logfare.ai/v1	free	verified	https://logfare.ai
+LongCat	https://api.longcat.chat/openai/v1	free	verified	https://longcat.chat/platform
+Lucidity Composite	https://composite.lucidity.sh/v1	free	verified	https://composite.lucidity.sh
+Meldport	https://api.meldport.com/v1	free	verified	https://console.meldport.com
+MiniMax		free	verified	https://platform.minimax.io/console/keys
+Mistral AI	https://api.mistral.ai/v1	free	verified	https://console.mistral.ai/api-keys
+ModelScope	https://api-inference.modelscope.cn/v1	free	verified	https://modelscope.cn/my/myaccesstoken
+Munito AI	https://api.munito.ai/inference/v1	free	verified	https://console.munito.ai/keys
+NaraRouter	https://router.bynara.id/v1	free	verified	https://router.bynara.id
+NavyAI	https://api.navy/v1	free	failed	https://api.navy
+NovAI	https://aiapi-pro.com/v1	free	verified	https://aiapi-pro.com
+NVIDIA NIM	https://integrate.api.nvidia.com/v1	free	verified	https://build.nvidia.com/settings/api-keys
+onomeo	https://onomeo.com/v1	free	failed	https://onomeo.com/dashboard
+OpenRouter	https://openrouter.ai/api/v1	free	verified	https://openrouter.ai/keys
+OrcaRouter	https://api.orcarouter.ai/v1	free	verified	https://www.orcarouter.ai
+OVH AI Endpoints	https://oai.endpoints.kepler.ai.cloud.ovh.net/v1	free	verified	https://endpoints.ai.cloud.ovh.net
+Plugsky	https://plugsky.com/v1	free	verified	https://plugsky.com/dashboard
+PowerTokens	https://api.powertokens.ai/v1	free	verified	https://www.powertokens.ai
+Puter	https://api.puter.com	free	verified	https://puter.com/dashboard
+Requesty	https://router.requesty.ai/v1	free	verified	https://www.requesty.ai
+Routeway	https://api.routeway.ai/v1	free	failed	https://routeway.ai
+SambaNova		free	verified	https://cloud.sambanova.ai/
+Sarvam AI		free	verified	https://dashboard.sarvam.ai/
+SEA-LION	https://api.sea-lion.ai/v1	free	verified	https://sea-lion.ai
+Septor Labs	https://api.septorlabs.com/v1	free	failed	https://septorlabs.com/dashboard
+SimpleLLM	https://api.simplellm.eu/v1	free	verified	https://app.simplellm.eu
+Speechify	https://api.speechify.ai/v1	free	verified	https://platform.speechify.ai
+Speechmatics		free	verified	https://portal.speechmatics.com/
+Stability AI		free	verified	https://platform.stability.ai/account/keys
+STT.ai		free	verified	https://stt.ai/account/#tab-api
+Tanod		free	verified	https://tanod.dev/pricing/
+Together AI		free	verified	https://api.together.ai/settings/api-keys
+TokenReply	https://api.tokenreply.com/v1	free	verified	https://www.tokenreply.com/console/token
+Typhoon	https://api.opentyphoon.ai/v1	free	verified	https://playground.opentyphoon.ai
+UnoRouter	https://api.unorouter.com/v1	free	verified	https://unorouter.com
+Volcengine Ark (ByteDance)	https://ark.cn-beijing.volces.com/api/v3	free	verified	https://console.volcengine.com/ark
+Voyage AI		free	verified	https://dashboard.voyageai.com/organization/api-keys
+Waterfall	https://api.getwaterfall.org/v1	free	verified	https://getwaterfall.org
+xKiro	https://api.xkiro.com/v1	free	verified	https://xkiro.com
+Zro / MoonMath.ai	https://zro.moonmath.ai/v1	free	failed	https://zro.moonmath.ai/api-keys
+ACLIDE	https://aclide.com/v1	unknown	failed	https://aclide.com/en/dashboard/api-keys
+BlockRun	https://api.blockrun.ai/v1	unknown	verified	https://user.blockrun.ai/dashboard/keys
+Custom		unknown	unconfirmed	
+DeepSeek		unknown	verified	https://platform.deepseek.com/api_keys
+ElectronHub	https://api.electronhub.ai/v1	unknown	verified	https://app.electronhub.ai
+Experiential Labs	https://api.experientiallabs.ai/v1	unknown	verified	https://platform.experientiallabs.ai
+Fireworks AI		unknown	verified	https://app.fireworks.ai/settings/users/api-keys
+FreeInference	https://freeinference.org/v1	unknown	verified	https://freeinference.org
+FreeModel	https://freemodel.in/v1	unknown	verified	https://freemodel.in/dashboard
+FreeTTS		unknown	verified	https://freetts.org/dashboard?section=api-keys
+Hume AI		unknown	verified	https://platform.hume.ai/
+Inferbase	https://api.inferbase.ai/v1	unknown	verified	https://inferbase.ai
+JamAI Base	https://api.jamaibase.com/api/v1	unknown	failed	https://cloud.jamaibase.com
+Jina AI		unknown	verified	https://jina.ai/api-dashboard/
+Kado	https://api.kado.so/v1	unknown	verified	https://kado.so/dashboard/keys
+Kimi (Moonshot AI)		unknown	verified	https://platform.kimi.ai/console/api-keys
+Lambda		unknown	verified	https://cloud.lambda.ai/api-keys
+LLM7	https://api.llm7.io/v1	unknown	verified	https://llm7.io
+nabh.cloud	https://api.nabh.cloud/v1	unknown	verified	https://app.nabh.cloud
+Ollama Cloud	https://ollama.com/v1	unknown	verified	https://ollama.com/settings/keys
+Poe		unknown	verified	https://poe.com/api_key
+Pollinations	https://gen.pollinations.ai/v1	unknown	verified	https://enter.pollinations.ai
+Poolside		unknown	verified	https://platform.poolside.ai/
+Recraft		unknown	verified	https://www.recraft.ai/profile/api
+Reka	https://api.reka.ai/v1	unknown	verified	https://developer.reka.ai/
+Rime		unknown	verified	https://app.rime.ai
+Roboflow		unknown	verified	https://app.roboflow.com
+Router9	https://api.router9.com/v1	unknown	verified	https://www.router9.com
+Sakana AI		unknown	verified	https://console.sakana.ai/
+Scaleway		unknown	verified	https://console.scaleway.com/generative-api/api-keys
+SiliconFlow	https://api.siliconflow.com/v1	unknown	verified	https://cloud.siliconflow.com/account/ak
+Soniox		unknown	verified	https://console.soniox.com/
+SpaceXSI (xAI, Grok)		unknown	verified	https://console.x.ai/team/default/api-keys
+SpeechFlow		unknown	verified	https://speechflow.io
+StepFun		unknown	verified	https://platform.stepfun.ai/interface-key
+Tencent Hunyuan		unknown	verified	https://console.cloud.tencent.com/hunyuan/api-key
+Typecast		unknown	verified	https://studio.typecast.ai/developers/api
+Upstage		unknown	verified	https://console.upstage.ai/api-keys
+VoidAI	https://api.voidai.app/v1	unknown	failed	https://voidai.app/dashboard/settings
+Z.AI (Zhipu)	https://open.bigmodel.cn/api/paas/v4	unknown	verified	https://z.ai/manage-apikey/apikey-list
+AINative Studio	https://api.ainative.studio/api/v1	paid	verified	https://ainative.studio
+Anthropic		paid	verified	https://console.anthropic.com/settings/keys
+Cerebras	https://api.cerebras.ai/v1	paid	verified	https://cloud.cerebras.ai/
+Chutes		paid	verified	https://chutes.ai/account/access/
+DeepInfra		paid	verified	https://deepinfra.com/dash/api_keys
+DigitalOcean Gradient AI		paid	verified	https://cloud.digitalocean.com/account/api/tokens
+fal.ai		paid	verified	https://fal.ai/dashboard/keys
+Hugging Face	https://router.huggingface.co/v1	paid	verified	https://huggingface.co/settings/tokens
+Hyperbolic		paid	verified	https://app.hyperbolic.ai/settings
+Leonardo.Ai		paid	verified	https://app.leonardo.ai/settings
+MegaNova	https://api.meganova.ai/v1	paid	verified	https://console.meganova.ai
+Moondream	https://api.moondream.ai/v1	paid	verified	https://moondream.ai/c/cloud/api-keys
+Nebius Token Factory		paid	verified	https://studio.nebius.com/
+Novita AI		paid	verified	https://novita.ai/settings/key-management
+Nutrient	https://api.nutrient.io/ai/v1	paid	verified	https://dashboard.nutrient.io
+OpenAI		paid	verified	https://platform.openai.com/api-keys
+OpenCode Zen	https://opencode.ai/zen/v1	paid	verified	https://opencode.ai/auth
+Perplexity		paid	verified	https://www.perplexity.ai/settings/api
+Replicate		paid	verified	https://replicate.com/account/api-tokens
+Runway		paid	verified	https://dev.runwayml.com/
+Sail Research	https://api.sailresearch.com/v1	paid	verified	https://app.sailresearch.com
+SilvR AI	https://api.silvrai.net/v1	paid	verified	https://dashboard.silvrai.net
+Speka	https://speka.me/v1	paid	verified	https://speka.me/dashboard/keys
+Varosity	https://varosity.ai/api	paid	verified	https://varosity.ai/app/keys/api-keys
+Venice AI		paid	verified	https://venice.ai/settings/api
