@@ -14,6 +14,15 @@ jobs:
   windows:
     runs-on: windows-latest
     env:
+      # Static C runtime. Without this the MSVC default is /MD, and the exe then
+      # imports MSVCP140.dll, VCRUNTIME140.dll and VCRUNTIME140_1.dll - the VC++
+      # redistributable, which is not part of Windows. On a machine without it the
+      # exe dies at load with "MSVCP140.dll was not found" before a single line of
+      # our code runs. +crt-static links the runtime in, so the file is one file
+      # that opens on any Windows with nothing installed. cc-rs reads
+      # CARGO_CFG_TARGET_FEATURE and passes /MT to the C/C++ compiler for
+      # whisper.cpp and ring, so both halves of the binary agree.
+      RUSTFLAGS: -C target-feature=+crt-static
       # WHISPER_DONT_GENERATE_BINDINGS is deliberately NOT set. The first run of this workflow set
       # it, and the build failed in whisper-rs-sys with three E0080 overflow errors on
       # _G_fpos_t, _G_fpos64_t and _IO_FILE - the bundled bindings it forces are the Linux ones
@@ -33,6 +42,9 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: shell
+          # Separate cache namespace: artifacts built with the dynamic CRT must
+          # never be reused for a static-CRT build.
+          key: crt-static
 
       - name: Build (release)
         working-directory: shell
@@ -52,6 +64,20 @@ jobs:
           if ($magic -ne 0x20B) { throw ("not PE32+: magic 0x{0:X4}" -f $magic) }
           $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
           "proto-iced.exe  $((Get-Item $exe).Length) bytes  sha256 $hash"
+
+      - name: Fail if the exe still needs the VC++ redistributable
+        shell: pwsh
+        run: |
+          $exe = 'shell/target/release/proto-iced.exe'
+          $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path $exe))
+          $text = [System.Text.Encoding]::Latin1.GetString($bytes)
+          $bad = @('VCRUNTIME140.dll','VCRUNTIME140_1.dll','MSVCP140.dll','MSVCP140_1.dll','MSVCP140_2.dll','api-ms-win-crt-')
+          $hits = @($bad | Where-Object { $text.Contains($_) })
+          if ($hits.Count -gt 0) {
+            throw ("the exe still imports the dynamic CRT: " + ($hits -join ', ') + " - it will not start on a machine without the VC++ redistributable")
+          }
+          $dlls = [regex]::Matches($text, '[A-Za-z0-9_\-\.]+\.dll') | ForEach-Object { $_.Value } | Sort-Object -Unique
+          "no dynamic CRT import. dll names in the file: " + ($dlls -join ' ')
 
       - name: Upload the exe
         uses: actions/upload-artifact@v4
