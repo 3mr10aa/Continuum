@@ -10,7 +10,10 @@
 //! its length.
 
 pub const C_WALL: [f32; 3] = [0.78, 0.82, 0.90];
-pub const C_COLUMN: [f32; 3] = [0.95, 0.72, 0.35];
+// The frame's orange is an author's colour (#FF6A28 for Claude), not a column's:
+// a column takes the neutral element colour, and an author colour only appears
+// when the drawing is telling who did what.
+pub const C_COLUMN: [f32; 3] = [0.93, 0.94, 0.96];
 pub const C_DOOR: [f32; 3] = [0.35, 0.72, 0.68];
 pub const C_WINDOW: [f32; 3] = [0.40, 0.62, 0.95];
 pub const C_SLAB: [f32; 3] = [0.02, 0.41, 1.0];
@@ -99,8 +102,32 @@ pub struct Foundation {
     pub top_elevation: Option<f32>,
 }
 
+/// One element as it sits in the file, kept whole. The details panel reads
+/// this object's own keys, so a type that lands in the format later shows up
+/// without a line of new UI code.
+#[derive(Debug, Clone, Default)]
+pub struct Room {
+    pub id: String,
+    pub level: String,
+    pub name: String,
+    pub number: String,
+    /// The closed boundary, in plan millimetres. The area is computed from it and
+    /// never stored: quantities are the store's job, not the engine's.
+    pub boundary: Vec<[f32; 2]>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ElementRec {
+    pub id: String,
+    pub kind_ar: String,
+    pub kind_en: String,
+    pub level: String,
+    pub data: serde_json::Value,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Model {
+    pub elements: Vec<ElementRec>,
     pub schema: String,
     pub units: String,
     pub levels: Vec<Level>,
@@ -110,6 +137,7 @@ pub struct Model {
     pub beams: Vec<Beam>,
     pub stairs: Vec<Stair>,
     pub foundations: Vec<Foundation>,
+    pub rooms: Vec<Room>,
 }
 
 impl Model {
@@ -316,7 +344,9 @@ pub fn build_scene(model: &Model) -> Scene {
             // - the frame draws a floor plane, and edge-on a box reads as a sliver.
             let p = box_axis(cx, cy, elev - 2.0, elev - 2.0, sx, sy);
             if slab_on {
-                s.push_quad(p[0], p[1], p[2], p[3], C_SLAB, 0.0, 0.85);
+                // The slab keeps its own factor: at the frame's 7% face alpha it would
+                // vanish, and Amr chose the blue plate explicitly (12 Dec). 6.0 x 0.07 = 42%.
+                s.push_quad(p[0], p[1], p[2], p[3], C_SLAB, 0.0, 6.0);
             }
             // No selection rectangle: Amr chose the blue slab at every level and
             // only the slab (12 Dec, via main). The marker geometry is gone, not
@@ -565,25 +595,49 @@ fn mul(a: [[f32; 4]; 4], b: [[f32; 4]; 4]) -> [[f32; 4]; 4] {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PlanKind {
+    Room,
     Slab,
     Wall,
     Column,
     Door,
     Window,
+    Stair,
+    Beam,
+    Foundation,
 }
 
 #[derive(Debug, Clone)]
 pub struct PlanShape {
     pub kind: PlanKind,
     pub points: Vec<[f32; 2]>,
+    /// The element this shape belongs to, so a click can name what it hit.
+    pub id: String,
+    /// What the plan writes on the shape itself (a room's name and area).
+    pub label: String,
+    /// A stair's going, in millimetres, so the plan can draw its treads. Zero on
+    /// everything that is not a stair.
+    pub step: f32,
 }
 
 pub const PLAN_CUT_HEIGHT: f32 = 1200.0;
 
+/// Shoelace area in square millimetres, always positive.
+pub fn polygon_area(p: &[[f32; 2]]) -> f32 {
+    let mut a = 0.0;
+    let n = p.len();
+    let mut j = n - 1;
+    for i in 0..n {
+        a += (p[j][0] + p[i][0]) * (p[j][1] - p[i][1]);
+        j = i;
+    }
+    (a * 0.5).abs()
+}
+
 /// A plan is a section of the same model at plan height: wall footprints,
 /// gaps where doors and windows sit, column footprints.
-pub fn build_plan(model: &Model) -> Vec<PlanShape> {
+pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
     let mut out = Vec::new();
+    let on_level = |l: &str| level.is_empty() || l == level;
     // The floor plate reads in the plan as a light shade under everything else,
     // taken from the walls' own extents rather than a written rectangle.
     let (mut x0, mut y0, mut x1, mut y1) = (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
@@ -599,9 +653,30 @@ pub fn build_plan(model: &Model) -> Vec<PlanShape> {
         out.push(PlanShape {
             kind: PlanKind::Slab,
             points: vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+            id: String::from("slab"),
+            label: String::new(),
+            step: 0.0,
         });
     }
+    // Rooms: the boundary the file gives, and the area computed from it.
+    for r in &model.rooms {
+        if !on_level(&r.level) || r.boundary.len() < 3 {
+            continue;
+        }
+        let a = polygon_area(&r.boundary) / 1_000_000.0;
+        out.push(PlanShape {
+            kind: PlanKind::Room,
+            points: r.boundary.clone(),
+            id: r.id.clone(),
+            label: format!("{} · {:.1} م²", if r.name.is_empty() { &r.number } else { &r.name }, a),
+            step: 0.0,
+        });
+    }
+    let level_walls: Vec<&Wall> = model.walls.iter().filter(|w| on_level(&w.level)).collect();
     for w in &model.walls {
+        if !on_level(&w.level) {
+            continue;
+        }
         let (dx, dy) = (w.end[0] - w.start[0], w.end[1] - w.start[1]);
         let len = (dx * dx + dy * dy).sqrt();
         if len < 1e-6 {
@@ -609,6 +684,21 @@ pub fn build_plan(model: &Model) -> Vec<PlanShape> {
         }
         let (ux, uy) = (dx / len, dy / len);
         let (nx, ny) = (-uy * w.thickness * 0.5, ux * w.thickness * 0.5);
+
+        // How far each end runs past its own end point: to the far face of the
+        // wall it meets. An L corner then closes as one clean square (each wall
+        // reaches the other's outer face), and a T runs through to the host's
+        // far face. The joint is the walls themselves, not a cap drawn over them.
+        let (mut ext_s, mut ext_e) = (0.0f32, 0.0f32);
+        for o in level_walls.iter().filter(|o| o.id != w.id) {
+            let half = o.thickness * 0.5;
+            if seg_dist(w.start, o.start, o.end) <= half + 1.0 {
+                ext_s = ext_s.max(half);
+            }
+            if seg_dist(w.end, o.start, o.end) <= half + 1.0 {
+                ext_e = ext_e.max(half);
+            }
+        }
 
         // solid runs between openings at cut height
         let mut gaps: Vec<(f32, f32, PlanKind)> = Vec::new();
@@ -619,21 +709,83 @@ pub fn build_plan(model: &Model) -> Vec<PlanShape> {
             }
         }
         gaps.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-        let mut cursor = 0.0f32;
+        let mut cursor = -ext_s;
         for (g0, g1, kind) in gaps {
             if g0 > cursor {
-                out.push(PlanShape { kind: PlanKind::Wall, points: quad(w.start, w.end, ux, uy, nx, ny, cursor, g0) });
+                out.push(PlanShape { kind: PlanKind::Wall, points: quad(w.start, w.end, ux, uy, nx, ny, cursor, g0), id: w.id.clone(), label: String::new(), step: 0.0 });
             }
-            out.push(PlanShape { kind, points: quad(w.start, w.end, ux, uy, nx, ny, g0, g1) });
+            out.push(PlanShape { kind, points: quad(w.start, w.end, ux, uy, nx, ny, g0, g1), id: w.id.clone(), label: String::new(), step: 0.0 });
             cursor = cursor.max(g1);
         }
-        if cursor < len {
-            out.push(PlanShape { kind: PlanKind::Wall, points: quad(w.start, w.end, ux, uy, nx, ny, cursor, len) });
+        if cursor < len + ext_e {
+            out.push(PlanShape { kind: PlanKind::Wall, points: quad(w.start, w.end, ux, uy, nx, ny, cursor, len + ext_e), id: w.id.clone(), label: String::new(), step: 0.0 });
         }
     }
+    // Stairs: the flight's own rectangle, cut at plan height, and the going so
+    // the treads can be drawn. The model carries the riser and the rise; the
+    // step count is computed from them, never written by hand.
+    for st in &model.stairs {
+        if !on_level(&st.level) {
+            continue;
+        }
+        let [x0, y0, x1, y1] = st.boundary;
+        out.push(PlanShape {
+            kind: PlanKind::Stair,
+            points: vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+            id: st.id.clone(),
+            // A count of zero is not a count: the field may be absent in the model,
+            // and a wrong number on a drawing is worse than no number.
+            label: if st.steps > 0 {
+                format!("{} قائمة", st.steps)
+            } else {
+                "قائمة".to_string()
+            },
+            step: st.tread,
+        });
+    }
+    // Beams sit above the cut and the raft below it: both read as hidden work.
+    for b in &model.beams {
+        if !on_level(&b.level) {
+            continue;
+        }
+        let (dx, dy) = (b.end[0] - b.start[0], b.end[1] - b.start[1]);
+        let len = (dx * dx + dy * dy).sqrt();
+        if len < 1e-6 {
+            continue;
+        }
+        let (ux, uy) = (dx / len, dy / len);
+        let (nx, ny) = (-uy * b.width * 0.5, ux * b.width * 0.5);
+        out.push(PlanShape {
+            kind: PlanKind::Beam,
+            points: quad(b.start, b.end, ux, uy, nx, ny, 0.0, len),
+            id: b.id.clone(),
+            label: String::new(),
+            step: 0.0,
+        });
+    }
+    for f in &model.foundations {
+        if !on_level(&f.level) {
+            continue;
+        }
+        let [x0, y0, x1, y1] = f.boundary;
+        out.push(PlanShape {
+            kind: PlanKind::Foundation,
+            points: vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+            id: f.id.clone(),
+            label: String::new(),
+            step: 0.0,
+        });
+    }
+
     for c in &model.columns {
+        if !on_level(&c.level) {
+            continue;
+        }
         let (hw, hd) = (c.width * 0.5, c.depth * 0.5);
         out.push(PlanShape {
+            id: c.id.clone(),
+            label: String::new(),
+            step: 0.0,
             kind: PlanKind::Column,
             points: vec![
                 [c.center[0] - hw, c.center[1] - hd],
@@ -644,6 +796,19 @@ pub fn build_plan(model: &Model) -> Vec<PlanShape> {
         });
     }
     out
+}
+
+/// Distance from a point to a segment, in the model's own units. Two wall ends
+/// closer than the other wall's half thickness are a joint.
+fn seg_dist(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let l2 = dx * dx + dy * dy;
+    if l2 < 1e-9 {
+        return ((p[0] - a[0]).powi(2) + (p[1] - a[1]).powi(2)).sqrt();
+    }
+    let t = (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2).clamp(0.0, 1.0);
+    let (cx, cy) = (a[0] + dx * t, a[1] + dy * t);
+    ((p[0] - cx).powi(2) + (p[1] - cy).powi(2)).sqrt()
 }
 
 fn quad(start: [f32; 2], _end: [f32; 2], ux: f32, uy: f32, nx: f32, ny: f32, t0: f32, t1: f32) -> Vec<[f32; 2]> {
@@ -737,7 +902,7 @@ mod tests {
 
     #[test]
     fn plan_section_is_solid_where_walls_are() {
-        let shapes = build_plan(&sample());
+        let shapes = build_plan(&sample(), "");
         assert!(shapes.iter().any(|s| s.kind == PlanKind::Wall));
         assert!(shapes.iter().any(|s| s.kind == PlanKind::Door));
         assert!(shapes.iter().any(|s| s.kind == PlanKind::Column));

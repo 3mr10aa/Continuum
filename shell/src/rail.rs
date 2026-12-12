@@ -279,28 +279,51 @@ impl Rail {
                 .into(),
         );
 
-        container(Column::with_children(rows).width(Length::Fill))
+        let boxed = container(Column::with_children(rows).width(Length::Fill))
             .width(Length::Fixed(BOX_W))
             .padding([PAD_Y, PAD_X])
             .style(|_t: &Theme| container::Style {
-                background: Some(iced::Background::Color(Color::from_rgba(18.0 / 255.0, 19.0 / 255.0, 22.0 / 255.0, 0.72))),
+                // The measured glass: rgba(24,24,24,.78), and no shadow at all.
+                background: Some(iced::Background::Color(Color::from_rgba(0.094, 0.094, 0.094, 0.78))),
                 border: Border {
                     radius: BOX_RADIUS.into(),
                     width: 1.0,
-                    // The frame's ring reads 63 over a 31 field; 0.13 of white
-                    // only reached 51.
-                    color: white(0.20),
+                    // 1px white 6%, the same rim every other glass surface carries.
+                    color: white(0.06),
                 },
-                // The spec's shadow is 0 36 96 -36: the -36 spread is what keeps it
-                // under the box. iced has no spread, so the blur and the offset come
-                // down to stand in for it, or the shadow washes the panel beside it.
+                // No shadow: the measured glass has none.
                 shadow: iced::Shadow {
-                    color: Color::from_rgba(0.0, 0.0, 0.0, 0.28),
-                    offset: iced::Vector::new(0.0, 28.0),
-                    blur_radius: 38.0,
+                    color: Color::from_rgba(0.0, 0.0, 0.0, 0.0),
+                    offset: iced::Vector::new(0.0, 0.0),
+                    blur_radius: 0.0,
                 },
                 ..Default::default()
-            })
+            });
+        // The 2px highlight the glass carries on its top edge only, inset past
+        // the corner radius. Nothing on the sides and nothing on the bottom.
+        let glint: Element<'_, Msg> =
+            container(Space::new().width(Length::Fill).height(Length::Fixed(2.0)))
+                .width(Length::Fill)
+                .padding(iced::Padding {
+                    top: 1.0,
+                    right: BOX_RADIUS,
+                    bottom: 0.0,
+                    left: BOX_RADIUS,
+                })
+                .style(|_t: &Theme| container::Style {
+                    background: Some(iced::Background::Color(white(0.08))),
+                    border: Border { radius: 1.0.into(), ..Default::default() },
+                    ..Default::default()
+                })
+                .into();
+        iced::widget::Stack::new()
+            .push(boxed)
+            .push(
+                container(glint)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .align_y(iced::alignment::Vertical::Top),
+            )
             .into()
     }
 }

@@ -31,6 +31,12 @@ pub struct ModelView {
     pub loading: bool,
     /// The model's own levels, id and elevation, in the order the engine gave them.
     pub levels: Vec<(String, f32)>,
+    /// Every element as the file carries it, for the details panel.
+    pub elements: Vec<geom::ElementRec>,
+    /// The parsed model itself, so the plan can be rebuilt for another level.
+    pub parsed: Option<geom::Model>,
+    /// The level the plan is drawn at.
+    pub plan_level: String,
 }
 
 impl Default for ModelView {
@@ -54,6 +60,9 @@ impl Default for ModelView {
             status: String::new(),
             loading: false,
             levels: Vec::new(),
+            elements: Vec::new(),
+            parsed: None,
+            plan_level: String::new(),
         };
         // Test hook: PROTO_MODEL=<canonical json> opens a model at start so the
         // renderer can be checked without a click. Harmless when unset.
@@ -92,7 +101,15 @@ impl ModelView {
             scene.triangles()
         );
         self.camera = Camera::for_scene(&scene);
-        self.plan = geom::build_plan(&model);
+        // The plan is one level, not all of them: the lowest by default.
+        self.plan_level = model
+            .levels
+            .iter()
+            .min_by(|a, b| a.elevation.partial_cmp(&b.elevation).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|l| l.id.clone())
+            .unwrap_or_default();
+        self.plan = geom::build_plan(&model, &self.plan_level);
+        self.parsed = Some(model.clone());
         self.plan_center = [scene.center()[0], scene.center()[1]];
         self.plan_span = scene.span().max(1.0);
         self.plan_extents = [
@@ -101,6 +118,7 @@ impl ModelView {
         ];
         self.generation += 1;
         self.levels = model.levels.iter().map(|l| (l.name.clone(), l.elevation)).collect();
+        self.elements = model.elements.clone();
         self.plan_zoom = 1.0;
         self.scene = Some(Arc::new(scene));
         Ok(())
@@ -173,7 +191,11 @@ impl ModelView {
             .width(Length::Fill)
             .height(Length::Fill)
             .into(),
-            Mode::Plan => render2d::canvas_widget(Plan {
+            Mode::Plan => render2d::silent_widget(Plan {
+                hover: None,
+                // The silent widget is the pre-model placeholder; it has no
+                // control, so it never shows the extra layers.
+                details: 0.0,
                 shapes: self.plan.clone(),
                 center: self.plan_center,
                 span: self.plan_span,

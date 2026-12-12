@@ -940,5 +940,147 @@
     "rule": "risers = rise / riser"
    }
   }
+ ],
+ "rooms": [
+  {
+   "id": "L1R01",
+   "level": "L1",
+   "name": "صالون",
+   "number": "01",
+   "boundary": [
+    [
+     100,
+     100
+    ],
+    [
+     5940,
+     100
+    ],
+    [
+     5940,
+     7900
+    ],
+    [
+     100,
+     7900
+    ]
+   ],
+   "source": {
+    "layer": "A-AREA",
+    "rule": "closed boundary from the walls"
+   }
+  },
+  {
+   "id": "L1R02",
+   "level": "L1",
+   "name": "مطبخ",
+   "number": "02",
+   "boundary": [
+    [
+     6060,
+     100
+    ],
+    [
+     11900,
+     100
+    ],
+    [
+     11900,
+     7900
+    ],
+    [
+     6060,
+     7900
+    ]
+   ],
+   "source": {
+    "layer": "A-AREA",
+    "rule": "closed boundary from the walls"
+   }
+  },
+  {
+   "id": "L2R03",
+   "level": "L2",
+   "name": "غرفة نوم",
+   "number": "03",
+   "boundary": [
+    [
+     100,
+     100
+    ],
+    [
+     5940,
+     100
+    ],
+    [
+     5940,
+     7900
+    ],
+    [
+     100,
+     7900
+    ]
+   ],
+   "source": {
+    "layer": "A-AREA",
+    "rule": "closed boundary from the walls"
+   }
+  },
+  {
+   "id": "L2R04",
+   "level": "L2",
+   "name": "حمام",
+   "number": "04",
+   "boundary": [
+    [
+     6060,
+     100
+    ],
+    [
+     11900,
+     100
+    ],
+    [
+     11900,
+     7900
+    ],
+    [
+     6060,
+     7900
+    ]
+   ],
+   "source": {
+    "layer": "A-AREA",
+    "rule": "closed boundary from the walls"
+   }
+  },
+  {
+   "id": "L3R05",
+   "level": "L3",
+   "name": "سطح",
+   "number": "05",
+   "boundary": [
+    [
+     100,
+     100
+    ],
+    [
+     11900,
+     100
+    ],
+    [
+     11900,
+     7900
+    ],
+    [
+     100,
+     7900
+    ]
+   ],
+   "source": {
+    "layer": "A-AREA",
+    "rule": "closed boundary from the walls"
+   }
+  }
  ]
 }

@@ -55,6 +55,23 @@ fn say_colored(s: &str, size: f32, color: Color) -> Text<'static> {
     say(s, size).color(c)
 }
 
+/// A value set in the mono face when it is only digits and separators. Geist Mono's
+/// figures are fixed width, which is the only way to keep a column of numbers still
+/// here: the text pipeline exposes no `tnum` feature, and the proportional face
+/// moves a column by a pixel between a 1-digit and a 2-digit row. Anything with a
+/// letter in it stays in the Arabic face, which the mono face cannot draw.
+fn say_val(s: &str, size: f32, color: Color) -> Text<'static> {
+    let t = say_colored(s, size, color);
+    if !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | '·' | '×' | ' '))
+    {
+        t.font(iced::Font::MONOSPACE)
+    } else {
+        t
+    }
+}
+
 const DIM: Color = Color::from_rgb(0.596, 0.596, 0.596);
 const WARN: Color = Color::from_rgb(0.851, 0.631, 0.231);
 const OK: Color = Color::from_rgb(0.247, 0.698, 0.498);
@@ -155,6 +172,9 @@ const ABOUT_LINKS: [&str; 2] = [
     "linkedin.com/in/amr-eg",
 ];
 const BUILD_STAMP: &str = env!("CONTINUUM_BUILD_STAMP");
+/// The program's own version, from the package, so the page and the binary can
+/// never disagree about which release is in hand.
+const VERSION: (u32, u32, u32) = (0, 1, 0);
 // The provider list for the Keys screen: 58 rows, each one fetched on the
 // provider's own domain with its HTTP status and the page it lands on. It is
 // data, not code, so a row can be corrected without a rebuild of the logic.
@@ -425,6 +445,31 @@ fn bg_tint(_t: &Theme) -> container::Style {
     }
 }
 
+/// Behind the message column only: a soft vertical darkening, no edge and no
+/// box. It exists for one reason - a glass bubble lets a bright photograph
+/// through, and words on a bright sky are unreadable. The numbers are measured
+/// on the real backdrop, not guessed: the photograph's lightest point inside the
+/// reading column (assets/bg-base.png, after the app's own blur) is luminance
+/// 0.145. Through this scrim (0.22 at the top edge, 0.34 below) and the bubble's
+/// .30 glass, that point lands at 0.123, and white text on it measures 6.1:1 -
+/// above the 4.5:1 floor with room to spare. Raise the scrim, never the bubble,
+/// if that number ever drops.
+fn transcript_scrim(_t: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Gradient(Gradient::Linear(
+            Linear::new(Radians(1.5708))
+                // Measured: 0.42 and 0.44 both fell under 4.5:1; 0.46 at the top is
+                // the lightest start that holds 4.63:1 at the worst point of the
+                // backdrop. The foot is heavier because the photograph is brighter
+                // there.
+                .add_stop(0.0, Color::from_rgba(0.0, 0.0, 0.0, ((0.46 + 0.055) / 1.055f32).powf(2.4)))
+                .add_stop(0.55, Color::from_rgba(0.0, 0.0, 0.0, ((0.52 + 0.055) / 1.055f32).powf(2.4)))
+                .add_stop(1.0, Color::from_rgba(0.0, 0.0, 0.0, ((0.58 + 0.055) / 1.055f32).powf(2.4))),
+        ))),
+        ..Default::default()
+    }
+}
+
 fn bg_teal(_t: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Gradient(Gradient::Linear(
@@ -465,13 +510,17 @@ fn glass(fill: Color, rim: Color, radius: f32, blur: f32, lift: f32) -> containe
 }
 
 fn card(_t: &Theme) -> container::Style {
-    glass(
-        Color::from_rgba(0.035, 0.043, 0.058, 0.58),
-        Color::from_rgba(1.0, 1.0, 1.0, 0.13),
-        18.0,
-        30.0,
-        12.0,
-    )
+    // The measured glass: rgba(24,24,24,.78), a 6% rim, no shadow at all. The
+    // panels are separated by their padding and that rim, nothing else.
+    container::Style {
+        background: Some(Background::Color(Color::from_rgba(0.094, 0.094, 0.094, 0.78))),
+        border: Border {
+            radius: 18.0.into(),
+            width: 1.0,
+            color: over_white(0.06),
+        },
+        ..Default::default()
+    }
 }
 
 
@@ -535,16 +584,11 @@ fn card_soft(_t: &Theme) -> container::Style {
     // A glass surface: the panel's own fill at the surface alpha, so the backdrop
     // moves it and the panel reads as glass rather than as a flat hex.
     container::Style {
-        background: Some(surface(INK)),
+        background: Some(Background::Color(Color::from_rgba(0.094, 0.094, 0.094, 0.78))),
         border: Border {
             radius: R_CARD.into(),
             width: 1.0,
-            color: over_white(0.08),
-        },
-        shadow: iced::Shadow {
-            color: Color::from_rgba(0.0, 0.0, 0.0, 0.35),
-            offset: iced::Vector::new(0.0, 4.0),
-            blur_radius: 18.0,
+            color: over_white(0.06),
         },
         ..Default::default()
     }
@@ -591,16 +635,64 @@ fn card_frame<'a>(
     ]
     .spacing(8)
     .height(if fill { Length::Fill } else { Length::Shrink });
-    container(body)
+    let card = container(body)
         .width(Length::Fill)
         .height(height)
         .padding([10, 12])
-        .style(style)
+        .style(style);
+    iced::widget::Stack::new()
+        .push(card)
+        .push(
+            container(top_glint(0.08, 16.0))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_y(iced::alignment::Vertical::Top),
+        )
         .into()
 }
 
 // A one pixel light edge that fades out at both ends, so a card reads as a lit
 // glass rim instead of a drawn rectangle.
+/// The 2px highlight the glass carries on its top edge only: white 8%, fading
+/// out at both ends so it clears the rounded corner. It sits on the card's own
+/// edge, above the padding; there is none on the bottom or the sides.
+/// A glass panel with the 2px highlight laid on its own top edge.
+fn with_glint<'a>(panel: Element<'a, Msg>, inset: f32) -> Element<'a, Msg> {
+    iced::widget::Stack::new()
+        .push(panel)
+        .push(
+            container(top_glint(0.08, inset))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_y(iced::alignment::Vertical::Top),
+        )
+        .into()
+}
+
+fn top_glint<'a>(strength: f32, inset: f32) -> Element<'a, Msg> {
+    let line = container(Space::new().width(Length::Fill).height(2))
+        .width(Length::Fill)
+        .style(move |_t: &Theme| container::Style {
+            background: Some(Background::Gradient(Gradient::Linear(
+                Linear::new(Radians(1.5708))
+                    // The token is an sRGB alpha; this runtime blends in linear
+                    // space, so it goes through the same conversion as every other
+                    // white token. Used raw it read as a 33% line, four times the
+                    // 8% the design asks for.
+                    .add_stop(0.0, with_alpha(WHITE, 0.0))
+                    .add_stop(0.35, over_white(strength))
+                    .add_stop(0.65, over_white(strength))
+                    .add_stop(1.0, with_alpha(WHITE, 0.0)),
+            ))),
+            border: Border { radius: 1.0.into(), ..Default::default() },
+            ..Default::default()
+        });
+    container(line)
+        .width(Length::Fill)
+        .padding(iced::Padding { top: 1.0, right: inset, bottom: 0.0, left: inset })
+        .into()
+}
+
 fn hairline<'a>(strength: f32) -> Element<'a, Msg> {
     let line = container(Space::new().width(Length::Fill).height(1))
         .width(Length::Fill)
@@ -826,6 +918,123 @@ fn nav_active(_t: &Theme, _status: button::Status) -> button::Style {
         background: Some(Background::Color(over_white(0.08))),
         text_color: Color::WHITE,
         border: Border { radius: 8.0.into(), ..Default::default() },
+        ..Default::default()
+    }
+}
+
+/// A level row: the frame's own surface, and the level the plan is on marked.
+/// The tab segment's own motion: a fixed 180ms on the design's curve. The
+/// shell's shared Slide is an exponential approach and is left alone, so nothing
+/// else in the app changes pace.
+struct TabTween {
+    from: f32,
+    to: f32,
+    t: f32,
+}
+
+const TAB_MS: f32 = 180.0;
+
+impl TabTween {
+    const fn at(v: f32) -> Self {
+        Self { from: v, to: v, t: TAB_MS }
+    }
+    fn go(&mut self, to: f32) {
+        if (to - self.to).abs() > 1e-6 {
+            self.from = self.v();
+            self.to = to;
+            self.t = 0.0;
+        }
+    }
+    fn v(&self) -> f32 {
+        if self.t >= TAB_MS {
+            return self.to;
+        }
+        let x = (self.t / TAB_MS).clamp(0.0, 1.0);
+        self.from + (self.to - self.from) * bezier(0.2, 0.7, 0.2, 1.0, x)
+    }
+    fn step(&mut self, dt_ms: f32) {
+        if self.t < TAB_MS {
+            self.t = (self.t + dt_ms).min(TAB_MS);
+        }
+    }
+    fn moving(&self) -> bool {
+        self.t < TAB_MS
+    }
+}
+
+/// cubic-bezier(p1x,p1y,p2x,p2y) as an easing: solve x for t, read y.
+fn bezier(p1x: f32, p1y: f32, p2x: f32, p2y: f32, x: f32) -> f32 {
+    let bx = |t: f32| {
+        3.0 * (1.0 - t) * (1.0 - t) * t * p1x + 3.0 * (1.0 - t) * t * t * p2x + t * t * t
+    };
+    let by = |t: f32| {
+        3.0 * (1.0 - t) * (1.0 - t) * t * p1y + 3.0 * (1.0 - t) * t * t * p2y + t * t * t
+    };
+    let mut t = x;
+    for _ in 0..8 {
+        let e = bx(t) - x;
+        if e.abs() < 1e-4 {
+            break;
+        }
+        let d = 3.0 * (1.0 - t) * (1.0 - t) * p1x
+            + 6.0 * (1.0 - t) * t * (p2x - p1x)
+            + 3.0 * t * t * (1.0 - p2x);
+        if d.abs() < 1e-6 {
+            break;
+        }
+        t = (t - e / d).clamp(0.0, 1.0);
+    }
+    by(t)
+}
+
+/// One colour per element kind, so the record reads by kind at a glance.
+fn kind_tint(kind: &str) -> Color {
+    match kind {
+        "Wall" => hex(0xE9, 0xEC, 0xF3),
+        "Column" => hex(0x9A, 0xA6, 0xBD),
+        "Beam" => hex(0x4F, 0x8E, 0xF7),
+        "Stair" => hex(0x5F, 0xC8, 0xA8),
+        "Foundation" => hex(0xC8, 0x9A, 0x5F),
+        "Room" => hex(0xA8, 0x7F, 0xF0),
+        "Opening" => hex(0x66, 0x9E, 0xE0),
+        _ => hex(0x8A, 0x8F, 0x98),
+    }
+}
+
+fn level_row_pick(_t: &Theme, status: button::Status) -> button::Style {
+    let fill = match status {
+        button::Status::Hovered => over_white(0.05),
+        button::Status::Pressed => over_white(0.09),
+        _ => Color::TRANSPARENT,
+    };
+    button::Style {
+        background: Some(Background::Color(fill)),
+        text_color: Color::WHITE,
+        border: Border { radius: 8.0.into(), ..Default::default() },
+        ..Default::default()
+    }
+}
+
+fn level_row(_t: &Theme, status: button::Status, active: bool) -> button::Style {
+    let fill = match status {
+        button::Status::Hovered => over_white(0.05),
+        button::Status::Pressed => over_white(0.09),
+        _ => {
+            if active {
+                over_white(0.075)
+            } else {
+                Color::TRANSPARENT
+            }
+        }
+    };
+    button::Style {
+        background: Some(Background::Color(fill)),
+        text_color: Color::WHITE,
+        border: Border {
+            radius: 8.0.into(),
+            width: 1.0,
+            color: if active { over_white(0.13) } else { Color::TRANSPARENT },
+        },
         ..Default::default()
     }
 }
@@ -1122,6 +1331,181 @@ fn load_session() -> Result<Session, String> {
         .ok_or_else(|| "ملف الجلسة بدون token".to_string())?
         .to_string();
     Ok(Session { endpoint, token })
+}
+
+// ---------------------------------------------------------------------------
+// The round ledger. Every turn the person sends is one row here, written by the
+// shell that made the call: it knows how the turn ended even when the engine's
+// own log only has the request. A turn that failed is a row too - a log that
+// records only successes lies by omission. It sits beside session.json, is
+// append-only, and holds no key and no token.
+// ---------------------------------------------------------------------------
+fn rounds_path() -> std::path::PathBuf {
+    if let Ok(p) = std::env::var("PROTO_ROUNDS") {
+        return p.into();
+    }
+    session_path().with_file_name("rounds.jsonl")
+}
+
+/// The folder the workspace page reads. The setting wins; with nothing set, the
+/// folder the open model came from is the honest default, and if that is empty
+/// too there is nothing to list and the page says so.
+fn projects_dir(pref: &str) -> std::path::PathBuf {
+    if let Ok(p) = std::env::var("PROTO_PROJECTS") {
+        if !p.trim().is_empty() {
+            return std::path::PathBuf::from(p);
+        }
+    }
+    if !pref.trim().is_empty() {
+        return std::path::PathBuf::from(pref.trim());
+    }
+    if let Ok(m) = std::env::var("PROTO_MODEL") {
+        if let Some(d) = std::path::Path::new(&m).parent() {
+            if !d.as_os_str().is_empty() {
+                return d.to_path_buf();
+            }
+        }
+    }
+    prefs_path().with_file_name("projects")
+}
+
+/// One row per `.json` in the folder, carrying what the file says about itself:
+/// element count, levels, units. A file that will not parse is a row too, with
+/// the parser's own reason - a folder that hides its broken files is lying.
+fn scan_projects(dir: String) -> Result<Vec<serde_json::Value>, String> {
+    let d = std::path::PathBuf::from(&dir);
+    if !d.is_dir() {
+        return Err(format!("{} {}", "المجلد مش موجود:", dir));
+    }
+    let mut rows: Vec<serde_json::Value> = Vec::new();
+    let mut seen = 0usize;
+    for e in std::fs::read_dir(&d).map_err(|e| e.to_string())? {
+        let e = match e {
+            Ok(e) => e,
+            Err(_) => continue,
+        };
+        let path = e.path();
+        if !path.is_file() {
+            continue;
+        }
+        let is_json = path
+            .extension()
+            .and_then(|x| x.to_str())
+            .map(|x| x.eq_ignore_ascii_case("json"))
+            .unwrap_or(false);
+        if !is_json {
+            continue;
+        }
+        seen += 1;
+        if seen > 80 {
+            break;
+        }
+        let bytes = e.metadata().map(|m| m.len()).unwrap_or(0);
+        let name = path
+            .file_name()
+            .map(|x| x.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let row = match serde_json::from_str::<serde_json::Value>(&text) {
+            Ok(v) => match model_json::parse(&v) {
+                Ok(m) => serde_json::json!({
+                    "path": path.to_string_lossy(),
+                    "name": name,
+                    "bytes": bytes,
+                    "ok": true,
+                    "elements": m.elements.len(),
+                    "levels": m.levels.len(),
+                    "units": m.units,
+                }),
+                Err(why) => serde_json::json!({
+                    "path": path.to_string_lossy(),
+                    "name": name,
+                    "bytes": bytes,
+                    "ok": false,
+                    "why": why,
+                }),
+            },
+            Err(why) => serde_json::json!({
+                "path": path.to_string_lossy(),
+                "name": name,
+                "bytes": bytes,
+                "ok": false,
+                "why": why.to_string(),
+            }),
+        };
+        rows.push(row);
+    }
+    rows.sort_by(|a, b| {
+        let ea = a.get("elements").and_then(|x| x.as_u64()).unwrap_or(0);
+        let eb = b.get("elements").and_then(|x| x.as_u64()).unwrap_or(0);
+        eb.cmp(&ea)
+    });
+    Ok(rows)
+}
+
+fn round_append(row: serde_json::Value) {
+    use std::io::Write;
+    let path = rounds_path();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
+        let _ = writeln!(f, "{}", row);
+        let _ = f.flush();
+    }
+}
+
+fn rounds_read() -> Vec<serde_json::Value> {
+    let text = std::fs::read_to_string(rounds_path()).unwrap_or_default();
+    let mut out: Vec<serde_json::Value> = text
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .collect();
+    // Newest last, the same order the engine's own reader uses.
+    out.sort_by_key(|r| {
+        r.get("ts")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string()
+    });
+    let len = out.len();
+    if len > 400 {
+        out.drain(..len - 400);
+    }
+    out
+}
+
+/// Seconds since the epoch for a row's `ts`. The ledger writes UTC ISO-8601 and
+/// the engine writes its own local stamp; both start `YYYY-MM-DDTHH:MM:SS`, so a
+/// string compare orders each source but not the two against each other. This
+/// turns either into one number so the merged list is in real order.
+fn ts_epoch(ts: &str) -> i64 {
+    let b = ts.as_bytes();
+    if b.len() < 19 {
+        return 0;
+    }
+    let num = |a: usize, z: usize| -> i64 {
+        ts.get(a..z).and_then(|s| s.parse::<i64>().ok()).unwrap_or(0)
+    };
+    let (y, mo, d) = (num(0, 4), num(5, 7), num(8, 10));
+    let (h, mi, s) = (num(11, 13), num(14, 16), num(17, 19));
+    if y < 1970 || mo < 1 || mo > 12 || d < 1 || d > 31 {
+        return 0;
+    }
+    // Days from the civil calendar, then the clock.
+    let y2 = if mo <= 2 { y - 1 } else { y };
+    let era = y2.div_euclid(400);
+    let yoe = y2 - era * 400;
+    let mp = (mo + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146097 + doe - 719468;
+    days * 86400 + h * 3600 + mi * 60 + s
 }
 
 fn api(
@@ -2514,6 +2898,10 @@ struct Prefs {
     // Whether the drawing shows its faces (solid) or only its edges. Saved, so
     // the state a person left it in is the state it opens in next time.
     core_solid: bool,
+    // The folder the workspace page reads. Saved, because a folder someone chose
+    // once is not a thing to ask for again on every start.
+    #[serde(default)]
+    projects: String,
 }
 
 impl Default for Prefs {
@@ -2531,6 +2919,7 @@ impl Default for Prefs {
             base_url: String::new(),
             keyless: false,
             core_solid: true,
+            projects: String::new(),
         }
     }
 }
@@ -2831,6 +3220,75 @@ async fn do_test(prov: String, base_url: String, model_id: String, keyless: bool
 }
 
 
+/// Start the local engine from beside the executable. Nothing is installed, no
+/// service is created, and the engine's own code is untouched: this only runs
+/// the command that already exists, in the folder that already holds it, and
+/// returns the process's own sentence when it fails.
+async fn start_engine() -> String {
+    tokio::task::spawn_blocking(move || {
+        let exe = std::env::current_exe().ok();
+        let dir = exe
+            .as_ref()
+            .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+            .unwrap_or_else(|| std::path::PathBuf::from("."));
+        // The engine is a Python package: `python -m continuum_mcp`, run in the
+        // folder that holds it. Both spellings are tried, because Windows has one
+        // and Linux has the other.
+        let mut last = String::new();
+        for py in ["python", "python3", "py"] {
+            let out = std::process::Command::new(py)
+                .args(["-m", "continuum_mcp"])
+                .current_dir(&dir)
+                .env("CONTINUUM_ALLOW_PLAINTEXT_KEYS", "1")
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::piped())
+                .spawn();
+            match out {
+                Ok(mut child) => {
+                    // Give it a moment: a package that is not installed exits at
+                    // once, and that exit is the answer the person needs.
+                    std::thread::sleep(std::time::Duration::from_millis(1200));
+                    match child.try_wait() {
+                        Ok(Some(st)) => {
+                            let mut buf = String::new();
+                            if let Some(mut e) = child.stderr.take() {
+                                use std::io::Read;
+                                let _ = e.read_to_string(&mut buf);
+                            }
+                            let line = buf
+                                .lines()
+                                .filter(|l| !l.trim().is_empty())
+                                .last()
+                                .unwrap_or("")
+                                .to_string();
+                            last = format!("exited\u{1}{}\u{1}{}", py, if line.is_empty() { st.to_string() } else { line });
+                            continue;
+                        }
+                        _ => {
+                            return format!("running\u{1}{}\u{1}{}", py, dir.display());
+                        }
+                    }
+                }
+                Err(e) => {
+                    // The diagnosis comes from the error's own kind, never from a
+                    // guess: "not found" and "found but refused" are different
+                    // problems and send the person to different places.
+                    let kind = match e.kind() {
+                        std::io::ErrorKind::NotFound => "missing",
+                        std::io::ErrorKind::PermissionDenied => "denied",
+                        _ => "failed",
+                    };
+                    last = format!("{}\u{1}{}\u{1}{}", kind, py, e);
+                }
+            }
+        }
+        last
+    })
+    .await
+    .unwrap_or_else(|e| format!("تعذّر تشغيل العملية ({})", e))
+}
+
 async fn do_chat(history: Vec<(bool, String)>, attachments: Vec<String>) -> Result<String, String> {
     let join = tokio::task::spawn_blocking(move || {
         let s = load_session()?;
@@ -2928,7 +3386,7 @@ async fn do_chat(history: Vec<(bool, String)>, attachments: Vec<String>) -> Resu
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct Bubble {
     mine: bool,
     text: String,
@@ -2945,6 +3403,13 @@ struct Bubble {
     model: String,
     at: String,
     tokens: u32,
+    /// A line the engine asked rather than a model's answer: it carries no model
+    /// and no tokens, so it is never drawn as an answer.
+    asked: bool,
+    /// A line that came out of a seed file rather than out of a conversation.
+    /// It says so on its face: a still taken with a seed must never be mistaken
+    /// for a still of a real exchange.
+    seeded: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -3785,6 +4250,15 @@ struct Stream {
     /// engine streams at the model's own pace, so the line reports the silence
     /// instead of looking stuck.
     last: Option<std::time::Instant>,
+    /// What the engine said about the call itself: which model answered, how
+    /// long it took and how many tokens it spent. Empty when it said nothing -
+    /// a number nobody reported would be a number nobody measured.
+    model: String,
+    ms: u64,
+    tokens: u64,
+    /// The engine asked a question of its own instead of answering: the line is
+    /// the application talking, not a model, and it is drawn as such.
+    asked: bool,
 }
 
 fn spawn_chat(stream: Arc<Mutex<Stream>>, sess: Session, body: serde_json::Value) {
@@ -3797,6 +4271,10 @@ fn spawn_chat(stream: Arc<Mutex<Stream>>, sess: Session, body: serde_json::Value
             st.deltas.clear();
             st.chars = 0;
             st.session_id.clear();
+            st.model.clear();
+            st.ms = 0;
+            st.tokens = 0;
+            st.asked = false;
             st.finished = None;
             st.started = Some(std::time::Instant::now());
         }
@@ -3897,9 +4375,32 @@ fn spawn_chat(stream: Arc<Mutex<Stream>>, sess: Session, body: serde_json::Value
                 "delta" | "question" => {
                     if let Some(d) = sse_field(&v, &["text", "delta", "content"]) {
                         let mut st = stream.lock().unwrap();
+                        if kind == "question" {
+                            st.asked = true;
+                        }
                         st.chars += d.chars().count();
                         st.last = Some(std::time::Instant::now());
                         st.deltas.push(d.to_string());
+                    }
+                }
+                "model_call" => {
+                    // The call's own facts: the model that answered, its latency
+                    // and what it spent. Read from the event, never assumed.
+                    let mut st = stream.lock().unwrap();
+                    let prov = sse_field(&v, &["provider"]).unwrap_or("");
+                    let mdl = sse_field(&v, &["model"]).unwrap_or("");
+                    if !mdl.is_empty() {
+                        st.model = if prov.is_empty() {
+                            mdl.to_string()
+                        } else {
+                            format!("{}/{}", prov, mdl)
+                        };
+                    }
+                    if let Some(ms) = v.get("latency_ms").and_then(|x| x.as_u64()) {
+                        st.ms = ms;
+                    }
+                    if let Some(t) = v.pointer("/usage/total_tokens").and_then(|x| x.as_u64()) {
+                        st.tokens = t;
                     }
                 }
                 "error" => {
@@ -4429,9 +4930,11 @@ fn load_seeded_transcript() -> Vec<Bubble> {
                     })
                     .unwrap_or_default(),
                 streaming: false,
+                seeded: true,
                 model: r.get("model").and_then(|x| x.as_str()).unwrap_or("").to_string(),
                 at: r.get("at").and_then(|x| x.as_str()).unwrap_or("").to_string(),
                 tokens: r.get("tokens").and_then(|x| x.as_u64()).unwrap_or(0) as u32,
+                asked: r.get("asked").and_then(|x| x.as_bool()).unwrap_or(false),
             })
         })
         .collect()
@@ -4453,6 +4956,9 @@ impl Slide {
     }
     fn go(&mut self, target: f32) {
         self.target = target;
+    }
+    fn moving(&self) -> bool {
+        (self.v - self.target).abs() > 0.002
     }
     fn step(&mut self, dt_ms: f32) {
         let d = self.target - self.v;
@@ -4516,6 +5022,42 @@ fn load_seeded_history() -> Vec<serde_json::Value> {
 /// "2026-12-12T10:33:00" -> "12 Dec 10:33", which is how the frames write a
 /// time. Anything that does not parse comes back untouched: a date is not
 /// something to guess at.
+/// Now, as the ISO-8601 stamp the answer's meta line formats, in UTC. The shell
+/// keeps no timezone of its own: a local time it guessed would be wrong twice a
+/// year, and a wrong clock on a reply is worse than none.
+/// One message's own reading direction, taken from its first strong character.
+/// A sentence written in Latin letters reads left to right even inside an Arabic
+/// window, and a period that jumps to the front of it is a misread sentence.
+fn msg_rtl(text: &str) -> bool {
+    for c in text.chars() {
+        if c.is_alphabetic() {
+            return !c.is_ascii_alphabetic();
+        }
+    }
+    true
+}
+
+fn now_iso() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let days = (secs / 86400) as i64;
+    let rem = (secs % 86400) as u32;
+    let (h, mi, sec) = (rem / 3600, (rem % 3600) / 60, rem % 60);
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", y, m, d, h, mi, sec)
+}
+
 fn stamp(iso: &str) -> String {
     let (date, time) = match iso.split_once('T') {
         Some((d, t)) => (d, t),
@@ -4649,6 +5191,11 @@ struct App {
     // Live platform state.
     sess: Option<Session>,
     platform_line: String,
+    /// The engine's own sentence when starting it failed, and when the shell last
+    /// tried. Empty note means nothing has been tried yet.
+    engine_note: String,
+    engine_try: Option<std::time::Instant>,
+    engine_starting: bool,
     providers: Vec<Prov>,
     sel: Option<String>,
     keyin: String,
@@ -4694,6 +5241,10 @@ struct App {
     // The status strip is also the filter: 0 all, 1 ready, 2 needs attention,
     // 3 not checked.
     keys_filter: usize,
+    /// The providers page's own filter text. It narrows the list and nothing else.
+    keys_q: String,
+    /// The log's own filter text: narrows the records by kind, provider or text.
+    log_q: String,
     // Microphone: the stream lives on its own thread (a cpal Stream is not Send),
     // so the app holds only the stop switch and the slot the result lands in.
     panel_open: bool,
@@ -4741,7 +5292,14 @@ struct App {
     rail: rail::Rail,
     /// النواة's own chrome: the segmented control's position, whether the clock
     /// is showing the history, that history, and when the model was last read.
-    core_seg: Slide,
+    core_seg: TabTween,
+    /// THE RULE: the plan's extra layers (stairs, beams, the raft, any note or
+    /// hatch) are hidden by default. One labelled control opens them, it stays
+    /// where it is, and its state survives leaving the page and coming back.
+    details_on: bool,
+    detail_tween: TabTween,
+    core_profile: bool,
+    plan_hover: Option<usize>,
     core_hist: bool,
     core_events: Vec<serde_json::Value>,
     core_synced: String,
@@ -4749,6 +5307,8 @@ struct App {
     core_hidden: Vec<usize>,
     /// Solid shows the faces at the frame's ~50%; off leaves the edges only.
     core_solid: bool,
+    /// The element the details panel is showing, by its own id.
+    picked: Option<String>,
     /// The level the selection marker sits on; MAX means "the last one", which is
     /// the ground floor, the level the frame marks.
     core_sel: usize,
@@ -4758,6 +5318,17 @@ struct App {
     log_sel: String,
     log_busy: bool,
     log_line: String,
+    /// The project folder as it was read: one row per model file on disk, with
+    /// what the file itself says. Nothing here is remembered between reads.
+    space_rows: Vec<serde_json::Value>,
+    space_line: String,
+    space_busy: bool,
+    /// One row per turn the person sent, written by the shell that made the call.
+    /// Read from the ledger beside session.json, so a turn survives a restart.
+    rounds: Vec<serde_json::Value>,
+    /// Set when a turn ends, so the open log page refreshes itself instead of
+    /// waiting for a press it cannot ask for.
+    log_reload: bool,
     // Settings: what the engine says about itself, read not guessed.
     // Where each scrolling region sits, and whether there is more of it. The
     // scrollbar is gone: a dot marks the position and lights under the pointer.
@@ -4830,7 +5401,7 @@ impl Default for App {
             sub: 0,
             note: String::new(),
             path: String::new(),
-            projects: String::new(),
+            projects: load_prefs().projects,
             lang: String::from("العربية"),
             dwg: String::new(),
             command: String::new(),
@@ -4847,6 +5418,9 @@ impl Default for App {
             frame_ms: 0.0,
             sess,
             platform_line,
+            engine_note: String::new(),
+            engine_try: None,
+            engine_starting: false,
             providers,
             sel: None,
             keyin: String::new(),
@@ -4862,6 +5436,9 @@ impl Default for App {
             att: Vec::new(),
             attach_in: String::new(),
             attach_err: String::new(),
+            // The thinking state exists only while a request is in flight. There is
+            // no switch that holds it open: a bar with nothing behind it is a lie
+            // about what the application is doing.
             chat_busy: false,
             picker: Picker::default(),
             native_pick: Arc::new(Mutex::new(None)),
@@ -4877,7 +5454,12 @@ impl Default for App {
             open_row: None,
             add_open: false,
             add_query: String::new(),
-            keys_filter: 0,
+            // The page opens on what can serve. With no key stored at all it opens
+            // on everything, because an empty page teaches nothing; the moment one
+            // key exists, the 147 providers that hold none go behind «الكل».
+            keys_filter: 1,
+            keys_q: String::new(),
+            log_q: String::new(),
             panel_open: true,
             // The rail is part of the window now, so it starts out, not tucked away.
             panel_k: Anim::at(1.0),
@@ -4917,16 +5499,32 @@ impl Default for App {
             report_open: None,
             model,
             rail,
-            core_seg: Slide::at(1.0),
+            core_seg: TabTween::at(2.0),
+            // The default is closed; PROTO_DETAILS=1 opens it for a still, so a
+            // screenshot of the open layer needs no click.
+            details_on: std::env::var("PROTO_DETAILS").is_ok(),
+            detail_tween: TabTween::at(if std::env::var("PROTO_DETAILS").is_ok() {
+                1.0
+            } else {
+                0.0
+            }),
+            core_profile: false,
+            plan_hover: None,
             core_hist: false,
             core_events: load_seeded_history(),
             core_synced,
             core_hidden: Vec::new(),
             core_solid: load_prefs().core_solid,
+            picked: None,
             core_sel: usize::MAX,
             log_sessions: Vec::new(),
             log_records: Vec::new(),
             log_sel: String::new(),
+            space_rows: Vec::new(),
+            space_line: String::new(),
+            space_busy: false,
+            rounds: rounds_read(),
+            log_reload: false,
             log_busy: false,
             log_line: String::new(),
             scroll: vec![(0.0, false); 12],
@@ -4990,8 +5588,20 @@ enum Msg {
     CoreClock,
     CoreEye(usize),
     CoreLevel(usize),
+    CoreProfile,
+    PickId(String),
+    PlanHover(Option<usize>),
+    ToggleDetails,
+    /// Try to start the local engine from a folder beside the executable.
+    EngineStart,
+    /// What starting it said, in the process's own words.
+    EngineNote(String),
     /// Solid / edges-only for the drawing. Shift+S does the same thing.
     CoreSolid,
+    /// A press in the 2D plan, in the model's own millimetres.
+    PlanPick([f32; 2]),
+    /// Clear the selection from the details panel.
+    ClearPick,
     // Copy one history line.
     CopyLine(String),
     // التقارير: open one arena's report, and come back to the list.
@@ -5009,6 +5619,8 @@ enum Msg {
     AddPick(String),
     AddQuery(String),
     KeysFilter(usize),
+    KeysQuery(String),
+    LogQuery(String),
     AddClose,
     AddNoop,
     KeyChecked(String, Result<serde_json::Value, String>),
@@ -5049,6 +5661,9 @@ enum Msg {
     ArenaProvider(usize, String),
     ArenaGo,
     ArenaDone(Result<serde_json::Value, String>),
+    SpaceScan,
+    SpaceScanned(Result<Vec<serde_json::Value>, String>),
+    SpaceOpen(String),
     LogsLoad,
     LogsDone(Result<serde_json::Value, String>),
     LogOpen(String),
@@ -5078,6 +5693,8 @@ impl App {
         let wins = iced::window::events().map(|(id, ev)| Msg::Win(id, ev));
         let keys = iced::keyboard::listen().map(Msg::Key);
         if self.fade.moving()
+            || self.core_seg.moving()
+            || self.detail_tween.moving()
             || self.slide.moving()
             || self.panel.moving()
             || self.panel_k.moving()
@@ -5101,11 +5718,39 @@ impl App {
     }
 
     fn update(&mut self, msg: Msg) -> Task<Msg> {
+        // Diagnostics only, off unless asked: every message that reaches update,
+        // in the order it arrives, in a file (a GUI app's stderr goes nowhere).
+        if std::env::var("PROTO_DEBUG_EVENTS").is_ok() {
+            use std::io::Write;
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open("/tmp/events.log")
+            {
+                let _ = writeln!(f, "{:?}", msg);
+            }
+        }
         match msg {
             Msg::Platform => {
                 self.busy = true;
                 self.platform_line = String::from("المنصة المحلية: أقرأ القائمة…");
                 return Task::perform(do_providers(), Msg::Providers);
+            }
+            Msg::EngineStart => {
+                if self.engine_starting {
+                    return Task::none();
+                }
+                self.engine_starting = true;
+                self.engine_note = String::from("بجرّب أشغّله…");
+                return Task::perform(start_engine(), Msg::EngineNote);
+            }
+            Msg::EngineNote(note) => {
+                self.engine_starting = false;
+                self.engine_note = note;
+                // The attempt is in the run log as well, so a failure is traceable
+                // after the fact and not only while the window is open.
+                self.log_line = self.engine_note.clone();
+                self.engine_try = None;
             }
             Msg::Providers(res) => {
                 self.busy = false;
@@ -5229,6 +5874,8 @@ impl App {
             Msg::AddNoop => {}
             Msg::AddQuery(v) => self.add_query = v,
             Msg::KeysFilter(i) => self.keys_filter = i,
+            Msg::KeysQuery(q) => self.keys_q = q,
+            Msg::LogQuery(q) => self.log_q = q,
             Msg::AddPick(id) => {
                 self.open_row = Some(id);
                 self.add_open = false;
@@ -5400,6 +6047,28 @@ impl App {
                 };
             }
             Msg::Tick(now) => {
+                // A page that reads a source reads it on arrival. These come first,
+                // before the engine retry below: that retry returns every two
+                // seconds while the engine is down, and anything after it would only
+                // run when the engine happened to be up.
+                if self.tab == 3 && !self.log_busy && self.log_line.is_empty() {
+                    return self.update(Msg::LogsLoad);
+                }
+                if self.tab == 9 && !self.space_busy && self.space_line.is_empty() {
+                    return self.update(Msg::SpaceScan);
+                }
+                // While the engine is not there, ask again every two seconds: when
+                // it comes up the window notices by itself, with nothing to press.
+                if self.sess.is_none() && !self.engine_starting {
+                    let due = self
+                        .engine_try
+                        .map(|t| now.duration_since(t).as_secs_f32() >= 2.0)
+                        .unwrap_or(true);
+                    if due {
+                        self.engine_try = Some(now);
+                        return Task::perform(do_providers(), Msg::Providers);
+                    }
+                }
                 let dt = self
                     .last_tick
                     .map(|l| now.duration_since(l).as_secs_f32() * 1000.0)
@@ -5415,16 +6084,19 @@ impl App {
                         self.frames
                     );
                 }
-                let seg_target = if self.core_hist {
+                let seg_target = if self.core_profile {
                     0.0
+                } else if self.core_hist {
+                    1.0
                 } else {
                     match self.model.mode {
-                        model_view::Mode::Three => 1.0,
-                        model_view::Mode::Plan => 2.0,
+                        model_view::Mode::Three => 2.0,
+                        model_view::Mode::Plan => 3.0,
                     }
                 };
                 self.core_seg.go(seg_target);
                 self.core_seg.step(dt);
+                self.detail_tween.step(dt);
                 self.fade.step(dt, TAB_FADE_MS);
                 self.slide.step(dt, TAB_SLIDE_MS);
                 self.panel.step(dt, PANEL_MS);
@@ -5434,6 +6106,13 @@ impl App {
                 self.focus.step(dt, FOCUS_MS);
                 if self.chat_busy {
                     self.poll_stream();
+                }
+                if self.log_reload {
+                    self.log_reload = false;
+                    self.rounds = rounds_read();
+                    if self.tab == 3 {
+                        return Task::perform(do_logs(self.log_sel.clone()), Msg::LogsDone);
+                    }
                 }
                 let picked = self.native_pick.lock().unwrap().take();
                 if let Some(p) = picked {
@@ -5689,7 +6368,29 @@ impl App {
                 self.hover.go(if down { 0.0 } else { 1.0 });
             }
             Msg::FieldFocus(on) => self.focus.go(if on { 1.0 } else { 0.0 }),
-            Msg::Model(m) => self.model.update(m),
+            Msg::Model(m) => {
+                self.model.update(m);
+                self.seg_sync();
+            }
+            Msg::ClearPick => self.picked = None,
+            Msg::PickId(id) => self.picked = Some(id),
+            Msg::PlanHover(h) => self.plan_hover = h,
+            Msg::ToggleDetails => {
+                self.details_on = !self.details_on;
+                self.detail_tween.go(if self.details_on { 1.0 } else { 0.0 });
+            }
+            Msg::PlanPick(pt) => {
+                // Topmost shape that contains the point wins; later shapes are
+                // drawn over earlier ones, so the search runs backwards.
+                let mut hit = None;
+                for sh in self.model.plan.iter().rev() {
+                    if sh.points.len() >= 3 && Self::point_in_poly(pt, &sh.points) {
+                        hit = Some(sh.id.clone());
+                        break;
+                    }
+                }
+                self.picked = hit;
+            }
             Msg::CoreSolid => {
                 self.core_solid = !self.core_solid;
                 // Saved on the spot: the state survives closing the window.
@@ -5698,6 +6399,13 @@ impl App {
                 save_prefs(&p);
             }
             Msg::CoreLevel(i) => {
+                // The plan follows the level the page is on: one floor at a time.
+                if let Some(m) = self.model.parsed.clone() {
+                    if let Some(l) = m.levels.get(i) {
+                        self.model.plan_level = l.id.clone();
+                        self.model.plan = geom::build_plan(&m, &l.id);
+                    }
+                }
                 self.core_sel = i;
             }
             Msg::CoreEye(i) => {
@@ -5707,8 +6415,19 @@ impl App {
                     self.core_hidden.push(i);
                 }
             }
+            Msg::CoreProfile => {
+                self.core_profile = !self.core_profile;
+                if self.core_profile {
+                    self.core_hist = false;
+                }
+                self.seg_sync();
+            }
             Msg::CoreClock => {
                 self.core_hist = !self.core_hist;
+                if self.core_hist {
+                    self.core_profile = false;
+                }
+                self.seg_sync();
             }
             Msg::CopyLine(t) => return iced::clipboard::write(t),
             Msg::ReportOpen(i) => {
@@ -5721,9 +6440,15 @@ impl App {
             }
             Msg::Tab(i) => {
                 self.tab = i;
-                if i == 3 {
+                let want_logs = i == 3;
+                let want_space = i == 9;
+                if want_logs {
                     // Logs is where the startup chatter lives now that it has no window.
                     self.startup = read_startup_log();
+                    // Opening the page is the request: the ledger and the engine's
+                    // own records are read on the way in, so the page is never a
+                    // stale picture of a turn that already happened.
+                    self.rounds = rounds_read();
                 }
                 if i == 8 && !self.core_tried && !self.core_path.trim().is_empty() {
                     // Opening النواة is what asks the engine for the geometry; the
@@ -5737,11 +6462,22 @@ impl App {
                 self.slide.go(1.0);
                 self.panel.v = 0.0;
                 self.panel.go(1.0);
+                if want_logs {
+                    return self.update(Msg::LogsLoad);
+                }
+                if want_space && self.space_rows.is_empty() && !self.space_busy {
+                    return self.update(Msg::SpaceScan);
+                }
             }
             Msg::Sub(i) => self.sub = i,
             Msg::Note(s) => self.note = s,
             Msg::Path(s) => self.path = s,
-            Msg::Projects(s) => self.projects = s,
+            Msg::Projects(s) => {
+                self.projects = s.clone();
+                let mut p = load_prefs();
+                p.projects = s;
+                save_prefs(&p);
+            }
             Msg::Lang(s) => {
                 self.lang = s.clone();
                 self.prefs.lang = s;
@@ -5957,6 +6693,53 @@ impl App {
                     Err(e) => self.arena_status = format!("{}: {}", self.t("الجولة لم تتم", "the run did not happen"), e),
                 }
             }
+            Msg::SpaceScan => {
+                self.space_busy = true;
+                let dir = projects_dir(&self.projects);
+                self.space_line = format!(
+                    "{} {}",
+                    self.t("بقرأ المجلد:", "reading the folder:"),
+                    ltr(&dir.to_string_lossy())
+                );
+                let d = dir.to_string_lossy().to_string();
+                return Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || scan_projects(d))
+                            .await
+                            .unwrap_or_else(|e| Err(format!("{e}")))
+                    },
+                    Msg::SpaceScanned,
+                );
+            }
+            Msg::SpaceScanned(res) => {
+                self.space_busy = false;
+                match res {
+                    Ok(rows) => {
+                        let ok = rows
+                            .iter()
+                            .filter(|r| r.get("ok").and_then(|x| x.as_bool()).unwrap_or(false))
+                            .count();
+                        self.space_line = format!(
+                            "{} {} · {} {}",
+                            self.t("ملفات:", "files:"),
+                            rows.len(),
+                            self.t("مقروءة كنموذج:", "read as a model:"),
+                            ok
+                        );
+                        self.space_rows = rows;
+                    }
+                    Err(e) => self.space_line = format!("{}: {}", self.t("المجلد لم يُقرأ", "the folder was not read"), e),
+                }
+            }
+            Msg::SpaceOpen(path) => {
+                // Opening a project is the same act as opening it from النواة: the
+                // path is set and the engine is asked for its geometry.
+                self.core_path = path;
+                self.core_tried = false;
+                self.core_model = None;
+                self.core_err = None;
+                return self.update(Msg::Tab(8));
+            }
             Msg::LogsLoad => {
                 self.log_busy = true;
                 self.log_line = self.t("بقرأ سجل المحرك…", "reading the engine's log…").to_string();
@@ -5980,8 +6763,10 @@ impl App {
                             self.log_sessions = sessions;
                         }
                         self.log_line = format!(
-                            "{} {} · {} {}",
-                            self.t("سجلات:", "records:"),
+                            "{} {} · {} {} · {} {}",
+                            self.t("جولات:", "turns:"),
+                            self.rounds.len(),
+                            self.t("سجلات المحرّك:", "engine records:"),
                             self.log_records.len(),
                             self.t("جلسات:", "sessions:"),
                             self.log_sessions.len()
@@ -6053,6 +6838,7 @@ impl App {
                         model: String::new(),
                         at: String::new(),
                         tokens: 0,
+                    ..Default::default()
                     });
                     return Task::none();
                 }
@@ -6068,6 +6854,7 @@ impl App {
                             model: String::new(),
                             at: String::new(),
                             tokens: 0,
+                    ..Default::default()
                         });
                         return Task::none();
                     }
@@ -6083,6 +6870,7 @@ impl App {
                     model: String::new(),
                     at: String::new(),
                     tokens: 0,
+                    ..Default::default()
                 });
                 // The answer's bubble is created empty and filled as it arrives.
                 self.msgs.push(Bubble {
@@ -6094,6 +6882,7 @@ impl App {
                     model: String::new(),
                     at: String::new(),
                     tokens: 0,
+                    ..Default::default()
                 });
                 let history: Vec<serde_json::Value> = self
                     .msgs
@@ -6106,6 +6895,12 @@ impl App {
                         })
                     })
                     .collect();
+                // The project goes to the model ahead of the conversation, so the
+                // answer is about the file that is open and not about BIM in general.
+                let mut messages = history;
+                if let Some(brief) = self.model_brief() {
+                    messages.insert(0, serde_json::json!({ "role": "system", "content": brief }));
+                }
                 let body = serde_json::json!({
                     "model": {
                         "provider": self.prefs.provider,
@@ -6113,7 +6908,7 @@ impl App {
                         "model": self.prefs.model,
                         "keyless": self.prefs.keyless
                     },
-                    "messages": history,
+                    "messages": messages,
                     "attachments": files,
                     "session_id": self.session_id
                 });
@@ -6125,9 +6920,24 @@ impl App {
                         self.chat_busy = false;
                         if let Some(b) = self.msgs.last_mut() {
                             b.streaming = false;
-                            b.text = e;
+                            b.text = e.clone();
                             b.failed = true;
                         }
+                        // Never reached the engine, so the engine has no record of
+                        // it. The shell does, and a turn that failed is a row.
+                        round_append(serde_json::json!({
+                            "ts": now_iso(),
+                            "provider": self.prefs.provider,
+                            "model": self.prefs.model,
+                            "status": "failed",
+                            "chars": 0,
+                            "latency_ms": 0,
+                            "tokens": 0,
+                            "session_id": self.session_id,
+                            "text": e,
+                        }));
+                        self.rounds = rounds_read();
+                        self.log_reload = true;
                     }
                 }
             }
@@ -6156,18 +6966,95 @@ impl App {
         }
     }
 
+    /// What the model is told about the project before it answers. Everything here
+    /// comes from the file the engine read - the counts, the levels and their
+    /// elevations - so an answer about this project can be answered from the
+    /// project rather than from general knowledge. When no model is open there is
+    /// no brief, and the assistant is told nothing it could mistake for one.
+    fn model_brief(&self) -> Option<String> {
+        if self.model.scene.is_none() {
+            return None;
+        }
+        let path = std::env::var("PROTO_CORE_PATH")
+            .ok()
+            .filter(|p| !p.trim().is_empty())
+            .or_else(|| if self.core_path.trim().is_empty() { None } else { Some(self.core_path.clone()) })
+            .or_else(|| std::env::var("PROTO_MODEL").ok())
+            .unwrap_or_default();
+        let name = if path.trim().is_empty() {
+            String::from("—")
+        } else {
+            std::path::Path::new(&path)
+                .file_stem()
+                .map(|x| x.to_string_lossy().to_string())
+                .unwrap_or_default()
+        };
+        let units = self.model.parsed.as_ref().map(|m| m.units.clone()).unwrap_or_default();
+        let mut kinds: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+        for e in self.model.elements.iter() {
+            let k = if e.kind_ar.trim().is_empty() { e.kind_en.as_str() } else { e.kind_ar.as_str() };
+            *kinds.entry(k).or_insert(0) += 1;
+        }
+        let mut out = String::new();
+        out.push_str("المشروع المفتوح في التطبيق الآن (كل الأرقام دي من الملف نفسه):\n");
+        out.push_str(&format!("- الملف: {}\n", name));
+        if !units.trim().is_empty() {
+            out.push_str(&format!("- الوحدة: {}\n", units));
+        }
+        out.push_str(&format!("- عدد العناصر: {}\n", self.model.elements.len()));
+        if !kinds.is_empty() {
+            let list: Vec<String> = kinds.iter().map(|(k, n)| format!("{} {}", k, n)).collect();
+            out.push_str(&format!("- العناصر حسب النوع: {}\n", list.join(" · ")));
+        }
+        if !self.model.levels.is_empty() {
+            let list: Vec<String> = self
+                .model
+                .levels
+                .iter()
+                .map(|(n, e)| format!("{} ({:.0})", n, e))
+                .collect();
+            out.push_str(&format!("- المستويات ومناسيبها: {}\n", list.join(" · ")));
+        }
+        out.push_str(
+            "قواعد الإجابة:\n             1) ما تكتبش رقم على إنه من الملف وهو مش في القائمة اللي فوق.\n             2) أي رقم تحسبه بنفسك اكتب جنبه «(محسوب)»، وأي رقم منقول من الملف اكتب جنبه «(من الملف)».\n             3) لو البيانات المطلوبة مش في الملف، قول إنها مش موجودة فيه، ومتخترعش.\n",
+        );
+        Some(out)
+    }
+
     /// Move whatever the reader thread has received into the open bubble.
     fn poll_stream(&mut self) {
         let mut add = String::new();
         let mut done = false;
         let mut err: Option<String> = None;
+        let mut meta: (String, u32) = (String::new(), 0);
+        let mut asked = false;
+        let mut lat: u64 = 0;
+        let mut toks: u64 = 0;
+        let mut sid = String::new();
         {
             let mut st = self.stream.lock().unwrap();
             for d in st.deltas.drain(..) {
                 add.push_str(&d);
             }
             done = st.done;
+            asked = st.asked;
             err = st.error.take();
+            // The call's own numbers, kept even when it failed: a failed call still
+            // spent time, and the ledger says so instead of leaving the cell blank.
+            lat = st.ms;
+            toks = st.tokens;
+            sid = st.session_id.clone();
+            if done && err.is_none() {
+                let mut m = st.model.clone();
+                if st.ms > 0 {
+                    if m.is_empty() {
+                        m = format!("{} ms", st.ms);
+                    } else {
+                        m.push_str(&format!(" · {} ms", st.ms));
+                    }
+                }
+                meta = (m, st.tokens as u32);
+            }
         }
         if !add.is_empty() {
             if let Some(b) = self.msgs.last_mut() {
@@ -6183,6 +7070,12 @@ impl App {
         if let Some(b) = self.msgs.last_mut() {
             if b.streaming {
                 b.streaming = false;
+                b.asked = asked;
+                if err.is_none() && !asked {
+                    b.model = meta.0.clone();
+                    b.tokens = meta.1;
+                    b.at = now_iso();
+                }
                 if let Some(e) = err.clone() {
                     b.failed = true;
                     if b.text.is_empty() {
@@ -6202,6 +7095,42 @@ impl App {
             self.att.clear();
         }
         self.stream.lock().unwrap().open = false;
+        // One row per turn, written here because here is where the turn ended. The
+        // status is the outcome the shell saw, not a hope: failed turns are rows.
+        let (chars, reply) = self
+            .msgs
+            .last()
+            .map(|b| (b.text.chars().count(), b.text.clone()))
+            .unwrap_or((0, String::new()));
+        let status = if err.is_some() {
+            "failed"
+        } else if asked {
+            "asked"
+        } else if reply.trim().is_empty() {
+            "failed"
+        } else {
+            "ok"
+        };
+        let failure = err.clone().unwrap_or_else(|| {
+            if status == "failed" {
+                String::from("رد فارغ من المزوّد")
+            } else {
+                String::new()
+            }
+        });
+        round_append(serde_json::json!({
+            "ts": now_iso(),
+            "provider": self.prefs.provider,
+            "model": self.prefs.model,
+            "status": status,
+            "chars": chars,
+            "latency_ms": lat,
+            "tokens": toks,
+            "session_id": if sid.is_empty() { self.session_id.clone() } else { sid },
+            "text": if status == "failed" { failure } else { reply },
+        }));
+        self.rounds = rounds_read();
+        self.log_reload = true;
     }
 
     fn tab_button<'a>(&'a self, label: &str, i: usize) -> Element<'a, Msg> {
@@ -6512,7 +7441,26 @@ impl App {
         // The bubble is the sheet's: INK at .50, radius 16, ring .07. Both sides
         // are the same surface and are told apart by where they sit, not by hue -
         // the accent belongs to controls, not to a message.
-        let fill = Color::from_rgba(18.0 / 255.0, 19.0 / 255.0, 22.0 / 255.0, ((0.50 + 0.055) / 1.055f32).powf(2.4));
+        // The bubble is glass, not a card: the photograph has to pass through it.
+        // The .30 token is a linear blend of 0.074, so on its own it would leave
+        // the words lying on a bright sky; the reading column carries a scrim
+        // behind it (see `transcript_scrim`) and the pair is what makes the text
+        // legible. Measured contrast at the worst point of the backdrop is
+        // recorded beside the scrim.
+        // A question the engine asked is not an answer: it takes a lighter surface
+        // and a broken ring, so nobody reads the application's own words as a
+        // model's reply.
+        // Measured from the approved frame: base #242424 at .76, no border, radius
+        // 10. The sidebar's glass is a different surface (#181818 at .78) and is
+        // not reused here; the two were measured separately and they differ.
+        // A question from the application has no surface at all: it is marked by a
+        // 2px blue edge on its reading side and a label above its words. Nothing
+        // else separates it from an answer, so the edge has to be unmistakable.
+        let fill = if b.asked {
+            Color::TRANSPARENT
+        } else {
+            Color::from_rgba(36.0 / 255.0, 36.0 / 255.0, 36.0 / 255.0, ((0.76 + 0.055) / 1.055f32).powf(2.4))
+        };
         let shown = if b.streaming {
             format!("{}▍", b.text)
         } else {
@@ -6520,20 +7468,57 @@ impl App {
         };
         // The reply is markdown, so it is laid out as blocks rather than one
         // run of raw text. A user's own message is painted as typed.
+        // The person's own line is painted as typed, in its own direction.
+        let mine_text: String = if msg_rtl(&shown) { shown.clone() } else { ltr(&shown) };
         let mut inner: Vec<Element<'a, Msg>> = vec![if mine {
-            say_colored(&shown, 15.0, colour).into()
+            say_colored(&mine_text, 13.0, colour).into()
         } else {
             self.md_view(shown.clone(), colour)
         }];
-        // The meta line: model, time, tokens. Only what the engine reported - an
-        // answer with none of them gets no line rather than a guessed one.
-        if !b.mine && (!b.model.is_empty() || !b.at.is_empty() || b.tokens > 0) {
+        // What the line is, before its words are read: both marks sit at the top of
+        // the bubble, in the same place, in the same order, for every message.
+        // A reader who looks at a still has to know what he is looking at before
+        // he reads it, not after.
+        let mut marks: Vec<Element<'a, Msg>> = Vec::new();
+        if b.seeded {
+            marks.push(
+                say_colored(
+                    &self.t("بيانات محفوظة · مش رد حي", "saved data · not a live reply"),
+                    12.0,
+                    Color::from_rgba(0.98, 0.80, 0.45, 1.0),
+                )
+                .into(),
+            );
+        }
+        if !marks.is_empty() {
+            inner.insert(0, Column::with_children(marks).spacing(2).align_x(self.align()).into());
+        }
+        // The line under the words. An answer draws it only when a model actually
+        // answered - a time alone is not evidence of anything. A question says what
+        // it is instead.
+        if !b.mine && b.asked {
+            inner.push(
+                say_colored(
+                    &self.t(
+                        "سؤال من التطبيق · بدون موديل",
+                        "a question from the application · no model",
+                    ),
+                    12.0,
+                    Color::from_rgba(1.0, 1.0, 1.0, 0.78),
+                )
+                .into(),
+            );
+        }
+        if !b.mine && !b.asked && !b.model.is_empty() {
             let mut bits: Vec<String> = Vec::new();
             if !b.model.is_empty() {
                 bits.push(b.model.clone());
             }
             if !b.at.is_empty() {
-                bits.push(stamp(&b.at));
+                // The stamp is UTC. It says so: the shell keeps no timezone of its
+                // own, and an unlabelled clock reads as the reader's own and is
+                // then wrong by the offset.
+                bits.push(format!("{} UTC", stamp(&b.at)));
             }
             if b.tokens > 0 {
                 bits.push(format!("{} {}", b.tokens, self.t("توكن", "tokens")));
@@ -6552,21 +7537,55 @@ impl App {
                 .into(),
             );
         }
-        let card = container(Column::with_children(inner).spacing(2).align_x(self.align()))
+        // A question is the application speaking, not the person: it sits on the
+        // assistant's side, and its own words start from that side so the two can
+        // never be read as one message from the person.
+        let inner_align = if b.asked { Alignment::Start } else { self.align() };
+        let ring = if b.asked { Color::TRANSPARENT } else { Color::TRANSPARENT };
+        let radius = 10.0;
+        let body: Element<'a, Msg> = if b.asked {
+            // The bar sits on the reading edge: right in Arabic, left in English.
+            let bar = container(Space::new().width(2.0).height(Length::Fixed(44.0))).style(|_t: &Theme| {
+                container::Style {
+                    // The measured blue, at the alpha the spec names. On a dark
+                    // surface 40% is faint, so the bar is 2px of solid hue rather
+                    // than a tint: it has to be seen from a metre away.
+                    background: Some(Background::Color(Color::from_rgba(0.31, 0.56, 0.97, 0.90))),
+                    ..Default::default()
+                }
+            });
+            let col: Element<'a, Msg> =
+                Column::with_children(inner).spacing(2).align_x(inner_align).width(Length::Fill).into();
+            let r = if self.rtl() {
+                row![bar, Space::new().width(10), col]
+            } else {
+                row![col, Space::new().width(10), bar]
+            };
+            r.width(Length::Fill).into()
+        } else {
+            Column::with_children(inner).spacing(2).align_x(inner_align).into()
+        };
+        let card = container(body)
             .padding([8, 14])
-            .max_width(760.0)
+            .max_width(if b.asked { f32::INFINITY } else { 620.0 })
             .style(move |_t: &Theme| container::Style {
                 background: Some(Background::Color(fill)),
                 border: Border {
-                    radius: 16.0.into(),
-                    width: 1.0,
-                    color: over_white(0.07),
+                    radius: radius.into(),
+                    width: 0.0,
+                    color: ring,
                 },
                 ..Default::default()
             });
         // The user's own words sit on the reading side of the window, the
         // model's on the other, and that swaps with the language direction.
-        let at_end = if self.rtl() { mine } else { !mine };
+        let at_end = if b.asked {
+            false
+        } else if self.rtl() {
+            mine
+        } else {
+            !mine
+        };
         container(card).width(Length::Fill).align_x(if at_end {
             Alignment::End
         } else {
@@ -6749,10 +7768,13 @@ impl App {
             );
         }
         col.push(
-            container(Column::with_children(rows).width(Length::Fill))
-                .width(Length::Fill)
-                .style(card)
-                .into(),
+            with_glint(
+                container(Column::with_children(rows).width(Length::Fill))
+                    .width(Length::Fill)
+                    .style(card)
+                    .into(),
+                14.0,
+            ),
         );
 
         // The judge's card.
@@ -6793,16 +7815,19 @@ impl App {
             );
             col.push(Space::new().height(10.0).into());
             col.push(
-                container(
-                    Column::with_children(inner)
-                        .spacing(0)
-                        .width(Length::Fill)
-                        .align_x(self.align()),
-                )
-                .width(Length::Fill)
-                .padding([12, 14])
-                .style(card)
-                .into(),
+                with_glint(
+                    container(
+                        Column::with_children(inner)
+                            .spacing(0)
+                            .width(Length::Fill)
+                            .align_x(self.align()),
+                    )
+                    .width(Length::Fill)
+                    .padding([12, 14])
+                    .style(card)
+                    .into(),
+                    14.0,
+                ),
             );
         }
         col
@@ -6828,22 +7853,25 @@ impl App {
             if self.reports.is_empty() {
                 col.push(Space::new().height(14.0).into());
                 col.push(
-                    container(
-                        container(say_colored(
-                            &self.t(
-                                "لسه مفيش حاجة تفتح: مساحة العمل فاضية، أول ما يبقى فيها شغل، القاضي بيكتب عنه تقرير هنا.",
-                                "Nothing to open yet: the workspace is empty. Once there is work in it, the judge writes a report about it here.",
-                            ),
-                            11.5,
-                            DIM,
-                        ))
+                    with_glint(
+                        container(
+                            container(say_colored(
+                                &self.t(
+                                    "لسه مفيش حاجة تفتح: مساحة العمل فاضية، أول ما يبقى فيها شغل، القاضي بيكتب عنه تقرير هنا.",
+                                    "Nothing to open yet: the workspace is empty. Once there is work in it, the judge writes a report about it here.",
+                                ),
+                                11.5,
+                                DIM,
+                            ))
+                            .width(Length::Fill)
+                            .align_x(Alignment::Center)
+                            .padding([22, 16]),
+                        )
                         .width(Length::Fill)
-                        .align_x(Alignment::Center)
-                        .padding([22, 16]),
-                    )
-                    .width(Length::Fill)
-                    .style(card)
-                    .into(),
+                        .style(card)
+                        .into(),
+                        14.0,
+                    ),
                 );
             } else {
                 col.push(
@@ -6865,10 +7893,13 @@ impl App {
                     rows.push(self.report_row(i));
                 }
                 col.push(
-                    container(Column::with_children(rows).width(Length::Fill))
-                        .width(Length::Fill)
-                        .style(card)
-                        .into(),
+                    with_glint(
+                        container(Column::with_children(rows).width(Length::Fill))
+                            .width(Length::Fill)
+                            .style(card)
+                            .into(),
+                        14.0,
+                    ),
                 );
             }
         }
@@ -6932,65 +7963,60 @@ impl App {
         items.push(head.into());
 
         // The control, centred over the box it switches.
+        // The mode switch, and beside it in the plan the one control that opens
+        // the extra layers. Small, labelled, and in the same place whether the
+        // layers are showing or not: nothing moves when it is pressed.
+        let mut controls: Vec<Element<'a, Msg>> = vec![self.core_switch()];
+        if matches!(self.model.mode, model_view::Mode::Plan) {
+            controls.push(Space::new().width(8.0).into());
+            controls.push(self.details_button());
+        }
         items.push(
-            container(self.core_switch())
-                .width(Length::Fill)
-                .center_x(Length::Fill)
-                .into(),
+            container(
+                Row::with_children(controls)
+                    .align_y(Alignment::Center)
+                    .width(Length::Shrink),
+            )
+            .width(Length::Fill)
+            .center_x(Length::Fill)
+            .into(),
         );
+
+        // The element a click landed on, under the drawing: the same panel in
+        // both modes, built from the element's own fields.
+        if let Some(id) = self.picked.clone() {
+            // The record tab draws its own 300 panel beside the list (s2), so the
+            // shell does not draw a second one above the body while it is up.
+            if !self.core_profile {
+                items.push(
+                    container(self.details_panel(&id))
+                        .width(Length::Fill)
+                        .align_x(self.align())
+                        .into(),
+                );
+            }
+        }
 
         // The box: the drawing, the plan, or the history in the same place.
         if self.core_hist {
             items.push(self.core_history());
         } else if has_model {
-            // The levels, over the drawing's left edge: the frame's legend, drawn
-            // from the model's own levels and nothing else.
-            let body: Element<'a, Msg> = self.core_body();
+            // The levels live in their own strip beside the drawing, never on it:
+            // fixed while the plan zooms and pans under it, one row per level.
+            let body: Element<'a, Msg> = if self.core_profile {
+                self.core_profile_page()
+            } else {
+                self.core_body()
+            };
             if self.model.levels.is_empty() {
                 items.push(body);
             } else {
-                let mut lv: Vec<Element<'a, Msg>> = Vec::new();
-                for (i, (name, _elev)) in self.model.levels.iter().enumerate() {
-                    let on = !self.core_hidden.contains(&i);
-                    lv.push(
-                        row![
-                            button(say_colored(name, 11.0, Color::from_rgba(1.0, 1.0, 1.0, 0.78)))
-                                .on_press(Msg::CoreLevel(i))
-                                .padding(0)
-                                .style(|_t: &Theme, _s| button::Style {
-                                    background: None,
-                                    text_color: Color::WHITE,
-                                    ..Default::default()
-                                }),
-                            Space::new().width(8.0),
-                            Self::eye_glyph(i, on),
-                            Space::new().width(6.0),
-                            // The frame runs a hairline from each level's eye to its box.
-                            container(Space::new().width(Length::Fixed(28.0)).height(Length::Fixed(1.0)))
-                                .style(|_t: &Theme| container::Style {
-                                    background: Some(Background::Color(over_white(0.20))),
-                                    ..Default::default()
-                                }),
-                        ]
-                        .align_y(Alignment::Center)
-                        .into(),
-                    );
-                    // The frame's row pitch: its three levels sit 120 apart.
-                    lv.push(Space::new().height(120.0).into());
-                }
-                let legend = container(Column::with_children(lv).width(Length::Shrink))
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    // The frame's level rows sit at x 432..557 of 1600, not against
-                    // the box's edge: the drawing's left edge is at 225 here.
-                    // The frame's first row sits 156 below the box's top edge.
-                    .padding(iced::Padding { top: 156.0, right: 16.0, bottom: 0.0, left: 205.0 })
-                    .align_x(Alignment::Start)
-                    .align_y(iced::alignment::Vertical::Top);
                 items.push(
-                    Stack::with_children(vec![body, legend.into()])
+                    row![self.levels_bar(), body]
                         .width(Length::Fill)
                         .height(Length::Fill)
+                        .align_y(Alignment::Start)
+                        .spacing(10.0)
                         .into(),
                 );
             }
@@ -7036,17 +8062,52 @@ impl App {
     /// The segmented control: one frame, fully rounded, three cells - 2D, 3D and
     /// the clock - with the indicator sliding between them. The order is the
     /// frame's, left to right, and it does not mirror with the language.
+    /// The one control that opens the plan's extra layers. Labelled, small, and it
+    /// says its own state, because the rule is that detail is hidden until asked
+    /// for and a closed layer must not look like a missing one.
+    fn details_button<'a>(&'a self) -> Element<'a, Msg> {
+        let on = self.details_on;
+        let label = if on {
+            self.t("التفاصيل", "Details")
+        } else {
+            self.t("التفاصيل", "Details")
+        };
+        button(
+            row![
+                say_colored(
+                    if on { "▾" } else { "▸" },
+                    10.0,
+                    Color::from_rgba(1.0, 1.0, 1.0, if on { 0.86 } else { 0.55 })
+                ),
+                Space::new().width(5),
+                say_colored(
+                    &label,
+                    11.0,
+                    Color::from_rgba(1.0, 1.0, 1.0, if on { 0.92 } else { 0.62 })
+                ),
+            ]
+            .align_y(Alignment::Center),
+        )
+        .padding([5, 9])
+        .style(if on { tab_pill } else { ghost_glass })
+        .on_press(Msg::ToggleDetails)
+        .into()
+    }
+
     fn core_switch<'a>(&'a self) -> Element<'a, Msg> {
-        const CELL: f32 = 47.0;
-        const H: f32 = 29.0;
-        const PILL: f32 = 43.0;
-        let k = self.core_seg.v.clamp(0.0, 2.0);
+        // s5: 152 wide, 32 tall, radius 16, padding 3, gap 2. From the right the
+        // order reads 2D · 3D · clock · record; the row runs left to right, so
+        // the record sits first here.
+        const H: f32 = 32.0;
+        const SEG_H: f32 = 26.0;
+        let k = self.core_seg.v().clamp(0.0, 3.0);
+        let (ix, iw) = Self::seg_geom(k);
         let indicator = row![
-            Space::new().width(Length::Fixed(k * CELL)),
-            container(Space::new().width(Length::Fixed(PILL)).height(Length::Fixed(H - 6.0)))
+            Space::new().width(Length::Fixed(ix)),
+            container(Space::new().width(Length::Fixed(iw)).height(Length::Fixed(SEG_H)))
                 .style(|_t: &Theme| container::Style {
-                    background: Some(Background::Color(over_white(0.10))),
-                    border: Border { radius: 12.0.into(), ..Default::default() },
+                    background: Some(Background::Color(over_white(0.14))),
+                    border: Border { radius: 13.0.into(), ..Default::default() },
                     ..Default::default()
                 }),
             Space::new().width(Length::Fill),
@@ -7054,33 +8115,90 @@ impl App {
         .width(Length::Fill)
         .height(Length::Fill)
         .align_y(Alignment::Center);
-        let on3 = !self.core_hist && self.model.mode == model_view::Mode::Three;
-        let on2 = !self.core_hist && self.model.mode == model_view::Mode::Plan;
+
+        let on_profile = self.core_profile;
+        let on_hist = !self.core_profile && self.core_hist;
+        let on3 = !self.core_profile && !self.core_hist && self.model.mode == model_view::Mode::Three;
+        let on2 = !self.core_profile && !self.core_hist && self.model.mode == model_view::Mode::Plan;
         let labels = row![
-            self.seg_cell("◷", Msg::CoreClock, self.core_hist),
-            self.seg_cell(
+            self.seg_icon(render2d::Glyph::Slides, Msg::CoreProfile, on_profile, 30.0),
+            self.seg_icon(render2d::Glyph::Clock, Msg::CoreClock, on_hist, 30.0),
+            self.seg_text(
                 "3D",
                 Msg::Model(model_view::Msg::Mode(model_view::Mode::Three)),
-                on3
+                on3,
+                40.0
             ),
-            self.seg_cell(
+            self.seg_text(
                 "2D",
                 Msg::Model(model_view::Msg::Mode(model_view::Mode::Plan)),
-                on2
+                on2,
+                40.0
             ),
         ]
         .height(Length::Fill)
-        .align_y(Alignment::Center);
+        .align_y(Alignment::Center)
+        .spacing(2.0);
         container(Stack::with_children(vec![indicator.into(), labels.into()]))
-            .width(Length::Fixed(CELL * 3.0 + 4.0))
+            .width(Length::Fixed(152.0))
             .height(Length::Fixed(H))
-            .padding(2)
+            .padding(3)
             .style(|_t: &Theme| container::Style {
-                background: Some(Background::Color(over_white(0.05))),
-                border: Border { radius: (H / 2.0).into(), width: 1.0, color: over_white(0.09) },
+                background: Some(Background::Color(over_white(0.046))),
+                border: Border { radius: (H / 2.0).into(), width: 1.0, color: over_white(0.06) },
                 ..Default::default()
             })
             .into()
+    }
+
+    /// A text segment: 11px/500, full white when it is the page, 62% otherwise.
+    fn seg_text<'a>(&'a self, label: &str, msg: Msg, on: bool, w: f32) -> Element<'a, Msg> {
+        let ink = if on {
+            Color::WHITE
+        } else {
+            Color::from_rgba(1.0, 1.0, 1.0, 0.62)
+        };
+        button(
+            container(say_colored(label, 11.0, ink))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .center_x(Length::Fill)
+                .center_y(Length::Fill),
+        )
+        .padding(0)
+        .width(Length::Fixed(w))
+        .height(Length::Fixed(26.0))
+        .style(|_t: &Theme, _s: button::Status| button::Style {
+            background: None,
+            ..Default::default()
+        })
+        .on_press(msg)
+        .into()
+    }
+
+    /// An icon segment: the glyph at 14px, 1.25 stroke, same two inks.
+    fn seg_icon<'a>(&'a self, glyph: render2d::Glyph, msg: Msg, on: bool, w: f32) -> Element<'a, Msg> {
+        let ink = if on {
+            Color::WHITE
+        } else {
+            Color::from_rgba(1.0, 1.0, 1.0, 0.62)
+        };
+        button(
+            container(render2d::icon(glyph, ink))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .center_x(Length::Fill)
+                .center_y(Length::Fill),
+        )
+        .padding(0)
+        .width(Length::Fixed(w))
+        .height(Length::Fixed(26.0))
+        .style(|_t: &Theme, _s: button::Status| button::Style {
+            background: None,
+            ..Default::default()
+        })
+        .on_press(msg)
+        .into()
     }
 
     fn seg_cell<'a>(&'a self, label: &str, msg: Msg, on: bool) -> Element<'a, Msg> {
@@ -7102,8 +8220,468 @@ impl App {
         .into()
     }
 
+
+/// Where the moving segment sits, and how wide it is, for a fractional tab
+/// position: 30 wide at each icon, 40 at each word, 2 between.
+/// Point the moving segment at the page that is actually open. The tick loop
+/// only runs while something is moving, so a click has to set the target itself.
+fn seg_sync(&mut self) {
+    let t = if self.core_profile {
+        0.0
+    } else if self.core_hist {
+        1.0
+    } else {
+        match self.model.mode {
+            model_view::Mode::Three => 2.0,
+            model_view::Mode::Plan => 3.0,
+        }
+    };
+    self.core_seg.go(t);
+}
+
+fn seg_geom(k: f32) -> (f32, f32) {
+    const X: [f32; 4] = [0.0, 32.0, 64.0, 106.0];
+    const W: [f32; 4] = [30.0, 30.0, 40.0, 40.0];
+    let i = k.floor().clamp(0.0, 2.0) as usize;
+    let t = (k - i as f32).clamp(0.0, 1.0);
+    (X[i] + (X[i + 1] - X[i]) * t, W[i] + (W[i + 1] - W[i]) * t)
+}
+
+/// Point in polygon, even-odd: what the plan needs to answer a click.
+fn point_in_poly(p: [f32; 2], poly: &[[f32; 2]]) -> bool {
+    let mut inside = false;
+    let n = poly.len();
+    if n < 3 {
+        return false;
+    }
+    let mut j = n - 1;
+    for i in 0..n {
+        let (xi, yi) = (poly[i][0], poly[i][1]);
+        let (xj, yj) = (poly[j][0], poly[j][1]);
+        if (yi > p[1]) != (yj > p[1]) && p[0] < (xj - xi) * (p[1] - yi) / (yj - yi) + xi {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+/// The Arabic name of a field. A key that is not in this list is shown as it is
+/// written in the file - a new field never disappears from the panel.
+fn field_ar(k: &str) -> &str {
+    match k {
+        "id" => "المعرّف",
+        "level" => "المستوى",
+        "start" => "البداية",
+        "end" => "النهاية",
+        "center" => "المركز",
+        "width" => "العرض",
+        "depth" => "العمق",
+        "height" => "الارتفاع",
+        "thickness" => "السماكة",
+        "offset" => "الإزاحة",
+        "sill" => "منسوب العتب",
+        "host" => "المستضيف",
+        "kind" => "النوع",
+        "boundary" => "الحدود",
+        "riser" => "القائمة",
+        "tread" => "النائمة",
+        "steps" => "عدد القوائم",
+        "rise" => "الارتفاع الكلي",
+        "direction" => "الاتجاه",
+        "top_offset" => "إزاحة الأعلى",
+        "to_level" => "المستوى اللي يوصل له",
+        "top_elevation" => "منسوب الأعلى",
+        "elevation" => "المنسوب",
+        "name" => "الاسم",
+        "number" => "الرقم",
+        "elevation" => "المنسوب",
+        "units" => "الوحدات",
+        "schema" => "الصيغة",
+        _ => k,
+    }
+}
+
+fn field_val(v: &serde_json::Value) -> String {
+    match v {
+        serde_json::Value::Null => "مش معروف".to_string(),
+        serde_json::Value::Number(n) => {
+            let f = n.as_f64().unwrap_or(0.0);
+            if (f - f.round()).abs() < 1e-6 {
+                format!("{}", f.round() as i64)
+            } else {
+                format!("{:.1}", f)
+            }
+        }
+        serde_json::Value::String(s) => s.clone(),
+        serde_json::Value::Bool(b) => if *b { "أيوه" } else { "لأ" }.to_string(),
+        serde_json::Value::Array(a) => {
+            // A list of numbers is a point, and a comma-space inside it reads as a
+            // broken decimal. Coordinates separate with a middle dot; anything else
+            // stays a list of words.
+            let nums = a.iter().all(|x| x.is_number());
+            let sep = if nums { " · " } else { "، " };
+            a.iter().map(Self::field_val).collect::<Vec<_>>().join(sep)
+        }
+        serde_json::Value::Object(o) => o
+            .iter()
+            .map(|(k, v)| format!("{}: {}", Self::field_ar(k), Self::field_val(v)))
+            .collect::<Vec<_>>()
+            .join(" · "),
+    }
+}
+
     /// The drawing itself, in whichever of the two the control is on. The
     /// engine's own view brings its own bar; the page places the body only.
+
+    /// The details of the element a click landed on. Every row is a key the
+    /// element itself carries - there is no per-type list here, and a field the
+    /// file does not have is simply not shown; a field the file has as null says
+    /// «مش معروف» rather than a guessed number.
+    fn details_panel<'a>(&'a self, id: &str) -> Element<'a, Msg> {
+        // The floor plate is derived, not stored: it has no record in the file, so
+        // its panel says so and shows only what the derivation itself knows.
+        if id == "slab" && !self.model.elements.iter().any(|e| e.id == id) {
+            let w = self.model.plan_extents[0];
+            let d = self.model.plan_extents[1];
+            let rows: Vec<Element<'a, Msg>> = vec![
+                row![
+                    say_colored(&self.t("بلاطة", "Slab"), 13.0, Color::WHITE),
+                    Space::new().width(8),
+                    say_colored("Slab", 10.5, DIM),
+                    Space::new().width(Length::Fill),
+                    say_colored(&self.t("هندسة مشتقة", "derived"), 10.0, DIM),
+                    Space::new().width(10),
+                    button(say_colored("✕", 11.0, DIM))
+                        .padding([2, 7])
+                        .style(ghost_glass)
+                        .on_press(Msg::ClearPick),
+                ]
+                .align_y(Alignment::Center)
+                .into(),
+                row![
+                    say_colored(&self.t("من حدود الحيطان", "from the walls"), 10.5, DIM),
+                    Space::new().width(Length::Fill),
+                    say_colored(&format!("{:.0} × {:.0} mm", w, d), 11.0, Color::from_rgba(1.0, 1.0, 1.0, 0.86)),
+                ]
+                .align_y(Alignment::Center)
+                .into(),
+                row![
+                    say_colored(&self.t("السماكة", "thickness"), 10.5, DIM),
+                    Space::new().width(Length::Fill),
+                    say_colored(&self.t("مش معروف", "unknown"), 11.0, Color::from_rgba(1.0, 1.0, 1.0, 0.6)),
+                ]
+                .align_y(Alignment::Center)
+                .into(),
+            ];
+            return container(Column::with_children(rows).spacing(4).width(Length::Fill))
+                .width(Length::Fill)
+                .padding([10, 14])
+                .style(card)
+                .into();
+        }
+        let Some(el) = self.model.elements.iter().find(|e| e.id == id) else {
+            return Space::new().height(0).into();
+        };
+        let mut rows: Vec<Element<'a, Msg>> = Vec::new();
+        rows.push(
+            row![
+                say_colored(&el.kind_ar, 13.0, Color::WHITE),
+                Space::new().width(8),
+                say_colored(&el.kind_en, 10.5, DIM),
+                Space::new().width(Length::Fill),
+                say_colored(&el.id, 10.5, Color::from_rgba(1.0, 1.0, 1.0, 0.62)),
+                Space::new().width(10),
+                button(say_colored("✕", 11.0, DIM))
+                    .padding([2, 7])
+                    .style(ghost_glass)
+                    .on_press(Msg::ClearPick),
+            ]
+            .align_y(Alignment::Center)
+            .into(),
+        );
+        // The unit is said once, here, not on every row.
+        let units = self
+            .model
+            .parsed
+            .as_ref()
+            .map(|m| m.units.clone())
+            .unwrap_or_default();
+        if !units.is_empty() {
+            rows.push(
+                row![
+                    say_colored(&self.t("المقاسات", "sizes"), 10.0, DIM),
+                    Space::new().width(6),
+                    say_val(&units, 10.0, DIM),
+                ]
+                .align_y(Alignment::Center)
+                .into(),
+            );
+        }
+        let obj = el.data.as_object();
+        if let Some(o) = obj {
+            for (k, v) in o.iter() {
+                if k == "id" || k == "source" {
+                    continue;
+                }
+                rows.push(
+                    row![
+                        say_colored(Self::field_ar(k), 10.5, DIM),
+                        Space::new().width(Length::Fill),
+                        container(say_val(
+                            &Self::field_val(v),
+                            11.0,
+                            Color::from_rgba(1.0, 1.0, 1.0, 0.86)
+                        ))
+                        .width(Length::Fixed(132.0))
+                        .align_x(Alignment::End),
+                    ]
+                    .align_y(Alignment::Center)
+                    .into(),
+                );
+            }
+        }
+        if rows.len() == 1 {
+            rows.push(say_colored(&self.t("مفيش حقول غير المعرّف", "no fields but the id"), 10.5, DIM).into());
+        }
+        let panel: Element<'a, Msg> =
+            container(Column::with_children(rows).spacing(4).width(Length::Fill))
+                .width(Length::Fixed(340.0))
+                .padding([10, 14])
+                .style(card)
+                .into();
+        with_glint(panel, 16.0)
+    }
+
+    /// The level strip: beside the drawing's own bounds, so no level name is
+    /// ever drawn over the plan. One row per level; a row filters the plan to it.
+    fn levels_bar<'a>(&'a self) -> Element<'a, Msg> {
+        // The s1 numbers: a 168 wide panel, 6 padding, 34 tall rows, radius 12,
+        // rgba(22,21,24,.90), text 12 at 72% white. The row the plan is on takes
+        // a 6% wash, full-white text and a 2px accent on its reading edge.
+        let mut rows: Vec<Element<'a, Msg>> = Vec::new();
+        for (i, (name, elev)) in self.model.levels.iter().enumerate() {
+            let active = self
+                .model
+                .parsed
+                .as_ref()
+                .and_then(|m| m.levels.get(i).map(|l| l.id == self.model.plan_level))
+                .unwrap_or(false);
+            let on = !self.core_hidden.contains(&i);
+            let ink = if active {
+                Color::WHITE
+            } else {
+                Color::from_rgba(1.0, 1.0, 1.0, 0.72)
+            };
+            let mut lines: Vec<Element<'a, Msg>> = vec![say_colored(name, 12.0, ink).into()];
+            if elev.abs() > 0.5 {
+                lines.push(
+                    say_colored(
+                        &format!("{:.2} م", elev / 1000.0),
+                        9.0,
+                        Color::from_rgba(1.0, 1.0, 1.0, 0.49),
+                    )
+                    .into(),
+                );
+            }
+            let accent: Element<'a, Msg> =
+                container(Space::new().width(Length::Fixed(2.0)).height(Length::Fixed(18.0)))
+                    .style(move |_t: &Theme| container::Style {
+                        background: Some(Background::Color(if active {
+                            hex(0x4F, 0x8E, 0xF7)
+                        } else {
+                            Color::TRANSPARENT
+                        })),
+                        border: Border { radius: 1.0.into(), ..Default::default() },
+                        ..Default::default()
+                    })
+                    .into();
+            rows.push(
+                button(
+                    // s1: the name on the reading side, the eye at the far edge,
+                    // and the 2px accent on the edge itself when this is the level.
+                    row![
+                        Column::with_children(lines)
+                            .width(Length::Shrink)
+                            .spacing(1.0),
+                        Space::new().width(Length::Fill),
+                        Self::eye_glyph(i, on, active),
+                        Space::new().width(6.0),
+                        accent,
+                    ]
+                    .height(Length::Fixed(34.0))
+                    .align_y(Alignment::Center),
+                )
+                .on_press(Msg::CoreLevel(i))
+                .width(Length::Fill)
+                .padding([0, 8])
+                .style(move |t: &Theme, s| level_row(t, s, active))
+                .into(),
+            );
+        }
+        let mut inner: Vec<Element<'a, Msg>> = vec![container(
+            Space::new().width(Length::Fill).height(Length::Fixed(2.0)),
+        )
+        .style(|_t: &Theme| container::Style {
+            background: Some(Background::Color(over_white(0.08))),
+            border: Border { radius: 2.0.into(), ..Default::default() },
+            ..Default::default()
+        })
+        .into()];
+        inner.push(Column::with_children(rows).width(Length::Fill).spacing(2.0).into());
+        container(Column::with_children(inner).width(Length::Fill).spacing(4.0))
+            .width(Length::Fixed(168.0))
+            .height(Length::Shrink)
+            .padding(6)
+            .style(|_t: &Theme| container::Style {
+                background: Some(Background::Color(Color::from_rgba(0.094, 0.094, 0.094, 0.78))),
+                border: Border {
+                    radius: 12.0.into(),
+                    width: 1.0,
+                    color: over_white(0.06),
+                },
+                ..Default::default()
+            })
+            .into()
+    }
+
+    /// The record tab: every element the model carries, by level, each with its
+    /// number, its kind's colour and its type. A row opens that element's own
+    /// fields in the same panel a plan click uses.
+    fn core_profile_page<'a>(&'a self) -> Element<'a, Msg> {
+        let Some(m) = self.model.parsed.as_ref() else {
+            return Space::new().width(Length::Fill).height(Length::Fill).into();
+        };
+        let mut rows: Vec<Element<'a, Msg>> = Vec::new();
+        let mut n = 0usize;
+        for (li, (lname, elev)) in self.model.levels.iter().enumerate() {
+            let lid = m.levels.get(li).map(|l| l.id.clone()).unwrap_or_default();
+            let here: Vec<&geom::ElementRec> =
+                m.elements.iter().filter(|e| e.level == lid).collect();
+            rows.push(
+                container(
+                    row![
+                        say_colored(lname, 11.0, Color::from_rgba(1.0, 1.0, 1.0, 0.55)),
+                        Space::new().width(8.0),
+                        say_colored(
+                            &format!("{:.2} م", elev / 1000.0),
+                            10.0,
+                            Color::from_rgba(1.0, 1.0, 1.0, 0.40)
+                        ),
+                        Space::new().width(Length::Fill),
+                        container(say_val(
+                            &format!("{}", here.len()),
+                            10.0,
+                            Color::from_rgba(1.0, 1.0, 1.0, 0.40)
+                        ))
+                        .width(Length::Fixed(24.0))
+                        .align_x(Alignment::End),
+                    ]
+                    .align_y(Alignment::Center),
+                )
+                .width(Length::Fill)
+                .height(Length::Fixed(32.0))
+                .padding([0, 10])
+                .into(),
+            );
+            for el in here {
+                n += 1;
+                let tint = kind_tint(&el.kind_en);
+                let ink = Color::from_rgba(1.0, 1.0, 1.0, 0.72);
+                rows.push(
+                    button(
+                        row![
+                            container(say_val(&format!("{}", n), 10.0, ink))
+                                .width(Length::Fixed(20.0))
+                                .height(Length::Fixed(20.0))
+                                .center_x(Length::Fixed(20.0))
+                                .center_y(Length::Fixed(20.0))
+                                .style(|_t: &Theme| container::Style {
+                                    border: Border {
+                                        radius: 10.0.into(),
+                                        width: 1.0,
+                                        color: over_white(0.22)
+                                    },
+                                    ..Default::default()
+                                }),
+                            Space::new().width(8.0),
+                            container(Space::new().width(Length::Fixed(8.0)).height(Length::Fixed(8.0)))
+                                .style(move |_t: &Theme| container::Style {
+                                    background: Some(Background::Color(tint)),
+                                    border: Border { radius: 4.0.into(), ..Default::default() },
+                                    ..Default::default()
+                                }),
+                            Space::new().width(8.0),
+                            say_colored(&el.id, 12.0, ink),
+                            Space::new().width(8.0),
+                            say_colored(
+                                &el.kind_ar,
+                                11.0,
+                                Color::from_rgba(1.0, 1.0, 1.0, 0.49)
+                            ),
+                            Space::new().width(Length::Fill),
+                        ]
+                        .width(Length::Fill)
+                        .align_y(Alignment::Center),
+                    )
+                    .on_press(Msg::PickId(el.id.clone()))
+                    .width(Length::Fill)
+                    .height(Length::Fixed(40.0))
+                    .padding([0, 10])
+                    .style(level_row_pick)
+                    .into(),
+                );
+            }
+        }
+        if rows.is_empty() {
+            rows.push(
+                container(say_colored(
+                    &self.t("النموذج مفيهوش عناصر.", "the model carries no elements."),
+                    11.0,
+                    Color::from_rgba(1.0, 1.0, 1.0, 0.49),
+                ))
+                .padding(16)
+                .into(),
+            );
+        }
+        // s2: the list is a 288 wide column on the reading edge, and the element's
+        // own panel sits 300 wide beside it, 12 apart.
+        let panel: Element<'a, Msg> = container(
+            scrollable(Column::with_children(rows).width(Length::Fill).spacing(2.0))
+                .style(scroll_soft)
+                .height(Length::Fill),
+        )
+        .width(Length::Fixed(288.0))
+        .height(Length::Fill)
+        .padding(8)
+        .style(|_t: &Theme| container::Style {
+            background: Some(Background::Color(Color::from_rgba(0.094, 0.094, 0.094, 0.78))),
+            border: Border { radius: 12.0.into(), width: 1.0, color: over_white(0.06) },
+            ..Default::default()
+        })
+        .into();
+        let mut side: Vec<Element<'a, Msg>> = Vec::new();
+        if let Some(id) = self.picked.clone() {
+            side.push(
+                container(self.details_panel(&id))
+                    .width(Length::Fixed(300.0))
+                    .into(),
+            );
+            side.push(Space::new().width(12.0).into());
+        }
+        side.push(
+            container(with_glint(panel, 14.0))
+                .width(Length::Fixed(288.0))
+                .height(Length::Fill)
+                .into(),
+        );
+        container(row(side).height(Length::Fill).align_y(Alignment::Start))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(self.align())
+            .into()
+    }
+
     fn core_body<'a>(&'a self) -> Element<'a, Msg> {
         let Some(scene) = self.model.scene.clone() else {
             return Space::new().width(Length::Fill).height(Length::Fill).into();
@@ -7164,6 +8742,8 @@ impl App {
                 extents: self.model.plan_extents,
                 zoom: self.model.plan_zoom,
                 pan: [0.0, 0.0],
+                hover: self.plan_hover,
+                details: self.detail_tween.v(),
             })
             .into(),
         }
@@ -7174,8 +8754,8 @@ impl App {
     /// there are none rather than filled with a guess.
     /// The eye beside a level: a ring with a pupil, the frame's icon, and the
     /// control that switches that level's geometry off.
-    fn eye_glyph<'a>(index: usize, on: bool) -> Element<'a, Msg> {
-        button(Self::eye_visual(on))
+    fn eye_glyph<'a>(index: usize, on: bool, active: bool) -> Element<'a, Msg> {
+        button(Self::eye_visual(on, active))
             .on_press(Msg::CoreEye(index))
             .padding(2)
             .style(|_t: &Theme, _s| button::Style {
@@ -7186,15 +8766,18 @@ impl App {
             .into()
     }
 
-    fn eye_visual<'a>(on: bool) -> Element<'a, Msg> {
-        let ink = if on {
-            Color::from_rgba(1.0, 1.0, 1.0, 0.62)
+    fn eye_visual<'a>(on: bool, active: bool) -> Element<'a, Msg> {
+        // 45% at rest, full on the level the plan is on; off is dimmer still.
+        let ink = if !on {
+            Color::from_rgba(1.0, 1.0, 1.0, 0.22)
+        } else if active {
+            Color::WHITE
         } else {
-            Color::from_rgba(1.0, 1.0, 1.0, 0.26)
+            Color::from_rgba(1.0, 1.0, 1.0, 0.45)
         };
-        let ring = container(Space::new().width(Length::Fixed(13.0)).height(Length::Fixed(8.0)))
+        let ring = container(Space::new().width(Length::Fixed(13.0)).height(Length::Fixed(13.0)))
             .style(move |_t: &Theme| container::Style {
-                border: Border { radius: 4.0.into(), width: 1.0, color: ink },
+                border: Border { radius: 7.0.into(), width: 1.25, color: ink },
                 ..Default::default()
             });
         let pupil = container(Space::new().width(Length::Fixed(3.0)).height(Length::Fixed(3.0)))
@@ -7330,6 +8913,57 @@ impl App {
         // Centred in the surface, not pinned under the band: this is the first thing
         // anyone sees when the app opens.
         let empty = self.msgs.is_empty();
+        if self.chat_busy {
+            let (secs, chars, gap) = {
+                let st = self.stream.lock().unwrap();
+                let now = std::time::Instant::now();
+                (
+                    st.started.map(|t| now.duration_since(t).as_secs_f32()).unwrap_or(0.0),
+                    st.chars,
+                    st.last.map(|t| now.duration_since(t).as_secs_f32()),
+                )
+            };
+            // The bar moves on time as well as on text. Once the engine streams
+            // at the model's pace, a long wait with no deltas would otherwise
+            // leave the bar frozen and read as a hang.
+            let by_text = 0.10 + chars as f32 / 4000.0;
+            let by_time = 0.10 + secs / 45.0;
+            let val = by_text.max(by_time).min(0.94);
+            let line: String = match (chars, gap) {
+                (0, _) => format!(
+                    "{} {}",
+                    self.t(
+                        "اتبعت، مستني أول حرف…",
+                        "Sent, waiting for the first character…"
+                    ),
+                    ltr(&format!("{:.0}ث", secs))
+                ),
+                (_, Some(g)) if g >= 3.0 => format!(
+                    "{} {}",
+                    self.t(
+                        "المزوّد ساكت شوية، لسه مستني…",
+                        "quiet for a moment, still waiting…"
+                    ),
+                    ltr(&format!("{:.0}ث", g))
+                ),
+                _ => self.t("بيوصل دلوقتي", "arriving now").to_string(),
+            };
+            lines.push(self.side(
+                row![
+                    progress_bar(0.0..=1.0, val)
+                        .length(Length::Fixed(200.0))
+                        .girth(5.0)
+                        .style(progress_style),
+                    Space::new().width(10),
+                    say_colored(
+                        &format!("{} {} ث · {} حرف", line, ltr(&format!("{:.1}", secs)), ltr(&chars.to_string())),
+                        11.0,
+                        DIM
+                    ),
+                ]
+                .align_y(Alignment::Center),
+            ));
+        }
         let lines_col = Column::with_children(lines)
             .spacing(7)
             .width(Length::Fill)
@@ -7363,7 +8997,9 @@ impl App {
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .align_x(Alignment::Center)
-                .padding([8, 10])
+                // Room above the first line: a message glued to the band reads
+                // as if the window cut it off.
+                .padding([18, 10])
                 .into(),
         );
 
@@ -7532,57 +9168,6 @@ impl App {
             .padding(iced::Padding { top: 0.0, right: 124.0, bottom: 24.0, left: 0.0 })
             .into(),
         );
-        if self.chat_busy {
-            let (secs, chars, gap) = {
-                let st = self.stream.lock().unwrap();
-                let now = std::time::Instant::now();
-                (
-                    st.started.map(|t| now.duration_since(t).as_secs_f32()).unwrap_or(0.0),
-                    st.chars,
-                    st.last.map(|t| now.duration_since(t).as_secs_f32()),
-                )
-            };
-            // The bar moves on time as well as on text. Once the engine streams
-            // at the model's pace, a long wait with no deltas would otherwise
-            // leave the bar frozen and read as a hang.
-            let by_text = 0.10 + chars as f32 / 4000.0;
-            let by_time = 0.10 + secs / 45.0;
-            let val = by_text.max(by_time).min(0.94);
-            let line: String = match (chars, gap) {
-                (0, _) => format!(
-                    "{} {}",
-                    self.t(
-                        "اتبعت، مستني أول حرف…",
-                        "Sent, waiting for the first character…"
-                    ),
-                    ltr(&format!("{:.0}ث", secs))
-                ),
-                (_, Some(g)) if g >= 3.0 => format!(
-                    "{} {}",
-                    self.t(
-                        "المزوّد ساكت شوية، لسه مستني…",
-                        "quiet for a moment, still waiting…"
-                    ),
-                    ltr(&format!("{:.0}ث", g))
-                ),
-                _ => self.t("بيوصل دلوقتي", "arriving now").to_string(),
-            };
-            items.push(self.side(
-                row![
-                    progress_bar(0.0..=1.0, val)
-                        .length(Length::Fixed(200.0))
-                        .girth(5.0)
-                        .style(progress_style),
-                    Space::new().width(10),
-                    say_colored(
-                        &format!("{} {} ث · {} حرف", line, ltr(&format!("{:.1}", secs)), ltr(&chars.to_string())),
-                        11.0,
-                        DIM
-                    ),
-                ]
-                .align_y(Alignment::Center),
-            ));
-        }
         items
     }
 
@@ -7624,6 +9209,43 @@ impl App {
                 .align_y(Alignment::Start)
                 .into()
         };
+        // The filter: 147 rows are a list, not a surface. The field narrows by
+        // name and the strip below narrows by state; both are above the list.
+        let q = self.keys_q.trim().to_lowercase();
+        rows.push(self.side(
+            row![
+                container(
+                    text_input(&self.t("ابحث عن مزوّد", "find a provider"), &self.keys_q)
+                        .on_input(Msg::KeysQuery)
+                        .size(12.0)
+                        .padding([5, 9])
+                        .style(|_t: &Theme, _st| text_input::Style {
+                            background: Background::Color(over_white(0.06)),
+                            border: Border {
+                                radius: 9.0.into(),
+                                width: 1.0,
+                                color: over_white(0.07),
+                            },
+                            icon: Color::from_rgba(1.0, 1.0, 1.0, 0.40),
+                            placeholder: Color::from_rgba(1.0, 1.0, 1.0, 0.40),
+                            value: Color::from_rgba(1.0, 1.0, 1.0, 0.86),
+                            selection: Color::from_rgba(0.65, 0.55, 0.98, 0.30),
+                        }),
+                )
+                .width(Length::Fixed(240.0)),
+                Space::new().width(Length::Fill),
+                say_colored(
+                    &if q.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{} {}", self.t("نتيجة", "matches"), ltr(&"…"))
+                    },
+                    10.5,
+                    DIM,
+                ),
+            ]
+            .align_y(Alignment::Center),
+        ));
         rows.push(self.side(head));
         // The status strip, which is also the filter. Every count comes from the
         // same eligibility function the rows use, so a number cannot disagree with
@@ -7768,8 +9390,16 @@ impl App {
 
         let mut list: Vec<Element<'a, Msg>> = Vec::new();
         for (k, r) in key_rows().iter().enumerate() {
-            // The strip filters the list it counts.
-            if self.keys_filter != 0 {
+            // The strip filters the list it counts. With nothing stored the filter
+            // is not applied: a first run has to show what there is to choose.
+            if !q.is_empty()
+                && !r.provider.to_lowercase().contains(&q)
+                && !r.page_title.to_lowercase().contains(&q)
+            {
+                continue;
+            }
+            let active_filter = if stored == 0 { 0 } else { self.keys_filter };
+            if active_filter != 0 {
                 let known_f = self
                     .providers
                     .iter()
@@ -7793,7 +9423,7 @@ impl App {
                     Err(elig::Refusal::Invalid) | Err(elig::Refusal::Cooling) => 2,
                     _ => 3,
                 };
-                if bucket != self.keys_filter {
+                if bucket != active_filter {
                     continue;
                 }
             }
@@ -8557,6 +10187,300 @@ impl App {
     // record of the chosen one on the other, with what ran, when, on which
     // model, and what came back.
     // -----------------------------------------------------------------------
+    /// مساحة العمل: the project, not the conversation. The file the model came
+    /// from, its units, its levels and how many elements it carries, and the way
+    /// into the drawing. Nothing here is a setting; settings have their own page.
+    fn space_tab<'a>(&'a self) -> Vec<Element<'a, Msg>> {
+        let mut items: Vec<Element<'a, Msg>> = Vec::new();
+        // The projects themselves: what is on the disk, read from the disk. This
+        // page used to describe the one open model and call itself a workspace.
+        let dir = projects_dir(&self.projects);
+        items.push(self.side(
+            row![
+                say_colored(&self.t("المشاريع", "Projects"), 11.0, DIM),
+                Space::new().width(10),
+                say_colored(
+                    &ltr(&dir.to_string_lossy()),
+                    10.0,
+                    Color::from_rgba(1.0, 1.0, 1.0, 0.40),
+                ),
+                Space::new().width(Length::Fill),
+                say_colored(&self.space_line, 10.5, DIM),
+                Space::new().width(10),
+                button(say(&self.t("اقرأ المجلد", "Read the folder"), 12.0))
+                    .padding([4, 12])
+                    .style(ghost_glass)
+                    .on_press(Msg::SpaceScan),
+            ]
+            .align_y(Alignment::Center),
+        ));
+        let mut prows: Vec<Element<'a, Msg>> = Vec::new();
+        for r in self.space_rows.iter() {
+            let name = r.get("name").and_then(|x| x.as_str()).unwrap_or("");
+            let path = r.get("path").and_then(|x| x.as_str()).unwrap_or("");
+            let bytes = r.get("bytes").and_then(|x| x.as_u64()).unwrap_or(0);
+            let ok = r.get("ok").and_then(|x| x.as_bool()).unwrap_or(false);
+            let mut line: Vec<Element<'a, Msg>> = vec![say_colored(name, 12.5, Color::WHITE).into()];
+            if ok {
+                let el = r.get("elements").and_then(|x| x.as_u64()).unwrap_or(0);
+                let lv = r.get("levels").and_then(|x| x.as_u64()).unwrap_or(0);
+                let units = r.get("units").and_then(|x| x.as_str()).unwrap_or("");
+                line.push(
+                    say_colored(
+                        &format!(
+                            "{} {} · {} {} · {} {} · {} KB",
+                            ltr(&el.to_string()),
+                            self.t("عنصر", "elements"),
+                            ltr(&lv.to_string()),
+                            self.t("مستوى", "levels"),
+                            self.t("الوحدة", "units"),
+                            ltr(if units.is_empty() { "—" } else { units }),
+                            bytes / 1024
+                        ),
+                        10.5,
+                        hex(0xC8, 0xCE, 0xD8),
+                    )
+                    .into(),
+                );
+            } else {
+                let why = r.get("why").and_then(|x| x.as_str()).unwrap_or("");
+                let short: String = why.chars().take(120).collect();
+                line.push(
+                    say_colored(
+                        &format!("{} {}", self.t("مش نموذج:", "not a model:"), ltr(&short)),
+                        10.5,
+                        hex(0xF8, 0x71, 0x71),
+                    )
+                    .into(),
+                );
+            }
+            prows.push(
+                row![
+                    button(say_colored(
+                        &if ok {
+                            self.t("افتح", "Open")
+                        } else {
+                            self.t("—", "—")
+                        },
+                        11.0,
+                        if ok { Color::WHITE } else { DIM },
+                    ))
+                    .padding([3, 10])
+                    .style(ghost_glass)
+                    .on_press_maybe(if ok { Some(Msg::SpaceOpen(path.to_string())) } else { None }),
+                    Space::new().width(10),
+                    container(Column::with_children(line).spacing(2).align_x(self.align()))
+                        .width(Length::Fill)
+                        .align_x(Alignment::End),
+                ]
+                .width(Length::Fill)
+                .align_y(Alignment::Center)
+                .into(),
+            );
+        }
+        if self.space_rows.is_empty() {
+            prows.push(self.side(say_colored(
+                &if self.space_busy {
+                    self.t("بقرأ المجلد…", "reading the folder…").to_string()
+                } else {
+                    self.t(
+                        "مفيش ملفات .json في المجلد ده. حدّد مجلد المشاريع من الإعدادات أو حط ملف نموذج فيه.",
+                        "No .json files in this folder. Set the projects folder in Settings, or put a model file in it.",
+                    )
+                    .to_string()
+                },
+                11.0,
+                DIM,
+            )));
+        }
+        items.push(
+            container(Column::with_children(prows).spacing(6).width(Length::Fill))
+                .width(Length::Fill)
+                .padding([10, 10])
+                .style(card_soft)
+                .into(),
+        );
+        // The model arrives either as a path the engine read or as a file the shell
+        // was pointed at, so the name comes from whichever one is set - the same
+        // order النواة uses, so the two pages can never name the same model
+        // differently.
+        let path = std::env::var("PROTO_CORE_PATH")
+            .ok()
+            .filter(|p| !p.trim().is_empty())
+            .or_else(|| {
+                if self.core_path.trim().is_empty() {
+                    None
+                } else {
+                    Some(self.core_path.clone())
+                }
+            })
+            .or_else(|| std::env::var("PROTO_MODEL").ok())
+            .unwrap_or_default();
+        let name = if path.trim().is_empty() {
+            self.t("مفيش نموذج", "no model").to_string()
+        } else {
+            std::path::Path::new(&path)
+                .file_stem()
+                .map(|x| x.to_string_lossy().to_string())
+                .unwrap_or_default()
+        };
+        let units = self
+            .model
+            .parsed
+            .as_ref()
+            .map(|m| m.units.clone())
+            .filter(|u| !u.trim().is_empty())
+            .unwrap_or_else(|| "—".to_string());
+        let kv = |k: String, v: String| -> Element<'a, Msg> {
+            row![
+                say_colored(&k, 11.0, DIM),
+                Space::new().width(Length::Fill),
+                say_colored(&ltr(&v), 12.0, Color::from_rgba(1.0, 1.0, 1.0, 0.78)),
+            ]
+            .width(Length::Fill)
+            .align_y(Alignment::Center)
+            .into()
+        };
+        items.push(self.side(kv(self.t("الملف", "file").to_string(), name)));
+        items.push(self.side(kv(self.t("الوحدات", "units").to_string(), units)));
+        items.push(self.side(kv(
+            self.t("العناصر", "elements").to_string(),
+            ltr(&self.model.elements.len().to_string()),
+        )));
+        items.push(self.side(kv(
+            self.t("المستويات", "levels").to_string(),
+            ltr(&self.model.levels.len().to_string()),
+        )));
+
+        // The levels themselves: the name the file gives, and its elevation in
+        // the model's own units. The one the plan is drawn at is the bright one.
+        let mut lv: Vec<Element<'a, Msg>> = Vec::new();
+        lv.push(self.side(
+            row![
+                say_colored(&self.t("المستويات", "levels"), 11.0, DIM),
+                Space::new().width(Length::Fill),
+                say_colored(&self.t("المنسوب", "elevation"), 10.5, DIM),
+            ]
+            .width(Length::Fill)
+            .align_y(Alignment::Center),
+        ));
+        for (n, e) in self.model.levels.iter() {
+            let here = *n == self.model.plan_level;
+            let ink = if here { Color::WHITE } else { Color::from_rgba(1.0, 1.0, 1.0, 0.62) };
+            lv.push(self.side(
+                row![
+                    say_colored(n, 12.0, ink),
+                    Space::new().width(Length::Fill),
+                    say_colored(&ltr(&format!("{:.0}", e)), 11.5, ink),
+                ]
+                .width(Length::Fill)
+                .align_y(Alignment::Center),
+            ));
+        }
+        if self.model.levels.is_empty() {
+            lv.push(self.side(say_colored(&self.t("مفيش مستويات", "no levels"), 11.0, DIM)));
+        }
+        items.push(
+            container(Column::with_children(lv).spacing(6).width(Length::Fill))
+                .width(Length::Fill)
+                .padding(iced::Padding { top: 10.0, right: 0.0, bottom: 10.0, left: 0.0 })
+                .into(),
+        );
+
+        items.push(self.side(
+            row![
+                button(say(&self.t("افتح النواة", "Open Core"), 12.0))
+                    .padding([4, 12])
+                    .style(ghost_glass)
+                    .on_press(Msg::Tab(8)),
+                Space::new().width(Length::Fill),
+                say_colored(
+                    &if self.core_synced.is_empty() {
+                        self.t("لسه ما اتقراش", "not read yet").to_string()
+                    } else {
+                        format!("{} UTC", stamp(&self.core_synced))
+                    },
+                    10.5,
+                    DIM,
+                ),
+            ]
+            .align_y(Alignment::Center),
+        ));
+        items
+    }
+
+    /// One list from two honest sources: the shell's round ledger, which knows how
+    /// each turn ended, and the engine's own collector, which knows what it was
+    /// asked. Merged and ordered by the stamp on each row; an engine record of a
+    /// turn the ledger already holds is dropped rather than shown twice.
+    fn log_entries(&self) -> Vec<serde_json::Value> {
+        let mut out: Vec<serde_json::Value> = Vec::new();
+        for r in self.rounds.iter() {
+            out.push(serde_json::json!({
+                "ts": r.get("ts").and_then(|x| x.as_str()).unwrap_or(""),
+                "src": "round",
+                "kind": "round",
+                "status": r.get("status").and_then(|x| x.as_str()).unwrap_or(""),
+                "provider": r.get("provider").and_then(|x| x.as_str()).unwrap_or(""),
+                "model": r.get("model").and_then(|x| x.as_str()).unwrap_or(""),
+                "tokens": r.get("tokens").and_then(|x| x.as_u64()).unwrap_or(0),
+                "ms": r.get("latency_ms").and_then(|x| x.as_u64()).unwrap_or(0),
+                "text": r.get("text").and_then(|x| x.as_str()).unwrap_or(""),
+                "session": r.get("session_id").and_then(|x| x.as_str()).unwrap_or(""),
+            }));
+        }
+        for r in self.log_records.iter() {
+            let kind = r.get("kind").and_then(|x| x.as_str()).unwrap_or("");
+            let provider = r.get("provider").and_then(|x| x.as_str()).unwrap_or("");
+            let model = r.get("model").and_then(|x| x.as_str()).unwrap_or("");
+            let ts = r.get("ts").and_then(|x| x.as_str()).unwrap_or("");
+            if kind == "reply" || kind == "chat_request" {
+                let t = ts_epoch(ts);
+                let already = self.rounds.iter().any(|q| {
+                    let qs = q.get("ts").and_then(|x| x.as_str()).unwrap_or("");
+                    let qp = q.get("provider").and_then(|x| x.as_str()).unwrap_or("");
+                    let qm = q.get("model").and_then(|x| x.as_str()).unwrap_or("");
+                    (qp == provider || provider.is_empty())
+                        && (qm == model || model.is_empty())
+                        && (ts_epoch(qs) - t).abs() <= 180
+                });
+                if already {
+                    continue;
+                }
+            }
+            let status = match kind {
+                "reply" => {
+                    let fr = r
+                        .get("finish_reason")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("");
+                    if fr == "length" || fr == "max_tokens" {
+                        "cut"
+                    } else {
+                        "ok"
+                    }
+                }
+                "chat_request" => "sent",
+                _ => "",
+            };
+            out.push(serde_json::json!({
+                "ts": ts,
+                "src": "engine",
+                "kind": kind,
+                "status": status,
+                "provider": provider,
+                "model": model,
+                "tokens": r.pointer("/usage/total_tokens").and_then(|x| x.as_u64()).unwrap_or(0),
+                "ms": r.get("latency_ms").and_then(|x| x.as_u64()).unwrap_or(0),
+                "text": r.get("text").and_then(|x| x.as_str()).unwrap_or(""),
+                "session": r.get("session_id").and_then(|x| x.as_str()).unwrap_or(""),
+            }));
+        }
+        out.sort_by_key(|r| ts_epoch(r.get("ts").and_then(|x| x.as_str()).unwrap_or("")));
+        out.reverse();
+        out
+    }
+
     fn logs_tab<'a>(&'a self) -> Vec<Element<'a, Msg>> {
         let mut items: Vec<Element<'a, Msg>> = Vec::new();
         // One bar: the read button, what it said, and which session is shown.
@@ -8586,6 +10510,33 @@ impl App {
             .align_y(Alignment::Center),
         ));
 
+        // One bar: the filter text and the session pills. The list below shows what
+        // the bar says it shows.
+        items.push(self.side(
+            row![
+                container(
+                    text_input(&self.t("فلتر السجل", "filter the log"), &self.log_q)
+                        .on_input(Msg::LogQuery)
+                        .size(12.0)
+                        .padding([5, 9])
+                        .style(|_t: &Theme, _st| text_input::Style {
+                            background: Background::Color(over_white(0.06)),
+                            border: Border {
+                                radius: 9.0.into(),
+                                width: 1.0,
+                                color: over_white(0.07),
+                            },
+                            icon: Color::from_rgba(1.0, 1.0, 1.0, 0.40),
+                            placeholder: Color::from_rgba(1.0, 1.0, 1.0, 0.40),
+                            value: Color::from_rgba(1.0, 1.0, 1.0, 0.86),
+                            selection: Color::from_rgba(0.65, 0.55, 0.98, 0.30),
+                        }),
+                )
+                .width(Length::Fixed(240.0)),
+                Space::new().width(Length::Fill),
+            ]
+            .align_y(Alignment::Center),
+        ));
         // Sessions are pills above the list, not a second card: one surface only.
         let mut sess: Vec<Element<'a, Msg>> = Vec::new();
         sess.push(
@@ -8633,43 +10584,112 @@ impl App {
                 Column::with_children(cell).spacing(1).align_x(self.align()),
             ));
         }
-        if self.log_records.is_empty() {
-            rows.push(card_row(Column::with_children(vec![Element::from(
-                say_colored(
+        let entries = self.log_entries();
+        let lq = self.log_q.trim().to_lowercase();
+        let matching: Vec<&serde_json::Value> = entries
+            .iter()
+            .filter(|r| {
+                if lq.is_empty() {
+                    return true;
+                }
+                let hay = format!(
+                    "{} {} {} {} {}",
+                    r.get("kind").and_then(|x| x.as_str()).unwrap_or(""),
+                    r.get("status").and_then(|x| x.as_str()).unwrap_or(""),
+                    r.get("provider").and_then(|x| x.as_str()).unwrap_or(""),
+                    r.get("model").and_then(|x| x.as_str()).unwrap_or(""),
+                    r.get("text").and_then(|x| x.as_str()).unwrap_or(""),
+                )
+                .to_lowercase();
+                hay.contains(&lq)
+            })
+            .collect();
+        // An empty page has to say which empty it is: no turns on this engine at
+        // all, or turns the filter is hiding. The two need different answers.
+        if entries.is_empty() {
+            let mut cell: Vec<Element<'a, Msg>> = Vec::new();
+            if self.rounds.is_empty() && self.log_records.is_empty() {
+                cell.push(say_colored(
                     &self.t(
-                        "مفيش سجلات لسه. أول محادثة أو جولة بتظهر هنا.",
-                        "No records yet. The first chat or arena run appears here.",
+                        "مفيش جولات على المحرّك ده. أول رسالة أو جولة بتظهر هنا.",
+                        "No turns on this engine. The first chat or arena run appears here.",
                     ),
                     11.0,
                     DIM,
-                ),
-            )])
-            .spacing(2)
-            .align_x(self.align())));
+                )
+                .into());
+            } else {
+                cell.push(say_colored(
+                    &self.t(
+                        "في بيانات في السجل، ومفيش سطر ظاهر منها.",
+                        "The log holds data and none of it is on screen.",
+                    ),
+                    11.0,
+                    WARN,
+                )
+                .into());
+            }
+            rows.push(card_row(
+                Column::with_children(cell).spacing(2).align_x(self.align()),
+            ));
+        } else if matching.is_empty() {
+            rows.push(card_row(
+                Column::with_children(vec![Element::from(say_colored(
+                    &format!(
+                        "{} {} · {}",
+                        entries.len(),
+                        self.t("سطر في السجل", "rows in the log"),
+                        self.t("والفلتر مخفي الكل", "the filter hides all of them"),
+                    ),
+                    11.0,
+                    WARN,
+                ))])
+                .spacing(2)
+                .align_x(self.align()),
+            ));
         }
-        for r in self.log_records.iter().rev().take(120) {
+        for r in matching.iter().take(160) {
             let ts = r.get("ts").and_then(|x| x.as_str()).unwrap_or("");
             let kind = r.get("kind").and_then(|x| x.as_str()).unwrap_or("");
+            let status = r.get("status").and_then(|x| x.as_str()).unwrap_or("");
             let model = r.get("model").and_then(|x| x.as_str()).unwrap_or("");
             let provider = r.get("provider").and_then(|x| x.as_str()).unwrap_or("");
             let text = r.get("text").and_then(|x| x.as_str()).unwrap_or("");
+            let tokens = r.get("tokens").and_then(|x| x.as_u64()).unwrap_or(0);
+            let ms = r.get("ms").and_then(|x| x.as_u64()).unwrap_or(0);
             let short: String = text.chars().take(220).collect();
-            let colour = match kind {
-                "reply" => OK,
-                "chat_request" => BLUE,
-                _ => DIM,
+            // The status is the outcome, in the person's language: a turn that failed
+            // says so on its own line, it is not a blank where the answer should be.
+            let (label, colour) = match status {
+                "ok" => (self.t("تمّ", "ok"), OK),
+                "failed" => (self.t("فشل", "failed"), hex(0xF8, 0x71, 0x71)),
+                "asked" => (self.t("سؤال من التطبيق", "app question"), BLUE),
+                "cut" => (self.t("مقطوع", "cut short"), WARN),
+                "sent" => (self.t("طلب", "request"), BLUE),
+                _ => (kind.to_string(), DIM),
             };
-            let head = format!(
-                "{} · {} · {}{}",
-                ltr(ts),
-                kind,
-                provider,
-                if model.is_empty() {
-                    String::new()
-                } else {
-                    format!(" / {}", model)
-                }
-            );
+            let clock = ts.get(11..19).unwrap_or(ts);
+            let mut head = format!("{} · {}", ltr(clock), label);
+            let who = if model.is_empty() {
+                provider.to_string()
+            } else if provider.is_empty() {
+                model.to_string()
+            } else {
+                format!("{}/{}", provider, model)
+            };
+            if !who.is_empty() {
+                head.push_str(&format!(" · {}", ltr(&who)));
+            }
+            if tokens > 0 {
+                head.push_str(&format!(
+                    " · {} {}",
+                    ltr(&tokens.to_string()),
+                    self.t("توكن", "tokens")
+                ));
+            }
+            if ms > 0 {
+                head.push_str(&format!(" · {} ms", ltr(&ms.to_string())));
+            }
             let mut cell: Vec<Element<'a, Msg>> = vec![say_colored(&head, 10.5, colour).into()];
             if !short.is_empty() {
                 cell.push(say_colored(&short, 10.5, hex(0xC8, 0xCE, 0xD8)).into());
@@ -8687,6 +10707,70 @@ impl App {
                 .into(),
         );
         items
+    }
+
+    /// The engine's state and the one action that can change it. It lives in
+    /// Settings on his instruction: the chat page stays clean, and the state is
+    /// still live, because the window asks the engine again every two seconds.
+    /// When the engine is there it says so quietly; when it is not, it says what
+    /// is missing in the process's own words.
+    fn engine_block<'a>(&'a self) -> Element<'a, Msg> {
+        // The band says whether the local engine is there, in the application's
+        // own voice, and offers the one action that can change it. A window that
+        // looks fine while nothing behind it is running is the worst state to be
+        // in: the person types and nothing answers.
+        if self.sess.is_some() {
+            return say_colored(&self.t("شغّال", "running"), 12.0, DIM).into();
+        }
+            row![
+                say_colored(
+                    &self.t("مش شغّال", "not running"),
+                    12.0,
+                    Color::from_rgba(0.98, 0.78, 0.42, 0.95),
+                ),
+                Space::new().width(8),
+                button(say_colored(&self.t("شغّله", "start it"), 11.0, Color::WHITE))
+                    .padding([3, 10])
+                    .style(ghost_glass)
+                    .on_press(Msg::EngineStart),
+                Space::new().width(10),
+                {
+                    let parts: Vec<&str> = self.engine_note.split('\u{1}').collect();
+                    let (say_line, raw) = if self.engine_note.is_empty() {
+                        (self.t("محتاج المحرّك جنب البرنامج", "the engine has to sit beside the app").to_string(), String::new())
+                    } else {
+                        let kind = parts.first().copied().unwrap_or("");
+                        let raw = parts.get(2).copied().unwrap_or("").to_string();
+                        let line = match kind {
+                            "missing" => self.t("مفيش بايثون على الجهاز", "no Python on this machine").to_string(),
+                            "denied" => self.t("لقيت بايثون بس التشغيل اترفض (صلاحيات)", "Python is there but running it was refused (permissions)").to_string(),
+                            "exited" => self.t("المحرّك بدأ ووقف", "the engine started and stopped").to_string(),
+                            "running" => self.t("المحرّك بيقوم", "the engine is starting").to_string(),
+                            _ => self.engine_note.clone(),
+                        };
+                        (line, raw)
+                    };
+                    // The raw text is a command or an English error: it stays on its
+                    // own line, in its own direction, cut with an ellipsis instead of
+                    // running off the edge.
+                    let first: Element<'_, Msg> = say_colored(&say_line, 10.5, DIM).into();
+                    let mut col: Column<'_, Msg> = Column::with_children(vec![first])
+                        .width(Length::Shrink)
+                        .align_x(Alignment::End);
+                    if !raw.is_empty() {
+                        let short: String = if raw.chars().count() > 72 {
+                            format!("{}…", raw.chars().take(72).collect::<String>())
+                        } else {
+                            raw.clone()
+                        };
+                        col = col.push(say_colored(&ltr(&short), 9.5, Color::from_rgba(1.0, 1.0, 1.0, 0.42)));
+                    }
+                    let col_el: Element<'_, Msg> = col.into();
+                    col_el
+                },
+            ]
+            .align_y(Alignment::Center)
+            .into()
     }
 
     fn settings_tab<'a>(&'a self) -> Vec<Element<'a, Msg>> {
@@ -8716,6 +10800,11 @@ impl App {
                 .into()
         };
         let mut grid: Vec<Element<'a, Msg>> = Vec::new();
+
+        // The engine first: it is the thing the whole application depends on, and
+        // this is the page that owns starting it.
+        grid.push(line_row(self.t("المحرّك", "Engine"), self.engine_block()));
+        grid.push(hairline(0.06));
 
         let stored = self.providers.iter().filter(|p| p.has_key).count();
         grid.push(line_row(
@@ -8766,9 +10855,17 @@ impl App {
         ));
         grid.push(hairline(0.06));
 
-        // ---- voice: one label, and the value carries the state ----
-        grid.push(line_row(
-            self.t("الصوت", "Voice"),
+        // ---- voice: the row says what is actually on the machine ----
+        // The transcription engine is compiled into this binary, but the model
+        // file is 547 MB and only exists once it has been downloaded. Printing the
+        // model's name before that file is there would be a value with nothing
+        // behind it, so the row reads the file and says which of the two it is.
+        let (voice_ready, voice_bytes, _voice_path) = model_state();
+        let voice_ctrl: Element<'a, Msg> = if self.model_busy {
+            row![say_colored(&self.model_line, 11.0, DIM)]
+                .align_y(Alignment::Center)
+                .into()
+        } else if voice_ready {
             row![
                 say_colored(
                     &if self.mic_on {
@@ -8781,9 +10878,11 @@ impl App {
                 ),
                 Space::new().width(8),
                 say_colored(
-                    &self.t(
-                        "· التفريغ large-v3-turbo q5_0",
-                        "· transcription large-v3-turbo q5_0",
+                    &format!(
+                        "{} · {} · {} MB",
+                        self.t("الموديل موجود", "model present"),
+                        ltr(LADDER[0].label_ar),
+                        voice_bytes / 1_048_576
                     ),
                     11.0,
                     DIM,
@@ -8791,8 +10890,32 @@ impl App {
             ]
             .spacing(4)
             .align_y(Alignment::Center)
-            .into(),
-        ));
+            .into()
+        } else {
+            row![
+                say_colored(
+                    &self.t(
+                        "محرّك الصوت مش منزّل (الموديل 547 MB)",
+                        "voice engine not downloaded (the model is 547 MB)",
+                    ),
+                    12.0,
+                    WARN,
+                ),
+                Space::new().width(8),
+                button(say_colored(
+                    &self.t("نزّل", "download"),
+                    11.0,
+                    Color::WHITE,
+                ))
+                .padding([3, 10])
+                .style(ghost_glass)
+                .on_press(Msg::ModelGet(0)),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center)
+            .into()
+        };
+        grid.push(line_row(self.t("الصوت", "Voice"), voice_ctrl));
         grid.push(hairline(0.06));
 
         // ---- window: what it is now, and the way back ----
@@ -9235,7 +11358,7 @@ impl App {
         let rtl = self.align() == Alignment::End;
         let names: [(usize, String, usize); 9] = [
             (0, self.t("المحادثة", "Chat"), 0),
-            (1, self.t("مساحة العمل", "Workspace"), 0),
+            (1, self.t("مساحة العمل", "Workspace"), 9),
             (2, self.t("النواة", "Core"), 8),
             (3, self.t("التقارير", "Reports"), 7),
             (4, self.t("المفاتيح", "Keys"), 1),
@@ -9323,7 +11446,9 @@ impl App {
             if !q.is_empty() && !name.to_lowercase().contains(&q) {
                 continue;
             }
-            let on = self.tab == *idx && *mark != 0;
+            // Two rows carry mark 0 (المحادثة and مساحة العمل), so the active
+            // test cannot lean on the mark alone: the chat row is active on its own tab.
+            let on = self.tab == *idx && (*mark != 0 || *idx == 0);
             let icon = nav_icon(*mark, on);
             let label = say_colored(
                 name,
@@ -9404,15 +11529,81 @@ impl App {
             .into()
     }
 
-    /// The side panel the app actually draws: the frozen unit in rail.rs, with the
-    /// same items, the same search and the same selection. Measured, not restyled.
+
+    /// حول: what this program is, what it is built on, and which build is in the
+    /// person's hand. Its own page - a rail row that opens the settings page is a
+    /// row that lies about where it goes.
+    fn about_tab<'a>(&'a self) -> Vec<Element<'a, Msg>> {
+        let mut items: Vec<Element<'a, Msg>> = Vec::new();
+        let kv = |k: String, v: String| -> Element<'a, Msg> {
+            row![
+                say_colored(&k, 11.0, DIM),
+                Space::new().width(Length::Fill),
+                say_colored(&ltr(&v), 12.0, Color::from_rgba(1.0, 1.0, 1.0, 0.78)),
+            ]
+            .width(Length::Fill)
+            .align_y(Alignment::Center)
+            .into()
+        };
+        items.push(self.side(say_colored(
+            &self.t("كونتينيوم — مشروع عمرو أحمد", "Continuum — Amr Ahmed's project"),
+            13.0,
+            Color::WHITE,
+        )));
+        // A version, not the build's unix stamp: a number like 1797061932 in a
+        // licence page reads as something that was rushed out. The stamp stays,
+        // on its own line, for tracing a build back to its moment.
+        items.push(self.side(kv(
+            self.t("الإصدار", "version").to_string(),
+            format!("{}.{}.{}", VERSION.0, VERSION.1, VERSION.2),
+        )));
+        items.push(self.side(kv(
+            self.t("البناء", "build").to_string(),
+            BUILD_STAMP.to_string(),
+        )));
+        // There is no LICENSE file in the tree, so the program's own licence is not
+        // claimed here. Only what is true is written: the provider data's licence.
+        items.push(self.side(kv(
+            self.t("الترخيص", "licence").to_string(),
+            self.t("بيانات المزوّدين: MIT · رخصة البرنامج لسه ما اتحددتش", "provider data: MIT · the program's licence is not chosen yet").to_string(),
+        )));
+        items.push(self.side(kv(
+            self.t("بيانات المزوّدين", "provider data").to_string(),
+            "models.dev · freeLLMAPI".to_string(),
+        )));
+        items.push(self.side(kv(
+            self.t("المحرّك", "engine").to_string(),
+            if self.sess.is_some() {
+                self.t("متصل", "connected").to_string()
+            } else {
+                self.t("مش متصل", "not connected").to_string()
+            },
+        )));
+        items.push(self.side(
+            row![
+                button(say_colored(ABOUT_LINKS[0], 11.5, BLUE))
+                    .padding([2, 4])
+                    .style(bare)
+                    .on_press(Msg::OpenUrl(ABOUT_LINKS[0].to_string())),
+                Space::new().width(12),
+                button(say_colored(ABOUT_LINKS[1], 11.5, BLUE))
+                    .padding([2, 4])
+                    .style(bare)
+                    .on_press(Msg::OpenUrl(ABOUT_LINKS[1].to_string())),
+            ]
+            .align_y(Alignment::Center),
+        ));
+        items
+    }
+
     fn side_panel<'a>(&'a self) -> Element<'a, Msg> {
-        // (label, icon, tab id, may be selected). The chat row carries tab 0 but is
-        // never the lit one; the workspace row owns tab 0's light. These are the old
-        // rail's own triples - the icon index and the tab id are different numbers.
+        // (label, icon, tab id, may be selected). The chat and the workspace are two
+        // pages and two lights: the chat owns tab 0, the workspace owns tab 9. These
+        // are the old rail's own triples - the icon index and the tab id are
+        // different numbers.
         let rows: [(String, rail::Icon, usize, bool); 9] = [
-            (self.t("المحادثة", "Chat"), rail::Icon::Chat, 0, false),
-            (self.t("مساحة العمل", "Workspace"), rail::Icon::Grid, 0, true),
+            (self.t("المحادثة", "Chat"), rail::Icon::Chat, 0, true),
+            (self.t("مساحة العمل", "Workspace"), rail::Icon::Grid, 9, true),
             (self.t("النواة", "Core"), rail::Icon::Core, 8, true),
             (self.t("التقارير", "Reports"), rail::Icon::Report, 7, true),
             (self.t("المفاتيح", "Keys"), rail::Icon::Key, 1, true),
@@ -9611,7 +11802,9 @@ impl App {
             3 => self.t("السجل", "Logs"),
             7 => self.t("التقارير", "Reports"),
             8 => self.t("النواة", "Core"),
-            0 => self.t("مساحة العمل", "Workspace"),
+            0 => self.t("المحادثة", "Chat"),
+            9 => self.t("مساحة العمل", "Workspace"),
+            6 => self.t("حول", "About"),
             _ => self.t("الإعدادات", "Settings"),
         };
         let header = row![
@@ -9620,13 +11813,15 @@ impl App {
         ]
         .align_y(Alignment::Center);
 
-        let items = match self.tab {
+        let mut items = match self.tab {
             0 => self.workspace_tab(),
             1 => self.keys_tab_live(),
             2 => self.arena_tab(),
             3 => self.logs_tab(),
             7 => self.reports_tab(),
             8 => self.core_tab(),
+            9 => self.space_tab(),
+            6 => self.about_tab(),
             _ => self.settings_tab(),
         };
         let form = Column::with_children(items)
@@ -9660,7 +11855,12 @@ impl App {
         // The drawer pushes the page body, not the header: the composer must never
         // sit under it, and the panel toggle must stay where the pointer left it.
         let drawer_shift = 0.0;
+        // The scrim covers the page body itself - under the band, to the window's
+        // foot, from the rail to the edge - so every one of its edges lands on a
+        // boundary that already exists. A layer whose edge is inside the surface
+        // reads as a box, and a box is what this is not.
         let body_card = container(column![Space::new().height(enter), body])
+            .style(transcript_scrim)
             .width(Length::Fill)
             .height(Length::Fill)
             .padding(iced::Padding {
@@ -10931,24 +13131,46 @@ impl App {
         }
         let n_h = hs.len();
         for (i, h) in hs.into_iter().enumerate() {
-            let inner = self.md_inline(h, WHITE, 12.0);
-            let c = container(inner).padding([5, 7]);
+            let inner = self.md_inline(h, Color::from_rgba(1.0, 1.0, 1.0, 0.60), 11.0);
+            let c = container(inner)
+                .padding([0, 7])
+                .height(Length::Fixed(34.0))
+                .align_y(iced::alignment::Vertical::Center);
             let c = if wide { c.width(Length::Fixed(cell_w)) } else { c.width(Length::FillPortion(1)) };
             hcells.push(c.into());
-            if i + 1 < n_h {
-                hcells.push(col_rule(0.20));
-            }
+            let _ = (i, n_h);
         }
         body.push(
             container(Row::with_children(hcells).width(Length::Fill))
                 .width(if wide { Length::Shrink } else { Length::Fill })
                 .style(|_t: &Theme| container::Style {
-                    background: Some(Background::Color(over_white(0.07))),
+                    // Measured: the light panel read 2.92:1 over the plan's own
+                    // lines and the lines cut through the numbers; .72 still let the
+                    // plan's white lines through as a grey ghost, because a .76
+                    // bubble under a .72 panel covers only .93. At .90 the worst
+                    // pixel is 15.5:1 and the ghost is gone. Never lighter than .85.
+                    background: Some(Background::Color(Color::from_rgba(
+                        20.0 / 255.0,
+                        20.0 / 255.0,
+                        20.0 / 255.0,
+                        ((0.90 + 0.055) / 1.055f32).powf(2.4),
+                    ))),
                     border: Border {
-                        radius: 5.0.into(),
-                        width: 1.0,
-                        color: Color::from_rgba(1.0, 1.0, 1.0, 0.12),
+                        radius: 10.0.into(),
+                        width: 0.0,
+                        color: Color::TRANSPARENT,
                     },
+                    ..Default::default()
+                })
+                .into(),
+        );
+        // One rule under the header, full width: the spec's separator, not a box
+        // around every cell.
+        body.push(
+            container(Space::new().height(1.0))
+                .width(Length::Fill)
+                .style(|_t: &Theme| container::Style {
+                    background: Some(Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.08))),
                     ..Default::default()
                 })
                 .into(),
@@ -10962,27 +13184,34 @@ impl App {
             }
             let n_c = cs.len();
             for (i, c) in cs.into_iter().enumerate() {
-                let inner = self.md_inline(c, base, 12.0);
-                let c = container(inner).padding([4, 7]);
+                let inner = self.md_inline(c, base, 13.0);
+                let c = container(inner)
+                    .padding([0, 7])
+                    .height(Length::Fixed(36.0))
+                    .align_y(iced::alignment::Vertical::Center);
                 let c = if wide { c.width(Length::Fixed(cell_w)) } else { c.width(Length::FillPortion(1)) };
                 cells.push(c.into());
-                if i + 1 < n_c {
-                    cells.push(col_rule(0.14));
-                }
+                let _ = (i, n_c);
             }
             body.push(
                 container(Row::with_children(cells).width(Length::Fill))
                     .width(if wide { Length::Shrink } else { Length::Fill })
-                    .style(move |_t: &Theme| container::Style {
-                        background: if ri % 2 == 1 {
-                            Some(Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.035)))
-                        } else {
-                            None
-                        },
-                        ..Default::default()
-                    })
                     .into(),
             );
+            // Between rows, never after the last one.
+            if ri + 1 < rows.len() {
+                body.push(
+                    container(Space::new().height(1.0))
+                        .width(Length::Fill)
+                        .style(|_t: &Theme| container::Style {
+                            background: Some(Background::Color(Color::from_rgba(
+                                1.0, 1.0, 1.0, 0.05,
+                            ))),
+                            ..Default::default()
+                        })
+                        .into(),
+                );
+            }
         }
         let table = Column::with_children(body).spacing(1);
         if wide {

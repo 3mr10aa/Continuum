@@ -1,7 +1,7 @@
 //! canonical-bim/1 JSON -> geom::Model. The only file that knows the wire
 //! format, so a schema change touches one place.
 
-use crate::geom::{Beam, Column, Foundation, Level, Model, Opening, Stair, Wall};
+use crate::geom::{Beam, Column, ElementRec, Foundation, Level, Model, Opening, Room, Stair, Wall};
 use serde_json::Value;
 
 fn f(v: &Value, key: &str, default: f32) -> f32 {
@@ -122,6 +122,30 @@ pub fn parse(v: &Value) -> Result<Model, String> {
             });
         }
     }
+    if let Some(rooms) = v.get("rooms").and_then(|x| x.as_array()) {
+        for r in rooms {
+            let mut boundary: Vec<[f32; 2]> = Vec::new();
+            if let Some(pts) = r.get("boundary").and_then(|x| x.as_array()) {
+                for pt in pts {
+                    if let Some(a) = pt.as_array() {
+                        if a.len() >= 2 {
+                            boundary.push([
+                                a[0].as_f64().unwrap_or(0.0) as f32,
+                                a[1].as_f64().unwrap_or(0.0) as f32,
+                            ]);
+                        }
+                    }
+                }
+            }
+            m.rooms.push(Room {
+                id: s(r, "id"),
+                level: s(r, "level"),
+                name: s(r, "name"),
+                number: s(r, "number"),
+                boundary,
+            });
+        }
+    }
     if let Some(fds) = v.get("foundations").and_then(|x| x.as_array()) {
         for fd in fds {
             m.foundations.push(Foundation {
@@ -132,6 +156,31 @@ pub fn parse(v: &Value) -> Result<Model, String> {
                 thickness: f(fd, "thickness", 600.0),
                 top_elevation: fd.get("top_elevation").and_then(|x| x.as_f64()).map(|x| x as f32),
             });
+        }
+    }
+    // One record per element, kept whole and labelled: the details panel walks
+    // this list and the object's own keys, so a new type needs a row here and
+    // nothing in the UI.
+    for (key, ar, en) in [
+        ("levels", "مستوى", "Level"),
+        ("walls", "حيطة", "Wall"),
+        ("columns", "عمود", "Column"),
+        ("openings", "فتحة", "Opening"),
+        ("beams", "كمرة", "Beam"),
+        ("stairs", "سلم", "Stair"),
+        ("foundations", "أساس", "Foundation"),
+        ("rooms", "غرفة", "Room"),
+    ] {
+        if let Some(arr) = v.get(key).and_then(|x| x.as_array()) {
+            for el in arr {
+                m.elements.push(ElementRec {
+                    id: s(el, "id"),
+                    kind_ar: ar.to_string(),
+                    kind_en: en.to_string(),
+                    level: s(el, "level"),
+                    data: el.clone(),
+                });
+            }
         }
     }
     Ok(m)
