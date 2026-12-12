@@ -9,7 +9,9 @@ and writes both halves of the tree from it, in each half's own shape:
 
 Neither file is hand-edited. Run: python3 tools/gen_providers.py --engine PATH
 """
-import argparse, json, re, sys, datetime
+import argparse, json, os, re, sys, datetime
+
+HERE = os.path.dirname(os.path.abspath(__file__))
 
 def slug(name):
     s = re.sub(r'[^a-z0-9]+', '-', name.lower()).strip('-')
@@ -122,9 +124,12 @@ def bucket(r):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--source', default='providers.compile.json')
+    # Both defaults resolve from this file, so the same command works in the repository, on a
+    # runner and in a working copy. Nothing here depends on one machine's directory layout.
+    ap.add_argument('--source', default=os.path.join(HERE, '..', 'providers.compile.json'))
     ap.add_argument('--shell', default='')  # the shell reads providers.compile.json itself
-    ap.add_argument('--engine', default='/home/sandbox/pkg/Continuum/continuum_mcp/data/providers.json')
+    ap.add_argument('--engine', default=os.path.join(HERE, '..', '..', 'engine', 'continuum_mcp',
+                                                     'data', 'providers.json'))
     a = ap.parse_args()
     src = load_source(a.source)
     built = datetime.date.today().isoformat()
