@@ -13,7 +13,7 @@ from urllib.parse import urlsplit, parse_qs
 
 from .security.permission import PermissionDenied, read_automation_words
 from .security.keystore import KeyStoreError
-from .security.redaction import redact
+from .security.redaction import redact, redact_obj
 from .instructions import FORMATTING_CONTRACT
 from .knowledge.hub import HubError, HubReader, hub_context
 from .config import settings
@@ -428,7 +428,7 @@ class ApiServer:
                 payload = {"ok": False, "error": {"code": err, "message": message}}
                 if extra:
                     payload.update(extra)
-                self._send(code, payload)
+                self._send(code, redact_obj(payload))
 
             def _body(self) -> dict:
                 length = int(self.headers.get("Content-Length") or 0)
@@ -560,7 +560,8 @@ class ApiServer:
                     # A store that does not hand back a fingerprint must not turn a
                     # successful save into a 404 at the worst moment: fall back to the
                     # store's own reader, and to the store's own scheme name.
-                    fingerprint = stored.get("fingerprint") or app.key_store.fingerprint(provider)
+                    reader = getattr(app.key_store, "fingerprint", None)
+                    fingerprint = stored.get("fingerprint") or (reader(provider) if callable(reader) else "")
                     scheme = (stored.get("fingerprint_scheme")
                               or getattr(app.key_store, "fingerprint_scheme", "sha256-8"))
                     state = app.key_states.record(provider, state="stored_unverified")
@@ -707,6 +708,9 @@ class ApiServer:
                     # envelope, so nothing is lost and one parser reads it.
                     payload = {"event": event}
                     payload.update(data)
+                    # One place cleans everything this stream emits, so a message a
+                    # model or a provider hands back cannot leave the engine as-is.
+                    payload = redact_obj(payload)
                     self.wfile.write(("data: " + json.dumps(payload, ensure_ascii=False) + "\n\n").encode("utf-8"))
                     self.wfile.flush()
 
