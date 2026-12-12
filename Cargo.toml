@@ -1,0 +1,50 @@
+[package]
+name = "proto-iced"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+# A real OS file dialog. iced ships none, and the shell must open the system
+# picker rather than an in-app list of one folder.
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
+# The update check asks GitHub over HTTPS, and nothing in this tree spoke TLS
+# before. ureq's `tls` feature brings rustls + ring + webpki-roots; it is the
+# smallest way to make one GET to api.github.com.
+ureq = { version = "2", default-features = false, features = ["tls"] }
+serde_json = "1"
+serde = { version = "1", features = ["derive"] }
+bytemuck = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["rt"] }
+# Whisper inside the binary: whisper.cpp compiled in, CPU only for now. No key,
+# no provider, no network at run time. whisper-rs-sys runs bindgen, which needs
+# libclang; where libclang is absent build with WHISPER_DONT_GENERATE_BINDINGS=1
+# to use the crate's checked-in bindings.
+whisper-rs = { version = "0.16.0", default-features = false }
+sha2 = { version = "0.11.3", default-features = false }
+# Live microphone capture. cpal is pure Rust and uses WASAPI on Windows, ALSA on
+# Linux; no key, no network, no native build step on the runner.
+cpal = "0.15"
+
+# Linux needs a windowing backend; Windows must not enable the X11/Wayland
+# features, so the dependency is split by target.
+[target.'cfg(unix)'.dependencies]
+iced = { version = "0.14", default-features = false, features = ["wgpu", "advanced", "canvas", "x11", "wayland", "tokio", "image"] }
+
+[target.'cfg(windows)'.dependencies]
+iced = { version = "0.14", default-features = false, features = ["wgpu", "advanced", "canvas", "tokio", "image"] }
+
+[target.'cfg(windows)'.dependencies.raw-window-handle]
+version = "0.6"
+
+# The exe must carry his icon. winres compiles the .ico into the PE resources;
+# it is Windows-only, so it is a build dependency for the Windows target alone
+# and a Linux build of this tree never pulls it in.
+[target.'cfg(windows)'.build-dependencies]
+winres = "0.1"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

@@ -1,0 +1,51 @@
+# Arabicised-to-Latin lookup for the Continuum voice correction pass.
+# Columns: arabised_form	canonical	category	confidence	source
+# source=lexicon means the form was written from standard Egyptian pronunciation of the Latin term.
+# Append forms actually seen in harness output with source=harness and the date; never delete a row, add a better one.
+اوتوكاد	AutoCAD	cad	high	lexicon
+اتوكاد	AutoCAD	cad	high	lexicon
+اوتو كاد	AutoCAD	cad	high	lexicon
+أوتوكاد	AutoCAD	cad	high	lexicon
+ريفيت	Revit	cad	high	lexicon
+ريفت	Revit	cad	high	lexicon
+سيفيل ثري دي	Civil 3D	cad	high	lexicon
+سيفل ثري دي	Civil 3D	cad	high	lexicon
+سيفيل 3D	Civil 3D	cad	high	lexicon
+نافيس ووركس	Navisworks	cad	med	lexicon
+نافيسوركس	Navisworks	cad	med	lexicon
+انفنتور	Inventor	cad	med	lexicon
+إنفنتور	Inventor	cad	med	lexicon
+ثري دي اس ماكس	3ds Max	cad	med	lexicon
+3 دي اس ماكس	3ds Max	cad	med	lexicon
+دينامو	Dynamo	cad	med	lexicon
+دكس اف	DXF	cad	high	lexicon
+دي اكس اف	DXF	cad	high	lexicon
+دي دبليو جي	DWG	cad	high	lexicon
+اس سي ار	SCR	cad	high	lexicon
+ليسب	LISP	cad	med	lexicon
+ليسپ	LISP	cad	med	lexicon
+بيم	BIM	cad	high	lexicon
+اي اف سي	IFC	cad	med	lexicon
+اكس ريف	xref	cad	high	lexicon
+زيريف	xref	cad	high	lexicon
+سي تي بي	CTB	cad	low	lexicon
+يو سي اس	UCS	cad	med	lexicon
+بنش مارك	benchmark	survey	high	lexicon
+روبير	benchmark	survey	high	lexicon
+تشينيج	chainage	survey	high	lexicon
+شيناج	chainage	survey	high	lexicon
+بي بي اس	BBS	materials	med	lexicon
+جدول حصر الحديد	BBS	materials	med	lexicon
+سي بي ار	CBR	testing	med	lexicon
+سي بي آر	CBR	testing	med	lexicon
+اس بي تي	SPT	geotech	med	lexicon
+اختبار الاختراق	SPT	geotech	med	lexicon
+سي بي تي	CPT	geotech	med	lexicon
+اختبار المخروط	CPT	geotech	med	lexicon
+بي او كيو	BOQ	commercial	high	lexicon
+مقايسة	BOQ	commercial	high	lexicon
+حصر كميات	BOQ	commercial	high	lexicon
+ار اف اي	RFI	commercial	med	lexicon
+استفسار	RFI	commercial	med	lexicon
+مسيبي	MCP	software	med	harness 2026-12-11 (moonshine-base-ar, audio-7ee809aa)
+أوتوكات	AutoCAD	cad	med	harness 2026-12-11 (moonshine-base-ar, truncated run)
