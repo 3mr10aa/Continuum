@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import os
+
+import pytest
+
 import asyncio
 import json
 import subprocess
@@ -225,6 +229,12 @@ class Phase4ContractTests(unittest.IsolatedAsyncioTestCase):
         names = [entry[0]["name"] for entry in app._tools.values()]
         self.assertEqual(names, ["ping", "discover", "aps_auth_status"])
 
+    @pytest.mark.skipif(
+        os.environ.get("CONTINUUM_FULL") != "1",
+        reason="a local gate before a merge, not a test: it runs the whole suite "
+               "again as a subprocess, and CI already runs that suite. Set "
+               "CONTINUUM_FULL=1 to run it by hand.",
+    )
     async def test_full_suite_no_regressions(self):
         root = Path(__file__).resolve().parents[1]
         result = subprocess.run([sys.executable, "-m", "pytest", "-q", "--ignore=tests/test_phase4_contracts.py",

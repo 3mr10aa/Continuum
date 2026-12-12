@@ -68,8 +68,12 @@ def main() -> int:
         p for p in ROOT.rglob("version.txt")
         if p.parent.name == "continuum_mcp" and p.parent != ROOT
     ]
+    # The shell executable installs one level below the canonical file.
+    # Check source and staged installer trees, including ignored build outputs.
+    for shell in (ROOT / "shell", ROOT.parent / "shell", ROOT.parent / "package" / "shell"):
+        duplicates.extend(shell.rglob("version.txt"))
     for dup in duplicates:
-        hits.append(f"{dup.relative_to(ROOT)}: a second copy of the product version")
+        hits.append(f"{dup}: a second copy of the product version")
 
     if hits:
         print("hardcoded version found - the only source is version.txt:")

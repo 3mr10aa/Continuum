@@ -176,6 +176,11 @@ class ApiApp:
             row["callable"] = bool(state_name == "verified" or
                                    (state_name == "stored_unverified" and p["id"] in answered))
             row["fingerprint_scheme"] = described.get("fingerprint_scheme", "sha256-8")
+            if row["has_key"]:
+                try:
+                    row["fingerprint"] = self.key_store.fingerprint(p["id"])
+                except KeyStoreError:
+                    pass
             # The shell matches verified / gated / homepage_only. `state` keeps the four internal
             # states apart; `state_alias` is the wire name the shell matches. Both are sent so a
             # caller can use the coarse name without us collapsing two facts into one.
@@ -547,28 +552,28 @@ class ApiServer:
                     # accepted because refusing the contract's name is our bug, not the caller's.
                     api_key = body.get("api_key") or body.get("key") or ""
                     stored = app.key_store.save(provider, api_key)
-                    fingerprint = stored.get("fingerprint") or hashlib.sha256(api_key.encode()).hexdigest()[:8]
-                    scheme = stored.get("fingerprint_scheme", "sha256-8")
-                    state = app.key_states.record(provider, state="stored_unverified",
-                                                  generation=stored.get("generation"))
+                    getattr(app, "_models_cache", {}).pop(provider, None)
+                    fingerprint = stored["fingerprint"]
+                    scheme = stored["fingerprint_scheme"]
+                    state = app.key_states.record(provider, state="stored_unverified")
                     app.collector.record("key_saved", {"provider": provider,
                                                        "fingerprint": fingerprint, "scheme": scheme})
                     return self._send(200, {"ok": True, "provider": provider,
                                             "fingerprint": fingerprint, "fingerprint_scheme": scheme,
                                             "protection": stored.get("protection"),
-                                            "generation": stored.get("generation"),
                                             "key_state": state})
-                if len(rest) == 3 and rest[0] == "providers" and rest[2] == "rotate":
+                if len(rest) == 3 and rest[0] == "providers" and rest[2] == "delete":
                     provider = rest[1]
                     if provider not in app.by_id:
-                        raise KeyError(f"Unknown provider {provider!r}.")
-                    if not hasattr(app.key_store, "rotate"):
-                        return self._fail(400, "bad_request",
-                                          "This key store has no rotation; the key was not replaced.")
-                    rotated = app.key_store.rotate(provider, (self._body() or {}).get("api_key") or "")
-                    state = app.key_states.record(provider, state="stored_unverified",
-                                                  generation=rotated.get("generation"))
-                    return self._send(200, {"ok": True, **rotated, "key_state": state})
+                        return self._fail(404, "no_provider", "Unknown provider.")
+                    if not hasattr(app.key_store, "delete"):
+                        return self._fail(400, "bad_request", "This key store cannot delete keys.")
+                    removed = app.key_store.delete(provider)
+                    getattr(app, "_models_cache", {}).pop(provider, None)
+                    state = app.key_states.record(provider, state="not_configured")
+                    app.collector.record("key_deleted", {"provider": provider})
+                    return self._send(200, {"ok": True, "provider": provider, "deleted": removed,
+                                            "key_state": state})
                 if len(rest) == 3 and rest[0] == "providers" and rest[2] == "check":
                     provider = rest[1]
                     if provider not in app.by_id:
