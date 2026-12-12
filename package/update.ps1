@@ -370,10 +370,14 @@ try {
   # the update closes the app itself before the setup runs.
   $wasOpen = @(Close-RunningApp $AppDir)
 
+  # /RELAUNCH=1 tells the setup the app was open: it opens it again when it is done, silently,
+  # on the new version. The setup does that itself, so the window comes back even when the
+  # updater that ran was an older one that knows nothing about any of this.
+  $setupArgs = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS', "/LOG=$setupLog")
+  if ($wasOpen.Count -gt 0) { $setupArgs += '/RELAUNCH=1' }
+
   Write-Note "update: applying $setup"
-  $p = Start-Process -FilePath $setup -PassThru -ArgumentList @(
-    '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS', "/LOG=$setupLog"
-  )
+  $p = Start-Process -FilePath $setup -PassThru -ArgumentList $setupArgs
   if (-not $p.WaitForExit($Timeout * 1000)) {
     throw "the installer did not finish within $Timeout seconds; see $setupLog"
   }
@@ -391,18 +395,10 @@ try {
   Remove-Item $setup -Force -ErrorAction SilentlyContinue
   Write-Note "update: applied $now"
 
-  # It was open when the update started, so it is opened again, on the new version: the person
-  # gets their window back instead of an app that vanished in the middle of an update.
+  # The setup opened the app again on the new version because it was open when the update
+  # began; nothing to start here.
   if ($wasOpen.Count -gt 0) {
-    $vbs = Join-Path $AppDir 'Continuum.vbs'
-    try {
-      if (Test-Path $vbs) {
-        Start-Process -FilePath (Join-Path $env:WINDIR 'System32\wscript.exe') -ArgumentList "`"$vbs`"" -WorkingDirectory $AppDir | Out-Null
-        Write-Note 'update: the new version is starting again, because it was open when the update began'
-      }
-    } catch {
-      Write-Note "update: the new version could not be started again: $($_.Exception.Message)"
-    }
+    Write-Note 'update: the app was open, so the setup opens it again on the new version'
   }
   exit 10
 }

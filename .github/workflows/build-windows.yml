@@ -76,7 +76,7 @@ jobs:
       - name: Both scripts parse
         run: |
           $ErrorActionPreference = 'Stop'
-          foreach ($f in @('package/update.ps1','package/launcher.ps1')) {
+          foreach ($f in @('package/update.ps1','package/launcher.ps1','installer/close-app.ps1')) {
             $errors = $null
             [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f).Path, [ref]$null, [ref]$errors) | Out-Null
             if ($errors.Count -gt 0) {
@@ -90,7 +90,7 @@ jobs:
           # a file with no byte-order mark as ANSI, so any non-ASCII text in it breaks the
           # parse, and that is a broken update on a machine with no developer tools.
           $probe = @'
-          foreach ($f in @('package/update.ps1','package/launcher.ps1')) {
+          foreach ($f in @('package/update.ps1','package/launcher.ps1','installer/close-app.ps1')) {
             $errors = $null
             [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f).Path, [ref]$null, [ref]$errors) | Out-Null
             if ($errors.Count -gt 0) {
@@ -845,11 +845,20 @@ jobs:
           Write-Host "the old shell closed itself so the new files could be written (exit $($oldShell.ExitCode))"
           Stop-Process -Id $oldEng.Id -Force -ErrorAction SilentlyContinue
 
-          # The update opened the app again by itself, because it was open when the update
-          # began. That instance is measured below, so it is cleared first: two windows would
-          # make the reopen test meaningless.
-          $relaunched = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir) })
-          Write-Host ("the update opened the app again by itself: {0} process(es) running from the install folder" -f $relaunched.Count)
+          # The update opens the app again by itself, because it was open when the update
+          # began: the person asked for an update, not for their window to disappear. Wait for
+          # it, name it, then clear it so the controlled reopen below measures one window.
+          $relaunchDeadline = (Get-Date).AddSeconds(120)
+          $relaunched = @()
+          while ((Get-Date) -lt $relaunchDeadline) {
+            $relaunched = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir) })
+            if (@($relaunched | Where-Object { $_.ProcessName -like '*continuum-shell*' }).Count -gt 0) { break }
+            Start-Sleep -Seconds 3
+          }
+          Write-Host ("the update opened the app again by itself: {0} process(es) running from the install folder ({1})" -f $relaunched.Count, (($relaunched | ForEach-Object { $_.ProcessName }) -join ', '))
+          if (@($relaunched | Where-Object { $_.ProcessName -like '*continuum-shell*' }).Count -eq 0) {
+            throw "the app was open when the update began, and no window was opened again afterwards"
+          }
           $relaunched | Stop-Process -Force -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 3
 

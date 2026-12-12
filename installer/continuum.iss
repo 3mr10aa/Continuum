@@ -83,6 +83,9 @@ Type: files; Name: "{app}\*.py"
 Type: files; Name: "{app}\version.txt"
 
 [Files]
+; Carried inside the setup, not installed: the setup extracts it at the moment it needs to
+; close a running copy of the app, and runs it from there.
+Source: "close-app.ps1"; Flags: dontcopy
 Source: "..\package\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\package\data\*"; DestDir: "{app}\data"; Flags: recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "..\package\workspace\*"; DestDir: "{app}\workspace"; Flags: recursesubdirs createallsubdirs skipifsourcedoesntexist
@@ -104,4 +107,56 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{sys}\wscript.exe"; Parameters: """
 ; Opening the app right after a manual install is the last step of the wizard. skipifsilent
 ; keeps it out of a silent update, where the launcher that asked for the update starts the
 ; new version itself once this setup has exited.
-Filename: "{sys}\wscript.exe"; Parameters: """{app}\{#AppExe}"""; WorkingDir: "{app}"; Description: "Open {#AppName} now"; Flags: postinstall nowait skipifsilent
+Filename: "{sys}\wscript.exe"; Parameters: """{app}\{#AppExe}"""; WorkingDir: "{app}"; Description: "Open {#AppName} now"; Flags: postinstall nowait skipifsilent; Check: NotWantsRelaunch
+; The other case: the app was open when the update arrived, so this setup closed it. It is
+; opened again, silently, on the new version - the person asked for an update, not for their
+; window to disappear. Silent installs are covered here too, which is exactly when it matters.
+Filename: "{sys}\wscript.exe"; Parameters: """{app}\{#AppExe}"""; WorkingDir: "{app}"; Flags: nowait; Check: WantsRelaunch
+
+[Code]
+var
+  ClosedApp: Boolean;
+  RelaunchAsked: Boolean;
+
+function InitializeSetup(): Boolean;
+begin
+  ClosedApp := False;
+  RelaunchAsked := ExpandConstant('{param:RELAUNCH|0}') = '1';
+  Result := True;
+end;
+
+// The app may be open while its own update arrives: the person who asked for the update is
+// looking at the window, and the window is holding the very files this setup is about to
+// replace. Windows' Restart Manager cannot close the engine (a console program with no
+// window), so this closes them itself - from a copy of close-app.ps1 carried inside this
+// setup - before anything is written. Only processes whose executable is inside {app} are
+// touched, so a python.exe the person installed elsewhere is never ended.
+//
+// This lives in the setup and not only in update.ps1 on purpose: an older installed version
+// carries an older updater that cannot be taught this, and the setup that arrives is always
+// the new one. That is what lets 0.2.3 update to 0.2.4 with its window open.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  rc: Integer;
+begin
+  Result := '';
+  ExtractTemporaryFile('close-app.ps1');
+  if Exec('powershell.exe',
+          '-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "' +
+          ExpandConstant('{tmp}\close-app.ps1') + '" -AppDir "' + ExpandConstant('{app}') + '"',
+          '', SW_HIDE, ewWaitUntilTerminated, rc) then
+  begin
+    if rc = 10 then
+      ClosedApp := True;
+  end;
+end;
+
+function WantsRelaunch(): Boolean;
+begin
+  Result := ClosedApp or RelaunchAsked;
+end;
+
+function NotWantsRelaunch(): Boolean;
+begin
+  Result := not WantsRelaunch();
+end;
