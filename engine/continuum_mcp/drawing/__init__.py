@@ -178,11 +178,11 @@ def register_drawing_tools(mcp, *, collector=None, base_dir: str | None = None,
     """
     module = _legacy()
     import os
-    args = getattr(module, "ARGS", None)
-    if args is None:
-        class _Args:
-            pass
-        args = _Args()
+    # A fresh settings object on every registration. Reusing the last one would carry a previous
+    # route's reader or executable into this one, and the reader decides whether a ticket applies.
+    class _Args:
+        pass
+    args = _Args()
     args.base = (base_dir or os.environ.get("CONTINUUM_REVIT_BASE")
                  or getattr(args, "base", None))
     args.host_product = product
@@ -199,17 +199,40 @@ def register_drawing_tools(mcp, *, collector=None, base_dir: str | None = None,
         kind = DRAWING_TOOLS.get(name)
         if kind is None:
             raise RuntimeError(f"unclassified drawing tool {name!r}; classify it before shipping")
-        registered.append(_register(mcp, spec, kind, collector))
+        registered.append(_register(mcp, spec, kind, collector, module))
     return registered
 
 
-def _register(mcp, spec: dict, kind: str, collector):
+#: The tools a route's reader answers instead of the writing host. On such a route the call writes
+#: nothing - no job file, no run directory, no dump - so it is a read and needs no ticket.
+READER_ANSWERED = frozenset({"dwg.inspect"})
+
+
+def reader_answers(module) -> bool:
+    """Whether this route reads through a reader rather than through the writing host.
+
+    This is the one condition: the drawing server's hook uses it to decide whether to call the
+    reader, and the ticket gate uses it to decide whether a ticket applies. Two conditions would
+    drift, and the drift would be a call that writes without a ticket.
+    """
+    return callable(getattr(getattr(module, "ARGS", None), "reader", None))
+
+
+def kind_for(name: str, module) -> str:
+    """The kind of one tool on this route: a mutate everywhere except where a reader answers it."""
+    kind = DRAWING_TOOLS[name]
+    if kind == "mutate" and name in READER_ANSWERED and reader_answers(module):
+        return "read"
+    return kind
+
+
+def _register(mcp, spec: dict, kind: str, collector, module):
     name = spec["name"]
     description = spec.get("description", "")
 
     def tool(arguments: dict | None = None, ticket: str = "", answers: dict | None = None) -> dict:
         arguments = dict(arguments or {})
-        if kind == "mutate":
+        if kind_for(name, module) == "mutate":
             blocked = asks_first_open(tool=name, intent=arguments,
                                       questions=questions_for(spec, arguments), ticket=ticket,
                                       answers=answers)

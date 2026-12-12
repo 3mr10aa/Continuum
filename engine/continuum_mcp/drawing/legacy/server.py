@@ -26,6 +26,21 @@ SERVER_INFO = {"name": "revit-dwg-seed", "version": "0.1.0"}
 
 ARGS = None
 
+#: The tools a route's reader answers instead of the writing host. On such a route the call writes
+#: nothing - no job file, no run directory, no dump - so it is a read: no ticket, no plan.
+READER_ANSWERED = frozenset({"dwg.inspect"})
+
+
+def reader_answers():
+    """Whether this route reads through a reader rather than through the writing host.
+
+    The one condition. The hook uses it to decide whether to call the reader, the ticket gate in
+    continuum_mcp.drawing uses it to decide whether a ticket applies, and the dispatch below uses it
+    to decide whether the plan gate applies. Two conditions would drift, and the drift would be a
+    call that writes without a ticket.
+    """
+    return callable(getattr(ARGS, "reader", None))
+
 
 # ---------------------------------------------------------------- paths and state
 
@@ -676,8 +691,15 @@ def tool_dwg_inspect(arguments):
     # reader is beyond this call - it does not know AutoCAD from Revit, and it must not learn. With
     # no reader, or with a reader that is not callable, the route answers exactly as it did before.
     reader = getattr(ARGS, "reader", None)
-    if callable(reader):
-        result = reader(dwg)
+    if reader_answers():
+        try:
+            result = reader(dwg)
+        except Exception as failed:
+            # A reader that fails is a failed read with a named reason. It must never fall through
+            # to the writing path, which would turn a read into a write nobody asked for.
+            return {"status": "failed", "code": "READER_FAILED",
+                    "message": "the reader for this route failed on " + str(dwg) + ": "
+                               + type(failed).__name__ + ": " + str(failed)}
         if isinstance(result, dict):
             result.setdefault("dump", dump)
             return result
@@ -1201,9 +1223,14 @@ def handle(message):
         # One gate for every tool call, before the handler runs, so no tool can forget it. A
         # refusal comes back as a normal result with status refused: the call worked, the request
         # is refused.
-        grant = gate.check_call(base_dir(), name, arguments, sorted(HANDLERS),
-                                window=getattr(ARGS, "plan_window",
-                                               gate.DEFAULT_WINDOW_SECONDS))
+        if name in READER_ANSWERED and reader_answers():
+            # The reader answers this call and writes nothing, so there is no plan to check and no
+            # target to commit to. The same condition as the hook and the ticket gate, not a flag.
+            grant = gate.Grant()
+        else:
+            grant = gate.check_call(base_dir(), name, arguments, sorted(HANDLERS),
+                                    window=getattr(ARGS, "plan_window",
+                                                   gate.DEFAULT_WINDOW_SECONDS))
         if isinstance(grant, dict):
             result(request_id, {
                 "content": [{"type": "text", "text": json.dumps(grant, ensure_ascii=False,
