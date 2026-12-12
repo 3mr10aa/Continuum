@@ -29,6 +29,7 @@ param(
   [switch]$VerifyOnly,
   [string]$Manifest = '',
   [string]$Signature = '',
+  [string]$ManifestFile = '',
   [switch]$Force,
   [switch]$Quiet,
   [string]$Feed = 'https://github.com/3mr10aa/Continuum/releases/latest/download/latest.json',
@@ -205,10 +206,19 @@ if (-not $Force) {
 }
 
 try {
-  Write-Note "update: feed $Feed"
-  $feedBytes = Get-RemoteBytes $Feed 20
-  $sigUrl = "${Feed}.sig"
-  $sigBytes = Get-RemoteBytes $sigUrl 20
+  if ($ManifestFile) {
+    # A local manifest and its .sig, for the build's own tests of the failure paths. The
+    # signature is still required, so this is not a way in: it only moves where the bytes
+    # are read from.
+    Write-Note "update: manifest $ManifestFile (local)"
+    $feedBytes = [System.IO.File]::ReadAllBytes((Resolve-Path $ManifestFile).Path)
+    $sigBytes = [System.IO.File]::ReadAllBytes((Resolve-Path "${ManifestFile}.sig").Path)
+  } else {
+    Write-Note "update: feed $Feed"
+    $feedBytes = Get-RemoteBytes $Feed 20
+    $sigUrl = "${Feed}.sig"
+    $sigBytes = Get-RemoteBytes $sigUrl 20
+  }
   $sigText = ([System.Text.Encoding]::ASCII.GetString($sigBytes)).Trim()
   $sig = [Convert]::FromBase64String($sigText)
   if (-not (Test-FeedSignature -Data $feedBytes -Signature $sig)) {

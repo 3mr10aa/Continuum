@@ -475,6 +475,62 @@ jobs:
           }
           throw "the installed app cannot check for updates (exit $code). Nothing was published."
 
+      - name: Every failure says what failed, in one sentence
+        env:
+          CONTINUUM_UPDATE_SIGNING_KEY: ${{ secrets.CONTINUUM_UPDATE_SIGNING_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
+          $u = Join-Path $dir 'update.ps1'
+          New-Item -ItemType Directory -Force -Path build | Out-Null
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) 'build/key.pem'), ($env:CONTINUUM_UPDATE_SIGNING_KEY.TrimEnd() + "`n"), [System.Text.UTF8Encoding]::new($false))
+
+          # A small real asset that will never change (a release asset is immutable), so the
+          # two download cases run in a second instead of pulling 21 MB to fail.
+          $small = 'https://github.com/3mr10aa/Continuum/releases/download/v0.2.0/latest.json'
+          function Write-SignedManifest([string]$path, [string]$sha, [long]$size) {
+            $doc = @{
+              version  = '9.9.9'
+              pub_date = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+              platforms = @{ 'windows-x86_64' = @{ url = $small; sha256 = $sha; size = $size } }
+            } | ConvertTo-Json -Depth 6
+            [System.IO.File]::WriteAllText((Join-Path (Get-Location) $path), $doc, [System.Text.UTF8Encoding]::new($false))
+            python installer/sign-manifest.py --key build/key.pem --manifest $path --out "$path.sig"
+            if ($LASTEXITCODE -ne 0) { throw "signing $path failed" }
+          }
+          Write-SignedManifest 'build/bad-sha.json' ('0' * 64) 495
+          Write-SignedManifest 'build/bad-size.json' ('a' * 64) 12
+
+          # A manifest that was changed after it was signed: one number moves, the signature
+          # stays the one that was made over the original bytes.
+          Write-SignedManifest 'build/good.json' ('0' * 64) 495
+          $good = [System.IO.File]::ReadAllText((Join-Path (Get-Location) 'build/good.json'))
+          if (-not $good.Contains('9.9.9')) { throw "the test manifest does not carry the version this test changes" }
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) 'build/tampered.json'), $good.Replace('9.9.9', '9.9.8'), [System.Text.UTF8Encoding]::new($false))
+          Copy-Item 'build/good.json.sig' 'build/tampered.json.sig' -Force
+
+          $cases = @(
+            @{ name = 'no feed (404)';  argv = @('-Feed', 'https://github.com/3mr10aa/Continuum/releases/latest/download/does-not-exist.json'); expect = '404' },
+            @{ name = 'no network';     argv = @('-Feed', 'https://continuum-update.invalid/latest.json'); expect = 'could not fetch' },
+            @{ name = 'wrong bytes';    argv = @('-ManifestFile', 'build/bad-sha.json', '-Apply', '-Force'); expect = 'sha256 mismatch' },
+            @{ name = 'cut download';   argv = @('-ManifestFile', 'build/bad-size.json', '-Apply', '-Force'); expect = 'size mismatch' },
+            @{ name = 'bad signature';  argv = @('-ManifestFile', 'build/tampered.json', '-Force'); expect = 'signature check' }
+          )
+          $bad = @()
+          foreach ($c in $cases) {
+            $argv = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$u`"", '-AppDir', "`"$dir`"") + $c.argv
+            $out = & powershell @argv 2>&1
+            $code = $LASTEXITCODE
+            $text = ($out | Out-String)
+            $ok = ($code -eq 2) -and ($text -match [regex]::Escape($c.expect))
+            Write-Host ("[{0}] {1} -> exit {2}" -f $(if ($ok) { 'ok' } else { 'FAIL' }), $c.name, $code)
+            $text.Split("`n") | Where-Object { $_ -match 'update: error' } | ForEach-Object { Write-Host ("       " + $_.Trim()) }
+            if (-not $ok) { $bad += $c.name }
+          }
+          if ($bad.Count -gt 0) { throw "these failure paths did not say what failed: $($bad -join ', ')" }
+          "failure paths: 404, no network, wrong bytes, cut download and a bad signature each say what failed, with exit 2" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          exit 0
+
       # ---- publish ---------------------------------------------------------------------
       - name: Write and sign the update feed
         env:
@@ -592,8 +648,42 @@ jobs:
           $after = (Get-Content (Join-Path $dir 'version.txt') -Raw).Trim()
           Write-Host "after the update: version.txt says $after"
           if ($after -ne $env:CONTINUUM_VERSION) { throw "the machine is on $after after the update, expected $env:CONTINUUM_VERSION" }
+
+          # It opens again, with the new version: the updated folder starts the engine and the
+          # shell exactly as the launcher does, and the binary itself reports the new version.
+          $env:CONTINUUM_DATA_DIR             = Join-Path $dir 'data'
+          $env:CONTINUUM_API_SESSION_PATH     = Join-Path $dir 'data\session.json'
+          $env:CONTINUUM_KEY_STORE_DIR        = Join-Path $dir 'data\secrets'
+          $env:CONTINUUM_WORKSPACE_ROOTS      = Join-Path $dir 'workspace'
+          $env:CONTINUUM_ALLOW_FILE_WRITES    = '1'
+          $env:CONTINUUM_ALLOW_PLAINTEXT_KEYS = '1'
+          Remove-Item (Join-Path $dir 'data\session.json') -Force -ErrorAction SilentlyContinue
+          $eLog = Join-Path $env:RUNNER_TEMP 'upd-engine.log'
+          $eErr = Join-Path $env:RUNNER_TEMP 'upd-engine.err'
+          $eng = Start-Process -FilePath (Join-Path $dir 'py\python.exe') -ArgumentList '-m','continuum_mcp' -WorkingDirectory $dir -RedirectStandardOutput $eLog -RedirectStandardError $eErr -PassThru
+          $sess = Join-Path $dir 'data\session.json'
+          $deadline = (Get-Date).AddSeconds(120)
+          while (-not (Test-Path $sess) -and (Get-Date) -lt $deadline -and -not $eng.HasExited) { Start-Sleep -Seconds 2 }
+          if (-not (Test-Path $sess)) {
+            Stop-Process -Id $eng.Id -Force -ErrorAction SilentlyContinue
+            Get-Content $eErr -ErrorAction SilentlyContinue | Select-Object -Last 20 | Write-Host
+            throw "the updated app's engine did not publish a session"
+          }
+          $env:PROTO_SESSION = $sess
+          $env:PROTO_OPAQUE = '1'
+          $shOut = Join-Path $env:RUNNER_TEMP 'upd-shell.out'
+          $shErr = Join-Path $env:RUNNER_TEMP 'upd-shell.err'
+          $sh = Start-Process -FilePath (Join-Path $dir 'shell\continuum-shell.exe') -WorkingDirectory $dir -PassThru -RedirectStandardOutput $shOut -RedirectStandardError $shErr
+          Start-Sleep -Seconds 10
+          $shellUp = -not $sh.HasExited
+          $ver = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $dir 'shell\continuum-shell.exe')).FileVersion
+          Stop-Process -Id $sh.Id -Force -ErrorAction SilentlyContinue
+          Stop-Process -Id $eng.Id -Force -ErrorAction SilentlyContinue
+          if (-not $shellUp) { throw "the updated shell exited within 10s of starting" }
+          Write-Host "reopened: the shell ran for 10s and its own file version is $ver"
+          if ($ver -ne $env:CONTINUUM_VERSION) { throw "the reopened shell says $ver, expected $env:CONTINUUM_VERSION" }
           @(
-            "update path proven: $prevVersion installed -> update check saw $($env:CONTINUUM_VERSION) -> downloaded, signature verified, installer applied -> the machine now reports $after"
+            "update path proven: $prevVersion installed -> update check saw $($env:CONTINUUM_VERSION) -> downloaded, signature verified, installer applied -> the machine reports $after, and the updated shell opens and reports $ver"
           ) | ForEach-Object { $_ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
           exit 0
 
