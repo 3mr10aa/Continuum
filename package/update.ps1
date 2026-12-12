@@ -95,54 +95,44 @@ function Test-FeedSignature {
   }
 }
 
+# One URL, as bytes. WebClient and not HttpClient: Windows PowerShell 5.1 does not load
+# System.Net.Http by itself, so an HttpClient there fails with "cannot find type" on the
+# first machine that is not a build server - which is exactly the machine this runs on.
 function Get-RemoteBytes([string]$url, [int]$seconds) {
-  $client = New-Object System.Net.Http.HttpClient
-  $client.Timeout = [TimeSpan]::FromSeconds($seconds)
+  $wc = New-Object System.Net.WebClient
+  $wc.Headers['User-Agent'] = 'continuum-update'
   try {
-    $resp = $client.GetAsync($url).GetAwaiter().GetResult()
-    if (-not $resp.IsSuccessStatusCode) {
-      throw ("the server answered {0} for {1}" -f [int]$resp.StatusCode, $url)
-    }
-    return $resp.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
+    $task = $wc.DownloadDataTaskAsync($url)
+    if (-not $task.Wait($seconds * 1000)) { throw "no answer from $url within $seconds seconds" }
+    return $task.Result
+  } catch {
+    $inner = $_.Exception
+    while ($inner -and $inner.InnerException) { $inner = $inner.InnerException }
+    throw "could not fetch ${url}: $($inner.Message)"
   } finally {
-    $client.Dispose()
+    $wc.Dispose()
   }
 }
 
-# One file, a progress line, and a refusal unless the SHA-256 and the size match what the
-# signed feed said. Written as .part and renamed only after both checks pass, so a cut-off
-# download can never be left behind looking like an installer.
+# One file, then a refusal unless the SHA-256 and the size match what the signed feed said.
+# Written as .part and renamed only after both checks pass, so a cut-off download can never
+# be left behind looking like an installer.
 function Save-RemoteFile([string]$url, [string]$dest, [string]$sha256, [long]$bytes) {
   $part = "${dest}.part"
   if (Test-Path $part) { Remove-Item $part -Force -ErrorAction SilentlyContinue }
-  $client = New-Object System.Net.Http.HttpClient
-  $client.Timeout = [TimeSpan]::FromHours(2)
-  $stream = $null
-  $file = $null
+  $wc = New-Object System.Net.WebClient
+  $wc.Headers['User-Agent'] = 'continuum-update'
   try {
-    $resp = $client.GetAsync($url, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
-    if (-not $resp.IsSuccessStatusCode) { throw ("the server answered {0} for {1}" -f [int]$resp.StatusCode, $url) }
-    $stream = $resp.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
-    $file = [System.IO.File]::Create($part)
-    $buf = New-Object byte[] 1048576
-    $done = 0
-    $lastpct = -1
-    while (($n = $stream.Read($buf, 0, $buf.Length)) -gt 0) {
-      $file.Write($buf, 0, $n)
-      $done += $n
-      if ($bytes -gt 0) {
-        $pct = [int](100 * $done / $bytes)
-        if ($pct -ne $lastpct -and -not $Script:Quiet) {
-          Write-Host ("`r  {0,3}%   {1} of {2} MB" -f $pct, [int]($done / 1MB), [int]($bytes / 1MB)) -NoNewline
-          $lastpct = $pct
-        }
-      }
-    }
-    if (-not $Script:Quiet) { Write-Host '' }
+    Write-Note ("update: fetching {0} ({1} MB)" -f $url, [math]::Round($bytes / 1MB, 1))
+    $task = $wc.DownloadFileTaskAsync($url, $part)
+    if (-not $task.Wait(900000)) { throw "the download did not finish in 15 minutes" }
+  } catch {
+    $inner = $_.Exception
+    while ($inner -and $inner.InnerException) { $inner = $inner.InnerException }
+    Remove-Item $part -Force -ErrorAction SilentlyContinue
+    throw "could not download ${url}: $($inner.Message)"
   } finally {
-    if ($file) { $file.Close() }
-    if ($stream) { $stream.Close() }
-    $client.Dispose()
+    $wc.Dispose()
   }
   $got = (Get-FileHash -Path $part -Algorithm SHA256).Hash.ToLower()
   $len = (Get-Item $part).Length

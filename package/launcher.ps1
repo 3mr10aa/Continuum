@@ -88,38 +88,30 @@ function StartEngine {
     -PassThru -WindowStyle Minimized -RedirectStandardOutput $engineOut -RedirectStandardError $engineErr
 }
 
-# Fetches one file with a visible progress line and refuses it unless the SHA256 matches.
-# The download goes to .part and is renamed only after the hash check, so a cut-off or
-# tampered download can never be left behind looking like a model.
+# Fetches one file and refuses it unless the SHA256 matches. The download goes to .part and
+# is renamed only after the hash check, so a cut-off or tampered download can never be left
+# behind looking like a model.
+#
+# WebClient, not HttpClient: Windows PowerShell 5.1 does not load System.Net.Http by itself,
+# so an HttpClient here fails with "cannot find type" on a machine that has no developer
+# tools - which is the machine this runs on, and the failure was silent because the console
+# this writes to is hidden.
 function Get-RemoteFile($url, $dest, $sha256, $bytes) {
   $part = "${dest}.part"
   if (Test-Path $part) { Remove-Item $part -Force -ErrorAction SilentlyContinue }
-  $client = New-Object System.Net.Http.HttpClient
-  $client.Timeout = [TimeSpan]::FromHours(3)
-  $stream = $null
-  $file = $null
+  $wc = New-Object System.Net.WebClient
+  $wc.Headers['User-Agent'] = 'continuum-launcher'
   try {
-    $resp = $client.GetAsync($url, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
-    if (-not $resp.IsSuccessStatusCode) { throw "the server answered $([int]$resp.StatusCode) for $url" }
-    $stream = $resp.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
-    $file = [System.IO.File]::Create($part)
-    $buf = New-Object byte[] 1048576
-    $done = 0
-    $lastpct = -1
-    while (($n = $stream.Read($buf, 0, $buf.Length)) -gt 0) {
-      $file.Write($buf, 0, $n)
-      $done += $n
-      $pct = [int](100 * $done / $bytes)
-      if ($pct -ne $lastpct) {
-        Write-Host ("`r  {0,3}%   {1} of {2} MB" -f $pct, [int]($done / 1MB), [int]($bytes / 1MB)) -NoNewline
-        $lastpct = $pct
-      }
-    }
-    Write-Host ''
+    Write-Host ("  fetching {0} ({1} MB)..." -f $url, [math]::Round($bytes / 1MB, 1))
+    $task = $wc.DownloadFileTaskAsync($url, $part)
+    if (-not $task.Wait(3 * 60 * 60 * 1000)) { throw "the download did not finish in three hours" }
+  } catch {
+    $inner = $_.Exception
+    while ($inner -and $inner.InnerException) { $inner = $inner.InnerException }
+    Remove-Item $part -Force -ErrorAction SilentlyContinue
+    throw "could not download ${url}: $($inner.Message)"
   } finally {
-    if ($file) { $file.Close() }
-    if ($stream) { $stream.Close() }
-    $client.Dispose()
+    $wc.Dispose()
   }
   Write-Host 'Checking the hash...'
   $got = (Get-FileHash -Path $part -Algorithm SHA256).Hash.ToLower()

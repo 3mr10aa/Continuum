@@ -27,6 +27,10 @@ on:
         description: "Publish the release (false builds and verifies only)"
         type: boolean
         default: true
+      extra_notes:
+        description: "Extra lines for the release notes (optional)"
+        type: string
+        default: "" 
   push:
     branches: ['ci/installer-updater']
 
@@ -132,6 +136,7 @@ jobs:
         shell: pwsh
     env:
       GH_TOKEN: ${{ github.token }}
+      EXTRA_NOTES: ${{ inputs.extra_notes }}
 
     steps:
       - uses: actions/checkout@v4
@@ -452,13 +457,23 @@ jobs:
 
       - name: The installed app asks the release feed what the latest version is
         run: |
+          $ErrorActionPreference = 'Stop'
           $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
           $out = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dir 'update.ps1') -AppDir $dir -Check -Force 2>&1
           $code = $LASTEXITCODE
+          $text = ($out | Out-String)
           $out | ForEach-Object { Write-Host $_ }
           "update check before publishing exited $code" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-          Write-Host "exit $code (2 is expected here when no setup release is published yet)"
-          exit 0
+          # 0 and 10 are answers: the feed was fetched, its signature verified and the
+          # versions compared. 2 is an error - acceptable only when there is no feed yet
+          # (the very first setup release), and never acceptable when the feed exists,
+          # because an installer whose update check cannot run is exactly what must not ship.
+          if ($code -eq 0 -or $code -eq 10) { Write-Host "the update check answered (exit $code)"; exit 0 }
+          if ($text -match '404|Not Found') {
+            Write-Host "no published feed yet, which is expected before the first setup release"
+            exit 0
+          }
+          throw "the installed app cannot check for updates (exit $code). Nothing was published."
 
       # ---- publish ---------------------------------------------------------------------
       - name: Write and sign the update feed
@@ -510,6 +525,9 @@ jobs:
             "",
             "The app checks this repository's releases for a newer version and installs it. latest.json is the feed it reads, and latest.json.sig is the signature it verifies before running anything."
           ) -join "`n"
+          if ($env:EXTRA_NOTES) {
+            $notes = $notes + "`n`n" + $env:EXTRA_NOTES
+          }
           $notes | Set-Content -Path out/notes.md -Encoding utf8NoBOM
           gh release create $tag --target $env:GITHUB_SHA --title "Continuum $env:CONTINUUM_VERSION - Windows setup" --notes-file out/notes.md `
             "out/Continuum-Setup-$env:CONTINUUM_VERSION.exe" "out/latest.json" "out/latest.json.sig"
