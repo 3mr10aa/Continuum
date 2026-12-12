@@ -284,11 +284,17 @@ jobs:
           # The version this folder is: read by the launcher, by the window, and compared by
           # the update check. Written here so it can never disagree with the build.
           $env:CONTINUUM_VERSION | Set-Content -Path "$app/version.txt" -Encoding ascii -NoNewline
-          # The engine announces its own version from a file inside its package. It is written
-          # here, from the same single number, so the window, the installer, version.txt, the
-          # update feed and /v1/health cannot disagree - and pyproject.toml's metadata is not
-          # consulted by anything that ships.
-          $env:CONTINUUM_VERSION | Set-Content -Path "$app/continuum_mcp/version.txt" -Encoding ascii -NoNewline
+          # One number, one file: {app}\version.txt. Nothing else in the payload carries a
+          # version of its own, so the window, the installer, the update check and /v1/health
+          # all read this one file. If a second copy ever appears in the payload, this fails.
+
+          $stray = @()
+          foreach ($where in @($app, (Join-Path $app 'continuum_mcp'), (Join-Path $app 'continuum_tokens'), (Join-Path $app 'autodesk_mcp'))) {
+            if (-not (Test-Path $where)) { continue }
+            $stray += @(Get-ChildItem $where -File -Filter 'version.txt' -ErrorAction SilentlyContinue | Where-Object { $_.FullName -ne (Join-Path $app 'version.txt') })
+          }
+          if ($stray.Count -gt 0) { throw ("the payload carries a second version file: " + (($stray | ForEach-Object { $_.FullName }) -join ', ')) }
+          Write-Host "version: $app\version.txt carries $((Get-Content "$app/version.txt" -Raw).Trim()), and it is the only version file in the payload"
 
           $zip = 'py-embed.zip'
           Invoke-WebRequest -Uri "https://www.python.org/ftp/python/$env:PY_VER/python-$env:PY_VER-embed-amd64.zip" -OutFile $zip
@@ -563,9 +569,11 @@ jobs:
           if ($h.StatusCode -ne 200) { throw "the opened app's engine answered /v1/health with $($h.StatusCode)" }
           $body1 = $h.Content | ConvertFrom-Json
           Write-Host "GET /v1/health says the engine's own version is $($body1.version)"
-          if ([string]$body1.version -ne $env:CONTINUUM_VERSION) {
-            throw "the engine announces $($body1.version) while this build is $($env:CONTINUUM_VERSION)"
+          $txtVersion = (Get-Content (Join-Path $dir 'version.txt') -Raw).Trim()
+          if ([string]$body1.version -ne $txtVersion) {
+            throw "the engine announces $($body1.version) while the installed version.txt says $txtVersion"
           }
+          Write-Host "the engine's version and {app}\version.txt agree: $txtVersion"
           Start-Sleep -Seconds 10
           $h2 = Invoke-WebRequest -Uri "$($s.endpoint)/v1/health" -Headers @{ Authorization = "Bearer $($s.token)" } -UseBasicParsing -TimeoutSec 10
           Write-Host "GET /v1/health again, 10s after the window opened -> $($h2.StatusCode)"
