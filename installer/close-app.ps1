@@ -19,14 +19,20 @@ param(
 
 $ErrorActionPreference = 'Continue'
 $root = $AppDir.TrimEnd('\') + '\'
+# The setup itself lives in {app}\updates, so "everything under the app folder" would include
+# the process doing the closing. The downloaded installers are never the app.
+$updates = Join-Path $AppDir 'updates'
 
 function Get-AppProcess {
   $found = @()
   foreach ($proc in @(Get-Process -ErrorAction SilentlyContinue)) {
+    if ($proc.Id -eq $PID) { continue }
     $path = $null
     try { $path = $proc.Path } catch { $path = $null }
     if (-not $path) { continue }
-    if ($path.StartsWith($root, 'OrdinalIgnoreCase')) { $found += $proc }
+    if (-not $path.StartsWith($root, 'OrdinalIgnoreCase')) { continue }
+    if ($path.StartsWith($updates, 'OrdinalIgnoreCase')) { continue }
+    $found += $proc
   }
   return $found
 }

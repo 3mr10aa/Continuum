@@ -116,12 +116,18 @@ function Set-LogFile([string]$dir) {
 # never returned here: the update must not end someone else's work.
 function Get-RunningApp([string]$dir) {
   $root = $dir.TrimEnd('\') + '\'
+  # {app}\updates holds the downloaded installers, and a setup running from there is the one
+  # that will do the work - not a copy of the app to close.
+  $updates = Join-Path $dir 'updates'
   $found = @()
   foreach ($proc in @(Get-Process -ErrorAction SilentlyContinue)) {
+    if ($proc.Id -eq $PID) { continue }
     $path = $null
     try { $path = $proc.Path } catch { $path = $null }
     if (-not $path) { continue }
-    if ($path.StartsWith($root, 'OrdinalIgnoreCase')) { $found += $proc }
+    if (-not $path.StartsWith($root, 'OrdinalIgnoreCase')) { continue }
+    if ($path.StartsWith($updates, 'OrdinalIgnoreCase')) { continue }
+    $found += $proc
   }
   return $found
 }
