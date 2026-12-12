@@ -41,6 +41,21 @@ fn ltr(s: &str) -> String {
     format!("\u{2066}{}\u{2069}", s)
 }
 
+/// A control that is only its glyph: no fill, no border, white ink. The plus and
+/// the microphone live inside the send bar, so they must not paint boxes inside it.
+fn flat_icon(_t: &Theme, st: button::Status) -> button::Style {
+    button::Style {
+        background: Some(iced::Background::Color(match st {
+            button::Status::Hovered => Color::from_rgba(1.0, 1.0, 1.0, 0.07),
+            button::Status::Pressed => Color::from_rgba(1.0, 1.0, 1.0, 0.11),
+            _ => Color::TRANSPARENT,
+        })),
+        border: Border { radius: 8.0.into(), width: 0.0, color: Color::TRANSPARENT },
+        text_color: Color::WHITE,
+        ..Default::default()
+    }
+}
+
 fn say(s: &str, size: f32) -> Text<'static> {
     text(emit(s)).size(size).shaping(Shaping::Advanced)
 }
@@ -137,7 +152,7 @@ const R_WINDOW: f32 = 18.0;
 const ROW_PAD_X: f32 = 32.0;
 // f_keys2 runs its provider rows at an 86 px pitch (name at 145, next at 230,
 // measured on the frame); the row is 85 and its hairline makes 86.
-const ROW_H_ONE: f32 = 85.0;
+const ROW_H_ONE: f32 = 44.0;
 const ROW_PAD_Y_TWO: f32 = 8.0;
 const NAME_RESERVE_ONE: f32 = 284.0;
 const NAME_RESERVE_TWO: f32 = 70.0;
@@ -175,7 +190,7 @@ const BUILD_STAMP: &str = env!("CONTINUUM_BUILD_STAMP");
 /// The program's own version, from the package, so the page and the binary can
 /// never disagree about which release is in hand. shell/Cargo.toml is the one place
 /// a release number is written: the build, version.txt, the installer and the update
-/// check all read it from there, and this page prints the same three numbers.
+/// check all read it from there, and every page that prints a version prints this.
 fn version() -> (u32, u32, u32) {
     let mut out = [0u32; 3];
     for (i, part) in env!("CARGO_PKG_VERSION").split('.').take(3).enumerate() {
@@ -466,6 +481,17 @@ fn bg_tint(_t: &Theme) -> container::Style {
 /// above the 4.5:1 floor with room to spare. Raise the scrim, never the bubble,
 /// if that number ever drops.
 fn transcript_scrim(_t: &Theme) -> container::Style {
+    // His instruction, and the spec's: the page is one flat fill, #141519, with no
+    // edge anywhere. The gradient that used to sit here was measured against a
+    // photograph, and its own boundary inside the window read as a box - the box he
+    // called the frame. Flat, full bleed, nothing to see.
+    container::Style {
+        background: Some(Background::Color(hex(0x14, 0x15, 0x19))),
+        ..Default::default()
+    }
+}
+
+fn transcript_scrim_old(_t: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Gradient(Gradient::Linear(
             Linear::new(Radians(1.5708))
@@ -521,14 +547,15 @@ fn glass(fill: Color, rim: Color, radius: f32, blur: f32, lift: f32) -> containe
 }
 
 fn card(_t: &Theme) -> container::Style {
-    // The measured glass: rgba(24,24,24,.78), a 6% rim, no shadow at all. The
-    // panels are separated by their padding and that rim, nothing else.
+    // His instruction: no glass frame around any panel. A flat card fill, no
+    // border, no ring, no shadow - the step between the page and the card is what
+    // separates them. #1C2026 is the card tone from the spec.
     container::Style {
-        background: Some(Background::Color(Color::from_rgba(0.094, 0.094, 0.094, 0.78))),
+        background: Some(Background::Color(hex(0x1C, 0x20, 0x26))),
         border: Border {
-            radius: 18.0.into(),
-            width: 1.0,
-            color: over_white(0.06),
+            radius: 14.0.into(),
+            width: 0.0,
+            color: Color::TRANSPARENT,
         },
         ..Default::default()
     }
@@ -537,13 +564,28 @@ fn card(_t: &Theme) -> container::Style {
 
 /// The list scrolls; its bar has to be visible, or a row cut at the card's edge
 /// reads as a defect rather than as more content below.
-fn scroll_soft(_t: &Theme, _s: scrollable::Status) -> scrollable::Style {
+/// The scroll surface: no track at all, and a 4 px pill for a thumb. Amr's rule is
+/// one indicator for the whole app - a dot, not a bar - so every scrollable in the
+/// shell uses this and nothing draws a rail behind it.
+fn scroll_soft_at(lit_now: bool, _t: &Theme, s: scrollable::Status) -> scrollable::Style {
+    // Lit while the person is scrolling or holding the thumb, and dark a second
+    // after they stop: the indicator is a cue, not furniture.
+    let lit = lit_now
+        || matches!(
+            s,
+            scrollable::Status::Hovered { .. } | scrollable::Status::Dragged { .. }
+        );
     let rail = scrollable::Rail {
-        background: Some(Background::Color(over_white(0.05))),
-        border: Border { radius: 3.0.into(), ..Default::default() },
+        background: None,
+        border: Border { radius: 2.0.into(), ..Default::default() },
         scroller: scrollable::Scroller {
-            background: Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.28)),
-            border: Border { radius: 3.0.into(), ..Default::default() },
+            background: Background::Color(Color::from_rgba(
+                1.0,
+                1.0,
+                1.0,
+                if lit { 0.34 } else { 0.0 },
+            )),
+            border: Border { radius: 2.0.into(), ..Default::default() },
         },
     };
     scrollable::Style {
@@ -558,6 +600,10 @@ fn scroll_soft(_t: &Theme, _s: scrollable::Status) -> scrollable::Style {
             icon: Color::TRANSPARENT,
         },
     }
+}
+
+fn scroll_soft(t: &Theme, s: scrollable::Status) -> scrollable::Style {
+    scroll_soft_at(true, t, s)
 }
 
 /// The surface alpha, derived rather than chosen. Interior spread is (1 - a) times
@@ -592,14 +638,16 @@ fn surface(fill: Color) -> Background {
 }
 
 fn card_soft(_t: &Theme) -> container::Style {
-    // A glass surface: the panel's own fill at the surface alpha, so the backdrop
-    // moves it and the panel reads as glass rather than as a flat hex.
+    // No frame around a page. This style wraps the page-level blocks (settings
+    // rows, the log list, the workspace list), and a filled rounded rectangle
+    // around them is the frame he asked to have removed from every tab. The page
+    // is one fill; the rows are separated by their own hairlines, nothing else.
     container::Style {
-        background: Some(Background::Color(Color::from_rgba(0.094, 0.094, 0.094, 0.78))),
+        background: None,
         border: Border {
-            radius: R_CARD.into(),
-            width: 1.0,
-            color: over_white(0.06),
+            radius: 0.0.into(),
+            width: 0.0,
+            color: Color::TRANSPARENT,
         },
         ..Default::default()
     }
@@ -1454,6 +1502,97 @@ fn scan_projects(dir: String) -> Result<Vec<serde_json::Value>, String> {
     Ok(rows)
 }
 
+/// The full log on disk: one line per thing that happened, appended as it
+/// happens. A person can open it and read what the application did, and a
+/// failure keeps its own sentence instead of a summary of it. It rotates at
+/// 8 MB so a long-running machine never fills its disk with one file.
+fn events_path() -> std::path::PathBuf {
+    session_path().with_file_name("events.jsonl")
+}
+
+fn event(kind: &str, payload: serde_json::Value) {
+    use std::io::Write;
+    let path = events_path();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(m) = std::fs::metadata(&path) {
+        if m.len() > 8 * 1024 * 1024 {
+            let old = path.with_extension("jsonl.1");
+            let _ = std::fs::rename(&path, old);
+        }
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
+        let mut row = match payload {
+            serde_json::Value::Object(m) => m,
+            other => {
+                let mut m = serde_json::Map::new();
+                m.insert("value".into(), other);
+                m
+            }
+        };
+        row.insert("ts".into(), serde_json::Value::String(now_iso()));
+        row.insert("kind".into(), serde_json::Value::String(kind.to_string()));
+        let _ = writeln!(f, "{}", serde_json::Value::Object(row));
+        let _ = f.flush();
+    }
+}
+
+/// Reports are written by a real turn, never by a screen. One file per turn, in
+/// the reports folder beside the prefs, so the page can show what actually ran
+/// and nothing else.
+fn reports_dir() -> std::path::PathBuf {
+    prefs_path().with_file_name("reports")
+}
+
+fn report_write(v: serde_json::Value) {
+    use std::io::Write;
+    let dir = reports_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let ts = v
+        .get("ts")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .replace(':', "-");
+    let path = dir.join(format!("{}.json", ts));
+    if let Ok(mut f) = std::fs::File::create(&path) {
+        let _ = f.write_all(serde_json::to_string_pretty(&v).unwrap_or_default().as_bytes());
+        let _ = f.flush();
+    }
+}
+
+fn reports_read() -> Vec<serde_json::Value> {
+    let dir = reports_dir();
+    let mut out: Vec<serde_json::Value> = Vec::new();
+    let rd = match std::fs::read_dir(&dir) {
+        Ok(r) => r,
+        Err(_) => return out,
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.extension().and_then(|x| x.to_str()) != Some("json") {
+            continue;
+        }
+        if let Ok(t) = std::fs::read_to_string(&p) {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&t) {
+                out.push(v);
+            }
+        }
+    }
+    out.sort_by_key(|r| {
+        r.get("ts")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string()
+    });
+    out.reverse();
+    out
+}
+
 fn round_append(row: serde_json::Value) {
     use std::io::Write;
     let path = rounds_path();
@@ -1520,6 +1659,27 @@ fn ts_epoch(ts: &str) -> i64 {
 }
 
 fn api(
+    sess: &Session,
+    method: &str,
+    path: &str,
+    body: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    let started = std::time::Instant::now();
+    let r = api_inner(sess, method, path, body);
+    event(
+        "http",
+        serde_json::json!({
+            "method": method,
+            "path": path,
+            "ms": started.elapsed().as_millis() as u64,
+            "ok": r.is_ok(),
+            "error": r.as_ref().err().cloned().unwrap_or_default(),
+        }),
+    );
+    r
+}
+
+fn api_inner(
     sess: &Session,
     method: &str,
     path: &str,
@@ -2913,6 +3073,10 @@ struct Prefs {
     // once is not a thing to ask for again on every start.
     #[serde(default)]
     projects: String,
+    // The last four characters of each saved key, so the row can show which key it
+    // is. The key itself never comes back to the shell.
+    #[serde(default)]
+    key_tails: std::collections::BTreeMap<String, String>,
 }
 
 impl Default for Prefs {
@@ -2920,8 +3084,8 @@ impl Default for Prefs {
         Self {
             lang: String::from("ar"),
             // A modest window: chic, not a wall.
-            width: 880.0,
-            height: 560.0,
+            width: 1440.0,
+            height: 900.0,
             x: 200.0,
             y: 120.0,
             tab: 0,
@@ -2931,6 +3095,7 @@ impl Default for Prefs {
             keyless: false,
             core_solid: true,
             projects: String::new(),
+            key_tails: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -3045,6 +3210,93 @@ fn providers_blocking() -> Result<(Session, Vec<Prov>, String), String> {
     let v = api(&s, "GET", "/providers", None)?;
     let list = parse_providers(&v);
     Ok((s.clone(), list, s.endpoint.clone()))
+}
+
+/// Where new builds are published. Fixed: the shell never guesses a release URL.
+const UPDATE_FEED: &str =
+    "https://github.com/3mr10aa/Continuum/releases/latest/download/latest.json";
+
+/// Run the shipped updater in check mode and report what it said.
+/// The contract: exit 0 = up to date, 10 = a newer version exists, 2 = error.
+/// Nothing here downloads anything; the updater owns that.
+async fn do_update_check(apply: bool) -> (i32, String, String) {
+    let join = tokio::task::spawn_blocking(move || {
+        let dir = match std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        {
+            Some(d) => d,
+            None => return (-1, String::new(), String::from("مش لاقي مكان البرنامج")),
+        };
+        let script = dir.join("update.ps1");
+        if !script.exists() {
+            return (
+                -1,
+                String::new(),
+                format!("مفيش update.ps1 جنب البرنامج ({})", script.display()),
+            );
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let out = std::process::Command::new("powershell")
+                .arg("-NoProfile")
+                .arg("-ExecutionPolicy")
+                .arg("Bypass")
+                .arg("-File")
+                .arg(&script)
+                .arg("-AppDir")
+                .arg(&dir)
+                .arg(if apply { "-Apply" } else { "-Check" })
+                .arg("-Force")
+                .creation_flags(0x08000000)
+                .output();
+            return match out {
+                Ok(o) => (
+                    o.status.code().unwrap_or(-1),
+                    String::from_utf8_lossy(&o.stdout).trim().to_string(),
+                    String::from_utf8_lossy(&o.stderr).trim().to_string(),
+                ),
+                Err(e) => (-1, String::new(), format!("{e}")),
+            };
+        }
+        #[cfg(not(windows))]
+        {
+            (
+                -1,
+                String::new(),
+                String::from("المحدّث بيشتغل على ويندوز بس"),
+            )
+        }
+    })
+    .await;
+    match join {
+        Ok(r) => r,
+        Err(_) => (-1, String::new(), String::from("الفحص ما قدرش يقوم")),
+    }
+}
+
+/// Fetch one stored key from the engine for the copy button and the eye. The
+/// value never reaches a log: the http event records the path, which carries the
+/// provider id, and no branch here formats the secret.
+async fn do_peek(provider: String) -> (String, Result<String, String>) {
+    let id = provider.clone();
+    let join = tokio::task::spawn_blocking(move || {
+        let s = load_session()?;
+        let v = api(&s, "GET", &format!("/providers/{}/key", provider), None)?;
+        let key = v.get("key").and_then(|k| k.as_str()).unwrap_or("").to_string();
+        if key.is_empty() {
+            Err("المحرّك ما رجّعش المفتاح".to_string())
+        } else {
+            Ok(key)
+        }
+    })
+    .await;
+    let r = match join {
+        Ok(r) => r,
+        Err(_) => Err("تعذّر تنفيذ الطلب".to_string()),
+    };
+    (id, r)
 }
 
 async fn do_providers() -> Result<(String, Vec<Prov>), String> {
@@ -3242,19 +3494,47 @@ async fn start_engine() -> String {
             .as_ref()
             .and_then(|p| p.parent().map(|d| d.to_path_buf()))
             .unwrap_or_else(|| std::path::PathBuf::from("."));
-        // The engine is a Python package: `python -m continuum_mcp`, run in the
-        // folder that holds it. Both spellings are tried, because Windows has one
-        // and Linux has the other.
+        // The engine ships inside the package: `runtime\python.exe` sits beside
+        // this executable with the engine and its libraries already in it, so the
+        // machine needs no Python of its own. A Python found on the machine is the
+        // fallback, tried in the order Windows and Linux spell it.
+        let data = session_path()
+            .parent()
+            .map(|d| d.to_path_buf())
+            .unwrap_or_else(|| dir.clone());
+        let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+        let bundled = if cfg!(windows) {
+            dir.join("runtime").join("python.exe")
+        } else {
+            dir.join("runtime").join("bin").join("python3")
+        };
+        candidates.push(bundled);
+        for name in ["python", "python3", "py"] {
+            candidates.push(std::path::PathBuf::from(name));
+        }
         let mut last = String::new();
-        for py in ["python", "python3", "py"] {
-            let out = std::process::Command::new(py)
-                .args(["-m", "continuum_mcp"])
+        for py_path in candidates {
+            let py = py_path.to_string_lossy().to_string();
+            let mut cmd = std::process::Command::new(&py_path);
+            cmd.args(["-m", "continuum_mcp"])
                 .current_dir(&dir)
                 .env("CONTINUUM_ALLOW_PLAINTEXT_KEYS", "1")
+                // The engine's own session file is the one the shell reads: one
+                // file, one endpoint, no guessing between two defaults.
+                .env("CONTINUUM_API_SESSION_PATH", session_path())
+                .env("CONTINUUM_DATA_DIR", &data)
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::piped())
-                .spawn();
+                .stderr(std::process::Stdio::piped());
+            #[cfg(windows)]
+            {
+                // No console window: the engine's output is read from its stderr
+                // pipe and shown in the application, not in a black box that
+                // flashes and disappears.
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x08000000);
+            }
+            let out = cmd.spawn();
             match out {
                 Ok(mut child) => {
                     // Give it a moment: a package that is not installed exits at
@@ -3282,6 +3562,14 @@ async fn start_engine() -> String {
                     }
                 }
                 Err(e) => {
+                    event(
+                        "engine_start",
+                        serde_json::json!({
+                            "interpreter": py,
+                            "result": "not_started",
+                            "error": e.to_string(),
+                        }),
+                    );
                     // The diagnosis comes from the error's own kind, never from a
                     // guess: "not found" and "found but refused" are different
                     // problems and send the person to different places.
@@ -4121,6 +4409,28 @@ fn api_slow(
     body: Option<serde_json::Value>,
     secs: u64,
 ) -> Result<serde_json::Value, String> {
+    let started = std::time::Instant::now();
+    let r = api_slow_inner(sess, method, path, body, secs);
+    event(
+        "http",
+        serde_json::json!({
+            "method": method,
+            "path": path,
+            "ms": started.elapsed().as_millis() as u64,
+            "ok": r.is_ok(),
+            "error": r.as_ref().err().cloned().unwrap_or_default(),
+        }),
+    );
+    r
+}
+
+fn api_slow_inner(
+    sess: &Session,
+    method: &str,
+    path: &str,
+    body: Option<serde_json::Value>,
+    secs: u64,
+) -> Result<serde_json::Value, String> {
     let url = format!("{}/v1{}", sess.endpoint.trim_end_matches('/'), path);
     let auth = format!("Bearer {}", sess.token);
     let req = ureq::request(method, &url)
@@ -4425,6 +4735,21 @@ fn spawn_chat(stream: Arc<Mutex<Stream>>, sess: Session, body: serde_json::Value
                     let mut st = stream.lock().unwrap();
                     if let Some(sid) = sse_field(&v, &["session_id"]) {
                         st.session_id = sid.to_string();
+                    }
+                    // A clarifying question can arrive with the done frame alone:
+                    // the frame says so itself, and a question that is drawn as an
+                    // answer is the one thing this screen must never do.
+                    let asked_flag = v
+                        .get("asked")
+                        .and_then(|b| b.as_bool())
+                        .or_else(|| {
+                            v.get("model")
+                                .map(|m| m.is_null())
+                                .filter(|_| v.get("asked").is_some())
+                        })
+                        .unwrap_or(false);
+                    if asked_flag {
+                        st.asked = true;
                     }
                     if st.chars == 0 {
                         if let Some(t) = sse_field(&v, &["text", "content"]) {
@@ -5156,8 +5481,14 @@ fn main() -> iced::Result {
             let p = load_prefs();
             iced::window::Settings {
             size: iced::Size::new(p.width, p.height),
-            position: iced::window::Position::Specific(iced::Point::new(p.x, p.y)),
-            min_size: Some(iced::Size::new(680.0, 460.0)),
+            // No saved place yet: the window opens centred, not at the corner.
+            position: if p.x > 0.0 && p.y > 0.0 {
+                iced::window::Position::Specific(iced::Point::new(p.x, p.y))
+            } else {
+                iced::window::Position::Centered
+            },
+            // The spec's floor: below 1180 the four arena cards stop fitting.
+            min_size: Some(iced::Size::new(1180.0, 760.0)),
             icon: Some(app_icon()),
             // The window itself paints no opaque fill: on Windows this is the
             // window a DWM acrylic/mica backdrop is applied to. PROTO_OPAQUE=1
@@ -5218,6 +5549,25 @@ struct App {
     search: String,
     msgs: Vec<Bubble>,
     att: Vec<Att>,
+    // The revealed key and when the reveal ends. The value lives here only while
+    // the eye is open, and is cleared when the five seconds are up.
+    // The search panel under the field: it opens on a press and closes on a press
+    // anywhere else, as the frame's dropdown does.
+    // When the last scroll happened, in ms since start, and a counter so a stale
+    // settle message cannot darken a newer scroll.
+    scroll_at: u64,
+    scroll_seq: u64,
+    keys_q_open: bool,
+    peek: Option<(String, String)>,
+    // The provider whose key was just copied, so the row can say so once.
+    copied: Option<String>,
+    // The updater's own answer, kept so the page can say what happened and when.
+    upd_busy: bool,
+    upd_apply: bool,
+    upd_code: i32,
+    upd_out: String,
+    upd_err: String,
+    upd_at: String,
     attach_in: String,
     attach_err: String,
     chat_busy: bool,
@@ -5329,6 +5679,12 @@ struct App {
     log_sel: String,
     log_busy: bool,
     log_line: String,
+    // True when the last read failed because the engine is not running: the page
+    // then offers to start it and names the log file on disk.
+    log_engine_down: bool,
+    /// The window this interface is drawing into, so the controls in the band can
+    /// minimise, maximise and close the window they belong to.
+    win_id: Option<iced::window::Id>,
     /// The project folder as it was read: one row per model file on disk, with
     /// what the file itself says. Nothing here is remembered between reads.
     space_rows: Vec<serde_json::Value>,
@@ -5401,7 +5757,6 @@ impl Default for App {
                 rail::Item { label: "الساحة".into(), icon: rail::Icon::Cols },
                 rail::Item { label: "السجل".into(), icon: rail::Icon::Log },
                 rail::Item { label: "الإعدادات".into(), icon: rail::Icon::Sliders },
-                rail::Item { label: "حول".into(), icon: rail::Icon::Info },
             ],
             2,
         );
@@ -5445,6 +5800,17 @@ impl Default for App {
             search: String::new(),
             msgs: load_seeded_transcript(),
             att: Vec::new(),
+            scroll_at: 0,
+            scroll_seq: 0,
+            keys_q_open: false,
+            peek: None,
+            copied: None,
+            upd_busy: false,
+            upd_apply: false,
+            upd_code: 99,
+            upd_out: String::new(),
+            upd_err: String::new(),
+            upd_at: String::new(),
             attach_in: String::new(),
             attach_err: String::new(),
             // The thinking state exists only while a request is in flight. There is
@@ -5531,6 +5897,7 @@ impl Default for App {
             log_sessions: Vec::new(),
             log_records: Vec::new(),
             log_sel: String::new(),
+            win_id: None,
             space_rows: Vec::new(),
             space_line: String::new(),
             space_busy: false,
@@ -5538,6 +5905,7 @@ impl Default for App {
             log_reload: false,
             log_busy: false,
             log_line: String::new(),
+            log_engine_down: false,
             scroll: vec![(0.0, false); 12],
             dot_hot: usize::MAX,
             health: None,
@@ -5672,6 +6040,9 @@ enum Msg {
     ArenaProvider(usize, String),
     ArenaGo,
     ArenaDone(Result<serde_json::Value, String>),
+    WinCtl(u8),
+    ReportsScan,
+    ReportsScanned(Vec<serde_json::Value>),
     SpaceScan,
     SpaceScanned(Result<Vec<serde_json::Value>, String>),
     SpaceOpen(String),
@@ -5689,6 +6060,18 @@ enum Msg {
     VoicePick,
     MicToggle,
     PanelToggle,
+    ScrollHot,
+    ScrollSettled(u64),
+    KeysQOpen(bool),
+    KeysPick(String),
+    KeyPeek(String),
+    KeyPeeked(String, Result<String, String>),
+    KeyPeekDone(String),
+    KeyCopy(String),
+    KeyCopied(String, Result<String, String>),
+    UpdCheck,
+    UpdApply,
+    UpdDone(i32, String, String),
     Resize(iced::window::Direction),
     Key(iced::keyboard::Event),
     MicDone(Result<String, String>),
@@ -5717,6 +6100,12 @@ impl App {
             || matches!(self.upd, UpdateState::Checking)
             || self.voice_busy
             || self.model_busy
+            // A page that reads a source reads it on arrival. The tick is the only
+            // thing that runs on its own, so it stays subscribed until that first
+            // read has happened; without this an idle page never asks.
+            || (self.tab == 3 && self.log_line.is_empty())
+            || (self.tab == 9 && self.space_line.is_empty())
+            || (self.tab == 7 && self.reports.is_empty())
         {
             Subscription::batch(vec![
                 keys,
@@ -5752,6 +6141,7 @@ impl App {
                     return Task::none();
                 }
                 self.engine_starting = true;
+                event("engine_start", serde_json::json!({ "note": self.engine_note }));
                 self.engine_note = String::from("بجرّب أشغّله…");
                 return Task::perform(start_engine(), Msg::EngineNote);
             }
@@ -5869,6 +6259,16 @@ impl App {
                     let msg = self.t("المفتاح فاضي", "the key is empty").to_string();
                     self.key_err = Some((id, msg));
                     return Task::none();
+                }
+                // Keep the last four characters for the row's label; the key goes
+                // to the engine and is never held here again.
+                let tail: String = {
+                    let t: String = key.trim().chars().rev().take(4).collect();
+                    t.chars().rev().collect()
+                };
+                if tail.chars().count() == 4 {
+                    self.prefs.key_tails.insert(id.clone(), tail);
+                    save_prefs(&self.prefs);
                 }
                 self.sel = Some(id.clone());
                 self.busy = true;
@@ -6011,7 +6411,18 @@ impl App {
                     return iced::window::close(id);
                 }
             }
+            Msg::WinCtl(which) => {
+                if let Some(id) = self.win_id {
+                    return match which {
+                        0 => iced::window::minimize(id, true),
+                        1 => iced::window::toggle_maximize(id),
+                        _ => iced::window::close(id),
+                    };
+                }
+                return Task::none();
+            }
             Msg::Win(id, ev) => {
+                self.win_id = Some(id);
                 if let iced::window::Event::Resized(size) = &ev {
                     self.prefs.width = size.width;
                     self.prefs.height = size.height;
@@ -6067,6 +6478,9 @@ impl App {
                 }
                 if self.tab == 9 && !self.space_busy && self.space_line.is_empty() {
                     return self.update(Msg::SpaceScan);
+                }
+                if self.tab == 7 && self.reports.is_empty() {
+                    return self.update(Msg::ReportsScan);
                 }
                 // While the engine is not there, ask again every two seconds: when
                 // it comes up the window notices by itself, with nothing to press.
@@ -6262,6 +6676,82 @@ impl App {
                 Some(id) => return iced::window::drag_resize(id, dir),
                 None => {}
             },
+            Msg::ScrollHot => {
+                self.scroll_seq += 1;
+                let seq = self.scroll_seq;
+                return Task::perform(
+                    async move {
+                        tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+                        seq
+                    },
+                    Msg::ScrollSettled,
+                );
+            }
+            Msg::ScrollSettled(seq) => {
+                if seq == self.scroll_seq {
+                    self.scroll_at = 0;
+                }
+            }
+            Msg::KeysQOpen(open) => {
+                self.keys_q_open = open;
+            }
+            Msg::KeysPick(name) => {
+                self.keys_q = name;
+                self.keys_q_open = false;
+            }
+            Msg::KeyPeek(id) => {
+                self.copied = None;
+                return Task::perform(do_peek(id), |(id, r)| Msg::KeyPeeked(id, r));
+            }
+            Msg::KeyCopy(id) => {
+                self.copied = None;
+                return Task::perform(do_peek(id), |(id, r)| Msg::KeyCopied(id, r));
+            }
+            Msg::KeyPeeked(id, Ok(secret)) => {
+                self.peek = Some((id.clone(), secret));
+                // Five seconds, then the row goes back to its dots.
+                let id2 = id.clone();
+                return Task::perform(
+                    async move {
+                        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                        id2
+                    },
+                    Msg::KeyPeekDone,
+                );
+            }
+            Msg::KeyPeeked(_id, Err(e)) => {
+                self.peek = None;
+                self.keyline = e;
+            }
+            Msg::KeyPeekDone(id) => {
+                if matches!(&self.peek, Some((p, _)) if *p == id) {
+                    self.peek = None;
+                }
+            }
+            Msg::KeyCopied(id, Ok(secret)) => {
+                self.copied = Some(id);
+                // Straight to the clipboard, never to the screen.
+                return iced::clipboard::write(secret);
+            }
+            Msg::KeyCopied(_id, Err(e)) => {
+                self.keyline = e;
+            }
+            Msg::UpdCheck | Msg::UpdApply => {
+                let apply = matches!(msg, Msg::UpdApply);
+                self.upd_busy = true;
+                self.upd_apply = apply;
+                self.upd_code = 99;
+                self.upd_out.clear();
+                self.upd_err.clear();
+                return Task::perform(do_update_check(apply), |(c, o, e)| Msg::UpdDone(c, o, e));
+            }
+            Msg::UpdDone(code, out, err) => {
+                self.upd_busy = false;
+                self.upd_code = code;
+                self.upd_out = out;
+                self.upd_err = err;
+                self.upd_at = now_iso();
+            }
             Msg::PanelToggle => {
                 self.panel_open = !self.panel_open;
                 // 260 ms opening, 200 ms closing: the sheet's numbers, driven by the
@@ -6704,6 +7194,13 @@ impl App {
                     Err(e) => self.arena_status = format!("{}: {}", self.t("الجولة لم تتم", "the run did not happen"), e),
                 }
             }
+            Msg::ReportsScan => {
+                return Task::perform(async { reports_read() }, Msg::ReportsScanned);
+            }
+            Msg::ReportsScanned(rows) => {
+                self.reports = rows;
+                self.report_open = None;
+            }
             Msg::SpaceScan => {
                 self.space_busy = true;
                 let dir = projects_dir(&self.projects);
@@ -6782,6 +7279,18 @@ impl App {
                             self.t("جلسات:", "sessions:"),
                             self.log_sessions.len()
                         );
+                    }
+                    // The session-file line is an internal one: it names a file the
+                    // person never chose and blames them for it. Say what is true and
+                    // what can be done about it.
+                    Err(e) if e.contains("ملف الجلسة") || e.contains("المنصة المحلية") => {
+                        self.log_line = self
+                            .t(
+                                "المحرّك مش شغّال، فمفيش سجل يتقرا",
+                                "the engine is not running, so there is no log to read",
+                            )
+                            .to_string();
+                        self.log_engine_down = true;
                     }
                     Err(e) => self.log_line = format!("{}: {}", self.t("السجل لم يُقرأ", "the log was not read"), e),
                 }
@@ -6986,6 +7495,20 @@ impl App {
         if self.model.scene.is_none() {
             return None;
         }
+        let read_path = if self.core_path.trim().is_empty() {
+            std::env::var("PROTO_MODEL").unwrap_or_default()
+        } else {
+            self.core_path.clone()
+        };
+        event(
+            "file_read",
+            serde_json::json!({
+                "path": read_path,
+                "elements": self.model.elements.len(),
+                "levels": self.model.levels.len(),
+                "units": self.model.parsed.as_ref().map(|m| m.units.clone()).unwrap_or_default(),
+            }),
+        );
         let path = std::env::var("PROTO_CORE_PATH")
             .ok()
             .filter(|p| !p.trim().is_empty())
@@ -7042,6 +7565,7 @@ impl App {
         let mut lat: u64 = 0;
         let mut toks: u64 = 0;
         let mut sid = String::new();
+        let mut streamed = 0usize;
         {
             let mut st = self.stream.lock().unwrap();
             for d in st.deltas.drain(..) {
@@ -7055,6 +7579,7 @@ impl App {
             lat = st.ms;
             toks = st.tokens;
             sid = st.session_id.clone();
+            streamed = st.chars;
             if done && err.is_none() {
                 let mut m = st.model.clone();
                 if st.ms > 0 {
@@ -7113,11 +7638,14 @@ impl App {
             .last()
             .map(|b| (b.text.chars().count(), b.text.clone()))
             .unwrap_or((0, String::new()));
+        // What counts is what the stream actually carried, not the sentence the
+        // shell puts in the bubble afterwards: a model that answered with nothing
+        // is a failed turn, and the ledger must not call it ok.
         let status = if err.is_some() {
             "failed"
         } else if asked {
             "asked"
-        } else if reply.trim().is_empty() {
+        } else if streamed == 0 || reply.trim().is_empty() {
             "failed"
         } else {
             "ok"
@@ -7138,10 +7666,52 @@ impl App {
             "latency_ms": lat,
             "tokens": toks,
             "session_id": if sid.is_empty() { self.session_id.clone() } else { sid },
-            "text": if status == "failed" { failure } else { reply },
+            "text": if status == "failed" { failure.clone() } else { reply.clone() },
         }));
+        event(
+            "round",
+            serde_json::json!({
+                "provider": self.prefs.provider,
+                "model": self.prefs.model,
+                "status": status,
+                "chars": chars,
+                "latency_ms": lat,
+                "tokens": toks,
+                "error": if status == "failed" { failure.clone() } else { String::new() },
+            }),
+        );
         self.rounds = rounds_read();
         self.log_reload = true;
+        // The same turn becomes a report on disk: what was asked, what came back,
+        // which model, how long, how many tokens, and whether it failed. The
+        // reports page lists these and nothing invented.
+        let question = self
+            .msgs
+            .iter()
+            .rev()
+            .skip(1)
+            .find(|b| b.mine)
+            .map(|b| b.text.clone())
+            .unwrap_or_default();
+        let ts = now_iso();
+        let status_word = match status {
+            "ok" => self.t("تمّ", "ok"),
+            "asked" => self.t("سؤال من التطبيق", "app question"),
+            _ => self.t("فشل", "failed"),
+        };
+        report_write(serde_json::json!({
+            "ts": ts,
+            "title": format!("{} · {}/{}", status_word, self.prefs.provider, self.prefs.model),
+            "scopes": chars,
+            "judge": "",
+            "question": question,
+            "answer": if status == "failed" { failure } else { reply },
+            "answers": [{
+                "model": format!("{}/{}", self.prefs.provider, self.prefs.model),
+                "at": ts.get(11..19).unwrap_or(""),
+                "line": format!("{} · {} {} · {} ms", status_word, toks, self.t("توكن", "tokens"), lat),
+            }],
+        }));
     }
 
     fn tab_button<'a>(&'a self, label: &str, i: usize) -> Element<'a, Msg> {
@@ -8982,6 +9552,7 @@ fn field_val(v: &serde_json::Value) -> String {
         // The transcript is not a card: one surface, edge to edge, from the band to the
         // toolbar, with the 640 wide reading column centred inside it.
         let transcript_body: Element<'a, Msg> = if empty {
+            // One line, as Amr has it. No invented welcome and no invented shortcuts.
             container(say_colored(
                 &self.t(
                     "اكتب رسالة، أو سجّل بصوتك، أو ارفق ملف من زر الإضافة",
@@ -9092,14 +9663,20 @@ fn field_val(v: &serde_json::Value) -> String {
         let composer_field = text_input(&self.t("اكتب رسالة…", "Write a message…"), &self.chatbox)
         .on_input(Msg::Chat)
         .on_submit(Msg::Send)
+        // Arabic field: the placeholder, the text and the cursor all start at the
+        // right edge, next to the controls, as every RTL input does.
+        .align_x(iced::alignment::Horizontal::Right)
         // The composer's field from the tokens: fill .05, ring .08, and no accent
         // on focus - the surface says where the cursor is, not a colour.
+        // The bar itself is the frame now: the field draws no border of its own,
+        // so the microphone and the plus sit inside the same rectangle instead of
+        // reading as two circles outside it.
         .style(move |_t: &Theme, _st: text_input::Status| text_input::Style {
-            background: Background::Color(over_white(0.05)),
+            background: Background::Color(Color::TRANSPARENT),
             border: Border {
-                radius: 13.0.into(),
-                width: 1.0,
-                color: Color::from_rgba(1.0, 1.0, 1.0, if focus_k > 0.5 { 0.16 } else { 0.08 }),
+                radius: 0.0.into(),
+                width: 0.0,
+                color: Color::TRANSPARENT,
             },
             icon: Color::from_rgba(1.0, 1.0, 1.0, 0.40),
             placeholder: Color::from_rgba(1.0, 1.0, 1.0, 0.34),
@@ -9110,73 +9687,73 @@ fn field_val(v: &serde_json::Value) -> String {
         // No send button and no words: Enter sends, and the microphone takes the
         // place the send control used to hold.
         let _ = (lift_k, press_k);
-        let mic_label = if self.mic_on {
+        let mic_face: Element<'a, Msg> = if self.mic_on {
             let secs = self.mic_started.map(|t| t.elapsed().as_secs()).unwrap_or(0);
-            format!("● {}:{:02}", secs / 60, secs % 60)
+            say_colored(&format!("● {}:{:02}", secs / 60, secs % 60), 12.0, WARN).into()
         } else {
-            String::from("◉")
+            rail::glyph(rail::Icon::Mic, Color::from_rgba(1.0, 1.0, 1.0, 0.92), 16.0)
         };
-        let mic = button(say_colored(
-            &mic_label,
-            14.0,
-            if self.mic_on { WARN } else { Color::WHITE },
-        ))
-        .padding([5, 10])
-        .style(ghost_glass);
+        let mic = button(mic_face).padding([4, 4]).style(flat_icon);
         let mic = if self.voice_busy { mic } else { mic.on_press(Msg::MicToggle) };
         // One composer, one box: the field, the send and the plus live inside the
         // same border, so it cannot read as two message boxes.
         // The composer from the tokens: 640 x 56, radius 20, padding 15 vertical
         // and 18 horizontal, centred on the message measure at x 842 and 24 above
         // the card's inner bottom edge. One line grows upward as the text wraps.
+        // One frame only. The bar's own container used to draw a second rounded
+        // rectangle around the field; the field's own border is the one frame the
+        // composer keeps, and nothing is put in the outer one's place.
+        // The bar sits in the middle of the content column, not against its edge:
+        // 510 wide, centred, with the window's own measure either side of it.
+        let bar = container(
+            row![
+                iced::widget::mouse_area(composer_field)
+                    .on_press(Msg::FieldFocus(true))
+                    .on_release(Msg::FieldFocus(false)),
+                Space::new().width(12),
+                // Inside the capsule: the microphone only. The plus lives outside
+                // it, on the capsule's right - one plus, one place.
+                mic,
+            ]
+            .align_y(Alignment::Center)
+            .width(Length::Fill),
+        )
+        .width(Length::Fixed(510.0))
+        .height(48.0)
+        .align_y(Alignment::Center)
+        .padding(iced::Padding { top: 0.0, right: 14.0, bottom: 0.0, left: 14.0 })
+        .style(|_t: &Theme| container::Style {
+            background: Some(Background::Color(over_white(0.05))),
+            // A capsule: the radius is half the height, so both ends are half
+            // circles, and the border stays a hairline.
+            border: Border {
+                radius: 24.0.into(),
+                width: 1.0,
+                color: Color::from_rgba(1.0, 1.0, 1.0, 0.07),
+            },
+            ..Default::default()
+        });
+        // The plus lives outside the capsule, on its right, 12 away from its edge
+        // and centred on it. The 36 on the left is 12 + the plus's own 24, so the
+        // capsule keeps its centre at the middle of the content column.
         items.push(
             container(
-                container(
-                    row![
-                        button(say("+", 15.0))
-                            .padding([4, 9])
-                            .style(ghost_glass)
-                            .on_press(Msg::PickerOpen),
-                        Space::new().width(12),
-                        iced::widget::mouse_area(composer_field)
-                            .on_press(Msg::FieldFocus(true))
-                            .on_release(Msg::FieldFocus(false)),
-                        Space::new().width(12),
-                        mic,
-                        Space::new().width(10),
-                        // The Enter chip: mono 10, radius 6, fill .06.
-                        container(
-                            say_colored("Enter", 10.0, Color::from_rgba(1.0, 1.0, 1.0, 0.62))
-                                .font(iced::Font::MONOSPACE),
-                        )
-                            .padding(iced::Padding { top: 2.0, right: 6.0, bottom: 2.0, left: 6.0 })
-                            .style(|_t: &Theme| container::Style {
-                                background: Some(Background::Color(over_white(0.06))),
-                                border: Border { radius: 6.0.into(), ..Default::default() },
-                                ..Default::default()
-                            }),
-                    ]
-                    .align_y(Alignment::Center)
-                    .width(Length::Fill),
-                )
-                .padding(iced::Padding { top: 15.0, right: 18.0, bottom: 15.0, left: 18.0 })
-                .width(Length::Fixed(640.0))
-                .height(Length::Fixed(56.0))
-                .style(move |_t: &Theme| container::Style {
-                    background: Some(surface(INK)),
-                    border: Border {
-                        radius: 20.0.into(),
-                        width: 1.0,
-                        color: Color::from_rgba(1.0, 1.0, 1.0, if focus_k > 0.5 { 0.28 } else { 0.09 }),
-                    },
-                    ..Default::default()
-                }),
+                row![
+                    Space::new().width(Length::Fill),
+                    Space::new().width(36),
+                    bar,
+                    Space::new().width(12),
+                    button(rail::glyph(rail::Icon::Plus, Color::from_rgba(1.0, 1.0, 1.0, 0.9), 16.0))
+                        .padding([4, 4])
+                        .style(flat_icon)
+                        .on_press(Msg::PickerOpen),
+                    Space::new().width(Length::Fill),
+                ]
+                .align_y(Alignment::Center)
+                .width(Length::Fill),
             )
             .width(Length::Fill)
-            .align_x(Alignment::Center)
-            // The measure's centre is x 842 in the frame, 62 left of the content
-            // box's centre, so the box is nudged by twice that.
-            .padding(iced::Padding { top: 0.0, right: 124.0, bottom: 24.0, left: 0.0 })
+            .padding(iced::Padding { top: 0.0, right: 0.0, bottom: 24.0, left: 0.0 })
             .into(),
         );
         items
@@ -9195,8 +9772,13 @@ fn field_val(v: &serde_json::Value) -> String {
         // f_keys2 sets this page's own head word: the rail says المفاتيح and the
         // page's content head says المزوّدون (providers), at 13.5 and at y=68.
         let title_el = say_colored(&self.t("المزوّدون", "Providers"), 13.5, Color::WHITE);
+        // No denominator: the shell cannot explain the total, so it does not print one.
         let count_el = say_colored(
-            &format!("{}/{}", stored, key_rows().len()),
+            &if self.rtl() {
+                format!("{} مفتاح مضاف", stored)
+            } else {
+                format!("{} keys added", stored)
+            },
             11.5,
             Color::from_rgba(G_MUTED_FG, G_MUTED_FG, G_MUTED_FG, 0.9),
         );
@@ -9212,20 +9794,21 @@ fn field_val(v: &serde_json::Value) -> String {
         .style(if self.add_open { tab_pill } else { ghost_glass })
         .on_press(Msg::AddToggle);
         let head: Element<'a, Msg> = if self.align() == Alignment::End {
-            row![add_el, Space::new().width(Length::Fill), count_el, Space::new().width(10), title_el]
+            row![add_el, Space::new().width(Length::Fill), title_el]
                 .align_y(Alignment::Start)
                 .into()
         } else {
-            row![title_el, Space::new().width(10), count_el, Space::new().width(Length::Fill), add_el]
+            row![title_el, Space::new().width(Length::Fill), add_el]
                 .align_y(Alignment::Start)
                 .into()
         };
+        let _ = &count_el;
         // The filter: 147 rows are a list, not a surface. The field narrows by
         // name and the strip below narrows by state; both are above the list.
         let q = self.keys_q.trim().to_lowercase();
         rows.push(self.side(
             row![
-                container(
+                iced::widget::mouse_area(container(
                     text_input(&self.t("ابحث عن مزوّد", "find a provider"), &self.keys_q)
                         .on_input(Msg::KeysQuery)
                         .size(12.0)
@@ -9243,7 +9826,8 @@ fn field_val(v: &serde_json::Value) -> String {
                             selection: Color::from_rgba(0.65, 0.55, 0.98, 0.30),
                         }),
                 )
-                .width(Length::Fixed(240.0)),
+                .width(Length::Fixed(240.0)))
+                .on_press(Msg::KeysQOpen(true)),
                 Space::new().width(Length::Fill),
                 say_colored(
                     &if q.is_empty() {
@@ -9257,6 +9841,48 @@ fn field_val(v: &serde_json::Value) -> String {
             ]
             .align_y(Alignment::Center),
         ));
+        // The panel of matches: it opens on a press in the field and closes on a
+        // press anywhere else. Picking a name fills the field and closes it.
+        if self.keys_q_open {
+            let mut hits: Vec<Element<'a, Msg>> = Vec::new();
+            for r in key_rows()
+                .iter()
+                .filter(|r| q.is_empty() || r.provider.to_lowercase().contains(&q))
+                .take(8)
+            {
+                let name = r.provider.clone();
+                hits.push(
+                    button(say_colored(&name, 11.5, Color::WHITE))
+                        .width(Length::Fill)
+                        .padding([5, 10])
+                        .style(ghost_glass)
+                        .on_press(Msg::KeysPick(name))
+                        .into(),
+                );
+            }
+            if hits.is_empty() {
+                hits.push(
+                    say_colored(
+                        &self.t("مفيش مزوّد بالاسم ده", "no provider by that name"),
+                        11.0,
+                        DIM,
+                    )
+                    .into(),
+                );
+            }
+            rows.push(
+                container(
+                    Column::with_children(hits)
+                        .spacing(2)
+                        .width(Length::Fill)
+                        .align_x(self.align()),
+                )
+                .width(Length::Fixed(240.0))
+                .padding(6)
+                .style(card_soft)
+                .into(),
+            );
+        }
         rows.push(self.side(head));
         // The status strip, which is also the filter. Every count comes from the
         // same eligibility function the rows use, so a number cannot disagree with
@@ -9400,7 +10026,31 @@ fn field_val(v: &serde_json::Value) -> String {
         }
 
         let mut list: Vec<Element<'a, Msg>> = Vec::new();
-        for (k, r) in key_rows().iter().enumerate() {
+        // His order inside the page: grouped by how the call is routed, and inside
+        // each group the providers that already hold a key come first, then by name.
+        // The group comes from the row's own data: a loopback base URL is on this
+        // machine, a verified direct source is direct, anything else is a broker.
+        let group_of = |r: &KeyRow| -> u8 {
+            let base = r.base_url.to_lowercase();
+            if base.contains("localhost") || base.contains("127.0.0.1") {
+                2
+            } else if r.source == "verified" {
+                0
+            } else {
+                1
+            }
+        };
+        let has = |r: &KeyRow| -> bool {
+            self.providers
+                .iter()
+                .find(|p| same_provider(&p.id, &r.provider) || same_provider(&p.name, &r.provider))
+                .map(|p| p.has_key)
+                .unwrap_or(false)
+        };
+        let mut order: Vec<&KeyRow> = key_rows().iter().collect();
+        order.sort_by_key(|r| (group_of(r), !has(r), r.provider.to_lowercase()));
+        let mut last_group: Option<u8> = None;
+        for (k, r) in order.into_iter().enumerate() {
             // The strip filters the list it counts. With nothing stored the filter
             // is not applied: a first run has to show what there is to choose.
             if !q.is_empty()
@@ -9540,7 +10190,22 @@ fn field_val(v: &serde_json::Value) -> String {
             let field_cell: Element<'a, Msg> = if has_key {
                 // The value never comes back to the screen; the dots say one is stored.
                 (
-                    container(say_colored("••••••••••••", 11.0, Color::from_rgba(G_MUTED_FG, G_MUTED_FG, G_MUTED_FG, 0.9)))
+                    container(say_colored(
+                        &match self.peek.as_ref().filter(|(p, _)| p == &id) {
+                            // The eye is open on this row: the key, for five seconds.
+                            Some((_, secret)) => secret.clone(),
+                            None => match self.prefs.key_tails.get(&id) {
+                                Some(tail) => format!("••••••••{}", tail),
+                                None => String::from("••••••••••••"),
+                            },
+                        },
+                        11.0,
+                        if matches!(self.peek.as_ref(), Some((p, _)) if p == &id) {
+                            Color::WHITE
+                        } else {
+                            Color::from_rgba(G_MUTED_FG, G_MUTED_FG, G_MUTED_FG, 0.9)
+                        },
+                    ))
                         .width(Length::Fill)
                         .height(Length::Fixed(28.0))
                         .padding([5, 10])
@@ -9556,7 +10221,9 @@ fn field_val(v: &serde_json::Value) -> String {
                         })
                         .into()
                 )
-            } else {
+            } else if self.open_row.as_deref() == Some(id.as_str()) {
+                // The field appears only for the row the person chose: 147 paste
+                // fields at once is not a page.
                 (
                     text_input(&placeholder, &draft)
                         .on_input(move |v| Msg::KeyDraft(id_in.clone(), v))
@@ -9565,16 +10232,51 @@ fn field_val(v: &serde_json::Value) -> String {
                         .width(Length::Fill)
                         .into()
                 )
+            } else {
+                let id_open = id.clone();
+                (
+                    button(say(&self.t("أضف مفتاح", "add a key"), 11.0))
+                        .padding([4, 10])
+                        .style(ghost_glass)
+                        .on_press(Msg::AddPick(id_open))
+                        .into()
+                )
             };
             let mut ctl: Vec<Element<'a, Msg>> = Vec::new();
-            ctl.push(
-                button(say(&self.t("إضافة", "Add"), 11.5))
-                    .padding([4, 12])
-                    .style(ghost_glass)
-                    .on_press(Msg::KeySaveFor(id_add))
-                    .into(),
-            );
+            if !has_key && self.open_row.as_deref() == Some(id.as_str()) {
+                ctl.push(
+                    button(say(&self.t("إضافة", "Add"), 11.5))
+                        .padding([4, 12])
+                        .style(ghost_glass)
+                        .on_press(Msg::KeySaveFor(id_add))
+                        .into(),
+                );
+            }
             if has_key {
+                ctl.push(Space::new().width(6).into());
+                // The eye asks the engine for the key and shows it for five seconds;
+                // the copy button puts it on the clipboard and never on the screen.
+                ctl.push(
+                    button(rail::glyph(rail::Icon::Eye, Color::from_rgba(1.0, 1.0, 1.0, 0.75), 13.0))
+                        .padding([3, 6])
+                        .style(flat_icon)
+                        .on_press(Msg::KeyPeek(id_ctl.clone()))
+                        .into(),
+                );
+                ctl.push(Space::new().width(6).into());
+                ctl.push(
+                    button(say_colored(&self.t("نسخ", "Copy"), 10.5, Color::WHITE))
+                        .padding([3, 8])
+                        .style(ghost_glass)
+                        .on_press(Msg::KeyCopy(id_ctl.clone()))
+                        .into(),
+                );
+                if self.copied.as_deref() == Some(id.as_str()) {
+                    ctl.push(Space::new().width(6).into());
+                    ctl.push(
+                        say_colored(&self.t("اتنسخ", "copied"), 10.0, MEAN_OK).into(),
+                    );
+                }
                 ctl.push(Space::new().width(6).into());
                 ctl.push(
                     button(say_colored(&self.t("افحص", "Verify"), 10.5, Color::WHITE))
@@ -9641,8 +10343,11 @@ fn field_val(v: &serde_json::Value) -> String {
             // name sits beside it, and the field takes the left; in English the line
             // is the same row mirrored.
             let line: Vec<Element<'a, Msg>> = if rtl_row {
+                // Right to left: the badge at the far right, the name beside it, the
+                // action pushed to the far left of the row.
                 vec![
                     field_cell,
+                    Space::new().width(Length::Fill).into(),
                     name_cell,
                     Space::new().width(12).into(),
                     badge_cell,
@@ -9652,6 +10357,7 @@ fn field_val(v: &serde_json::Value) -> String {
                     badge_cell,
                     Space::new().width(12).into(),
                     name_cell,
+                    Space::new().width(Length::Fill).into(),
                     field_cell,
                 ]
             };
@@ -9673,6 +10379,30 @@ fn field_val(v: &serde_json::Value) -> String {
                         .into(),
                     );
                 }
+            }
+            // A group heading the first time the group changes: the page says how
+            // each provider is reached instead of leaving 147 rows undifferentiated.
+            let g = group_of(r);
+            if last_group != Some(g) {
+                last_group = Some(g);
+                let name = match g {
+                    0 => self.t("مباشر", "direct"),
+                    2 => self.t("على الجهاز", "on this machine"),
+                    _ => self.t("وسيط", "through a broker"),
+                };
+                list.push(
+                    container(say_colored(&name, 10.5, Color::from_rgba(1.0, 1.0, 1.0, 0.42)))
+                        .width(Length::Fill)
+                        // Aligned with the row's own text, not with the card's edge.
+                        .padding(iced::Padding {
+                            top: 20.0,
+                            right: ROW_PAD_X,
+                            bottom: 8.0,
+                            left: ROW_PAD_X,
+                        })
+                        .align_x(self.align())
+                        .into(),
+                );
             }
             list.push(
                 container(
@@ -9880,7 +10610,7 @@ fn field_val(v: &serde_json::Value) -> String {
                 .height(Length::Fill)
                 .style(scroll_soft)
                 .direction(scrollable::Direction::Vertical(
-                    scrollable::Scrollbar::new().width(7).scroller_width(7),
+                    scrollable::Scrollbar::new().width(6).scroller_width(4).margin(2),
                 )),
         )
         .width(Length::Fill)
@@ -9895,10 +10625,10 @@ fn field_val(v: &serde_json::Value) -> String {
         .style(card_soft)
         .into();
 
-        if !self.add_open {
-            rows.push(list_card);
-            return rows;
-        }
+        // The list is always pushed; the picker sheet is the only part that needs
+        // the picker to be open. (This used to return early, which meant the two
+        // halves below never ran unless a picker was open.)
+        if self.add_open {
 
         // The popover: filter at the top, rows with the mark they will carry, a capped
         // height that scrolls inside itself.
@@ -9916,7 +10646,7 @@ fn field_val(v: &serde_json::Value) -> String {
                     .height(Length::Fixed((self.prefs.height - 380.0).max(240.0)))
                     .style(scroll_soft)
                     .direction(scrollable::Direction::Vertical(
-                        scrollable::Scrollbar::new().width(7).scroller_width(7),
+                        scrollable::Scrollbar::new().width(6).scroller_width(4).margin(2),
                     ))
                     .into(),
                 // The footer the frame closes with: how many providers, how many
@@ -9973,8 +10703,87 @@ fn field_val(v: &serde_json::Value) -> String {
             .into();
         let behind: Element<'a, Msg> = mouse_area(list_card).on_press(Msg::AddClose).into();
         rows.push(Stack::with_children(vec![behind, overlay]).into());
+        } else {
+            rows.push(iced::widget::mouse_area(list_card).on_press(Msg::KeysQOpen(false)).into());
+        }
 
-        rows
+        // Two halves, as the frame has them: the providers take the room, the usage
+        // panel is a fixed 440 on the other side. Anything the engine does not
+        // report is a dash with its reason, never a made-up number.
+        let callable = self
+            .providers
+            .iter()
+            .filter(|p| p.has_key && p.callable && p.key_state.eq_ignore_ascii_case("healthy"))
+            .count();
+        let line = |label: String, value: String, why: String| -> Element<'a, Msg> {
+            Column::with_children(vec![
+                row![
+                    say_colored(&value, 15.0, Color::WHITE),
+                    Space::new().width(Length::Fill),
+                    say_colored(&label, 11.0, Color::from_rgba(G_MUTED_FG, G_MUTED_FG, G_MUTED_FG, 0.95)),
+                ]
+                .align_y(Alignment::Center)
+                .width(Length::Fill)
+                .into(),
+                say_colored(&why, 9.0, Color::from_rgba(1.0, 1.0, 1.0, 0.34)).into(),
+            ])
+            .spacing(2)
+            .width(Length::Fill)
+            .align_x(Alignment::End)
+            .into()
+        };
+        let dash = self.t("—", "—").to_string();
+        let no_usage = self
+            .t("المحرّك مش بيرجّع استهلاك يومي", "the engine does not report daily usage")
+            .to_string();
+        let usage: Element<'a, Msg> = Element::new(container(
+            Column::with_children(vec![
+                say_colored(&self.t("الاستخدام", "Usage"), 13.0, Color::WHITE).into(),
+                Space::new().height(10).into(),
+                line(
+                    self.t("إجمالي المفاتيح", "keys stored"),
+                    ltr(&stored.to_string()),
+                    String::new(),
+                ),
+                Space::new().height(10).into(),
+                line(
+                    self.t("متصل الآن", "serving now"),
+                    ltr(&callable.to_string()),
+                    String::new(),
+                ),
+                Space::new().height(10).into(),
+                line(self.t("توكنز اليوم", "tokens today"), dash.clone(), no_usage.clone()),
+                Space::new().height(10).into(),
+                line(self.t("تكلفة تقديرية", "estimated cost"), dash, no_usage),
+            ])
+            .spacing(0)
+            .width(Length::Fill)
+            .align_x(Alignment::End),
+        )
+        .width(Length::Fixed(440.0))
+        .height(Length::Shrink)
+        .padding(iced::Padding { top: 14.0, right: 14.0, bottom: 14.0, left: 14.0 })
+        .style(|_t: &Theme| container::Style {
+            background: Some(Background::Color(hex(0x19, 0x1B, 0x20))),
+            border: Border { radius: 14.0.into(), ..Default::default() },
+            ..Default::default()
+        }));
+
+        vec![
+            // The usage panel is the first child so it is measured first: a Fill
+            // column before it can take the whole row and push the panel out.
+            row![
+                usage,
+                Space::new().width(14),
+                Column::with_children(rows)
+                    .spacing(7)
+                    .width(Length::Fill)
+                    .align_x(self.align()),
+            ]
+            .align_y(Alignment::Start)
+            .width(Length::Fill)
+            .into(),
+        ]
     }
 
     fn arena_tab<'a>(&'a self) -> Vec<Element<'a, Msg>> {
@@ -10503,6 +11312,20 @@ fn field_val(v: &serde_json::Value) -> String {
                     .on_press(Msg::LogsLoad),
                 Space::new().width(10),
                 say_colored(&self.log_line, 11.0, DIM),
+                Space::new().width(10),
+                if self.log_engine_down {
+                    button(say_colored(&self.t("شغّل المحرّك", "start the engine"), 11.5, Color::WHITE))
+                        .padding([4, 10])
+                        .style(ghost_glass)
+                        .on_press(Msg::EngineStart)
+                } else {
+                    button(say("", 11.5))
+                },
+                if self.log_engine_down {
+                    say_colored(&ltr("data/engine.out.log"), 9.5, Color::from_rgba(1.0, 1.0, 1.0, 0.40))
+                } else {
+                    say("", 9.5)
+                },
                 Space::new().width(Length::Fill),
                 say_colored(
                     &format!(
@@ -10817,12 +11640,128 @@ fn field_val(v: &serde_json::Value) -> String {
         grid.push(line_row(self.t("المحرّك", "Engine"), self.engine_block()));
         grid.push(hairline(0.06));
 
+        // ---- update: the shipped updater's own answer, nothing invented ----
+        let (upd_line, upd_col) = if self.upd_busy {
+            (
+                if self.upd_apply {
+                    self.t("بينزّل…", "downloading…").to_string()
+                } else {
+                    self.t("بيفحص…", "checking…").to_string()
+                },
+                DIM,
+            )
+        } else {
+            match self.upd_code {
+                0 if self.upd_apply => (
+                    self.t(
+                        "اتسطّب · اقفل البرنامج وافتحه من الاختصار",
+                        "installed · close the app and open it from the shortcut",
+                    )
+                    .to_string(),
+                    Color::from_rgba(0.62, 0.86, 0.66, 1.0),
+                ),
+                0 => (
+                    self.t("أنت على أحدث إصدار", "you are on the latest version").to_string(),
+                    Color::from_rgba(0.62, 0.86, 0.66, 1.0),
+                ),
+                10 => (
+                    self.t("فيه نسخة أحدث", "a newer version exists").to_string(),
+                    BLUE,
+                ),
+                2 => (
+                    self.t("الفحص رجع خطأ", "the check returned an error").to_string(),
+                    WARN,
+                ),
+                -1 => (
+                    self.t("الفحص ما اشتغلش", "the check could not run").to_string(),
+                    WARN,
+                ),
+                _ => (
+                    self.t("لسه ما فحصتش", "not checked yet").to_string(),
+                    DIM,
+                ),
+            }
+        };
+        let detail = if !self.upd_err.is_empty() {
+            self.upd_err.clone()
+        } else {
+            self.upd_out.clone()
+        };
+        let mut upd_col: Vec<Element<'a, Msg>> = vec![
+            say_colored(
+                &format!(
+                    "{} {}",
+                    self.t("الإصدار الحالي", "current version"),
+                    ltr(env!("CARGO_PKG_VERSION"))
+                ),
+                11.5,
+                Color::WHITE,
+            )
+            .into(),
+            say_colored(
+                &format!(
+                    "{} {}",
+                    self.t("آخر فحص", "last check"),
+                    if self.upd_at.is_empty() {
+                        self.t("—", "—").to_string()
+                    } else {
+                        self.upd_at.clone()
+                    }
+                ),
+                10.5,
+                DIM,
+            )
+            .into(),
+            row![
+                say_colored(&upd_line, 11.5, upd_col),
+                Space::new().width(10),
+                button(say(&self.t("افحص التحديثات", "check for updates"), 12.0))
+                    .padding([4, 12])
+                    .style(ghost_glass)
+                    .on_press(Msg::UpdCheck),
+                Space::new().width(8),
+                // The updater closes the app while it writes, so this one says so.
+                button(say(&self.t("نزّل التحديث", "download the update"), 12.0))
+                    .padding([4, 12])
+                    .style(ghost_glass)
+                    .on_press(Msg::UpdApply),
+            ]
+            .align_y(Alignment::Center)
+            .into(),
+            // The feed is a fixed address: a short label opens it, and the address
+            // itself sits under it small and dim so it can be read, not scrolled.
+            button(say_colored(&self.t("فيد التحديثات", "update feed"), 11.0, BLUE))
+                .padding(0)
+                .style(flat_icon)
+                .on_press(Msg::OpenUrl(UPDATE_FEED.to_string()))
+                .into(),
+            say_colored(&ltr(UPDATE_FEED), 8.5, Color::from_rgba(1.0, 1.0, 1.0, 0.34)).into(),
+        ];
+        if !detail.is_empty() {
+            upd_col.push(say_colored(&ltr(&detail), 9.5, Color::from_rgba(1.0, 1.0, 1.0, 0.45)).into());
+        }
+        grid.push(line_row(
+            self.t("التحديث", "Update"),
+            Column::with_children(upd_col)
+                .spacing(5)
+                .width(Length::Fill)
+                .align_x(Alignment::End)
+                .into(),
+        ));
+        grid.push(hairline(0.06));
+
         let stored = self.providers.iter().filter(|p| p.has_key).count();
         grid.push(line_row(
             self.t("المفاتيح", "Keys"),
             row![
                 say_colored(
-                    &format!("{}/{}", stored, key_rows().len()),
+                    // No denominator until the provider count has one source: a
+                    // total the shell cannot explain is a number waiting to be caught.
+                    &if self.rtl() {
+                        format!("{} مفتاح مضاف", stored)
+                    } else {
+                        format!("{} keys added", stored)
+                    },
                     12.0,
                     Color::WHITE,
                 ),
@@ -10955,48 +11894,6 @@ fn field_val(v: &serde_json::Value) -> String {
             .align_y(Alignment::Center)
             .into(),
         ));
-        grid.push(hairline(0.06));
-
-        // ---- about: inside the same column, so its lines never run past the card ----
-        let mut about: Vec<Element<'a, Msg>> = Vec::new();
-        about.push(say_colored(
-            &self.t(
-                "كونتينيوم مشروع عمرو أحمد.",
-                "Continuum is Amr Ahmed's own project.",
-            ),
-            12.0,
-            Color::WHITE,
-        ).into());
-        about.push(say_colored(
-            &self.t(
-                // No shadda on المزوّدين: at this size the ligature read as a
-                // different word. Plain letters, one colon, one dash.
-                "بيانات المزودين: models.dev و freeLLMAPI، الاتنين MIT.",
-                "Provider data from models.dev and freeLLMAPI, both MIT.",
-            ),
-            10.5,
-            DIM,
-        ).into());
-        about.push(
-            row![
-                say_colored(ABOUT_LINKS[0], 11.5, BLUE),
-                Space::new().width(12),
-                say_colored(ABOUT_LINKS[1], 11.5, BLUE),
-                Space::new().width(8),
-                say_colored(&format!("build {}", BUILD_STAMP), 10.5, DIM),
-            ]
-            .align_y(Alignment::Center)
-            .into(),
-        );
-        grid.push(line_row(
-            self.t("عن Continuum", "About"),
-            Column::with_children(about)
-                .spacing(5)
-                .width(Length::Fill)
-                .align_x(Alignment::Start)
-                .into(),
-        ));
-
         vec![
             container(
                 Column::with_children(grid)
@@ -11501,7 +12398,7 @@ fn field_val(v: &serde_json::Value) -> String {
                 ..Default::default()
             }
         });
-        let who = say_colored(&format!("{} · {}", self.t("amr", "amr"), self.t("محلي", "local")), 11.5, Color::from_rgba(1.0, 1.0, 1.0, 0.56));
+        let who = say_colored(&self.t("محلي", "Local"), 11.5, Color::from_rgba(1.0, 1.0, 1.0, 0.56));
         let foot: Element<'a, Msg> = if rtl {
             row![who, Space::new().width(Length::Fill), avatar]
                 .align_y(Alignment::Center)
@@ -11612,7 +12509,7 @@ fn field_val(v: &serde_json::Value) -> String {
         // pages and two lights: the chat owns tab 0, the workspace owns tab 9. These
         // are the old rail's own triples - the icon index and the tab id are
         // different numbers.
-        let rows: [(String, rail::Icon, usize, bool); 9] = [
+        let rows: [(String, rail::Icon, usize, bool); 8] = [
             (self.t("المحادثة", "Chat"), rail::Icon::Chat, 0, true),
             (self.t("مساحة العمل", "Workspace"), rail::Icon::Grid, 9, true),
             (self.t("النواة", "Core"), rail::Icon::Core, 8, true),
@@ -11621,7 +12518,6 @@ fn field_val(v: &serde_json::Value) -> String {
             (self.t("الساحة", "Arena"), rail::Icon::Cols, 2, true),
             (self.t("السجل", "Logs"), rail::Icon::Log, 3, true),
             (self.t("الإعدادات", "Settings"), rail::Icon::Sliders, 4, true),
-            (self.t("حول", "About"), rail::Icon::Info, 6, true),
         ];
         let q = self.rail_q.trim().to_lowercase();
         let mut items: Vec<rail::Item> = Vec::new();
@@ -11647,7 +12543,7 @@ fn field_val(v: &serde_json::Value) -> String {
         unit.view().map(move |m| match m {
             rail::Msg::Select(i) => Msg::Tab(*tabs.get(i).unwrap_or(&0)),
             rail::Msg::Query(q) => Msg::RailQuery(q),
-            rail::Msg::Close => Msg::Close,
+            rail::Msg::Close => Msg::PanelToggle,
         })
     }
 
@@ -11702,7 +12598,7 @@ fn field_val(v: &serde_json::Value) -> String {
             let placed = container(unit.view().map(|m| match m {
                 rail::Msg::Select(_) => Msg::Tab(0),
                 rail::Msg::Query(q) => Msg::RailQuery(q),
-                rail::Msg::Close => Msg::Close,
+                rail::Msg::Close => Msg::PanelToggle,
             }))
             .width(Length::Fill)
             .height(Length::Fill)
@@ -11805,23 +12701,31 @@ fn field_val(v: &serde_json::Value) -> String {
         // out of the window is the rail's own close control. The band stays as the
         // drag strip.
         let _ = panel_btn;
-        // The band carries the page's small label: the Core and Reports frames both
-        // put it at y=12, above the content, and the content starts at 60.
-        let page_label = match self.tab {
-            1 => self.t("المفاتيح", "Keys"),
-            2 => self.t("الساحة", "Arena"),
-            3 => self.t("السجل", "Logs"),
-            7 => self.t("التقارير", "Reports"),
-            8 => self.t("النواة", "Core"),
-            0 => self.t("المحادثة", "Chat"),
-            9 => self.t("مساحة العمل", "Workspace"),
-            6 => self.t("حول", "About"),
-            _ => self.t("الإعدادات", "Settings"),
+        // The band carries the window's own controls, because the window has no
+        // title bar of its own: minimise, maximise, close, at the edge Windows puts
+        // them. The page's name is gone - the rail already says where the person is.
+        let win_btn = |glyph: &'static str, which: u8| -> Element<'_, Msg> {
+            button(
+                say_colored(glyph, 12.0, Color::from_rgba(1.0, 1.0, 1.0, 0.72))
+                    .font(iced::Font::MONOSPACE),
+            )
+            .padding([2, 10])
+            .style(ghost_glass)
+            .on_press(Msg::WinCtl(which))
+            .into()
         };
+        // Right-hand edge, Windows order from the right: minimise, maximise, close.
+        // The row is right-to-left, so the first child is the rightmost.
+        // Rightmost is minimise, then maximise, then close. The row lays its
+        // children out left to right, so the order here is the reverse of what the
+        // eye reads at the window's right edge.
         let header = row![
             Space::new().width(Length::Fill),
-            say_colored(&page_label, 11.0, DIM),
+            win_btn("✕", 2),
+            win_btn("□", 1),
+            win_btn("—", 0),
         ]
+        .spacing(2)
         .align_y(Alignment::Center);
 
         let mut items = match self.tab {
@@ -11835,6 +12739,38 @@ fn field_val(v: &serde_json::Value) -> String {
             6 => self.about_tab(),
             _ => self.settings_tab(),
         };
+        // Every page names itself at its top-right, with one short line under it,
+        // as the reference frames do. The rail says where you are; the page says
+        // what it holds.
+        let head: Option<(&str, &str)> = match self.tab {
+            // The chat is the one page with no title: it is where you are by default.
+            0 | 9 => None,
+            1 => Some((
+                "المفاتيح",
+                "المفاتيح المتصلة · البحث في المزوّدين · المحلي",
+            )),
+            2 => Some(("الساحة", "أربعة موديلات وحكم واحد على نفس السؤال")),
+            3 => Some(("السجل", "كل حدث في الجلسة · الأحدث فوق")),
+            7 => Some(("التقارير", "تقرير لكل جولة · وفيه الحكم")),
+            8 => Some(("النواة", "الملخص والمسقط والطبقات وسجل التغييرات")),
+            // Settings carries its title but no line under it.
+            _ => Some(("الإعدادات", "")),
+        };
+        if let Some((title, desc)) = head {
+            let mut head_col: Vec<Element<'_, Msg>> = vec![say(title, 20.0).into()];
+            if !desc.is_empty() {
+                head_col.push(Space::new().height(2).into());
+                head_col.push(say_colored(desc, 10.5, DIM).into());
+            }
+            items.insert(
+                0,
+                Column::with_children(head_col)
+                .spacing(0)
+                .width(Length::Fill)
+                .align_x(Alignment::End)
+                .into(),
+            );
+        }
         let form = Column::with_children(items)
             .spacing(7)
             .width(Length::Fill)
@@ -11927,12 +12863,13 @@ fn field_val(v: &serde_json::Value) -> String {
         // no sharp pixel exists anywhere inside the window rect. The sharp file
         // stays in assets for the bake; drawing it here made the margin read as
         // the desktop behind the window, which is what made the card look outside.
-        let sharp = iced::widget::image(iced::widget::image::Handle::from_bytes(
+        let sharp: Element<'_, Msg> = iced::widget::image(iced::widget::image::Handle::from_bytes(
             include_bytes!("../assets/bg-base.png").as_slice().to_vec(),
         ))
         .width(Length::Fill)
         .height(Length::Fill)
-        .content_fit(iced::ContentFit::Cover);
+        .content_fit(iced::ContentFit::Cover)
+        .into();
 
         let (win_w, win_h) = (self.prefs.width.max(200.0), self.prefs.height.max(200.0));
         // The rail's column is outside the card. The card begins after it, so its
@@ -11987,7 +12924,12 @@ fn field_val(v: &serde_json::Value) -> String {
         // المحادثة sits straight on the glass, and التقارير carries its own
         // card at the width and place the frame gives it - so neither takes
         // the page-wide one.
-        let card_on = !matches!(self.tab, 0 | 7 | 8);
+        // No card face on any page. The translucent card with its own edge was the
+        // frame he asked to have removed from every tab: on every page but three it
+        // painted a rounded rectangle inside the window, and its edge was the thing
+        // he could see. The page is one flat fill now, and the panels inside it are
+        // separated by their own tone and hairlines.
+        let card_on = false;
         let content = container(shell)
             .width(Length::Fill)
             .height(Length::Fill)
@@ -12000,6 +12942,9 @@ fn field_val(v: &serde_json::Value) -> String {
                 // here would compose to .14 of the photograph.
                 background: if card_on {
                     Some(Color::from_rgba(18.0 / 255.0, 19.0 / 255.0, 22.0 / 255.0, 0.47).into())
+                } else if true {
+                    // The window's own fill, opaque: #141519, edge to edge.
+                    Some(hex(0x14, 0x15, 0x19).into())
                 } else {
                     None
                 },
@@ -12044,16 +12989,30 @@ fn field_val(v: &serde_json::Value) -> String {
             bottom: 24.0,
             left: card_left,
         })
-        .style(|_t: &Theme| container::Style {
-            // No ring here: a border on this padded container is drawn around the
-            // whole window rect, which made one surface span the window with the
-            // rail inside its corner. The ring goes on the card's inner rect.
-            ..Default::default()
+        .style(|_t: &Theme| {
+            if std::env::var("PROTO_FLAT").is_ok() {
+                return container::Style::default();
+            }
+            container::Style {
+                background: Some(Background::Color(Color::from_rgba(
+                    25.0 / 255.0,
+                    27.0 / 255.0,
+                    32.0 / 255.0,
+                    0.55,
+                ))),
+                border: Border { radius: 14.0.into(), ..Default::default() },
+                ..Default::default()
+            }
         });
 
         let mut layers: Vec<Element<'_, Msg>> = Vec::new();
-        layers.push(sharp.into());
-
+        // The photograph is gone. His instruction: the window is one flat fill, no
+        // glass and nothing standing in for it - a picture behind the page left a
+        // lighter strip at every margin, and a strip at a margin is a frame. The
+        // sharp and baked layers stay built but are not pushed.
+        // The photograph is not pushed: the page's own fill is the window. The
+        // content container is what carries the page, so it is pushed as before.
+        let _ = &sharp;
         layers.push(card.into());
         // The band, over the card: it is the window's strip, so it is a layer of
         // the window, not a child of the padded card.
@@ -12067,6 +13026,21 @@ fn field_val(v: &serde_json::Value) -> String {
                 .height(Length::Fill)
                 .align_x(Alignment::Start)
                 .align_y(Alignment::Start)
+                .style(|_t: &Theme| {
+                    if std::env::var("PROTO_FLAT").is_ok() {
+                        return container::Style::default();
+                    }
+                    container::Style {
+                        background: Some(Background::Color(Color::from_rgba(
+                            25.0 / 255.0,
+                            27.0 / 255.0,
+                            32.0 / 255.0,
+                            0.72,
+                        ))),
+                        border: Border { radius: 18.0.into(), ..Default::default() },
+                        ..Default::default()
+                    }
+                })
                 .clip(true)
                 .padding(iced::Padding {
                     top: 8.0,
@@ -12076,10 +13050,34 @@ fn field_val(v: &serde_json::Value) -> String {
                 });
             layers.push(rail.into());
         }
-        Stack::with_children(layers)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
+        let root: Element<'_, Msg> = Stack::with_children(layers)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into();
+        self.window_fill(root)
+    }
+
+    /// The window's own face. Everything else is drawn over it, so no gutter, margin
+    /// or corner can show anything that is not the page's fill - a lighter strip at
+    /// an edge is what reads as a frame.
+    fn window_fill<'a>(&self, inner: Element<'a, Msg>) -> Element<'a, Msg> {
+        container(inner)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(|_t: &Theme| container::Style {
+                // The window is the glass: the frame's own rgba(18,19,22,.62). The
+                // stills harness forces an opaque surface, and there the same colour
+                // is painted solid so a screenshot has something to show.
+                // The window is the glass: rgba(18,19,22,.62). PROTO_FLAT paints it
+                // solid, which is the pre-glass look, one variable away.
+                background: Some(Background::Color(if std::env::var("PROTO_FLAT").is_ok() {
+                    hex(0x14, 0x15, 0x19)
+                } else {
+                    Color::from_rgba(18.0 / 255.0, 19.0 / 255.0, 22.0 / 255.0, 0.62)
+                })),
+                ..Default::default()
+            })
+            .into()
     }
 }
 

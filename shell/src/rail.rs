@@ -54,6 +54,24 @@ pub enum Icon {
     Log,
     Sliders,
     Info,
+    // The send bar's two controls, drawn here so they are real glyphs and not
+    // characters standing in for them.
+    Mic,
+    Plus,
+    Eye,
+}
+
+/// A 16 px icon for the send bar: the same 24-unit grid the rail uses.
+pub fn glyph(icon: Icon, ink: Color, size: f32) -> Element<'static, crate::Msg> {
+    // The canvas never emits, so the mapping is only what the type needs.
+    let canvas = canvas_widget(IconCanvas { icon, ink })
+        .width(Length::Fixed(size))
+        .height(Length::Fixed(size));
+    Element::new(canvas).map(|m: Msg| match m {
+            Msg::Select(i) => crate::Msg::Tab(i),
+            Msg::Query(q) => crate::Msg::RailQuery(q),
+        Msg::Close => crate::Msg::PanelToggle,
+    })
 }
 
 /// One row: its name and its mark. The rail never asks what the row opens.
@@ -100,29 +118,11 @@ impl Rail {
         .height(Length::Fixed(18.0))
         .content_fit(iced::ContentFit::Contain);
         let word = text("كونتينيوم").size(14.0).color(Color::from_rgb(0.949, 0.953, 0.961));
-        let close = button(
-            container(text("✕").size(10.0).color(white(0.76)))
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .center_x(Length::Fill)
-                .center_y(Length::Fill),
-        )
-        .padding(0)
-        .width(Length::Fixed(26.0))
-        .height(Length::Fixed(26.0))
-        .style(|_t: &Theme, s: button::Status| button::Style {
-            background: Some(iced::Background::Color(if matches!(s, button::Status::Hovered) {
-                white(0.055)
-            } else {
-                white(0.030)
-            })),
-            border: Border { radius: 8.0.into(), ..Default::default() },
-            ..Default::default()
-        })
-        .on_press(Msg::Close);
         // The frame keeps the mark and the wordmark at the start of the header and
         // the way out at the far end, in both directions: nothing is mirrored.
-        let head_row = row![mark, Space::new().width(8.0), word, Space::new().width(Length::Fill), close];
+        // No close control in the rail: Amr's instruction. The rail is navigation,
+        // and the window's own buttons are the only way out.
+        let head_row = row![mark, Space::new().width(8.0), word];
         rows.push(
             container(head_row.align_y(Alignment::Center))
                 .width(Length::Fill)
@@ -263,10 +263,6 @@ impl Rail {
         let account = row![
             dot,
             Space::new().width(10.0),
-            text("amr").size(11.5).color(white(0.55)),
-            Space::new().width(3.0),
-            text("·").size(11.5).color(white(0.55)),
-            Space::new().width(3.0),
             text("محلي").size(11.5).color(white(0.55)),
             Space::new().width(Length::Fill)
         ];
@@ -284,12 +280,13 @@ impl Rail {
             .padding([PAD_Y, PAD_X])
             .style(|_t: &Theme| container::Style {
                 // The measured glass: rgba(24,24,24,.78), and no shadow at all.
-                background: Some(iced::Background::Color(Color::from_rgba(0.094, 0.094, 0.094, 0.78))),
+                // No rim and no glint: Amr's rule. The panel is a fill, and the line
+                // on its top edge read as a white bar over the sidebar.
+                background: Some(iced::Background::Color(Color::from_rgba(0.094, 0.094, 0.094, 0.72))),
                 border: Border {
                     radius: BOX_RADIUS.into(),
-                    width: 1.0,
-                    // 1px white 6%, the same rim every other glass surface carries.
-                    color: white(0.06),
+                    width: 0.0,
+                    color: Color::TRANSPARENT,
                 },
                 // No shadow: the measured glass has none.
                 shadow: iced::Shadow {
@@ -316,10 +313,11 @@ impl Rail {
                     ..Default::default()
                 })
                 .into();
+        let _ = &glint;
         iced::widget::Stack::new()
             .push(boxed)
             .push(
-                container(glint)
+                container(Space::new().width(0).height(0))
                     .width(Length::Fill)
                     .height(Length::Fill)
                     .align_y(iced::alignment::Vertical::Top),
@@ -519,6 +517,49 @@ impl canvas::Program<Msg> for IconCanvas {
         }
 
         match self.icon {
+            // A microphone: the capsule body, the yoke, the stem and the foot.
+            Icon::Mic => {
+                rounded(&mut frame, s, &stroke, 9.0, 3.0, 6.0, 11.0, 3.0);
+                let yoke = Path::new(|b| {
+                    b.move_to(p(5.5, 11.0));
+                    b.line_to(p(5.5, 12.0));
+                    b.arc(iced::widget::canvas::path::Arc {
+                        center: p(12.0, 12.0),
+                        radius: 6.5 * s,
+                        start_angle: iced::Radians(std::f32::consts::PI),
+                        end_angle: iced::Radians(0.0),
+                    });
+                    b.line_to(p(18.5, 11.0));
+                });
+                frame.stroke(&yoke, stroke.clone());
+                line(&mut frame, s, &stroke, (12.0, 18.5), (12.0, 21.0));
+                line(&mut frame, s, &stroke, (9.0, 21.0), (15.0, 21.0));
+            }
+            // An eye: two arcs meeting at the corners, and the pupil.
+            Icon::Eye => {
+                let lid = Path::new(|b| {
+                    b.move_to(p(3.0, 12.0));
+                    b.arc(iced::widget::canvas::path::Arc {
+                        center: p(12.0, 12.0),
+                        radius: 9.0 * s,
+                        start_angle: iced::Radians(std::f32::consts::PI),
+                        end_angle: iced::Radians(0.0),
+                    });
+                    b.arc(iced::widget::canvas::path::Arc {
+                        center: p(12.0, 12.0),
+                        radius: 9.0 * s,
+                        start_angle: iced::Radians(0.0),
+                        end_angle: iced::Radians(std::f32::consts::PI),
+                    });
+                });
+                frame.stroke(&lid, stroke.clone());
+                circle(&mut frame, s, &stroke, 12.0, 12.0, 3.2);
+            }
+            // A plus: two strokes of the same length, meeting at the centre.
+            Icon::Plus => {
+                line(&mut frame, s, &stroke, (12.0, 4.5), (12.0, 19.5));
+                line(&mut frame, s, &stroke, (4.5, 12.0), (19.5, 12.0));
+            }
             // A bubble with a tail; the tail is the one place the spec uses a
             // curve, and it is drawn as the same two segments the path names.
             Icon::Search => {
