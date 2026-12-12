@@ -240,6 +240,162 @@ struct KeyRow {
     hint: String,
 }
 
+// ---- Provider marks ------------------------------------------------------
+// Each row shows the provider's own mark, taken once from the provider's own
+// domain and kept on disk beside the app's data. Nothing here is bundled, and
+// nothing here is invented: a fetch that fails leaves the coloured letter in
+// place and is not tried again in the same session, so no page ever waits on a
+// network call it did not ask for.
+
+fn logos_dir() -> std::path::PathBuf {
+    let dir = prefs_path().with_file_name("data").join("logos");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+fn logo_slug(name: &str) -> String {
+    name.to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect::<String>()
+        .trim_matches('-')
+        .to_string()
+}
+
+fn logo_path(slug: &str) -> Option<std::path::PathBuf> {
+    let p = logos_dir().join(format!("{}.png", slug));
+    if p.is_file() {
+        Some(p)
+    } else {
+        None
+    }
+}
+
+fn logo_handle(slug: &str) -> Option<iced::widget::image::Handle> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<String, Option<iced::widget::image::Handle>>>> =
+        OnceLock::new();
+    let m = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut g = match m.lock() {
+        Ok(g) => g,
+        Err(_) => return None,
+    };
+    if let Some(h) = g.get(slug) {
+        return h.clone();
+    }
+    let h = logo_path(slug).map(iced::widget::image::Handle::from_path);
+    g.insert(slug.to_string(), h.clone());
+    h
+}
+
+fn logo_host(url: &str) -> Option<String> {
+    let s = url.trim();
+    let rest = s
+        .strip_prefix("https://")
+        .or_else(|| s.strip_prefix("http://"))?;
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = host.rsplit('@').next().unwrap_or(host);
+    let host = host.split(':').next().unwrap_or(host);
+    if host.contains('.') {
+        Some(host.to_string())
+    } else {
+        None
+    }
+}
+
+// A PNG inside an .ico: most sites serve one, and the shell decodes PNG without
+// carrying an icon decoder of its own.
+fn png_from_ico(bytes: &[u8]) -> Option<Vec<u8>> {
+    if bytes.len() < 22 || bytes[0..4] != [0, 0, 1, 0] {
+        return None;
+    }
+    let n = u16::from_le_bytes([bytes[4], bytes[5]]) as usize;
+    let mut best: Option<(u32, usize, usize)> = None;
+    for i in 0..n {
+        let e = 6 + i * 16;
+        if e + 16 > bytes.len() {
+            break;
+        }
+        let w = if bytes[e] == 0 { 256u32 } else { bytes[e] as u32 };
+        let h = if bytes[e + 1] == 0 { 256u32 } else { bytes[e + 1] as u32 };
+        let len = u32::from_le_bytes([bytes[e + 8], bytes[e + 9], bytes[e + 10], bytes[e + 11]]) as usize;
+        let off = u32::from_le_bytes([bytes[e + 12], bytes[e + 13], bytes[e + 14], bytes[e + 15]]) as usize;
+        if off + len > bytes.len() || len < 8 {
+            continue;
+        }
+        if &bytes[off..off + 4] == b"\x89PNG" && best.map(|(a, _, _)| w * h > a).unwrap_or(true) {
+            best = Some((w * h, off, len));
+        }
+    }
+    best.map(|(_, off, len)| bytes[off..off + len].to_vec())
+}
+
+fn fetch_logo(host: &str) -> Option<Vec<u8>> {
+    use std::io::Read;
+    for path in ["/favicon.ico", "/apple-touch-icon.png", "/favicon.png"] {
+        let url = format!("https://{}{}", host, path);
+        let resp = ureq::request("GET", &url)
+            .timeout(std::time::Duration::from_secs(6))
+            .set("User-Agent", "Mozilla/5.0 (compatible; Continuum)")
+            .call();
+        let resp = match resp {
+            Ok(r) => r,
+            Err(_) => continue,
+        };
+        let mut buf: Vec<u8> = Vec::new();
+        if resp
+            .into_reader()
+            .take(400_000)
+            .read_to_end(&mut buf)
+            .is_err()
+        {
+            continue;
+        }
+        if buf.len() < 70 {
+            continue;
+        }
+        if buf.starts_with(&[0x89, b'P', b'N', b'G']) {
+            return Some(buf);
+        }
+        if let Some(p) = png_from_ico(&buf) {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn ensure_logos() {
+    use std::collections::HashSet;
+    use std::sync::Mutex;
+    static TRIED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+    let mut guard = match TRIED.lock() {
+        Ok(g) => g,
+        Err(_) => return,
+    };
+    let set = guard.get_or_insert_with(HashSet::new);
+    let started = std::time::Instant::now();
+    for r in key_rows() {
+        // One slow host must not hold the whole list: past the deadline the rest
+        // keep their letter this session and are tried on the next start.
+        if started.elapsed() > std::time::Duration::from_secs(45) {
+            return;
+        }
+        let slug = logo_slug(&r.provider);
+        if slug.is_empty() || logo_path(&slug).is_some() || !set.insert(slug.clone()) {
+            continue;
+        }
+        let host = logo_host(&r.key_page_url).or_else(|| logo_host(&r.base_url));
+        let host = match host {
+            Some(h) => h,
+            None => continue,
+        };
+        if let Some(bytes) = fetch_logo(&host) {
+            let _ = std::fs::write(logos_dir().join(format!("{}.png", slug)), bytes);
+        }
+    }
+}
+
 fn key_rows() -> &'static Vec<KeyRow> {
     static ROWS: std::sync::OnceLock<Vec<KeyRow>> = std::sync::OnceLock::new();
     ROWS.get_or_init(|| {
@@ -3290,6 +3446,10 @@ async fn do_peek(provider: String) -> (String, Result<String, String>) {
 
 async fn do_providers() -> Result<(String, Vec<Prov>), String> {
     let join = tokio::task::spawn_blocking(|| {
+        // The provider marks are fetched here, off the UI thread, and before the
+        // engine is asked anything: the list has to carry them whether or not the
+        // engine is up.
+        ensure_logos();
         let s = load_session()?;
         let v = api(&s, "GET", "/providers", None)?;
         Ok::<(String, Vec<Prov>), String>((s.endpoint.clone(), parse_providers(&v)))
@@ -10310,19 +10470,35 @@ fn field_val(v: &serde_json::Value) -> String {
             // The mark sits at the far end of the row: tick when a call answered,
             // cross when the provider refused, dot while a key is unverified, and
             // the initial otherwise. A tile, never a status sentence.
-            let badge_cell: Element<'a, Msg> = (
-                button(
-                    container(say_colored(&mark, 11.5, mark_col))
-                        .width(Length::Fixed(26.0))
-                        .height(Length::Fixed(26.0))
-                        .align_x(Alignment::Center)
-                        .align_y(Alignment::Center)
-                        .style(move |_t: &Theme| container::Style {
-                            background: Some(Background::Color(tile_bg)),
-                            border: Border { radius: 13.0.into(), ..Default::default() },
-                            ..Default::default()
-                        }),
+            // The mark on the tile is the provider's own, when one was fetched;
+            // otherwise the letter it has always shown.
+            let tile_style = move |_t: &Theme| container::Style {
+                background: Some(Background::Color(tile_bg)),
+                border: Border { radius: 13.0.into(), ..Default::default() },
+                ..Default::default()
+            };
+            let mark_el: Element<'a, Msg> = match logo_handle(&logo_slug(&r.provider)) {
+                Some(h) => container(
+                    iced::widget::image(h)
+                        .width(Length::Fixed(16.0))
+                        .height(Length::Fixed(16.0)),
                 )
+                .width(Length::Fixed(26.0))
+                .height(Length::Fixed(26.0))
+                .align_x(Alignment::Center)
+                .align_y(Alignment::Center)
+                .style(tile_style)
+                .into(),
+                None => container(say_colored(&mark, 11.5, mark_col))
+                    .width(Length::Fixed(26.0))
+                    .height(Length::Fixed(26.0))
+                    .align_x(Alignment::Center)
+                    .align_y(Alignment::Center)
+                    .style(tile_style)
+                    .into(),
+            };
+            let badge_cell: Element<'a, Msg> = (
+                button(mark_el)
                 .padding(0)
                 .style(bare)
                 .on_press(Msg::OpenUrl(r.key_page_url.clone()))
@@ -12529,11 +12705,16 @@ fn field_val(v: &serde_json::Value) -> String {
             query: self.rail_q.clone(),
             rtl,
         };
-        unit.view().map(move |m| match m {
+        // The panel is 348 wide, measured off his still: the rail's own content is
+        // narrower and would otherwise size the glass to itself.
+        container(unit.view().map(move |m| match m {
             rail::Msg::Select(i) => Msg::Tab(*tabs.get(i).unwrap_or(&0)),
             rail::Msg::Query(q) => Msg::RailQuery(q),
             rail::Msg::Close => Msg::PanelToggle,
-        })
+        }))
+        .width(Length::Fixed(348.0))
+        .height(Length::Shrink)
+        .into()
     }
 
     fn view(&self) -> Element<'_, Msg> {
@@ -12828,10 +13009,10 @@ fn field_val(v: &serde_json::Value) -> String {
             .height(Length::Fill)
             // The card's own left inset, the same expression it uses below.
             .padding(iced::Padding {
-                top: 12.0,
-                right: 24.0,
+                top: 48.0,
+                right: 34.0,
                 bottom: 0.0,
-                left: 24.0 + 208.0 * ease(self.panel_k.v),
+                left: 34.0 + 348.0 * ease(self.panel_k.v),
             })
             .align_y(iced::alignment::Vertical::Top)
             .into();
@@ -12866,10 +13047,12 @@ fn field_val(v: &serde_json::Value) -> String {
         // win_w - 44, which drew the card's face underneath the rail.
         // The content box from the tokens: left 232 (the rail is 8 + 200 wide),
         // right 24, top 60, bottom 24. The card slides in as the rail comes out.
-        let rail_w = 208.0 * ease(self.panel_k.v);
-        let card_left = 24.0 + rail_w;
-        let card_w = (win_w - 24.0 - card_left).max(1.0);
-        let card_h = (win_h - 60.0 - 24.0).max(1.0);
+        // Measured off his stills at 1600x1000: 22 margin, a 348 rail, a 10 gap,
+        // and the content panel to 1578. The panels float; the window is the glass.
+        let rail_w = 348.0 * ease(self.panel_k.v);
+        let card_left = 22.0 + rail_w;
+        let card_w = (win_w - 22.0 - card_left).max(1.0);
+        let card_h = (win_h - 22.0 - 22.0).max(1.0);
         let sc = (win_w / 1920.0).max(win_h / 1200.0);
         let off_x = (1920.0 * sc - win_w) / 2.0;
         let off_y = (1200.0 * sc - win_h) / 2.0;
@@ -12932,8 +13115,12 @@ fn field_val(v: &serde_json::Value) -> String {
                 background: if card_on {
                     Some(Color::from_rgba(18.0 / 255.0, 19.0 / 255.0, 22.0 / 255.0, 0.47).into())
                 } else if true {
-                    // The window's own fill, opaque: #141519, edge to edge.
-                    Some(hex(0x14, 0x15, 0x19).into())
+                    // The page paints nothing of its own: the window's glass is the
+                    // base, and the two panels are the only surfaces on it. A solid
+                    // page fill here covered the glass edge to edge and made the
+                    // panels read as cards on a dark page instead of panes on the
+                    // desktop.
+                    None
                 } else {
                     None
                 },
@@ -12973,9 +13160,9 @@ fn field_val(v: &serde_json::Value) -> String {
             // The band is an overlay now, so this is the body's own inset and it
             // stays where it was: the frames put the drawing where it is, and
             // moving the body up grew the box and the model with it.
-            top: 60.0,
-            right: 24.0,
-            bottom: 24.0,
+            top: 40.0,
+            right: 22.0,
+            bottom: 22.0,
             left: card_left,
         })
         .style(|_t: &Theme| {
@@ -12989,7 +13176,7 @@ fn field_val(v: &serde_json::Value) -> String {
                     32.0 / 255.0,
                     0.55,
                 ))),
-                border: Border { radius: 14.0.into(), ..Default::default() },
+                border: Border { radius: 18.0.into(), ..Default::default() },
                 ..Default::default()
             }
         });
@@ -13011,8 +13198,10 @@ fn field_val(v: &serde_json::Value) -> String {
             // container with Start alignment still let the panel be squeezed, and
             // every label was cut at the card's right edge.
             let rail = container(self.side_panel())
-                .width(Length::Fill)
-                .height(Length::Fill)
+                // The panel's own rect: 348 wide, its content's height, floating
+                // 22 in from the window's edge.
+                .width(Length::Fixed(22.0 + 348.0))
+                .height(Length::Shrink)
                 .align_x(Alignment::Start)
                 .align_y(Alignment::Start)
                 .style(|_t: &Theme| {
@@ -13032,10 +13221,10 @@ fn field_val(v: &serde_json::Value) -> String {
                 })
                 .clip(true)
                 .padding(iced::Padding {
-                    top: 8.0,
+                    top: 22.0,
                     right: 0.0,
                     bottom: 0.0,
-                    left: 8.0,
+                    left: 22.0,
                 });
             layers.push(rail.into());
         }

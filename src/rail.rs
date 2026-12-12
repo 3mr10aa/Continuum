@@ -25,9 +25,11 @@ pub fn white(a: f32) -> Color {
 // ---- the spec's numbers, in CSS px -----------------------------------------
 pub const BOX_TOP: f32 = 8.0;
 pub const BOX_LEFT: f32 = 8.0;
-pub const BOX_W: f32 = 200.0;
+// The panel's own width, measured off his still at 1600x1000: 348 from the
+// window's edge at 22 to 370, the gap at 10, and the content from 380.
+pub const BOX_W: f32 = 348.0;
 pub const BOX_H: f32 = 519.0;
-pub const BOX_RADIUS: f32 = 22.0;
+pub const BOX_RADIUS: f32 = 18.0;
 pub const PAD_Y: f32 = 12.0;
 pub const PAD_X: f32 = 10.0;
 pub const HEADER_H: f32 = 36.0;
