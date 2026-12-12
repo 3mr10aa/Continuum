@@ -290,12 +290,15 @@ jobs:
           if ($pyc -gt 0) { throw "$pyc .pyc files are still in the payload" }
           Write-Host "payload cleaned: no session.json, no secrets, no __pycache__"
 
-          Compress-Archive -Path 'package/*' -DestinationPath 'continuum-payload.zip' -CompressionLevel Optimal -Force
-          $zipHash = (Get-FileHash continuum-payload.zip -Algorithm SHA256).Hash.ToLower()
-          $zipSize = (Get-Item continuum-payload.zip).Length
-          $lines = @("continuum-payload.zip  $zipSize bytes  sha256 $zipHash")
-          # The four files the verifier checks first, hashed as they sit in the payload, so the
-          # zip and the run's own record can be compared without trusting the installer.
+          # The installer is the only thing that ships. It is built from this same `package`
+          # folder with Inno's own lzma2 compression, so a separate payload zip is a second copy
+          # of what it already carries - and that copy sat 33,563 bytes under a 26,214,400 byte
+          # ceiling, which is not a margin but a coincidence waiting to break an upload. The
+          # launcher fetches exactly one thing at first run and it is a whisper model from
+          # huggingface, never this zip, so nothing reaches for it.
+          $lines = @("package folder  $((Get-ChildItem 'package' -Recurse -File | Measure-Object -Property Length -Sum).Sum) bytes")
+          # The four files the verifier checks first, hashed as they sit in the package, so the
+          # run's own record can be compared without trusting the installer.
           # Continuum.vbs is the console-free entry point every shortcut points at, and pythonw.exe
           # is the interpreter the launcher must use so no console appears; the loop throws if
           # either is missing, so a payload that would open a window cannot ship.
@@ -305,14 +308,6 @@ jobs:
             $lines += ("  {0}  {1} bytes  sha256 {2}" -f $rel, (Get-Item $f).Length, (Get-FileHash $f -Algorithm SHA256).Hash.ToLower())
           }
           $lines | ForEach-Object { Write-Host $_ ; $_ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
-
-      - name: Upload the payload
-        uses: actions/upload-artifact@v4
-        with:
-          name: continuum-payload
-          path: continuum-payload.zip
-          if-no-files-found: error
-          retention-days: 30
 
       - name: Install Inno Setup
         run: |
