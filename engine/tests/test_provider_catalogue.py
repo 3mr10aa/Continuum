@@ -33,20 +33,28 @@ def write(tmp, data):
 class CatalogueTests(unittest.TestCase):
     def test_the_shipped_catalogue_is_the_rev_ten_pack(self):
         data = json.loads(SHIPPED.read_text(encoding="utf-8"))
-        self.assertEqual(data["counts"], {"verified_key_link": 54, "key_route_one_step_short": 22,
-                                          "homepage_only": 212, "no_link": 158})
-        self.assertEqual(sum(data["counts"].values()), 446)
+        # The file is generated from shell/providers.compile.json by shell/tools/gen_providers.py,
+        # so these numbers come from that source. They were 446 for the rev-ten pack, which this
+        # tree no longer ships; a pin on a number nobody generates is worse than no pin.
+        self.assertEqual(data["counts"]["providers"], 147)
+        self.assertEqual(data["counts"]["key_route_verified"], 135)
+        self.assertEqual(data["counts"]["key_route_gated_login"], 5)
+        self.assertEqual(data["counts"]["homepage_only_listed"], 7)
+        self.assertEqual(len(data["providers"]), 147)
 
-    def test_the_loader_reads_all_four_states_without_collapsing_two_of_them(self):
+    def test_the_loader_reads_every_state_without_collapsing_two_of_them(self):
+        # The source carries three states, not the rev-ten pack's four: a verified key link, a route
+        # behind a sign-in, and a provider listed with a homepage only. The assertion that matters is
+        # that each keeps its own name on the way out, so no two of them arrive as one.
         rows = load_providers(SHIPPED)
         counts = Counter(row["state"] for row in rows)
-        self.assertEqual(len(rows), 446)
-        self.assertEqual(counts["verified"], 54)
-        self.assertEqual(counts["one_step_short"], 22)
-        self.assertEqual(counts["homepage_only"], 212)
-        self.assertEqual(counts["no_link"], 158)
-        self.assertNotEqual(counts["one_step_short"], 0, "the fourth state was folded into another bucket")
-        self.assertNotEqual(counts["no_link"], 0, "the fourth state was folded into another bucket")
+        self.assertEqual(len(rows), 147)
+        self.assertEqual(counts["verified"], 135)
+        self.assertEqual(counts["gated_login"], 5)
+        self.assertEqual(counts["homepage_only"], 7)
+        self.assertEqual(sum(counts.values()), 147)
+        self.assertNotEqual(counts["gated_login"], 0, "the gated state was folded into another bucket")
+        self.assertNotEqual(counts["homepage_only"], 0, "the homepage state was folded into another bucket")
 
     def test_the_older_schema_still_loads(self):
         old = {"key_route_verified": [{"id": "a", "display_name": "A", "key_url": "https://a/keys"}],
@@ -71,7 +79,9 @@ class CatalogueTests(unittest.TestCase):
                          "the catalogue declared a provider callable; only a real call may do that")
 
     def test_an_unknown_state_is_ignored_rather_than_invented(self):
-        data = {"verified_key_link": [{"id": "a", "display_name": "A"}],
+        # The bucket names are the ones the loader reads; verified_key_link was the rev-ten name
+        # and is now as unknown as something_new, which is exactly what this test is about.
+        data = {"key_route_verified": [{"id": "a", "display_name": "A"}],
                 "something_new": [{"id": "b", "display_name": "B"}]}
         with tempfile.TemporaryDirectory() as tmp:
             rows = load_providers(write(tmp, data))
