@@ -2511,6 +2511,9 @@ struct Prefs {
     model: String,
     base_url: String,
     keyless: bool,
+    // Whether the drawing shows its faces (solid) or only its edges. Saved, so
+    // the state a person left it in is the state it opens in next time.
+    core_solid: bool,
 }
 
 impl Default for Prefs {
@@ -2527,6 +2530,7 @@ impl Default for Prefs {
             model: String::new(),
             base_url: String::new(),
             keyless: false,
+            core_solid: true,
         }
     }
 }
@@ -2606,6 +2610,7 @@ fn load_prefs_reported() -> (Prefs, String, bool) {
     take!("model", p.model);
     take!("base_url", p.base_url);
     take!("keyless", p.keyless);
+    take!("core_solid", p.core_solid);
     if bad.is_empty() {
         (p, String::new(), false)
     } else {
@@ -4742,6 +4747,8 @@ struct App {
     core_synced: String,
     /// Levels switched off with the eyes, by index into the model's level list.
     core_hidden: Vec<usize>,
+    /// Solid shows the faces at the frame's ~50%; off leaves the edges only.
+    core_solid: bool,
     /// The level the selection marker sits on; MAX means "the last one", which is
     /// the ground floor, the level the frame marks.
     core_sel: usize,
@@ -4915,6 +4922,7 @@ impl Default for App {
             core_events: load_seeded_history(),
             core_synced,
             core_hidden: Vec::new(),
+            core_solid: load_prefs().core_solid,
             core_sel: usize::MAX,
             log_sessions: Vec::new(),
             log_records: Vec::new(),
@@ -4982,6 +4990,8 @@ enum Msg {
     CoreClock,
     CoreEye(usize),
     CoreLevel(usize),
+    /// Solid / edges-only for the drawing. Shift+S does the same thing.
+    CoreSolid,
     // Copy one history line.
     CopyLine(String),
     // التقارير: open one arena's report, and come back to the list.
@@ -5578,6 +5588,16 @@ impl App {
                     self.panel_open = false;
                 }
             }
+            Msg::Key(iced::keyboard::Event::KeyPressed {
+                key: iced::keyboard::Key::Character(ref c),
+                modifiers,
+                ..
+            }) if modifiers.shift() && c.eq_ignore_ascii_case("s") => {
+                self.core_solid = !self.core_solid;
+                let mut p = load_prefs();
+                p.core_solid = self.core_solid;
+                save_prefs(&p);
+            }
             Msg::Key(_) => {}
             Msg::MicToggle => {
                 if self.mic_on {
@@ -5670,6 +5690,13 @@ impl App {
             }
             Msg::FieldFocus(on) => self.focus.go(if on { 1.0 } else { 0.0 }),
             Msg::Model(m) => self.model.update(m),
+            Msg::CoreSolid => {
+                self.core_solid = !self.core_solid;
+                // Saved on the spot: the state survives closing the window.
+                let mut p = load_prefs();
+                p.core_solid = self.core_solid;
+                save_prefs(&p);
+            }
             Msg::CoreLevel(i) => {
                 self.core_sel = i;
             }
@@ -7082,7 +7109,9 @@ impl App {
             return Space::new().width(Length::Fill).height(Length::Fill).into();
         };
         match self.model.mode {
-            model_view::Mode::Three => iced::widget::shader::Shader::new(render3d::View {
+            model_view::Mode::Three => {
+                let view = iced::widget::shader::Shader::new(render3d::View {
+                solid: self.core_solid,
                 scene,
                 camera: self.model.camera.clone(),
                 generation: self.model.generation,
@@ -7095,8 +7124,39 @@ impl App {
                 },
             })
             .width(Length::Fill)
-            .height(Length::Fill)
-            .into(),
+            .height(Length::Fill);
+            // The switch sits in the drawing's own corner, not in the rail and not
+            // in the chrome: one small control that says which state it is in.
+            let label = if self.core_solid {
+                self.t("سوليد", "solid")
+            } else {
+                self.t("حواف", "edges")
+            };
+            let glyph = if self.core_solid { "▣" } else { "▢" };
+            let toggle = button(
+                row![
+                    say_colored(glyph, 12.0, Color::WHITE),
+                    Space::new().width(6),
+                    say_colored(&label, 10.0, Color::from_rgba(1.0, 1.0, 1.0, 0.72)),
+                ]
+                .align_y(Alignment::Center),
+            )
+            .padding([4, 9])
+            .style(ghost_glass)
+            .on_press(Msg::CoreSolid);
+            let corner: Element<'a, Msg> = container(toggle)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_x(self.align())
+                // Amr put it at the top, under the model's name.
+                .align_y(iced::alignment::Vertical::Top)
+                .padding(12)
+                .into();
+            iced::widget::Stack::new()
+                .push(view)
+                .push(corner)
+                .into()
+            }
             model_view::Mode::Plan => render2d::canvas_widget(render2d::Plan {
                 shapes: self.model.plan.clone(),
                 center: self.model.plan_center,

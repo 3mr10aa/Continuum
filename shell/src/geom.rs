@@ -16,6 +16,12 @@ pub const C_WINDOW: [f32; 3] = [0.40, 0.62, 0.95];
 pub const C_SLAB: [f32; 3] = [0.02, 0.41, 1.0];
 /// The selection marker's line colour: the frame's dashed rectangle.
 pub const C_MARK: [f32; 3] = [0.55, 0.80, 1.0];
+/// The three structural families the frame keeps in the same grey as the walls:
+/// a beam is structure under the slab, a stair is a run of treads, and a
+/// foundation is below the lowest level.
+pub const C_BEAM: [f32; 3] = [0.72, 0.76, 0.86];
+pub const C_STAIR: [f32; 3] = [0.80, 0.84, 0.92];
+pub const C_FOUND: [f32; 3] = [0.62, 0.66, 0.76];
 
 // ---------------------------------------------------------------- the model
 
@@ -58,6 +64,42 @@ pub struct Column {
 }
 
 #[derive(Debug, Clone, Default)]
+pub struct Beam {
+    pub id: String,
+    pub level: String,
+    pub start: [f32; 2],
+    pub end: [f32; 2],
+    pub width: f32,
+    pub depth: f32,
+    pub top_offset: f32,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Stair {
+    pub id: String,
+    pub level: String,
+    pub to_level: String,
+    pub boundary: [f32; 4],
+    pub kind: String,
+    pub width: f32,
+    pub riser: f32,
+    pub tread: f32,
+    pub steps: u32,
+    pub rise: f32,
+    pub direction: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Foundation {
+    pub id: String,
+    pub level: String,
+    pub kind: String,
+    pub boundary: [f32; 4],
+    pub thickness: f32,
+    pub top_elevation: Option<f32>,
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct Model {
     pub schema: String,
     pub units: String,
@@ -65,6 +107,9 @@ pub struct Model {
     pub walls: Vec<Wall>,
     pub openings: Vec<Opening>,
     pub columns: Vec<Column>,
+    pub beams: Vec<Beam>,
+    pub stairs: Vec<Stair>,
+    pub foundations: Vec<Foundation>,
 }
 
 impl Model {
@@ -266,21 +311,16 @@ pub fn build_scene(model: &Model) -> Scene {
             model.levels.iter().map(|l| (l.id.clone(), l.elevation)).collect()
         };
         let slab_on = std::env::var("PROTO_NO_SLAB").is_err();
-        let mark_on = std::env::var("PROTO_NO_MARK").is_err();
         for (id, elev) in levels {
             // The level's surface: one flat plate at its elevation, not a thin box
             // - the frame draws a floor plane, and edge-on a box reads as a sliver.
             let p = box_axis(cx, cy, elev - 2.0, elev - 2.0, sx, sy);
             if slab_on {
-                s.push_quad(p[0], p[1], p[2], p[3], C_SLAB, 0.0, 8.5);
+                s.push_quad(p[0], p[1], p[2], p[3], C_SLAB, 0.0, 0.85);
             }
-            // The selection marker for this level: a wire rectangle a hair above the
-            // surface, kind 2 so the shader can dash it and the view can show only
-            // the selected level's.
-            let m = box_axis(cx, cy, elev + 4.0, elev + 4.0, sx, sy);
-            if mark_on {
-                s.push_quad(m[0], m[1], m[2], m[3], C_MARK, 2.0, 0.0);
-            }
+            // No selection rectangle: Amr chose the blue slab at every level and
+            // only the slab (12 Dec, via main). The marker geometry is gone, not
+            // hidden behind a variable.
             // The level's own box, wire only: faces at alpha 0 so the edge pass
             // draws the frame's thin outline and nothing fills it.
             let ht = model
@@ -292,8 +332,72 @@ pub fn build_scene(model: &Model) -> Scene {
             let ht = if ht > 1.0 { ht } else { 3000.0 };
             let b = box_axis(cx, cy, elev, elev + ht, sx, sy);
             for f in BOX_FACES {
-                s.push_quad(b[f[0]], b[f[1]], b[f[2]], b[f[3]], C_WALL, 0.0, 0.0);
+                s.push_quad(b[f[0]], b[f[1]], b[f[2]], b[f[3]], C_WALL, 0.0, 1.0);
             }
+        }
+    }
+
+    // Beams: a box along the beam's axis, its top at the level plus its offset
+    // and its depth hanging under that - the same oriented box the walls use.
+    for b in &model.beams {
+        let top = model.elevation(&b.level) + b.top_offset;
+        let z0 = top - b.depth.max(1.0);
+        let bx = oriented_box(b.start, b.end, b.width.max(1.0) * 0.5, z0, top);
+        for f in BOX_FACES {
+            s.push_quad(bx[f[0]], bx[f[1]], bx[f[2]], bx[f[3]], C_BEAM, 0.0, 1.0);
+        }
+    }
+
+    // Stairs: the run is computed, never written. The rise is the difference
+    // between the two levels' elevations (or the stair's own rise when it says
+    // so), the number of risers is that divided by the riser and rounded, and
+    // every tread is drawn at its own height.
+    for st in &model.stairs {
+        let e0 = model.elevation(&st.level);
+        let e1 = if st.to_level.is_empty() { e0 } else { model.elevation(&st.to_level) };
+        let rise = if st.rise > 1.0 { st.rise } else { (e1 - e0).max(0.0) };
+        if rise <= 1.0 {
+            continue;
+        }
+        let riser = if st.riser > 1.0 { st.riser } else { 175.0 };
+        let steps = if st.steps > 0 { st.steps } else { (rise / riser).round().max(1.0) as u32 };
+        let tread = if st.tread > 1.0 { st.tread } else { 280.0 };
+        let step_rise = rise / steps as f32;
+        let (x0, y0, x1, y1) = (st.boundary[0], st.boundary[1], st.boundary[2], st.boundary[3]);
+        let along_y = !st.direction.contains('x');
+        let (w0, w1) = if along_y { (x0, x1) } else { (y0, y1) };
+        let width = if st.width > 1.0 { st.width } else { (w1 - w0).abs() };
+        let mid = (w0 + w1) * 0.5;
+        for i in 0..steps {
+            let z = e0 + step_rise * (i + 1) as f32;
+            let a = if along_y { y0 + tread * i as f32 } else { x0 + tread * i as f32 };
+            let b2 = a + tread;
+            let bx = if along_y {
+                oriented_box([mid, a], [mid, b2], width * 0.5, z - step_rise, z)
+            } else {
+                oriented_box([a, mid], [b2, mid], width * 0.5, z - step_rise, z)
+            };
+            for f in BOX_FACES {
+                s.push_quad(bx[f[0]], bx[f[1]], bx[f[2]], bx[f[3]], C_STAIR, 0.0, 1.0);
+            }
+        }
+    }
+
+    // Foundations: a slab of its own thickness under the level it sits on.
+    for fd in &model.foundations {
+        let top = fd.top_elevation.unwrap_or_else(|| model.elevation(&fd.level));
+        let (x0, y0, x1, y1) = (fd.boundary[0], fd.boundary[1], fd.boundary[2], fd.boundary[3]);
+        let t = fd.thickness.max(1.0);
+        let bx = box_axis(
+            (x0 + x1) * 0.5,
+            (y0 + y1) * 0.5,
+            top - t,
+            top,
+            (x1 - x0).abs() * 0.5,
+            (y1 - y0).abs() * 0.5,
+        );
+        for f in BOX_FACES {
+            s.push_quad(bx[f[0]], bx[f[1]], bx[f[2]], bx[f[3]], C_FOUND, 0.0, 1.0);
         }
     }
 
@@ -480,6 +584,23 @@ pub const PLAN_CUT_HEIGHT: f32 = 1200.0;
 /// gaps where doors and windows sit, column footprints.
 pub fn build_plan(model: &Model) -> Vec<PlanShape> {
     let mut out = Vec::new();
+    // The floor plate reads in the plan as a light shade under everything else,
+    // taken from the walls' own extents rather than a written rectangle.
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+    for w in &model.walls {
+        for p in [w.start, w.end] {
+            x0 = x0.min(p[0]);
+            y0 = y0.min(p[1]);
+            x1 = x1.max(p[0]);
+            y1 = y1.max(p[1]);
+        }
+    }
+    if x0.is_finite() && x1 > x0 {
+        out.push(PlanShape {
+            kind: PlanKind::Slab,
+            points: vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+        });
+    }
     for w in &model.walls {
         let (dx, dy) = (w.end[0] - w.start[0], w.end[1] - w.start[1]);
         let len = (dx * dx + dy * dy).sqrt();

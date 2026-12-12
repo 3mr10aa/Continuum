@@ -1,3 +1,5 @@
+# The model format is `continuum/model-1`: see `docs/continuum-model-1.md`.
+
 # Continuum shell: build note
 
 Snapshot of the working tree, taken 2026-12-11. This is a handover snapshot for reading and building. The tree it came from stays the reference and the final merge stays with us.

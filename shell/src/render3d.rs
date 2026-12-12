@@ -20,6 +20,8 @@ const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 #[derive(Debug)]
 pub struct View {
+    /// The frame's solid look: faces at ~50%, edges darker and opaque.
+    pub solid: bool,
     pub scene: Arc<Scene>,
     pub camera: Camera,
     /// Bumped by the page when the user asks for a refit.
@@ -197,7 +199,13 @@ impl<Message> shader::Program<Message> for View {
             scene: self.scene.clone(),
             view_proj: cam.view_proj(bounds.width, bounds.height),
             eye: cam.eye(),
-            face_alpha: if state.dragging { 0.15 } else { 0.05 },
+            face_alpha: if state.dragging {
+                0.15
+            } else if self.solid {
+                0.50
+            } else {
+                0.05
+            },
             hidden: self.hidden.clone(),
             elevs: self.elevs.clone(),
             sel: self.sel,

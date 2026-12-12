@@ -1,5 +1,5 @@
 {
- "schema": "canonical-bim/1",
+ "schema": "continuum/model-1",
  "units": "mm",
  "levels": [
   {
@@ -705,6 +705,240 @@
      "at": "2026-12-12T10:31:00"
     }
    ]
+  }
+ ],
+ "foundations": [
+  {
+   "id": "F1",
+   "level": "L1",
+   "kind": "raft",
+   "boundary": [
+    0,
+    0,
+    12000,
+    8000
+   ],
+   "thickness": 600,
+   "top_elevation": 0.0,
+   "source": {
+    "layer": "S-FNDN",
+    "rule": "raft under the lowest level"
+   }
+  }
+ ],
+ "beams": [
+  {
+   "id": "B11",
+   "level": "L1",
+   "start": [
+    0,
+    0
+   ],
+   "end": [
+    12000,
+    0
+   ],
+   "width": 300,
+   "depth": 600,
+   "top_offset": 0.0,
+   "source": {
+    "layer": "S-BEAM",
+    "rule": "span between the outer walls"
+   }
+  },
+  {
+   "id": "B12",
+   "level": "L1",
+   "start": [
+    0,
+    4000
+   ],
+   "end": [
+    12000,
+    4000
+   ],
+   "width": 300,
+   "depth": 600,
+   "top_offset": 0.0,
+   "source": {
+    "layer": "S-BEAM",
+    "rule": "span between the outer walls"
+   }
+  },
+  {
+   "id": "B13",
+   "level": "L1",
+   "start": [
+    0,
+    8000
+   ],
+   "end": [
+    12000,
+    8000
+   ],
+   "width": 300,
+   "depth": 600,
+   "top_offset": 0.0,
+   "source": {
+    "layer": "S-BEAM",
+    "rule": "span between the outer walls"
+   }
+  },
+  {
+   "id": "B21",
+   "level": "L2",
+   "start": [
+    0,
+    0
+   ],
+   "end": [
+    12000,
+    0
+   ],
+   "width": 300,
+   "depth": 600,
+   "top_offset": 0.0,
+   "source": {
+    "layer": "S-BEAM",
+    "rule": "span between the outer walls"
+   }
+  },
+  {
+   "id": "B22",
+   "level": "L2",
+   "start": [
+    0,
+    4000
+   ],
+   "end": [
+    12000,
+    4000
+   ],
+   "width": 300,
+   "depth": 600,
+   "top_offset": 0.0,
+   "source": {
+    "layer": "S-BEAM",
+    "rule": "span between the outer walls"
+   }
+  },
+  {
+   "id": "B23",
+   "level": "L2",
+   "start": [
+    0,
+    8000
+   ],
+   "end": [
+    12000,
+    8000
+   ],
+   "width": 300,
+   "depth": 600,
+   "top_offset": 0.0,
+   "source": {
+    "layer": "S-BEAM",
+    "rule": "span between the outer walls"
+   }
+  },
+  {
+   "id": "B31",
+   "level": "L3",
+   "start": [
+    0,
+    0
+   ],
+   "end": [
+    12000,
+    0
+   ],
+   "width": 300,
+   "depth": 600,
+   "top_offset": 0.0,
+   "source": {
+    "layer": "S-BEAM",
+    "rule": "span between the outer walls"
+   }
+  },
+  {
+   "id": "B32",
+   "level": "L3",
+   "start": [
+    0,
+    4000
+   ],
+   "end": [
+    12000,
+    4000
+   ],
+   "width": 300,
+   "depth": 600,
+   "top_offset": 0.0,
+   "source": {
+    "layer": "S-BEAM",
+    "rule": "span between the outer walls"
+   }
+  },
+  {
+   "id": "B33",
+   "level": "L3",
+   "start": [
+    0,
+    8000
+   ],
+   "end": [
+    12000,
+    8000
+   ],
+   "width": 300,
+   "depth": 600,
+   "top_offset": 0.0,
+   "source": {
+    "layer": "S-BEAM",
+    "rule": "span between the outer walls"
+   }
+  }
+ ],
+ "stairs": [
+  {
+   "id": "S1",
+   "level": "L1",
+   "to_level": "L2",
+   "boundary": [
+    5000,
+    1000,
+    6200,
+    3800
+   ],
+   "kind": "dog-leg",
+   "width": 1200,
+   "riser": 175,
+   "tread": 280,
+   "direction": "up:+y",
+   "source": {
+    "layer": "A-FLOR-STRS",
+    "rule": "risers = rise / riser"
+   }
+  },
+  {
+   "id": "S2",
+   "level": "L2",
+   "to_level": "L3",
+   "boundary": [
+    5000,
+    1000,
+    6200,
+    3800
+   ],
+   "kind": "dog-leg",
+   "width": 1200,
+   "riser": 175,
+   "tread": 280,
+   "direction": "up:+y",
+   "source": {
+    "layer": "A-FLOR-STRS",
+    "rule": "risers = rise / riser"
+   }
   }
  ]
 }

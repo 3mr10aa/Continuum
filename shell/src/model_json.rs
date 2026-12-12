@@ -1,7 +1,7 @@
 //! canonical-bim/1 JSON -> geom::Model. The only file that knows the wire
 //! format, so a schema change touches one place.
 
-use crate::geom::{Column, Level, Model, Opening, Wall};
+use crate::geom::{Beam, Column, Foundation, Level, Model, Opening, Stair, Wall};
 use serde_json::Value;
 
 fn f(v: &Value, key: &str, default: f32) -> f32 {
@@ -10,6 +10,16 @@ fn f(v: &Value, key: &str, default: f32) -> f32 {
 
 fn s(v: &Value, key: &str) -> String {
     v.get(key).and_then(|x| x.as_str()).unwrap_or("").to_string()
+}
+
+fn quad4(v: &Value, key: &str) -> [f32; 4] {
+    let mut out = [0.0f32; 4];
+    if let Some(a) = v.get(key).and_then(|x| x.as_array()) {
+        for (i, x) in a.iter().take(4).enumerate() {
+            out[i] = x.as_f64().unwrap_or(0.0) as f32;
+        }
+    }
+    out
 }
 
 fn pair(v: &Value, key: &str) -> [f32; 2] {
@@ -25,7 +35,10 @@ fn pair(v: &Value, key: &str) -> [f32; 2] {
 
 pub fn parse(v: &Value) -> Result<Model, String> {
     let schema = s(v, "schema");
-    if schema != "canonical-bim/1" {
+    // The engine's own model is continuum/model-1. canonical-bim/1 is the store
+    // contract's name and used to be this file's too; it is still read so an old
+    // project opens, but it is never written back.
+    if schema != "continuum/model-1" && schema != "canonical-bim/1" {
         return Err(format!("schema غير معروف: {}", if schema.is_empty() { "?" } else { &schema }));
     }
     let mut m = Model {
@@ -76,6 +89,48 @@ pub fn parse(v: &Value) -> Result<Model, String> {
                 width: f(c, "width", 300.0),
                 depth: f(c, "depth", 300.0),
                 height: f(c, "height", 3000.0),
+            });
+        }
+    }
+    if let Some(beams) = v.get("beams").and_then(|x| x.as_array()) {
+        for b in beams {
+            m.beams.push(Beam {
+                id: s(b, "id"),
+                level: s(b, "level"),
+                start: pair(b, "start"),
+                end: pair(b, "end"),
+                width: f(b, "width", 300.0),
+                depth: f(b, "depth", 600.0),
+                top_offset: f(b, "top_offset", 0.0),
+            });
+        }
+    }
+    if let Some(stairs) = v.get("stairs").and_then(|x| x.as_array()) {
+        for st in stairs {
+            m.stairs.push(Stair {
+                id: s(st, "id"),
+                level: s(st, "level"),
+                to_level: s(st, "to_level"),
+                boundary: quad4(st, "boundary"),
+                kind: s(st, "kind"),
+                width: f(st, "width", 1200.0),
+                riser: f(st, "riser", 0.0),
+                tread: f(st, "tread", 0.0),
+                steps: f(st, "steps", 0.0) as u32,
+                rise: f(st, "rise", 0.0),
+                direction: s(st, "direction"),
+            });
+        }
+    }
+    if let Some(fds) = v.get("foundations").and_then(|x| x.as_array()) {
+        for fd in fds {
+            m.foundations.push(Foundation {
+                id: s(fd, "id"),
+                level: s(fd, "level"),
+                kind: s(fd, "kind"),
+                boundary: quad4(fd, "boundary"),
+                thickness: f(fd, "thickness", 600.0),
+                top_elevation: fd.get("top_elevation").and_then(|x| x.as_f64()).map(|x| x as f32),
             });
         }
     }

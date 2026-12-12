@@ -161,6 +161,8 @@ impl ModelView {
 
         let body: Element<'_, Msg> = match self.mode {
             Mode::Three => Shader::new(render3d::View {
+                // The engine's own view keeps the frame's solid look.
+                solid: true,
                 hidden: Vec::new(),
                 elevs: self.levels.iter().map(|(_, e)| *e).collect(),
                 sel: 0,
