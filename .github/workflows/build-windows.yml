@@ -84,9 +84,8 @@ jobs:
           if ($pem -notmatch 'BEGIN (RSA )?PRIVATE KEY') { throw "the secret is not a PEM private key" }
           New-Item -ItemType Directory -Force -Path build | Out-Null
           [System.IO.File]::WriteAllText((Join-Path (Get-Location) 'build/signing-key.pem'), $pem, [System.Text.UTF8Encoding]::new($false))
-          $acl = Get-Acl 'build/signing-key.pem'; $acl.SetAccessRuleProtection($true, $false)
-          Set-Acl 'build/signing-key.pem' $acl
           python installer/sign-manifest.py --key build/signing-key.pem --print-public
+          if ($LASTEXITCODE -ne 0) { throw "the signing key could not be read (exit $LASTEXITCODE)" }
 
       - name: Sign a manifest, and prove the shipped verifier accepts it
         env:
