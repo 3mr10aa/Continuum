@@ -510,14 +510,15 @@ fn glass(fill: Color, rim: Color, radius: f32, blur: f32, lift: f32) -> containe
 }
 
 fn card(_t: &Theme) -> container::Style {
-    // The measured glass: rgba(24,24,24,.78), a 6% rim, no shadow at all. The
-    // panels are separated by their padding and that rim, nothing else.
+    // His instruction: no glass frame around any panel. A flat card fill, no
+    // border, no ring, no shadow - the step between the page and the card is what
+    // separates them. #1C2026 is the card tone from the spec.
     container::Style {
-        background: Some(Background::Color(Color::from_rgba(0.094, 0.094, 0.094, 0.78))),
+        background: Some(Background::Color(hex(0x1C, 0x20, 0x26))),
         border: Border {
-            radius: 18.0.into(),
-            width: 1.0,
-            color: over_white(0.06),
+            radius: 14.0.into(),
+            width: 0.0,
+            color: Color::TRANSPARENT,
         },
         ..Default::default()
     }
@@ -581,14 +582,13 @@ fn surface(fill: Color) -> Background {
 }
 
 fn card_soft(_t: &Theme) -> container::Style {
-    // A glass surface: the panel's own fill at the surface alpha, so the backdrop
-    // moves it and the panel reads as glass rather than as a flat hex.
+    // The panel tone: flat, no border. #191B20 is the panel from the spec.
     container::Style {
-        background: Some(Background::Color(Color::from_rgba(0.094, 0.094, 0.094, 0.78))),
+        background: Some(Background::Color(hex(0x19, 0x1B, 0x20))),
         border: Border {
             radius: R_CARD.into(),
-            width: 1.0,
-            color: over_white(0.06),
+            width: 0.0,
+            color: Color::TRANSPARENT,
         },
         ..Default::default()
     }
@@ -1443,6 +1443,97 @@ fn scan_projects(dir: String) -> Result<Vec<serde_json::Value>, String> {
     Ok(rows)
 }
 
+/// The full log on disk: one line per thing that happened, appended as it
+/// happens. A person can open it and read what the application did, and a
+/// failure keeps its own sentence instead of a summary of it. It rotates at
+/// 8 MB so a long-running machine never fills its disk with one file.
+fn events_path() -> std::path::PathBuf {
+    session_path().with_file_name("events.jsonl")
+}
+
+fn event(kind: &str, payload: serde_json::Value) {
+    use std::io::Write;
+    let path = events_path();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(m) = std::fs::metadata(&path) {
+        if m.len() > 8 * 1024 * 1024 {
+            let old = path.with_extension("jsonl.1");
+            let _ = std::fs::rename(&path, old);
+        }
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
+        let mut row = match payload {
+            serde_json::Value::Object(m) => m,
+            other => {
+                let mut m = serde_json::Map::new();
+                m.insert("value".into(), other);
+                m
+            }
+        };
+        row.insert("ts".into(), serde_json::Value::String(now_iso()));
+        row.insert("kind".into(), serde_json::Value::String(kind.to_string()));
+        let _ = writeln!(f, "{}", serde_json::Value::Object(row));
+        let _ = f.flush();
+    }
+}
+
+/// Reports are written by a real turn, never by a screen. One file per turn, in
+/// the reports folder beside the prefs, so the page can show what actually ran
+/// and nothing else.
+fn reports_dir() -> std::path::PathBuf {
+    prefs_path().with_file_name("reports")
+}
+
+fn report_write(v: serde_json::Value) {
+    use std::io::Write;
+    let dir = reports_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let ts = v
+        .get("ts")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .replace(':', "-");
+    let path = dir.join(format!("{}.json", ts));
+    if let Ok(mut f) = std::fs::File::create(&path) {
+        let _ = f.write_all(serde_json::to_string_pretty(&v).unwrap_or_default().as_bytes());
+        let _ = f.flush();
+    }
+}
+
+fn reports_read() -> Vec<serde_json::Value> {
+    let dir = reports_dir();
+    let mut out: Vec<serde_json::Value> = Vec::new();
+    let rd = match std::fs::read_dir(&dir) {
+        Ok(r) => r,
+        Err(_) => return out,
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.extension().and_then(|x| x.to_str()) != Some("json") {
+            continue;
+        }
+        if let Ok(t) = std::fs::read_to_string(&p) {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&t) {
+                out.push(v);
+            }
+        }
+    }
+    out.sort_by_key(|r| {
+        r.get("ts")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string()
+    });
+    out.reverse();
+    out
+}
+
 fn round_append(row: serde_json::Value) {
     use std::io::Write;
     let path = rounds_path();
@@ -1509,6 +1600,27 @@ fn ts_epoch(ts: &str) -> i64 {
 }
 
 fn api(
+    sess: &Session,
+    method: &str,
+    path: &str,
+    body: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    let started = std::time::Instant::now();
+    let r = api_inner(sess, method, path, body);
+    event(
+        "http",
+        serde_json::json!({
+            "method": method,
+            "path": path,
+            "ms": started.elapsed().as_millis() as u64,
+            "ok": r.is_ok(),
+            "error": r.as_ref().err().cloned().unwrap_or_default(),
+        }),
+    );
+    r
+}
+
+fn api_inner(
     sess: &Session,
     method: &str,
     path: &str,
@@ -2909,8 +3021,8 @@ impl Default for Prefs {
         Self {
             lang: String::from("ar"),
             // A modest window: chic, not a wall.
-            width: 880.0,
-            height: 560.0,
+            width: 1440.0,
+            height: 900.0,
             x: 200.0,
             y: 120.0,
             tab: 0,
@@ -3231,19 +3343,47 @@ async fn start_engine() -> String {
             .as_ref()
             .and_then(|p| p.parent().map(|d| d.to_path_buf()))
             .unwrap_or_else(|| std::path::PathBuf::from("."));
-        // The engine is a Python package: `python -m continuum_mcp`, run in the
-        // folder that holds it. Both spellings are tried, because Windows has one
-        // and Linux has the other.
+        // The engine ships inside the package: `runtime\python.exe` sits beside
+        // this executable with the engine and its libraries already in it, so the
+        // machine needs no Python of its own. A Python found on the machine is the
+        // fallback, tried in the order Windows and Linux spell it.
+        let data = session_path()
+            .parent()
+            .map(|d| d.to_path_buf())
+            .unwrap_or_else(|| dir.clone());
+        let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+        let bundled = if cfg!(windows) {
+            dir.join("runtime").join("python.exe")
+        } else {
+            dir.join("runtime").join("bin").join("python3")
+        };
+        candidates.push(bundled);
+        for name in ["python", "python3", "py"] {
+            candidates.push(std::path::PathBuf::from(name));
+        }
         let mut last = String::new();
-        for py in ["python", "python3", "py"] {
-            let out = std::process::Command::new(py)
-                .args(["-m", "continuum_mcp"])
+        for py_path in candidates {
+            let py = py_path.to_string_lossy().to_string();
+            let mut cmd = std::process::Command::new(&py_path);
+            cmd.args(["-m", "continuum_mcp"])
                 .current_dir(&dir)
                 .env("CONTINUUM_ALLOW_PLAINTEXT_KEYS", "1")
+                // The engine's own session file is the one the shell reads: one
+                // file, one endpoint, no guessing between two defaults.
+                .env("CONTINUUM_API_SESSION_PATH", session_path())
+                .env("CONTINUUM_DATA_DIR", &data)
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::piped())
-                .spawn();
+                .stderr(std::process::Stdio::piped());
+            #[cfg(windows)]
+            {
+                // No console window: the engine's output is read from its stderr
+                // pipe and shown in the application, not in a black box that
+                // flashes and disappears.
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x08000000);
+            }
+            let out = cmd.spawn();
             match out {
                 Ok(mut child) => {
                     // Give it a moment: a package that is not installed exits at
@@ -3271,6 +3411,14 @@ async fn start_engine() -> String {
                     }
                 }
                 Err(e) => {
+                    event(
+                        "engine_start",
+                        serde_json::json!({
+                            "interpreter": py,
+                            "result": "not_started",
+                            "error": e.to_string(),
+                        }),
+                    );
                     // The diagnosis comes from the error's own kind, never from a
                     // guess: "not found" and "found but refused" are different
                     // problems and send the person to different places.
@@ -4104,6 +4252,28 @@ struct ArenaSlot {
 
 /// The catalogue call, with a timeout long enough for several models to answer.
 fn api_slow(
+    sess: &Session,
+    method: &str,
+    path: &str,
+    body: Option<serde_json::Value>,
+    secs: u64,
+) -> Result<serde_json::Value, String> {
+    let started = std::time::Instant::now();
+    let r = api_slow_inner(sess, method, path, body, secs);
+    event(
+        "http",
+        serde_json::json!({
+            "method": method,
+            "path": path,
+            "ms": started.elapsed().as_millis() as u64,
+            "ok": r.is_ok(),
+            "error": r.as_ref().err().cloned().unwrap_or_default(),
+        }),
+    );
+    r
+}
+
+fn api_slow_inner(
     sess: &Session,
     method: &str,
     path: &str,
@@ -5146,7 +5316,8 @@ fn main() -> iced::Result {
             iced::window::Settings {
             size: iced::Size::new(p.width, p.height),
             position: iced::window::Position::Specific(iced::Point::new(p.x, p.y)),
-            min_size: Some(iced::Size::new(680.0, 460.0)),
+            // The spec's floor: below 1180 the four arena cards stop fitting.
+            min_size: Some(iced::Size::new(1180.0, 760.0)),
             icon: Some(app_icon()),
             // The window itself paints no opaque fill: on Windows this is the
             // window a DWM acrylic/mica backdrop is applied to. PROTO_OPAQUE=1
@@ -5318,6 +5489,9 @@ struct App {
     log_sel: String,
     log_busy: bool,
     log_line: String,
+    /// The window this interface is drawing into, so the controls in the band can
+    /// minimise, maximise and close the window they belong to.
+    win_id: Option<iced::window::Id>,
     /// The project folder as it was read: one row per model file on disk, with
     /// what the file itself says. Nothing here is remembered between reads.
     space_rows: Vec<serde_json::Value>,
@@ -5520,6 +5694,7 @@ impl Default for App {
             log_sessions: Vec::new(),
             log_records: Vec::new(),
             log_sel: String::new(),
+            win_id: None,
             space_rows: Vec::new(),
             space_line: String::new(),
             space_busy: false,
@@ -5661,6 +5836,9 @@ enum Msg {
     ArenaProvider(usize, String),
     ArenaGo,
     ArenaDone(Result<serde_json::Value, String>),
+    WinCtl(u8),
+    ReportsScan,
+    ReportsScanned(Vec<serde_json::Value>),
     SpaceScan,
     SpaceScanned(Result<Vec<serde_json::Value>, String>),
     SpaceOpen(String),
@@ -5706,6 +5884,12 @@ impl App {
             || matches!(self.upd, UpdateState::Checking)
             || self.voice_busy
             || self.model_busy
+            // A page that reads a source reads it on arrival. The tick is the only
+            // thing that runs on its own, so it stays subscribed until that first
+            // read has happened; without this an idle page never asks.
+            || (self.tab == 3 && self.log_line.is_empty())
+            || (self.tab == 9 && self.space_line.is_empty())
+            || (self.tab == 7 && self.reports.is_empty())
         {
             Subscription::batch(vec![
                 keys,
@@ -5741,6 +5925,7 @@ impl App {
                     return Task::none();
                 }
                 self.engine_starting = true;
+                event("engine_start", serde_json::json!({ "note": self.engine_note }));
                 self.engine_note = String::from("بجرّب أشغّله…");
                 return Task::perform(start_engine(), Msg::EngineNote);
             }
@@ -6000,7 +6185,18 @@ impl App {
                     return iced::window::close(id);
                 }
             }
+            Msg::WinCtl(which) => {
+                if let Some(id) = self.win_id {
+                    return match which {
+                        0 => iced::window::minimize(id, true),
+                        1 => iced::window::toggle_maximize(id),
+                        _ => iced::window::close(id),
+                    };
+                }
+                return Task::none();
+            }
             Msg::Win(id, ev) => {
+                self.win_id = Some(id);
                 if let iced::window::Event::Resized(size) = &ev {
                     self.prefs.width = size.width;
                     self.prefs.height = size.height;
@@ -6056,6 +6252,9 @@ impl App {
                 }
                 if self.tab == 9 && !self.space_busy && self.space_line.is_empty() {
                     return self.update(Msg::SpaceScan);
+                }
+                if self.tab == 7 && self.reports.is_empty() {
+                    return self.update(Msg::ReportsScan);
                 }
                 // While the engine is not there, ask again every two seconds: when
                 // it comes up the window notices by itself, with nothing to press.
@@ -6693,6 +6892,13 @@ impl App {
                     Err(e) => self.arena_status = format!("{}: {}", self.t("الجولة لم تتم", "the run did not happen"), e),
                 }
             }
+            Msg::ReportsScan => {
+                return Task::perform(async { reports_read() }, Msg::ReportsScanned);
+            }
+            Msg::ReportsScanned(rows) => {
+                self.reports = rows;
+                self.report_open = None;
+            }
             Msg::SpaceScan => {
                 self.space_busy = true;
                 let dir = projects_dir(&self.projects);
@@ -6975,6 +7181,20 @@ impl App {
         if self.model.scene.is_none() {
             return None;
         }
+        let read_path = if self.core_path.trim().is_empty() {
+            std::env::var("PROTO_MODEL").unwrap_or_default()
+        } else {
+            self.core_path.clone()
+        };
+        event(
+            "file_read",
+            serde_json::json!({
+                "path": read_path,
+                "elements": self.model.elements.len(),
+                "levels": self.model.levels.len(),
+                "units": self.model.parsed.as_ref().map(|m| m.units.clone()).unwrap_or_default(),
+            }),
+        );
         let path = std::env::var("PROTO_CORE_PATH")
             .ok()
             .filter(|p| !p.trim().is_empty())
@@ -7031,6 +7251,7 @@ impl App {
         let mut lat: u64 = 0;
         let mut toks: u64 = 0;
         let mut sid = String::new();
+        let mut streamed = 0usize;
         {
             let mut st = self.stream.lock().unwrap();
             for d in st.deltas.drain(..) {
@@ -7044,6 +7265,7 @@ impl App {
             lat = st.ms;
             toks = st.tokens;
             sid = st.session_id.clone();
+            streamed = st.chars;
             if done && err.is_none() {
                 let mut m = st.model.clone();
                 if st.ms > 0 {
@@ -7102,11 +7324,14 @@ impl App {
             .last()
             .map(|b| (b.text.chars().count(), b.text.clone()))
             .unwrap_or((0, String::new()));
+        // What counts is what the stream actually carried, not the sentence the
+        // shell puts in the bubble afterwards: a model that answered with nothing
+        // is a failed turn, and the ledger must not call it ok.
         let status = if err.is_some() {
             "failed"
         } else if asked {
             "asked"
-        } else if reply.trim().is_empty() {
+        } else if streamed == 0 || reply.trim().is_empty() {
             "failed"
         } else {
             "ok"
@@ -7127,10 +7352,52 @@ impl App {
             "latency_ms": lat,
             "tokens": toks,
             "session_id": if sid.is_empty() { self.session_id.clone() } else { sid },
-            "text": if status == "failed" { failure } else { reply },
+            "text": if status == "failed" { failure.clone() } else { reply.clone() },
         }));
+        event(
+            "round",
+            serde_json::json!({
+                "provider": self.prefs.provider,
+                "model": self.prefs.model,
+                "status": status,
+                "chars": chars,
+                "latency_ms": lat,
+                "tokens": toks,
+                "error": if status == "failed" { failure.clone() } else { String::new() },
+            }),
+        );
         self.rounds = rounds_read();
         self.log_reload = true;
+        // The same turn becomes a report on disk: what was asked, what came back,
+        // which model, how long, how many tokens, and whether it failed. The
+        // reports page lists these and nothing invented.
+        let question = self
+            .msgs
+            .iter()
+            .rev()
+            .skip(1)
+            .find(|b| b.mine)
+            .map(|b| b.text.clone())
+            .unwrap_or_default();
+        let ts = now_iso();
+        let status_word = match status {
+            "ok" => self.t("تمّ", "ok"),
+            "asked" => self.t("سؤال من التطبيق", "app question"),
+            _ => self.t("فشل", "failed"),
+        };
+        report_write(serde_json::json!({
+            "ts": ts,
+            "title": format!("{} · {}/{}", status_word, self.prefs.provider, self.prefs.model),
+            "scopes": chars,
+            "judge": "",
+            "question": question,
+            "answer": if status == "failed" { failure } else { reply },
+            "answers": [{
+                "model": format!("{}/{}", self.prefs.provider, self.prefs.model),
+                "at": ts.get(11..19).unwrap_or(""),
+                "line": format!("{} · {} {} · {} ms", status_word, toks, self.t("توكن", "tokens"), lat),
+            }],
+        }));
     }
 
     fn tab_button<'a>(&'a self, label: &str, i: usize) -> Element<'a, Msg> {
@@ -9122,41 +9389,33 @@ fn field_val(v: &serde_json::Value) -> String {
             container(
                 container(
                     row![
+                        // The plus and the microphone sit together on one side; the
+                        // Enter chip is gone, and the field takes the rest.
                         button(say("+", 15.0))
                             .padding([4, 9])
                             .style(ghost_glass)
                             .on_press(Msg::PickerOpen),
+                        Space::new().width(6),
+                        mic,
                         Space::new().width(12),
                         iced::widget::mouse_area(composer_field)
                             .on_press(Msg::FieldFocus(true))
                             .on_release(Msg::FieldFocus(false)),
-                        Space::new().width(12),
-                        mic,
-                        Space::new().width(10),
-                        // The Enter chip: mono 10, radius 6, fill .06.
-                        container(
-                            say_colored("Enter", 10.0, Color::from_rgba(1.0, 1.0, 1.0, 0.62))
-                                .font(iced::Font::MONOSPACE),
-                        )
-                            .padding(iced::Padding { top: 2.0, right: 6.0, bottom: 2.0, left: 6.0 })
-                            .style(|_t: &Theme| container::Style {
-                                background: Some(Background::Color(over_white(0.06))),
-                                border: Border { radius: 6.0.into(), ..Default::default() },
-                                ..Default::default()
-                            }),
                     ]
                     .align_y(Alignment::Center)
                     .width(Length::Fill),
                 )
-                .padding(iced::Padding { top: 15.0, right: 18.0, bottom: 15.0, left: 18.0 })
-                .width(Length::Fixed(640.0))
+                .padding(iced::Padding { top: 0.0, right: 14.0, bottom: 0.0, left: 14.0 })
+                .width(Length::Fixed(620.0))
                 .height(Length::Fixed(56.0))
                 .style(move |_t: &Theme| container::Style {
-                    background: Some(surface(INK)),
+                    // The spec's bar: #191B20, radius 16, no border. The small
+                    // frame around the message box stays - that one he asked for.
+                    background: Some(Background::Color(hex(0x19, 0x1B, 0x20))),
                     border: Border {
-                        radius: 20.0.into(),
+                        radius: 16.0.into(),
                         width: 1.0,
-                        color: Color::from_rgba(1.0, 1.0, 1.0, if focus_k > 0.5 { 0.28 } else { 0.09 }),
+                        color: Color::from_rgba(1.0, 1.0, 1.0, if focus_k > 0.5 { 0.20 } else { 0.06 }),
                     },
                     ..Default::default()
                 }),
@@ -11794,23 +12053,26 @@ fn field_val(v: &serde_json::Value) -> String {
         // out of the window is the rail's own close control. The band stays as the
         // drag strip.
         let _ = panel_btn;
-        // The band carries the page's small label: the Core and Reports frames both
-        // put it at y=12, above the content, and the content starts at 60.
-        let page_label = match self.tab {
-            1 => self.t("المفاتيح", "Keys"),
-            2 => self.t("الساحة", "Arena"),
-            3 => self.t("السجل", "Logs"),
-            7 => self.t("التقارير", "Reports"),
-            8 => self.t("النواة", "Core"),
-            0 => self.t("المحادثة", "Chat"),
-            9 => self.t("مساحة العمل", "Workspace"),
-            6 => self.t("حول", "About"),
-            _ => self.t("الإعدادات", "Settings"),
+        // The band carries the window's own controls, because the window has no
+        // title bar of its own: minimise, maximise, close, at the edge Windows puts
+        // them. The page's name is gone - the rail already says where the person is.
+        let win_btn = |glyph: &'static str, which: u8| -> Element<'_, Msg> {
+            button(
+                say_colored(glyph, 12.0, Color::from_rgba(1.0, 1.0, 1.0, 0.72))
+                    .font(iced::Font::MONOSPACE),
+            )
+            .padding([2, 10])
+            .style(ghost_glass)
+            .on_press(Msg::WinCtl(which))
+            .into()
         };
         let header = row![
+            win_btn("✕", 2),
+            win_btn("□", 1),
+            win_btn("—", 0),
             Space::new().width(Length::Fill),
-            say_colored(&page_label, 11.0, DIM),
         ]
+        .spacing(2)
         .align_y(Alignment::Center);
 
         let mut items = match self.tab {
