@@ -24,9 +24,13 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: "Publish the release (false builds and verifies only)"
+        # Off by default: the workflow's own token is refused when it creates a release
+        # (HTTP 403 Resource not accessible by integration), so a release is published from
+        # the artifact with the repository token in the vault. Turn this on only when that
+        # changes, or the run fails at the publish step after doing all the work.
+        description: "Publish the release from inside the workflow (needs a token allowed to create releases)"
         type: boolean
-        default: true
+        default: false
       extra_notes:
         description: "Extra lines for the release notes (optional)"
         type: string
@@ -518,8 +522,10 @@ jobs:
           Copy-Item 'build/good.json.sig' 'build/tampered.json.sig' -Force
 
           $cases = @(
-            @{ name = 'no feed (404)';  argv = @('-Feed', 'https://github.com/3mr10aa/Continuum/releases/latest/download/does-not-exist.json'); expect = '404' },
-            @{ name = 'no network';     argv = @('-Feed', 'https://continuum-update.invalid/latest.json'); expect = 'could not fetch' },
+            # -Force on every case: without it the six-hour throttle answers from the last
+            # check and the network is never touched, which is not the path under test.
+            @{ name = 'no feed (404)';  argv = @('-Feed', 'https://github.com/3mr10aa/Continuum/releases/latest/download/does-not-exist.json', '-Force'); expect = '404' },
+            @{ name = 'no network';     argv = @('-Feed', 'https://continuum-update.invalid/latest.json', '-Force'); expect = 'could not fetch' },
             @{ name = 'wrong bytes';    argv = @('-ManifestFile', 'build/bad-sha.json', '-Apply', '-Force'); expect = 'sha256 mismatch' },
             @{ name = 'cut download';   argv = @('-ManifestFile', 'build/bad-size.json', '-Apply', '-Force'); expect = 'size mismatch' },
             @{ name = 'bad signature';  argv = @('-ManifestFile', 'build/tampered.json', '-Force'); expect = 'signature check' }
