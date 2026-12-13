@@ -7533,25 +7533,39 @@ impl App {
                         .to_string();
                     return Task::none();
                 }
-                if self.arena_count != 3 && self.arena_count != 5 {
+                if !matches!(self.arena_count, 3 | 4 | 5) {
                     self.arena_status = self
-                        .t("المحرك يقبل 3 أو 5 بس", "the engine takes 3 or 5 only")
+                        .t("المحرك يقبل ٣ أو ٤ أو ٥", "the engine takes three, four or five")
                         .to_string();
                     return Task::none();
                 }
+                // The entrants come from the saved keys, not from anything typed
+                // here: every provider holding a key is a candidate, and the engine
+                // picks which of them answer.
+                let ready: Vec<Prov> = self
+                    .providers
+                    .iter()
+                    .filter(|p| p.has_key || p.configured)
+                    .cloned()
+                    .collect();
+                if ready.len() < self.arena_count {
+                    self.arena_status = format!(
+                        "{} {} {} {}",
+                        self.t("الساحة محتاجة", "the arena needs"),
+                        self.arena_count,
+                        self.t("مزوّد بمفتاح، والمحفوظ", "providers with a key, and saved"),
+                        ready.len(),
+                    );
+                    return Task::none();
+                }
                 let mut models = Vec::new();
-                for i in 0..self.arena_count {
-                    let sl = &self.arena_slots[i];
-                    if sl.model.trim().is_empty() {
-                        self.arena_status = format!("{} {}", self.t("نموذج فاضي في العمود", "empty model in column"), i + 1);
-                        return Task::none();
-                    }
+                for p in ready.iter().take(self.arena_count) {
                     models.push(serde_json::json!({
-                        "name": sl.model,
-                        "provider": if sl.provider.is_empty() { self.prefs.provider.clone() } else { sl.provider.clone() },
-                        "base_url": if sl.base_url.is_empty() { self.prefs.base_url.clone() } else { sl.base_url.clone() },
-                        "model": sl.model,
-                        "keyless": self.prefs.keyless
+                        "name": p.name,
+                        "provider": p.id,
+                        "base_url": p.api_base,
+                        "model": p.name,
+                        "keyless": false
                     }));
                 }
                 self.arena_busy = true;
@@ -11374,32 +11388,222 @@ fn field_val(v: &serde_json::Value) -> String {
 
     fn arena_tab<'a>(&'a self) -> Vec<Element<'a, Msg>> {
         let mut items: Vec<Element<'a, Msg>> = Vec::new();
-        // Honest state: the contestant-judge fix is not in this build, so the
-        // screen says so instead of pretending the arena is ready to judge.
+        // Who can enter: the providers that already hold a key. Nothing on this
+        // page is typed by hand - the entrants are the keys the person saved, and
+        // the engine picks which of them answer.
+        let ready: Vec<&Prov> = self
+            .providers
+            .iter()
+            .filter(|p| p.has_key || p.configured)
+            .collect();
+        let run = self.arena_run.as_ref();
+        let rows: Vec<&serde_json::Value> = run
+            .and_then(|r| r.get("results").and_then(|x| x.as_array()))
+            .map(|a| a.iter().collect())
+            .unwrap_or_default();
+        let answered = rows
+            .iter()
+            .filter(|r| r.get("error").map(|e| e.is_null()).unwrap_or(true))
+            .count();
+        // The head says what the page holds, and the way to the keys that feed it.
+        items.push(self.side(
+            row![
+                say_colored(
+                    &format!(
+                        "{} {} · {} {}",
+                        ready.len(),
+                        self.t("مزوّد جاهز", "providers ready"),
+                        answered,
+                        self.t("إجابة", "answers"),
+                    ),
+                    11.0,
+                    DIM,
+                ),
+                Space::new().width(Length::Fill),
+                button(say(&self.t("كل النماذج", "all models"), 11.5))
+                    .padding([4, 12])
+                    .style(ghost_glass)
+                    .on_press(Msg::Tab(1)),
+            ]
+            .align_y(Alignment::Center),
+        ));
+        // The honest state of judging, in the person's words. It stays whatever
+        // the run shows, because a winner the engine cannot defend is not a winner.
         items.push(self.side(say_colored(
             &self.t(
-                "الساحة متوقفة في النسخة دي: الحكم لسه مش مضمون، وساحة بتحكم لنفسها أسوأ من ساحة مقفولة.",
-                "Arena is off in this build: judging is not trustworthy yet, and an arena that can award itself the win is worse than a closed one.",
+                "الحكم بيقارن الإجابات ويقول السبب. لو الإجابات اتساوت ومفيش سبب واضح، بيقول كده وميدّيش فايز.",
+                "The judge compares the answers and gives its reasons. When they tie and there is no clear reason, it says so and names no winner.",
             ),
             11.0,
-            WARN,
-        )));
-        items.push(self.side(say_colored(
-            &self.t(
-                "نفس الطلب لكل النماذج، كل جواب في عموده، والجولة بتتسجل عند المحرك.",
-                "One request to every model, each answer in its own column, and the run is recorded by the engine.",
-            ),
-            12.5,
             DIM,
         )));
+
+        if ready.is_empty() {
+            // No keys, no entrants. The page says that instead of drawing empty
+            // columns that look like a broken run.
+            items.push(self.side(
+                container(
+                    Column::with_children(vec![
+                        say_colored(
+                            &self.t(
+                                "مفيش مفتاح محفوظ، فمفيش موديل يدخل الساحة. الساحة بتشتغل بالمفاتيح اللي حفظتها، مش بأسماء بتتكتب هنا.",
+                                "No key is saved, so no model can enter the arena. The arena runs on the keys you saved, not on names typed here.",
+                            ),
+                            11.5,
+                            DIM,
+                        )
+                        .into(),
+                        Space::new().height(10).into(),
+                        button(say(&self.t("افتح المفاتيح", "Open Keys"), 11.5))
+                            .padding([4, 12])
+                            .style(ghost_glass)
+                            .on_press(Msg::Tab(1))
+                            .into(),
+                    ])
+                    .spacing(2)
+                    .align_x(self.align()),
+                )
+                .width(Length::Fill)
+                .padding(14)
+                .style(card),
+            ));
+        }
+
+        // The columns: every model that answered, and the judge beside them.
+        if !rows.is_empty() {
+            let mut cols: Vec<Element<'a, Msg>> = Vec::new();
+            // The judge first, so it stands at the left end of the row in Arabic.
+            let mut jcol: Vec<Element<'a, Msg>> = Vec::new();
+            jcol.push(say_colored(
+                &format!(
+                    "{} · {} {} · {}",
+                    self.t("الحكم", "judge"),
+                    rows.len(),
+                    self.t("إجابات", "answers"),
+                    self.t("جولات", "rounds"),
+                ),
+                11.0,
+                Color::WHITE,
+            ).into());
+            // The numbered table: one line per answer, its score, and its place.
+            for (i, r) in rows.iter().enumerate() {
+                let name = r.get("model").and_then(|x| x.as_str()).unwrap_or("");
+                let avg = r.get("review_average").and_then(|x| x.as_f64());
+                let score = match avg {
+                    Some(v) => format!("{:.1}", v),
+                    None => self.t("—", "—").to_string(),
+                };
+                jcol.push(
+                    row![
+                        say_colored(&format!("{}.", i + 1), 10.5, DIM),
+                        Space::new().width(6),
+                        say_colored(name, 11.0, Color::from_rgba(1.0, 1.0, 1.0, 0.82)),
+                        Space::new().width(Length::Fill),
+                        say_colored(&score, 11.0, DIM),
+                    ]
+                    .align_y(Alignment::Center)
+                    .into(),
+                );
+            }
+            let winner = run
+                .and_then(|r| r.pointer("/arena/judge/winner"))
+                .and_then(|x| x.as_str())
+                .unwrap_or("");
+            if !winner.is_empty() {
+                jcol.push(Space::new().height(6).into());
+                jcol.push(say_colored(
+                    &format!("{}: {}", self.t("الأقرب للفوز", "closest to winning"), winner),
+                    10.5,
+                    MEAN_OK,
+                ).into());
+            }
+            jcol.push(Space::new().height(8).into());
+            jcol.push(
+                button(say_colored(
+                    &self.t("اختر الأفضل", "pick the best"),
+                    11.0,
+                    if winner.is_empty() { DIM } else { Color::WHITE },
+                ))
+                .padding([4, 12])
+                .style(ghost_glass)
+                .into(),
+            );
+            jcol.push(Space::new().height(8).into());
+            jcol.push(
+                container(
+                    text_input(&self.t("اسأل الحكم…", "ask the judge…"), &self.arena_req)
+                        .on_input(Msg::ArenaReq)
+                        .size(11.5)
+                        .padding([4, 8])
+                        .style(field),
+                )
+                .width(Length::Fill)
+                .into(),
+            );
+            cols.push(
+                container(Column::with_children(jcol).spacing(4).align_x(self.align()))
+                    .width(Length::Fill)
+                    .padding(12)
+                    .style(card)
+                    .into(),
+            );
+            cols.push(Space::new().width(10).into());
+            for r in rows.iter() {
+                let name = r.get("model").and_then(|x| x.as_str()).unwrap_or("");
+                let err = r.get("error").and_then(|x| x.as_str()).unwrap_or("");
+                let out = r.get("output").and_then(|x| x.as_str()).unwrap_or("");
+                let ms = r.get("latency_ms").and_then(|x| x.as_i64()).unwrap_or(0);
+                let tok = r.get("tokens").and_then(|x| x.as_i64()).unwrap_or(0);
+                let mut c: Vec<Element<'a, Msg>> = Vec::new();
+                c.push(say_colored(name, 11.5, Color::WHITE).into());
+                c.push(say_colored(
+                    &format!(
+                        "{} {} · {} {}",
+                        ltr(&format!("{}", ms / 1000)),
+                        self.t("ث", "s"),
+                        ltr(&format!("{}", tok)),
+                        self.t("توكن", "tokens"),
+                    ),
+                    9.5,
+                    Color::from_rgba(1.0, 1.0, 1.0, 0.45),
+                ).into());
+                if !err.is_empty() {
+                    c.push(say_colored(&ltr(err), 10.0, MEAN_OVER).into());
+                } else {
+                    c.push(say_colored(out, 10.5, Color::from_rgba(1.0, 1.0, 1.0, 0.86)).into());
+                }
+                let avg = r.get("review_average").and_then(|x| x.as_f64());
+                let verdict = match avg {
+                    Some(v) => format!("{} {:.1}", self.t("الحكم:", "verdict:"), v),
+                    None => self.t("لسه مفيش تقييم", "no review yet").to_string(),
+                };
+                c.push(say_colored(&verdict, 9.5, DIM).into());
+                cols.push(
+                    container(Column::with_children(c).spacing(4).align_x(self.align()))
+                        .width(Length::Fill)
+                        .padding(12)
+                        .style(card_soft)
+                        .into(),
+                );
+                cols.push(Space::new().width(10).into());
+            }
+            items.push(
+                container(Row::with_children(cols).align_y(Alignment::Start))
+                    .width(Length::Fill)
+                    .into(),
+            );
+        }
+
+        // How many models the engine is asked for. Four is allowed now, and the
+        // engine still refuses anything else.
         let mut crow: Vec<Element<'a, Msg>> = Vec::new();
-        crow.push(say_colored(&self.t("عدد النماذج:", "models:"), 12.0, DIM).into());
-        for n in [3usize, 5] {
+        crow.push(say_colored(&self.t("عدد النماذج:", "models:"), 11.0, DIM).into());
+        for n in [3usize, 4, 5] {
             let on = self.arena_count == n;
             crow.push(Space::new().width(6).into());
             crow.push(
-                button(say_colored(&n.to_string(), 12.5, if on { Color::WHITE } else { DIM }))
-                    .padding([3, 12])
+                button(say_colored(&ltr(&n.to_string()), 11.5, if on { Color::WHITE } else { DIM }))
+                    .padding([3, 11])
                     .style(if on { tab_pill } else { ghost_glass })
                     .on_press(Msg::ArenaCount(n))
                     .into(),
@@ -11408,27 +11612,9 @@ fn field_val(v: &serde_json::Value) -> String {
         crow.push(Space::new().width(12).into());
         crow.push(
             say_colored(
-                // The engine's rule, said as the reason the person needs: three
-                // or five, because every answer needs a column they can read.
                 &self.t(
-                    "٣ أو ٥ نماذج بس: كل جواب محتاج عمود يتقري.",
-                    "three or five models only: each answer needs a column you can read.",
-                ),
-                10.5,
-                DIM,
-            )
-            .into(),
-        );
-        crow.push(Space::new().width(10).into());
-        crow.push(
-            say_colored(
-                &format!(
-                    "{} {}",
-                    self.t("مهيّأ في المحرك:", "configured in the engine:"),
-                    self.providers
-                        .iter()
-                        .filter(|p| p.has_key || p.configured)
-                        .count()
+                    "الساحة بتاخد ٣ أو ٤ أو ٥ نماذج",
+                    "the arena takes three, four or five models",
                 ),
                 10.5,
                 DIM,
@@ -11437,63 +11623,6 @@ fn field_val(v: &serde_json::Value) -> String {
         );
         items.push(self.side(Row::with_children(crow).align_y(Alignment::Center)));
 
-        // The slots. Each is a model name and the provider it goes to.
-        let mut slots: Vec<Element<'a, Msg>> = Vec::new();
-        for i in 0..self.arena_count {
-            let sl = &self.arena_slots[i];
-            let mut r: Vec<Element<'a, Msg>> = Vec::new();
-            r.push(say_colored(&format!("{}.", i + 1), 11.5, DIM).into());
-            r.push(Space::new().width(6).into());
-            let f1 = self.focus.v;
-            r.push(
-                text_input(&self.t("اسم الموديل", "model name"), &sl.model)
-                    .on_input(move |v| Msg::ArenaModel(i, v))
-                    .style(move |t: &Theme, st: text_input::Status| field_anim(t, st, f1))
-                    .width(Length::Fixed(220.0))
-                    .into(),
-            );
-            r.push(Space::new().width(6).into());
-            let f2 = self.focus.v;
-            r.push(
-                text_input(
-                    &self.t("المزوّد", "provider"),
-                    &sl.provider,
-                )
-                .on_input(move |v| Msg::ArenaProvider(i, v))
-                .style(move |t: &Theme, st: text_input::Status| field_anim(t, st, f2))
-                .width(Length::Fixed(130.0))
-                .into(),
-            );
-            slots.push(self.side(Row::with_children(r).align_y(Alignment::Center)));
-        }
-        items.extend(slots);
-
-        let f3 = self.focus.v;
-        items.push(self.side(
-            row![
-                // The arena is off in this build, so the button is off too: a live
-                // control on a screen that says "stopped" is worse than a warning.
-                button(say_colored(
-                    &self.t("الساحة متوقفة", "Arena is off"),
-                    12.5,
-                    DIM,
-                ))
-                .padding([5, 14])
-                .style(ghost_glass),
-                Space::new().width(8),
-                // A field, not a band across the page: it keeps the width the
-                // other tabs' fields keep instead of running to both margins.
-                text_input(
-                    &self.t("الطلب اللي هيتبعت لكل النماذج", "the request every model gets"),
-                    &self.arena_req,
-                )
-                .on_input(Msg::ArenaReq)
-                .on_submit(Msg::ArenaGo)
-                .style(move |t: &Theme, st: text_input::Status| field_anim(t, st, f3))
-                .width(Length::Fixed(560.0)),
-            ]
-            .align_y(Alignment::Center),
-        ));
         if !self.arena_status.is_empty() {
             items.push(self.side(say_colored(
                 &self.arena_status,
@@ -11522,84 +11651,79 @@ fn field_val(v: &serde_json::Value) -> String {
             ));
         }
 
-        // Results: one column per model, in the engine's own order.
-        if let Some(run) = &self.arena_run {
-            if let Some(arena) = run.get("arena") {
-                let strongest = arena
-                    .get("strongest")
-                    .and_then(|x| x.as_str())
-                    .unwrap_or("");
-                let winner = arena
-                    .pointer("/judge/winner")
-                    .and_then(|x| x.as_str())
-                    .unwrap_or(strongest);
-                let why = arena
-                    .pointer("/judge/reasons")
-                    .and_then(|x| x.as_str())
-                    .unwrap_or("");
-                let short: String = why.chars().take(160).collect();
-                items.push(self.side(say_colored(
-                    &format!(
-                        "{} {} — {}",
-                        self.t("الأقوى:", "strongest:"),
-                        winner,
-                        short
-                    ),
-                    11.0,
-                    OK,
-                )));
-            }
-            let mut cols: Vec<Element<'a, Msg>> = Vec::new();
-            if let Some(models) = run.get("models").and_then(|x| x.as_array()) {
-                for (idx, m) in models.iter().enumerate() {
-                    let name = m.get("name").and_then(|x| x.as_str()).unwrap_or("");
-                    let out = m.get("output").and_then(|x| x.as_str()).unwrap_or("");
-                    let err = m
-                        .get("error")
-                        .and_then(|x| x.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    let mut body: Vec<Element<'a, Msg>> = vec![say(&name.to_string(), 12.0).into()];
-                    if !err.is_empty() {
-                        body.push(say_colored(&err, 10.5, hex(0xF8, 0x71, 0x71)).into());
-                    } else {
-                        body.push(
-                            self.scrolled_dot(5 + idx, say_colored(out, 11.0, hex(0xE7, 0xEA, 0xEF)).into()),
-                        );
-                    }
-                    cols.push(
-                        container(Column::with_children(body).spacing(4))
-                            .width(Length::Fill)
-                            .height(Length::Fill)
-                            .padding([8, 10])
-                            .style(card_soft)
-                            .into(),
-                    );
-                    cols.push(Space::new().width(6).into());
-                }
-            }
-            items.push(
-                container(
-                    Row::with_children(cols)
-                        .height(Length::Fill)
-                        .align_y(Alignment::Start),
-                )
+        // The page keeps its shape when there is nothing to draw: the columns own
+        // the middle, and the composer stays at the foot where it lives, instead of
+        // riding up beside the title and leaving the page cut in half.
+        items.push(
+            container(Space::new().width(Length::Fill).height(Length::Fill))
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .into(),
-            );
-        }
+        );
+        // One composer, like the chat's: the field, the plus, the microphone and
+        // the key that sends, inside a single capsule.
+        let f3 = self.focus.v;
+        // The composer asks in words, not in a digit: "ask the four" is what a
+        // person reads, "ask 4" is what a form prints.
+        let ask = match self.arena_count {
+            4 => self.t("اسأل الأربعة…", "ask the four…").to_string(),
+            5 => self.t("اسأل الخمسة…", "ask the five…").to_string(),
+            _ => self.t("اسأل التلاتة…", "ask the three…").to_string(),
+        };
+        let bar = container(
+            row![
+                Element::from(
+                    text_input(&ask, &self.arena_req)
+                        .on_input(Msg::ArenaReq)
+                        .on_submit(Msg::ArenaGo)
+                        .size(12.0)
+                        .padding([4, 4])
+                        .style(move |t: &Theme, st: text_input::Status| field_anim(t, st, f3))
+                        .width(Length::Fill),
+                ),
+                Element::from(Space::new().width(8)),
+                Element::from(
+                    button(rail::glyph(rail::Icon::Mic, Color::from_rgba(1.0, 1.0, 1.0, 0.9), 15.0))
+                        .padding([4, 4])
+                        .style(flat_icon),
+                ),
+                Element::from(Space::new().width(4)),
+                Element::from(button(rail::glyph(rail::Icon::Plus, Color::from_rgba(1.0, 1.0, 1.0, 0.9), 15.0))
+                    .padding([4, 4])
+                    .style(flat_icon)
+                    .on_press(Msg::PickerOpen)),
+                Element::from(Space::new().width(6)),
+                Element::from(
+                    button(say_colored("Enter", 9.5, Color::from_rgba(1.0, 1.0, 1.0, 0.55)))
+                        .padding([3, 7])
+                        .style(flat_icon)
+                        .on_press(Msg::ArenaGo),
+                ),
+            ]
+            .align_y(Alignment::Center)
+            .width(Length::Fill),
+        )
+        .width(Length::Fixed(640.0))
+        .height(46.0)
+        .align_y(Alignment::Center)
+        .padding(iced::Padding { top: 0.0, right: 12.0, bottom: 0.0, left: 12.0 })
+        .style(|_t: &Theme| container::Style {
+            background: Some(Background::Color(over_white(0.05))),
+            border: Border {
+                radius: 23.0.into(),
+                width: 1.0,
+                color: Color::from_rgba(1.0, 1.0, 1.0, 0.07),
+            },
+            ..Default::default()
+        });
+        items.push(
+            container(row![Space::new().width(Length::Fill), bar, Space::new().width(Length::Fill)])
+                .width(Length::Fill)
+                .into(),
+        );
         items
     }
 
-    // -----------------------------------------------------------------------
-    // Logs and memory: the engine's own collector. Sessions on one side, every
-    // record of the chosen one on the other, with what ran, when, on which
-    // model, and what came back.
-    // -----------------------------------------------------------------------
-    /// مساحة العمل: the project, not the conversation. The file the model came
-    /// from, its units, its levels and how many elements it carries, and the way
-    /// into the drawing. Nothing here is a setting; settings have their own page.
     fn space_tab<'a>(&'a self) -> Vec<Element<'a, Msg>> {
         let mut items: Vec<Element<'a, Msg>> = Vec::new();
         // The projects themselves: what is on the disk, read from the disk. This
