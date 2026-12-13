@@ -1453,6 +1453,15 @@ jobs:
           '
           $HWND_TOPMOST = [IntPtr](-1)
           $SWP_SHOWWINDOW = 0x0040
+          function Save-Screen([string]$path) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap($b.Width, $b.Height)
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($b.X, $b.Y, 0, 0, $bmp.Size)
+            $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+            $g.Dispose()
+            $bmp.Dispose()
+          }
           function Save-Window([string]$path) {
             $bmp = New-Object System.Drawing.Bitmap(640, 480)
             $g = [System.Drawing.Graphics]::FromImage($bmp)
@@ -1479,9 +1488,34 @@ jobs:
             exit 0
           }
           $env:PROTO_SESSION = $session
-          # The opaque surface: these pictures are of the pages, and a transparent window on a
-          # runner with nothing behind it shows nothing.
-          $env:PROTO_OPAQUE = '1'
+          # The window is left exactly as a person gets it: no PROTO_OPAQUE, so if the acrylic
+          # path works the window shows what is behind it. Behind it is a plain light desktop,
+          # the same one for all nine pictures, because a light backdrop is where an opaque
+          # panel, faint text and missing edges show up instead of blending away.
+          Remove-Item Env:PROTO_OPAQUE -ErrorAction SilentlyContinue
+          $backdropPs = Join-Path $env:RUNNER_TEMP 'light-backdrop.ps1'
+          $backdropText = @'
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          $f = New-Object System.Windows.Forms.Form
+          $f.FormBorderStyle = 'None'
+          $f.StartPosition = 'Manual'
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $f.Location = New-Object System.Drawing.Point($b.X, $b.Y)
+          $f.Size = New-Object System.Drawing.Size($b.Width, $b.Height)
+          $f.BackColor = [System.Drawing.Color]::FromArgb(242, 243, 245)
+          $f.TopMost = $true
+          [System.Windows.Forms.Application]::Run($f)
+          '@
+          $backdropText | Out-File -FilePath $backdropPs -Encoding ascii
+          $backdrop = Start-Process -FilePath (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe') -ArgumentList '-NoProfile','-STA','-ExecutionPolicy','Bypass','-File',"`"$backdropPs`"" -PassThru
+          Start-Sleep -Seconds 3
+          function Get-Pixel([string]$path, [int]$x, [int]$y) {
+            $bmp = [System.Drawing.Bitmap]::FromFile($path)
+            $c = $bmp.GetPixel($x, $y)
+            $bmp.Dispose()
+            return "$($c.R),$($c.G),$($c.B)"
+          }
           $tabs = @(
             @{ id = '0'; name = '01-chat' },
             @{ id = '9'; name = '02-workspace' },
@@ -1514,10 +1548,19 @@ jobs:
             $path = Join-Path $shots ("tab-{0}.png" -f $t.name)
             Save-Window $path
             Write-Host ("saved {0} (tab {1}, {2} bytes)" -f $path, $t.id, (Get-Item $path).Length)
+            # The same two points the glass check reads, on the light backdrop: a pixel inside
+            # the window and a pixel beside it, both read off a full-screen capture because the
+            # saved picture is the window alone. If the window showed what is behind it, the two
+            # would be the same light shade; if they differ, the window paints its own surface.
+            $full = Join-Path $env:RUNNER_TEMP ("full-{0}.png" -f $t.name)
+            Save-Screen $full
+            Write-Host ("  tab {0}: inside the window {1} | beside the window on the backdrop {2}" -f $t.name, (Get-Pixel $full 400 300), (Get-Pixel $full 60 300))
+            Remove-Item $full -Force -ErrorAction SilentlyContinue
             Stop-Process -Id $sh.Id -Force -ErrorAction SilentlyContinue
             Start-Sleep -Seconds 1
           }
           Remove-Item Env:PROTO_TAB -ErrorAction SilentlyContinue
+          Stop-Process -Id $backdrop.Id -Force -ErrorAction SilentlyContinue
           Stop-Process -Id $eng.Id -Force -ErrorAction SilentlyContinue
           Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir) } | Stop-Process -Force -ErrorAction SilentlyContinue
           Write-Host 'tab pictures are from this CI runner session, not from a person's machine'
