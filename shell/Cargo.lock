@@ -1704,6 +1704,8 @@ dependencies = [
 [[package]]
 name = "iced_winit"
 version = "0.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7589888c8e951899cc688247a69933bb7a0511f0b4b2e122ac3fcd5dacb37f72"
 dependencies = [
  "iced_debug",
  "iced_program",
@@ -3106,12 +3108,12 @@ dependencies = [
 
 [[package]]
 name = "proto-iced"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "bytemuck",
  "cpal",
  "iced",
- "log",
+ "image",
  "raw-window-handle",
  "rfd",
  "serde",
@@ -3119,7 +3121,6 @@ dependencies = [
  "sha2",
  "tokio",
  "ureq",
- "wgpu",
  "whisper-rs",
  "winres",
 ]

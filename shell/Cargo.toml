@@ -1,6 +1,6 @@
 [package]
 name = "proto-iced"
-version = "0.2.5"
+version = "0.2.6"
 edition = "2021"
 
 [dependencies]
@@ -24,15 +24,6 @@ sha2 = { version = "0.11.3", default-features = false }
 # Live microphone capture. cpal is pure Rust and uses WASAPI on Windows, ALSA on
 # Linux; no key, no network, no native build step on the runner.
 cpal = "0.15"
-# iced and wgpu write their diagnostics through `log`, and until now nothing in
-# this binary implemented it, so every one of those lines was dropped. env_logger
-# prints them to stderr under RUST_LOG: it is how the chosen surface alpha mode
-# becomes visible on a machine we cannot log into.
-log = "0.4"
-# The backend has to be chosen before the window exists, so the shell asks wgpu
-# whether a Vulkan adapter is there. wgpu is already in the tree through iced; it
-# is named here so the question can be asked without a window.
-wgpu = "27"
 
 # Linux needs a windowing backend; Windows must not enable the X11/Wayland
 # features, so the dependency is split by target.
@@ -44,6 +35,15 @@ iced = { version = "0.14", default-features = false, features = ["wgpu", "advanc
 
 [target.'cfg(windows)'.dependencies.raw-window-handle]
 version = "0.6"
+
+# Decoding the wallpaper file the desktop is actually using. iced already pulls
+# `image` in (its own `image` feature), so this adds no new code to the tree -
+# it only lets this crate call it directly. Windows-only: the backdrop exists
+# only where the window surface is opaque.
+[target.'cfg(windows)'.dependencies.image]
+version = "0.25"
+default-features = false
+features = ["jpeg", "png", "bmp"]
 
 # The exe must carry his icon. winres compiles the .ico into the PE resources;
 # it is Windows-only, so it is a build dependency for the Windows target alone
@@ -57,9 +57,3 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
-
-# iced_winit never passes winit's no-redirection-bitmap flag, so the window is
-# composited by DWM as an opaque surface and no amount of blur behind it shows.
-# The crate is vendored to add that one flag on Windows; see vendor/iced_winit.
-[patch.crates-io]
-iced_winit = { path = "vendor/iced_winit" }

@@ -1720,12 +1720,8 @@ fn event(kind: &str, payload: serde_json::Value) {
         };
         row.insert("ts".into(), serde_json::Value::String(now_iso()));
         row.insert("kind".into(), serde_json::Value::String(kind.to_string()));
-        let line = serde_json::Value::Object(row).to_string();
-        let _ = writeln!(f, "{line}");
+        let _ = writeln!(f, "{}", serde_json::Value::Object(row));
         let _ = f.flush();
-        // The same line on stderr: a run's own output carries it, so nobody has to
-        // open the file to know which path the glass took.
-        eprintln!("{line}");
     }
 }
 
@@ -3441,19 +3437,18 @@ fn load_prefs_reported() -> (Prefs, String, bool) {
     // layout cannot hold - the four arena cards stop fitting below 1180x760 - so
     // it is raised to the floor here and written back, once, rather than opening
     // small and leaving the person to resize it.
-    // A saved size the layout cannot hold is not clipped to the floor - clipping
-    // leaves the person on the smallest window the design survives, which reads as
-    // a bug. It falls back to the default window, which is the size that was
-    // chosen for them. A size no panel can show is treated the same way: it came
-    // from a machine that is not this one.
+    // The window must fit the machine it is opening on. A saved size below the
+    // layout's floor, or larger than this screen's work area, becomes the window
+    // this machine should get: min(1440x900, work area less the margin), centred.
+    // Clipping a saved size to the floor left people on the smallest window the
+    // design survives; clipping it to the work area left it off the edge.
     const FLOOR: (f32, f32) = (1180.0, 760.0);
-    const CEIL: (f32, f32) = (7680.0, 4320.0);
-    if p.width < FLOOR.0 || p.height < FLOOR.1 || p.width > CEIL.0 || p.height > CEIL.1 {
-        let d = Prefs::default();
-        p.width = d.width;
-        p.height = d.height;
-        p.x = d.x;
-        p.y = d.y;
+    let (bw, bh, bx, by) = window_box();
+    if p.width < FLOOR.0 || p.height < FLOOR.1 || p.width > bw || p.height > bh {
+        p.width = bw;
+        p.height = bh;
+        p.x = bx;
+        p.y = by;
         let _ = write_prefs(&p);
     }
 
@@ -5679,6 +5674,229 @@ fn app_icon() -> iced::window::Icon {
         .expect("icon")
 }
 
+// ---------------------------------------------------------------------------
+// The blurred desktop.
+//
+// The window's surface is opaque: DXGI only carries alpha on a composition
+// swapchain, and wgpu-hal asks for a window swapchain (adapter.rs:1007 returns
+// Opaque for every WndHandle). So the desktop behind the window is fetched,
+// blurred here, and painted under the window's translucent face. Windows' own
+// blur stays switched on as well - where it can show, it shows.
+// ---------------------------------------------------------------------------
+
+#[cfg(windows)]
+mod desk {
+    use std::ffi::c_void;
+
+    pub const SPI_GETDESKWALLPAPER: u32 = 0x0073;
+    pub const COLOR_DESKTOP: i32 = 1;
+    pub const SPI_GETWORKAREA: u32 = 0x0030;
+
+    extern "system" {
+        pub fn SystemParametersInfoW(action: u32, param: u32, data: *mut c_void, winini: u32) -> i32;
+        pub fn GetSysColor(index: i32) -> u32;
+    }
+}
+
+/// The usable desktop: the screen minus the taskbar and any docked bars, in
+/// screen coordinates. SPI_GETWORKAREA, not the screen size - a window sized to
+/// the full screen opens under the taskbar.
+#[cfg(windows)]
+fn work_area() -> Option<(f32, f32, f32, f32)> {
+    #[repr(C)]
+    struct Rect {
+        l: i32,
+        t: i32,
+        r: i32,
+        b: i32,
+    }
+    let mut r = Rect { l: 0, t: 0, r: 0, b: 0 };
+    let ok = unsafe {
+        desk::SystemParametersInfoW(
+            desk::SPI_GETWORKAREA,
+            0,
+            &mut r as *mut Rect as *mut core::ffi::c_void,
+            0,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    let w = (r.r - r.l) as f32;
+    let h = (r.b - r.t) as f32;
+    (w > 0.0 && h > 0.0).then(|| (r.l as f32, r.t as f32, w, h))
+}
+
+#[cfg(not(windows))]
+fn work_area() -> Option<(f32, f32, f32, f32)> {
+    None
+}
+
+/// The window this machine should open: min(1440x900, work area less an 80 px
+/// margin on every side), centred in the work area. A screen smaller than the
+/// layout's own floor wins over the floor - a window that hangs off the edge is
+/// worse than a tight one - so this is also the floor for `min_size`.
+fn window_box() -> (f32, f32, f32, f32) {
+    let d = Prefs::default();
+    match work_area() {
+        Some((ax, ay, aw, ah)) => {
+            let w = d.width.min((aw - 160.0).max(320.0));
+            let h = d.height.min((ah - 160.0).max(240.0));
+            (w, h, ax + (aw - w) / 2.0, ay + (ah - h) / 2.0)
+        }
+        None => (d.width, d.height, d.x, d.y),
+    }
+}
+
+/// The wallpaper file Windows is using, if it is using one. A slideshow or a
+/// solid colour leaves this empty, which is the caller's cue to fall back.
+#[cfg(windows)]
+fn wallpaper_path() -> Option<std::path::PathBuf> {
+    let mut buf = [0u16; 1024];
+    let ok = unsafe {
+        desk::SystemParametersInfoW(
+            desk::SPI_GETDESKWALLPAPER,
+            buf.len() as u32,
+            buf.as_mut_ptr() as *mut core::ffi::c_void,
+            0,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    let end = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
+    if end == 0 {
+        return None;
+    }
+    let path = String::from_utf16_lossy(&buf[..end]);
+    let p = std::path::PathBuf::from(path);
+    p.is_file().then_some(p)
+}
+
+/// The desktop's own colour, for a machine with no wallpaper picture: a solid
+/// fill of that colour is what the desktop actually is, and it is not black.
+#[cfg(windows)]
+fn solid_desktop(w: u32, h: u32) -> Vec<u8> {
+    let colorref = unsafe { desk::GetSysColor(desk::COLOR_DESKTOP) };
+    let b = (colorref & 0xFF) as u8;
+    let g = ((colorref >> 8) & 0xFF) as u8;
+    let r = ((colorref >> 16) & 0xFF) as u8;
+    let mut v = Vec::with_capacity((w * h * 4) as usize);
+    for _ in 0..(w * h) {
+        v.extend_from_slice(&[r, g, b, 255]);
+    }
+    v
+}
+
+/// One separable box pass, clamped at the edges so the border does not darken.
+fn box_blur(px: &mut [u8], w: usize, h: usize, r: usize) {
+    if w == 0 || h == 0 || r == 0 {
+        return;
+    }
+    let mut tmp = vec![0u8; px.len()];
+    let span = (r * 2 + 1) as u32;
+    for y in 0..h {
+        for c in 0..4 {
+            let mut sum: u32 = 0;
+            for i in 0..=r {
+                let x = i.min(w - 1);
+                sum += px[(y * w + x) * 4 + c] as u32;
+            }
+            for x in 0..w {
+                tmp[(y * w + x) * 4 + c] = (sum / span) as u8;
+                let out = (x + r + 1).min(w - 1);
+                let into = x.saturating_sub(r);
+                sum += px[(y * w + out) * 4 + c] as u32;
+                sum -= px[(y * w + into) * 4 + c] as u32;
+            }
+        }
+    }
+    for x in 0..w {
+        for c in 0..4 {
+            let mut sum: u32 = 0;
+            for i in 0..=r {
+                let y = i.min(h - 1);
+                sum += tmp[(y * w + x) * 4 + c] as u32;
+            }
+            for y in 0..h {
+                px[(y * w + x) * 4 + c] = (sum / span) as u8;
+                let out = (y + r + 1).min(h - 1);
+                let into = y.saturating_sub(r);
+                sum += tmp[(out * w + x) * 4 + c] as u32;
+                sum -= tmp[(into * w + x) * 4 + c] as u32;
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn desktop_backdrop(w: u32, h: u32) -> Option<iced::widget::image::Handle> {
+    if std::env::var("PROTO_FLAT").is_ok() {
+        return None;
+    }
+    let (tw, th) = (w.max(320), h.max(240));
+    // Blur at a quarter of the window and scale up: the cost of the blur is a
+    // sixteenth of the pixels, and a backdrop has no detail to lose.
+    let (bw, bh) = ((tw / 4).max(16), (th / 4).max(16));
+    let (pixels, source) = match wallpaper_pixels(bw, bh) {
+        Some(p) => (p, "wallpaper"),
+        None => (solid_desktop(bw, bh), "desktop colour"),
+    };
+    let mut px = pixels;
+    // The reference's blur is heavy: a wide radius, three passes. One pass is a
+    // smear, three read as glass.
+    let radius = ((bw.min(bh) as f32 * 0.07) as usize).max(6);
+    for _ in 0..3 {
+        box_blur(&mut px, bw as usize, bh as usize, radius);
+    }
+    let small = image::RgbaImage::from_raw(bw, bh, px)?;
+    let full = image::imageops::resize(&small, tw, th, image::imageops::FilterType::Triangle);
+    // A harness hook: the computed backdrop, full size, so a runner can measure
+    // what the pipeline produced instead of describing it.
+    if let Ok(path) = std::env::var("PROTO_BACKDROP_DUMP") {
+        let _ = image::save_buffer(
+            &path,
+            &full,
+            tw,
+            th,
+            image::ExtendedColorType::Rgba8,
+        );
+    }
+    event(
+        "backdrop",
+        serde_json::json!({
+            "source": source,
+            "size": format!("{tw}x{th}"),
+            "blur_radius": radius,
+            "passes": 3,
+        }),
+    );
+    Some(iced::widget::image::Handle::from_rgba(tw, th, full.into_raw()))
+}
+
+#[cfg(windows)]
+fn wallpaper_pixels(w: u32, h: u32) -> Option<Vec<u8>> {
+    let path = wallpaper_path()?;
+    let img = image::open(&path).ok()?;
+    // Cover, not fit: the wallpaper fills the window the way Windows fills the
+    // desktop, cropping rather than leaving bands.
+    let (iw, ih) = (img.width().max(1), img.height().max(1));
+    let scale = (w as f32 / iw as f32).max(h as f32 / ih as f32);
+    let cw = ((w as f32 / scale) as u32).clamp(1, iw);
+    let ch = ((h as f32 / scale) as u32).clamp(1, ih);
+    let x = (iw - cw) / 2;
+    let y = (ih - ch) / 2;
+    let crop = img.crop_imm(x, y, cw, ch).to_rgba8();
+    Some(image::imageops::resize(&crop, w, h, image::imageops::FilterType::Triangle).into_raw())
+}
+
+#[cfg(not(windows))]
+fn desktop_backdrop(_w: u32, _h: u32) -> Option<iced::widget::image::Handle> {
+    // No desktop to blur here: the sandbox has no compositor, and a Linux still
+    // must not pretend to be Windows glass.
+    None
+}
+
 fn dark_theme(_app: &App) -> Theme {
     // The window's own background is transparent, not the theme's dark fill: iced
     // clears the surface with the palette's background, and an opaque clear is what
@@ -5895,63 +6113,7 @@ fn stamp(iso: &str) -> String {
     format!("{} {} {}", day, mon, hhmm)
 }
 
-/// The smallest `log` implementation that is useful: one line per record on
-/// stderr, at the level RUST_LOG asks for. `info` is what iced_wgpu needs to say
-/// which alpha mode it picked, and without an implementation that line is
-/// dropped before anyone can read it.
-/// What iced_wgpu said about the surface, kept for the startup line.
-static ALPHA_MODE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
-
-struct StderrLogger {
-    level: log::LevelFilter,
-}
-
-impl log::Log for StderrLogger {
-    fn enabled(&self, meta: &log::Metadata) -> bool {
-        meta.level() <= self.level
-    }
-
-    fn log(&self, record: &log::Record) {
-        if self.enabled(record.metadata()) {
-            let line = format!("[{}] {}: {}", record.level(), record.target(), record.args());
-            // The one line that says whether this machine can carry alpha is written
-            // by iced_wgpu, deep in a dependency. It is kept here so the app can put
-            // it in its own log file, where a person will actually read it.
-            if record.target().contains("iced_wgpu") {
-                let text = record.args().to_string();
-                if text.contains("Selected format") && text.contains("alpha mode") {
-                    *ALPHA_MODE.lock().unwrap() = Some(text);
-                }
-            }
-            eprintln!("{line}");
-        }
-    }
-
-    fn flush(&self) {}
-}
-
-fn install_logger() {
-    let asked = std::env::var("RUST_LOG").unwrap_or_default().to_lowercase();
-    let level = if asked.contains("trace") {
-        log::LevelFilter::Trace
-    } else if asked.contains("debug") {
-        log::LevelFilter::Debug
-    } else if asked.contains("info") {
-        log::LevelFilter::Info
-    } else if asked.contains("error") {
-        log::LevelFilter::Error
-    } else {
-        log::LevelFilter::Warn
-    };
-    let logger = Box::leak(Box::new(StderrLogger { level }));
-    let _ = log::set_logger(logger).map(|()| log::set_max_level(level));
-}
-
 fn main() -> iced::Result {
-    // iced and wgpu speak through `log`; with no implementation installed their
-    // lines went nowhere. This one prints them to stderr, so RUST_LOG=info on a
-    // machine we cannot reach shows which surface alpha mode was chosen.
-    install_logger();
     if let Err(e) = clean_legacy_shell_credentials() {
         eprintln!("legacy credential file could not be removed: {e}");
         // The path and the system error go to the run log above, where they belong.
@@ -5971,31 +6133,6 @@ fn main() -> iced::Result {
             }
         }
     }
-    // Which backend, decided once and before any window exists. Vulkan is the only
-    // backend that gives this window an alpha surface; DX12 offers Opaque and
-    // nothing else, so a machine without a Vulkan adapter cannot show the glass.
-    // That is a difference in what is drawn, not a reason to stop: the app has to
-    // open either way. The adapter is therefore asked for here, without a window,
-    // and the application runs exactly once. Running it twice is what used to
-    // happen, and the second run panicked inside winit - one event loop per
-    // process - so the "fallback" was a crash, not a fallback.
-    let vulkan = vulkan_adapter_present();
-    if vulkan {
-        std::env::set_var("WGPU_BACKEND", "vulkan");
-    } else {
-        std::env::remove_var("WGPU_BACKEND");
-    }
-    event(
-        "startup",
-        serde_json::json!({
-            "backend": if vulkan { "vulkan" } else { "default" },
-            "result": if vulkan {
-                "a Vulkan adapter is present: the window asks for an alpha surface"
-            } else {
-                "no Vulkan adapter: opening on the default backend (DX12 on Windows), so the window is opaque and the glass is not shown"
-            },
-        }),
-    );
     iced::application(App::default, App::update, App::view)
         .title("Continuum")
         .font(include_bytes!("../NotoSansArabic-Regular.ttf").as_slice())
@@ -6023,8 +6160,10 @@ fn main() -> iced::Result {
             } else {
                 iced::window::Position::Centered
             },
-            // The spec's floor: below 1180 the four arena cards stop fitting.
-            min_size: Some(iced::Size::new(1180.0, 760.0)),
+            // The spec's floor: below 1180 the four arena cards stop fitting. On a
+            // screen smaller than that, the screen wins - a window cannot be
+            // wider than the desktop it opens on.
+            min_size: Some(iced::Size::new(1180.0_f32.min(p.width), 760.0_f32.min(p.height))),
             icon: Some(app_icon()),
             // The window itself paints no opaque fill: on Windows this is the
             // window a DWM acrylic/mica backdrop is applied to. PROTO_OPAQUE=1
@@ -6043,23 +6182,13 @@ fn main() -> iced::Result {
         .run()
 }
 
-/// Whether this machine has a Vulkan adapter that wgpu can actually see.
-///
-/// Asked without a window and without an event loop: `enumerate_adapters` only
-/// talks to the GPU stack. The answer decides `WGPU_BACKEND` before the one and
-/// only run of the application, because a second run in the same process panics
-/// inside winit instead of falling back. A machine with the Vulkan loader but no
-/// driver reports no adapter here, which is the case that used to crash.
-fn vulkan_adapter_present() -> bool {
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::VULKAN,
-        ..Default::default()
-    });
-    !instance.enumerate_adapters(wgpu::Backends::VULKAN).is_empty()
-}
-
 struct App {
     tab: usize,
+    /// The desktop behind the window, blurred by us and drawn under every
+    /// surface. Windows' own blur cannot show through an opaque swapchain
+    /// (wgpu-hal-27.0.4/src/dx12/adapter.rs:1007 offers Opaque and nothing else
+    /// for a window surface), so the blur is computed here instead of asked for.
+    bg: Option<iced::widget::image::Handle>,
     sub: usize,
     note: String,
     path: String,
@@ -6272,6 +6401,10 @@ struct App {
 impl Default for App {
     fn default() -> Self {
         let tab = std::env::var("PROTO_TAB").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+        // Computed once, at the size the window opens at, never per frame: a
+        // backdrop that costs frames is worse than no backdrop.
+        let prefs_now = load_prefs();
+        let bg = desktop_backdrop(prefs_now.width as u32, prefs_now.height as u32);
         let (sess, platform_line, providers) = match providers_blocking() {
             Ok((s, list, endpoint)) => {
                 let callable = list.iter().filter(|p| p.callable).count();
@@ -6324,6 +6457,7 @@ impl Default for App {
         let core_synced = if model.scene.is_some() { iso_now() } else { String::new() };
         Self {
             tab,
+            bg,
             sub: 0,
             note: String::new(),
             path: String::new(),
@@ -7026,32 +7160,6 @@ impl App {
             }
             Msg::Hwnd(h) => {
                 let result = apply_backdrop(h);
-                // One line a person can read: which backend drew this window, what
-                // the surface can carry, and whether Windows took the blur. It goes
-                // to the same file as everything else, and to stderr.
-                // iced_wgpu only prints the alpha modes it was offered on some
-                // drivers, so the line says plainly when it did not, and always
-                // carries what this app itself asked the window for.
-                let surface = ALPHA_MODE
-                    .lock()
-                    .ok()
-                    .and_then(|g| g.clone())
-                    .unwrap_or_else(|| {
-                        "alpha mode not reported by the driver; the window was asked for a transparent surface".to_string()
-                    });
-                let backend = std::env::var("WGPU_BACKEND").unwrap_or_else(|_| "chosen by wgpu".into());
-                event(
-                    "startup",
-                    serde_json::json!({
-                        "backend_requested": backend,
-                        "transparent_window": std::env::var("PROTO_OPAQUE").is_err(),
-                        "alpha_mode": surface,
-                        "glass": match &result {
-                            Ok(path) => path.name().to_string(),
-                            Err(why) => format!("flat_solid: {why}"),
-                        },
-                    }),
-                );
                 if GLASS.set(result.clone()).is_ok() {
                     // One explicit line every run: applied, or the solid fallback and
                     // why. Without it a window that never got its glass is
@@ -14469,6 +14577,33 @@ fn field_val(v: &serde_json::Value) -> String {
     /// or corner can show anything that is not the page's fill - a lighter strip at
     /// an edge is what reads as a frame.
     fn window_fill<'a>(&self, inner: Element<'a, Msg>) -> Element<'a, Msg> {
+        // The blurred desktop goes under the window's own face, and the face is
+        // already translucent (rgba(18,19,22,.62)), so the blur shows through it
+        // exactly as the reference's wallpaper shows through the sheets.
+        if let Some(handle) = &self.bg {
+            if std::env::var("PROTO_FLAT").is_err() {
+                let photo = iced::widget::image(handle.clone())
+                    .content_fit(iced::ContentFit::Cover)
+                    .width(Length::Fill)
+                    .height(Length::Fill);
+                let face = container(inner)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .style(|_t: &Theme| container::Style {
+                        background: Some(Background::Color(Color::from_rgba(
+                            18.0 / 255.0,
+                            19.0 / 255.0,
+                            22.0 / 255.0,
+                            0.62,
+                        ))),
+                        ..Default::default()
+                    });
+                return Stack::with_children(vec![photo.into(), face.into()])
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .into();
+            }
+        }
         container(inner)
             .width(Length::Fill)
             .height(Length::Fill)
