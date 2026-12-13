@@ -67,10 +67,17 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 ; lines clear the program's own folders and scripts before anything is written.
 ;
 ; Never listed here, and therefore never touched by an update or an uninstall:
-;   {app}\data       the person's settings, keys, session, logs
+;   {app}\data       the person's settings, session, logs
 ;   {app}\workspace  the person's files
 ;   {app}\models     the speech model, downloaded once, 574 MB
 ;   {app}\updates    the downloaded setup and its log
+;
+; The one exception inside data is the old sealed credential file. Versions up to 0.2.3
+; kept the person's provider keys in keys.bin, sealed with a scheme this version cannot
+; read; the shell deletes the file itself when it starts. Deleting it here as well makes
+; the upgrade do it every time, whatever starts the app and whichever layout wrote it:
+; with the launcher the file sits in {app}\data\data, standalone in {app}\data. Exact
+; names only, so nothing else in the person's data folder is touched.
 Type: filesandordirs; Name: "{app}\shell"
 Type: filesandordirs; Name: "{app}\py"
 Type: filesandordirs; Name: "{app}\continuum_mcp"
@@ -81,6 +88,10 @@ Type: files; Name: "{app}\*.vbs"
 Type: files; Name: "{app}\*.bat"
 Type: files; Name: "{app}\*.py"
 Type: files; Name: "{app}\version.txt"
+Type: files; Name: "{app}\data\keys.bin"
+Type: files; Name: "{app}\data\keys.bin.tmp"
+Type: files; Name: "{app}\data\data\keys.bin"
+Type: files; Name: "{app}\data\data\keys.bin.tmp"
 
 [Files]
 ; Carried inside the setup, not installed: the setup extracts it at the moment it needs to
