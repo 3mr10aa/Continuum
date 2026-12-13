@@ -5414,18 +5414,28 @@ mod dwm {
 /// Whether the DWM glass was actually applied, and why not when it was not.
 /// One place records it, and the run log carries the answer: a window that fell
 /// back must say so, because a flat window and a broken window look alike.
-static GLASS: std::sync::OnceLock<(bool, String)> = std::sync::OnceLock::new();
+/// The window's own colour when there is no glass behind it. The same value the
+/// baked photograph carried, so a flat window and a glassed one read as the same
+/// program.
+const FLAT_SOLID: Color = Color {
+    r: 25.0 / 255.0,
+    g: 27.0 / 255.0,
+    b: 32.0 / 255.0,
+    a: 1.0,
+};
+
+static GLASS: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
 
 fn glass_applied() -> bool {
-    GLASS.get().map(|(ok, _)| *ok).unwrap_or(false)
+    matches!(GLASS.get(), Some(Ok(())))
 }
 
 /// Apply the acrylic backdrop. Called once the window exists and again after a
 /// resize or maximise, because DWM resets the frame extent on those.
 #[cfg(windows)]
-fn apply_backdrop(hwnd: isize) -> bool {
+fn apply_backdrop(hwnd: isize) -> Result<(), String> {
     if hwnd == 0 {
-        return false;
+        return Err("no window handle".to_string());
     }
     unsafe {
         let one: i32 = 1;
@@ -5443,9 +5453,11 @@ fn apply_backdrop(hwnd: isize) -> bool {
         // Let DWM composite the whole client area, not just the frame.
         let m = dwm::Margins { l: -1, r: -1, t: -1, b: -1 };
         dwm::DwmExtendFrameIntoClientArea(hwnd, &m);
-        // Win11 22H2+: 3 = acrylic (transient), 2 = mica.
+        // Win11 22H2+: 3 = acrylic (transient), 2 = mica. The HRESULT is the one
+        // honest signal DWM gives us: anything but S_OK means the desktop will not
+        // show through, and the caller must say so instead of assuming glass.
         let backdrop: i32 = 3;
-        dwm::DwmSetWindowAttribute(hwnd, 38, &backdrop as *const i32 as *const _, 4);
+        let hr = dwm::DwmSetWindowAttribute(hwnd, 38, &backdrop as *const i32 as *const _, 4);
         // Win10 1803+: acrylic blur behind. Colour is AABBGGRR; keep it light so
         // the tint in the UI is what darkens the surface, not this.
         let mut policy = dwm::AccentPolicy {
@@ -5462,14 +5474,17 @@ fn apply_backdrop(hwnd: isize) -> bool {
         if let Some(swca) = dwm::set_window_composition_attribute() {
             swca(hwnd, &mut data);
         }
-        true
+        if hr != 0 {
+            return Err(format!("dwm 38 returned 0x{hr:08X}"));
+        }
+        Ok(())
     }
 }
 
 #[cfg(not(windows))]
-fn apply_backdrop(_hwnd: isize) -> bool {
+fn apply_backdrop(_hwnd: isize) -> Result<(), String> {
     // No DWM here. The caller logs this as the flat path, never as acrylic.
-    false
+    Err("no DWM on this platform".to_string())
 }
 
 fn app_icon() -> iced::window::Icon {
@@ -6728,15 +6743,15 @@ impl App {
                 }
             }
             Msg::Hwnd(h) => {
-                let ok = apply_backdrop(h);
-                if GLASS.set((ok, String::new())).is_ok() {
-                    // One explicit line every run: applied, or the flat fallback.
-                    // Without it a window that never got its glass is indistinguishable
-                    // from one that did and was painted flat.
-                    event("glass", serde_json::json!({
-                        "path": if ok { "acrylic" } else { "flat_fallback" },
-                        "hwnd": h,
-                    }));
+                let result = apply_backdrop(h);
+                if GLASS.set(result.clone()).is_ok() {
+                    // One explicit line every run: applied, or the solid fallback and
+                    // why. Without it a window that never got its glass is
+                    // indistinguishable from one that did and was painted flat.
+                    event("glass", match &result {
+                        Ok(()) => serde_json::json!({"path": "acrylic", "hwnd": h}),
+                        Err(code) => serde_json::json!({"path": "flat_solid", "error": code, "hwnd": h}),
+                    });
                 }
             }
             Msg::TestDone(res) => {
@@ -13008,13 +13023,12 @@ fn field_val(v: &serde_json::Value) -> String {
                         ..Default::default()
                     })
                     .into(),
-                _ => iced::widget::image(iced::widget::image::Handle::from_bytes(
-                    include_bytes!("../assets/bg-final-blur.jpg").as_slice().to_vec(),
-                ))
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .content_fit(iced::ContentFit::Cover)
-                .into(),
+                _ => container(Space::new().width(Length::Fill).height(Length::Fill))
+                    .style(|_t: &Theme| container::Style {
+                        background: Some(Background::Color(FLAT_SOLID)),
+                        ..Default::default()
+                    })
+                    .into(),
             };
             let unit = rail::Rail {
                 items: self.rail.items.clone(),
@@ -13040,13 +13054,12 @@ fn field_val(v: &serde_json::Value) -> String {
         if std::env::var("PROTO_BLUR_TEST").is_ok() {
             // The smallest case that can draw: the blurred file, full window, and
             // nothing else at all. If this is empty the handle is the problem.
-            return iced::widget::image(iced::widget::image::Handle::from_bytes(
-                include_bytes!("../assets/bg-final-blur.jpg").as_slice().to_vec(),
-            ))
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .content_fit(iced::ContentFit::Cover)
-            .into();
+            return container(Space::new().width(Length::Fill).height(Length::Fill))
+                .style(|_t: &Theme| container::Style {
+                    background: Some(Background::Color(FLAT_SOLID)),
+                    ..Default::default()
+                })
+                .into();
         }
         if std::env::var("PROTO_CAL").is_ok() {
             return self.cal_view();
@@ -13306,13 +13319,6 @@ fn field_val(v: &serde_json::Value) -> String {
         // no sharp pixel exists anywhere inside the window rect. The sharp file
         // stays in assets for the bake; drawing it here made the margin read as
         // the desktop behind the window, which is what made the card look outside.
-        let sharp: Element<'_, Msg> = iced::widget::image(iced::widget::image::Handle::from_bytes(
-            include_bytes!("../assets/bg-base.png").as_slice().to_vec(),
-        ))
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .content_fit(iced::ContentFit::Cover)
-        .into();
 
         let (win_w, win_h) = (self.prefs.width.max(200.0), self.prefs.height.max(200.0));
         // The rail's column is outside the card. The card begins after it, so its
@@ -13461,13 +13467,21 @@ fn field_val(v: &serde_json::Value) -> String {
         // sharp and baked layers stay built but are not pushed.
         // The photograph is not pushed: the page's own fill is the window. The
         // content container is what carries the page, so it is pushed as before.
-        // A transparent window with no acrylic behind it renders black on Windows,
-        // and a black window is worse than a photograph. So the baked image is the
-        // fallback exactly there: transparent window, no DWM glass. An opaque window
-        // (PROTO_OPAQUE, the test harness) keeps its own flat fill and needs neither.
+        // No photograph anywhere: the window is either real acrylic over the desktop
+        // or a solid colour from the theme. A transparent window with no glass behind
+        // it renders black on Windows, so the solid fill is the guarantee - not an
+        // image, and not black. An opaque window (PROTO_OPAQUE, the harness) keeps the
+        // flat fill it already had.
         let transparent = std::env::var("PROTO_OPAQUE").is_err();
         if transparent && !glass_applied() {
-            layers.push(sharp);
+            layers.push(
+                container(Space::new().width(Length::Fill).height(Length::Fill))
+                    .style(|_t: &Theme| container::Style {
+                        background: Some(Background::Color(FLAT_SOLID)),
+                        ..Default::default()
+                    })
+                    .into(),
+            );
         }
         layers.push(card.into());
         // The band, over the card: it is the window's strip, so it is a layer of
