@@ -154,6 +154,49 @@ jobs:
           exit 0
           "signature: the key signs, the shipped verifier accepts it, and a one-byte change is refused" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
+      - name: Sign the two manifests the update must refuse
+        env:
+          CONTINUUM_UPDATE_SIGNING_KEY: ${{ secrets.CONTINUUM_UPDATE_SIGNING_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # A package the feed does not describe: the URL is a real asset of this project, and the
+          # numbers in the manifest are not that asset's. The update has to refuse it after the
+          # download and before anything runs, which is what these two files are for. They are
+          # signed with the project's own key, so a refusal cannot be blamed on a bad signature.
+          $url = 'https://github.com/3mr10aa/Continuum/releases/download/v0.2.3/Continuum-Setup-0.2.3.exe'
+          $size = 0
+          try {
+            $head = Invoke-WebRequest -Uri $url -Method Head -MaximumRedirection 5 -UseBasicParsing
+            $size = [long]($head.Headers['Content-Length'] | Select-Object -First 1)
+          } catch { $size = 0 }
+          if ($size -le 0) {
+            $tmp = Join-Path $env:RUNNER_TEMP 'previous-setup.exe'
+            Invoke-WebRequest -Uri $url -OutFile $tmp -UseBasicParsing
+            $size = (Get-Item $tmp).Length
+            Remove-Item $tmp -Force
+          }
+          Write-Host "the previous release's setup is $size bytes"
+          New-Item -ItemType Directory -Force -Path build | Out-Null
+          $wrongSize = @{ version = '0.2.4'; platforms = @{ 'windows-x86_64' = @{ url = $url; sha256 = ('a' * 64); size = ($size + 1) } } } | ConvertTo-Json -Depth 6
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) 'build/mismatch-size.json'), $wrongSize, [System.Text.UTF8Encoding]::new($false))
+          python installer/sign-manifest.py --key build/signing-key.pem --manifest build/mismatch-size.json --out build/mismatch-size.json.sig
+          if ($LASTEXITCODE -ne 0) { throw "the wrong-size manifest could not be signed (exit $LASTEXITCODE)" }
+          $wrongSha = @{ version = '0.2.4'; platforms = @{ 'windows-x86_64' = @{ url = $url; sha256 = ('a' * 64); size = $size } } } | ConvertTo-Json -Depth 6
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) 'build/mismatch-sha.json'), $wrongSha, [System.Text.UTF8Encoding]::new($false))
+          python installer/sign-manifest.py --key build/signing-key.pem --manifest build/mismatch-sha.json --out build/mismatch-sha.json.sig
+          if ($LASTEXITCODE -ne 0) { throw "the wrong-sha256 manifest could not be signed (exit $LASTEXITCODE)" }
+          Write-Host 'signed: a manifest whose size is wrong, and one whose sha256 is wrong, both pointing at a real release asset'
+
+      - name: Keep the refusal manifests for the build's own test
+        uses: actions/upload-artifact@v4
+        with:
+          name: refusal-manifests
+          path: |
+            build/mismatch-size.json
+            build/mismatch-size.json.sig
+            build/mismatch-sha.json
+            build/mismatch-sha.json.sig
+
       - name: Remove the key from the machine
         if: always()
         run: |
@@ -1312,6 +1355,82 @@ jobs:
             "update path proven: $prevVersion installed -> update check saw $($env:CONTINUUM_VERSION) -> downloaded, signature verified, installer applied -> the machine reports $after, and the updated shell opens and reports $ver"
           ) | ForEach-Object { $_ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
           exit 0
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: refusal-manifests
+          path: refusal
+
+      - name: A tampered package and a tampered manifest are refused, and nothing is installed
+        env:
+          PROOF_FEED: ${{ inputs.feed != '' && inputs.feed || 'https://github.com/3mr10aa/Continuum/releases/latest/download/latest.json' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
+          $verBefore = (Get-Content (Join-Path $dir 'version.txt') -Raw).Trim()
+          Write-Host "the app on this machine is version $verBefore before the refusals"
+          # Everything the setup would replace, and everything it would leave in updates. data\
+          # is left out on purpose: the update keeps its own log and check state there, and that
+          # is not the app being changed. updates\ is listed in full, because a downloaded setup
+          # landing there is exactly what must not happen.
+          function Get-ProgramSnapshot([string]$root) {
+            $map = @{}
+            $dataPrefix = Join-Path $root 'data'
+            $updatesPrefix = Join-Path $root 'updates'
+            foreach ($f in @(Get-ChildItem $root -Recurse -File -Force | Where-Object { $_.FullName -notlike "$dataPrefix\*" -and $_.FullName -notlike "$updatesPrefix\*" })) {
+              $map[$f.FullName.Substring($root.Length + 1)] = (Get-FileHash $f.FullName -Algorithm SHA256).Hash
+            }
+            return $map
+          }
+          function Get-UpdatesFiles([string]$root) {
+            $u = Join-Path $root 'updates'
+            if (-not (Test-Path $u)) { return @() }
+            return @(Get-ChildItem $u -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($root.Length + 1) })
+          }
+          $before = Get-ProgramSnapshot $dir
+          $beforeUpdates = Get-UpdatesFiles $dir
+          Write-Host ("before: {0} program files, {1} file(s) in updates" -f $before.Count, $beforeUpdates.Count)
+          # The manifest case: the published feed with one field changed and its own signature.
+          $refusal = Join-Path $env:RUNNER_TEMP 'refusal'
+          New-Item -ItemType Directory -Force -Path $refusal | Out-Null
+          $feedUrl = $env:PROOF_FEED
+          Invoke-WebRequest -Uri $feedUrl -OutFile (Join-Path $refusal 'published.json') -UseBasicParsing
+          Invoke-WebRequest -Uri "$feedUrl.sig" -OutFile (Join-Path $refusal 'published.json.sig') -UseBasicParsing
+          $feedText = [System.IO.File]::ReadAllText((Join-Path $refusal 'published.json'))
+          $changedText = $feedText.Replace('"version": "0.2.4"', '"version": "0.2.5"')
+          if ($changedText -eq $feedText) { throw 'the published feed was not changed, so this case would prove nothing' }
+          [System.IO.File]::WriteAllText((Join-Path $refusal 'tampered.json'), $changedText, [System.Text.UTF8Encoding]::new($false))
+          Copy-Item (Join-Path $refusal 'published.json.sig') (Join-Path $refusal 'tampered.json.sig') -Force
+          $cases = @(
+            @{ name = 'a manifest whose version was changed after it was signed'; manifest = (Join-Path $refusal 'tampered.json'); expect = 'signature' },
+            @{ name = 'a package whose size is not what the signed feed says'; manifest = (Join-Path $env:GITHUB_WORKSPACE 'refusal\mismatch-size.json'); expect = 'size mismatch' },
+            @{ name = 'a package whose sha256 is not what the signed feed says'; manifest = (Join-Path $env:GITHUB_WORKSPACE 'refusal\mismatch-sha.json'); expect = 'sha256 mismatch' }
+          )
+          foreach ($case in $cases) {
+            if (-not (Test-Path $case.manifest)) { throw "the case's manifest is missing: $($case.manifest)" }
+            if (-not (Test-Path "$($case.manifest).sig")) { throw "the case's signature is missing: $($case.manifest).sig" }
+            Write-Host "--- refusal case: $($case.name)"
+            $updateArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $dir 'update.ps1'), '-AppDir', $dir, '-Apply', '-Force', '-ManifestFile', $case.manifest)
+            $out = & powershell @updateArgs 2>&1
+            $code = $LASTEXITCODE
+            $out | ForEach-Object { Write-Host $_ }
+            if ($code -eq 0 -or $code -eq 10) { throw "the update accepted $($case.name) (exit $code)" }
+            $line = @($out | ForEach-Object { [string]$_ } | Where-Object { $_ -like "*$($case.expect)*" })
+            if ($line.Count -eq 0) { throw "the update refused $($case.name) but said nothing about $($case.expect) (exit $code)" }
+            Write-Host "refused with exit $code, and it said: $($line[0].Trim())"
+            $newFiles = @(Get-UpdatesFiles $dir | Where-Object { $beforeUpdates -notcontains $_ })
+            if ($newFiles.Count -gt 0) { throw ("the refused update left files in updates: " + ($newFiles -join ', ')) }
+            $after = Get-ProgramSnapshot $dir
+            $touched = @($before.Keys | Where-Object { -not $after.ContainsKey($_) -or $after[$_] -ne $before[$_] })
+            $added = @($after.Keys | Where-Object { -not $before.ContainsKey($_) })
+            if ($touched.Count -gt 0 -or $added.Count -gt 0) {
+              throw ("the refused update changed the app folder: touched " + ($touched -join ', ') + ' added ' + ($added -join ', '))
+            }
+            $verNow = (Get-Content (Join-Path $dir 'version.txt') -Raw).Trim()
+            if ($verNow -ne $verBefore) { throw "the refused update changed the installed version from $verBefore to $verNow" }
+            Write-Host ("nothing installed: version.txt still $verNow, {0} program files unchanged, no new file in updates" -f $after.Count)
+          }
+          "refusals: a changed manifest, a wrong size and a wrong sha256 are each refused before anything runs; the app folder, its version and updates\\ are unchanged" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: Uninstall it, the way Settings > Apps does
         run: |
