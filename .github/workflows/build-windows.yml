@@ -739,6 +739,14 @@ jobs:
           $env:CONTINUUM_ALLOW_PLAINTEXT_KEYS = '1'
           $session = Join-Path $dir 'data\session.json'
           Remove-Item $session -Force -ErrorAction SilentlyContinue
+          # A shell run earlier in this build (before the desktop was raised) saved the size and
+          # place it was squeezed into on the small desktop, and every launch after that would
+          # open at that saved size - the program's own minimum, 1180x760 - instead of the size
+          # the program opens at on a machine with room for it. The saved size is removed so the
+          # window opens at its own default, 1440x900 at 200,120. Nothing here resizes or moves
+          # the window; this only stops an older run's size from deciding it.
+          Remove-Item (Join-Path $dir 'data\shell-prefs.json') -Force -ErrorAction SilentlyContinue
+          Remove-Item (Join-Path $dir 'data\shell-prefs.json.tmp') -Force -ErrorAction SilentlyContinue
           $eng = Start-Process -FilePath (Join-Path $dir 'py\python.exe') -ArgumentList '-m','continuum_mcp','--api-only' -WorkingDirectory $dir -PassThru -RedirectStandardOutput (Join-Path $shots 'engine.out.log') -RedirectStandardError (Join-Path $shots 'engine.err.log')
           $deadline = (Get-Date).AddSeconds(120)
           while (-not (Test-Path $session) -and (Get-Date) -lt $deadline -and -not $eng.HasExited) { Start-Sleep -Seconds 2 }
@@ -1451,6 +1459,8 @@ jobs:
           Add-Type -AssemblyName System.Drawing
           Add-Type -Namespace Win -Name Tab -MemberDefinition '
             [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int X, int Y, int cx, int cy, uint flags);
+            [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
           '
           $HWND_TOPMOST = [IntPtr](-1)
           $SWP_SHOWWINDOW = 0x0040
@@ -1591,6 +1601,10 @@ jobs:
             # this only puts it above the backdrop so the backdrop cannot hide it.
             [void][Win.Tab]::SetWindowPos($proc.MainWindowHandle, $HWND_TOPMOST, 0, 0, 0, 0, $SWP_NOMOVE -bor $SWP_NOSIZE -bor $SWP_SHOWWINDOW)
             Start-Sleep -Seconds 3
+            # What the window really is, from the OS, not from what the step asked for.
+            $rect = New-Object Win.Tab+RECT
+            [void][Win.Tab]::GetWindowRect($proc.MainWindowHandle, [ref]$rect)
+            Write-Host ("  window rect {0},{1} {2}x{3}" -f $rect.Left, $rect.Top, ($rect.Right - $rect.Left), ($rect.Bottom - $rect.Top))
             # The whole desktop, with the window sitting on it, not a crop of the window: the
             # backdrop around all four edges is what shows the window's real size, its edges
             # and whether it is transparent. The window is placed, never maximised.
