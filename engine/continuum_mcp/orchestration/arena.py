@@ -120,8 +120,8 @@ class Arena:
     # ---- the whole arena -------------------------------------------------
     def run(self, specs: list, messages: list, purpose: str, *, blinded: bool = True, batched: bool = True,
             judge=None) -> dict:
-        if len(specs) not in (3, 5):
-            raise ValueError("The arena takes exactly 3 or 5 models.")
+        if len(specs) not in (3, 4, 5):
+            raise ValueError("The arena takes exactly 3, 4 or 5 models.")
         settings = ArenaSettings(blinded=blinded, batched=batched)
         base = self.panel.run(specs, messages, purpose)
         answered = [r for r in base["results"] if not r["error"] and r["output"]]
