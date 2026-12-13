@@ -29,6 +29,10 @@ cpal = "0.15"
 # prints them to stderr under RUST_LOG: it is how the chosen surface alpha mode
 # becomes visible on a machine we cannot log into.
 log = "0.4"
+# The backend has to be chosen before the window exists, so the shell asks wgpu
+# whether a Vulkan adapter is there. wgpu is already in the tree through iced; it
+# is named here so the question can be asked without a window.
+wgpu = "27"
 
 # Linux needs a windowing backend; Windows must not enable the X11/Wayland
 # features, so the dependency is split by target.

@@ -5971,19 +5971,32 @@ fn main() -> iced::Result {
             }
         }
     }
-    // Vulkan first, because it is the only backend that offers this window an
-    // alpha surface; DX12 offers Opaque and nothing else. A machine without a
-    // Vulkan driver has no adapter at all, which is a hard failure, so the second
-    // attempt lets wgpu choose and the app still opens. The choice is written to
-    // the log either way.
-    let mut attempt = 0u8;
-    loop {
-        if attempt == 0 {
-            std::env::set_var("WGPU_BACKEND", "vulkan");
-        } else {
-            std::env::remove_var("WGPU_BACKEND");
-        }
-        let result = iced::application(App::default, App::update, App::view)
+    // Which backend, decided once and before any window exists. Vulkan is the only
+    // backend that gives this window an alpha surface; DX12 offers Opaque and
+    // nothing else, so a machine without a Vulkan adapter cannot show the glass.
+    // That is a difference in what is drawn, not a reason to stop: the app has to
+    // open either way. The adapter is therefore asked for here, without a window,
+    // and the application runs exactly once. Running it twice is what used to
+    // happen, and the second run panicked inside winit - one event loop per
+    // process - so the "fallback" was a crash, not a fallback.
+    let vulkan = vulkan_adapter_present();
+    if vulkan {
+        std::env::set_var("WGPU_BACKEND", "vulkan");
+    } else {
+        std::env::remove_var("WGPU_BACKEND");
+    }
+    event(
+        "startup",
+        serde_json::json!({
+            "backend": if vulkan { "vulkan" } else { "default" },
+            "result": if vulkan {
+                "a Vulkan adapter is present: the window asks for an alpha surface"
+            } else {
+                "no Vulkan adapter: opening on the default backend (DX12 on Windows), so the window is opaque and the glass is not shown"
+            },
+        }),
+    );
+    iced::application(App::default, App::update, App::view)
         .title("Continuum")
         .font(include_bytes!("../NotoSansArabic-Regular.ttf").as_slice())
         // The sheet's families: Geist for Latin and numerals, Geist Mono for a
@@ -6027,22 +6040,22 @@ fn main() -> iced::Result {
             ..Default::default()
             }
         })
-        .run();
-        match result {
-            Ok(()) => return Ok(()),
-            Err(e) if attempt == 0 => {
-                event(
-                    "startup",
-                    serde_json::json!({
-                        "backend": "vulkan",
-                        "result": format!("no Vulkan adapter, falling back: {e}"),
-                    }),
-                );
-                attempt = 1;
-            }
-            Err(e) => return Err(e),
-        }
-    }
+        .run()
+}
+
+/// Whether this machine has a Vulkan adapter that wgpu can actually see.
+///
+/// Asked without a window and without an event loop: `enumerate_adapters` only
+/// talks to the GPU stack. The answer decides `WGPU_BACKEND` before the one and
+/// only run of the application, because a second run in the same process panics
+/// inside winit instead of falling back. A machine with the Vulkan loader but no
+/// driver reports no adapter here, which is the case that used to crash.
+fn vulkan_adapter_present() -> bool {
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::VULKAN,
+        ..Default::default()
+    });
+    !instance.enumerate_adapters(wgpu::Backends::VULKAN).is_empty()
 }
 
 struct App {

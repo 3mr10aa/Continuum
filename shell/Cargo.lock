@@ -3119,6 +3119,7 @@ dependencies = [
  "sha2",
  "tokio",
  "ureq",
+ "wgpu",
  "whisper-rs",
  "winres",
 ]
