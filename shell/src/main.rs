@@ -3535,26 +3535,62 @@ fn providers_blocking() -> Result<(Session, Vec<Prov>, String), String> {
 const UPDATE_FEED: &str =
     "https://github.com/3mr10aa/Continuum/releases/latest/download/latest.json";
 
+/// Where the updater the installer shipped actually is, and the folder it belongs
+/// to. The executable lives in `{app}\shell` and the installer puts `update.ps1`
+/// in `{app}`, so looking only beside the executable found nothing on every real
+/// install and the check could never run. The script is looked for beside the
+/// executable and then in its parent folders, and the folder it is found in is the
+/// one the updater is told to work on.
+fn find_updater() -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+    let mut dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))?;
+    for _ in 0..3 {
+        let script = dir.join("update.ps1");
+        if script.is_file() {
+            return Some((script, dir));
+        }
+        dir = dir.parent().map(|p| p.to_path_buf())?;
+    }
+    None
+}
+
+/// The folders the search covered, so a failure names all of them instead of one.
+fn updater_search_paths() -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    if let Some(mut dir) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+    {
+        for _ in 0..3 {
+            out.push(dir.join("update.ps1").display().to_string());
+            match dir.parent().map(|p| p.to_path_buf()) {
+                Some(p) => dir = p,
+                None => break,
+            }
+        }
+    }
+    out
+}
+
 /// Run the shipped updater in check mode and report what it said.
 /// The contract: exit 0 = up to date, 10 = a newer version exists, 2 = error.
 /// Nothing here downloads anything; the updater owns that.
 async fn do_update_check(apply: bool) -> (i32, String, String) {
     let join = tokio::task::spawn_blocking(move || {
-        let dir = match std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(|d| d.to_path_buf()))
-        {
-            Some(d) => d,
-            None => return (-1, String::new(), String::from("مش لاقي مكان البرنامج")),
+        let (script, dir) = match find_updater() {
+            Some(found) => found,
+            None => {
+                return (
+                    -1,
+                    String::new(),
+                    format!(
+                        "مفيش update.ps1 جنب البرنامج ولا في الفولدر اللي فوقه ({})",
+                        updater_search_paths().join(" · ")
+                    ),
+                )
+            }
         };
-        let script = dir.join("update.ps1");
-        if !script.exists() {
-            return (
-                -1,
-                String::new(),
-                format!("مفيش update.ps1 جنب البرنامج ({})", script.display()),
-            );
-        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -6198,6 +6234,24 @@ fn main() -> iced::Result {
         // The path and the system error go to the run log above, where they belong.
         // The window says the one true thing a person needs and nothing internal.
         let _ = LEGACY_CLEANUP_ERROR.set(String::new());
+    }
+    // The update check the settings page runs, without the window: the same code
+    // path the button takes, so a test can prove the app finds the updater the
+    // installer shipped instead of calling the script by its path.
+    if std::env::var("PROTO_UPDATE_CHECK").is_ok() {
+        let (code, out, err) = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map(|rt| rt.block_on(do_update_check(false)))
+            .unwrap_or((-1, String::new(), String::from("the check could not start")));
+        println!("update check exit {code}");
+        if !out.is_empty() {
+            println!("{out}");
+        }
+        if !err.is_empty() {
+            eprintln!("{err}");
+        }
+        std::process::exit(if code == 0 || code == 10 { 0 } else { 2 });
     }
     if std::env::var("PROTO_ARENA_SELFTEST").is_ok() {
         arena_selftest();
@@ -12858,11 +12912,17 @@ fn field_val(v: &serde_json::Value) -> String {
             .map(|m| m.units.clone())
             .filter(|u| !u.trim().is_empty())
             .unwrap_or_else(|| "—".to_string());
+        // Same rule as the about page: the label holds the right in this direction,
+        // in a fixed column, and the value sits on the left. Built the other way
+        // round the label began at the card's left edge, under the rail.
+        const KV_LABEL_W: f32 = 108.0;
         let kv = |k: String, v: String| -> Element<'a, Msg> {
             row![
-                say_colored(&k, 11.0, DIM),
-                Space::new().width(Length::Fill),
                 say_colored(&ltr(&v), 12.0, Color::from_rgba(1.0, 1.0, 1.0, 0.78)),
+                Space::new().width(Length::Fill),
+                container(say_colored(&k, 11.0, DIM))
+                    .width(Length::Fixed(KV_LABEL_W))
+                    .align_x(Alignment::End),
             ]
             .width(Length::Fill)
             .align_y(Alignment::Center)
@@ -13392,12 +13452,20 @@ fn field_val(v: &serde_json::Value) -> String {
             .filter(|p| p.configured).map(|p| p.id.clone()).collect();
         provider_ids.sort();
         let source = self.model_source.as_ref().or_else(|| provider_ids.iter().find(|id| *id == &self.prefs.provider));
+        // The two pickers share one placeholder, and that text is wider than the
+        // narrow one's box: drawn at the widget's own text size it overflowed the
+        // box, ran over the other picker's text, and the row read as two lines on
+        // top of each other. The size is the page's, not the widget's default, and
+        // each box is wide enough for its own placeholder, so nothing is drawn
+        // outside its control.
         let provider_picker = iced::widget::pick_list(provider_ids.clone(), source.cloned(), Msg::ModelProvider)
             .placeholder(self.t("تلقائي — سيبها فاضية", "Automatic — leave empty"))
-            .width(Length::Fixed(150.0));
+            .text_size(12.0)
+            .width(Length::Fixed(190.0));
         let selected_model = (source == Some(&self.prefs.provider) && !self.prefs.model.is_empty()).then(|| self.prefs.model.clone());
         let picker = iced::widget::pick_list(self.model_choices.clone(), selected_model, Msg::ModelName)
             .placeholder(self.t("تلقائي — سيبها فاضية", "Automatic — leave empty"))
+            .text_size(12.0)
             .width(Length::Fixed(290.0));
         let mut control = column![row![provider_picker, picker].spacing(8)].spacing(4);
         if let Some(id) = source {
@@ -14223,11 +14291,18 @@ fn field_val(v: &serde_json::Value) -> String {
     /// row that lies about where it goes.
     fn about_tab<'a>(&'a self) -> Vec<Element<'a, Msg>> {
         let mut items: Vec<Element<'a, Msg>> = Vec::new();
+        // The label belongs on the right in this direction, in the same 108 px
+        // column the settings page uses, and the value on the left. Built the other
+        // way round the label sat at the card's left edge, which is where the rail
+        // is drawn, so its first letters were covered by the rail.
+        const ABOUT_LABEL_W: f32 = 108.0;
         let kv = |k: String, v: String| -> Element<'a, Msg> {
             row![
-                say_colored(&k, 11.0, DIM),
-                Space::new().width(Length::Fill),
                 say_colored(&ltr(&v), 12.0, Color::from_rgba(1.0, 1.0, 1.0, 0.78)),
+                Space::new().width(Length::Fill),
+                container(say_colored(&k, 11.0, DIM))
+                    .width(Length::Fixed(ABOUT_LABEL_W))
+                    .align_x(Alignment::End),
             ]
             .width(Length::Fill)
             .align_y(Alignment::Center)
@@ -14855,21 +14930,11 @@ fn field_val(v: &serde_json::Value) -> String {
                 .height(Length::Shrink)
                 .align_x(Alignment::Start)
                 .align_y(Alignment::Start)
-                .style(|_t: &Theme| {
-                    if std::env::var("PROTO_FLAT").is_ok() {
-                        return container::Style::default();
-                    }
-                    container::Style {
-                        background: Some(Background::Color(Color::from_rgba(
-                            25.0 / 255.0,
-                            27.0 / 255.0,
-                            32.0 / 255.0,
-                            0.72,
-                        ))),
-                        border: Border { radius: 18.0.into(), ..Default::default() },
-                        ..Default::default()
-                    }
-                })
+                // No face of its own. This container is a column and a clip, not a
+                // surface: it paints the whole padded box, so its fill showed as a
+                // second, wider panel behind the rail's own - a 22 px lip on the
+                // window's edge and a 10 px one on the rail's right. The rail draws
+                // the only panel (rail.rs, the measured glass).
                 .clip(true)
                 .padding(iced::Padding {
                     top: 22.0,
@@ -16000,9 +16065,10 @@ impl App {
         let n_h = hs.len();
         for (i, h) in hs.into_iter().enumerate() {
             let inner = self.md_inline(h, Color::from_rgba(1.0, 1.0, 1.0, 0.60), 11.0);
+            // No fixed height: the header cell takes the height its own words need,
+            // and the row takes the height of its tallest cell.
             let c = container(inner)
-                .padding([0, 7])
-                .height(Length::Fixed(34.0))
+                .padding([8, 7])
                 .align_y(iced::alignment::Vertical::Center);
             let c = c.width(Length::FillPortion(1));
             hcells.push(c.into());
@@ -16053,18 +16119,24 @@ impl App {
             let n_c = cs.len();
             for (i, c) in cs.into_iter().enumerate() {
                 let inner = self.md_inline(c, base, 13.0);
+                // The 36 px box every cell used to sit in is what made a wrapped
+                // cell overflow onto the row below: the text grew, the box did not.
+                // The cell now sizes to its words, and the row to its tallest cell.
                 let c = container(inner)
-                    .padding([0, 7])
-                    .height(Length::Fixed(36.0))
+                    .padding([8, 7])
                     .align_y(iced::alignment::Vertical::Center);
                 let c = c.width(Length::FillPortion(1));
                 cells.push(c.into());
                 let _ = (i, n_c);
             }
             body.push(
-                container(Row::with_children(cells).width(Length::Fill))
-                    .width(Length::Fill)
-                    .into(),
+                container(
+                    Row::with_children(cells)
+                        .width(Length::Fill)
+                        .align_y(Alignment::Start),
+                )
+                .width(Length::Fill)
+                .into(),
             );
             // Between rows, never after the last one.
             if ri + 1 < rows.len() {

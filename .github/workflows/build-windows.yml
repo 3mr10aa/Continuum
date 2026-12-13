@@ -583,6 +583,33 @@ jobs:
           if ($info.FileVersion -ne $env:CONTINUUM_VERSION) { throw "the installed shell says $($info.FileVersion), the build is $($env:CONTINUUM_VERSION)" }
           if ($entry.DisplayVersion -ne $env:CONTINUUM_VERSION) { throw "Programs and Features says $($entry.DisplayVersion), the build is $($env:CONTINUUM_VERSION)" }
 
+      # The settings page's own check, through the app and not through the script.
+      # Calling update.ps1 by its path proved the script and the feed and said
+      # nothing about whether the app can find the script the installer put in
+      # {app} while the executable sits in {app}\shell. This runs the app.
+      - name: The app's own update check finds the updater the installer shipped
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
+          $exe = Join-Path $dir 'shell\continuum-shell.exe'
+          if (-not (Test-Path (Join-Path $dir 'update.ps1'))) { throw 'the installer did not put update.ps1 in the app folder' }
+          $env:PROTO_UPDATE_CHECK = '1'
+          $outFile = Join-Path $env:RUNNER_TEMP 'app-update-check.out'
+          $errFile = Join-Path $env:RUNNER_TEMP 'app-update-check.err'
+          $p = Start-Process -FilePath $exe -PassThru -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+          if (-not $p.WaitForExit(300000)) { throw "the app's own update check did not finish in 5 minutes" }
+          Remove-Item Env:PROTO_UPDATE_CHECK -ErrorAction SilentlyContinue
+          $code = $p.ExitCode
+          $text = ((Get-Content $outFile -ErrorAction SilentlyContinue) + (Get-Content $errFile -ErrorAction SilentlyContinue)) -join "`n"
+          Write-Host $text
+          $text | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if ($text -match 'مفيش update.ps1') {
+            throw "the app's own update check could not find the updater: $text"
+          }
+          if ($code -ne 0) { throw "the app's own update check exited $code" }
+          "the app's own update check found the updater the installer shipped, without being told where it is" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          exit 0
+
       - name: Launch it the way the shortcut does - no console window may appear
         run: |
           $ErrorActionPreference = 'Stop'
@@ -1725,6 +1752,11 @@ jobs:
           Write-Host "uninstalled: the shell, the uninstaller, the shortcuts and the Start Menu folder are gone"
           "uninstall: clean - no shell, no uninstaller, no shortcuts left" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
+      - name: The version the build says it is, beside the installer
+        run: |
+          $env:CONTINUUM_VERSION | Set-Content -Path 'out/version.txt' -Encoding ascii -NoNewline
+          "the artifact carries version.txt: $((Get-Content 'out/version.txt' -Raw))" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
       - name: Upload the installer and the feed
         if: always()
         uses: actions/upload-artifact@v4
@@ -1734,5 +1766,6 @@ jobs:
             out/Continuum-Setup-*.exe
             out/latest.json
             out/latest.json.sig
+            out/version.txt
           if-no-files-found: warn
           retention-days: 30
