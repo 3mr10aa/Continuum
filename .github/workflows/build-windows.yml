@@ -1182,29 +1182,54 @@ jobs:
           if (Test-Path $shellKeysStandalone) { throw "the standalone layout's sealed key file is still there after the update: $shellKeysStandalone" }
           Write-Host "upgrade: the standalone layout's sealed key file is gone ($shellKeysStandalone)"
           # The same cleanup, through the other entry point: a shell started with no launcher at
-          # all, which is the only way the standalone location is ever produced. Both files are
-          # planted again so this run has something to remove.
-          [System.IO.File]::WriteAllBytes($shellKeys, [byte[]](1..64))
-          [System.IO.File]::WriteAllBytes($shellKeysStandalone, [byte[]](65..128))
-          Write-Host 'upgrade: planted both files again for the standalone run'
+          # all, which is the only way the standalone location is ever produced. Every place the
+          # old sealed key file has ever lived is planted again, each with its .tmp sibling, so
+          # this run has something to remove wherever the shell looks: {app}\keys.bin,
+          # {app}\data\keys.bin and {app}\data\data\keys.bin.
+          $shellKeysRoot = Join-Path $dir 'keys.bin'
+          $standaloneKeys = @(
+            $shellKeysRoot, "$shellKeysRoot.tmp",
+            $shellKeysStandalone, "$shellKeysStandalone.tmp",
+            $shellKeys, "$shellKeys.tmp"
+          )
+          $plantByte = 1
+          foreach ($k in $standaloneKeys) {
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $k) | Out-Null
+            [System.IO.File]::WriteAllBytes($k, [byte[]]($plantByte..($plantByte + 31)))
+            $plantByte = $plantByte + 32
+          }
+          Write-Host ("upgrade: planted every old sealed key file again for the standalone run: " + (($standaloneKeys | ForEach-Object { $_.Substring($dir.Length + 1) }) -join ', '))
           $standaloneOut = Join-Path $env:RUNNER_TEMP 'standalone-shell.out'
           $standaloneErr = Join-Path $env:RUNNER_TEMP 'standalone-shell.err'
           $savedSession = $env:PROTO_SESSION
           $savedPrefs = $env:PROTO_PREFS
+          $savedApiSession = $env:CONTINUUM_API_SESSION_PATH
           Remove-Item Env:PROTO_SESSION -ErrorAction SilentlyContinue
           Remove-Item Env:PROTO_PREFS -ErrorAction SilentlyContinue
+          Remove-Item Env:CONTINUUM_API_SESSION_PATH -ErrorAction SilentlyContinue
+          # Absent, not empty: a variable set to an empty string is still a variable, and the
+          # shell would read a launcher's location out of it. If one survived, this is not the
+          # standalone run the check is supposed to make, so say that instead of guessing.
+          if (Test-Path Env:PROTO_SESSION) { throw 'PROTO_SESSION is still set, so this run is not the standalone one' }
+          if (Test-Path Env:PROTO_PREFS) { throw 'PROTO_PREFS is still set, so this run is not the standalone one' }
+          Write-Host 'upgrade: no launcher variable is set for this run'
           $sa = Start-Process -FilePath (Join-Path $dir 'shell\continuum-shell.exe') -WorkingDirectory $dir -PassThru -RedirectStandardOutput $standaloneOut -RedirectStandardError $standaloneErr
           Start-Sleep -Seconds 10
           if (-not $sa.HasExited) { Stop-Process -Id $sa.Id -Force -ErrorAction SilentlyContinue }
           if ($savedSession) { $env:PROTO_SESSION = $savedSession }
           if ($savedPrefs) { $env:PROTO_PREFS = $savedPrefs }
+          if ($savedApiSession) { $env:CONTINUUM_API_SESSION_PATH = $savedApiSession }
           Write-Host 'upgrade: after a shell run with no launcher:'
           foreach ($f in @(Get-ChildItem (Join-Path $dir 'data') -Recurse -File -Force)) {
             Write-Host ("  standalone: {0} ({1} bytes)" -f $f.FullName.Substring($dir.Length + 1), $f.Length)
           }
-          if (Test-Path $shellKeys) { throw "a shell run with no launcher left the launcher layout's sealed key file: $shellKeys" }
-          if (Test-Path $shellKeysStandalone) { throw "a shell run with no launcher left the standalone layout's sealed key file: $shellKeysStandalone" }
-          Write-Host 'upgrade: both sealed key files are gone after a shell run with no launcher too'
+          Write-Host 'upgrade: every sealed key file location after a shell run with no launcher:'
+          foreach ($k in $standaloneKeys) { Write-Host ("  standalone: {0} exists={1}" -f $k.Substring($dir.Length + 1), (Test-Path $k)) }
+          $leftBehind = @($standaloneKeys | Where-Object { Test-Path $_ })
+          if ($leftBehind.Count -gt 0) {
+            throw ("a shell run with no launcher left sealed key files behind: " + (($leftBehind | ForEach-Object { $_.Substring($dir.Length + 1) }) -join ', '))
+          }
+          Write-Host 'upgrade: every sealed key file is gone after a shell run with no launcher too'
           $secrets = Join-Path $dir 'data\secrets'
           if (Test-Path $secrets) {
             Write-Host ("upgrade: the engine's own key store is still there: {0} file(s)" -f @(Get-ChildItem $secrets -Recurse -File -Force).Count)
