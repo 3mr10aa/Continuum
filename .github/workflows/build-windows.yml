@@ -717,8 +717,16 @@ jobs:
             exit 0
           }
           Start-Sleep -Seconds 3
-          Write-Host '--- what the shell said about the glass:'
-          Get-Content $glassLog -ErrorAction SilentlyContinue | Where-Object { $_ -match 'glass|accent|blur|transparent|composition|opaque' } | ForEach-Object { Write-Host "  $_" }
+          # The shell records which route put a blurred desktop behind the window in its own
+          # event log: {"kind":"glass","path":"accent_blur_behind"} or the solid fallback with
+          # the code that stopped it. That line is the other half of the evidence.
+          Write-Host '--- what the shell recorded about the glass:'
+          $events = Join-Path $dir 'data\events.jsonl'
+          if (Test-Path $events) {
+            Get-Content $events -ErrorAction SilentlyContinue | Where-Object { $_ -match '"glass"' } | Select-Object -Last 3 | ForEach-Object { Write-Host "  $_" }
+          } else {
+            Write-Host '  no event log was written'
+          }
 
           Add-Type -Namespace Win -Name Api -MemberDefinition '
             [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool repaint);
