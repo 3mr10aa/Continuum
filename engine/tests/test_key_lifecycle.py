@@ -112,7 +112,8 @@ class KeyLifecycleTests(unittest.TestCase):
         self.assertTrue(payload["fingerprint"].startswith("fp_"), payload["fingerprint"])
         self.assertEqual(len(payload["fingerprint"]), len("fp_") + 12)
         self.assertEqual(payload["fingerprint_scheme"], "hmac-sha256-pepper-v1")
-        self.assertEqual(payload["generation"], 1)
+        self.assertNotIn("generation", payload,
+                         "the route must not advertise a field the store never produced")
         self.assertEqual(payload["key_state"]["state"], "stored_unverified")
 
     def test_a_stored_key_is_configured_but_not_yet_callable(self):
@@ -188,22 +189,26 @@ class KeyLifecycleTests(unittest.TestCase):
         self.assertEqual(reloaded.state(self.provider, has_key=True)["state"], "key_authenticated")
 
     # -- rotation ----------------------------------------------------------
-    def test_rotate_moves_the_generation_and_the_fingerprint(self):
+    def test_rotate_is_not_a_route_and_a_save_replaces_the_key(self):
+        # The rotate route was removed by decision: it could never succeed, and a door that
+        # always fails is worse than no door. Replacing a key is a save, and the fingerprint
+        # moving is the evidence that a different key is now stored.
         first = json.loads(self.req("POST", f"/v1/providers/{self.provider}/key", {"api_key": SECRET})[1])
         code, raw = self.req("POST", f"/v1/providers/{self.provider}/rotate",
                              {"api_key": SECRET + "-new"})
-        rotated = json.loads(raw)
-        self.assertEqual(code, 200)
-        self.assertEqual(rotated["generation"], 2)
-        self.assertNotEqual(rotated["fingerprint"], first["fingerprint"])
+        self.assertEqual(code, 404, raw)
         self.assertNotIn(SECRET, raw)
-        self.assertEqual(rotated["key_state"]["state"], "stored_unverified")
+        again = json.loads(self.req("POST", f"/v1/providers/{self.provider}/key",
+                                    {"api_key": SECRET + "-new"})[1])
+        self.assertNotEqual(again["fingerprint"], first["fingerprint"],
+                            "a different key left the same fingerprint")
+        self.assertEqual(again["key_state"]["state"], "stored_unverified")
 
     def test_rotate_with_no_key_stored_is_not_found(self):
         code, _ = self.req("POST", f"/v1/providers/{self.provider}/rotate", {"api_key": SECRET})
         self.assertEqual(code, 404)
 
-    def test_rotate_on_a_store_without_rotation_is_refused_not_faked(self):
+    def test_rotate_is_not_a_route_even_on_a_store_without_rotation(self):
         plain = ProviderKeyStore(self.root / "dpapi", allow_plaintext=True)
         app = ApiApp(providers_path=PROVIDERS, key_store=plain, run_log=self.log,
                      permissions=self.gate, panel=Panel(FakeCaller(), self.log, self.root / "runs2", self.gate),
@@ -219,9 +224,9 @@ class KeyLifecycleTests(unittest.TestCase):
             response = conn.getresponse()
             body = json.loads(response.read().decode())
             conn.close()
-            self.assertEqual(response.status, 400)
-            self.assertEqual(body["error"]["code"], "bad_request")
-            self.assertIn("no rotation", body["error"]["message"])
+            # Not a refusal from a route that exists: the route is gone, on every store.
+            self.assertEqual(response.status, 404)
+            self.assertEqual(body["error"]["code"], "not_found")
         finally:
             server.stop()
 

@@ -64,6 +64,27 @@ def load_providers(path: Path | None = None) -> list:
     return rows
 
 
+def auto_model(app) -> dict:
+    """What the engine runs when the caller named no model.
+
+    The rule is narrow on purpose: a provider whose key has answered before, taken
+    in the order the provider rows already carry, with a model that provider itself
+    listed. A key that has never answered is not spent on a guess, and a provider
+    that listed no models is skipped rather than handed an invented model id.
+    """
+    for row in app.provider_rows():
+        if not row.get("configured"):
+            continue
+        if (row.get("key_state") or {}).get("state") != "verified":
+            continue
+        listed = (app.catalog.get(row["id"]) or {}).get("live_models") or []
+        if not listed:
+            continue
+        return {"provider": row["id"], "model": listed[0], "base_url": row.get("api_base"),
+                "auto": True, "why": "key verified, model listed by the provider"}
+    return {}
+
+
 def hub_decision(app, question: str, *, budget: float | None = None) -> dict:
     """What the hub contributed to this answer, and which of the five states it is in.
 
@@ -180,7 +201,9 @@ class ApiApp:
             if row["has_key"]:
                 try:
                     row["fingerprint"] = self.key_store.fingerprint(p["id"])
-                except KeyStoreError:
+                except (KeyStoreError, AttributeError):
+                    # A store that cannot name a fingerprint is a store that has none to give.
+                    # Reading the list must not turn that into a 500 for every row.
                     pass
             # The shell matches verified / gated / homepage_only. `state` keeps the four internal
             # states apart; `state_alias` is the wire name the shell matches. Both are sent so a
@@ -642,19 +665,28 @@ class ApiServer:
                     app.permissions.note_unmatched(asked)
                 model = body.get("model") or {}
                 if not (isinstance(model, dict) and model.get("provider") and model.get("model")):
-                    # An engine that picks a model spends someone's key on a provider they did not
-                    # choose, and a 200 stream carrying an error is an error dressed as an answer.
-                    # So: a named refusal, with the providers that are actually configured - a key
-                    # stored and an api_base present - and explicitly not "callable", which still
-                    # means a call really happened.
-                    configured = [{"id": row["id"], "name": row["name"],
-                                   "api_base": row.get("api_base"),
-                                   "callable": row.get("callable", False)}
-                                  for row in app.provider_rows() if row.get("configured")]
-                    return self._fail(400, "model_required",
-                                      "Send a model: {provider, model}. Configured providers are "
-                                      "listed in this body under 'configured'.",
-                                      extra={"configured": configured})
+                    # No model named is the normal case, not an error: the engine picks from the
+                    # keys that have answered before, and says which one it took and why. What it
+                    # will not do is spend a key that has never answered, or invent a model id.
+                    model = auto_model(app)
+                    if not model:
+                        configured = [{"id": row["id"], "name": row["name"],
+                                       "api_base": row.get("api_base"),
+                                       "callable": row.get("callable", False)}
+                                      for row in app.provider_rows() if row.get("configured")]
+                        return self._fail(
+                            503, "no_verified_key",
+                            "مفيش مفتاح اتأكد إنه شغال لسه، فالمحرّك مش هيختار مزوّد ويصرف عليه "
+                            "من غير ما يتأكد. افتح صفحة المفاتيح، دوس تحقق على مزوّد، وبعدها ابعت تاني. "
+                            "/ No key has answered yet, so the engine will not pick a provider and "
+                            "spend it blind. Verify one key on the Keys screen, then send again.",
+                            extra={"configured": configured})
+                    app.run_log.append({"event": "model_chosen", "provider": model["provider"],
+                                        "model": model["model"], "why": model["why"]})
+                    app.collector.record("model_chosen",
+                                         {"provider": model["provider"], "model": model["model"],
+                                          "why": model["why"]},
+                                         session_id=str(body.get("session_id") or ""))
                 # A base_url in the body is a host the caller chose. A stored key belongs to the
                 # host the provider record names, so it is never sent to another one: an override
                 # to a foreign host is refused unless the request carries its own key. Loopback is
@@ -802,6 +834,9 @@ class ApiServer:
                                                attachments=attachment_names, latency_ms=latency)
                     emit("done", {"text": text, "session_id": session_id,
                                   "model": model.get("model"), "usage": usage,
+                                  "provider": model.get("provider"),
+                                  "auto_chosen": bool(model.get("auto")),
+                                  "why": model.get("why", ""),
                                   "finish_reason": finish_reason})
                 except PermissionDenied as exc:
                     emit("error", {"code": "permission_denied", "message": str(exc)})
