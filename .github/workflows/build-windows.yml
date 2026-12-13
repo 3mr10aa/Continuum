@@ -518,6 +518,14 @@ jobs:
           )
           $lines | ForEach-Object { Write-Host $_; $_ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
           if ($installed -ne $env:CONTINUUM_VERSION) { throw "the installed version is $installed, the build is $($env:CONTINUUM_VERSION)" }
+          # The app is the window AND the engine. The Autodesk module ships inside the engine
+          # package, so a missing piece here is a delivery defect, not a feature choice.
+          foreach ($rel in @('py\python.exe', 'continuum_mcp\server.py', 'continuum_mcp\programs\autodesk\gate.py',
+                             'continuum_mcp\programs\autodesk\desktop_bridge', 'continuum_mcp\programs\autodesk\revit_appbundle',
+                             'continuum_tokens\__init__.py', 'autodesk_mcp\__init__.py')) {
+            if (-not (Test-Path (Join-Path $dir $rel))) { throw "the installed app is missing $rel" }
+          }
+          Write-Host 'the installed app carries the shell, the engine and the Autodesk module'
           if ($info.FileVersion -ne $env:CONTINUUM_VERSION) { throw "the installed shell says $($info.FileVersion), the build is $($env:CONTINUUM_VERSION)" }
           if ($entry.DisplayVersion -ne $env:CONTINUUM_VERSION) { throw "Programs and Features says $($entry.DisplayVersion), the build is $($env:CONTINUUM_VERSION)" }
 
