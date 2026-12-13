@@ -80,9 +80,88 @@ def auto_model(app) -> dict:
         listed = (app.catalog.get(row["id"]) or {}).get("live_models") or []
         if not listed:
             continue
-        return {"provider": row["id"], "model": listed[0], "base_url": row.get("api_base"),
-                "auto": True, "why": "key verified, model listed by the provider"}
+        # Not simply the first id in the list. A provider lists ids it will refuse;
+        # one that has answered before wins, then one nobody has tried, and an id
+        # recorded as 400/404 is not offered again.
+        health = (_read_health(app).get(row["id"]) or {})
+        good = [m for m in listed if (health.get(m) or {}).get("ok")]
+        unknown = [m for m in listed
+                   if not (health.get(m) or {}).get("ok")
+                   and (health.get(m) or {}).get("status") not in (400, 404)]
+        pick = (good or unknown or [None])[0]
+        if not pick:
+            continue
+        return {"provider": row["id"], "model": pick, "base_url": row.get("api_base"),
+                "auto": True,
+                "why": ("key verified, a model that has answered before" if good
+                        else "key verified, a model the provider lists and has not refused")}
     return {}
+
+
+MODEL_HEALTH_FILE = "model_health.json"
+
+
+def _health_path(app):
+    from pathlib import Path
+    base = getattr(app, "data_dir", None) or Path("./data")
+    return Path(base) / MODEL_HEALTH_FILE
+
+
+def _read_health(app) -> dict:
+    import json
+    try:
+        return json.loads(_health_path(app).read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _record_model(app, provider: str, model: str, ok: bool, status=None) -> None:
+    """Remember what a provider did with one model id.
+
+    A list is a claim, not a promise: NVIDIA lists ids that answer 404. Recording
+    the answer is the only way the next attempt can skip them instead of walking
+    into the same wall.
+    """
+    import json, time
+    data = _read_health(app)
+    row = data.setdefault(provider, {}).setdefault(model, {})
+    row["ok"] = bool(ok)
+    row["status"] = status
+    row["at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+    try:
+        _health_path(app).parent.mkdir(parents=True, exist_ok=True)
+        _health_path(app).write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def next_model(app, model: dict, *, tried: set | None = None) -> dict:
+    """The next model id this provider lists that has not failed, or {}.
+
+    Preference: one that has answered before, then one nobody has tried, and never
+    one already tried in this request. An id recorded as 404 is skipped, not retried.
+    """
+    tried = tried or set()
+    provider = model.get("provider") or ""
+    listed = (app.catalog.get(provider) or {}).get("live_models") or []
+    health = (_read_health(app).get(provider) or {})
+    good, unknown = [], []
+    for name in listed:
+        if name in tried or name == model.get("model"):
+            continue
+        row = health.get(name) or {}
+        if row.get("ok"):
+            good.append(name)
+        elif row.get("status") in (400, 404):
+            continue
+        else:
+            unknown.append(name)
+    pick = (good or unknown or [None])[0]
+    if not pick:
+        return {}
+    return {"provider": provider, "model": pick, "base_url": model.get("base_url"),
+            "keyless": model.get("keyless"), "auto": True,
+            "why": "the previous model id was refused by the provider"}
 
 
 def hub_decision(app, question: str, *, budget: float | None = None) -> dict:
@@ -763,89 +842,112 @@ class ApiServer:
                                                       "model": model.get("model"),
                                                       "attachments": attachment_names},
                                      session_id=session_id)
-                try:
-                    if hasattr(app.model_caller, "stream"):
-                        # This branch is dead today and would be the next hole the moment a stream
-                        # method exists: an error payload does not raise out of the loop, so the
-                        # caller would fall through to the success record. It now carries its own
-                        # outcome and never sets success without a finish that carried text.
-                        for kind, payload in app.model_caller.stream(
-                                provider=model.get("provider", ""), base_url=model.get("base_url", ""),
-                                model=model.get("model", ""), messages=messages,
-                                purpose=body.get("purpose", "chat"), keyless=bool(model.get("keyless")),
-                                api_key=own_key or None):
-                            if kind == "delta":
-                                emit("delta", {"text": payload})
-                            elif kind == "finish":
-                                text = payload.get("text") or ""
-                                finish_reason = payload.get("finish_reason", "")
-                                usage = payload.get("usage") or {}
-                                latency = payload.get("latency_ms")
-                                outcome.update({"status": payload.get("status"), "text": text,
-                                                "choices": payload.get("choices", 0),
-                                                "tool_calls": payload.get("tool_calls") or []})
-                                if payload.get("empty_reason"):
-                                    emit("log", {"event": "empty_reply", "reason": payload["empty_reason"],
-                                                 "finish_reason": finish_reason, "model": model.get("model")})
-                            elif kind == "error":
-                                text = payload.get("partial_text") or ""
-                                outcome.update({"status": payload.get("status"),
-                                                "text": "", "choices": 0})
-                                emit("error", payload)
-                    else:
-                        out = app.model_caller.call(provider=model.get("provider", ""),
-                                                    base_url=model.get("base_url", ""),
-                                                    model=model.get("model", ""), messages=messages,
-                                                    purpose=body.get("purpose", "chat"),
-                                                    keyless=bool(model.get("keyless")),
-                                                    api_key=own_key or None)
-                        text = out.get("text") or ""
-                        finish_reason = out.get("finish_reason", "")
-                        usage = out.get("usage") or {}
-                        latency = out.get("latency_ms")
-                        outcome.update({"status": out.get("status"), "text": text,
-                                        "choices": out.get("choices", 0),
-                                        "tool_calls": out.get("tool_calls") or []})
-                        for i in range(0, len(text), 120):
-                            emit("delta", {"text": text[i:i + 120]})
-                        if out.get("empty_reason"):
-                            emit("log", {"event": "empty_reply", "reason": out["empty_reason"],
-                                         "finish_reason": finish_reason, "model": model.get("model")})
-                    if finish_reason in ("length", "max_tokens"):
-                        emit("log", {"event": "reply_cut_short", "finish_reason": finish_reason,
-                                     "chars_delivered": len(text)})
-                    if model.get("provider"):
-                        # The status recorded is the response's own, never a literal. A call counts
-                        # as answered only when a completion came back; a redirect, a block page or
-                        # an empty choices list records a failure and downgrades a verified key.
-                        answered = answered_call(outcome)
-                        # The response's own status is recorded whether or not it answered, so the
-                        # key state and the run log cannot disagree inside one request.
-                        state = app.key_states.record_call(
-                            model["provider"], answered=answered,
-                            status=outcome.get("status"), latency_ms=latency)
-                        emit("log", {"event": "model_call", "provider": model.get("provider"),
-                                     "model": model.get("model"), "latency_ms": latency,
-                                     "usage": usage, "key_state": state["state"],
-                                     "finish_reason": finish_reason})
-                    app.collector.record_reply(session_id=session_id, provider=model.get("provider", ""),
-                                               model=model.get("model", ""), text=text,
-                                               finish_reason=finish_reason, usage=usage,
-                                               attachments=attachment_names, latency_ms=latency)
-                    emit("done", {"text": text, "session_id": session_id,
-                                  "model": model.get("model"), "usage": usage,
-                                  "provider": model.get("provider"),
-                                  "auto_chosen": bool(model.get("auto")),
-                                  "why": model.get("why", ""),
-                                  "finish_reason": finish_reason})
-                except PermissionDenied as exc:
-                    emit("error", {"code": "permission_denied", "message": str(exc)})
-                except Exception as exc:
-                    if isinstance(exc, ModelCallError) and exc.provider:
-                        # A failed call must be able to downgrade a verified key. It used to raise
-                        # past the recording line, so a 401 left the row reading "verified".
-                        app.key_states.record_call(exc.provider, answered=False, status=exc.status)
-                    emit("error", {"code": "provider_error", "message": f"{type(exc).__name__}: {exc}"})
+                # One retry when the provider refuses the model id itself (404/400).
+                # A dead id in a provider's own list is not the person's mistake, and
+                # it must not end the conversation: the next listed id is tried and the
+                # switch is said out loud.
+                tried_ids = {model.get("model")}
+                for _attempt in (0, 1):
+                    try:
+                        if hasattr(app.model_caller, "stream"):
+                            # This branch is dead today and would be the next hole the moment a stream
+                            # method exists: an error payload does not raise out of the loop, so the
+                            # caller would fall through to the success record. It now carries its own
+                            # outcome and never sets success without a finish that carried text.
+                            for kind, payload in app.model_caller.stream(
+                                    provider=model.get("provider", ""), base_url=model.get("base_url", ""),
+                                    model=model.get("model", ""), messages=messages,
+                                    purpose=body.get("purpose", "chat"), keyless=bool(model.get("keyless")),
+                                    api_key=own_key or None):
+                                if kind == "delta":
+                                    emit("delta", {"text": payload})
+                                elif kind == "finish":
+                                    text = payload.get("text") or ""
+                                    finish_reason = payload.get("finish_reason", "")
+                                    usage = payload.get("usage") or {}
+                                    latency = payload.get("latency_ms")
+                                    outcome.update({"status": payload.get("status"), "text": text,
+                                                    "choices": payload.get("choices", 0),
+                                                    "tool_calls": payload.get("tool_calls") or []})
+                                    if payload.get("empty_reason"):
+                                        emit("log", {"event": "empty_reply", "reason": payload["empty_reason"],
+                                                     "finish_reason": finish_reason, "model": model.get("model")})
+                                elif kind == "error":
+                                    text = payload.get("partial_text") or ""
+                                    outcome.update({"status": payload.get("status"),
+                                                    "text": "", "choices": 0})
+                                    emit("error", payload)
+                        else:
+                            out = app.model_caller.call(provider=model.get("provider", ""),
+                                                        base_url=model.get("base_url", ""),
+                                                        model=model.get("model", ""), messages=messages,
+                                                        purpose=body.get("purpose", "chat"),
+                                                        keyless=bool(model.get("keyless")),
+                                                        api_key=own_key or None)
+                            text = out.get("text") or ""
+                            finish_reason = out.get("finish_reason", "")
+                            usage = out.get("usage") or {}
+                            latency = out.get("latency_ms")
+                            outcome.update({"status": out.get("status"), "text": text,
+                                            "choices": out.get("choices", 0),
+                                            "tool_calls": out.get("tool_calls") or []})
+                            for i in range(0, len(text), 120):
+                                emit("delta", {"text": text[i:i + 120]})
+                            if out.get("empty_reason"):
+                                emit("log", {"event": "empty_reply", "reason": out["empty_reason"],
+                                             "finish_reason": finish_reason, "model": model.get("model")})
+                        if finish_reason in ("length", "max_tokens"):
+                            emit("log", {"event": "reply_cut_short", "finish_reason": finish_reason,
+                                         "chars_delivered": len(text)})
+                        if model.get("provider"):
+                            # The status recorded is the response's own, never a literal. A call counts
+                            # as answered only when a completion came back; a redirect, a block page or
+                            # an empty choices list records a failure and downgrades a verified key.
+                            answered = answered_call(outcome)
+                            # The response's own status is recorded whether or not it answered, so the
+                            # key state and the run log cannot disagree inside one request.
+                            state = app.key_states.record_call(
+                                model["provider"], answered=answered,
+                                status=outcome.get("status"), latency_ms=latency)
+                            emit("log", {"event": "model_call", "provider": model.get("provider"),
+                                         "model": model.get("model"), "latency_ms": latency,
+                                         "usage": usage, "key_state": state["state"],
+                                         "finish_reason": finish_reason})
+                        app.collector.record_reply(session_id=session_id, provider=model.get("provider", ""),
+                                                   model=model.get("model", ""), text=text,
+                                                   finish_reason=finish_reason, usage=usage,
+                                                   attachments=attachment_names, latency_ms=latency)
+                        emit("done", {"text": text, "session_id": session_id,
+                                      "model": model.get("model"), "usage": usage,
+                                      "provider": model.get("provider"),
+                                      "auto_chosen": bool(model.get("auto")),
+                                      "why": model.get("why", ""),
+                                      "finish_reason": finish_reason})
+                        break
+                    except PermissionDenied as exc:
+                        emit("error", {"code": "permission_denied", "message": str(exc)})
+                        break
+                    except Exception as exc:
+                        if isinstance(exc, ModelCallError) and exc.provider:
+                            # A failed call must be able to downgrade a verified key. It used to raise
+                            # past the recording line, so a 401 left the row reading "verified".
+                            app.key_states.record_call(exc.provider, answered=False, status=exc.status)
+                        refused = isinstance(exc, ModelCallError) and exc.status in (400, 404)
+                        if refused and _attempt == 0:
+                            _record_model(app, model.get("provider", ""), model.get("model", ""),
+                                          ok=False, status=exc.status)
+                            nxt = next_model(app, model, tried=tried_ids)
+                            if nxt:
+                                tried_ids.add(nxt["model"])
+                                emit("notice", {"model_refused": model.get("model"),
+                                                "switched_to": nxt["model"],
+                                                "reason": f"HTTP {exc.status}"})
+                                model = nxt
+                                text, finish_reason, usage, latency = "", "", {}, None
+                                outcome = {"status": None, "text": "", "choices": 0, "tool_calls": []}
+                                continue
+                        emit("error", {"code": "provider_error", "message": f"{type(exc).__name__}: {exc}"})
+                        break
 
         return Handler
 

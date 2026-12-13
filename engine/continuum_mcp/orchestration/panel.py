@@ -111,7 +111,7 @@ class Panel:
         so no code path can run a model's output just because the arena scored it highest.
         """
         if len(specs) not in (3, 4, 5):
-            raise ValueError("The arena takes exactly 3, 4 or 5 models.")
+            raise ValueError("The arena takes between one and ten models.")
         base = self.run(specs, messages, purpose)
         scored = [r for r in base["results"] if not r["error"] and r["output"]]
         if not scored:

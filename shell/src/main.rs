@@ -3263,7 +3263,14 @@ struct Prefs {
     // once is not a thing to ask for again on every start.
     #[serde(default)]
     projects: String,
-
+    /// One model per arena card. An empty entry means that card is automatic:
+    /// the engine picks, and picks a different model for each card.
+    #[serde(default)]
+    arena: Vec<String>,
+    /// How many models the arena asks for. Zero is automatic, and it stays
+    /// automatic across restarts and updates.
+    #[serde(default)]
+    arena_count: usize,
 }
 
 impl Default for Prefs {
@@ -3282,6 +3289,8 @@ impl Default for Prefs {
             keyless: false,
             core_solid: true,
             projects: String::new(),
+            arena: Vec::new(),
+            arena_count: 0,
         }
     }
 }
@@ -3433,6 +3442,12 @@ fn load_prefs_reported() -> (Prefs, String, bool) {
     take!("base_url", p.base_url);
     take!("keyless", p.keyless);
     take!("core_solid", p.core_solid);
+    // These three were written to the file and never read back: the workspace
+    // folder and the arena's own choices were saved and then ignored on the next
+    // start.
+    take!("projects", p.projects);
+    take!("arena", p.arena);
+    take!("arena_count", p.arena_count);
     // A saved size under the window's floor would open the window at a size the
     // layout cannot hold - the four arena cards stop fitting below 1180x760 - so
     // it is raised to the floor here and written back, once, rather than opening
@@ -3805,8 +3820,17 @@ async fn start_engine() -> String {
             candidates.push(std::path::PathBuf::from(name));
         }
         let mut last = String::new();
+        // The engine's own output goes to a file that stays: stdout and the whole
+        // stderr, not the last line of it. A failure nobody can read is a failure
+        // nobody can fix.
+        let log_path = data.join("engine.log");
         for py_path in candidates {
             let py = py_path.to_string_lossy().to_string();
+            let log = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&log_path)
+                .ok();
             let mut cmd = std::process::Command::new(&py_path);
             cmd.args(["-m", "continuum_mcp"])
                 .current_dir(&dir)
@@ -3816,7 +3840,13 @@ async fn start_engine() -> String {
                 .env("CONTINUUM_API_SESSION_PATH", session_path())
                 .env("CONTINUUM_DATA_DIR", &data)
                 .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
+                .stdout(match &log {
+                    Some(f) => match f.try_clone() {
+                        Ok(handle) => std::process::Stdio::from(handle),
+                        Err(_) => std::process::Stdio::null(),
+                    },
+                    None => std::process::Stdio::null(),
+                })
                 .stderr(std::process::Stdio::piped());
             #[cfg(windows)]
             {
@@ -3839,13 +3869,33 @@ async fn start_engine() -> String {
                                 use std::io::Read;
                                 let _ = e.read_to_string(&mut buf);
                             }
-                            let line = buf
+                            // Everything it said goes to the log; the person sees
+                            // the last three lines and the path to the rest.
+                            if let Some(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&log_path).ok() {
+                                use std::io::Write;
+                                let _ = writeln!(
+                                    f,
+                                    "--- {} exited ({}) ---\n{}",
+                                    py,
+                                    st,
+                                    if buf.trim().is_empty() { "(no output)" } else { buf.trim_end() }
+                                );
+                            }
+                            let tail: Vec<&str> = buf
                                 .lines()
                                 .filter(|l| !l.trim().is_empty())
-                                .last()
-                                .unwrap_or("")
-                                .to_string();
-                            last = format!("exited\u{1}{}\u{1}{}", py, if line.is_empty() { st.to_string() } else { line });
+                                .collect();
+                            let shown = if tail.is_empty() {
+                                st.to_string()
+                            } else {
+                                tail[tail.len().saturating_sub(3)..].join(" | ")
+                            };
+                            last = format!(
+                                "exited\u{1}{}\u{1}{}\u{1}{}",
+                                py,
+                                shown,
+                                log_path.display()
+                            );
                             continue;
                         }
                         _ => {
@@ -4760,20 +4810,33 @@ fn api_slow_inner(
 /// provider from that provider's own model list and records that it did: this is
 /// a fallback, and the line it writes says so.
 async fn do_arena(
-    ready: Vec<(String, String, String)>,
+    ready: Vec<(String, String, String, String)>,
     count: usize,
     request: String,
 ) -> Result<serde_json::Value, String> {
     let mut models: Vec<serde_json::Value> = Vec::new();
     let mut missing: Vec<String> = Vec::new();
-    for (id, name, base_url) in ready.into_iter().take(count) {
+    // Every card takes a different model. Before this every card was handed the
+    // first id its provider listed, so five cards on one provider were five copies
+    // of the same model - an arena of one contestant.
+    let mut used: Vec<String> = Vec::new();
+    for (id, name, base_url, chosen) in ready.into_iter().take(count) {
         match fetch_provider_models(id.clone()).await {
             Ok(list) if !list.is_empty() => {
+                let pick = if !chosen.is_empty() && list.iter().any(|m| *m == chosen) {
+                    chosen
+                } else {
+                    list.iter()
+                        .find(|m| !used.contains(m))
+                        .cloned()
+                        .unwrap_or_else(|| list[0].clone())
+                };
+                used.push(pick.clone());
                 models.push(serde_json::json!({
                     "name": name,
                     "provider": id,
                     "base_url": base_url,
-                    "model": list[0],
+                    "model": pick,
                     "keyless": false
                 }));
             }
@@ -5794,7 +5857,6 @@ fn box_blur(px: &mut [u8], w: usize, h: usize, r: usize) {
         return;
     }
     let mut tmp = vec![0u8; px.len()];
-    let span = (r * 2 + 1) as u32;
     for y in 0..h {
         for c in 0..4 {
             let mut sum: u32 = 0;
@@ -5803,7 +5865,13 @@ fn box_blur(px: &mut [u8], w: usize, h: usize, r: usize) {
                 sum += px[(y * w + x) * 4 + c] as u32;
             }
             for x in 0..w {
-                tmp[(y * w + x) * 4 + c] = (sum / span) as u8;
+                // Divide by the window that actually exists at this x. Dividing
+                // the first r columns by the full span darkens a band along every
+                // edge - a vignette nobody asked for.
+                let lo = x.saturating_sub(r);
+                let hi = (x + r).min(w - 1);
+                let count = (hi - lo + 1) as u32;
+                tmp[(y * w + x) * 4 + c] = (sum / count) as u8;
                 // Slide the window to x+1: a pixel joins at the right if there is
                 // one, and leaves at the left only once the window has actually
                 // passed it. Subtracting before that point drives the sum under
@@ -5825,7 +5893,10 @@ fn box_blur(px: &mut [u8], w: usize, h: usize, r: usize) {
                 sum += tmp[(y * w + x) * 4 + c] as u32;
             }
             for y in 0..h {
-                px[(y * w + x) * 4 + c] = (sum / span) as u8;
+                let lo = y.saturating_sub(r);
+                let hi = (y + r).min(h - 1);
+                let count = (hi - lo + 1) as u32;
+                px[(y * w + x) * 4 + c] = (sum / count) as u8;
                 if y + r + 1 < h {
                     sum += tmp[((y + r + 1) * w + x) * 4 + c] as u32;
                 }
@@ -6323,6 +6394,8 @@ struct App {
     // Arena: the same request to 3 or 5 models, each answer in its own column.
     arena_count: usize,
     arena_slots: Vec<ArenaSlot>,
+    /// The model ids each card may be set to, loaded from that card's provider.
+    arena_choices: Vec<Vec<String>>,
     arena_req: String,
     arena_busy: bool,
     arena_status: String,
@@ -6435,17 +6508,16 @@ impl Default for App {
         if !prefs_note.is_empty() {
             eprintln!("settings: {}", prefs_note.replace('\n', " | "));
         }
-        let arena_slots: Vec<ArenaSlot> = (0..5)
+        // No invented ids. The cards used to be filled with `<model>-2`, `-3` ...
+        // which are not models any provider has: four of the five cards could only
+        // ever fail. A card with no saved model is automatic.
+        // Ten, not five: the arena takes up to ten models now, and a card without
+        // a slot of its own could never be set by hand.
+        let arena_slots: Vec<ArenaSlot> = (0..10)
             .map(|i| ArenaSlot {
                 provider: p0.provider.clone(),
                 base_url: p0.base_url.clone(),
-                model: if p0.model.is_empty() {
-                    String::new()
-                } else if i == 0 {
-                    p0.model.clone()
-                } else {
-                    format!("{}-{}", p0.model, i + 1)
-                },
+                model: p0.arena.get(i).cloned().unwrap_or_default(),
             })
             .collect();
         let rail = rail::Rail::new(
@@ -6572,8 +6644,18 @@ impl Default for App {
                     .unwrap_or(0)
             ),
             dirty: false,
-            arena_count: 3,
             arena_slots,
+            arena_choices: if std::env::var("PROTO_ARENA_PREVIEW").is_ok() {
+                // The design still: the lists are the preview's own names, and the
+                // banner at the top of the page says the data is not a live run.
+                let names: Vec<String> = ["Claude Sonnet 4.5", "DeepSeek V3.2", "Qwen 3 32B",
+                                          "Llama 3.3 70B", "Kimi K2", "Gemma 3 27B"]
+                    .iter().map(|s| s.to_string()).collect();
+                vec![names; 10]
+            } else {
+                vec![Vec::new(); 10]
+            },
+            arena_count: p0.arena_count,
             arena_req: String::new(),
             arena_busy: false,
             arena_status: String::new(),
@@ -6697,6 +6779,11 @@ enum Msg {
     ClearPick,
     // Copy one history line.
     CopyLine(String),
+    CopyReply(String),
+    ArenaModels(usize, Result<Vec<String>, String>),
+    ArenaPick(usize, String),
+    RetryReply(usize),
+    EditReply(usize),
     // التقارير: open one arena's report, and come back to the list.
     ReportOpen(usize),
     ReportBack,
@@ -7625,6 +7712,41 @@ impl App {
                 self.seg_sync();
             }
             Msg::CopyLine(t) => return iced::clipboard::write(t),
+            Msg::CopyReply(t) => return iced::clipboard::write(t),
+            Msg::RetryReply(i) => {
+                // Ask the same question again: the answer under it is replaced by a
+                // new one, which is what "retry" means to the person who pressed it.
+                let question = self
+                    .msgs
+                    .iter()
+                    .take(i)
+                    .rev()
+                    .find(|m| m.mine)
+                    .map(|m| m.text.clone());
+                if let Some(q) = question {
+                    self.chatbox = q;
+                    self.dirty = true;
+                    return self.update(Msg::Send);
+                }
+                return Task::none();
+            }
+            Msg::EditReply(i) => {
+                // The question goes back into the field to be changed, not sent as
+                // it was: an edit that resends before the person edits is a retry.
+                let question = self
+                    .msgs
+                    .iter()
+                    .take(i)
+                    .rev()
+                    .find(|m| m.mine)
+                    .map(|m| m.text.clone());
+                if let Some(q) = question {
+                    self.chatbox = q;
+                    self.dirty = true;
+                    return self.update(Msg::FieldFocus(true));
+                }
+                return Task::none();
+            }
             Msg::ReportOpen(i) => {
                 self.report_open = Some(i);
                 self.fade.v = 0.0;
@@ -7633,10 +7755,54 @@ impl App {
                 self.report_open = None;
                 self.fade.v = 0.0;
             }
+            Msg::ArenaModels(i, r) => {
+                if let Ok(list) = r {
+                    if let Some(cell) = self.arena_choices.get_mut(i) {
+                        *cell = list;
+                    }
+                }
+                return Task::none();
+            }
+            Msg::ArenaPick(i, v) => {
+                // "تلقائي" is the empty id: automatic, and the engine picks a
+                // different model for each card.
+                let chosen = if v == self.t("تلقائي", "automatic") { String::new() } else { v };
+                if let Some(slot) = self.arena_slots.get_mut(i) {
+                    slot.model = chosen.clone();
+                }
+                while self.prefs.arena.len() < 5 {
+                    self.prefs.arena.push(String::new());
+                }
+                if let Some(cell) = self.prefs.arena.get_mut(i) {
+                    *cell = chosen;
+                }
+                save_prefs(&self.prefs);
+                return Task::none();
+            }
             Msg::Tab(i) => {
                 self.draft_visible = None;
                 self.copied = None;
                 self.tab = i;
+                if i == 2 {
+                    // Opening the arena loads each card's model list once, from the
+                    // provider that card will be sent to.
+                    let mut jobs = Vec::new();
+                    for k in 0..self.arena_slots.len() {
+                        if !self.arena_choices.get(k).map(|c| c.is_empty()).unwrap_or(false) {
+                            continue;
+                        }
+                        let provider = self.arena_slots[k].provider.clone();
+                        if provider.is_empty() {
+                            continue;
+                        }
+                        jobs.push(Task::perform(fetch_provider_models(provider), move |r| {
+                            Msg::ArenaModels(k, r)
+                        }));
+                    }
+                    if !jobs.is_empty() {
+                        return Task::batch(jobs);
+                    }
+                }
                 let want_logs = i == 3;
                 let want_space = i == 9;
                 if want_logs {
@@ -7857,9 +8023,9 @@ impl App {
                         .to_string();
                     return Task::none();
                 }
-                if !matches!(self.arena_count, 3 | 4 | 5) {
+                if self.arena_count > 10 {
                     self.arena_status = self
-                        .t("المحرك يقبل ٣ أو ٤ أو ٥", "the engine takes three, four or five")
+                        .t("الحد الأقصى ١٠ نماذج", "ten models is the maximum")
                         .to_string();
                     return Task::none();
                 }
@@ -7884,9 +8050,22 @@ impl App {
                 }
                 // The provider's display name is never a model id: the model is
                 // resolved from the provider's own list inside the run.
-                let picks: Vec<(String, String, String)> = ready
+                if self.arena_count == 0 {
+                    // Automatic: as many as the keys can supply, capped at ten. The
+                    // judge then compares whatever ran.
+                    self.arena_count = ready.len().min(10).max(1);
+                }
+                let picks: Vec<(String, String, String, String)> = ready
                     .iter()
-                    .map(|p| (p.id.clone(), p.name.clone(), p.api_base.clone()))
+                    .enumerate()
+                    .map(|(i, p)| {
+                        (
+                            p.id.clone(),
+                            p.name.clone(),
+                            p.api_base.clone(),
+                            self.arena_slots.get(i).map(|s| s.model.clone()).unwrap_or_default(),
+                        )
+                    })
                     .collect();
                 self.arena_busy = true;
                 self.arena_run = None;
@@ -8726,7 +8905,7 @@ impl App {
 
 
 
-    fn bubble<'a>(&'a self, b: &'a Bubble) -> Element<'a, Msg> {
+    fn bubble<'a>(&'a self, b: &'a Bubble, idx: usize) -> Element<'a, Msg> {
         let mine = b.mine;
         let colour = if b.failed {
             hex(0xF8, 0x71, 0x71)
@@ -8824,6 +9003,30 @@ impl App {
             }
             inner.push(
                 say_colored(&bits.join(" · "), 10.5, Color::from_rgba(1.0, 1.0, 1.0, 0.46)).into(),
+            );
+            // What a person does with an answer: take it, ask again, or change the
+            // question. Three words under the reply, on the reply's own side.
+            inner.push(
+                Row::with_children(vec![
+                    button(say_colored(&self.t("نسخ", "copy"), 10.5, Color::from_rgba(1.0, 1.0, 1.0, 0.62)))
+                        .padding([2, 8])
+                        .style(ghost_glass)
+                        .on_press(Msg::CopyReply(b.text.clone()))
+                        .into(),
+                    button(say_colored(&self.t("إعادة", "retry"), 10.5, Color::from_rgba(1.0, 1.0, 1.0, 0.62)))
+                        .padding([2, 8])
+                        .style(ghost_glass)
+                        .on_press(Msg::RetryReply(idx))
+                        .into(),
+                    button(say_colored(&self.t("تعديل", "edit"), 10.5, Color::from_rgba(1.0, 1.0, 1.0, 0.62)))
+                        .padding([2, 8])
+                        .style(ghost_glass)
+                        .on_press(Msg::EditReply(idx))
+                        .into(),
+                ])
+                .spacing(6)
+                .align_y(Alignment::Center)
+                .into(),
             );
         }
         if !b.files.is_empty() {
@@ -10190,8 +10393,8 @@ fn field_val(v: &serde_json::Value) -> String {
 
         // Transcript.
         let mut lines: Vec<Element<'a, Msg>> = Vec::new();
-        for b in self.msgs.iter() {
-            lines.push(self.bubble(b));
+        for (i, b) in self.msgs.iter().enumerate() {
+            lines.push(self.bubble(b, i));
         }
         // Empty state: with no messages the surface says what it is for, once,
         // quietly, instead of being a blank rectangle.
@@ -10417,17 +10620,10 @@ fn field_val(v: &serde_json::Value) -> String {
                 Space::new().width(12),
                 // Inside the capsule: the microphone, the plus, and the key that
                 // sends. One bar, one border; nothing sits outside it.
+                // The microphone is the only control inside the capsule. The plus
+                // is outside it, and no key legend is drawn: Enter sends, and a
+                // word for the key was one more thing in the field's way.
                 mic,
-                Space::new().width(4),
-                button(rail::glyph(rail::Icon::Plus, Color::from_rgba(1.0, 1.0, 1.0, 0.9), 16.0))
-                    .padding([4, 4])
-                    .style(flat_icon)
-                    .on_press(Msg::PickerOpen),
-                Space::new().width(6),
-                button(say_colored("Enter", 9.5, Color::from_rgba(1.0, 1.0, 1.0, 0.55)))
-                    .padding([3, 7])
-                    .style(flat_icon)
-                    .on_press(Msg::Send),
             ]
             .align_y(Alignment::Center)
             .width(Length::Fill),
@@ -10450,10 +10646,16 @@ fn field_val(v: &serde_json::Value) -> String {
         // The plus lives outside the capsule, on its right, 12 away from its edge
         // and centred on it. The 36 on the left is 12 + the plus's own 24, so the
         // capsule keeps its centre at the middle of the content column.
+        let plus = button(rail::glyph(rail::Icon::Plus, Color::from_rgba(1.0, 1.0, 1.0, 0.9), 16.0))
+            .padding([6, 6])
+            .style(flat_icon)
+            .on_press(Msg::PickerOpen);
         items.push(
             container(
                 row![
                     Space::new().width(Length::Fill),
+                    plus,
+                    Space::new().width(12),
                     bar,
                     Space::new().width(Length::Fill),
                 ]
@@ -11753,6 +11955,8 @@ fn field_val(v: &serde_json::Value) -> String {
                  "reviews_received": 4, "review_average": 7.2, "error": null},
                 {"model": "Kimi K2", "latency_ms": 26400, "tokens": {"total_tokens": 228},
                  "reviews_received": 4, "review_average": 6.8, "error": null},
+                {"model": "Qwen 3 32B", "latency_ms": 35400, "tokens": {"total_tokens": 176},
+                 "reviews_received": 4, "review_average": 7.4, "error": null},
                 {"model": "Gemma 3 27B", "latency_ms": 41200, "tokens": {"total_tokens": 131},
                  "reviews_received": 4, "review_average": 6.1, "error": null}
             ],
@@ -11761,10 +11965,11 @@ fn field_val(v: &serde_json::Value) -> String {
                 {"name": "DeepSeek V3.2", "output": "العرق ١١ في التحديد، وسبب سماكة الطبقة الأعلى في الأول، لأنه يفسّر توزّع النتوء كله. لو العدّاد مضبوط، ده يعني أن إحنا مش بنقيس السماكة الحقيقية، فالتشخيص هيفضل تخمين. أرفض الحكم قبل ما حد يتحقق من معايرة الجهاز وعدد القراءات."},
                 {"name": "Llama 3.3 70B", "output": "السبب الأقرب: تفاوت في الرصّ، مش في الخلطة. لو المكان اللي فيه النتوء هو نفسه اللي اتصبّ فيه آخر النهار، فالتأخر في التسوية هو الأرجح. أنصح بإعادة القياس على ٣ مقاطع عرضية قبل أي إصلاح."},
                 {"name": "Kimi K2", "output": "المسألة محتاجة بيانات أكتر: تاريخ الصب، ودرجة الحرارة، وسجل الدمك لكل طبقة. من غيرها، أي رقم هو تخمين. اللي أقدر أقوله إن الفرق ٦ مم يستاهل إعادة فحص."},
+                {"name": "Qwen 3 32B", "output": "الفرق ٦ مم في السماكة مش من الخلطة: الخلطة اتسجلت بنسبة ماء ٠٫٤٨ وهي سليمة. الأقرب أن الفحص اتعمل على نقط مش موزعة، فالمتوسط طلع مضلل. محتاج شبكة قياس ٣×٣ قبل أي حكم."},
                 {"name": "Gemma 3 27B", "output": "الخلطة نفسها مش المشكلة: نسبة الماء للأسمنت ٠٫٤٨، وهي في الحدود. الأقرب أن الدمك كان أقل من المطلوب في الطبقة اللي تحت، والنتوء ظهر بعد الجفاف."}
             ],
             "arena": {
-                "ranking": ["Claude Sonnet 4.5", "DeepSeek V3.2", "Llama 3.3 70B", "Kimi K2", "Gemma 3 27B"],
+                "ranking": ["Claude Sonnet 4.5", "DeepSeek V3.2", "Qwen 3 32B", "Llama 3.3 70B", "Kimi K2", "Gemma 3 27B"],
                 "judge": {"winner": "", "reasons": "خمس إجابات، أربع منها اتفقت على أن السبب في الطبقة وليس في الخلطة، وواحدة رفضت الحكم قبل التحقق من المعايرة. الفرق بين الأولى والثانية في السبب، مش في التوصية، فمفيش فايز واضح."}
             }
         });
@@ -11904,27 +12109,48 @@ fn field_val(v: &serde_json::Value) -> String {
             ));
         }
 
-        // How many models the engine is asked for. Four is allowed now, and the
-        // engine still refuses anything else.
+        // How many models run: one to ten, chosen from a list, or automatic - and
+        // automatic means the judge decides how many it needs to compare.
+        let auto_label = self.t("أوتوماتيك", "automatic").to_string();
+        let mut count_options: Vec<String> = vec![auto_label.clone()];
+        for n in 1..=10usize {
+            count_options.push(Self::ar(n));
+        }
+        let count_selected = if self.arena_count == 0 {
+            auto_label.clone()
+        } else {
+            Self::ar(self.arena_count)
+        };
         let mut crow: Vec<Element<'a, Msg>> = Vec::new();
         crow.push(say_colored(&self.t("عدد النماذج:", "models:"), 11.0, DIM).into());
-        for n in [3usize, 4, 5] {
-            let on = self.arena_count == n;
-            crow.push(Space::new().width(6).into());
-            crow.push(
-                button(say_colored(&Self::ar(n), 11.5, if on { Color::WHITE } else { DIM }))
-                    .padding([3, 11])
-                    .style(if on { tab_pill } else { ghost_glass })
-                    .on_press(Msg::ArenaCount(n))
-                    .into(),
-            );
-        }
+        crow.push(Space::new().width(8).into());
+        let count_pick: Element<'a, Msg> =
+            iced::widget::pick_list(count_options, Some(count_selected), move |v| {
+                if v == auto_label {
+                    Msg::ArenaCount(0)
+                } else {
+                    // The list is drawn in Arabic-Indic digits; the value is the
+                    // index of that digit in the same list.
+                    let n = v
+                        .chars()
+                        .map(|c| c.to_digit(10).unwrap_or_else(|| {
+                            ('٠'..='٩').contains(&c).then(|| (c as u32 - '٠' as u32)).unwrap_or(0)
+                        }) as usize)
+                        .fold(0usize, |acc, d| acc * 10 + d);
+                    Msg::ArenaCount(n)
+                }
+            })
+            .text_size(11.5)
+            .padding([3, 10])
+            .width(Length::Fixed(150.0))
+            .into();
+        crow.push(count_pick);
         crow.push(Space::new().width(12).into());
         crow.push(
             say_colored(
                 &self.t(
-                    "الساحة بتاخد ٣ أو ٤ أو ٥ نماذج",
-                    "the arena takes three, four or five models",
+                    "من ١ لـ١٠، أو أوتوماتيك والحكم يقرر العدد",
+                    "one to ten, or automatic and the judge decides",
                 ),
                 10.5,
                 DIM,
@@ -11937,10 +12163,15 @@ fn field_val(v: &serde_json::Value) -> String {
         // the content, then one card per model running to its right, nearest the
         // judge first. The frames are always drawn, so the page has its shape
         // before any run and after one; only what is inside them changes.
-        let cards = if table.is_empty() {
-            self.arena_count
+        // The frames are drawn before any run, and the person asked for a number:
+        // ten means ten frames, not six because six models answered.
+        // The chosen number is the number of frames. It used to be
+        // `max(chosen, table.len())`, so asking for one card still drew six when
+        // the table happened to hold six rows.
+        let cards = if self.arena_count == 0 {
+            if table.is_empty() { 5 } else { table.len() }
         } else {
-            table.len()
+            self.arena_count
         };
         let palette = [
             (0.98, 0.42, 0.30),
@@ -12167,6 +12398,8 @@ fn field_val(v: &serde_json::Value) -> String {
         cols.push(Space::new().width(8).into());
 
         // ---- the cards, nearest the judge first ----
+        let mut card_row: Vec<Element<'a, Msg>> = Vec::new();
+        let mut card_rows: Vec<Vec<Element<'a, Msg>>> = vec![Vec::new()];
         for i in 0..cards {
             // The table arrives in the order the models were sent; the reference
             // reads right to left, so the last one sent stands nearest the judge.
@@ -12204,15 +12437,33 @@ fn field_val(v: &serde_json::Value) -> String {
                         Color::from_rgba(1.0, 1.0, 1.0, 0.40),
                     ),
                     Space::new().width(Length::Fill),
-                    say_colored(
-                        &if name.is_empty() {
-                            self.t("لسه مفيش", "none yet").to_string()
-                        } else {
-                            name.to_string()
-                        },
-                        10.5,
-                        if name.is_empty() { DIM } else { Color::WHITE },
-                    ),
+                    // The card's model, chosen here. "تلقائي" leaves the id empty
+                    // and the engine picks a different model for each card.
+                    {
+                        let auto = self.t("تلقائي", "automatic").to_string();
+                        let mut options: Vec<String> = vec![auto.clone()];
+                        if let Some(list) = self.arena_choices.get(i) {
+                            options.extend(list.iter().cloned());
+                        }
+                        let current = self
+                            .arena_slots
+                            .get(i)
+                            .map(|s| s.model.clone())
+                            .unwrap_or_default();
+                        let selected = if current.is_empty() { Some(auto.clone()) } else { Some(current.clone()) };
+                        if !options.contains(&current) && !current.is_empty() {
+                            options.push(current.clone());
+                        }
+                        let picker: Element<'a, Msg> =
+                            iced::widget::pick_list(options, selected, move |v| Msg::ArenaPick(i, v))
+                                .text_size(10.5)
+                                .padding([2, 6])
+                                // Fill, not a fixed 210: ten fixed cards cannot fit
+                                // and the last one ran off the window's edge.
+                                .width(Length::Fill)
+                                .into();
+                        picker
+                    },
                 ]
                 .align_y(Alignment::Center)
                 .into(),
@@ -12270,14 +12521,66 @@ fn field_val(v: &serde_json::Value) -> String {
                 )
                 .into(),
             );
-            cols.push(
+            let card_el: Element<'a, Msg> =
                 container(Column::with_children(c).spacing(2).align_x(self.align()))
                     .width(Length::Fill)
-                    .padding(10)
+                    .padding(if cards > 5 { 6 } else { 10 })
                     .style(card_soft)
-                    .into(),
-            );
-            cols.push(Space::new().width(8).into());
+                    .into();
+            if cards > 5 {
+                // Ten cards beside a 300-wide judge cannot fit: the last ones ran
+                // off the window. Above five, the judge takes its own line and the
+                // cards get the whole width.
+                // Five to a line: ten cards on one line is narrower than the
+                // model names they carry, and the last ones fell off the window.
+                if i > 0 && i % 5 == 0 {
+                    card_rows.push(Vec::new());
+                }
+                if let Some(line) = card_rows.last_mut() {
+                    line.push(card_el);
+                    line.push(Space::new().width(6).into());
+                }
+            } else {
+                cols.push(card_el);
+                cols.push(Space::new().width(8).into());
+            }
+        }
+        if cards > 5 {
+            let judge_only: Vec<Element<'a, Msg>> = cols.drain(..cols.len().min(2)).collect();
+            if self.rtl() {
+                let mut j = judge_only;
+                j.reverse();
+                items.push(
+                    container(Row::with_children(j).align_y(Alignment::Start))
+                        .width(Length::Fill)
+                        .into(),
+                );
+            } else {
+                items.push(
+                    container(Row::with_children(judge_only).align_y(Alignment::Start))
+                        .width(Length::Fill)
+                        .into(),
+                );
+            }
+            for line in card_rows {
+                let mut line = line;
+                if self.rtl() {
+                    line.reverse();
+                }
+                items.push(
+                    container(Row::with_children(line).align_y(Alignment::Start))
+                        .width(Length::Fill)
+                        .into(),
+                );
+            }
+            let _ = &card_row;
+            return items;
+        }
+        // The reference puts the judge at the reading start: the right in Arabic.
+        // The row lays its children out literally, so the order is reversed here
+        // rather than assumed.
+        if self.rtl() {
+            cols.reverse();
         }
         items.push(
             container(Row::with_children(cols).align_y(Alignment::Start))
@@ -12356,9 +12659,11 @@ fn field_val(v: &serde_json::Value) -> String {
                     .on_press(Msg::PickerOpen)),
                 Element::from(Space::new().width(6)),
                 Element::from(
-                    button(say_colored("Enter", 9.5, Color::from_rgba(1.0, 1.0, 1.0, 0.55)))
-                        .padding([3, 7])
-                        .style(flat_icon)
+                    // Not a key legend: this is the control that runs the round, so
+                    // it says what it does.
+                    button(say_colored(&self.t("شغّل", "run"), 10.0, Color::WHITE))
+                        .padding([3, 10])
+                        .style(ghost_glass)
                         .on_press(Msg::ArenaGo),
                 ),
             ]
@@ -14505,7 +14810,7 @@ fn field_val(v: &serde_json::Value) -> String {
                     25.0 / 255.0,
                     27.0 / 255.0,
                     32.0 / 255.0,
-                    0.55,
+                    0.35,
                 ))),
                 border: Border { radius: 18.0.into(), ..Default::default() },
                 ..Default::default()
@@ -14602,7 +14907,7 @@ fn field_val(v: &serde_json::Value) -> String {
                             18.0 / 255.0,
                             19.0 / 255.0,
                             22.0 / 255.0,
-                            0.62,
+                            0.25,
                         ))),
                         ..Default::default()
                     });
@@ -14624,7 +14929,7 @@ fn field_val(v: &serde_json::Value) -> String {
                 background: Some(Background::Color(if std::env::var("PROTO_FLAT").is_ok() {
                     hex(0x14, 0x15, 0x19)
                 } else {
-                    Color::from_rgba(18.0 / 255.0, 19.0 / 255.0, 22.0 / 255.0, 0.62)
+                    Color::from_rgba(18.0 / 255.0, 19.0 / 255.0, 22.0 / 255.0, 0.25)
                 })),
                 ..Default::default()
             })
@@ -15679,8 +15984,11 @@ impl App {
             all_text.push_str(&r.join(" "));
         }
         let table_rtl = md_arabic_share(&all_text) >= 0.5;
+        // A table wider than four columns used to switch to fixed 150 px cells
+        // inside a horizontal scroller, which opened showing columns 2..n and put
+        // column 1 off the edge - a comparison table missing its first column.
+        // Every table now shares the width it has and wraps inside its cells.
         let wide = cols > 4;
-        let cell_w = if wide { 150.0 } else { 0.0 };
 
         let mut body: Vec<Element<'static, Msg>> = Vec::new();
         let mut hcells: Vec<Element<'static, Msg>> = Vec::new();
@@ -15696,13 +16004,13 @@ impl App {
                 .padding([0, 7])
                 .height(Length::Fixed(34.0))
                 .align_y(iced::alignment::Vertical::Center);
-            let c = if wide { c.width(Length::Fixed(cell_w)) } else { c.width(Length::FillPortion(1)) };
+            let c = c.width(Length::FillPortion(1));
             hcells.push(c.into());
             let _ = (i, n_h);
         }
         body.push(
             container(Row::with_children(hcells).width(Length::Fill))
-                .width(if wide { Length::Shrink } else { Length::Fill })
+                .width(Length::Fill)
                 .style(|_t: &Theme| container::Style {
                     // Measured: the light panel read 2.92:1 over the plan's own
                     // lines and the lines cut through the numbers; .72 still let the
@@ -15749,13 +16057,13 @@ impl App {
                     .padding([0, 7])
                     .height(Length::Fixed(36.0))
                     .align_y(iced::alignment::Vertical::Center);
-                let c = if wide { c.width(Length::Fixed(cell_w)) } else { c.width(Length::FillPortion(1)) };
+                let c = c.width(Length::FillPortion(1));
                 cells.push(c.into());
                 let _ = (i, n_c);
             }
             body.push(
                 container(Row::with_children(cells).width(Length::Fill))
-                    .width(if wide { Length::Shrink } else { Length::Fill })
+                    .width(Length::Fill)
                     .into(),
             );
             // Between rows, never after the last one.
@@ -15773,16 +16081,8 @@ impl App {
                 );
             }
         }
-        let table = Column::with_children(body).spacing(1);
-        if wide {
-            scrollable(table)
-                .direction(scrollable::Direction::Horizontal(
-                    scrollable::Scrollbar::new().width(0.0).scroller_width(0.0).margin(0.0),
-                ))
-                .width(Length::Fill)
-                .into()
-        } else {
-            table.width(Length::Fill).into()
-        }
+        // No horizontal scroller: a table that hides a column behind a scroll is a
+        // table that answers with the wrong number for the wrong heading.
+        Column::with_children(body).spacing(1).width(Length::Fill).into()
     }
 }
