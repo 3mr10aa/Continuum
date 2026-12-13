@@ -646,11 +646,11 @@ fn bg_tint(_t: &Theme) -> container::Style {
 }
 
 /// Behind the message column only: a soft vertical darkening, no edge and no
-/// box. It exists for one reason - a glass bubble lets a bright photograph
-/// through, and words on a bright sky are unreadable. The numbers are measured
-/// on the real backdrop, not guessed: the photograph's lightest point inside the
-/// reading column (assets/bg-base.png, after the app's own blur) is luminance
-/// 0.145. Through this scrim (0.22 at the top edge, 0.34 below) and the bubble's
+/// box. It exists for one reason - glass lets a bright desktop through, and
+/// words on a bright sky are unreadable. The numbers were measured on the
+/// backdrop photograph this window carried in an earlier build, at its lightest
+/// point inside the reading column: luminance 0.145. Through this scrim (0.22 at
+/// the top edge, 0.34 below) and the bubble's
 /// .30 glass, that point lands at 0.123, and white text on it measures 6.1:1 -
 /// above the 4.5:1 floor with room to spare. Raise the scrim, never the bubble,
 /// if that number ever drops.
@@ -794,8 +794,8 @@ fn scroll_soft(t: &Theme, s: scrollable::Status) -> scrollable::Style {
 /// Every surface composites over what is under it - the rail and the list panel over
 /// the card, the popover over the panel - so the stack darkens by construction.
 // The glass set, from design's v0.2 table (screens.py). Every surface is an alpha
-// over the backdrop, never a hex: the rail .60, the keys card .46 (baked into
-// bg-card.png because the runtime blends in linear space), the composer .70 and the
+// over the backdrop, never a hex: the rail .60, the keys card .46 (painted by the
+// card itself because the runtime blends in linear space), the composer .70 and the
 // picker the rail's own .60, so it composites over the card and lands darker.
 const INK: Color = Color::from_rgb(18.0 / 255.0, 19.0 / 255.0, 22.0 / 255.0);
 // The rail's .60 is an sRGB .60; this runtime blends in linear space, where an
@@ -10081,9 +10081,19 @@ fn field_val(v: &serde_json::Value) -> String {
                     .on_press(Msg::FieldFocus(true))
                     .on_release(Msg::FieldFocus(false)),
                 Space::new().width(12),
-                // Inside the capsule: the microphone only. The plus lives outside
-                // it, on the capsule's right - one plus, one place.
+                // Inside the capsule: the microphone, the plus, and the key that
+                // sends. One bar, one border; nothing sits outside it.
                 mic,
+                Space::new().width(4),
+                button(rail::glyph(rail::Icon::Plus, Color::from_rgba(1.0, 1.0, 1.0, 0.9), 16.0))
+                    .padding([4, 4])
+                    .style(flat_icon)
+                    .on_press(Msg::PickerOpen),
+                Space::new().width(6),
+                button(say_colored("Enter", 9.5, Color::from_rgba(1.0, 1.0, 1.0, 0.55)))
+                    .padding([3, 7])
+                    .style(flat_icon)
+                    .on_press(Msg::Send),
             ]
             .align_y(Alignment::Center)
             .width(Length::Fill),
@@ -10110,13 +10120,7 @@ fn field_val(v: &serde_json::Value) -> String {
             container(
                 row![
                     Space::new().width(Length::Fill),
-                    Space::new().width(36),
                     bar,
-                    Space::new().width(12),
-                    button(rail::glyph(rail::Icon::Plus, Color::from_rgba(1.0, 1.0, 1.0, 0.9), 16.0))
-                        .padding([4, 4])
-                        .style(flat_icon)
-                        .on_press(Msg::PickerOpen),
                     Space::new().width(Length::Fill),
                 ]
                 .align_y(Alignment::Center)
@@ -10734,10 +10738,29 @@ fn field_val(v: &serde_json::Value) -> String {
                 } else {
                     (DIM, Color::WHITE)
                 };
-                let eye = button(rail::glyph(rail::Icon::Eye, eye_fg, 12.0)).padding([2, 4])
-                    .style(flat_icon).on_press(Msg::DraftReveal(id_ctl.clone()));
-                let copy = button(say_colored(&self.t("نسخ", "Copy"), 10.0, copy_fg)).padding([2, 5])
-                    .style(ghost_glass).on_press(Msg::DraftCopy(id_ctl.clone()));
+                // With nothing typed there is nothing to reveal and nothing to
+                // copy, so both controls take no room at all: an empty box beside
+                // a field is a control that opens and offers nothing. Same two
+                // widgets either way, so the field keeps its focus when the first
+                // character arrives and they appear.
+                let empty = draft.is_empty();
+                let copy_label = if empty {
+                    String::new()
+                } else {
+                    self.t("نسخ", "Copy").to_string()
+                };
+                let eye = button(rail::glyph(
+                    rail::Icon::Eye,
+                    eye_fg,
+                    if empty { 0.0 } else { 12.0 },
+                ))
+                .padding(if empty { [0, 0] } else { [2, 4] })
+                .style(flat_icon)
+                .on_press(Msg::DraftReveal(id_ctl.clone()));
+                let copy = button(say_colored(&copy_label, 10.0, copy_fg))
+                    .padding(if empty { [0, 0] } else { [2, 5] })
+                    .style(ghost_glass)
+                    .on_press(Msg::DraftCopy(id_ctl.clone()));
                 row![input, eye, copy].align_y(Alignment::Center).spacing(4).into()
             } else {
                 let id_open = id.clone();
@@ -10773,13 +10796,29 @@ fn field_val(v: &serde_json::Value) -> String {
                 )
             };
             let mut ctl: Vec<Element<'a, Msg>> = Vec::new();
-            if !has_key && self.open_row.as_deref() == Some(id.as_str()) {
+            // The save control belongs to the field beside it, so it is there when
+            // the field has something to save: a typed key puts it on the row
+            // without the row having to be opened first.
+            let typed = self
+                .key_draft
+                .as_ref()
+                .is_some_and(|(p, t)| p == &id && !t.trim().is_empty());
+            if !has_key && (self.open_row.as_deref() == Some(id.as_str()) || typed) {
+                // A fixed cell: the row measured the control at its padding alone
+                // and the label was clipped away, so the box is sized here and the
+                // button sits inside it.
                 ctl.push(
-                    button(say(&self.t("إضافة", "Add"), 11.5))
-                        .padding([4, 12])
-                        .style(ghost_glass)
-                        .on_press(Msg::KeySaveFor(id_add))
-                        .into(),
+                    container(
+                        button(say(&self.t("حفظ", "Save"), 11.5))
+                            .padding([5, 12])
+                            .style(ghost_glass)
+                            .on_press(Msg::KeySaveFor(id_add)),
+                    )
+                    .width(Length::Fixed(70.0))
+                    .height(Length::Fixed(30.0))
+                    .align_x(Alignment::Center)
+                    .align_y(Alignment::Center)
+                    .into(),
                 );
             }
             if !has_key {
@@ -10982,19 +11021,27 @@ fn field_val(v: &serde_json::Value) -> String {
                 if !r.base_url.is_empty() {
                     line(&mut det, self.t("الطرف", "endpoint"), r.base_url.clone(), DIM);
                 } else if !r.base_url_note.is_empty() {
-                    line(&mut det, self.t("الطرف", "endpoint"), r.base_url_note.clone(), DIM);
+                    // The table's own note here was an English sentence about the
+                    // table. What it means for the person is one thing: there is no
+                    // address to call, so no key can be used with this provider.
+                    line(
+                        &mut det,
+                        self.t("الطرف", "endpoint"),
+                        self.t(
+                            "مفيش عنوان خدمة مسجّل للمزوّد ده، فالمحرك مش هيقدر يبعتله.",
+                            "no service address is recorded for this provider, so the engine cannot call it.",
+                        ),
+                        DIM,
+                    );
                 }
                 let cost = match r.route_cost.as_str() {
                     "free" => self.t("مجاني", "free"),
                     "paid" => self.t("مدفوع", "paid"),
                     _ => self.t("مش معروف", "unknown"),
                 };
-                let cost_txt = if r.route_cost_note.is_empty() {
-                    cost
-                } else {
-                    format!("{} · {}", cost, r.route_cost_note)
-                };
-                line(&mut det, self.t("التكلفة", "cost"), cost_txt, DIM);
+                // The cost word only. The table's note beside it was its own
+                // reasoning, in English, about how the row was classified.
+                line(&mut det, self.t("التكلفة", "cost"), cost.to_string(), DIM);
                 let ver = match r.verification.as_str() {
                     "verified" => format!(
                         "{} {}{}",
@@ -11006,7 +11053,7 @@ fn field_val(v: &serde_json::Value) -> String {
                             format!(" · {}", r.page_title)
                         }
                     ),
-                    "failed" => format!("{} · {}", self.t("فشل", "failed"), r.landing_detail),
+                    "failed" => self.t("الصفحة مردّتش", "the page did not answer").to_string(),
                     _ => self.t("مش متأكد", "unconfirmed"),
                 };
                 line(&mut det, self.t("التحقق", "check"), ver, DIM);
@@ -11032,7 +11079,12 @@ fn field_val(v: &serde_json::Value) -> String {
                     };
                     line(&mut det, self.t("البروتوكول", "protocol"), format!("{} · {}", path, mode), DIM);
                 } else if !r.protocol_note.is_empty() {
-                    line(&mut det, self.t("البروتوكول", "protocol"), r.protocol_note.clone(), WARN);
+                    line(
+                        &mut det,
+                        self.t("البروتوكول", "protocol"),
+                        self.t("مش معروف", "unknown"),
+                        DIM,
+                    );
                 }
                 // A base URL carrying anything that is not a URL character is broken,
                 // not merely wrong, so the row says so instead of trying it.
@@ -11047,9 +11099,9 @@ fn field_val(v: &serde_json::Value) -> String {
                         WARN,
                     );
                 }
-                if !r.hint.is_empty() {
-                    line(&mut det, self.t("منين", "where"), r.hint.clone(), DIM);
-                }
+                // No hint paragraph: it was an English instruction written for the
+                // table's reader, and the page it names is the block's first line.
+                let _ = &r.hint;
                 // Cooling is an answer: the row says how long, not that it failed.
                 if let elig::Answer::Cooling(c) = verdict_detail {
                     line(
@@ -11356,9 +11408,11 @@ fn field_val(v: &serde_json::Value) -> String {
         crow.push(Space::new().width(12).into());
         crow.push(
             say_colored(
+                // The engine's rule, said as the reason the person needs: three
+                // or five, because every answer needs a column they can read.
                 &self.t(
-                    "المحرك يرفض أي عدد غير 3 أو 5",
-                    "the engine refuses any count other than 3 or 5",
+                    "٣ أو ٥ نماذج بس: كل جواب محتاج عمود يتقري.",
+                    "three or five models only: each answer needs a column you can read.",
                 ),
                 10.5,
                 DIM,
@@ -11392,7 +11446,7 @@ fn field_val(v: &serde_json::Value) -> String {
             r.push(Space::new().width(6).into());
             let f1 = self.focus.v;
             r.push(
-                text_input("model", &sl.model)
+                text_input(&self.t("اسم الموديل", "model name"), &sl.model)
                     .on_input(move |v| Msg::ArenaModel(i, v))
                     .style(move |t: &Theme, st: text_input::Status| field_anim(t, st, f1))
                     .width(Length::Fixed(220.0))
@@ -11427,6 +11481,8 @@ fn field_val(v: &serde_json::Value) -> String {
                 .padding([5, 14])
                 .style(ghost_glass),
                 Space::new().width(8),
+                // A field, not a band across the page: it keeps the width the
+                // other tabs' fields keep instead of running to both margins.
                 text_input(
                     &self.t("الطلب اللي هيتبعت لكل النماذج", "the request every model gets"),
                     &self.arena_req,
@@ -11434,7 +11490,7 @@ fn field_val(v: &serde_json::Value) -> String {
                 .on_input(Msg::ArenaReq)
                 .on_submit(Msg::ArenaGo)
                 .style(move |t: &Theme, st: text_input::Status| field_anim(t, st, f3))
-                .width(Length::Fill),
+                .width(Length::Fixed(560.0)),
             ]
             .align_y(Alignment::Center),
         ));
@@ -11549,17 +11605,43 @@ fn field_val(v: &serde_json::Value) -> String {
         // The projects themselves: what is on the disk, read from the disk. This
         // page used to describe the one open model and call itself a workspace.
         let dir = projects_dir(&self.projects);
+        // A path is not a place, and the engine's own scratch directory is not a
+        // folder the person chose. Until one is chosen the page says so, and once
+        // one is chosen it shows the folder's name, not the road to it.
+        let chosen = !self.projects.trim().is_empty()
+            || std::env::var("PROTO_PROJECTS")
+                .map(|v| !v.trim().is_empty())
+                .unwrap_or(false);
+        let where_label = if chosen {
+            let raw = dir.to_string_lossy().to_string();
+            let name = raw
+                .trim_end_matches(['/', '\\'])
+                .rsplit(['/', '\\'])
+                .next()
+                .unwrap_or("")
+                .to_string();
+            if name.is_empty() {
+                self.t("مفيش مجلد مختار", "no folder chosen").to_string()
+            } else {
+                name
+            }
+        } else {
+            self.t("مفيش مجلد مختار", "no folder chosen").to_string()
+        };
+        // The engine's line about the scan can carry its own path; a path is
+        // never printed, so that line is dropped when it holds one.
+        let space_status = if self.space_line.contains('/') || self.space_line.contains('\\') {
+            String::new()
+        } else {
+            self.space_line.clone()
+        };
         items.push(self.side(
             row![
                 say_colored(&self.t("المشاريع", "Projects"), 11.0, DIM),
                 Space::new().width(10),
-                say_colored(
-                    &ltr(&dir.to_string_lossy()),
-                    10.0,
-                    Color::from_rgba(1.0, 1.0, 1.0, 0.40),
-                ),
+                say_colored(&where_label, 10.0, Color::from_rgba(1.0, 1.0, 1.0, 0.40)),
                 Space::new().width(Length::Fill),
-                say_colored(&self.space_line, 10.5, DIM),
+                say_colored(&space_status, 10.5, DIM),
                 Space::new().width(10),
                 button(say(&self.t("اقرأ المجلد", "Read the folder"), 12.0))
                     .padding([4, 12])
@@ -11711,7 +11793,9 @@ fn field_val(v: &serde_json::Value) -> String {
         let mut lv: Vec<Element<'a, Msg>> = Vec::new();
         lv.push(self.side(
             row![
-                say_colored(&self.t("المستويات", "levels"), 11.0, DIM),
+                // Not the same word as the count row above it: that row counts
+                // levels, this one lists them with their elevations.
+                say_colored(&self.t("المستويات ومناسيبها", "levels and elevations"), 11.0, DIM),
                 Space::new().width(Length::Fill),
                 say_colored(&self.t("المنسوب", "elevation"), 10.5, DIM),
             ]
@@ -11884,6 +11968,29 @@ fn field_val(v: &serde_json::Value) -> String {
 
         // One bar: the filter text and the session pills. The list below shows what
         // the bar says it shows.
+        // The bar's second line is a chip row, not a full-width field: the filter
+        // sits in it as one control among the counts, and the counts say what the
+        // list below actually holds. Every number here is the read's own length,
+        // not a figure written into the page.
+        let chip = |label: String| -> Element<'a, Msg> {
+            container(say_colored(&label, 10.5, Color::from_rgba(1.0, 1.0, 1.0, 0.62)))
+                .padding(iced::Padding {
+                    top: 4.0,
+                    right: 10.0,
+                    bottom: 4.0,
+                    left: 10.0,
+                })
+                .style(|_t: &Theme| container::Style {
+                    background: Some(Background::Color(over_white(0.05))),
+                    border: Border {
+                        radius: 999.0.into(),
+                        width: 1.0,
+                        color: over_white(0.07),
+                    },
+                    ..Default::default()
+                })
+                .into()
+        };
         items.push(self.side(
             row![
                 container(
@@ -11894,7 +12001,7 @@ fn field_val(v: &serde_json::Value) -> String {
                         .style(|_t: &Theme, _st| text_input::Style {
                             background: Background::Color(over_white(0.06)),
                             border: Border {
-                                radius: 9.0.into(),
+                                radius: 999.0.into(),
                                 width: 1.0,
                                 color: over_white(0.07),
                             },
@@ -11904,7 +12011,21 @@ fn field_val(v: &serde_json::Value) -> String {
                             selection: Color::from_rgba(0.65, 0.55, 0.98, 0.30),
                         }),
                 )
-                .width(Length::Fixed(400.0)),
+                .width(Length::Fixed(230.0)),
+                Space::new().width(8),
+                chip(format!(
+                    "{} {}",
+                    self.log_records.len(),
+                    self.t("سجل", "records")
+                )),
+                Space::new().width(6),
+                chip(format!(
+                    "{} {}",
+                    self.log_sessions.len(),
+                    self.t("جلسات", "sessions")
+                )),
+                Space::new().width(6),
+                chip(self.t("كل السجل", "the whole log").to_string()),
                 Space::new().width(Length::Fill),
             ]
             .align_y(Alignment::Center),
