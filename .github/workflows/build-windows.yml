@@ -780,6 +780,60 @@ jobs:
           Write-Host ("pixel inside the window over the white half: " + (Get-Pixel $shot2 500 300))
           Write-Host ("pixel inside the window over the black half: " + (Get-Pixel $shot2 900 300))
 
+          # Both shots above ran with PROTO_OPAQUE=1, which makes the shell draw an opaque
+          # surface on purpose: those pixels measure the page's own fill and can never show
+          # glass, so they say nothing either way about the blur. This last capture starts the
+          # same binary WITHOUT that variable, on the same backdrop and at the same place as
+          # the first shot, and reads the same points: if the window shows what is behind it,
+          # the sample over the white half and the sample over the black half are far apart;
+          # if they are the same shade, the blur was requested and is not visible. It reports,
+          # it does not gate, and it does not decide what to call the result.
+          Stop-Process -Id $shellProc.Id -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+          Remove-Item Env:PROTO_OPAQUE -ErrorAction SilentlyContinue
+          $glassOut = Join-Path $shots 'shell-glass.out'
+          $glassErr = Join-Path $shots 'shell-glass.err'
+          $sh2 = Start-Process -FilePath (Join-Path $dir 'shell\continuum-shell.exe') -WorkingDirectory $dir -PassThru -RedirectStandardOutput $glassOut -RedirectStandardError $glassErr
+          $deadline = (Get-Date).AddSeconds(120)
+          $shellProc2 = $null
+          while ((Get-Date) -lt $deadline) {
+            $shellProc2 = Get-Process -Id $sh2.Id -ErrorAction SilentlyContinue
+            if ($shellProc2 -and $shellProc2.MainWindowHandle -ne 0) { break }
+            if ($sh2.HasExited) { break }
+            Start-Sleep -Seconds 2
+          }
+          if ($shellProc2 -and $shellProc2.MainWindowHandle -ne 0) {
+            [void][Win.Api]::SetWindowPos($shellProc2.MainWindowHandle, $HWND_TOPMOST, 200, 140, 640, 480, $SWP_SHOWWINDOW)
+            Start-Sleep -Seconds 4
+            Write-Host '--- what the shell recorded about the glass, transparent window:'
+            if (Test-Path $events) {
+              Get-Content $events -ErrorAction SilentlyContinue | Where-Object { $_ -match '"glass"' } | Select-Object -Last 3 | ForEach-Object { Write-Host "  $_" }
+            }
+            $shot3 = Join-Path $shots 'acrylic-3-transparent.png'
+            Save-Screen $shot3
+            $pw = Get-Pixel $shot3 400 300
+            $pb = Get-Pixel $shot3 800 300
+            $po = Get-Pixel $shot3 60 300
+            Write-Host "transparent window, pixel inside over the white half: $pw"
+            Write-Host "transparent window, pixel inside over the black half: $pb"
+            Write-Host "transparent window, pixel beside the window on the white half: $po"
+            $wv = @($pw.Split(',') | ForEach-Object { [int]$_ })
+            $bv = @($pb.Split(',') | ForEach-Object { [int]$_ })
+            $delta = 0
+            for ($i = 0; $i -lt 3; $i++) { $d = [Math]::Abs($wv[$i] - $bv[$i]); if ($d -gt $delta) { $delta = $d } }
+            Write-Host "transparent window: the two in-window samples differ by $delta of 255"
+            if ($delta -ge 100) {
+              Write-Host 'transparent window: the sample over the white half and the sample over the black half are far apart, so the window shows what is behind it'
+            } else {
+              Write-Host 'transparent window: the two samples are the same shade, so the blur was requested and is not visible'
+            }
+            Get-Content $glassOut -ErrorAction SilentlyContinue | Select-Object -Last 20 | ForEach-Object { Write-Host "  $_" }
+          } else {
+            Write-Host 'the transparent window did not appear, so no glass picture was taken'
+            Get-Content $glassErr -ErrorAction SilentlyContinue | Select-Object -Last 20 | ForEach-Object { Write-Host "  $_" }
+          }
+          Stop-Process -Id $sh2.Id -Force -ErrorAction SilentlyContinue
+
           Stop-Process -Id $shellProc.Id -Force -ErrorAction SilentlyContinue
           Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir) } | Stop-Process -Force -ErrorAction SilentlyContinue
           Stop-Process -Id $eng.Id -Force -ErrorAction SilentlyContinue
