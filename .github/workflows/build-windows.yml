@@ -177,11 +177,22 @@ jobs:
           }
           Write-Host "the previous release's setup is $size bytes"
           New-Item -ItemType Directory -Force -Path build | Out-Null
-          $wrongSize = @{ version = '0.2.5'; platforms = @{ 'windows-x86_64' = @{ url = $url; sha256 = ('a' * 64); size = ($size + 1) } } } | ConvertTo-Json -Depth 6
+          # The two manifests below have to claim a version NEWER than the build, or the
+          # installed app answers "up to date" and never downloads anything - so the size and
+          # sha256 checks are never reached and the case proves nothing. The number is read
+          # from the one place the version lives and raised by one, instead of being typed.
+          $cargoText = Get-Content 'shell/Cargo.toml' -Raw
+          $verMatch = [regex]::Match($cargoText, '(?ms)^\[package\].*?^version\s*=\s*"([^"]+)"')
+          if (-not $verMatch.Success) { throw 'shell/Cargo.toml has no [package] version, so these manifests cannot be aimed above it' }
+          $verParts = $verMatch.Groups[1].Value.Split('.')
+          $verParts[$verParts.Length - 1] = [string]([int]$verParts[$verParts.Length - 1] + 1)
+          $nextVersion = $verParts -join '.'
+          Write-Host "the refusal manifests claim version $nextVersion, one above the build"
+          $wrongSize = @{ version = $nextVersion; platforms = @{ 'windows-x86_64' = @{ url = $url; sha256 = ('a' * 64); size = ($size + 1) } } } | ConvertTo-Json -Depth 6
           [System.IO.File]::WriteAllText((Join-Path (Get-Location) 'build/mismatch-size.json'), $wrongSize, [System.Text.UTF8Encoding]::new($false))
           python installer/sign-manifest.py --key build/signing-key.pem --manifest build/mismatch-size.json --out build/mismatch-size.json.sig
           if ($LASTEXITCODE -ne 0) { throw "the wrong-size manifest could not be signed (exit $LASTEXITCODE)" }
-          $wrongSha = @{ version = '0.2.5'; platforms = @{ 'windows-x86_64' = @{ url = $url; sha256 = ('a' * 64); size = $size } } } | ConvertTo-Json -Depth 6
+          $wrongSha = @{ version = $nextVersion; platforms = @{ 'windows-x86_64' = @{ url = $url; sha256 = ('a' * 64); size = $size } } } | ConvertTo-Json -Depth 6
           [System.IO.File]::WriteAllText((Join-Path (Get-Location) 'build/mismatch-sha.json'), $wrongSha, [System.Text.UTF8Encoding]::new($false))
           python installer/sign-manifest.py --key build/signing-key.pem --manifest build/mismatch-sha.json --out build/mismatch-sha.json.sig
           if ($LASTEXITCODE -ne 0) { throw "the wrong-sha256 manifest could not be signed (exit $LASTEXITCODE)" }
