@@ -11397,11 +11397,47 @@ fn field_val(v: &serde_json::Value) -> String {
             .filter(|p| p.has_key || p.configured)
             .collect();
         let run = self.arena_run.as_ref();
-        let rows: Vec<&serde_json::Value> = run
+        // The engine's own shapes, used as they are: `table` is one row per model
+        // with its latency, its tokens and the average of the reviews it received,
+        // and `results` carries the answer text. The judge's ranking is its own
+        // list, so the numbers in the judge's table are the engine's order, not an
+        // order this page invents.
+        let table: Vec<&serde_json::Value> = run
+            .and_then(|r| r.get("table").and_then(|x| x.as_array()))
+            .map(|a| a.iter().collect())
+            .unwrap_or_default();
+        let results: Vec<&serde_json::Value> = run
             .and_then(|r| r.get("results").and_then(|x| x.as_array()))
             .map(|a| a.iter().collect())
             .unwrap_or_default();
-        let answered = rows
+        let answer_of = |model: &str| -> String {
+            results
+                .iter()
+                .find(|r| r.get("model").and_then(|x| x.as_str()) == Some(model))
+                .and_then(|r| r.get("output").and_then(|x| x.as_str()))
+                .unwrap_or("")
+                .to_string()
+        };
+        let ranking: Vec<String> = run
+            .and_then(|r| r.pointer("/arena/ranking").and_then(|x| x.as_array()))
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        // Tokens arrive as the provider's usage object; the number is inside it.
+        let tokens_of = |row: &serde_json::Value| -> i64 {
+            match row.get("tokens") {
+                Some(serde_json::Value::Number(n)) => n.as_i64().unwrap_or(0),
+                Some(serde_json::Value::Object(o)) => o
+                    .get("total_tokens")
+                    .and_then(|x| x.as_i64())
+                    .unwrap_or(0),
+                _ => 0,
+            }
+        };
+        let answered = table
             .iter()
             .filter(|r| r.get("error").map(|e| e.is_null()).unwrap_or(true))
             .count();
@@ -11470,25 +11506,38 @@ fn field_val(v: &serde_json::Value) -> String {
         }
 
         // The columns: every model that answered, and the judge beside them.
-        if !rows.is_empty() {
+        if !table.is_empty() {
             let mut cols: Vec<Element<'a, Msg>> = Vec::new();
-            // The judge first, so it stands at the left end of the row in Arabic.
             let mut jcol: Vec<Element<'a, Msg>> = Vec::new();
-            jcol.push(say_colored(
-                &format!(
-                    "{} · {} {} · {}",
-                    self.t("الحكم", "judge"),
-                    rows.len(),
-                    self.t("إجابات", "answers"),
-                    self.t("جولات", "rounds"),
-                ),
-                11.0,
-                Color::WHITE,
-            ).into());
-            // The numbered table: one line per answer, its score, and its place.
-            for (i, r) in rows.iter().enumerate() {
-                let name = r.get("model").and_then(|x| x.as_str()).unwrap_or("");
-                let avg = r.get("review_average").and_then(|x| x.as_f64());
+            jcol.push(
+                say_colored(
+                    &format!(
+                        "{} · {} {} · {}",
+                        self.t("الحكم", "judge"),
+                        table.len(),
+                        self.t("إجابات", "answers"),
+                        self.t("جولات", "rounds"),
+                    ),
+                    11.0,
+                    Color::WHITE,
+                )
+                .into(),
+            );
+            // The numbered table, in the engine's own ranking order.
+            let order: Vec<String> = if ranking.is_empty() {
+                table
+                    .iter()
+                    .filter_map(|r| r.get("model").and_then(|x| x.as_str()).map(|s| s.to_string()))
+                    .collect()
+            } else {
+                ranking.clone()
+            };
+            for (i, name) in order.iter().enumerate() {
+                let avg = table
+                    .iter()
+                    .find(|r| r.get("model").and_then(|x| x.as_str()) == Some(name.as_str()))
+                    .and_then(|r| r.get("review_average"))
+                    .and_then(|x| x.as_f64());
                 let score = match avg {
                     Some(v) => format!("{:.1}", v),
                     None => self.t("—", "—").to_string(),
@@ -11509,13 +11558,27 @@ fn field_val(v: &serde_json::Value) -> String {
                 .and_then(|r| r.pointer("/arena/judge/winner"))
                 .and_then(|x| x.as_str())
                 .unwrap_or("");
-            if !winner.is_empty() {
-                jcol.push(Space::new().height(6).into());
-                jcol.push(say_colored(
-                    &format!("{}: {}", self.t("الأقرب للفوز", "closest to winning"), winner),
-                    10.5,
-                    MEAN_OK,
-                ).into());
+            let reasons = run
+                .and_then(|r| r.pointer("/arena/judge/reasons"))
+                .and_then(|x| x.as_str())
+                .unwrap_or("");
+            jcol.push(Space::new().height(6).into());
+            if winner.is_empty() {
+                jcol.push(say_colored(&self.t("مفيش فايز", "no winner"), 10.5, DIM).into());
+            } else {
+                jcol.push(
+                    say_colored(
+                        &format!("{}: {}", self.t("الأقرب للفوز", "closest to winning"), winner),
+                        10.5,
+                        MEAN_OK,
+                    )
+                    .into(),
+                );
+                if !reasons.is_empty() {
+                    jcol.push(
+                        say_colored(&reasons, 10.0, Color::from_rgba(1.0, 1.0, 1.0, 0.72)).into(),
+                    );
+                }
             }
             jcol.push(Space::new().height(8).into());
             jcol.push(
@@ -11548,29 +11611,34 @@ fn field_val(v: &serde_json::Value) -> String {
                     .into(),
             );
             cols.push(Space::new().width(10).into());
-            for r in rows.iter() {
+            for r in table.iter() {
                 let name = r.get("model").and_then(|x| x.as_str()).unwrap_or("");
                 let err = r.get("error").and_then(|x| x.as_str()).unwrap_or("");
-                let out = r.get("output").and_then(|x| x.as_str()).unwrap_or("");
                 let ms = r.get("latency_ms").and_then(|x| x.as_i64()).unwrap_or(0);
-                let tok = r.get("tokens").and_then(|x| x.as_i64()).unwrap_or(0);
+                let tok = tokens_of(r);
                 let mut c: Vec<Element<'a, Msg>> = Vec::new();
                 c.push(say_colored(name, 11.5, Color::WHITE).into());
-                c.push(say_colored(
-                    &format!(
-                        "{} {} · {} {}",
-                        ltr(&format!("{}", ms / 1000)),
-                        self.t("ث", "s"),
-                        ltr(&format!("{}", tok)),
-                        self.t("توكن", "tokens"),
-                    ),
-                    9.5,
-                    Color::from_rgba(1.0, 1.0, 1.0, 0.45),
-                ).into());
+                c.push(
+                    say_colored(
+                        &format!(
+                            "{} {} · {} {}",
+                            ltr(&format!("{}", ms / 1000)),
+                            self.t("ث", "s"),
+                            ltr(&format!("{}", tok)),
+                            self.t("توكن", "tokens"),
+                        ),
+                        9.5,
+                        Color::from_rgba(1.0, 1.0, 1.0, 0.45),
+                    )
+                    .into(),
+                );
                 if !err.is_empty() {
                     c.push(say_colored(&ltr(err), 10.0, MEAN_OVER).into());
                 } else {
-                    c.push(say_colored(out, 10.5, Color::from_rgba(1.0, 1.0, 1.0, 0.86)).into());
+                    c.push(
+                        say_colored(&answer_of(name), 10.5, Color::from_rgba(1.0, 1.0, 1.0, 0.86))
+                            .into(),
+                    );
                 }
                 let avg = r.get("review_average").and_then(|x| x.as_f64());
                 let verdict = match avg {
