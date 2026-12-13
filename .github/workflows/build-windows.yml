@@ -1431,6 +1431,105 @@ jobs:
             Write-Host ("nothing installed: version.txt still $verNow, {0} program files unchanged, no new file in updates" -f $after.Count)
           }
           "refusals: a changed manifest, a wrong size and a wrong sha256 are each refused before anything runs; the app folder, its version and updates\\ are unchanged" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          # The last update.ps1 run exited 2 on purpose, and the runner would take that as this
+          # step's failure. Every case above already threw if it did not behave, so the step
+          # states its own result.
+          exit 0
+
+      - name: Every tab, one picture each
+        # The pictures are of the installed build, one launch per tab through the shell's own
+        # PROTO_TAB, so no click can land on the wrong row and a page that renders nothing is
+        # photographed as it is. It reports; it does not gate.
+        continue-on-error: true
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
+          $shots = Join-Path $env:RUNNER_TEMP 'tabs'
+          New-Item -ItemType Directory -Force -Path $shots | Out-Null
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          Add-Type -Namespace Win -Name Tab -MemberDefinition '
+            [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int X, int Y, int cx, int cy, uint flags);
+          '
+          $HWND_TOPMOST = [IntPtr](-1)
+          $SWP_SHOWWINDOW = 0x0040
+          function Save-Window([string]$path) {
+            $bmp = New-Object System.Drawing.Bitmap(640, 480)
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen(200, 140, 0, 0, $bmp.Size)
+            $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+            $g.Dispose()
+            $bmp.Dispose()
+          }
+          $session = Join-Path $dir 'data\session.json'
+          Remove-Item $session -Force -ErrorAction SilentlyContinue
+          $env:CONTINUUM_DATA_DIR             = Join-Path $dir 'data'
+          $env:CONTINUUM_API_SESSION_PATH     = $session
+          $env:CONTINUUM_KEY_STORE_DIR        = Join-Path $dir 'data\secrets'
+          $env:CONTINUUM_WORKSPACE_ROOTS      = Join-Path $dir 'workspace'
+          $env:CONTINUUM_ALLOW_FILE_WRITES    = '1'
+          $env:CONTINUUM_ALLOW_PLAINTEXT_KEYS = '1'
+          $eng = Start-Process -FilePath (Join-Path $dir 'py\python.exe') -ArgumentList '-m','continuum_mcp','--api-only' -WorkingDirectory $dir -PassThru -RedirectStandardOutput (Join-Path $shots 'engine.out.log') -RedirectStandardError (Join-Path $shots 'engine.err.log')
+          $deadline = (Get-Date).AddSeconds(120)
+          while (-not (Test-Path $session) -and (Get-Date) -lt $deadline -and -not $eng.HasExited) { Start-Sleep -Seconds 2 }
+          if (-not (Test-Path $session)) {
+            Write-Host 'the engine did not publish a session, so no tab picture was taken'
+            Get-Content (Join-Path $shots 'engine.err.log') -ErrorAction SilentlyContinue | Select-Object -Last 15 | ForEach-Object { Write-Host "  $_" }
+            Stop-Process -Id $eng.Id -Force -ErrorAction SilentlyContinue
+            exit 0
+          }
+          $env:PROTO_SESSION = $session
+          # The opaque surface: these pictures are of the pages, and a transparent window on a
+          # runner with nothing behind it shows nothing.
+          $env:PROTO_OPAQUE = '1'
+          $tabs = @(
+            @{ id = '0'; name = '01-chat' },
+            @{ id = '9'; name = '02-workspace' },
+            @{ id = '8'; name = '03-core' },
+            @{ id = '7'; name = '04-reports' },
+            @{ id = '1'; name = '05-keys' },
+            @{ id = '2'; name = '06-arena' },
+            @{ id = '3'; name = '07-log' },
+            @{ id = '4'; name = '08-settings' },
+            @{ id = '6'; name = '09-about' }
+          )
+          foreach ($t in $tabs) {
+            $env:PROTO_TAB = $t.id
+            $sh = Start-Process -FilePath (Join-Path $dir 'shell\continuum-shell.exe') -WorkingDirectory $dir -PassThru -RedirectStandardOutput (Join-Path $shots ("shell-{0}.out" -f $t.name)) -RedirectStandardError (Join-Path $shots ("shell-{0}.err" -f $t.name))
+            $deadline = (Get-Date).AddSeconds(90)
+            $proc = $null
+            while ((Get-Date) -lt $deadline) {
+              $proc = Get-Process -Id $sh.Id -ErrorAction SilentlyContinue
+              if ($proc -and $proc.MainWindowHandle -ne 0) { break }
+              if ($sh.HasExited) { break }
+              Start-Sleep -Seconds 2
+            }
+            if (-not $proc -or $proc.MainWindowHandle -eq 0) {
+              Write-Host "no window appeared for tab $($t.name)"
+              Get-Content (Join-Path $shots ("shell-{0}.err" -f $t.name)) -ErrorAction SilentlyContinue | Select-Object -Last 10 | ForEach-Object { Write-Host "  $_" }
+              continue
+            }
+            [void][Win.Tab]::SetWindowPos($proc.MainWindowHandle, $HWND_TOPMOST, 200, 140, 640, 480, $SWP_SHOWWINDOW)
+            Start-Sleep -Seconds 3
+            $path = Join-Path $shots ("tab-{0}.png" -f $t.name)
+            Save-Window $path
+            Write-Host ("saved {0} (tab {1}, {2} bytes)" -f $path, $t.id, (Get-Item $path).Length)
+            Stop-Process -Id $sh.Id -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 1
+          }
+          Remove-Item Env:PROTO_TAB -ErrorAction SilentlyContinue
+          Stop-Process -Id $eng.Id -Force -ErrorAction SilentlyContinue
+          Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir) } | Stop-Process -Force -ErrorAction SilentlyContinue
+          Write-Host 'tab pictures are from this CI runner session, not from a person's machine'
+          exit 0
+
+      - name: Keep the tab pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tab-shots
+          path: ${{ runner.temp }}/tabs/*.png
+          if-no-files-found: ignore
 
       - name: Uninstall it, the way Settings > Apps does
         run: |
