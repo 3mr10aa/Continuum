@@ -11580,15 +11580,21 @@ fn field_val(v: &serde_json::Value) -> String {
                     );
                 }
             }
+            // The frame has a "pick the best" control here. It is not drawn yet,
+            // because picking a winner is an approval the engine gates behind
+            // run_approve, and the shell has no approval step to send it through. A
+            // control that opens and does nothing is the one thing that is not
+            // allowed, so the page says what is missing instead.
             jcol.push(Space::new().height(8).into());
             jcol.push(
-                button(say_colored(
-                    &self.t("اختر الأفضل", "pick the best"),
-                    11.0,
-                    if winner.is_empty() { DIM } else { Color::WHITE },
-                ))
-                .padding([4, 12])
-                .style(ghost_glass)
+                say_colored(
+                    &self.t(
+                        "اختيار الفايز بيتسجل في المحرك بموافقة، والخطوة دي لسه مش مبنية هنا.",
+                        "Picking the winner is an approval the engine records, and that step is not built here yet.",
+                    ),
+                    9.5,
+                    Color::from_rgba(1.0, 1.0, 1.0, 0.42),
+                )
                 .into(),
             );
             jcol.push(Space::new().height(8).into());
