@@ -1439,8 +1439,9 @@ jobs:
       - name: Every tab, one picture each
         # The pictures are of the installed build, one launch per tab through the shell's own
         # PROTO_TAB, so no click can land on the wrong row and a page that renders nothing is
-        # photographed as it is. It reports; it does not gate.
-        continue-on-error: true
+        # photographed as it is. This step GATES: nine pictures, each the whole desktop with the
+        # window whole inside it. A step that only reported is how a green build once carried no
+        # screenshots at all, so the count and the edges are checked here.
         run: |
           $ErrorActionPreference = 'Stop'
           $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
@@ -1481,54 +1482,54 @@ jobs:
             Stop-Process -Id $eng.Id -Force -ErrorAction SilentlyContinue
             exit 0
           }
-          # The window opens at its own natural size (1440x900 from the program's defaults), so
-          # the desktop has to be bigger than that, or the window fills the screen and there is
-          # no backdrop to judge it against. The window is not touched: the screen is what
-          # changes, and the mode actually in force is printed before any picture is taken.
+          # The window opens at its own natural size (1440x900 at 200,120 from the program's
+          # own defaults), so the desktop has to be bigger than that: at least 1660x1040, or the
+          # window runs off the screen and the picture is a crop of it. This runner's display
+          # driver returns no modes through EnumDisplaySettings (that enumeration comes back
+          # empty, which is why an earlier version of this step wrongly reported that no bigger
+          # mode was offered), but ChangeDisplaySettings accepts a size directly. So the size is
+          # asked for directly, the mode actually in force is read back, and it is printed.
           Add-Type -Namespace Win -Name Display -MemberDefinition @'
-            [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
+            [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
             public struct DEVMODE {
               [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
-              public short dmSpecVersion; public short dmDriverVersion; public short dmSize; public short dmDriverExtra;
-              public int dmFields; public int dmPositionX; public int dmPositionY; public int dmDisplayOrientation; public int dmDisplayFixedOutput;
+              public ushort dmSpecVersion; public ushort dmDriverVersion; public ushort dmSize; public ushort dmDriverExtra;
+              public uint dmFields; public int dmPositionX; public int dmPositionY; public uint dmDisplayOrientation; public uint dmDisplayFixedOutput;
               public short dmColor; public short dmDuplex; public short dmYResolution; public short dmTTOption; public short dmCollate;
               [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
-              public short dmLogPixels; public int dmBitsPerPel; public int dmPelsWidth; public int dmPelsHeight;
-              public int dmDisplayFlags; public int dmDisplayFrequency;
-              public int dmICMMethod; public int dmICMIntent; public int dmMediaType; public int dmDitherType;
-              public int dmReserved1; public int dmReserved2; public int dmPanningWidth; public int dmPanningHeight;
+              public ushort dmLogPixels; public uint dmBitsPerPel; public uint dmPelsWidth; public uint dmPelsHeight;
+              public uint dmDisplayFlags; public uint dmDisplayFrequency;
+              public uint dmICMMethod; public uint dmICMIntent; public uint dmMediaType; public uint dmDitherType;
+              public uint dmReserved1; public uint dmReserved2; public uint dmPanningWidth; public uint dmPanningHeight;
             }
-            [DllImport("user32.dll", CharSet = CharSet.Ansi)] public static extern int EnumDisplaySettings(string deviceName, int modeNum, ref DEVMODE devMode);
-            [DllImport("user32.dll", CharSet = CharSet.Ansi)] public static extern int ChangeDisplaySettings(ref DEVMODE devMode, int flags);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int ChangeDisplaySettings(ref DEVMODE devMode, int flags);
           '@
-          $bestW = 0
-          $bestH = 0
-          $m = New-Object Win.Display+DEVMODE
-          $m.dmSize = [short][System.Runtime.InteropServices.Marshal]::SizeOf($m)
-          for ($i = 0; [Win.Display]::EnumDisplaySettings($null, $i, [ref]$m) -ne 0; $i++) {
-            if ($m.dmPelsWidth -ge 1440 -and $m.dmPelsHeight -ge 900) {
-              if (($bestW * $bestH) -eq 0 -or ($m.dmPelsWidth * $m.dmPelsHeight) -lt ($bestW * $bestH)) {
-                $bestW = $m.dmPelsWidth
-                $bestH = $m.dmPelsHeight
-              }
-            }
-            $m = New-Object Win.Display+DEVMODE
-            $m.dmSize = [short][System.Runtime.InteropServices.Marshal]::SizeOf($m)
+          function Set-Desktop([int]$w, [int]$h) {
+            $d = New-Object Win.Display+DEVMODE
+            $d.dmSize = [ushort][System.Runtime.InteropServices.Marshal]::SizeOf($d)
+            $d.dmPelsWidth = [uint32]$w
+            $d.dmPelsHeight = [uint32]$h
+            $d.dmFields = 0x80000 -bor 0x100000   # DM_PELSWIDTH | DM_PELSHEIGHT
+            $rc = [Win.Display]::ChangeDisplaySettings([ref]$d, 0)
+            Start-Sleep -Seconds 3
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            Write-Host ("desktop mode request {0}x{1} -> {2}; desktop in force {3}x{4}" -f $w, $h, $rc, $b.Width, $b.Height)
+            return @($b.Width, $b.Height)
           }
-          if ($bestW -gt 0) {
-            $t = New-Object Win.Display+DEVMODE
-            $t.dmSize = [short][System.Runtime.InteropServices.Marshal]::SizeOf($t)
-            $t.dmPelsWidth = $bestW
-            $t.dmPelsHeight = $bestH
-            $t.dmFields = 0x80000 -bor 0x100000   # DM_PELSWIDTH | DM_PELSHEIGHT
-            $rc = [Win.Display]::ChangeDisplaySettings([ref]$t, 0)
-            Write-Host ("desktop mode request {0}x{1} -> {2}" -f $bestW, $bestH, $rc)
-          } else {
-            Write-Host 'no display mode of at least 1440x900 is offered by this runner'
+          # The window sits at 200,120 and is 1440x900: its right edge is at 1640 and its bottom at
+          # 1020, so a smaller desktop leaves no backdrop on the right and the bottom.
+          $needW = 1660
+          $needH = 1040
+          $bigEnough = $false
+          foreach ($wh in @(@(1920,1080), @(1680,1050), @(1600,1200))) {
+            $now = Set-Desktop $wh[0] $wh[1]
+            if ($now[0] -ge $needW -and $now[1] -ge $needH) { $bigEnough = $true; break }
           }
-          Start-Sleep -Seconds 3
-          $scr = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          Write-Host ("desktop in force: {0}x{1}" -f $scr.Width, $scr.Height)
+          if (-not $bigEnough) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            Stop-Process -Id $eng.Id -Force -ErrorAction SilentlyContinue
+            throw ("this runner will not give a desktop big enough for the window at its natural size: the desktop in force is {0}x{1} and the window needs {2}x{3} with a backdrop around it. A picture with the app cut off is not a picture of the app, so none is taken." -f $b.Width, $b.Height, $needW, $needH)
+          }
           $env:PROTO_SESSION = $session
           # The window is left exactly as a person gets it: no PROTO_OPAQUE, so if the acrylic
           # path works the window shows what is behind it. Behind it is a plain light desktop,
@@ -1607,6 +1608,45 @@ jobs:
           Stop-Process -Id $backdrop.Id -Force -ErrorAction SilentlyContinue
           Stop-Process -Id $eng.Id -Force -ErrorAction SilentlyContinue
           Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir) } | Stop-Process -Force -ErrorAction SilentlyContinue
+          # The gate: nine pictures, one per tab, each the whole desktop with the window whole
+          # inside it and the backdrop visible on all four sides. A missing picture, an edge that
+          # is not the backdrop (the window ran off the screen), or a picture with no window in it
+          # fails the build right here.
+          $backdrop = @(242, 243, 245)
+          $expected = @('01-chat','02-workspace','03-core','04-reports','05-keys','06-arena','07-log','08-settings','09-about')
+          $bad = @()
+          foreach ($name in $expected) {
+            $p = Join-Path $shots ("tab-{0}.png" -f $name)
+            if (-not (Test-Path $p)) { $bad += "no picture for $name"; continue }
+            $bmp = [System.Drawing.Bitmap]::FromFile($p)
+            $pw = $bmp.Width; $ph = $bmp.Height
+            $edges = @(
+              @('left',   $bmp.GetPixel(1, [int]($ph / 2))),
+              @('right',  $bmp.GetPixel($pw - 1, [int]($ph / 2))),
+              @('top',    $bmp.GetPixel([int]($pw / 2), 1)),
+              @('bottom', $bmp.GetPixel([int]($pw / 2), $ph - 1))
+            )
+            $inside = $bmp.GetPixel(400, 300)
+            $bmp.Dispose()
+            foreach ($e in $edges) {
+              $c = $e[1]
+              if ($c.R -ne $backdrop[0] -or $c.G -ne $backdrop[1] -or $c.B -ne $backdrop[2]) {
+                $bad += ("{0}: the {1} edge is {2},{3},{4}, not the backdrop, so the window is not wholly inside the picture" -f $name, $e[0], $c.R, $c.G, $c.B)
+              }
+            }
+            if ($inside.R -eq $backdrop[0] -and $inside.G -eq $backdrop[1] -and $inside.B -eq $backdrop[2]) {
+              $bad += "$name has no window in it"
+            }
+          }
+          $made = @(Get-ChildItem -Path (Join-Path $shots 'tab-*.png') -ErrorAction SilentlyContinue)
+          if ($made.Count -ne 9) { $bad += ("{0} tab pictures were made, not 9" -f $made.Count) }
+          if ($bad.Count -gt 0) {
+            $bad | ForEach-Object { Write-Host "  not usable: $_" }
+            Stop-Process -Id $backdrop.Id -Force -ErrorAction SilentlyContinue
+            Stop-Process -Id $eng.Id -Force -ErrorAction SilentlyContinue
+            throw ("the tab pictures are not nine pictures of the whole app: " + ($bad -join '; '))
+          }
+          "nine tab pictures: one per tab, the whole desktop, the window whole inside it with the backdrop on all four sides" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           Write-Host "tab pictures are from this CI runner session, not from a person's machine"
           exit 0
 
