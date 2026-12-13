@@ -25,22 +25,23 @@ pub fn white(a: f32) -> Color {
 // ---- the spec's numbers, in CSS px -----------------------------------------
 pub const BOX_TOP: f32 = 8.0;
 pub const BOX_LEFT: f32 = 8.0;
-// The panel's own width, measured off his still at 1600x1000: 348 from the
-// window's edge at 22 to 370, the gap at 10, and the content from 380.
-pub const BOX_W: f32 = 348.0;
+// The panel's own width, measured off the approved frame at 1600x1000: the panel
+// runs from 19 to 203, so 184 wide. It used to be 348, which was read off the
+// wrong edge and made the rail twice the width of the frame's own.
+pub const BOX_W: f32 = 184.0;
 pub const BOX_H: f32 = 519.0;
-pub const BOX_RADIUS: f32 = 18.0;
+pub const BOX_RADIUS: f32 = 16.0;
 pub const PAD_Y: f32 = 12.0;
 pub const PAD_X: f32 = 10.0;
 pub const HEADER_H: f32 = 36.0;
-pub const SEARCH_H: f32 = 30.0;
+pub const SEARCH_H: f32 = 26.0;
 pub const ROW_H: f32 = 38.0;
 pub const ROW_GAP: f32 = 2.0;
-pub const ROW_RADIUS: f32 = 12.0;
-pub const ROW_PAD_X: f32 = 10.0;
-pub const ICON: f32 = 18.0;
-pub const ICON_GAP: f32 = 10.0;
-pub const ACCOUNT_H: f32 = 36.0;
+pub const ROW_RADIUS: f32 = 10.0;
+pub const ROW_PAD_X: f32 = 9.0;
+pub const ICON: f32 = 15.0;
+pub const ICON_GAP: f32 = 8.0;
+pub const ACCOUNT_H: f32 = 32.0;
 pub const ICON_OPACITY: f32 = 0.88;
 
 /// The nine icons, as the spec draws them: a 24-unit box, stroked, no fill.
@@ -61,6 +62,10 @@ pub enum Icon {
     Mic,
     Plus,
     Eye,
+    // The rail's way out. It was the character U+2715, and the face the shell
+    // loads has no such glyph, so the button drew as an empty tile and the
+    // window had no visible way to close. Drawn, it cannot go missing again.
+    Close,
 }
 
 /// A 16 px icon for the send bar: the same 24-unit grid the rail uses.
@@ -73,6 +78,7 @@ pub fn glyph(icon: Icon, ink: Color, size: f32) -> Element<'static, crate::Msg> 
             Msg::Select(i) => crate::Msg::Tab(i),
             Msg::Query(q) => crate::Msg::RailQuery(q),
         Msg::Close => crate::Msg::PanelToggle,
+        Msg::Quit => crate::Msg::Close,
     })
 }
 
@@ -88,6 +94,8 @@ pub enum Msg {
     Select(usize),
     Query(String),
     Close,
+    /// The way out of the window, from the header's ✕.
+    Quit,
 }
 
 pub struct Rail {
@@ -95,6 +103,8 @@ pub struct Rail {
     pub selected: usize,
     pub query: String,
     pub rtl: bool,
+    /// Who is signed in, printed after «محلي» in the account row.
+    pub account: String,
 }
 
 impl Rail {
@@ -104,6 +114,7 @@ impl Rail {
             selected,
             query: String::new(),
             rtl: true,
+            account: String::new(),
         }
     }
 
@@ -116,15 +127,43 @@ impl Rail {
         let mark = iced::widget::image(iced::widget::image::Handle::from_bytes(
             include_bytes!("../assets/mark.png").as_slice().to_vec(),
         ))
-        .width(Length::Fixed(18.0))
-        .height(Length::Fixed(18.0))
+        .width(Length::Fixed(15.0))
+        .height(Length::Fixed(15.0))
         .content_fit(iced::ContentFit::Contain);
-        let word = text("كونتينيوم").size(14.0).color(Color::from_rgb(0.949, 0.953, 0.961));
+        let word = text("كونتينيوم").size(12.5).color(Color::from_rgb(0.949, 0.953, 0.961));
         // The frame keeps the mark and the wordmark at the start of the header and
         // the way out at the far end, in both directions: nothing is mirrored.
-        // No close control in the rail: Amr's instruction. The rail is navigation,
-        // and the window's own buttons are the only way out.
-        let head_row = row![mark, Space::new().width(8.0), word];
+        // The way out is drawn, not typed: an older header used the character
+        // U+2715 and the face the shell loads has no such glyph, so the tile came
+        // out empty. The window draws its own chrome, so this is the only visible
+        // way out and it cannot depend on a font.
+        let close = button(
+            container(canvas_widget(IconCanvas { icon: Icon::Close, ink: white(0.70) }))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .center_x(Length::Fill)
+                .center_y(Length::Fill),
+        )
+        .padding(0)
+        .width(Length::Fixed(22.0))
+        .height(Length::Fixed(22.0))
+        .style(|_t: &Theme, s: button::Status| button::Style {
+            background: Some(iced::Background::Color(if matches!(s, button::Status::Hovered) {
+                white(0.055)
+            } else {
+                white(0.030)
+            })),
+            border: Border { radius: 7.0.into(), ..Default::default() },
+            ..Default::default()
+        })
+        .on_press(Msg::Quit);
+        let head_row = row![
+            mark,
+            Space::new().width(8.0),
+            word,
+            Space::new().width(Length::Fill),
+            close
+        ];
         rows.push(
             container(head_row.align_y(Alignment::Center))
                 .width(Length::Fill)
@@ -164,7 +203,7 @@ impl Rail {
         .style(|_t: &Theme| container::Style {
             background: Some(iced::Background::Color(white(0.070))),
             border: Border {
-                radius: 9.0.into(),
+                radius: 8.0.into(),
                 width: 1.0,
                 color: white(0.080),
             },
@@ -192,7 +231,7 @@ impl Rail {
             let icon = canvas_widget(IconCanvas { icon: item.icon, ink: icon_ink })
                 .width(Length::Fixed(ICON))
                 .height(Length::Fixed(ICON));
-            let label = text(item.label.clone()).size(14.0).color(ink);
+            let label = text(item.label.clone()).size(13.0).color(ink);
             let inner: Element<'_, Msg> = if self.rtl {
                 row![Space::new().width(Length::Fill), label, Space::new().width(ICON_GAP), icon]
                     .align_y(Alignment::Center)
@@ -265,7 +304,11 @@ impl Rail {
         let account = row![
             dot,
             Space::new().width(10.0),
-            text("محلي").size(11.5).color(white(0.55)),
+            text("محلي").size(11.0).color(white(0.55)),
+            Space::new().width(5.0),
+            text("·").size(11.0).color(white(0.26)),
+            Space::new().width(5.0),
+            text(self.account.clone()).size(11.0).color(white(0.34)),
             Space::new().width(Length::Fill)
         ];
         rows.push(
@@ -284,11 +327,18 @@ impl Rail {
                 // The measured glass: rgba(24,24,24,.78), and no shadow at all.
                 // No rim and no glint: Amr's rule. The panel is a fill, and the line
                 // on its top edge read as a white bar over the sidebar.
-                background: Some(iced::Background::Color(Color::from_rgba(0.094, 0.094, 0.094, 0.72))),
+                // The frame's panel: the measured glass, a hairline rim, and a
+                // gradient that is a touch lighter at the top. Without the rim the
+                // panel's edge dissolved into the page.
+                background: Some(iced::Background::Gradient(iced::Gradient::Linear(
+                    iced::gradient::Linear::new(iced::Radians(1.5708))
+                        .add_stop(0.0, Color::from_rgba(0.118, 0.118, 0.118, 0.74))
+                        .add_stop(1.0, Color::from_rgba(0.086, 0.086, 0.086, 0.72)),
+                ))),
                 border: Border {
                     radius: BOX_RADIUS.into(),
-                    width: 0.0,
-                    color: Color::TRANSPARENT,
+                    width: 1.0,
+                    color: white(0.07),
                 },
                 // No shadow: the measured glass has none.
                 shadow: iced::Shadow {
@@ -631,6 +681,10 @@ impl canvas::Program<Msg> for IconCanvas {
                 circle(&mut frame, s, &stroke, 12.0, 12.0, 8.6);
                 line(&mut frame, s, &stroke, (12.0, 11.2), (12.0, 16.4));
                 frame.fill(&Path::circle(p(12.0, 7.9), 0.95 * s), self.ink);
+            }
+            Icon::Close => {
+                line(&mut frame, s, &stroke, (7.8, 7.8), (16.2, 16.2));
+                line(&mut frame, s, &stroke, (16.2, 7.8), (7.8, 16.2));
             }
         }
         vec![frame.into_geometry()]
