@@ -30,7 +30,11 @@ fn is_arabic(c: char) -> bool {
 
 fn emit(s: &str) -> String {
     match s.chars().find(|c| c.is_alphabetic()) {
-        Some(c) if !is_arabic(c) => format!("{}{}", RLM, s),
+        // A Latin run inside an Arabic page is isolated, not flipped: the isolate
+        // keeps the run's own direction, so its full stop stays at its end. The
+        // RLM this used to prepend made the whole line right-to-left, and every
+        // English sentence on the page opened with its own full stop.
+        Some(c) if !is_arabic(c) => ltr(s),
         _ => s.to_string(),
     }
 }
@@ -718,15 +722,20 @@ fn glass(fill: Color, rim: Color, radius: f32, blur: f32, lift: f32) -> containe
 }
 
 fn card(_t: &Theme) -> container::Style {
-    // His instruction: no glass frame around any panel. A flat card fill, no
-    // border, no ring, no shadow - the step between the page and the card is what
-    // separates them. #1C2026 is the card tone from the spec.
+    // The approved frames' card: #1C2026, one hairline rim, and a gradient that
+    // starts a step lighter at the top and lands on the card tone at the foot.
+    // The flat fill without a rim was read as a hole in the page; the rim is what
+    // makes it read as a panel of glass.
     container::Style {
-        background: Some(Background::Color(hex(0x1C, 0x20, 0x26))),
+        background: Some(Background::Gradient(Gradient::Linear(
+            Linear::new(Radians(1.5708))
+                .add_stop(0.0, hex(0x24, 0x29, 0x31))
+                .add_stop(1.0, hex(0x1C, 0x20, 0x26)),
+        ))),
         border: Border {
             radius: 14.0.into(),
-            width: 0.0,
-            color: Color::TRANSPARENT,
+            width: 1.0,
+            color: over_white(0.07),
         },
         ..Default::default()
     }
@@ -809,16 +818,19 @@ fn surface(fill: Color) -> Background {
 }
 
 fn card_soft(_t: &Theme) -> container::Style {
-    // No frame around a page. This style wraps the page-level blocks (settings
-    // rows, the log list, the workspace list), and a filled rounded rectangle
-    // around them is the frame he asked to have removed from every tab. The page
-    // is one fill; the rows are separated by their own hairlines, nothing else.
+    // The page-level block (settings rows, the log list, the workspace list): the
+    // same rim and gradient as `card`, one step quieter, because it holds rows
+    // rather than a whole panel.
     container::Style {
-        background: None,
+        background: Some(Background::Gradient(Gradient::Linear(
+            Linear::new(Radians(1.5708))
+                .add_stop(0.0, hex(0x20, 0x24, 0x2B))
+                .add_stop(1.0, hex(0x19, 0x1C, 0x22)),
+        ))),
         border: Border {
-            radius: 0.0.into(),
-            width: 0.0,
-            color: Color::TRANSPARENT,
+            radius: 14.0.into(),
+            width: 1.0,
+            color: over_white(0.055),
         },
         ..Default::default()
     }
@@ -5346,16 +5358,20 @@ fn fs() -> @location(0) vec4<f32> {
 // SetWindowCompositionAttribute with ACCENT_ENABLE_ACRYLICBLURBEHIND. Both are
 // made unconditionally; the one the OS does not know is ignored by it.
 // ---------------------------------------------------------------------------
-#[cfg(windows)]
-mod dwm {
+/// The two structs SetWindowCompositionAttribute takes. They are declared here,
+/// outside the Windows-only module, so their byte layout can be asserted by a
+/// test that runs anywhere: the API is undocumented and a single padded field
+/// makes the call return success while nothing happens.
+pub mod accent {
     use core::ffi::c_void;
-    #[repr(C)]
-    pub struct Margins {
-        pub l: i32,
-        pub r: i32,
-        pub t: i32,
-        pub b: i32,
-    }
+
+    /// WCA_ACCENT_POLICY: the one attribute this app sets.
+    pub const WCA_ACCENT_POLICY: u32 = 19;
+    /// Blur the desktop behind the window. Ignores the "Transparency effects"
+    /// setting, which is the whole reason it is tried before the DWM backdrop.
+    pub const ACCENT_ENABLE_BLURBEHIND: u32 = 3;
+
+    /// ACCENT_POLICY: four DWORDs, no padding, 16 bytes.
     #[repr(C)]
     pub struct AccentPolicy {
         pub state: u32,
@@ -5363,11 +5379,54 @@ mod dwm {
         pub color: u32,
         pub animation: u32,
     }
+
+    /// WINDOWCOMPOSITIONATTRIBDATA: DWORD, pointer, SIZE_T.
     #[repr(C)]
     pub struct WindowCompositionAttribData {
         pub attr: u32,
         pub data: *mut c_void,
         pub size: usize,
+    }
+}
+
+#[cfg(test)]
+mod accent_layout {
+    use super::accent::*;
+
+    /// The call has no HRESULT to read: it returns a BOOL, and a wrong layout is
+    /// the one way it says yes and does nothing. This pins the bytes.
+    #[test]
+    fn accent_structs_match_the_win32_layout() {
+        assert_eq!(core::mem::size_of::<AccentPolicy>(), 16);
+        assert_eq!(core::mem::align_of::<AccentPolicy>(), 4);
+
+        let wide = cfg!(target_pointer_width = "64");
+        assert_eq!(
+            core::mem::size_of::<WindowCompositionAttribData>(),
+            if wide { 24 } else { 12 }
+        );
+        let d = WindowCompositionAttribData {
+            attr: WCA_ACCENT_POLICY,
+            data: core::ptr::null_mut(),
+            size: core::mem::size_of::<AccentPolicy>(),
+        };
+        let base = &d as *const _ as usize;
+        assert_eq!(&d.attr as *const _ as usize - base, 0);
+        assert_eq!(&d.data as *const _ as usize - base, if wide { 8 } else { 4 });
+        assert_eq!(&d.size as *const _ as usize - base, if wide { 16 } else { 8 });
+    }
+}
+
+#[cfg(windows)]
+mod dwm {
+    use crate::accent::{AccentPolicy, WindowCompositionAttribData};
+    use core::ffi::c_void;
+    #[repr(C)]
+    pub struct Margins {
+        pub l: i32,
+        pub r: i32,
+        pub t: i32,
+        pub b: i32,
     }
     #[link(name = "dwmapi")]
     extern "system" {
@@ -5424,16 +5483,51 @@ const FLAT_SOLID: Color = Color {
     a: 1.0,
 };
 
-static GLASS: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
-
-fn glass_applied() -> bool {
-    matches!(GLASS.get(), Some(Ok(())))
+/// Which route actually put a blurred desktop behind the window. Recorded, not
+/// assumed: the three paths look identical until the desktop behind them moves.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum GlassPath {
+    /// SetWindowCompositionAttribute, ACCENT_ENABLE_BLURBEHIND.
+    BlurBehind,
+    /// DwmSetWindowAttribute 38 = 3, the Win11 22H2+ acrylic backdrop.
+    DwmAcrylic,
 }
 
-/// Apply the acrylic backdrop. Called once the window exists and again after a
-/// resize or maximise, because DWM resets the frame extent on those.
+impl GlassPath {
+    fn name(self) -> &'static str {
+        match self {
+            GlassPath::BlurBehind => "accent_blur_behind",
+            GlassPath::DwmAcrylic => "dwm_system_backdrop",
+        }
+    }
+}
+
+static GLASS: std::sync::OnceLock<Result<GlassPath, String>> = std::sync::OnceLock::new();
+
+fn glass_applied() -> bool {
+    matches!(GLASS.get(), Some(Ok(_)))
+}
+
+/// The path in force, for the run log and for anything that has to say which
+/// one is on screen. `None` means the solid fallback.
+#[allow(dead_code)]
+fn glass_path() -> Option<GlassPath> {
+    GLASS.get().and_then(|r| r.as_ref().ok()).copied()
+}
+
+/// Put a blurred desktop behind the window, cheapest route first.
+///
+/// 1. SetWindowCompositionAttribute with ACCENT_ENABLE_BLURBEHIND. It is the
+///    oldest blur path and the only one that does not consult the "Transparency
+///    effects" setting, so it is tried first.
+/// 2. DwmSetWindowAttribute 38 = 3 (acrylic), Win11 22H2 and later.
+/// 3. Neither: the caller paints FLAT_SOLID, and the run log says so.
+///
+/// Each call's own return value decides, not the absence of a crash. The
+/// composition call returns a BOOL (non-zero = applied); the DWM call returns
+/// an HRESULT (0 = S_OK).
 #[cfg(windows)]
-fn apply_backdrop(hwnd: isize) -> Result<(), String> {
+fn apply_backdrop(hwnd: isize) -> Result<GlassPath, String> {
     if hwnd == 0 {
         return Err("no window handle".to_string());
     }
@@ -5453,36 +5547,42 @@ fn apply_backdrop(hwnd: isize) -> Result<(), String> {
         // Let DWM composite the whole client area, not just the frame.
         let m = dwm::Margins { l: -1, r: -1, t: -1, b: -1 };
         dwm::DwmExtendFrameIntoClientArea(hwnd, &m);
-        // Win11 22H2+: 3 = acrylic (transient), 2 = mica. The HRESULT is the one
-        // honest signal DWM gives us: anything but S_OK means the desktop will not
-        // show through, and the caller must say so instead of assuming glass.
+
+        // 1. Blur behind, ignoring the transparency setting. Colour is AABBGGRR
+        // and only tints: the page's own fills still do the darkening.
+        let mut swca_error = "SetWindowCompositionAttribute is not exported".to_string();
+        if let Some(swca) = dwm::set_window_composition_attribute() {
+            let mut policy = accent::AccentPolicy {
+                state: accent::ACCENT_ENABLE_BLURBEHIND,
+                flags: 2,
+                color: 0x40_14_10_0C,
+                animation: 0,
+            };
+            let mut data = accent::WindowCompositionAttribData {
+                attr: accent::WCA_ACCENT_POLICY,
+                data: &mut policy as *mut _ as *mut core::ffi::c_void,
+                size: std::mem::size_of::<accent::AccentPolicy>(),
+            };
+            let ok = swca(hwnd, &mut data);
+            if ok != 0 {
+                return Ok(GlassPath::BlurBehind);
+            }
+            swca_error = "accent policy returned FALSE".to_string();
+        }
+
+        // 2. The Win11 backdrop. Anything but S_OK means it will not show the
+        // desktop through, and this path must not claim it did.
         let backdrop: i32 = 3;
         let hr = dwm::DwmSetWindowAttribute(hwnd, 38, &backdrop as *const i32 as *const _, 4);
-        // Win10 1803+: acrylic blur behind. Colour is AABBGGRR; keep it light so
-        // the tint in the UI is what darkens the surface, not this.
-        let mut policy = dwm::AccentPolicy {
-            state: 4,
-            flags: 2,
-            color: 0x40_14_10_0C,
-            animation: 0,
-        };
-        let mut data = dwm::WindowCompositionAttribData {
-            attr: 19,
-            data: &mut policy as *mut _ as *mut core::ffi::c_void,
-            size: std::mem::size_of::<dwm::AccentPolicy>(),
-        };
-        if let Some(swca) = dwm::set_window_composition_attribute() {
-            swca(hwnd, &mut data);
+        if hr == 0 {
+            return Ok(GlassPath::DwmAcrylic);
         }
-        if hr != 0 {
-            return Err(format!("dwm 38 returned 0x{hr:08X}"));
-        }
-        Ok(())
+        Err(format!("{swca_error}; dwm 38 returned 0x{hr:08X}"))
     }
 }
 
 #[cfg(not(windows))]
-fn apply_backdrop(_hwnd: isize) -> Result<(), String> {
+fn apply_backdrop(_hwnd: isize) -> Result<GlassPath, String> {
     // No DWM here. The caller logs this as the flat path, never as acrylic.
     Err("no DWM on this platform".to_string())
 }
@@ -6749,7 +6849,7 @@ impl App {
                     // why. Without it a window that never got its glass is
                     // indistinguishable from one that did and was painted flat.
                     event("glass", match &result {
-                        Ok(()) => serde_json::json!({"path": "acrylic", "hwnd": h}),
+                        Ok(path) => serde_json::json!({"path": path.name(), "hwnd": h}),
                         Err(code) => serde_json::json!({"path": "flat_solid", "error": code, "hwnd": h}),
                     });
                 }
@@ -8556,7 +8656,7 @@ impl App {
                 .into(),
         );
         col.push(
-            container(say_colored(get("title"), 20.0, Color::WHITE))
+            container(say_colored(get("title"), 12.5, Color::from_rgb(0.70, 0.71, 0.73)))
                 .width(Length::Fill)
                 .align_x(self.align())
                 .into(),
@@ -8675,11 +8775,21 @@ impl App {
         }
         if col.is_empty() {
             col.push(
-                container(say_colored(&self.t("التقارير", "Reports"), 20.0, Color::WHITE))
+                container(say_colored(&self.t("التقارير", "Reports"), 12.5, Color::from_rgb(0.70, 0.71, 0.73)))
                     .width(Length::Fill)
                     .align_x(self.align())
                     .into(),
             );
+            // The frame carries one short line under the title: what the page holds.
+            col.push(self.side(say_colored(
+                &format!(
+                    "{} {}",
+                    self.reports.len(),
+                    self.t("تقارير محفوظة", "saved reports")
+                ),
+                10.5,
+                DIM,
+            )));
             if self.reports.is_empty() {
                 col.push(Space::new().height(14.0).into());
                 col.push(
@@ -8777,6 +8887,17 @@ impl App {
             format!("{} UTC", stamp(&self.core_synced))
         };
         let head = row![
+            // The two views the frame's centre has no room for: the record and the
+            // history sit at the head's own end, and the centre keeps only 3D/2D.
+            self.seg_icon(render2d::Glyph::Slides, Msg::CoreProfile, self.core_profile, 26.0),
+            Space::new().width(4.0),
+            self.seg_icon(
+                render2d::Glyph::Clock,
+                Msg::CoreClock,
+                !self.core_profile && self.core_hist,
+                26.0
+            ),
+            Space::new().width(10.0),
             say_colored(&self.t("آخر مزامنة", "last sync"), 10.5, DIM),
             Space::new().width(6.0),
             say_colored(&when, 10.5, Color::from_rgba(1.0, 1.0, 1.0, 0.62)),
@@ -8928,10 +9049,16 @@ impl App {
         // s5: 152 wide, 32 tall, radius 16, padding 3, gap 2. From the right the
         // order reads 2D · 3D · clock · record; the row runs left to right, so
         // the record sits first here.
+        // One capsule, two halves, the chosen half filled - the frame's control.
+        // It used to hold four: the record and the history now sit at the head's
+        // end, so the middle reads as the frame's own 3D/2D switch.
         const H: f32 = 32.0;
         const SEG_H: f32 = 26.0;
-        let k = self.core_seg.v().clamp(0.0, 3.0);
-        let (ix, iw) = Self::seg_geom(k);
+        const SEG_W: f32 = 42.0;
+        let on2 = !self.core_profile && !self.core_hist && self.model.mode == model_view::Mode::Plan;
+        let on3 = !self.core_profile && !self.core_hist && !on2;
+        let k = if on2 { 1.0 } else { 0.0 };
+        let (ix, iw) = (3.0 + k * (SEG_W + 2.0), SEG_W);
         let indicator = row![
             Space::new().width(Length::Fixed(ix)),
             container(Space::new().width(Length::Fixed(iw)).height(Length::Fixed(SEG_H)))
@@ -8946,31 +9073,25 @@ impl App {
         .height(Length::Fill)
         .align_y(Alignment::Center);
 
-        let on_profile = self.core_profile;
-        let on_hist = !self.core_profile && self.core_hist;
-        let on3 = !self.core_profile && !self.core_hist && self.model.mode == model_view::Mode::Three;
-        let on2 = !self.core_profile && !self.core_hist && self.model.mode == model_view::Mode::Plan;
         let labels = row![
-            self.seg_icon(render2d::Glyph::Slides, Msg::CoreProfile, on_profile, 30.0),
-            self.seg_icon(render2d::Glyph::Clock, Msg::CoreClock, on_hist, 30.0),
             self.seg_text(
                 "3D",
                 Msg::Model(model_view::Msg::Mode(model_view::Mode::Three)),
                 on3,
-                40.0
+                SEG_W
             ),
             self.seg_text(
                 "2D",
                 Msg::Model(model_view::Msg::Mode(model_view::Mode::Plan)),
                 on2,
-                40.0
+                SEG_W
             ),
         ]
         .height(Length::Fill)
         .align_y(Alignment::Center)
         .spacing(2.0);
         container(Stack::with_children(vec![indicator.into(), labels.into()]))
-            .width(Length::Fixed(152.0))
+            .width(Length::Fixed(3.0 * 2.0 + SEG_W * 2.0 + 2.0))
             .height(Length::Fixed(H))
             .padding(3)
             .style(|_t: &Theme| container::Style {
@@ -11165,9 +11286,13 @@ fn field_val(v: &serde_json::Value) -> String {
                     String::new(),
                 ),
                 Space::new().height(10).into(),
-                line(self.t("توكنز اليوم", "tokens today"), dash.clone(), no_usage.clone()),
+                line(self.t("توكنز اليوم", "tokens today"), dash.clone(), String::new()),
                 Space::new().height(10).into(),
-                line(self.t("تكلفة تقديرية", "estimated cost"), dash, no_usage),
+                line(self.t("تكلفة تقديرية", "estimated cost"), dash, String::new()),
+                Space::new().height(8).into(),
+                // Said once, for both figures: the same sentence under two rows read
+                // as two separate problems.
+                say_colored(&no_usage, 9.0, Color::from_rgba(1.0, 1.0, 1.0, 0.34)).into(),
             ])
             .spacing(0)
             .width(Length::Fill)
@@ -11176,11 +11301,7 @@ fn field_val(v: &serde_json::Value) -> String {
         .width(Length::Fixed(440.0))
         .height(Length::Shrink)
         .padding(iced::Padding { top: 14.0, right: 14.0, bottom: 14.0, left: 14.0 })
-        .style(|_t: &Theme| container::Style {
-            background: Some(Background::Color(hex(0x19, 0x1B, 0x20))),
-            border: Border { radius: 14.0.into(), ..Default::default() },
-            ..Default::default()
-        }));
+        .style(card));
 
         vec![
             // The usage panel is the first child so it is measured first: a Fill
@@ -11205,8 +11326,8 @@ fn field_val(v: &serde_json::Value) -> String {
         // screen says so instead of pretending the arena is ready to judge.
         items.push(self.side(say_colored(
             &self.t(
-                "الساحة متوقفة في النسخة دي: إصلاح الحكم المنافس لسه ماوصلش، وساحة بتقدر تحكم لنفسها أسوأ من ساحة مقفولة.",
-                "Arena is disabled in this build: the contestant-judge fix is not in yet, and an arena that can award itself the win is worse than a closed one.",
+                "الساحة متوقفة في النسخة دي: الحكم لسه مش مضمون، وساحة بتحكم لنفسها أسوأ من ساحة مقفولة.",
+                "Arena is off in this build: judging is not trustworthy yet, and an arena that can award itself the win is worse than a closed one.",
             ),
             11.0,
             WARN,
@@ -11731,8 +11852,12 @@ fn field_val(v: &serde_json::Value) -> String {
                         .padding([4, 10])
                         .style(ghost_glass)
                         .on_press(Msg::EngineStart)
+                        .into()
                 } else {
-                    button(say("", 11.5))
+                    // An unstyled button falls back to the theme's primary fill, so
+                    // an empty one drew as a solid blue tile in the middle of the
+                    // bar. Nothing is drawn when the engine is up.
+                    Element::from(Space::new().width(0).height(0))
                 },
                 if self.log_engine_down {
                     say_colored(&ltr("data/engine.out.log"), 9.5, Color::from_rgba(1.0, 1.0, 1.0, 0.40))
@@ -12174,7 +12299,6 @@ fn field_val(v: &serde_json::Value) -> String {
                 .style(flat_icon)
                 .on_press(Msg::OpenUrl(UPDATE_FEED.to_string()))
                 .into(),
-            say_colored(&ltr(UPDATE_FEED), 8.5, Color::from_rgba(1.0, 1.0, 1.0, 0.34)).into(),
         ];
         if !detail.is_empty() {
             upd_col.push(say_colored(&ltr(&detail), 9.5, Color::from_rgba(1.0, 1.0, 1.0, 0.45)).into());
@@ -12313,9 +12437,12 @@ fn field_val(v: &serde_json::Value) -> String {
             row![
                 say_colored(
                     &format!(
-                        "{} × {} {}",
-                        self.prefs.width.round() as i64,
-                        self.prefs.height.round() as i64,
+                        "{} {}",
+                        ltr(&format!(
+                            "{} × {}",
+                            self.prefs.width.round() as i64,
+                            self.prefs.height.round() as i64
+                        )),
                         self.t("بكسل", "px")
                     ),
                     12.0,
@@ -12331,7 +12458,9 @@ fn field_val(v: &serde_json::Value) -> String {
             .align_y(Alignment::Center)
             .into(),
         ));
-        vec![
+        // The page is one column 900 wide, centred in the content box, as the
+        // approved frame has it: the card's left edge is not the content box's.
+        vec![container(
             container(
                 Column::with_children(grid)
                     .spacing(10)
@@ -12340,9 +12469,11 @@ fn field_val(v: &serde_json::Value) -> String {
             )
             .width(Length::Fill)
             .padding(iced::Padding { top: 12.0, right: 16.0, bottom: 12.0, left: 16.0 })
-            .style(card_soft)
-            .into(),
-        ]
+            .style(card_soft),
+        )
+        .width(Length::Fixed(900.0))
+        .center_x(Length::Fill)
+        .into()]
     }
 
     fn cal_view(&self) -> Element<'_, Msg> {
@@ -12946,7 +13077,7 @@ fn field_val(v: &serde_json::Value) -> String {
         // pages and two lights: the chat owns tab 0, the workspace owns tab 9. These
         // are the old rail's own triples - the icon index and the tab id are
         // different numbers.
-        let rows: [(String, rail::Icon, usize, bool); 8] = [
+        let rows: [(String, rail::Icon, usize, bool); 9] = [
             (self.t("المحادثة", "Chat"), rail::Icon::Chat, 0, true),
             (self.t("مساحة العمل", "Workspace"), rail::Icon::Grid, 9, true),
             (self.t("النواة", "Core"), rail::Icon::Core, 8, true),
@@ -12955,6 +13086,7 @@ fn field_val(v: &serde_json::Value) -> String {
             (self.t("الساحة", "Arena"), rail::Icon::Cols, 2, true),
             (self.t("السجل", "Logs"), rail::Icon::Log, 3, true),
             (self.t("الإعدادات", "Settings"), rail::Icon::Sliders, 4, true),
+            (self.t("حول", "About"), rail::Icon::Info, 6, true),
         ];
         let q = self.rail_q.trim().to_lowercase();
         let mut items: Vec<rail::Item> = Vec::new();
@@ -12976,15 +13108,17 @@ fn field_val(v: &serde_json::Value) -> String {
             selected: selected.unwrap_or(usize::MAX),
             query: self.rail_q.clone(),
             rtl,
+            account: String::from("amr"),
         };
-        // The panel is 348 wide, measured off his still: the rail's own content is
-        // narrower and would otherwise size the glass to itself.
+        // The panel is rail::BOX_W wide, measured off the approved frame: the rail's
+        // own content is narrower and would otherwise size the glass to itself.
         container(unit.view().map(move |m| match m {
             rail::Msg::Select(i) => Msg::Tab(*tabs.get(i).unwrap_or(&0)),
             rail::Msg::Query(q) => Msg::RailQuery(q),
             rail::Msg::Close => Msg::PanelToggle,
+            rail::Msg::Quit => Msg::Close,
         }))
-        .width(Length::Fixed(348.0))
+        .width(Length::Fixed(rail::BOX_W))
         .height(Length::Shrink)
         .into()
     }
@@ -13035,11 +13169,13 @@ fn field_val(v: &serde_json::Value) -> String {
                 selected: self.rail.selected,
                 query: self.rail.query.clone(),
                 rtl: self.rail.rtl,
+                account: String::from("amr"),
             };
             let placed = container(unit.view().map(|m| match m {
                 rail::Msg::Select(_) => Msg::Tab(0),
                 rail::Msg::Query(q) => Msg::RailQuery(q),
                 rail::Msg::Close => Msg::PanelToggle,
+                rail::Msg::Quit => Msg::Close,
             }))
             .width(Length::Fill)
             .height(Length::Fill)
@@ -13195,8 +13331,10 @@ fn field_val(v: &serde_json::Value) -> String {
         // as the reference frames do. The rail says where you are; the page says
         // what it holds.
         let head: Option<(&str, &str)> = match self.tab {
-            // The chat is the one page with no title: it is where you are by default.
-            0 | 9 => None,
+            // The chat names itself too, in the frame's own small grey: it is the
+            // page you land on, but it is not a page without a name.
+            0 => Some(("المحادثة", "")),
+            9 => None,
             1 => Some((
                 "المفاتيح",
                 "المفاتيح المتصلة · البحث في المزوّدين · المحلي",
@@ -13209,7 +13347,8 @@ fn field_val(v: &serde_json::Value) -> String {
             _ => Some(("الإعدادات", "")),
         };
         if let Some((title, desc)) = head {
-            let mut head_col: Vec<Element<'_, Msg>> = vec![say(title, 20.0).into()];
+            let mut head_col: Vec<Element<'_, Msg>> =
+                vec![say_colored(title, 12.5, Color::from_rgb(0.70, 0.71, 0.73)).into()];
             if !desc.is_empty() {
                 head_col.push(Space::new().height(2).into());
                 head_col.push(say_colored(desc, 10.5, DIM).into());
@@ -13328,7 +13467,7 @@ fn field_val(v: &serde_json::Value) -> String {
         // right 24, top 60, bottom 24. The card slides in as the rail comes out.
         // Measured off his stills at 1600x1000: 22 margin, a 348 rail, a 10 gap,
         // and the content panel to 1578. The panels float; the window is the glass.
-        let rail_w = 348.0 * ease(self.panel_k.v);
+        let rail_w = rail::BOX_W * ease(self.panel_k.v);
         let card_left = 22.0 + rail_w;
         let card_w = (win_w - 22.0 - card_left).max(1.0);
         let card_h = (win_h - 22.0 - 22.0).max(1.0);
@@ -13494,7 +13633,7 @@ fn field_val(v: &serde_json::Value) -> String {
             let rail = container(self.side_panel())
                 // The panel's own rect: 348 wide, its content's height, floating
                 // 22 in from the window's edge.
-                .width(Length::Fixed(22.0 + 348.0))
+                .width(Length::Fixed(22.0 + rail::BOX_W))
                 .height(Length::Shrink)
                 .align_x(Alignment::Start)
                 .align_y(Alignment::Start)

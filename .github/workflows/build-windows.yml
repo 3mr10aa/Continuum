@@ -673,23 +673,48 @@ jobs:
           $backdrop = Start-Process -FilePath (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe') -ArgumentList '-NoProfile','-STA','-ExecutionPolicy','Bypass','-File',"`"$backdropPs`"" -PassThru
           Start-Sleep -Seconds 3
 
-          # The app, the way a person opens it.
-          $vbs = Join-Path $dir 'Continuum.vbs'
-          $w = Start-Process -FilePath (Join-Path $env:WINDIR 'System32\wscript.exe') -ArgumentList "`"$vbs`"" -PassThru
+          # The engine, then the shell with its own output kept: the shell says which path it
+          # took for the glass, and that line is half the evidence. The shortcut path is already
+          # proven by the step above; this one is the same binary, started so its words survive.
+          $env:CONTINUUM_DATA_DIR             = Join-Path $dir 'data'
+          $env:CONTINUUM_API_SESSION_PATH     = Join-Path $dir 'data\session.json'
+          $env:CONTINUUM_KEY_STORE_DIR        = Join-Path $dir 'data\secrets'
+          $env:CONTINUUM_WORKSPACE_ROOTS      = Join-Path $dir 'workspace'
+          $env:CONTINUUM_ALLOW_FILE_WRITES    = '1'
+          $env:CONTINUUM_ALLOW_PLAINTEXT_KEYS = '1'
+          $session = Join-Path $dir 'data\session.json'
+          Remove-Item $session -Force -ErrorAction SilentlyContinue
+          $eng = Start-Process -FilePath (Join-Path $dir 'py\python.exe') -ArgumentList '-m','continuum_mcp','--api-only' -WorkingDirectory $dir -PassThru -RedirectStandardOutput (Join-Path $shots 'engine.out.log') -RedirectStandardError (Join-Path $shots 'engine.err.log')
+          $deadline = (Get-Date).AddSeconds(120)
+          while (-not (Test-Path $session) -and (Get-Date) -lt $deadline -and -not $eng.HasExited) { Start-Sleep -Seconds 2 }
+          if (-not (Test-Path $session)) {
+            Write-Host 'the engine did not publish a session, so no screenshot was taken'
+            Stop-Process -Id $backdrop.Id -Force -ErrorAction SilentlyContinue
+            Stop-Process -Id $eng.Id -Force -ErrorAction SilentlyContinue
+            exit 0
+          }
+          $env:PROTO_SESSION = $session
+          $env:PROTO_OPAQUE = '1'
+          $glassLog = Join-Path $shots 'shell-stdout.log'
+          $sh = Start-Process -FilePath (Join-Path $dir 'shell\continuum-shell.exe') -WorkingDirectory $dir -PassThru -RedirectStandardOutput $glassLog -RedirectStandardError (Join-Path $shots 'shell-stderr.log')
           $deadline = (Get-Date).AddSeconds(120)
           $shellProc = $null
           while ((Get-Date) -lt $deadline) {
-            $shellProc = Get-Process -Name 'continuum-shell' -ErrorAction SilentlyContinue | Select-Object -First 1
+            $shellProc = Get-Process -Id $sh.Id -ErrorAction SilentlyContinue
             if ($shellProc -and $shellProc.MainWindowHandle -ne 0) { break }
+            if ($sh.HasExited) { break }
             Start-Sleep -Seconds 2
           }
           if (-not $shellProc -or $shellProc.MainWindowHandle -eq 0) {
             Write-Host 'no app window appeared, so no screenshot was taken'
+            Get-Content $glassLog -ErrorAction SilentlyContinue | Select-Object -Last 20 | ForEach-Object { Write-Host "  $_" }
             Stop-Process -Id $backdrop.Id -Force -ErrorAction SilentlyContinue
-            Stop-Process -Id $w.Id -Force -ErrorAction SilentlyContinue
+            Stop-Process -Id $eng.Id -Force -ErrorAction SilentlyContinue
             exit 0
           }
           Start-Sleep -Seconds 3
+          Write-Host '--- what the shell said about the glass:'
+          Get-Content $glassLog -ErrorAction SilentlyContinue | Where-Object { $_ -match 'glass|accent|blur|transparent|composition|opaque' } | ForEach-Object { Write-Host "  $_" }
 
           Add-Type -Namespace Win -Name Api -MemberDefinition '
             [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool repaint);
@@ -734,8 +759,8 @@ jobs:
 
           Stop-Process -Id $shellProc.Id -Force -ErrorAction SilentlyContinue
           Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir) } | Stop-Process -Force -ErrorAction SilentlyContinue
+          Stop-Process -Id $eng.Id -Force -ErrorAction SilentlyContinue
           Stop-Process -Id $backdrop.Id -Force -ErrorAction SilentlyContinue
-          Stop-Process -Id $w.Id -Force -ErrorAction SilentlyContinue
           Write-Host "screenshots are from this CI runner session, not from a person's machine"
           exit 0
 
