@@ -3292,9 +3292,17 @@ static LEGACY_CLEANUP_ERROR: std::sync::OnceLock<String> = std::sync::OnceLock::
 /// {app}\data\secrets belongs to the engine.
 fn clean_legacy_shell_credentials() -> std::io::Result<()> {
     let prefs = prefs_path();
-    let data = prefs.with_file_name("data");
-    let mut paths = vec![data.join("keys.bin"), data.join("keys.bin.tmp"),
-                         data.join("data").join("keys.bin"), data.join("data").join("keys.bin.tmp"),
+    // The launch method must not decide which file is deleted. The launcher sets
+    // PROTO_PREFS to {app}\data\prefs.json, so deriving the folder from it lands on
+    // {app}\data\data and never reaches {app}\data\keys.bin. session_path() is the
+    // one location both launch methods share: {app}\data with the launcher,
+    // %LOCALAPPDATA%\Continuum without it. Its parent holds both layouts.
+    let base = session_path()
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| prefs.with_file_name("data"));
+    let mut paths = vec![base.join("keys.bin"), base.join("keys.bin.tmp"),
+                         base.join("data").join("keys.bin"), base.join("data").join("keys.bin.tmp"),
                          prefs.with_extension("json.tmp")];
     paths.dedup();
     for path in paths {
@@ -4861,7 +4869,11 @@ fn spawn_chat(stream: Arc<Mutex<Stream>>, sess: Session, body: serde_json::Value
                     .unwrap_or(0);
                 // A refused request is read, not guessed: the platform's own code
                 // decides what the person is told.
-                let msg = if code == "model_required" {
+                let msg = if code == "no_verified_key" {
+                    String::from(
+                        "مفيش مفتاح اتأكد إنه شغال لسه، فمش هبعت لمزوّد من غير ما أعرف. افتح المفاتيح، دوس تحقق على مزوّد، وبعدها ابعت تاني.",
+                    )
+                } else if code == "model_required" {
                     if configured == 0 {
                         String::from(
                             "المحرك رفض الطلب: مفيش مزوّد مهيّأ. سجّل مفتاح من تبويب المفاتيح، وبعدها اختار النموذج.",
@@ -5399,12 +5411,21 @@ mod dwm {
     }
 }
 
+/// Whether the DWM glass was actually applied, and why not when it was not.
+/// One place records it, and the run log carries the answer: a window that fell
+/// back must say so, because a flat window and a broken window look alike.
+static GLASS: std::sync::OnceLock<(bool, String)> = std::sync::OnceLock::new();
+
+fn glass_applied() -> bool {
+    GLASS.get().map(|(ok, _)| *ok).unwrap_or(false)
+}
+
 /// Apply the acrylic backdrop. Called once the window exists and again after a
 /// resize or maximise, because DWM resets the frame extent on those.
 #[cfg(windows)]
-fn apply_backdrop(hwnd: isize) {
+fn apply_backdrop(hwnd: isize) -> bool {
     if hwnd == 0 {
-        return;
+        return false;
     }
     unsafe {
         let one: i32 = 1;
@@ -5441,11 +5462,15 @@ fn apply_backdrop(hwnd: isize) {
         if let Some(swca) = dwm::set_window_composition_attribute() {
             swca(hwnd, &mut data);
         }
+        true
     }
 }
 
 #[cfg(not(windows))]
-fn apply_backdrop(_hwnd: isize) {}
+fn apply_backdrop(_hwnd: isize) -> bool {
+    // No DWM here. The caller logs this as the flat path, never as acrylic.
+    false
+}
 
 fn app_icon() -> iced::window::Icon {
     // The user's own program icon (app-icon-256.png), 256x256 RGBA, unmodified.
@@ -5454,7 +5479,21 @@ fn app_icon() -> iced::window::Icon {
 }
 
 fn dark_theme(_app: &App) -> Theme {
-    Theme::Dark
+    // The window's own background is transparent, not the theme's dark fill: iced
+    // clears the surface with the palette's background, and an opaque clear is what
+    // stood between the DWM acrylic and the screen. Every surface inside the app
+    // still paints its own colour and its own alpha, so the layout is untouched.
+    Theme::custom(
+        "continuum",
+        iced::theme::Palette {
+            background: Color::TRANSPARENT,
+            text: Color::from_rgba(0.95, 0.93, 0.90, 1.0),
+            primary: Color::from_rgba(0.36, 0.62, 0.98, 1.0),
+            success: Color::from_rgba(0.42, 0.78, 0.55, 1.0),
+            warning: Color::from_rgba(0.95, 0.75, 0.35, 1.0),
+            danger: Color::from_rgba(0.92, 0.42, 0.42, 1.0),
+        },
+    )
 }
 
 /// A seeded transcript, for photographing a page that has content in it.
@@ -6392,12 +6431,6 @@ impl App {
                             callable
                         );
                         self.providers = list;
-                        if self.save_waiting && self.sess.is_some() {
-                            self.save_waiting = false;
-                            if let Some((id, key, _)) = &self.pending_save {
-                                return Task::perform(do_save(id.clone(), key.clone()), Msg::KeySaved);
-                            }
-                        }
                     }
                     Err(e) => {
                         self.sess = None;
@@ -6566,13 +6599,15 @@ impl App {
                     }
                     Err(SaveKeyError::Offline) => {
                         self.sess = None;
-                        self.save_waiting = true;
+                        self.save_waiting = false;
                         let message = self.t("ما اتحفظش. المحرّك مش بيرد. دوس إضافة تاني لما يشتغل.", "Not saved. The engine is not answering. Press Add again once it runs.");
-                        // The row carries this one. Leaving it in keyline as well
-                        // redraws it at the panel the moment a retry clears
-                        // save_waiting, which is the same sentence twice.
-                        if let Some((id, _, _)) = &self.pending_save {
-                            self.key_err = Some((id.clone(), message.clone()));
+                        // Nothing is left in flight. The draft goes back into the field
+                        // and the row says the save did not happen, so the next press on
+                        // Add is a real attempt instead of a silent no-op.
+                        if let Some((id, key, legacy)) = self.pending_save.take() {
+                            if legacy { self.keyin = key; }
+                            else { self.key_draft = Some((id.clone(), key)); }
+                            self.key_err = Some((id, message));
                         }
                         self.keyline = String::new();
                     }
@@ -6692,7 +6727,18 @@ impl App {
                 _ => {}
                 }
             }
-            Msg::Hwnd(h) => apply_backdrop(h),
+            Msg::Hwnd(h) => {
+                let ok = apply_backdrop(h);
+                if GLASS.set((ok, String::new())).is_ok() {
+                    // One explicit line every run: applied, or the flat fallback.
+                    // Without it a window that never got its glass is indistinguishable
+                    // from one that did and was painted flat.
+                    event("glass", serde_json::json!({
+                        "path": if ok { "acrylic" } else { "flat_fallback" },
+                        "hwnd": h,
+                    }));
+                }
+            }
             Msg::TestDone(res) => {
                 self.busy = false;
                 self.testline = match res {
@@ -7578,22 +7624,6 @@ impl App {
                 if text.is_empty() || self.chat_busy {
                     return Task::none();
                 }
-                if self.prefs.provider.trim().is_empty() || self.prefs.model.trim().is_empty() {
-                    self.msgs.push(Bubble {
-                        mine: false,
-                        text: String::from(
-                            "مفيش مزوّد افتراضي محفوظ. اختار مزوّد ونموذج من الإعدادات الأول.",
-                        ),
-                        failed: true,
-                        streaming: false,
-                        files: Vec::new(),
-                        model: String::new(),
-                        at: String::new(),
-                        tokens: 0,
-                    ..Default::default()
-                    });
-                    return Task::none();
-                }
                 let files = match build_attachments(&self.att) {
                     Ok(f) => f,
                     Err(e) => {
@@ -7653,17 +7683,22 @@ impl App {
                 if let Some(brief) = self.model_brief() {
                     messages.insert(0, serde_json::json!({ "role": "system", "content": brief }));
                 }
-                let body = serde_json::json!({
-                    "model": {
-                        "provider": self.prefs.provider,
-                        "base_url": self.prefs.base_url,
-                        "model": self.prefs.model,
-                        "keyless": self.prefs.keyless
-                    },
+                // A model goes in the request only when the person named one. Empty
+                // settings mean automatic: the engine chooses and says which. Sending
+                // empty strings made a working app look like a refused one.
+                let mut body = serde_json::json!({
                     "messages": messages,
                     "attachments": files,
                     "session_id": self.session_id
                 });
+                if !self.prefs.provider.trim().is_empty() && !self.prefs.model.trim().is_empty() {
+                    body["model"] = serde_json::json!({
+                        "provider": self.prefs.provider,
+                        "base_url": self.prefs.base_url,
+                        "model": self.prefs.model,
+                        "keyless": self.prefs.keyless
+                    });
+                }
                 self.chat_busy = true;
                 self.attach_err.clear();
                 match load_session() {
@@ -8717,7 +8752,7 @@ impl App {
                     .unwrap_or_default();
                 ltr(&stem)
             }
-            None => self.t("مفيش نموذج", "no model"),
+            None => self.t("مفيش ملف موديل مفتوح", "no model file open"),
         };
         // The stamp is UTC and says so: the shell has no timezone of its own,
         // and a local time it guessed would be wrong twice a year.
@@ -12006,11 +12041,11 @@ fn field_val(v: &serde_json::Value) -> String {
         provider_ids.sort();
         let source = self.model_source.as_ref().or_else(|| provider_ids.iter().find(|id| *id == &self.prefs.provider));
         let provider_picker = iced::widget::pick_list(provider_ids.clone(), source.cloned(), Msg::ModelProvider)
-            .placeholder(self.t("اختار مزوّد", "Choose a provider"))
+            .placeholder(self.t("تلقائي — سيبها فاضية", "Automatic — leave empty"))
             .width(Length::Fixed(150.0));
         let selected_model = (source == Some(&self.prefs.provider) && !self.prefs.model.is_empty()).then(|| self.prefs.model.clone());
         let picker = iced::widget::pick_list(self.model_choices.clone(), selected_model, Msg::ModelName)
-            .placeholder(self.t("اختار موديل", "Choose a model"))
+            .placeholder(self.t("تلقائي — سيبها فاضية", "Automatic — leave empty"))
             .width(Length::Fixed(290.0));
         let mut control = column![row![provider_picker, picker].spacing(8)].spacing(4);
         if let Some(id) = source {
@@ -12025,7 +12060,7 @@ fn field_val(v: &serde_json::Value) -> String {
         } else if provider_ids.is_empty() {
             control = control.push(say(&self.t("ضيف مفتاح لمزوّد الأول", "Save a provider key first"), 11.0));
         }
-        grid.push(line_row(self.t("الموديل الافتراضي", "Default model"), control.into()));
+        grid.push(line_row(self.t("تجاوز يدوي (اختياري)", "Manual override (optional)"), control.into()));
 
         grid.push(hairline(0.06));
 
@@ -13426,7 +13461,14 @@ fn field_val(v: &serde_json::Value) -> String {
         // sharp and baked layers stay built but are not pushed.
         // The photograph is not pushed: the page's own fill is the window. The
         // content container is what carries the page, so it is pushed as before.
-        let _ = &sharp;
+        // A transparent window with no acrylic behind it renders black on Windows,
+        // and a black window is worse than a photograph. So the baked image is the
+        // fallback exactly there: transparent window, no DWM glass. An opaque window
+        // (PROTO_OPAQUE, the test harness) keeps its own flat fill and needs neither.
+        let transparent = std::env::var("PROTO_OPAQUE").is_err();
+        if transparent && !glass_applied() {
+            layers.push(sharp);
+        }
         layers.push(card.into());
         // The band, over the card: it is the window's strip, so it is a layer of
         // the window, not a child of the padded card.
