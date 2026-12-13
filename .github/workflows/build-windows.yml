@@ -1462,14 +1462,6 @@ jobs:
             $g.Dispose()
             $bmp.Dispose()
           }
-          function Save-Window([string]$path) {
-            $bmp = New-Object System.Drawing.Bitmap(640, 480)
-            $g = [System.Drawing.Graphics]::FromImage($bmp)
-            $g.CopyFromScreen(200, 140, 0, 0, $bmp.Size)
-            $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
-            $g.Dispose()
-            $bmp.Dispose()
-          }
           $session = Join-Path $dir 'data\session.json'
           Remove-Item $session -Force -ErrorAction SilentlyContinue
           $env:CONTINUUM_DATA_DIR             = Join-Path $dir 'data'
@@ -1545,17 +1537,16 @@ jobs:
             }
             [void][Win.Tab]::SetWindowPos($proc.MainWindowHandle, $HWND_TOPMOST, 200, 140, 640, 480, $SWP_SHOWWINDOW)
             Start-Sleep -Seconds 3
+            # The whole desktop, with the window sitting on it, not a crop of the window: the
+            # backdrop around all four edges is what shows the window's real size, its edges
+            # and whether it is transparent. The window is placed, never maximised.
             $path = Join-Path $shots ("tab-{0}.png" -f $t.name)
-            Save-Window $path
+            Save-Screen $path
             Write-Host ("saved {0} (tab {1}, {2} bytes)" -f $path, $t.id, (Get-Item $path).Length)
             # The same two points the glass check reads, on the light backdrop: a pixel inside
-            # the window and a pixel beside it, both read off a full-screen capture because the
-            # saved picture is the window alone. If the window showed what is behind it, the two
+            # the window and a pixel beside it. If the window showed what is behind it, the two
             # would be the same light shade; if they differ, the window paints its own surface.
-            $full = Join-Path $env:RUNNER_TEMP ("full-{0}.png" -f $t.name)
-            Save-Screen $full
-            Write-Host ("  tab {0}: inside the window {1} | beside the window on the backdrop {2}" -f $t.name, (Get-Pixel $full 400 300), (Get-Pixel $full 60 300))
-            Remove-Item $full -Force -ErrorAction SilentlyContinue
+            Write-Host ("  tab {0}: inside the window {1} | beside the window on the backdrop {2}" -f $t.name, (Get-Pixel $path 400 300), (Get-Pixel $path 60 300))
             Stop-Process -Id $sh.Id -Force -ErrorAction SilentlyContinue
             Start-Sleep -Seconds 1
           }
