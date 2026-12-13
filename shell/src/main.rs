@@ -5804,10 +5804,16 @@ fn box_blur(px: &mut [u8], w: usize, h: usize, r: usize) {
             }
             for x in 0..w {
                 tmp[(y * w + x) * 4 + c] = (sum / span) as u8;
-                let out = (x + r + 1).min(w - 1);
-                let into = x.saturating_sub(r);
-                sum += px[(y * w + out) * 4 + c] as u32;
-                sum -= px[(y * w + into) * 4 + c] as u32;
+                // Slide the window to x+1: a pixel joins at the right if there is
+                // one, and leaves at the left only once the window has actually
+                // passed it. Subtracting before that point drives the sum under
+                // zero, and a u32 underflow is what turned the backdrop black.
+                if x + r + 1 < w {
+                    sum += px[(y * w + x + r + 1) * 4 + c] as u32;
+                }
+                if x >= r {
+                    sum -= px[(y * w + x - r) * 4 + c] as u32;
+                }
             }
         }
     }
@@ -5820,10 +5826,12 @@ fn box_blur(px: &mut [u8], w: usize, h: usize, r: usize) {
             }
             for y in 0..h {
                 px[(y * w + x) * 4 + c] = (sum / span) as u8;
-                let out = (y + r + 1).min(h - 1);
-                let into = y.saturating_sub(r);
-                sum += tmp[(out * w + x) * 4 + c] as u32;
-                sum -= tmp[(into * w + x) * 4 + c] as u32;
+                if y + r + 1 < h {
+                    sum += tmp[((y + r + 1) * w + x) * 4 + c] as u32;
+                }
+                if y >= r {
+                    sum -= tmp[((y - r) * w + x) * 4 + c] as u32;
+                }
             }
         }
     }
