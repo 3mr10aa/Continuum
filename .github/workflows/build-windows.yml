@@ -177,11 +177,11 @@ jobs:
           }
           Write-Host "the previous release's setup is $size bytes"
           New-Item -ItemType Directory -Force -Path build | Out-Null
-          $wrongSize = @{ version = '0.2.4'; platforms = @{ 'windows-x86_64' = @{ url = $url; sha256 = ('a' * 64); size = ($size + 1) } } } | ConvertTo-Json -Depth 6
+          $wrongSize = @{ version = '0.2.5'; platforms = @{ 'windows-x86_64' = @{ url = $url; sha256 = ('a' * 64); size = ($size + 1) } } } | ConvertTo-Json -Depth 6
           [System.IO.File]::WriteAllText((Join-Path (Get-Location) 'build/mismatch-size.json'), $wrongSize, [System.Text.UTF8Encoding]::new($false))
           python installer/sign-manifest.py --key build/signing-key.pem --manifest build/mismatch-size.json --out build/mismatch-size.json.sig
           if ($LASTEXITCODE -ne 0) { throw "the wrong-size manifest could not be signed (exit $LASTEXITCODE)" }
-          $wrongSha = @{ version = '0.2.4'; platforms = @{ 'windows-x86_64' = @{ url = $url; sha256 = ('a' * 64); size = $size } } } | ConvertTo-Json -Depth 6
+          $wrongSha = @{ version = '0.2.5'; platforms = @{ 'windows-x86_64' = @{ url = $url; sha256 = ('a' * 64); size = $size } } } | ConvertTo-Json -Depth 6
           [System.IO.File]::WriteAllText((Join-Path (Get-Location) 'build/mismatch-sha.json'), $wrongSha, [System.Text.UTF8Encoding]::new($false))
           python installer/sign-manifest.py --key build/signing-key.pem --manifest build/mismatch-sha.json --out build/mismatch-sha.json.sig
           if ($LASTEXITCODE -ne 0) { throw "the wrong-sha256 manifest could not be signed (exit $LASTEXITCODE)" }
