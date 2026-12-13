@@ -4712,7 +4712,45 @@ fn api_slow_inner(
     }
 }
 
-async fn do_arena(models: Vec<serde_json::Value>, request: String) -> Result<serde_json::Value, String> {
+/// The arena's entrants. The engine is meant to choose the model, and the arena
+/// endpoint takes a list of fully named specs, so the shell resolves one id per
+/// provider from that provider's own model list and records that it did: this is
+/// a fallback, and the line it writes says so.
+async fn do_arena(
+    ready: Vec<(String, String, String)>,
+    count: usize,
+    request: String,
+) -> Result<serde_json::Value, String> {
+    let mut models: Vec<serde_json::Value> = Vec::new();
+    let mut missing: Vec<String> = Vec::new();
+    for (id, name, base_url) in ready.into_iter().take(count) {
+        match fetch_provider_models(id.clone()).await {
+            Ok(list) if !list.is_empty() => {
+                models.push(serde_json::json!({
+                    "name": name,
+                    "provider": id,
+                    "base_url": base_url,
+                    "model": list[0],
+                    "keyless": false
+                }));
+            }
+            _ => missing.push(name),
+        }
+    }
+    if !missing.is_empty() {
+        return Err(format!(
+            "مفيش قايمة موديلات من: {}",
+            missing.join(" · ")
+        ));
+    }
+    // One line every run: which model id was sent for each provider, and why.
+    event(
+        "arena_models",
+        serde_json::json!({
+            "note": "first listed model per provider; the engine is meant to choose",
+            "models": models.iter().map(|m| m["model"].clone()).collect::<Vec<_>>(),
+        }),
+    );
     let join = tokio::task::spawn_blocking(move || {
         let s = load_session()?;
         let body = serde_json::json!({
@@ -7558,22 +7596,18 @@ impl App {
                     );
                     return Task::none();
                 }
-                let mut models = Vec::new();
-                for p in ready.iter().take(self.arena_count) {
-                    models.push(serde_json::json!({
-                        "name": p.name,
-                        "provider": p.id,
-                        "base_url": p.api_base,
-                        "model": p.name,
-                        "keyless": false
-                    }));
-                }
+                // The provider's display name is never a model id: the model is
+                // resolved from the provider's own list inside the run.
+                let picks: Vec<(String, String, String)> = ready
+                    .iter()
+                    .map(|p| (p.id.clone(), p.name.clone(), p.api_base.clone()))
+                    .collect();
                 self.arena_busy = true;
                 self.arena_run = None;
                 self.arena_status = self
                     .t("بشغّل الجولة، كل نموذج بيسأل وبيتراجع…", "running: every model answers, then reviews…")
                     .to_string();
-                return Task::perform(do_arena(models, req), Msg::ArenaDone);
+                return Task::perform(do_arena(picks, self.arena_count, req), Msg::ArenaDone);
             }
             Msg::ArenaDone(res) => {
                 self.arena_busy = false;
@@ -11406,8 +11440,10 @@ fn field_val(v: &serde_json::Value) -> String {
             .and_then(|r| r.get("table").and_then(|x| x.as_array()))
             .map(|a| a.iter().collect())
             .unwrap_or_default();
+        // The HTTP layer sends the per-model rows under `models` (name, output,
+        // error); there is no `results` key in the reply at all.
         let results: Vec<&serde_json::Value> = run
-            .and_then(|r| r.get("results").and_then(|x| x.as_array()))
+            .and_then(|r| r.get("models").and_then(|x| x.as_array()))
             .map(|a| a.iter().collect())
             .unwrap_or_default();
         let answer_of = |model: &str| -> String {
