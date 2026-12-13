@@ -657,6 +657,10 @@ jobs:
           $f.Location = New-Object System.Drawing.Point(0, 0)
           $f.Size = New-Object System.Drawing.Size(1440, 900)
           $f.BackColor = [System.Drawing.Color]::White
+          # Topmost: the runner has other windows of its own, and one of them appearing over the
+          # backdrop would make the picture say nothing. The app is made topmost after this, so
+          # it sits above the backdrop and the backdrop sits above everything else.
+          $f.TopMost = $true
           $l = New-Object System.Windows.Forms.Panel
           $l.Location = New-Object System.Drawing.Point(0, 0)
           $l.Size = New-Object System.Drawing.Size(720, 900)
@@ -718,10 +722,13 @@ jobs:
 
           Add-Type -Namespace Win -Name Api -MemberDefinition '
             [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool repaint);
+            [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int X, int Y, int cx, int cy, uint flags);
           '
+          $HWND_TOPMOST = [IntPtr](-1)
+          $SWP_SHOWWINDOW = 0x0040
           # 640x480 at x=200 crosses the white/black boundary at x=720, so one window shows
           # both halves at once. The screen on these runners is 1024x768.
-          [void][Win.Api]::MoveWindow($shellProc.MainWindowHandle, 200, 140, 640, 480, $true)
+          [void][Win.Api]::SetWindowPos($shellProc.MainWindowHandle, $HWND_TOPMOST, 200, 140, 640, 480, $SWP_SHOWWINDOW)
           Start-Sleep -Seconds 3
 
           Add-Type -AssemblyName System.Windows.Forms
@@ -750,7 +757,7 @@ jobs:
 
           # Move it: the backdrop under the window changes from mostly white to mostly black.
           # If the window shows what is behind it, the second picture is visibly different.
-          [void][Win.Api]::MoveWindow($shellProc.MainWindowHandle, 340, 140, 640, 480, $true)
+          [void][Win.Api]::SetWindowPos($shellProc.MainWindowHandle, $HWND_TOPMOST, 340, 140, 640, 480, $SWP_SHOWWINDOW)
           Start-Sleep -Seconds 3
           $shot2 = Join-Path $shots 'acrylic-2-right.png'
           Save-Screen $shot2
