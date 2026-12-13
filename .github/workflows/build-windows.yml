@@ -694,7 +694,9 @@ jobs:
           Add-Type -Namespace Win -Name Api -MemberDefinition '
             [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool repaint);
           '
-          [void][Win.Api]::MoveWindow($shellProc.MainWindowHandle, 260, 150, 940, 640, $true)
+          # 640x480 at x=200 crosses the white/black boundary at x=720, so one window shows
+          # both halves at once. The screen on these runners is 1024x768.
+          [void][Win.Api]::MoveWindow($shellProc.MainWindowHandle, 200, 140, 640, 480, $true)
           Start-Sleep -Seconds 3
 
           Add-Type -AssemblyName System.Windows.Forms
@@ -709,13 +711,26 @@ jobs:
             $bmp.Dispose()
             Write-Host "saved $path ($($b.Width)x$($b.Height))"
           }
-          Save-Screen (Join-Path $shots 'acrylic-1-left.png')
+          function Get-Pixel([string]$path, [int]$x, [int]$y) {
+            $bmp = [System.Drawing.Bitmap]::FromFile($path)
+            $c = $bmp.GetPixel($x, $y)
+            $bmp.Dispose()
+            return "$($c.R),$($c.G),$($c.B)"
+          }
+          $shot1 = Join-Path $shots 'acrylic-1-left.png'
+          Save-Screen $shot1
+          Write-Host ("pixel inside the window over the white half: " + (Get-Pixel $shot1 400 300))
+          Write-Host ("pixel inside the window over the black half: " + (Get-Pixel $shot1 800 300))
+          Write-Host ("pixel beside the window, on the white half: " + (Get-Pixel $shot1 60 300))
 
           # Move it: the backdrop under the window changes from mostly white to mostly black.
           # If the window shows what is behind it, the second picture is visibly different.
-          [void][Win.Api]::MoveWindow($shellProc.MainWindowHandle, 520, 150, 940, 640, $true)
+          [void][Win.Api]::MoveWindow($shellProc.MainWindowHandle, 340, 140, 640, 480, $true)
           Start-Sleep -Seconds 3
-          Save-Screen (Join-Path $shots 'acrylic-2-right.png')
+          $shot2 = Join-Path $shots 'acrylic-2-right.png'
+          Save-Screen $shot2
+          Write-Host ("pixel inside the window over the white half: " + (Get-Pixel $shot2 500 300))
+          Write-Host ("pixel inside the window over the black half: " + (Get-Pixel $shot2 900 300))
 
           Stop-Process -Id $shellProc.Id -Force -ErrorAction SilentlyContinue
           Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir) } | Stop-Process -Force -ErrorAction SilentlyContinue
