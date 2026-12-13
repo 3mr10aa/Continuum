@@ -3316,6 +3316,30 @@ fn clean_legacy_shell_credentials() -> std::io::Result<()> {
     let mut paths = vec![base.join("keys.bin"), base.join("keys.bin.tmp"),
                          base.join("data").join("keys.bin"), base.join("data").join("keys.bin.tmp"),
                          prefs.with_extension("json.tmp")];
+    // The third layout the two above miss: started without the launcher, base is
+    // %LOCALAPPDATA%\Continuum, so {app}\data\data\keys.bin is under neither it
+    // nor the launcher's base. The app folder itself does not depend on how the
+    // shell was started, so the file is named from there.
+    // The app root does not depend on how the shell was started, so the files are
+    // named from there. The exe is installed at {app}\shell\continuum-shell.exe,
+    // which makes the root the folder above the exe's own; a flat layout puts the
+    // exe at the root itself. Both are covered, and nothing already on the list is
+    // taken off it.
+    if let Ok(exe) = std::env::current_exe() {
+        let mut roots: Vec<std::path::PathBuf> = Vec::new();
+        if let Some(here) = exe.parent() {
+            roots.push(here.to_path_buf());
+            if let Some(above) = here.parent() {
+                roots.push(above.to_path_buf());
+            }
+        }
+        for root in roots {
+            for rel in ["keys.bin", "data/keys.bin", "data/data/keys.bin"] {
+                paths.push(root.join(rel));
+                paths.push(root.join(format!("{rel}.tmp")));
+            }
+        }
+    }
     paths.dedup();
     for path in paths {
         match std::fs::remove_file(&path) {
