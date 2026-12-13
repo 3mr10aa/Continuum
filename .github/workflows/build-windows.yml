@@ -1403,8 +1403,16 @@ jobs:
           Invoke-WebRequest -Uri $feedUrl -OutFile (Join-Path $refusal 'published.json') -UseBasicParsing
           Invoke-WebRequest -Uri "$feedUrl.sig" -OutFile (Join-Path $refusal 'published.json.sig') -UseBasicParsing
           $feedText = [System.IO.File]::ReadAllText((Join-Path $refusal 'published.json'))
-          $changedText = $feedText.Replace('"version": "0.2.4"', '"version": "0.2.5"')
-          if ($changedText -eq $feedText) { throw 'the published feed was not changed, so this case would prove nothing' }
+          # The version in the published feed is read, not typed: this case has to change the
+          # feed whatever version is published, and a literal here would silently become a
+          # no-op on the release after next, turning a real refusal test into a formality.
+          $publishedVersion = ([regex]::Match($feedText, '"version"\s*:\s*"([^"]+)"')).Groups[1].Value
+          if (-not $publishedVersion) { throw 'the published feed carries no version, so this case would prove nothing' }
+          $parts = $publishedVersion.Split('.')
+          $parts[$parts.Length - 1] = [string]([int]$parts[$parts.Length - 1] + 1)
+          $bumpedVersion = $parts -join '.'
+          $changedText = $feedText.Replace('"version": "' + $publishedVersion + '"', '"version": "' + $bumpedVersion + '"')
+          if ($changedText -eq $feedText) { throw ("the published feed was not changed (version {0} -> {1}), so this case would prove nothing" -f $publishedVersion, $bumpedVersion) }
           [System.IO.File]::WriteAllText((Join-Path $refusal 'tampered.json'), $changedText, [System.Text.UTF8Encoding]::new($false))
           Copy-Item (Join-Path $refusal 'published.json.sig') (Join-Path $refusal 'tampered.json.sig') -Force
           $cases = @(

@@ -1720,8 +1720,12 @@ fn event(kind: &str, payload: serde_json::Value) {
         };
         row.insert("ts".into(), serde_json::Value::String(now_iso()));
         row.insert("kind".into(), serde_json::Value::String(kind.to_string()));
-        let _ = writeln!(f, "{}", serde_json::Value::Object(row));
+        let line = serde_json::Value::Object(row).to_string();
+        let _ = writeln!(f, "{line}");
         let _ = f.flush();
+        // The same line on stderr: a run's own output carries it, so nobody has to
+        // open the file to know which path the glass took.
+        eprintln!("{line}");
     }
 }
 
@@ -3433,6 +3437,26 @@ fn load_prefs_reported() -> (Prefs, String, bool) {
     take!("base_url", p.base_url);
     take!("keyless", p.keyless);
     take!("core_solid", p.core_solid);
+    // A saved size under the window's floor would open the window at a size the
+    // layout cannot hold - the four arena cards stop fitting below 1180x760 - so
+    // it is raised to the floor here and written back, once, rather than opening
+    // small and leaving the person to resize it.
+    // A saved size the layout cannot hold is not clipped to the floor - clipping
+    // leaves the person on the smallest window the design survives, which reads as
+    // a bug. It falls back to the default window, which is the size that was
+    // chosen for them. A size no panel can show is treated the same way: it came
+    // from a machine that is not this one.
+    const FLOOR: (f32, f32) = (1180.0, 760.0);
+    const CEIL: (f32, f32) = (7680.0, 4320.0);
+    if p.width < FLOOR.0 || p.height < FLOOR.1 || p.width > CEIL.0 || p.height > CEIL.1 {
+        let d = Prefs::default();
+        p.width = d.width;
+        p.height = d.height;
+        p.x = d.x;
+        p.y = d.y;
+        let _ = write_prefs(&p);
+    }
+
     if bad.is_empty() {
         (p, String::new(), false)
     } else {
@@ -5871,7 +5895,63 @@ fn stamp(iso: &str) -> String {
     format!("{} {} {}", day, mon, hhmm)
 }
 
+/// The smallest `log` implementation that is useful: one line per record on
+/// stderr, at the level RUST_LOG asks for. `info` is what iced_wgpu needs to say
+/// which alpha mode it picked, and without an implementation that line is
+/// dropped before anyone can read it.
+/// What iced_wgpu said about the surface, kept for the startup line.
+static ALPHA_MODE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+struct StderrLogger {
+    level: log::LevelFilter,
+}
+
+impl log::Log for StderrLogger {
+    fn enabled(&self, meta: &log::Metadata) -> bool {
+        meta.level() <= self.level
+    }
+
+    fn log(&self, record: &log::Record) {
+        if self.enabled(record.metadata()) {
+            let line = format!("[{}] {}: {}", record.level(), record.target(), record.args());
+            // The one line that says whether this machine can carry alpha is written
+            // by iced_wgpu, deep in a dependency. It is kept here so the app can put
+            // it in its own log file, where a person will actually read it.
+            if record.target().contains("iced_wgpu") {
+                let text = record.args().to_string();
+                if text.contains("Selected format") && text.contains("alpha mode") {
+                    *ALPHA_MODE.lock().unwrap() = Some(text);
+                }
+            }
+            eprintln!("{line}");
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+fn install_logger() {
+    let asked = std::env::var("RUST_LOG").unwrap_or_default().to_lowercase();
+    let level = if asked.contains("trace") {
+        log::LevelFilter::Trace
+    } else if asked.contains("debug") {
+        log::LevelFilter::Debug
+    } else if asked.contains("info") {
+        log::LevelFilter::Info
+    } else if asked.contains("error") {
+        log::LevelFilter::Error
+    } else {
+        log::LevelFilter::Warn
+    };
+    let logger = Box::leak(Box::new(StderrLogger { level }));
+    let _ = log::set_logger(logger).map(|()| log::set_max_level(level));
+}
+
 fn main() -> iced::Result {
+    // iced and wgpu speak through `log`; with no implementation installed their
+    // lines went nowhere. This one prints them to stderr, so RUST_LOG=info on a
+    // machine we cannot reach shows which surface alpha mode was chosen.
+    install_logger();
     if let Err(e) = clean_legacy_shell_credentials() {
         eprintln!("legacy credential file could not be removed: {e}");
         // The path and the system error go to the run log above, where they belong.
@@ -5891,7 +5971,19 @@ fn main() -> iced::Result {
             }
         }
     }
-    iced::application(App::default, App::update, App::view)
+    // Vulkan first, because it is the only backend that offers this window an
+    // alpha surface; DX12 offers Opaque and nothing else. A machine without a
+    // Vulkan driver has no adapter at all, which is a hard failure, so the second
+    // attempt lets wgpu choose and the app still opens. The choice is written to
+    // the log either way.
+    let mut attempt = 0u8;
+    loop {
+        if attempt == 0 {
+            std::env::set_var("WGPU_BACKEND", "vulkan");
+        } else {
+            std::env::remove_var("WGPU_BACKEND");
+        }
+        let result = iced::application(App::default, App::update, App::view)
         .title("Continuum")
         .font(include_bytes!("../NotoSansArabic-Regular.ttf").as_slice())
         // The sheet's families: Geist for Latin and numerals, Geist Mono for a
@@ -5935,7 +6027,22 @@ fn main() -> iced::Result {
             ..Default::default()
             }
         })
-        .run()
+        .run();
+        match result {
+            Ok(()) => return Ok(()),
+            Err(e) if attempt == 0 => {
+                event(
+                    "startup",
+                    serde_json::json!({
+                        "backend": "vulkan",
+                        "result": format!("no Vulkan adapter, falling back: {e}"),
+                    }),
+                );
+                attempt = 1;
+            }
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 struct App {
@@ -6906,6 +7013,32 @@ impl App {
             }
             Msg::Hwnd(h) => {
                 let result = apply_backdrop(h);
+                // One line a person can read: which backend drew this window, what
+                // the surface can carry, and whether Windows took the blur. It goes
+                // to the same file as everything else, and to stderr.
+                // iced_wgpu only prints the alpha modes it was offered on some
+                // drivers, so the line says plainly when it did not, and always
+                // carries what this app itself asked the window for.
+                let surface = ALPHA_MODE
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.clone())
+                    .unwrap_or_else(|| {
+                        "alpha mode not reported by the driver; the window was asked for a transparent surface".to_string()
+                    });
+                let backend = std::env::var("WGPU_BACKEND").unwrap_or_else(|_| "chosen by wgpu".into());
+                event(
+                    "startup",
+                    serde_json::json!({
+                        "backend_requested": backend,
+                        "transparent_window": std::env::var("PROTO_OPAQUE").is_err(),
+                        "alpha_mode": surface,
+                        "glass": match &result {
+                            Ok(path) => path.name().to_string(),
+                            Err(why) => format!("flat_solid: {why}"),
+                        },
+                    }),
+                );
                 if GLASS.set(result.clone()).is_ok() {
                     // One explicit line every run: applied, or the solid fallback and
                     // why. Without it a window that never got its glass is
@@ -11444,6 +11577,29 @@ fn field_val(v: &serde_json::Value) -> String {
         ]
     }
 
+    /// The arena page's one numeral system: Arabic-Indic digits, the way the
+    /// reference writes every number on it. Latin digits stay for what is not a
+    /// count on this page - a URL, a model id - because those are names.
+    fn ar(n: impl std::fmt::Display) -> String {
+        n.to_string()
+            .chars()
+            .map(|c| match c {
+                '0'..='9' => char::from_u32('\u{0660}' as u32 + (c as u32 - '0' as u32)).unwrap_or(c),
+                '.' => '\u{066B}',
+                _ => c,
+            })
+            .collect()
+    }
+
+    /// The arena page's plural: one answer, two answers, or n.
+    fn answers(&self, n: usize) -> String {
+        match n {
+            1 => self.t("إجابة واحدة", "one answer").to_string(),
+            2 => self.t("إجابتين", "two answers").to_string(),
+            _ => format!("{} {}", Self::ar(n), self.t("إجابات", "answers")),
+        }
+    }
+
     fn arena_tab<'a>(&'a self) -> Vec<Element<'a, Msg>> {
         let mut items: Vec<Element<'a, Msg>> = Vec::new();
         // Who can enter: the providers that already hold a key. Nothing on this
@@ -11454,7 +11610,40 @@ fn field_val(v: &serde_json::Value) -> String {
             .iter()
             .filter(|p| p.has_key || p.configured)
             .collect();
-        let run = self.arena_run.as_ref();
+        // A design preview, for judging the layout before a real run exists. It is
+        // built only when PROTO_ARENA_PREVIEW is set, and the page says on its face
+        // that the data is an example: nothing here can be mistaken for a run.
+        let preview = std::env::var("PROTO_ARENA_PREVIEW").is_ok();
+        let preview_run: serde_json::Value = serde_json::json!({
+            "table": [
+                {"model": "Claude Sonnet 4.5", "latency_ms": 67900, "tokens": {"total_tokens": 47},
+                 "reviews_received": 4, "review_average": 8.4, "error": null},
+                {"model": "DeepSeek V3.2", "latency_ms": 80000, "tokens": {"total_tokens": 267},
+                 "reviews_received": 4, "review_average": 7.9, "error": null},
+                {"model": "Llama 3.3 70B", "latency_ms": 31000, "tokens": {"total_tokens": 92},
+                 "reviews_received": 4, "review_average": 7.2, "error": null},
+                {"model": "Kimi K2", "latency_ms": 26400, "tokens": {"total_tokens": 228},
+                 "reviews_received": 4, "review_average": 6.8, "error": null},
+                {"model": "Gemma 3 27B", "latency_ms": 41200, "tokens": {"total_tokens": 131},
+                 "reviews_received": 4, "review_average": 6.1, "error": null}
+            ],
+            "models": [
+                {"name": "Claude Sonnet 4.5", "output": "في سببين متضاربين، والأرجح: سماكة الطبقة الخرسانية نفسها، ثم وجود فراغات هوائية في الخلطة أثناء الصب. الفحص النقطي على ١٤ نقطة أظهر تفاوتاً ٦ مم في السماكة، وده أكبر من السماحية المسموح بها في المواصفة. الحل المقترح: إعادة التسوية على الطبقة السفلية، ثم صب جديد بخلطة أقل ماءً وأكثر لدونة، مع رشّ ماء للعلاج ٧ أيام. لو السبب مختلف، فالحل ده مش نافع."},
+                {"name": "DeepSeek V3.2", "output": "العرق ١١ في التحديد، وسبب سماكة الطبقة الأعلى في الأول، لأنه يفسّر توزّع النتوء كله. لو العدّاد مضبوط، ده يعني أن إحنا مش بنقيس السماكة الحقيقية، فالتشخيص هيفضل تخمين. أرفض الحكم قبل ما حد يتحقق من معايرة الجهاز وعدد القراءات."},
+                {"name": "Llama 3.3 70B", "output": "السبب الأقرب: تفاوت في الرصّ، مش في الخلطة. لو المكان اللي فيه النتوء هو نفسه اللي اتصبّ فيه آخر النهار، فالتأخر في التسوية هو الأرجح. أنصح بإعادة القياس على ٣ مقاطع عرضية قبل أي إصلاح."},
+                {"name": "Kimi K2", "output": "المسألة محتاجة بيانات أكتر: تاريخ الصب، ودرجة الحرارة، وسجل الدمك لكل طبقة. من غيرها، أي رقم هو تخمين. اللي أقدر أقوله إن الفرق ٦ مم يستاهل إعادة فحص."},
+                {"name": "Gemma 3 27B", "output": "الخلطة نفسها مش المشكلة: نسبة الماء للأسمنت ٠٫٤٨، وهي في الحدود. الأقرب أن الدمك كان أقل من المطلوب في الطبقة اللي تحت، والنتوء ظهر بعد الجفاف."}
+            ],
+            "arena": {
+                "ranking": ["Claude Sonnet 4.5", "DeepSeek V3.2", "Llama 3.3 70B", "Kimi K2", "Gemma 3 27B"],
+                "judge": {"winner": "", "reasons": "خمس إجابات، أربع منها اتفقت على أن السبب في الطبقة وليس في الخلطة، وواحدة رفضت الحكم قبل التحقق من المعايرة. الفرق بين الأولى والثانية في السبب، مش في التوصية، فمفيش فايز واضح."}
+            }
+        });
+        let run = if preview {
+            Some(&preview_run)
+        } else {
+            self.arena_run.as_ref()
+        };
         // The engine's own shapes, used as they are: `table` is one row per model
         // with its latency, its tokens and the average of the reviews it received,
         // and `results` carries the answer text. The judge's ranking is its own
@@ -11471,9 +11660,16 @@ fn field_val(v: &serde_json::Value) -> String {
             .map(|a| a.iter().collect())
             .unwrap_or_default();
         let answer_of = |model: &str| -> String {
+            // The reply's per-model rows carry the name under "name"; the engine's
+            // internal record calls the same field "model". Either is accepted.
             results
                 .iter()
-                .find(|r| r.get("model").and_then(|x| x.as_str()) == Some(model))
+                .find(|r| {
+                    r.get("name")
+                        .or_else(|| r.get("model"))
+                        .and_then(|x| x.as_str())
+                        == Some(model)
+                })
                 .and_then(|r| r.get("output").and_then(|x| x.as_str()))
                 .unwrap_or("")
                 .to_string()
@@ -11501,16 +11697,38 @@ fn field_val(v: &serde_json::Value) -> String {
             .iter()
             .filter(|r| r.get("error").map(|e| e.is_null()).unwrap_or(true))
             .count();
+        if preview {
+            items.push(self.side(
+                container(say_colored(
+                    &self.t(
+                        "معاينة تصميم — البيانات تحت تجريبية، مش جولة حقيقية ومش من أي موديل.",
+                        "Design preview - the data below is an example, not a real run and not from any model.",
+                    ),
+                    10.5,
+                    WARN,
+                ))
+                .width(Length::Fill)
+                .padding([5, 9])
+                .style(|_t: &Theme| container::Style {
+                    background: Some(Background::Color(Color::from_rgba(0.95, 0.75, 0.35, 0.10))),
+                    border: Border {
+                        radius: 8.0.into(),
+                        width: 1.0,
+                        color: Color::from_rgba(0.95, 0.75, 0.35, 0.28),
+                    },
+                    ..Default::default()
+                }),
+            ));
+        }
         // The head says what the page holds, and the way to the keys that feed it.
         items.push(self.side(
             row![
                 say_colored(
                     &format!(
-                        "{} {} · {} {}",
-                        ready.len(),
+                        "{} {} · {}",
+                        Self::ar(ready.len()),
                         self.t("مزوّد جاهز", "providers ready"),
-                        answered,
-                        self.t("إجابة", "answers"),
+                        self.answers(answered),
                     ),
                     11.0,
                     DIM,
@@ -11535,197 +11753,26 @@ fn field_val(v: &serde_json::Value) -> String {
         )));
 
         if ready.is_empty() {
-            // No keys, no entrants. The page says that instead of drawing empty
-            // columns that look like a broken run.
+            // One line, not a card: the page keeps the reference's shape, and the
+            // fact that there is nothing to run yet is said without replacing it.
             items.push(self.side(
-                container(
-                    Column::with_children(vec![
-                        say_colored(
-                            &self.t(
-                                "مفيش مفتاح محفوظ، فمفيش موديل يدخل الساحة. الساحة بتشتغل بالمفاتيح اللي حفظتها، مش بأسماء بتتكتب هنا.",
-                                "No key is saved, so no model can enter the arena. The arena runs on the keys you saved, not on names typed here.",
-                            ),
-                            11.5,
-                            DIM,
-                        )
-                        .into(),
-                        Space::new().height(10).into(),
-                        button(say(&self.t("افتح المفاتيح", "Open Keys"), 11.5))
-                            .padding([4, 12])
-                            .style(ghost_glass)
-                            .on_press(Msg::Tab(1))
-                            .into(),
-                    ])
-                    .spacing(2)
-                    .align_x(self.align()),
-                )
-                .width(Length::Fill)
-                .padding(14)
-                .style(card),
-            ));
-        }
-
-        // The columns: every model that answered, and the judge beside them.
-        if !table.is_empty() {
-            let mut cols: Vec<Element<'a, Msg>> = Vec::new();
-            let mut jcol: Vec<Element<'a, Msg>> = Vec::new();
-            jcol.push(
-                say_colored(
-                    &format!(
-                        "{} · {} {} · {}",
-                        self.t("الحكم", "judge"),
-                        table.len(),
-                        self.t("إجابات", "answers"),
-                        self.t("جولات", "rounds"),
-                    ),
-                    11.0,
-                    Color::WHITE,
-                )
-                .into(),
-            );
-            // The numbered table, in the engine's own ranking order.
-            let order: Vec<String> = if ranking.is_empty() {
-                table
-                    .iter()
-                    .filter_map(|r| r.get("model").and_then(|x| x.as_str()).map(|s| s.to_string()))
-                    .collect()
-            } else {
-                ranking.clone()
-            };
-            for (i, name) in order.iter().enumerate() {
-                let avg = table
-                    .iter()
-                    .find(|r| r.get("model").and_then(|x| x.as_str()) == Some(name.as_str()))
-                    .and_then(|r| r.get("review_average"))
-                    .and_then(|x| x.as_f64());
-                let score = match avg {
-                    Some(v) => format!("{:.1}", v),
-                    None => self.t("—", "—").to_string(),
-                };
-                jcol.push(
-                    row![
-                        say_colored(&format!("{}.", i + 1), 10.5, DIM),
-                        Space::new().width(6),
-                        say_colored(name, 11.0, Color::from_rgba(1.0, 1.0, 1.0, 0.82)),
-                        Space::new().width(Length::Fill),
-                        say_colored(&score, 11.0, DIM),
-                    ]
-                    .align_y(Alignment::Center)
-                    .into(),
-                );
-            }
-            let winner = run
-                .and_then(|r| r.pointer("/arena/judge/winner"))
-                .and_then(|x| x.as_str())
-                .unwrap_or("");
-            let reasons = run
-                .and_then(|r| r.pointer("/arena/judge/reasons"))
-                .and_then(|x| x.as_str())
-                .unwrap_or("");
-            jcol.push(Space::new().height(6).into());
-            if winner.is_empty() {
-                jcol.push(say_colored(&self.t("مفيش فايز", "no winner"), 10.5, DIM).into());
-            } else {
-                jcol.push(
+                row![
                     say_colored(
-                        &format!("{}: {}", self.t("الأقرب للفوز", "closest to winning"), winner),
-                        10.5,
-                        MEAN_OK,
-                    )
-                    .into(),
-                );
-                if !reasons.is_empty() {
-                    jcol.push(
-                        say_colored(&reasons, 10.0, Color::from_rgba(1.0, 1.0, 1.0, 0.72)).into(),
-                    );
-                }
-            }
-            // The frame has a "pick the best" control here. It is not drawn yet,
-            // because picking a winner is an approval the engine gates behind
-            // run_approve, and the shell has no approval step to send it through. A
-            // control that opens and does nothing is the one thing that is not
-            // allowed, so the page says what is missing instead.
-            jcol.push(Space::new().height(8).into());
-            jcol.push(
-                say_colored(
-                    &self.t(
-                        "اختيار الفايز بيتسجل في المحرك بموافقة، والخطوة دي لسه مش مبنية هنا.",
-                        "Picking the winner is an approval the engine records, and that step is not built here yet.",
-                    ),
-                    9.5,
-                    Color::from_rgba(1.0, 1.0, 1.0, 0.42),
-                )
-                .into(),
-            );
-            jcol.push(Space::new().height(8).into());
-            jcol.push(
-                container(
-                    text_input(&self.t("اسأل الحكم…", "ask the judge…"), &self.arena_req)
-                        .on_input(Msg::ArenaReq)
-                        .size(11.5)
-                        .padding([4, 8])
-                        .style(field),
-                )
-                .width(Length::Fill)
-                .into(),
-            );
-            cols.push(
-                container(Column::with_children(jcol).spacing(4).align_x(self.align()))
-                    .width(Length::Fill)
-                    .padding(12)
-                    .style(card)
-                    .into(),
-            );
-            cols.push(Space::new().width(10).into());
-            for r in table.iter() {
-                let name = r.get("model").and_then(|x| x.as_str()).unwrap_or("");
-                let err = r.get("error").and_then(|x| x.as_str()).unwrap_or("");
-                let ms = r.get("latency_ms").and_then(|x| x.as_i64()).unwrap_or(0);
-                let tok = tokens_of(r);
-                let mut c: Vec<Element<'a, Msg>> = Vec::new();
-                c.push(say_colored(name, 11.5, Color::WHITE).into());
-                c.push(
-                    say_colored(
-                        &format!(
-                            "{} {} · {} {}",
-                            ltr(&format!("{}", ms / 1000)),
-                            self.t("ث", "s"),
-                            ltr(&format!("{}", tok)),
-                            self.t("توكن", "tokens"),
+                        &self.t(
+                            "مفيش مفتاح محفوظ، فمفيش موديل يدخل الساحة.",
+                            "No key is saved, so no model can enter the arena.",
                         ),
-                        9.5,
-                        Color::from_rgba(1.0, 1.0, 1.0, 0.45),
-                    )
-                    .into(),
-                );
-                if !err.is_empty() {
-                    c.push(say_colored(&ltr(err), 10.0, MEAN_OVER).into());
-                } else {
-                    c.push(
-                        say_colored(&answer_of(name), 10.5, Color::from_rgba(1.0, 1.0, 1.0, 0.86))
-                            .into(),
-                    );
-                }
-                let avg = r.get("review_average").and_then(|x| x.as_f64());
-                let verdict = match avg {
-                    Some(v) => format!("{} {:.1}", self.t("الحكم:", "verdict:"), v),
-                    None => self.t("لسه مفيش تقييم", "no review yet").to_string(),
-                };
-                c.push(say_colored(&verdict, 9.5, DIM).into());
-                cols.push(
-                    container(Column::with_children(c).spacing(4).align_x(self.align()))
-                        .width(Length::Fill)
-                        .padding(12)
-                        .style(card_soft)
-                        .into(),
-                );
-                cols.push(Space::new().width(10).into());
-            }
-            items.push(
-                container(Row::with_children(cols).align_y(Alignment::Start))
-                    .width(Length::Fill)
-                    .into(),
-            );
+                        10.5,
+                        Color::from_rgba(1.0, 1.0, 1.0, 0.42),
+                    ),
+                    Space::new().width(8),
+                    button(say(&self.t("افتح المفاتيح", "Open Keys"), 10.5))
+                        .padding([2, 9])
+                        .style(ghost_glass)
+                        .on_press(Msg::Tab(1)),
+                ]
+                .align_y(Alignment::Center),
+            ));
         }
 
         // How many models the engine is asked for. Four is allowed now, and the
@@ -11736,7 +11783,7 @@ fn field_val(v: &serde_json::Value) -> String {
             let on = self.arena_count == n;
             crow.push(Space::new().width(6).into());
             crow.push(
-                button(say_colored(&ltr(&n.to_string()), 11.5, if on { Color::WHITE } else { DIM }))
+                button(say_colored(&Self::ar(n), 11.5, if on { Color::WHITE } else { DIM }))
                     .padding([3, 11])
                     .style(if on { tab_pill } else { ghost_glass })
                     .on_press(Msg::ArenaCount(n))
@@ -11756,6 +11803,358 @@ fn field_val(v: &serde_json::Value) -> String {
             .into(),
         );
         items.push(self.side(Row::with_children(crow).align_y(Alignment::Center)));
+
+        // The row, as the reference has it: the judge's panel at the left end of
+        // the content, then one card per model running to its right, nearest the
+        // judge first. The frames are always drawn, so the page has its shape
+        // before any run and after one; only what is inside them changes.
+        let cards = if table.is_empty() {
+            self.arena_count
+        } else {
+            table.len()
+        };
+        let palette = [
+            (0.98, 0.42, 0.30),
+            (0.36, 0.62, 0.98),
+            (0.45, 0.80, 0.55),
+            (0.85, 0.55, 0.95),
+            (0.95, 0.75, 0.35),
+        ];
+        let badge = |i: usize, letter: String| -> Element<'a, Msg> {
+            let c = palette[i % palette.len()];
+            container(say_colored(&letter, 11.0, Color::WHITE))
+                .width(Length::Fixed(22.0))
+                .height(Length::Fixed(22.0))
+                .align_x(Alignment::Center)
+                .align_y(Alignment::Center)
+                .style(move |_t: &Theme| container::Style {
+                    background: Some(Background::Color(Color::from_rgba(c.0, c.1, c.2, 0.85))),
+                    border: Border {
+                        radius: 11.0.into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                })
+                .into()
+        };
+        let mut cols: Vec<Element<'a, Msg>> = Vec::new();
+
+        // ---- the judge ----
+        let winner = run
+            .and_then(|r| r.pointer("/arena/judge/winner"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("");
+        let reasons = run
+            .and_then(|r| r.pointer("/arena/judge/reasons"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("");
+        let rounds = run
+            .and_then(|r| r.get("arena"))
+            .and_then(|a| a.get("calls"))
+            .and_then(|x| x.as_i64())
+            .unwrap_or(0);
+        let mut jcol: Vec<Element<'a, Msg>> = Vec::new();
+        jcol.push(
+            row![
+                say_colored(&self.t("الحكم", "judge"), 12.5, Color::WHITE),
+                Space::new().width(8),
+                say_colored(
+                    &format!(
+                        "{} · {}:",
+                        self.answers(table.len()),
+                        self.t("جولات", "rounds"),
+                    ),
+                    9.5,
+                    DIM,
+                ),
+            ]
+            .align_y(Alignment::Center)
+            .into(),
+        );
+        jcol.push(Space::new().height(6).into());
+        if reasons.is_empty() {
+            jcol.push(
+                say_colored(
+                    &self.t(
+                        "الحكم بيقارن الإجابات ويقول السبب. لو مفيش سبب واضح، بيقول كده وميدّيش فايز.",
+                        "The judge compares the answers and gives its reasons. With no clear reason, it says so and names no winner.",
+                    ),
+                    10.0,
+                    DIM,
+                )
+                .into(),
+            );
+        } else {
+            jcol.push(
+                say_colored(&reasons, 10.5, Color::from_rgba(1.0, 1.0, 1.0, 0.78)).into(),
+            );
+        }
+        if !winner.is_empty() {
+            jcol.push(Space::new().height(4).into());
+            jcol.push(
+                say_colored(
+                    &format!("{}: {}", self.t("الأقرب للفوز", "closest to winning"), winner),
+                    10.0,
+                    MEAN_OK,
+                )
+                .into(),
+            );
+        }
+        jcol.push(Space::new().height(8).into());
+        // The score table: one numbered line per answer, the review average and
+        // how many reviews it came from, in the engine's ranking order.
+        let order: Vec<String> = if !ranking.is_empty() {
+            ranking.clone()
+        } else {
+            table
+                .iter()
+                .filter_map(|r| r.get("model").and_then(|x| x.as_str()).map(|s| s.to_string()))
+                .collect()
+        };
+        if order.is_empty() {
+            jcol.push(
+                container(
+                    say_colored(
+                        &self.t("الجدول بيتملا بعد أول جولة.", "the table fills after the first run."),
+                        10.0,
+                        Color::from_rgba(1.0, 1.0, 1.0, 0.35),
+                    ),
+                )
+                .width(Length::Fill)
+                .height(Length::Fixed(120.0))
+                .align_y(Alignment::Center)
+                .style(card_soft)
+                .into(),
+            );
+        }
+        for (i, name) in order.iter().enumerate() {
+            let row_ref = table
+                .iter()
+                .find(|r| r.get("model").and_then(|x| x.as_str()) == Some(name.as_str()));
+            let avg = row_ref
+                .and_then(|r| r.get("review_average"))
+                .and_then(|x| x.as_f64());
+            let got = row_ref
+                .and_then(|r| r.get("reviews_received"))
+                .and_then(|x| x.as_i64())
+                .unwrap_or(0);
+            jcol.push(
+                row![
+                    say_colored(&format!("{}.", Self::ar(i + 1)), 10.0, DIM),
+                    Space::new().width(6),
+                    say_colored(name, 10.5, Color::from_rgba(1.0, 1.0, 1.0, 0.80)),
+                    Space::new().width(Length::Fill),
+                    say_colored(
+                        &match avg {
+                            Some(v) => Self::ar(format!("{:.1}", v)),
+                            None => self.t("—", "—").to_string(),
+                        },
+                        10.5,
+                        DIM,
+                    ),
+                    Space::new().width(8),
+                    say_colored(&Self::ar(got), 9.5, Color::from_rgba(1.0, 1.0, 1.0, 0.35)),
+                ]
+                .align_y(Alignment::Center)
+                .into(),
+            );
+        }
+        jcol.push(Space::new().height(10).into());
+        // The reference's wide "pick the best" control is not drawn: choosing a
+        // winner is an approval the engine records through run_approve, and the
+        // shell has no approval step yet. A control that does nothing is worse
+        // than a sentence that says what is missing.
+        jcol.push(
+            container(
+                say_colored(
+                    &self.t(
+                        "اختيار الفايز بيتسجل في المحرك بموافقة، والخطوة دي لسه مش مبنية هنا.",
+                        "Picking the winner is an approval the engine records, and that step is not built here yet.",
+                    ),
+                    9.5,
+                    Color::from_rgba(1.0, 1.0, 1.0, 0.42),
+                ),
+            )
+            .width(Length::Fill)
+            .padding([6, 8])
+            .style(|_t: &Theme| container::Style {
+                background: Some(Background::Color(over_white(0.03))),
+                border: Border {
+                    radius: 8.0.into(),
+                    width: 1.0,
+                    color: over_white(0.05),
+                },
+                ..Default::default()
+            })
+            .into(),
+        );
+        jcol.push(Space::new().height(8).into());
+        // The judge's own field, with its microphone inside it.
+        let f4 = self.focus.v;
+        jcol.push(
+            container(
+                row![
+                    Element::from(
+                        text_input(&self.t("اسأل الحكم…", "ask the judge…"), &self.arena_req)
+                            .on_input(Msg::ArenaReq)
+                            .size(10.5)
+                            .padding([4, 6])
+                            .style(move |t: &Theme, st: text_input::Status| field_anim(t, st, f4))
+                            .width(Length::Fill),
+                    ),
+                    Element::from(
+                        button(rail::glyph(
+                            rail::Icon::Mic,
+                            Color::from_rgba(1.0, 1.0, 1.0, 0.75),
+                            13.0,
+                        ))
+                        .padding([3, 3])
+                        .style(flat_icon),
+                    ),
+                ]
+                .align_y(Alignment::Center),
+            )
+            .width(Length::Fill)
+            .padding([2, 4])
+            .style(|_t: &Theme| container::Style {
+                background: Some(Background::Color(over_white(0.05))),
+                border: Border {
+                    radius: 16.0.into(),
+                    width: 1.0,
+                    color: over_white(0.07),
+                },
+                ..Default::default()
+            })
+            .into(),
+        );
+        cols.push(
+            container(Column::with_children(jcol).spacing(3).align_x(self.align()))
+                .width(Length::Fixed(300.0))
+                .height(Length::Fixed(400.0))
+                .padding(12)
+                .style(card)
+                .into(),
+        );
+        cols.push(Space::new().width(8).into());
+
+        // ---- the cards, nearest the judge first ----
+        for i in 0..cards {
+            // The table arrives in the order the models were sent; the reference
+            // reads right to left, so the last one sent stands nearest the judge.
+            let r = if table.is_empty() {
+                None
+            } else {
+                table.get(table.len() - 1 - i).copied()
+            };
+            let name = r
+                .and_then(|x| x.get("model"))
+                .and_then(|x| x.as_str())
+                .unwrap_or("");
+            let err = r
+                .and_then(|x| x.get("error"))
+                .and_then(|x| x.as_str())
+                .unwrap_or("");
+            let ms = r
+                .and_then(|x| x.get("latency_ms"))
+                .and_then(|x| x.as_i64())
+                .unwrap_or(0);
+            let tok = r.map(tokens_of).unwrap_or(0);
+            let mut c: Vec<Element<'a, Msg>> = Vec::new();
+            let letter = name
+                .chars()
+                .next()
+                .map(|ch| ch.to_uppercase().to_string())
+                .unwrap_or_else(|| self.t("—", "—").to_string());
+            c.push(
+                row![
+                    badge(i, letter),
+                    Space::new().width(6),
+                    say_colored(
+                        &Self::ar(cards.saturating_sub(i)),
+                        9.5,
+                        Color::from_rgba(1.0, 1.0, 1.0, 0.40),
+                    ),
+                    Space::new().width(Length::Fill),
+                    say_colored(
+                        &if name.is_empty() {
+                            self.t("لسه مفيش", "none yet").to_string()
+                        } else {
+                            name.to_string()
+                        },
+                        10.5,
+                        if name.is_empty() { DIM } else { Color::WHITE },
+                    ),
+                ]
+                .align_y(Alignment::Center)
+                .into(),
+            );
+            c.push(Space::new().height(4).into());
+            // Two labelled figures, not one run of numbers: the time it took and
+            // the tokens it spent are different facts and each gets its own name.
+            c.push(
+                row![
+                    say_colored(
+                        &format!("{}: {}", self.t("الزمن", "time"), Self::ar(format!("{} ث", ms / 1000))),
+                        9.0,
+                        Color::from_rgba(1.0, 1.0, 1.0, 0.42),
+                    ),
+                    Space::new().width(10),
+                    say_colored(
+                        &format!("{}: {}", self.t("التوكنز", "tokens"), Self::ar(tok)),
+                        9.0,
+                        Color::from_rgba(1.0, 1.0, 1.0, 0.42),
+                    ),
+                ]
+                .align_y(Alignment::Center)
+                .into(),
+            );
+            c.push(Space::new().height(6).into());
+            if !err.is_empty() {
+                c.push(say_colored(&ltr(err), 9.5, MEAN_OVER).into());
+            } else if !name.is_empty() {
+                c.push(
+                    say_colored(&answer_of(name), 10.0, Color::from_rgba(1.0, 1.0, 1.0, 0.84))
+                        .into(),
+                );
+            } else {
+                c.push(
+                    say_colored(
+                        &self.t("المكان ده بيتملا لما الجولة تشتغل.", "this fills when a run starts."),
+                        9.5,
+                        Color::from_rgba(1.0, 1.0, 1.0, 0.30),
+                    )
+                    .into(),
+                );
+            }
+            let avg = r
+                .and_then(|x| x.get("review_average"))
+                .and_then(|x| x.as_f64());
+            c.push(Space::new().height(6).into());
+            c.push(
+                say_colored(
+                    &match avg {
+                        Some(v) => format!("{} {}", self.t("الحكم:", "verdict:"), Self::ar(format!("{:.1}", v))),
+                        None => self.t("لسه مفيش تقييم", "no review yet").to_string(),
+                    },
+                    9.0,
+                    DIM,
+                )
+                .into(),
+            );
+            cols.push(
+                container(Column::with_children(c).spacing(2).align_x(self.align()))
+                    .width(Length::Fill)
+                    .padding(10)
+                    .style(card_soft)
+                    .into(),
+            );
+            cols.push(Space::new().width(8).into());
+        }
+        items.push(
+            container(Row::with_children(cols).align_y(Alignment::Start))
+                .width(Length::Fill)
+                .into(),
+        );
 
         if !self.arena_status.is_empty() {
             items.push(self.side(say_colored(
@@ -13420,7 +13819,7 @@ fn field_val(v: &serde_json::Value) -> String {
         // claimed here. Only what is true is written: the provider data's licence.
         items.push(self.side(kv(
             self.t("الترخيص", "licence").to_string(),
-            self.t("بيانات المزوّدين: MIT · رخصة البرنامج لسه ما اتحددتش", "provider data: MIT · the program's licence is not chosen yet").to_string(),
+            self.t("MIT · رخصة البرنامج لسه ما اتحددتش", "MIT · the program's licence is not chosen yet").to_string(),
         )));
         items.push(self.side(kv(
             self.t("بيانات المزوّدين", "provider data").to_string(),
@@ -13723,7 +14122,13 @@ fn field_val(v: &serde_json::Value) -> String {
             7 => None,
             8 => Some(("النواة", "الملخص والمسقط والطبقات وسجل التغييرات")),
             // Settings carries its title but no line under it.
-            _ => Some(("الإعدادات", "")),
+            4 => Some(("الإعدادات", "")),
+            // About has its own name. Before this it borrowed Settings' title, so
+            // the licence page was headed "الإعدادات".
+            6 => Some(("حول", "")),
+            // No page, no title. A fallback that hands out another page's name is
+            // worse than no name at all.
+            _ => None,
         };
         if let Some((title, desc)) = head {
             let mut head_col: Vec<Element<'_, Msg>> =
