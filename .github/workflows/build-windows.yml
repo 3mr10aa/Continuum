@@ -1607,7 +1607,7 @@ jobs:
           Stop-Process -Id $backdrop.Id -Force -ErrorAction SilentlyContinue
           Stop-Process -Id $eng.Id -Force -ErrorAction SilentlyContinue
           Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir) } | Stop-Process -Force -ErrorAction SilentlyContinue
-          Write-Host 'tab pictures are from this CI runner session, not from a person's machine'
+          Write-Host "tab pictures are from this CI runner session, not from a person's machine"
           exit 0
 
       - name: Keep the tab pictures
