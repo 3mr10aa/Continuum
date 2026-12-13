@@ -134,16 +134,38 @@ class ShellContractTests(unittest.TestCase):
         self.assertNotEqual(STATE_ALIAS["no_link"], "homepage_only",
                             "two different facts were collapsed into one wire name")
 
-    def test_a_chat_without_a_model_is_refused_by_name_not_streamed_as_an_answer(self):
+    def test_a_chat_without_a_model_asks_the_engine_to_choose(self):
+        # The contract changed by decision: no model in the body is the normal case now, and
+        # the engine picks. With nothing verified it still refuses by name, never streaming
+        # an answer it never got, and it still offers what is configured.
         status, body = self.call("POST", "/v1/chat", {"message": "hi"})
-        self.assertEqual(status, 400, "a body with no model was answered as if it were a request")
+        self.assertEqual(status, 503, body)
         payload = json.loads(body)
-        self.assertEqual(payload["error"]["code"], "model_required")
+        self.assertEqual(payload["error"]["code"], "no_verified_key")
         self.assertIn("configured", payload, "the refusal did not offer the configured providers")
         for row in payload["configured"]:
             self.assertIn("id", row)
             self.assertIn("api_base", row)
             self.assertIn("callable", row, "the list must say which are measured, not just present")
+
+    def test_a_chat_without_a_model_is_answered_by_the_verified_provider(self):
+        # The three things the pick needs: a stored key, a model list the provider really
+        # returned, and a call that answered. With them the engine chooses by itself and
+        # records the choice, which is what the interface reads back as the line.
+        self.call("POST", "/v1/providers/groq/key", {"key": "fixture_key_not_issued"})
+        app = self.server.app
+        app.catalog.refresh = lambda *a, **k: {}
+        catalog_path = Path(tempfile.mkdtemp()) / "models_catalog.json"
+        catalog_path.write_text(json.dumps({"groq": {"live_models": ["fixture-model"]}}), encoding="utf-8")
+        app.catalog.path = catalog_path
+        app.key_states.record_call("groq", answered=True, status=200)
+        status, body = self.call("POST", "/v1/chat", {"message": "hi"})
+        self.assertEqual(status, 200, body)
+        self.assertNotIn("no_verified_key", body)
+        logged = [row for row in app.run_log.read(limit=200) if row.get("event") == "model_chosen"]
+        self.assertTrue(logged, "the engine chose a model and did not record which")
+        self.assertEqual(logged[-1]["provider"], "groq")
+        self.assertEqual(logged[-1]["model"], "fixture-model")
 
     def test_a_chat_with_a_model_never_takes_the_refusal_path(self):
         status, body = self.call("POST", "/v1/chat", {"model": MODEL, "message": "hi"})
