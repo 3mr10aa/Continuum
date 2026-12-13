@@ -19,6 +19,11 @@ jobs:
           python-version: '3.12'
       - name: The component's own tests, on Windows
         working-directory: engine/continuum_mcp/programs/autodesk
+        # The suite imports the `autodesk_mcp` package, which still sits at
+        # engine/autodesk_mcp - one level above where the tests now live. Without
+        # this the run dies on the import and tests nothing, on Linux as well.
+        env:
+          PYTHONPATH: ${{ github.workspace }}/engine
         run: |
           python -m unittest -v tests/test_all.py
           python -m unittest -v tests/test_csi.py
