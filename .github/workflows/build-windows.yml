@@ -745,8 +745,6 @@ jobs:
           # the program opens at on a machine with room for it. The saved size is removed so the
           # window opens at its own default, 1440x900 at 200,120. Nothing here resizes or moves
           # the window; this only stops an older run's size from deciding it.
-          Remove-Item (Join-Path $dir 'data\shell-prefs.json') -Force -ErrorAction SilentlyContinue
-          Remove-Item (Join-Path $dir 'data\shell-prefs.json.tmp') -Force -ErrorAction SilentlyContinue
           $eng = Start-Process -FilePath (Join-Path $dir 'py\python.exe') -ArgumentList '-m','continuum_mcp','--api-only' -WorkingDirectory $dir -PassThru -RedirectStandardOutput (Join-Path $shots 'engine.out.log') -RedirectStandardError (Join-Path $shots 'engine.err.log')
           $deadline = (Get-Date).AddSeconds(120)
           while (-not (Test-Path $session) -and (Get-Date) -lt $deadline -and -not $eng.HasExited) { Start-Sleep -Seconds 2 }
@@ -1477,6 +1475,17 @@ jobs:
           }
           $session = Join-Path $dir 'data\session.json'
           Remove-Item $session -Force -ErrorAction SilentlyContinue
+          # A shell run earlier in this build (before the desktop was raised) saved the size it
+          # was squeezed into on the small desktop, and every launch here would open at that
+          # saved size - the program's own minimum, 1180x760 - instead of the size the program
+          # opens at on a machine with room for it. The saved size is removed here, inside this
+          # step, so the window opens at its own default 1440x900 at 200,120. Nothing resizes or
+          # moves the window; this only stops an earlier run's size from deciding it.
+          $prefsFile = Join-Path $dir 'data\shell-prefs.json'
+          Write-Host ("saved window size before the pictures: {0}" -f $(if (Test-Path $prefsFile) { (Get-Content $prefsFile -Raw).Trim() } else { 'no saved size' }))
+          Remove-Item $prefsFile -Force -ErrorAction SilentlyContinue
+          Remove-Item (Join-Path $dir 'data\shell-prefs.json.tmp') -Force -ErrorAction SilentlyContinue
+          Write-Host ("saved window size after removing it: {0}" -f $(if (Test-Path $prefsFile) { 'still there' } else { 'gone' }))
           $env:CONTINUUM_DATA_DIR             = Join-Path $dir 'data'
           $env:CONTINUUM_API_SESSION_PATH     = $session
           $env:CONTINUUM_KEY_STORE_DIR        = Join-Path $dir 'data\secrets'
