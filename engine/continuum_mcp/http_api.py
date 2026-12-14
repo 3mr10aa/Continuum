@@ -874,6 +874,8 @@ class ApiServer:
                     if app.clarifier is not None:
                         questions = list(app.clarifier.check(body.get("operation") or request, body.get("facts") or {}))
                     return self._send(200, {"ok": True, "plan": plan, "questions": questions})
+                if rest == ["images"]:
+                    return self._images()
                 if rest == ["terms"]:
                     body = self._body() or {}
                     term = str(body.get("term") or "").strip()
@@ -986,6 +988,50 @@ class ApiServer:
                     record = app.panel.approve(rest[1], chat_id=(body.get("chat_id") or None))
                     return self._send(200, {"ok": True, "run": _run_view(record)})
                 return self._fail(404, "not_found", "Unknown path.")
+
+            def _images(self):
+                """The image chain, streamed so nothing waits in silence.
+
+                The order is Pollinations, then AI Horde. Every hand-off carries the
+                next provider's own estimate - the shell writes it in the person's
+                language and the person can close the stream to stop.
+                """
+                from . import images as image_chain
+                body = self._body() or {}
+                prompt = (body.get("prompt") or body.get("message") or "").strip()
+                if not prompt:
+                    return self._fail(400, "empty_prompt", "A prompt is required.")
+                key = ""
+                store = getattr(app, "key_store", None)
+                if store is not None:
+                    try:
+                        key = store.get("horde") or ""
+                    except Exception:  # noqa: BLE001 - no stored key is not an error
+                        key = ""
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "close")
+                self.end_headers()
+
+                def emit(event, data):
+                    payload = {"event": event}
+                    payload.update(data)
+                    self.wfile.write(("data: " + json.dumps(payload, ensure_ascii=False) + "\n\n").encode("utf-8"))
+                    self.wfile.flush()
+
+                try:
+                    for step in image_chain.chain(prompt, key=key or None):
+                        emit("image_step", step)
+                        if step.get("state") == "done":
+                            emit("done", {"provider": step["provider"]})
+                            return
+                except BrokenPipeError:
+                    # The person stopped waiting: the stream closing is the cancel.
+                    return
+                except Exception as exc:  # noqa: BLE001
+                    emit("done", {"error": str(exc)})
+                    return
 
             def _chat(self):
                 body = self._body()
