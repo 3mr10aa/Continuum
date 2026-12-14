@@ -19,9 +19,18 @@ from __future__ import annotations
 # chain is bounded by CHAIN_BUDGET_S, and one slow provider cannot eat it alone.
 CHAIN_BUDGET_S = 20.0
 
+# Measured 14 December 2026, model `openai`, 10 calls per case, from the build box:
+#   English, no system message ....... 10/10, 0.220-0.315 s
+#   English, with a system message ...  0/10, 401 "A valid API key is required"
+#   Arabic,  no system message .......  0/10, 401 (the same message)
+#   Arabic,  with a system message ...  0/10, 401
+# So this provider refuses Arabic even in the smallest request it can be sent, and
+# it refuses a request that carries a system message at all. It is kept as an
+# English-only option and is never tried for an Arabic message: attempting it
+# would cost a second and a half to learn what is already measured.
 CHAIN = [
     {"id": "pollinations", "base_url": "https://gen.pollinations.ai/v1",
-     "model": "openai", "timeout_s": 12.0},
+     "model": "openai", "timeout_s": 12.0, "languages": ["en"]},
 ]
 
 PRIVACY_NOTE = (
@@ -29,6 +38,21 @@ PRIVACY_NOTE = (
     "لبينة تحتية مش بتاعتك. لو ده مش مناسب، ضيف مفتاحك من شاشة المفاتيح أو نزّل الموديل "
     "المحلي من الإعدادات."
 )
+
+
+ARABIC = ("\u0600", "\u06ff")
+
+
+def is_arabic(text: str) -> bool:
+    """Whether the message is written in Arabic, by its own characters."""
+    return any(ARABIC[0] <= ch <= ARABIC[1] for ch in (text or ""))
+
+
+def chain_for(text: str) -> list[dict]:
+    """The entries that may be tried for this message. Arabic skips the English-only
+    entries instead of spending a request to be refused."""
+    want = "ar" if is_arabic(text) else "en"
+    return [dict(e) for e in CHAIN if want in (e.get("languages") or ["en", "ar"])]
 
 
 def chain() -> list[dict]:

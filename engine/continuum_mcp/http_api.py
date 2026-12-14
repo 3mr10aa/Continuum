@@ -99,13 +99,19 @@ def routed_model(app, body: dict) -> dict:
     if not candidates:
         # Nothing configured yet: the keyless chain is what makes a fresh install
         # answer at all. The entry says so, and the screen says which one answered.
-        for entry in keyless.chain():
+        tried = keyless.chain_for(text)
+        if tried:
+            entry = tried[0]
             return {"provider": entry["id"], "model": entry["model"],
                     "base_url": entry["base_url"], "auto": True, "keyless": True,
                     "why": "no key is configured, so the keyless chain answers",
                     "tier": "keyless", "why_code": "keyless",
                     "why_args": {"provider": entry["id"]}}
-    return {}
+        # Nothing in the chain may be tried for this message. The screen says why in
+        # the engine's own terms rather than showing a spinner that ends in silence.
+        return {"provider": "", "model": "", "base_url": "", "auto": True,
+                "why": "the keyless provider refuses Arabic even in the smallest request",
+                "tier": "none", "why_code": "keyless_no_arabic", "why_args": {}}
     picked = routing.choose([m for _, m, _ in candidates], text, has_file)
     for provider, m, base in candidates:
         if m == picked["model"]:
@@ -1012,6 +1018,12 @@ class ApiServer:
                 # A dead id in a provider's own list is not the person's mistake, and
                 # it must not end the conversation: the next listed id is tried and the
                 # switch is said out loud.
+                if not model.get("provider"):
+                    # Nothing can answer this message, and the reason is known before a
+                    # request is spent. The screen gets a code and its own sentence.
+                    emit("error", {"code": model.get("why_code") or "no_model",
+                                   "message": model.get("why") or "no model can answer this message"})
+                    return
                 if model.get("keyless"):
                     # Announced before it is tried: a first screen that waits in silence
                     # reads as a hang, and the person is owed the name of the provider
