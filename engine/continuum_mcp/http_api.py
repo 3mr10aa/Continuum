@@ -97,6 +97,25 @@ def routed_model(app, body: dict) -> dict:
                 continue
             candidates.append((row["id"], m, row.get("api_base") or ""))
     if not candidates:
+        # A key that was refused and a provider that stopped answering are the person's
+        # own problem, and the code has to say which one it is: a single "no keyless
+        # provider for Arabic" for every failure tells him nothing he can act on.
+        states = {}
+        for row in app.provider_rows():
+            if row.get("configured"):
+                states[row["id"]] = (row.get("key_state") or {}).get("state")
+        for provider, state in states.items():
+            if state in ("auth_failed", "forbidden"):
+                return {"provider": "", "model": "", "base_url": "", "auto": True,
+                        "why": f"the key for {provider} was refused",
+                        "tier": "none", "why_code": "auth_failed",
+                        "why_args": {"provider": provider}}
+        for provider, state in states.items():
+            if state == "unreachable":
+                return {"provider": "", "model": "", "base_url": "", "auto": True,
+                        "why": f"{provider} is not answering",
+                        "tier": "none", "why_code": "provider_unreachable",
+                        "why_args": {"provider": provider}}
         # Nothing configured yet: the keyless chain is what makes a fresh install
         # answer at all. The entry says so, and the screen says which one answered.
         tried = keyless.chain_for(text)
