@@ -69,11 +69,25 @@ class ProviderKeyStore:
         return f"ProviderKeyStore(protection={self._protector.name!r}, providers={len(self._read())})"
 
     def _read(self) -> dict:
-        if not self.path.exists(): return {}
-        try:
-            return json.loads(self.path.read_text(encoding="utf-8"))
-        except Exception:
+        # A store that cannot be read is an error, never an empty store. Returning
+        # {} here let the next save() write a file holding one key and lose every
+        # other one without a word: the person's keys were gone and nothing said so.
+        if not self.path.exists():
             return {}
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            raise KeyStoreError(
+                f"The key store at {self.path} cannot be read ({exc}). It is left "
+                "untouched: move it aside or delete it to start a new store, then "
+                "save the keys again. Nothing is written until you do."
+            ) from exc
+        if not isinstance(data, dict):
+            raise KeyStoreError(
+                f"The key store at {self.path} does not hold a provider map. It is "
+                "left untouched: move it aside or delete it, then save the keys again."
+            )
+        return data
 
     def _write(self, data: dict) -> None:
         tmp = self.path.with_suffix(".tmp")

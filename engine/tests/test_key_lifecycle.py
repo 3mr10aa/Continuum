@@ -255,3 +255,31 @@ class KeyLifecycleTests(unittest.TestCase):
 
 if __name__ == "__main__":       # pragma: no cover
     unittest.main()
+
+
+def test_a_corrupt_store_is_an_error_not_an_empty_one(tmp_path):
+    """A store that cannot be read must not read as "no keys".
+
+    It did: _read() caught every parse error and returned {}, and the next save()
+    then wrote a file holding only the new key, so a corrupt file silently took
+    every other key with it.
+    """
+    import pytest
+
+    from continuum_mcp.security.keystore import KeyStoreError, ProviderKeyStore
+
+    store = ProviderKeyStore(tmp_path, allow_plaintext=True)
+    store.save("alpha", "key-alpha-123")
+    store.save("beta", "key-beta-456")
+    path = tmp_path / "provider_keys.bin"
+    path.write_text("{not json", encoding="utf-8")
+    before = path.read_text(encoding="utf-8")
+
+    with pytest.raises(KeyStoreError):
+        store.load("alpha")
+    with pytest.raises(KeyStoreError):
+        store.save("gamma", "key-gamma-789")
+    assert path.read_text(encoding="utf-8") == before
+    # A store that is not there at all is still an empty store, not an error.
+    path.unlink()
+    assert store._read() == {}
