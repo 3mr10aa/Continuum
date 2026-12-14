@@ -148,6 +148,36 @@ def routed_model(app, body: dict) -> dict:
             "why_code": picked.get("why_code", ""), "why_args": picked.get("why_args") or {}}
 
 
+
+def fallback_chain(app, body: dict, already: set) -> list[dict]:
+    """The models to try after one fails, in order, each once.
+
+    The person's own verified models come first (they are what he chose to spend),
+    then the keyless chain. A failure moves to the next entry instead of ending the
+    turn: one provider being down is not a reason for the app to have no answer.
+    """
+    text = body.get("message") or ""
+    out: list[dict] = []
+    for row in app.provider_rows():
+        if not row.get("configured"):
+            continue
+        if (row.get("key_state") or {}).get("state") != "verified":
+            continue
+        for m in (app.catalog.get(row["id"]) or {}).get("live_models") or []:
+            if m in already:
+                continue
+            out.append({"provider": row["id"], "model": m, "base_url": row.get("api_base") or "",
+                        "auto": True, "why": "the model that failed first was not answering",
+                        "tier": "fallback", "why_code": "fallback", "why_args": {}})
+    for entry in keyless.chain_for(text):
+        if entry["model"] in already:
+            continue
+        out.append({"provider": entry["id"], "model": entry["model"], "base_url": entry["base_url"],
+                    "auto": True, "keyless": True, "why": "the keyless chain answers when nothing else can",
+                    "tier": "keyless", "why_code": "keyless", "why_args": {"provider": entry["id"]}})
+    return out
+
+
 def judge_model(app, taken: set) -> dict:
     """A judge that is not one of the contestants.
 
@@ -1064,12 +1094,23 @@ class ApiServer:
                 # A dead id in a provider's own list is not the person's mistake, and
                 # it must not end the conversation: the next listed id is tried and the
                 # switch is said out loud.
+                pre_chain: list[dict] = []
                 if not model.get("provider"):
-                    # Nothing can answer this message, and the reason is known before a
-                    # request is spent. The screen gets a code and its own sentence.
-                    emit("error", {"code": model.get("why_code") or "no_model",
-                                   "message": model.get("why") or "no model can answer this message"})
-                    return
+                    # The chosen model cannot answer: a refused key, a provider that stopped
+                    # responding, or nothing configured. Before saying so, try what is left.
+                    pre_chain = fallback_chain(app, body, already=set())
+                    if pre_chain:
+                        first = pre_chain.pop(0)
+                        emit("notice", {"fell_back_to": first.get("model", ""),
+                                        "provider": first.get("provider", ""),
+                                        "reason": model.get("why") or "no model could answer"})
+                        model = first
+                    else:
+                        # Nothing left to try, and the reason is known before a request is
+                        # spent. The screen gets a code and its own sentence.
+                        emit("error", {"code": model.get("why_code") or "no_model",
+                                       "message": model.get("why") or "no model can answer this message"})
+                        return
                 if model.get("keyless"):
                     # Announced before it is tried: a first screen that waits in silence
                     # reads as a hang, and the person is owed the name of the provider
@@ -1081,7 +1122,8 @@ class ApiServer:
                 # the answer: the request goes again without it, once, and the fact is
                 # remembered for this provider so the cost is paid once per process.
                 vocab_stripped = False
-                for _attempt in (0, 1):
+                fallbacks = pre_chain or fallback_chain(app, body, already={model.get("model", "")})
+                for _attempt in range(4):   # first try, then down the chain
                     try:
                         if hasattr(app.model_caller, "stream"):
                             # This branch is dead today and would be the next hole the moment a stream
@@ -1198,6 +1240,23 @@ class ApiServer:
                                 text, finish_reason, usage, latency = "", "", {}, None
                                 outcome = {"status": None, "text": "", "choices": 0, "tool_calls": []}
                                 continue
+                        # Nothing answered: move down the chain before giving up, and say
+                        # out loud which model took over.
+                        if fallbacks:
+                            nxt = fallbacks.pop(0)
+                            emit("notice", {"fell_back_from": model.get("model", ""),
+                                            "fell_back_to": nxt.get("model", ""),
+                                            "provider": nxt.get("provider", ""),
+                                            "reason": f"{type(exc).__name__}: {exc}"})
+                            app.run_log.append({"event": "model_fallback",
+                                                "from": model.get("model", ""),
+                                                "to": nxt.get("model", ""),
+                                                "provider": nxt.get("provider", "")})
+                            model = nxt
+                            tried_ids.add(nxt.get("model", ""))
+                            text, finish_reason, usage, latency = "", "", {}, None
+                            outcome = {"status": None, "text": "", "choices": 0, "tool_calls": []}
+                            continue
                         emit("error", {"code": "provider_error", "message": f"{type(exc).__name__}: {exc}"})
                         break
 
