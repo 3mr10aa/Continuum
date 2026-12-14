@@ -768,6 +768,20 @@ class ApiServer:
                     self.send_header("Content-Length", str(len(body)))
                     self.end_headers()
                     return self.wfile.write(body)
+                if rest == ["local-model"]:
+                    # The local model is optional and never downloads itself. Its permanent
+                    # link lives here, so the screen has a place to show it before the file
+                    # exists - an empty slot is honest, a missing section is not.
+                    url = os.environ.get("CONTINUUM_LOCAL_MODEL_URL", "").strip()
+                    path = os.environ.get("CONTINUUM_LOCAL_MODEL_PATH", "").strip()
+                    present = bool(path) and Path(path).exists()
+                    return self._send(200, {"ok": True,
+                                            "url": url,
+                                            "path": path,
+                                            "bytes": Path(path).stat().st_size if present else 0,
+                                            "state": "ready" if present else ("link_known" if url else "not_configured"),
+                                            "params": "4B",
+                                            "note": "اختياري. مبيتحمّلش لوحده؛ بيتحمّل لما تطلبه."})
                 if rest == ["terms"]:
                     # One list, one place: the shell reads it, every model gets it, and a
                     # term the person adds here is in effect on the next call.
