@@ -209,3 +209,36 @@ class EmptyAnswerTests(unittest.TestCase):
         panel = Panel(self._Silent(), self.log, self.runs, self.gate)
         record = panel.run(SPECS[:2], [{"role": "user", "content": "x"}], "wall")
         self.assertEqual(record["status"], "complete")
+
+
+class RedactionOnDiskTests(unittest.TestCase):
+    """A key said in the chat must not be in the run file on disk."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.log = RunLog(root / "runlog")
+        self.gate = PermissionGate(root / "grants.json", runlog=self.log)
+        self.gate.grant("automation.model_call", user_words="automatic")
+        self.runs = root / "runs"
+
+    def tearDown(self): self.tmp.cleanup()
+
+    def test_a_key_in_the_message_is_not_written_to_the_run_file(self):
+        class Echo:
+            def call(self, **kw):
+                said = kw["messages"][-1]["content"]
+                return {"provider": kw["provider"], "model": kw["model"], "status": 200,
+                        "text": f"you said {said}", "usage": {"total_tokens": 3}}
+        panel = Panel(Echo(), self.log, self.runs, self.gate)
+        secret = "sk-test-abcdefghijklmnop1234567890"
+        record = panel.run(SPECS[:1], [{"role": "user", "content": f"my key is {secret} draw a wall"}], "wall")
+        # The caller still gets what was said, so the screen is unchanged.
+        self.assertIn(secret, record["messages"][0]["content"])
+        # Nothing under the runs directory holds it.
+        hits = 0
+        for path in self.runs.rglob("*"):
+            if path.is_file():
+                hits += path.read_text(encoding="utf-8", errors="replace").count(secret)
+        self.assertEqual(hits, 0, "the key reached a file under runs/")
+        self.assertEqual(len(list(self.runs.glob("*.json"))), 1, "one record was written")

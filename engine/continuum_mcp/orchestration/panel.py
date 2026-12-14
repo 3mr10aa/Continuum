@@ -8,6 +8,8 @@ import hashlib, json, os, secrets, time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..security.redaction import redact_obj
+
 @dataclass
 class ModelSpec:
     name: str          # the key this model is recorded under
@@ -46,15 +48,22 @@ class Panel:
         if self.history is None:
             return
         try:
-            self.history.record(record)
+            # The index is on disk too, so it gets the same redacted copy.
+            self.history.record(redact_obj(record))
         except Exception as exc:
             self.runlog.append({"event": "history_index_failed", "run_id": record.get("run_id"),
                                 "error": f"{type(exc).__name__}: {exc}"})
 
     def _write(self, record: dict) -> Path:
+        # Redaction happens here, at the edge where the record becomes bytes on the
+        # person's disk - not only in the run log. The record carries the whole
+        # conversation and every model's output, so a key pasted into the chat, or a
+        # key echoed back by a provider, landed in runs/<id>.json in the clear.
+        # The record handed back to the caller is untouched: the screen shows what
+        # was said, the disk does not keep the secret.
         path = self.dir / f"{record['run_id']}.json"
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.write_text(json.dumps(redact_obj(record), ensure_ascii=False, indent=1), encoding="utf-8")
         os.replace(tmp, path)
         return path
 
