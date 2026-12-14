@@ -4,7 +4,7 @@ Every path here starts with permission.require(): if the user has not granted th
 scope, nothing is called and the refusal is written to the run log by the gate.
 """
 from __future__ import annotations
-import hashlib, json, os, time
+import hashlib, json, os, secrets, time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -58,11 +58,27 @@ class Panel:
         os.replace(tmp, path)
         return path
 
+    def _new_run_id(self, digest: str) -> str:
+        """An id that cannot land on another run's file.
+
+        The id was the second plus the first six characters of the input hash, so
+        two runs started in the same second with the same input produced the same
+        id and the second record overwrote the first: one run's file, silently
+        gone. The stamp and the digest stay, for a readable name, and a random
+        suffix plus an existence check make it unique.
+        """
+        stamp = time.strftime('%Y%m%dT%H%M%S')
+        for _ in range(50):
+            candidate = f"{stamp}-{digest[:6]}-{secrets.token_hex(2)}"
+            if not (self.dir / f"{candidate}.json").exists():
+                return candidate
+        raise RuntimeError("Could not find a free run id: the runs directory is not writable or is full.")
+
     def run(self, specs: list, messages: list, purpose: str, *, scope: str = "automation.model_call") -> dict:
         """Item 9: identical inputs, one file, every output keyed by model name and time."""
         self.permission.require(scope)
         digest = self.input_hash(messages)
-        run_id = f"{time.strftime('%Y%m%dT%H%M%S')}-{digest[:6]}"
+        run_id = self._new_run_id(digest)
         results = [self._call(spec, messages, purpose) for spec in specs]
         record = {"run_id": run_id, "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "purpose": purpose,
                   "status": "complete",

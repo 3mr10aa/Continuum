@@ -138,3 +138,27 @@ class ArenaTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RunIdTests(unittest.TestCase):
+    """Two runs in the same second with the same input must not share a file."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.log = RunLog(root / "runlog")
+        self.gate = PermissionGate(root / "grants.json", runlog=self.log)
+        self.gate.grant("automation.model_call", user_words="automatic")
+        self.panel = Panel(ReviewingCaller(), self.log, root / "runs", self.gate)
+        self.runs = root / "runs"
+
+    def tearDown(self): self.tmp.cleanup()
+
+    def test_the_same_input_twice_in_one_second_keeps_both_files(self):
+        messages = [{"role": "user", "content": "draw the same wall"}]
+        one = self.panel.run(SPECS[:1], messages, "wall")
+        two = self.panel.run(SPECS[:1], messages, "wall")
+        self.assertNotEqual(one["run_id"], two["run_id"])
+        self.assertTrue((self.runs / f"{one['run_id']}.json").exists())
+        self.assertTrue((self.runs / f"{two['run_id']}.json").exists())
+        self.assertEqual(one["input_hash"], two["input_hash"], "the input really is identical")
