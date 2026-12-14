@@ -81,6 +81,9 @@ def main():
     ap.add_argument("--outdir", required=True)
     args = ap.parse_args()
     os.makedirs(args.outdir, exist_ok=True)
+    client_dir = os.path.dirname(os.path.abspath(__file__))
+    cli = [sys.executable, os.path.join(client_dir, "adsk_da_client.py")]
+    no_credentials = {k: v for k, v in os.environ.items() if not k.startswith("APS_")}
 
     good = "START:script\nTAG:job-x\nSOLIDS:1\nENTITIES:1\nOK:script\nEND:1\n"
     failed = "START:script\nTAG:job-x\nFAIL:saveas-no-file\nEND:0\n"
@@ -254,7 +257,6 @@ def main():
     crash_dwg = os.path.join(crash_dir, "input.dwg")
     with open(crash_dwg, "wb") as f:
         f.write(b"fixture-input")
-    client_dir = os.path.dirname(os.path.abspath(__file__))
     killer = os.path.join(crash_dir, "die_inside_the_post.py")
     with open(killer, "w", encoding="utf-8") as f:
         f.write(KILL_SCRIPT % {"client_dir": client_dir, "dwg": crash_dwg,
@@ -330,6 +332,75 @@ def main():
         "expected": {"dry_run": "PREPARED", "crashed_before_note": "PREPARED"},
         "actual": {"dry_run": dry_state, "crashed_before_note": untouched_state},
         "pass": dry_state == "PREPARED" and untouched_state == "PREPARED",
+    })
+
+    # 13. A second submit into a directory that already holds a record is refused,
+    #     and the record does not change by a byte. The refusal is the guard against
+    #     sending the same job twice, and the message names both ways forward so
+    #     nobody is left stuck: read the record, or start a new one explicitly.
+    guard_dir = os.path.join(args.outdir, "case-13-second-submit-refused")
+    shutil.rmtree(guard_dir, ignore_errors=True)
+    os.makedirs(guard_dir)
+    guard_dwg = os.path.join(guard_dir, "input.dwg")
+    with open(guard_dwg, "wb") as f:
+        f.write(b"fixture-input")
+    guard_out = os.path.join(guard_dir, "run")
+    first = subprocess.run(cli + ["submit", "--dwg", guard_dwg, "--outdir", guard_out, "--dry-run"],
+                           capture_output=True, text=True, env=no_credentials)
+    guard_job = os.path.join(guard_out, "job.json")
+    digest_before = c.sha256_file(guard_job)
+    with open(guard_job, encoding="utf-8") as f:
+        job_id_before = json.load(f)["job_id"]
+    second = subprocess.run(cli + ["submit", "--dwg", guard_dwg, "--outdir", guard_out, "--dry-run"],
+                            capture_output=True, text=True, env=no_credentials)
+    digest_after = c.sha256_file(guard_job)
+    with open(guard_job, encoding="utf-8") as f:
+        after_refusal = json.load(f)
+    cases.append({
+        "case": "second_submit_is_refused_and_the_record_is_untouched",
+        "expected": {"first_exit": 0, "second_exit_nonzero": True, "sha256_unchanged": True},
+        "actual": {"first_exit": first.returncode, "second_exit": second.returncode,
+                   "sha256_before": digest_before, "sha256_after": digest_after,
+                   "job_id_unchanged": after_refusal["job_id"] == job_id_before,
+                   "state_after_refusal": after_refusal["state"],
+                   "names_the_record": guard_job in second.stderr,
+                   "says_twice": "twice" in second.stderr,
+                   "names_the_way_forward": "--new-record" in second.stderr,
+                   "stderr": second.stderr.strip()[:400]},
+        "pass": (first.returncode == 0 and second.returncode != 0
+                 and digest_before == digest_after
+                 and after_refusal["job_id"] == job_id_before
+                 and guard_job in second.stderr
+                 and "twice" in second.stderr
+                 and "--new-record" in second.stderr),
+    })
+
+    # 14. The explicit way forward: --new-record starts a fresh record and keeps the
+    #     old one byte for byte under a name that says what it is. A record may be the
+    #     only trace of a WorkItem whose submission was never confirmed, so it is
+    #     never overwritten.
+    third = subprocess.run(cli + ["submit", "--dwg", guard_dwg, "--outdir", guard_out,
+                                  "--dry-run", "--new-record"],
+                           capture_output=True, text=True, env=no_credentials)
+    kept = sorted(p for p in os.listdir(guard_out) if p.startswith("job-superseded-"))
+    with open(guard_job, encoding="utf-8") as f:
+        fresh = json.load(f)
+    cases.append({
+        "case": "new_record_keeps_the_old_one_and_starts_fresh",
+        "expected": {"exit": 0, "kept_files": 1, "kept_byte_identical": True,
+                     "new_job_id": True},
+        "actual": {"exit": third.returncode, "kept_files": len(kept), "kept": kept,
+                   "kept_sha256": c.sha256_file(os.path.join(guard_out, kept[0])) if kept else None,
+                   "kept_matches_the_old_record": bool(kept) and c.sha256_file(
+                       os.path.join(guard_out, kept[0])) == digest_before,
+                   "new_job_id": fresh["job_id"] != job_id_before,
+                   "new_state": fresh["state"],
+                   "note_names_the_kept_record": any("job-superseded" in n["text"] for n in fresh["notes"]),
+                   "stderr": third.stderr.strip()[:300]},
+        "pass": (third.returncode == 0 and len(kept) == 1
+                 and c.sha256_file(os.path.join(guard_out, kept[0])) == digest_before
+                 and fresh["job_id"] != job_id_before
+                 and any("job-superseded" in n["text"] for n in fresh["notes"])),
     })
 
     passed = sum(1 for x in cases if x["pass"])

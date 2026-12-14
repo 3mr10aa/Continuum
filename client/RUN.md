@@ -26,7 +26,9 @@ export APS_BUCKET=adsk_mcp_handover   # optional, must be globally unique
 python3 adsk_da_client.py submit --dwg drawing.dwg --outdir runs/r1 --dry-run
 
 # 2. The real run: upload, submit, poll to a terminal state, download, judge.
-python3 adsk_da_client.py submit --dwg drawing.dwg --outdir runs/r1
+#    submit refuses an outdir that already holds a job.json (see below), so the dry
+#    run's record is kept and a fresh one starts: --new-record.
+python3 adsk_da_client.py submit --dwg drawing.dwg --outdir runs/r1 --new-record
 
 # 3. If the process died after submission:
 python3 adsk_da_client.py poll --job runs/r1/job.json
@@ -42,6 +44,22 @@ python3 adsk_da_client.py recover --job runs/r1/job.json
 first use and left alone after that (a 409 means it exists). `--engine` defaults
 to `Autodesk.AutoCAD+26_0`. `--appbundle` is empty by default: the console job
 needs no DLL. Pass it only for the mass-report route in `../03-mass-report`.
+
+## One record per directory
+
+`submit` refuses to run in a directory that already holds a `job.json`, and it says
+why: a second submit from the same directory is how the same job gets sent twice. The
+refusal is a guard, not a usage error - nothing is sent, and the existing record is
+left exactly as it was.
+
+Two ways forward, both named in the message:
+
+* `recover --job runs/r1/job.json` - read what that record needs, including whether a
+  WorkItem has to be looked up before anything else happens;
+* `submit ... --new-record` - start a fresh record deliberately. The old one is kept
+  byte for byte as `job-superseded-<stamp>.json`, and the new record notes where it
+  went. A record is evidence and may be the only trace of a WorkItem whose submission
+  was never confirmed, so it is never overwritten.
 
 ## A crash between the record and the POST
 

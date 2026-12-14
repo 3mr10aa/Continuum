@@ -403,8 +403,57 @@ def record_verdict(job, outdir, service_status):
 # -------------------------------------------------------------------- modes
 
 
+def _record_state(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f).get("state", "unknown")
+    except (OSError, ValueError):
+        return "unreadable"
+
+
+def existing_record(outdir):
+    """The record already in this directory, if any."""
+    path = os.path.join(outdir, "job.json")
+    return path if os.path.exists(path) else None
+
+
+def set_aside(record_path):
+    """Move an existing record out of the way instead of overwriting it.
+
+    An old record is evidence - it may be the only trace of a WorkItem whose
+    submission was never confirmed - so `--new-record` keeps it under a name that
+    says what it is, and the new record notes where it went.
+    """
+    directory = os.path.dirname(record_path)
+    stamp = time.strftime("%Y%m%dT%H%M%S")
+    target = os.path.join(directory, "job-superseded-%s.json" % stamp)
+    n = 1
+    while os.path.exists(target):
+        n += 1
+        target = os.path.join(directory, "job-superseded-%s-%d.json" % (stamp, n))
+    os.replace(record_path, target)
+    return target
+
+
 def cmd_submit(args):
     outdir = os.path.abspath(args.outdir)
+    kept = None
+    record = existing_record(outdir)
+    if record:
+        if not args.new_record:
+            # Refusing is the point, not a usage error: a second submit from a
+            # directory that already holds a record is how the same job gets sent
+            # twice. Both ways forward are named so nobody is stuck.
+            raise SystemExit(
+                "a job record already exists at %s (state %s). This is the guard "
+                "against sending the same job twice, not a usage error: nothing was "
+                "sent. Read what that record needs with: recover --job %s. To start "
+                "a fresh record anyway, pass --new-record and the old one is kept as "
+                "job-superseded-<stamp>.json instead of being overwritten."
+                % (record, _record_state(record), record)
+            )
+        kept = set_aside(record)
+
     job = Job.create(
         outdir,
         engine=args.engine,
@@ -414,6 +463,8 @@ def cmd_submit(args):
         outputs={"dwg_local_name": "out.dwg", "marker_local_name": "aa_markers.log"},
         writer="adsk_da_client " + CLIENT_VERSION,
     )
+    if kept:
+        job.note("superseded an earlier record kept at %s" % kept)
 
     # Payload generation happens before anything is sent, so a dry run and a real
     # run produce the same bytes on disk.
@@ -641,6 +692,9 @@ def main():
     s.add_argument("--bucket", default=os.environ.get("APS_BUCKET", "adsk_mcp_handover"))
     s.add_argument("--region", default=os.environ.get("APS_REGION"))
     s.add_argument("--dry-run", action="store_true")
+    s.add_argument("--new-record", action="store_true",
+                   help="start a fresh record when this outdir already holds one; "
+                        "the old record is kept as job-superseded-<stamp>.json")
     s.add_argument("--timeout", type=int, default=900)
     s.add_argument("--initial-delay", type=float, default=2.0)
     s.set_defaults(func=cmd_submit)
