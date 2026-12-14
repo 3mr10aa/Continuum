@@ -25,6 +25,7 @@ from .collector import Collector
 from .orchestration.panel import ModelSpec
 from .orchestration.arena import Arena
 from . import voice
+from . import keyless
 
 from . import __version__ as VERSION  # one source: what pyproject.toml builds the package as
 CODES = {PermissionDenied: (403, "permission_denied"), KeyError: (404, "not_found"),
@@ -96,7 +97,15 @@ def routed_model(app, body: dict) -> dict:
                 continue
             candidates.append((row["id"], m, row.get("api_base") or ""))
     if not candidates:
-        return {}
+        # Nothing configured yet: the keyless chain is what makes a fresh install
+        # answer at all. The entry says so, and the screen says which one answered.
+        for entry in keyless.chain():
+            return {"provider": entry["id"], "model": entry["model"],
+                    "base_url": entry["base_url"], "auto": True, "keyless": True,
+                    "why": "no key is configured, so the keyless chain answers",
+                    "tier": "keyless", "why_code": "keyless",
+                    "why_args": {"provider": entry["id"]}}
+    return {}
     picked = routing.choose([m for _, m, _ in candidates], text, has_file)
     for provider, m, base in candidates:
         if m == picked["model"]:
@@ -1003,6 +1012,12 @@ class ApiServer:
                 # A dead id in a provider's own list is not the person's mistake, and
                 # it must not end the conversation: the next listed id is tried and the
                 # switch is said out loud.
+                if model.get("keyless"):
+                    # Announced before it is tried: a first screen that waits in silence
+                    # reads as a hang, and the person is owed the name of the provider
+                    # their message is about to leave for.
+                    emit("status", {"trying": model.get("provider"), "model": model.get("model"),
+                                    "keyless": True, "privacy": keyless.PRIVACY_NOTE})
                 tried_ids = {model.get("model")}
                 for _attempt in (0, 1):
                     try:
