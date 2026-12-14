@@ -1200,6 +1200,20 @@ class ApiServer:
                         app.run_log.append({"event": "local_model_defaulted", "model": local.model_id})
                     if not model:
                         model = routed_model(app, body) or auto_model(app)
+                    if not model and local is not None:
+                        # The promise is that the app answers with no key at all, so on a
+                        # machine where no key has answered the local model is the choice -
+                        # not "nothing". It used to fall through to no_verified_key unless
+                        # the weights were already on disk, which meant a fresh install
+                        # never took the local route at all. `ensure()` below decides what
+                        # to say next: preparing with real progress, or unavailable with
+                        # the reason. Nothing here claims the model is ready.
+                        model = {"provider": LOCAL_PROVIDER_ID, "model": local.model_id,
+                                 "keyless": True,
+                                 "why": "no key has been verified, so the local model on this machine answers"}
+                        app.run_log.append({"event": "local_model_selected",
+                                            "model": local.model_id,
+                                            "why": "no verified key"})
                     if not model:
                         configured = [{"id": row["id"], "name": row["name"],
                                        "api_base": row.get("api_base"),

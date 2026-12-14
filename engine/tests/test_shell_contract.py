@@ -179,6 +179,50 @@ class ShellContractTests(unittest.TestCase):
         self.assertEqual(logged[-1]["provider"], "groq")
         self.assertEqual(logged[-1]["model"], "fixture-model")
 
+    def test_with_no_key_the_local_model_is_the_choice_not_a_refusal(self):
+        """The promise: the app answers with no key at all.
+
+        Before this test, a machine whose weights were not already on disk never took the
+        local route: the engine looked for a verified key, found none, and answered 503
+        no_verified_key. A test machine with the weights present passed and hid it. Here
+        the local runtime exists and its artefacts do not, which is what a fresh install
+        looks like, and the answer must be "the local model is being prepared" - never
+        "no key".
+        """
+        app = self.server.app
+
+        class Preparing:
+            model_id = "qwen3-0.6b-q4_k_m"
+
+            def artifacts_ready(self):
+                return False
+
+            def ensure(self):
+                return {"state": "preparing", "progress": {"received": 140 << 20, "total": 396705472}}
+
+            def status(self):
+                return {"state": "preparing"}
+
+        app.local_runtime = Preparing()
+        # The keyless chain would answer this in a test machine with a network, which is
+        # exactly how the defect stayed hidden: the run that mattered had no route to those
+        # providers. Both choosers are pinned to "nothing" so the local fallback is what is
+        # being tested, not the internet.
+        import continuum_mcp.http_api as api
+        saved = (api.routed_model, api.auto_model)
+        api.routed_model = lambda *a, **k: None
+        api.auto_model = lambda *a, **k: None
+        self.addCleanup(lambda: (setattr(api, "routed_model", saved[0]),
+                                 setattr(api, "auto_model", saved[1])))
+        status, body = self.call("POST", "/v1/chat", {"message": "hi"})
+        self.assertEqual(status, 503, body)
+        self.assertIn("local_model_preparing", body)
+        self.assertNotIn("no_verified_key", body,
+                         "with no key the local model is the choice, not a refusal")
+        chosen = [row for row in app.run_log.read(limit=200)
+                  if row.get("event") == "local_model_selected"]
+        self.assertTrue(chosen, "the engine took the local route and did not record it")
+
     def test_a_chat_with_a_model_never_takes_the_refusal_path(self):
         status, body = self.call("POST", "/v1/chat", {"model": MODEL, "message": "hi"})
         self.assertEqual(status, 200, body)
