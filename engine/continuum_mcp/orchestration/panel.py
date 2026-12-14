@@ -80,8 +80,15 @@ class Panel:
         digest = self.input_hash(messages)
         run_id = self._new_run_id(digest)
         results = [self._call(spec, messages, purpose) for spec in specs]
+        # "complete" is a claim about the answers, not about the request finishing.
+        # It used to be written whatever came back, so a run where every model
+        # returned an empty 200 was filed as done and the person saw nothing where
+        # the work was supposed to be.
+        answered = [r for r in results if (r.get("output") or "").strip() and not r.get("error")]
+        status = "complete" if len(answered) == len(results) and results else (
+            "partial" if answered else "empty")
         record = {"run_id": run_id, "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "purpose": purpose,
-                  "status": "complete",
+                  "status": status,
                   "input_hash": digest, "messages": messages, "models": [s.name for s in specs], "results": results}
         path = self._write(record)
         self.runlog.append({"event": "panel_run", "run_id": run_id, "purpose": purpose, "input_hash": digest,

@@ -162,3 +162,50 @@ class RunIdTests(unittest.TestCase):
         self.assertTrue((self.runs / f"{one['run_id']}.json").exists())
         self.assertTrue((self.runs / f"{two['run_id']}.json").exists())
         self.assertEqual(one["input_hash"], two["input_hash"], "the input really is identical")
+
+
+class EmptyAnswerTests(unittest.TestCase):
+    """A run where nothing came back must not be filed as done."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.log = RunLog(root / "runlog")
+        self.gate = PermissionGate(root / "grants.json", runlog=self.log)
+        self.gate.grant("automation.model_call", user_words="automatic")
+        self.runs = root / "runs"
+
+    def tearDown(self): self.tmp.cleanup()
+
+    class _Empty:
+        def call(self, **kw):
+            return {"provider": kw["provider"], "model": kw["model"], "status": 200, "text": "",
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 0, "total_tokens": 1}}
+
+    class _Silent(_Empty):
+        def call(self, **kw):
+            return {"provider": kw["provider"], "model": kw["model"], "status": 200, "text": "ok",
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}}
+
+    def test_nothing_answered_is_not_complete(self):
+        panel = Panel(self._Empty(), self.log, self.runs, self.gate)
+        record = panel.run(SPECS[:2], [{"role": "user", "content": "x"}], "wall")
+        self.assertEqual(record["status"], "empty")
+        self.assertEqual(json.loads((self.runs / f"{record['run_id']}.json").read_text())["status"], "empty")
+
+    def test_one_of_two_answered_is_partial(self):
+        class Half(EmptyAnswerTests._Empty):
+            def __init__(self): self.n = 0
+            def call(self, **kw):
+                self.n += 1
+                text = "answer" if self.n == 1 else ""
+                return {"provider": kw["provider"], "model": kw["model"], "status": 200, "text": text,
+                        "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}}
+        panel = Panel(Half(), self.log, self.runs, self.gate)
+        record = panel.run(SPECS[:2], [{"role": "user", "content": "x"}], "wall")
+        self.assertEqual(record["status"], "partial")
+
+    def test_all_answered_is_still_complete(self):
+        panel = Panel(self._Silent(), self.log, self.runs, self.gate)
+        record = panel.run(SPECS[:2], [{"role": "user", "content": "x"}], "wall")
+        self.assertEqual(record["status"], "complete")
