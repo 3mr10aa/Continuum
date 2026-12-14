@@ -17,6 +17,11 @@ from .exceptions import ApprovalRequired
 from .security.keystore import KeyStoreError
 from .security.redaction import redact, redact_obj
 from .instructions import FORMATTING_CONTRACT
+from . import terms as vocabulary
+
+# Providers that answered a request carrying a system message with a refusal. Kept
+# for the life of the process so the extra attempt is paid once per provider.
+_SYSTEM_REFUSERS: set[str] = set()
 from .knowledge.hub import HubError, HubReader, hub_context
 from .config import settings
 from .security.keystate import KeyStateRegistry
@@ -733,6 +738,12 @@ class ApiServer:
                     self.send_header("Content-Length", str(len(body)))
                     self.end_headers()
                     return self.wfile.write(body)
+                if rest == ["terms"]:
+                    # One list, one place: the shell reads it, every model gets it, and a
+                    # term the person adds here is in effect on the next call.
+                    return self._send(200, {"ok": True, "terms": vocabulary.terms(),
+                                            "note": vocabulary.vocabulary_note(),
+                                            "prompt": vocabulary.transcription_prompt()})
                 if rest == ["settings", "automation"]:
                     # The settings surface reads the one record it writes.
                     return self._send(200, {"ok": True, "automation": app.permissions.automation_records()})
@@ -819,6 +830,18 @@ class ApiServer:
                     if app.clarifier is not None:
                         questions = list(app.clarifier.check(body.get("operation") or request, body.get("facts") or {}))
                     return self._send(200, {"ok": True, "plan": plan, "questions": questions})
+                if rest == ["terms"]:
+                    body = self._body() or {}
+                    term = str(body.get("term") or "").strip()
+                    if not term:
+                        return self._fail(400, "bad_request", "Send the term to add in 'term'.")
+                    if len(term) > 64:
+                        return self._fail(400, "bad_request", "A term longer than 64 characters is not a term.")
+                    current = vocabulary.add(term)
+                    app.run_log.append({"event": "term_added", "term": term, "total": len(current)})
+                    return self._send(200, {"ok": True, "terms": current,
+                                            "note": vocabulary.vocabulary_note(),
+                                            "prompt": vocabulary.transcription_prompt()})
                 if rest == ["permissions", "grant"]:
                     # The second door to the same gate the MCP tool permission_grant
                     # opens, with the same lock. A permission that only an MCP tool
@@ -982,7 +1005,11 @@ class ApiServer:
                 # The chat route is not an MCP client, so it never receives the server's
                 # instructions. The same contract is prepended here: ours first, the caller's own
                 # system message after it, and theirs is never overwritten or dropped.
-                messages = [{"role": "system", "content": FORMATTING_CONTRACT}] + list(messages)
+                # One vocabulary for every model, cloud or local: the same words spelled
+                # the same way. It is a system line, so a provider that refuses system
+                # messages gets the request again without it rather than a failure.
+                messages = [{"role": "system", "content": FORMATTING_CONTRACT},
+                            {"role": "system", "content": vocabulary.vocabulary_note()}] + list(messages)
                 # Retrieval before the model sees the question, so a model that cannot call tools
                 # still answers from the hub. The same hub_context() is what the tool exposes.
                 hub = hub_decision(app, str(body.get("message") or ""))
@@ -1050,6 +1077,10 @@ class ApiServer:
                     emit("status", {"trying": model.get("provider"), "model": model.get("model"),
                                     "keyless": True})
                 tried_ids = {model.get("model")}
+                # A provider that refuses a system message must lose the vocabulary, not
+                # the answer: the request goes again without it, once, and the fact is
+                # remembered for this provider so the cost is paid once per process.
+                vocab_stripped = False
                 for _attempt in (0, 1):
                     try:
                         if hasattr(app.model_caller, "stream"):
@@ -1133,6 +1164,22 @@ class ApiServer:
                         emit("error", {"code": "permission_denied", "message": str(exc)})
                         break
                     except Exception as exc:
+                        if (not vocab_stripped
+                                and isinstance(exc, ModelCallError)
+                                and getattr(exc, "status", None) in (400, 401, 403)
+                                and any(m.get("content", "").startswith("Preferred vocabulary")
+                                        for m in messages if isinstance(m, dict))):
+                            vocab_stripped = True
+                            _SYSTEM_REFUSERS.add(model.get("provider", ""))
+                            messages = [m for m in messages
+                                        if not (isinstance(m, dict)
+                                                and str(m.get("content", "")).startswith("Preferred vocabulary"))]
+                            app.run_log.append({"event": "vocabulary_dropped",
+                                                "provider": model.get("provider"),
+                                                "reason": f"HTTP {getattr(exc, 'status', None)} with a system message"})
+                            emit("log", {"event": "vocabulary_dropped", "provider": model.get("provider"),
+                                         "effect": "the request goes again without the preferred vocabulary"})
+                            continue
                         if isinstance(exc, ModelCallError) and exc.provider:
                             # A failed call must be able to downgrade a verified key. It used to raise
                             # past the recording line, so a 401 left the row reading "verified".
