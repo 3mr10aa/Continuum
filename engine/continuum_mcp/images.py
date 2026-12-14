@@ -120,6 +120,20 @@ def horde_result(job: str, key: str | None = None, *, timeout: float = 60.0) -> 
     return img.content, ctype
 
 
+IMAGE_WORDS = (
+    "صورة", "صور", "ارسم", "ارسملي", "رسمة", "تصميم صورة", "صمم لي صورة", "اعمل صورة",
+    "image", "picture", "draw ", "render a picture", "generate an image",
+)
+
+
+def wants_image(text: str) -> bool:
+    """Whether the sentence asks for a picture. The shell does not guess this and
+    neither does the model: the words are here, in one place, so the two surfaces
+    agree and the list can be read and changed."""
+    low = text.lower()
+    return any(word in low for word in IMAGE_WORDS)
+
+
 def chain(prompt: str, *, key: str | None = None, deadline_s: float = 240.0,
           translate=None):
     """Yield the chain's events in order. Nothing here invents a wait: the

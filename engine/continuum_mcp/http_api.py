@@ -1020,10 +1020,36 @@ class ApiServer:
                     self.wfile.write(("data: " + json.dumps(payload, ensure_ascii=False) + "\n\n").encode("utf-8"))
                     self.wfile.flush()
 
+                def translate(text: str) -> str:
+                    """The image providers read English. The words are turned over by
+                    the same keyless text chain the chat uses, and the translation is
+                    the text model's own sentence, not a dictionary in this file."""
+                    from . import keyless
+                    messages = [
+                        {"role": "system",
+                         "content": "Translate the user's image prompt into English. "
+                                    "Answer with the English sentence only, no quotes, no notes."},
+                        {"role": "user", "content": text},
+                    ]
+                    for spec in keyless.CHAIN:
+                        try:
+                            out = app.model_caller.call(provider=spec.get("id", ""),
+                                                        base_url=spec.get("base_url", ""),
+                                                        model=spec.get("model", ""),
+                                                        messages=messages,
+                                                        purpose="image_prompt",
+                                                        keyless=True, api_key=None)
+                        except Exception:  # noqa: BLE001 - the next provider is the retry
+                            continue
+                        got = (out.get("text") or "").strip()
+                        if got:
+                            return got.splitlines()[0].strip().strip('"').strip()
+                    return ""
+
                 try:
-                    for step in image_chain.chain(prompt, key=key or None):
+                    for step in image_chain.chain(prompt, key=key or None, translate=translate):
                         emit("image_step", step)
-                        if step.get("state") == "done":
+                        if step.get("state") == "done" and step.get("b64"):
                             emit("done", {"provider": step["provider"]})
                             return
                 except BrokenPipeError:
@@ -1038,6 +1064,23 @@ class ApiServer:
                 # The person's own message is a surface that may set the automation record; a field
                 # in the request body is not, so it is dropped rather than read.
                 body.pop("automation", None)
+                message_text = body.get("message") or ""
+                from . import images as image_chain
+                if image_chain.wants_image(message_text):
+                    # A sentence that asks for a picture is not sent to a text model:
+                    # the engine says what it understood and the shell runs the image
+                    # chain, so the answer is one bubble with a picture in it.
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.wfile.write(("data: " + json.dumps({"event": "image_intent", "prompt": message_text},
+                                                            ensure_ascii=False) + "\n\n").encode("utf-8"))
+                    self.wfile.write(("data: " + json.dumps({"event": "done", "text": ""},
+                                                            ensure_ascii=False) + "\n\n").encode("utf-8"))
+                    self.wfile.flush()
+                    return
                 asked = read_automation_words(body.get("message") or "", chat_id=body.get("session_id"))
                 if asked is not None and asked.understood:
                     app.permissions.set_automation(automatic=asked.automatic, surface="person_words",
