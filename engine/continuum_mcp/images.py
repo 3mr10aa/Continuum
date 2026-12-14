@@ -22,6 +22,9 @@ HORDE = "https://aihorde.net/api/v2"
 HORDE_ANON = "0000000000"  # the key AI Horde publishes for anonymous use
 CLIENT = "continuum:0.2.4"
 
+# A provider that says it will take longer than this is dropped, not queued.
+MAX_WAIT_S = 1800
+
 
 class NoImage(RuntimeError):
     """The provider did not hand back an image, and said why."""
@@ -165,38 +168,10 @@ def chain(prompt: str, *, key: str | None = None, deadline_s: float = 240.0,
     except Exception as exc:  # noqa: BLE001 - the reason travels to the shell
         first = str(exc)
     yield {"provider": "pollinations", "state": "failed", "why": first}
-    try:
-        job = horde_submit(prompt, key)
-    except Exception as exc:  # noqa: BLE001
-        yield {"provider": "horde", "state": "failed", "why": str(exc)}
-        return
-    try:
-        check = horde_check(job, key)
-    except Exception as exc:  # noqa: BLE001
-        check = {}
-        yield {"provider": "horde", "state": "queued", "job": job, "eta_s": None,
-               "why": str(exc), "keyed": bool(key)}
-    else:
-        yield {"provider": "horde", "state": "queued", "job": job,
-               "eta_s": check.get("wait_time"), "queue": check.get("queue_position"),
-               "possible": check.get("is_possible"), "keyed": bool(key)}
-    started = time.monotonic()
-    while time.monotonic() - started < deadline_s:
-        time.sleep(3.0)
-        try:
-            check = horde_check(job, key)
-        except Exception:  # noqa: BLE001 - a failed poll is not a failed job
-            continue
-        if check.get("finished"):
-            try:
-                data, mime = horde_result(job, key)
-            except Exception as exc:  # noqa: BLE001
-                yield {"provider": "horde", "state": "failed", "why": str(exc)}
-                return
-            yield {"provider": "horde", "state": "done", "mime": mime,
-                   "b64": base64.b64encode(data).decode("ascii"), "bytes": len(data)}
-            return
-        yield {"provider": "horde", "state": "waiting", "job": job,
-               "eta_s": check.get("wait_time"), "queue": check.get("queue_position")}
-    yield {"provider": "horde", "state": "timeout", "job": job,
-           "why": f"the queue did not reach the job within {int(deadline_s)}s"}
+    # AI Horde is deliberately not on this path (main, 14 December 2026: the
+    # person's rule). Its anonymous queue is about 1100 requests, which is over an
+    # hour whatever the model, and a free key does not move it - priority is
+    # kudos, not keys. The functions above stay so the next person can see what it
+    # was and why it was taken out, not so it can be switched back on quietly.
+    yield {"provider": "chain", "state": "exhausted",
+           "why": "every keyless image provider refused"}
