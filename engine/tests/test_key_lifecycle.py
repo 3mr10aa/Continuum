@@ -283,3 +283,28 @@ def test_a_corrupt_store_is_an_error_not_an_empty_one(tmp_path):
     # A store that is not there at all is still an empty store, not an error.
     path.unlink()
     assert store._read() == {}
+
+
+def test_a_provider_with_a_key_and_models_is_not_usable(tmp_path):
+    """The ladder's point: reachable is not working.
+
+    A stored key, an endpoint and a model list are all true of a provider that has
+    never produced a completion, and a screen that calls that "working" is showing a
+    person a live provider that is not live. Only "answered" is usable.
+    """
+    from continuum_mcp.security.keystate import ladder_state
+
+    reachable = ladder_state(has_key=True, has_endpoint=True, models_listed=True,
+                             key_state="key_authenticated")
+    assert reachable["state"] == "models"
+    assert reachable["usable"] is False
+
+    answered = ladder_state(has_key=True, has_endpoint=True, models_listed=True,
+                            answered=True, key_state="verified")
+    assert answered["state"] == "answered"
+    assert answered["usable"] is True
+
+    assert ladder_state(needs_key=True)["state"] == "key_page"
+    assert ladder_state(down=True)["state"] == "down"
+    assert ladder_state(supported=False)["state"] == "unsupported"
+    assert ladder_state(registered=False)["state"] == "registered"

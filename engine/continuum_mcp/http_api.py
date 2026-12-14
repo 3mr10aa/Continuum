@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
 
+from .security.keystate import ladder_state
 from .security.permission import PermissionDenied, read_automation_words
 from .agent.mutations import require_approval
 from .exceptions import ApprovalRequired
@@ -418,6 +419,22 @@ class ApiApp:
             state_name = state.get("state")
             row["callable"] = bool(state_name == "verified" or
                                    (state_name == "stored_unverified" and p["id"] in answered))
+            # The ladder, so a screen can say which rung a provider is on instead of
+            # guessing from three flags. `usable` is true only on "answered": a stored
+            # key, an endpoint and a model list are all true of a provider that has
+            # never produced a completion, and calling that "working" is the defect.
+            listed = (((self.catalog or {}).get(p["id"]) or {}).get("live_models") or [])
+            row["use_state"] = ladder_state(
+                registered=bool(p.get("id")),
+                needs_key=bool(p.get("needs_key")),
+                has_endpoint=bool(p.get("api_base")),
+                has_key=row["has_key"],
+                key_state=state_name or "not_configured",
+                models_listed=bool(listed),
+                answered=bool(p["id"] in answered),
+                down=bool(p.get("down")),
+                supported=p.get("supported", True) is not False,
+            )
             row["fingerprint_scheme"] = described.get("fingerprint_scheme", "sha256-8")
             if row["has_key"]:
                 try:
