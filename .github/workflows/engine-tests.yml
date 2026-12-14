@@ -28,6 +28,8 @@ jobs:
         run: python3 native/tools/readme-counts.py --check
       - name: MANIFEST.json describes the tree
         run: python3 native/tools/make-manifest.py --check-manifest
+      - name: Every file the README names exists and carries a hash
+        run: python3 native/tools/check-claims.py --check
 
   pinned:
     runs-on: ubuntu-latest

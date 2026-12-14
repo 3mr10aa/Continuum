@@ -1,8 +1,8 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-14T21:56Z",
- "file_count": 402,
+ "generated_at": "2026-12-14T22:12Z",
+ "file_count": 403,
  "files": [
   {
    "path": ".github/workflows/build-exe.yml",
@@ -12,8 +12,8 @@
   },
   {
    "path": ".github/workflows/engine-tests.yml",
-   "bytes": 2350,
-   "sha256": "ac46161cb907d3991b2ac0dcdc16073eb9d54df0a2efc8a739046de0f044e32c",
+   "bytes": 2476,
+   "sha256": "95037b0cb16a00ba599bce98c2c6d99bd0683a7e9de42e63b4bd13b84211e172",
    "state": "unclassified"
   },
   {
@@ -1938,6 +1938,12 @@
    "state": "unclassified"
   },
   {
+   "path": "native/tools/check-claims.py",
+   "bytes": 2719,
+   "sha256": "487192c21a9ddc4ae8e3754d4a3cfe0f8130b53cfbb06a12a3c3bd39c47b818b",
+   "state": "unclassified"
+  },
+  {
    "path": "native/tools/make-manifest.py",
    "bytes": 13901,
    "sha256": "1ba068c3d66f8485181469fb22658a91227482134cd27cf1cf92b85d940e34d0",
@@ -2757,6 +2763,7 @@
   "native/tests/test_registry.py",
   "native/tools/api-dump/ApiDump.csproj",
   "native/tools/api-dump/Program.cs",
+  "native/tools/check-claims.py",
   "native/tools/make-manifest.py",
   "native/tools/readme-counts.py",
   "native/tools/refprobe/Program.cs",
