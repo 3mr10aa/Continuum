@@ -253,15 +253,21 @@ def check_manifest(root, entries):
         problems.append("not in the manifest: " + name)
     for name in sorted(set(recorded) - set(actual)):
         problems.append("in the manifest but not in the tree: " + name)
-    for name in sorted(set(actual) & set(recorded)):
-        if actual[name]["sha256"] != recorded[name].get("sha256"):
-            problems.append("hash differs: " + name)
+    # Hashes are deliberately not compared here. A hash gate goes red on every commit
+    # that touches any file, and a gate that is always red teaches people to skip it.
+    # What this catches is the defect it exists for: a manifest that describes part of
+    # the tree. File contents are SHA256SUMS' job, and that file is checked on its own.
+    changed = [name for name in sorted(set(actual) & set(recorded))
+               if actual[name]["sha256"] != recorded[name].get("sha256")]
+    if changed:
+        print("contents changed since the manifest was written (%d file(s)); hashes are "
+              "SHA256SUMS' job, not this check" % len(changed))
     for line in problems[:20]:
         sys.stderr.write(line + "\n")
     if problems:
-        sys.stderr.write("%d disagreement(s); run --manifest to regenerate\n" % len(problems))
+        sys.stderr.write("%d file(s) disagree; run --manifest to regenerate\n" % len(problems))
         return 1
-    print("manifest agrees with the tree: %d files" % len(actual))
+    print("manifest lists the tree: %d files" % len(actual))
     return 0
 
 

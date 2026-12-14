@@ -47,8 +47,7 @@
    "path": "README.md",
    "bytes": 21560,
    "sha256": "c030f609e67aef80f2e0a45df9dc7ad1fd06386e7cac05b4ab7f4f1a2f560954",
-   "state": "written",
-   "purpose": "The receiver's guide: what each item answers in the brief's 0.3, states, proven vs not, traps, build order, weakest part."
+   "state": "unclassified"
   },
   {
    "path": "REPO-RULES.md",
@@ -1071,8 +1070,8 @@
   },
   {
    "path": "engine/continuum_mcp/security/keystate.py",
-   "bytes": 7280,
-   "sha256": "6efb3dd418daaa9b0e49bc1f45ceb95640133e09b1dfb66ee1f308dbd62cbe72",
+   "bytes": 9786,
+   "sha256": "21b1f22ce8a58f8c921ca081b1d2c741f4fbff206bb9add2644eb09a4fc47a4c",
    "state": "unclassified"
   },
   {
@@ -1928,8 +1927,8 @@
   },
   {
    "path": "native/tools/make-manifest.py",
-   "bytes": 12864,
-   "sha256": "48c4a424accee43d1373139cb4d2c9b9b81c7eb9b58e3fcf120d90443944405c",
+   "bytes": 13345,
+   "sha256": "a3f7ddc7454dd22de3590ea2be8f65ca60dc09cbcc5ed941e1a32f5c47153df7",
    "state": "unclassified"
   },
   {
@@ -2442,6 +2441,7 @@
   ".github/workflows/build-exe.yml",
   ".github/workflows/engine-tests.yml",
   ".github/workflows/windows-autodesk.yml",
+  "README.md",
   "REPO-RULES.md",
   "autodesk-api-languages-table.md",
   "ci/last-exe-probe.txt",
