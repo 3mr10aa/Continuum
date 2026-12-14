@@ -63,6 +63,25 @@ def tier_of(model_id: str) -> tuple[str, str]:
     return UNKNOWN, "a family no rule knows"
 
 
+def size_message_coded(text: str, has_attachment: bool = False,
+                       has_code_file: bool = False) -> tuple[str, str, str]:
+    """The tier, the engine's own English line, and a stable code for the interface.
+
+    The engine owns the decision, the interface owns the language: the code plus
+    its parameters travel with the answer, and the shell renders the Arabic. A
+    code never changes meaning when the wording does.
+    """
+    tier, why = size_message(text, has_attachment, has_code_file)
+    code = {
+        "a message that carries a file to read": "attachment",
+        "a message with code in it": "code",
+        "a long message, or one that asks several things": "long_multi",
+        "a short question with one thing in it": "short_single",
+        "an ordinary message": "ordinary",
+    }.get(why, "unknown")
+    return tier, why, code
+
+
 def size_message(text: str, has_attachment: bool = False, has_code_file: bool = False) -> tuple[str, str]:
     """What the message asks for, in the engine's own words.
 
@@ -112,8 +131,12 @@ def choose(models: list[str], text: str, has_attachment: bool = False,
             return {"model": "", "tier": need, "why": "no model is available to answer"}
         pick = (placed[0][0], placed[0][2])
     model, note = pick
+    _tier, _why, code = size_message_coded(text, has_attachment, has_code_file)
     return {"model": model, "tier": need,
-            "why": f"{why_need} - {model} is {note}"}
+            "why": f"{why_need} - {model} is {note}",
+            # The code and the model are what the interface needs to say this in
+            # Arabic; the English sentence stays for logs and for the CLI.
+            "why_code": code, "why_args": {"model": model, "tier": need}}
 
 
 # ---- the fixed question set, and the rule run against it -----------------

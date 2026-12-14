@@ -101,10 +101,12 @@ def routed_model(app, body: dict) -> dict:
     for provider, m, base in candidates:
         if m == picked["model"]:
             return {"provider": provider, "model": m, "base_url": base, "auto": True,
-                    "why": picked["why"], "tier": picked["tier"]}
+                    "why": picked["why"], "tier": picked["tier"],
+                    "why_code": picked.get("why_code", ""), "why_args": picked.get("why_args") or {}}
     provider, m, base = candidates[0]
     return {"provider": provider, "model": m, "base_url": base, "auto": True,
-            "why": picked["why"], "tier": picked["tier"]}
+            "why": picked["why"], "tier": picked["tier"],
+            "why_code": picked.get("why_code", ""), "why_args": picked.get("why_args") or {}}
 
 
 def judge_model(app, taken: set) -> dict:
@@ -1077,6 +1079,8 @@ class ApiServer:
                                       "provider": model.get("provider"),
                                       "auto_chosen": bool(model.get("auto")),
                                       "why": model.get("why", ""),
+                                      "why_code": model.get("why_code", ""),
+                                      "why_args": model.get("why_args") or {},
                                       "finish_reason": finish_reason})
                         break
                     except PermissionDenied as exc:
