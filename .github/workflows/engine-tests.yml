@@ -1,0 +1,53 @@
+# The engine's own tests, on the dependency set they were measured green on.
+#
+# Why the lock file matters here: pyproject.toml allows mcp>=1.9,<2, and a fresh
+# install resolved mcp 2.3.0, whose SDK renamed FastMCP to MCPServer. That produced
+# 62 failures that read like our code and were not. With mcp 1.30.0 the suite is
+# 322 passed, 0 failed. The pinned job is the gate.
+#
+# The canary job installs mcp v2 on purpose and is allowed to fail: it exists so the
+# day v2 becomes workable we see it, without a red tick stopping every other push.
+name: engine-tests
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  pinned:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install on the measured dependency set
+        working-directory: engine
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -c requirements.lock.txt
+          python -c "import mcp, importlib.metadata as m; print('mcp', m.version('mcp'))"
+      - name: The suite
+        working-directory: engine
+        run: python -m pytest -q
+
+  canary-mcp-v2:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install with mcp v2 on purpose
+        working-directory: engine
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install "mcp>=2,<3"
+          python -c "import importlib.metadata as m; print('canary mcp', m.version('mcp'))"
+      - name: The suite, allowed to fail
+        working-directory: engine
+        run: python -m pytest -q || true

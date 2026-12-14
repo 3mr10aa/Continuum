@@ -229,17 +229,3 @@ class Phase4ContractTests(unittest.IsolatedAsyncioTestCase):
         names = [entry[0]["name"] for entry in app._tools.values()]
         self.assertEqual(names, ["ping", "discover", "aps_auth_status"])
 
-    @pytest.mark.skipif(
-        os.environ.get("CONTINUUM_FULL") != "1",
-        reason="a local gate before a merge, not a test: it runs the whole suite "
-               "again as a subprocess, and CI already runs that suite. Set "
-               "CONTINUUM_FULL=1 to run it by hand.",
-    )
-    async def test_full_suite_no_regressions(self):
-        root = Path(__file__).resolve().parents[1]
-        result = subprocess.run([sys.executable, "-m", "pytest", "-q", "--ignore=tests/test_phase4_contracts.py",
-                                 "--ignore=tests/test_phase4_fetch_security.py"], cwd=root,
-                                capture_output=True, text=True, timeout=90)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertRegex(result.stdout, r"\b\d+ passed\b")
-        self.assertNotIn("failed", result.stdout)

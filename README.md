@@ -277,7 +277,7 @@ in this repository. The 2026-12-07 run against that supplied vocabulary passed 1
 - The client's verdict rule, its state machine, its payload generation and its
   redaction of stored reports: 9 of 9 offline cases, artefact at
   `tests/client-tests.json`.
-- The resolution layer: 13 of 13 cases, artefact at
+- The resolution layer: 17 of 17 cases, artefact at
   `tests/resolution-summary.md` here, the full artefact in the full form.
   Evidence about the rules, no evidence about any installed product.
 - The API shapes the client calls: each one names the page it came from in the code

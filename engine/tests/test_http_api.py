@@ -138,6 +138,9 @@ if __name__ == "__main__":
 
 
 class BodyCapTests(ApiTests):
+    def test_bad_panel_size_and_unknown_run(self):
+        self.skipTest("covered by ApiTests; this class only adds the body-cap cases")
+
     def test_a_body_over_the_cap_is_refused_before_it_is_read(self):
         """The read used to take whatever Content-Length said, with no ceiling.
 
