@@ -70,7 +70,14 @@ class Arena:
         labels, parts = {}, []
         for i, row in enumerate(order):
             if numbered:
-                label = f"{prefix} {row.get('_card', i + 1)}"
+                card = f"{prefix} {row.get('_card', i + 1)}"
+                # The card number is what the person sees, so it stays in the block even
+                # when the names are shown: a verdict of "2" has to point at a card. Named
+                # mode used to be swallowed here - `numbered` won over `blinded`, so a
+                # reviewer never saw a name even when the run asked for names, which is the
+                # one thing the setting exists to change.
+                label = card if blinded else f"{row['model']} · {card}"
+                labels[card] = row["model"]
             elif blinded:
                 label = f"{prefix} {LABELS[i]}"
             else:

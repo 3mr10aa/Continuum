@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-14T21:39Z",
+ "generated_at": "2026-12-14T21:40Z",
  "file_count": 400,
  "files": [
   {
@@ -686,8 +686,8 @@
   },
   {
    "path": "engine/continuum_mcp/orchestration/arena.py",
-   "bytes": 17258,
-   "sha256": "a7ad5c505557f9ab3b88dc34c7b888f6eda8c898ae75e5432a563de8e2479a16",
+   "bytes": 17791,
+   "sha256": "f1e10e2ebfcdf997a9553d10ec61df2dcf808e0f897e71072076c4a5eae4a10d",
    "state": "unclassified"
   },
   {
