@@ -22,6 +22,7 @@ from .security.model_call import ModelCallError, answered_call, unanswered_statu
 from .collector import Collector
 from .orchestration.panel import ModelSpec
 from .orchestration.arena import Arena
+from . import voice
 
 from . import __version__ as VERSION  # one source: what pyproject.toml builds the package as
 CODES = {PermissionDenied: (403, "permission_denied"), KeyError: (404, "not_found"),
@@ -719,6 +720,18 @@ class ApiServer:
                         chat_id=(body.get("chat_id") or None))
                     return self._send(200, {"ok": True, "record": record,
                                             "automation": app.permissions.automation_records()})
+                if rest == ["audio", "transcribe"]:
+                    # The screen records and asks; the engine owns which model
+                    # answers and says what it needs when none is installed.
+                    body = self._body() or {}
+                    try:
+                        result = voice.transcribe(body.get("audio_b64") or "",
+                                                  body.get("language") or "auto", settings)
+                    except voice.VoiceError as exc:
+                        return self._fail(exc.status, exc.code, exc.message)
+                    return self._send(200, {"ok": True, **result})
+                if rest == ["audio", "state"]:
+                    return self._send(200, {"ok": True, **voice.describe(settings)})
                 if rest == ["chat"]:
                     return self._chat()
                 if rest == ["plan"]:
