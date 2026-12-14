@@ -65,6 +65,46 @@ def load_providers(path: Path | None = None) -> list:
     return rows
 
 
+def routed_model(app, body: dict) -> dict:
+    """The model for this message when the caller named none.
+
+    The rule lives in routing.py: the message is sized, the model a provider lists
+    is placed in a tier, and the engine says which it took and why in words a
+    person can read. Only providers whose key has answered are spent, and only
+    with ids the provider itself listed and has not refused.
+    """
+    from . import routing
+    text = body.get("message") or ""
+    if isinstance(body.get("messages"), list):
+        for m in reversed(body["messages"]):
+            if isinstance(m, dict) and m.get("role") == "user":
+                text = m.get("content") or text
+                break
+    has_file = bool(body.get("attachments") or body.get("files") or body.get("attachment"))
+    health = _read_health(app)
+    candidates: list[tuple[str, str, str]] = []   # (provider, model, base_url)
+    for row in app.provider_rows():
+        if not row.get("configured"):
+            continue
+        if (row.get("key_state") or {}).get("state") != "verified":
+            continue
+        for m in (app.catalog.get(row["id"]) or {}).get("live_models") or []:
+            h = health.get(row["id"]) or {}
+            if (h.get(m) or {}).get("status") in (400, 404):
+                continue
+            candidates.append((row["id"], m, row.get("api_base") or ""))
+    if not candidates:
+        return {}
+    picked = routing.choose([m for _, m, _ in candidates], text, has_file)
+    for provider, m, base in candidates:
+        if m == picked["model"]:
+            return {"provider": provider, "model": m, "base_url": base, "auto": True,
+                    "why": picked["why"], "tier": picked["tier"]}
+    provider, m, base = candidates[0]
+    return {"provider": provider, "model": m, "base_url": base, "auto": True,
+            "why": picked["why"], "tier": picked["tier"]}
+
+
 def judge_model(app, taken: set) -> dict:
     """A judge that is not one of the contestants.
 
@@ -794,7 +834,7 @@ class ApiServer:
                     # No model named is the normal case, not an error: the engine picks from the
                     # keys that have answered before, and says which one it took and why. What it
                     # will not do is spend a key that has never answered, or invent a model id.
-                    model = auto_model(app)
+                    model = routed_model(app, body) or auto_model(app)
                     if not model:
                         configured = [{"id": row["id"], "name": row["name"],
                                        "api_base": row.get("api_base"),
