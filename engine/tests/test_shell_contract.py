@@ -128,8 +128,16 @@ class ShellContractTests(unittest.TestCase):
         rows = json.loads(body)["providers"]
         internal = {row["state"] for row in rows}
         aliases = {row["state_alias"] for row in rows}
-        self.assertEqual(internal, {"verified", "one_step_short", "homepage_only", "no_link"})
-        self.assertEqual(aliases, {"verified", "gated", "homepage_only", "no_link"})
+        # The four catalogue states are untouched. The one addition is the local model, which is
+        # not a catalogue provider and has no key route to describe: it is a file on this machine.
+        # It carries its own state so no key-route fact is invented for it, and it may appear once.
+        self.assertEqual(internal - {"local"}, {"verified", "one_step_short", "homepage_only", "no_link"})
+        self.assertEqual(aliases - {"local"}, {"verified", "gated", "homepage_only", "no_link"})
+        self.assertEqual(sum(1 for row in rows if row["state"] == "local"), 1,
+                         "only the local model may claim the local state")
+        local = next(row for row in rows if row["state"] == "local")
+        self.assertTrue(local["keyless"])
+        self.assertFalse(local["has_key"], "a keyless provider must never report a stored key")
         self.assertEqual(STATE_ALIAS["one_step_short"], "gated")
         self.assertNotEqual(STATE_ALIAS["no_link"], "homepage_only",
                             "two different facts were collapsed into one wire name")

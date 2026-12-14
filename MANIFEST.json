@@ -1,8 +1,8 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-14T21:41Z",
- "file_count": 400,
+ "generated_at": "2026-12-14T21:46Z",
+ "file_count": 405,
  "files": [
   {
    "path": ".github/workflows/build-exe.yml",
@@ -296,8 +296,8 @@
   },
   {
    "path": "engine/continuum_mcp/config.py",
-   "bytes": 3869,
-   "sha256": "96500ef4ef0f499297fa697b39c913969815ae871faebb93a6d58b939ab59f98",
+   "bytes": 4776,
+   "sha256": "4c637fb27f4a854f8f7b5a5e87589fdbfc506e02771ff729d97631301a49fbcc",
    "state": "unclassified"
   },
   {
@@ -584,8 +584,8 @@
   },
   {
    "path": "engine/continuum_mcp/http_api.py",
-   "bytes": 85704,
-   "sha256": "5ba9d21e9e01cbd472afe90cc367afa5f67b3db144962d9961ec4183f7828664",
+   "bytes": 91994,
+   "sha256": "a318d3dd73143a0e1d04c6ac083ff49a924cb5004ab591a37fae2095456c72a1",
    "state": "unclassified"
   },
   {
@@ -670,6 +670,30 @@
    "path": "engine/continuum_mcp/lifecycle.py",
    "bytes": 813,
    "sha256": "7fad6d1164e6caef4061f2a712719438a1a312f3a32272cfd91efc8cbef58dcd",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/continuum_mcp/local_runtime/__init__.py",
+   "bytes": 455,
+   "sha256": "634e85d5a202c7138b8567921a15928f2893cc890656f6986e48c1002a5819e5",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/continuum_mcp/local_runtime/fetch.py",
+   "bytes": 5936,
+   "sha256": "a530cd0c9b2210a452b1e48ad372b8d5884b28dea0b38c1653b44ef820374bc0",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/continuum_mcp/local_runtime/manifest.py",
+   "bytes": 4772,
+   "sha256": "d295591ab4409af7893a558606f153e7553436c5fcb109934c2a2c36dd761594",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/continuum_mcp/local_runtime/server.py",
+   "bytes": 18517,
+   "sha256": "b68bd44581b98dbbc8727eab0782781b48581e3e696a4cdc97d78ba441e6e2c4",
    "state": "unclassified"
   },
   {
@@ -1118,8 +1142,8 @@
   },
   {
    "path": "engine/continuum_mcp/server.py",
-   "bytes": 46006,
-   "sha256": "e1e46adea3660c0a1783666ce71bbedd35cd62141a3777754d00c140cff3a7ee",
+   "bytes": 48008,
+   "sha256": "131563c32cb8d3f3a7c3d43189a9bd98838b6f7ba91e0dcc2731412c4b7a0910",
    "state": "unclassified"
   },
   {
@@ -1477,6 +1501,12 @@
    "state": "unclassified"
   },
   {
+   "path": "engine/tests/test_local_runtime.py",
+   "bytes": 16425,
+   "sha256": "d25c6510ef2d1b4d791a5b28a69d21e20f5fa581ba764f7faacad4cd6a362de8",
+   "state": "unclassified"
+  },
+  {
    "path": "engine/tests/test_module_behaviour_inventory.py",
    "bytes": 4446,
    "sha256": "71a6efc97988627b44fa5bc5214fb65b6e99fef28aac781d0f916b2bb1288df5",
@@ -1550,8 +1580,8 @@
   },
   {
    "path": "engine/tests/test_shell_contract.py",
-   "bytes": 10275,
-   "sha256": "d7555744edcf04a5b5a634e01c932a7367225b51259975d0fcf178c3cbf45ac3",
+   "bytes": 10956,
+   "sha256": "08a4f6a8f5350a07e48cf54f6cd98d54f4c9171ea35fa1a8a0176f1ba5414258",
    "state": "unclassified"
   },
   {
@@ -2540,6 +2570,10 @@
   "engine/continuum_mcp/knowledge/retrieval.py",
   "engine/continuum_mcp/legacy_protocol.py",
   "engine/continuum_mcp/lifecycle.py",
+  "engine/continuum_mcp/local_runtime/__init__.py",
+  "engine/continuum_mcp/local_runtime/fetch.py",
+  "engine/continuum_mcp/local_runtime/manifest.py",
+  "engine/continuum_mcp/local_runtime/server.py",
   "engine/continuum_mcp/models.py",
   "engine/continuum_mcp/orchestration/__init__.py",
   "engine/continuum_mcp/orchestration/arena.py",
@@ -2674,6 +2708,7 @@
   "engine/tests/test_instructions.py",
   "engine/tests/test_key_lifecycle.py",
   "engine/tests/test_local_agent.py",
+  "engine/tests/test_local_runtime.py",
   "engine/tests/test_module_behaviour_inventory.py",
   "engine/tests/test_one_tool_surface.py",
   "engine/tests/test_orchestration.py",

@@ -42,6 +42,7 @@ from .orchestration.panel import ModelSpec
 from .orchestration.arena import Arena
 from . import voice
 from . import keyless
+from .local_runtime import LOCAL_PROVIDER_ID, LOCAL_PROVIDER_NAME, LOCAL_SYSTEM_PROMPT
 
 from . import __version__ as VERSION  # one source: what pyproject.toml builds the package as
 CODES = {PermissionDenied: (403, "permission_denied"), KeyError: (404, "not_found"),
@@ -358,7 +359,9 @@ def hub_decision(app, question: str, *, budget: float | None = None) -> dict:
 
 
 STATE_ALIAS = {"verified": "verified", "gated_login": "gated", "one_step_short": "gated",
-              "homepage_only": "homepage_only", "no_link": "no_link"}
+              "homepage_only": "homepage_only", "no_link": "no_link",
+              # The local model is not a key route at all: it is a file on this machine.
+              "local": "local"}
 
 
 class ApiApp:
@@ -366,9 +369,13 @@ class ApiApp:
 
     def __init__(self, *, providers_path, key_store, run_log, permissions, panel, model_caller,
                  catalog=None, clarifier=None, version: str = VERSION, key_states=None,
-                 prober=None, collector=None):
+                 prober=None, collector=None, local_runtime=None):
         self.providers = load_providers(providers_path)
         self.by_id = {p["id"]: p for p in self.providers}
+        # The one provider with no key and no account: a model file on this machine, run by
+        # this engine. Absent when the engine was built without it, and then nothing below
+        # behaves any differently than before it existed.
+        self.local_runtime = local_runtime
         self.key_store, self.run_log, self.permissions = key_store, run_log, permissions
         self.panel, self.model_caller, self.catalog, self.clarifier = panel, model_caller, catalog, clarifier
         self.key_states = key_states or KeyStateRegistry()
@@ -448,7 +455,35 @@ class ApiApp:
             # caller can use the coarse name without us collapsing two facts into one.
             row["state_alias"] = STATE_ALIAS.get(row.get("state"), row.get("state"))
             out.append(row)
+        local = self.local_row(answered)
+        if local is not None:
+            out.append(local)
         return out
+
+    def local_row(self, answered: set | None = None) -> dict | None:
+        """The keyless provider, described from the runtime's own state rather than guessed.
+
+        `configured` means "this can answer now" and for a keyless row that is the model
+        being loaded, never a stored key. `callable` keeps its single meaning - a call that
+        really came back with a completion - so a local model nobody has asked yet is not
+        advertised as working.
+        """
+        runtime = self.local_runtime
+        if runtime is None:
+            return None
+        status = runtime.status()
+        if answered is None:
+            answered = {row.get("provider") for row in self.run_log.read(limit=10000)
+                        if row.get("event") == "model_call" and row.get("answered") is True}
+        ready = status.get("state") == "ready"
+        return {
+            "id": LOCAL_PROVIDER_ID, "name": LOCAL_PROVIDER_NAME, "homepage": "", "key_url": None,
+            "api_base": status.get("base_url") or "", "state": "local",
+            "openai_compatible": "yes", "has_key": False, "keyless": True,
+            "configured": bool(ready), "callable": LOCAL_PROVIDER_ID in answered,
+            "fingerprint_scheme": "", "state_alias": "local",
+            "default_model": status.get("model"), "local": status,
+        }
 
     def check_provider(self, provider: str) -> dict:
         """One cheap real call, recorded. This is what turns `callable` into a measurement."""
@@ -655,6 +690,11 @@ class ApiServer:
     def stop(self) -> None:
         self.httpd.shutdown()
         self.httpd.server_close()
+        # The model is a child of this process: leaving it running would hold its memory after
+        # the app has closed, which is the sort of thing that gets blamed on "the laptop".
+        local = getattr(self.app, "local_runtime", None)
+        if local is not None:
+            local.stop()
         if self.session_path is not None and self.session_path.exists():
             try:
                 if json.loads(self.session_path.read_text()).get("pid") == os.getpid():
@@ -795,6 +835,11 @@ class ApiServer:
                     if provider not in app.by_id:
                         return self._fail(404, "no_provider", f"No provider {provider}.")
                     return self._send(200, app.provider_models(provider))
+                if rest == ["local"]:
+                    runtime = app.local_runtime
+                    if runtime is None:
+                        return self._fail(404, "not_found", "This engine has no local runtime.")
+                    return self._send(200, {"ok": True, "local": runtime.status()})
                 if rest == ["history"]:
                     session_id = (query.get("session_id") or [""])[0]
                     since = (query.get("since") or [""])[0]
@@ -909,6 +954,11 @@ class ApiServer:
                     return self._send(200, {"ok": True, **result})
                 if rest == ["audio", "state"]:
                     return self._send(200, {"ok": True, **voice.describe(settings)})
+                if rest == ["local", "prepare"]:
+                    runtime = app.local_runtime
+                    if runtime is None:
+                        return self._fail(404, "not_found", "This engine has no local runtime.")
+                    return self._send(200, {"ok": True, "local": runtime.prepare(wait=False)})
                 if rest == ["chat"]:
                     return self._chat()
                 if rest == ["plan"]:
@@ -1133,12 +1183,23 @@ class ApiServer:
                     # Not understood: it goes in the file he can read, and he gets a question back
                     # instead of a guess. Nothing about the setting changes.
                     app.permissions.note_unmatched(asked)
+                local_route = False
                 model = body.get("model") or {}
                 if not (isinstance(model, dict) and model.get("provider") and model.get("model")):
-                    # No model named is the normal case, not an error: the engine picks from the
-                    # keys that have answered before, and says which one it took and why. What it
-                    # will not do is spend a key that has never answered, or invent a model id.
-                    model = routed_model(app, body) or auto_model(app)
+                    # Nothing named. Three answers, and the first two need no key at all: the
+                    # local model when it is already on this machine, then the keyless chain,
+                    # which is what makes a fresh install answer before anything is downloaded.
+                    # Only when neither exists is there a refusal, and it names what is
+                    # configured - a key stored and an api_base present, never "callable", which
+                    # still means a call really happened.
+                    local = app.local_runtime
+                    model = {}
+                    if local is not None and local.artifacts_ready():
+                        model = {"provider": LOCAL_PROVIDER_ID, "model": local.model_id,
+                                 "keyless": True, "why": "the local model on this machine"}
+                        app.run_log.append({"event": "local_model_defaulted", "model": local.model_id})
+                    if not model:
+                        model = routed_model(app, body) or auto_model(app)
                     if not model:
                         configured = [{"id": row["id"], "name": row["name"],
                                        "api_base": row.get("api_base"),
@@ -1157,6 +1218,33 @@ class ApiServer:
                                          {"provider": model["provider"], "model": model["model"],
                                           "why": model["why"]},
                                          session_id=str(body.get("session_id") or ""))
+                if str(model.get("provider") or "") == LOCAL_PROVIDER_ID:
+                    # The address of a local server belongs to the engine, not to a file the shell
+                    # saved: the port is asked of the OS at start time, so a base_url from last
+                    # week may point at nothing. What was sent is replaced, and no key is ever
+                    # attached to this provider.
+                    local = app.local_runtime
+                    status = local.ensure() if local is not None else {"state": "failed", "error": "this engine has no local runtime"}
+                    if status.get("state") != "ready":
+                        def _mib(value) -> str:
+                            return f"{value / (1 << 20):.0f}" if isinstance(value, (int, float)) else "?"
+                        progress = status.get("progress") or {}
+                        if status.get("state") == "preparing":
+                            return self._fail(503, "local_model_preparing",
+                                              "The local model is still being prepared ("
+                                              f"{_mib(progress.get('received', 0))} of "
+                                              f"{_mib(progress.get('total', 0))} MiB). No key was used and "
+                                              "nothing was sent to a provider. Ask again when it finishes.",
+                                              extra={"local": status})
+                        return self._fail(503, "local_model_unavailable",
+                                          "The local model cannot answer yet: "
+                                          f"{status.get('error') or status.get('note') or status.get('state')}",
+                                          extra={"local": status})
+                    model = dict(model)
+                    model["base_url"] = status.get("base_url") or ""
+                    model["keyless"] = True
+                    local_route = True
+                    local.touch()
                 # A base_url in the body is a host the caller chose. A stored key belongs to the
                 # host the provider record names, so it is never sent to another one: an override
                 # to a foreign host is refused unless the request carries its own key. Loopback is
@@ -1182,11 +1270,17 @@ class ApiServer:
                 # The chat route is not an MCP client, so it never receives the server's
                 # instructions. The same contract is prepended here: ours first, the caller's own
                 # system message after it, and theirs is never overwritten or dropped.
-                # One vocabulary for every model, cloud or local: the same words spelled
-                # the same way. It is a system line, so a provider that refuses system
-                # messages gets the request again without it rather than a failure.
-                messages = [{"role": "system", "content": FORMATTING_CONTRACT},
-                            {"role": "system", "content": vocabulary.vocabulary_note()}] + list(messages)
+                # The local model gets one Arabic line instead of the nine English formatting
+                # rules: a 0.6B cannot follow them, and measured on the test box the contract
+                # turned a question it could answer into "لا، لا.". The rules stay for the
+                # models that can read them. The vocabulary note is ours either way: the same
+                # words spelled the same way.
+                incoming = list(messages)
+                messages = [{"role": "system",
+                             "content": LOCAL_SYSTEM_PROMPT if local_route else FORMATTING_CONTRACT}]
+                if not local_route:
+                    messages.append({"role": "system", "content": vocabulary.vocabulary_note()})
+                messages += incoming
                 # Retrieval before the model sees the question, so a model that cannot call tools
                 # still answers from the hub. The same hub_context() is what the tool exposes.
                 hub = hub_decision(app, str(body.get("message") or ""))
@@ -1326,16 +1420,19 @@ class ApiServer:
                             # The status recorded is the response's own, never a literal. A call counts
                             # as answered only when a completion came back; a redirect, a block page or
                             # an empty choices list records a failure and downgrades a verified key.
-                            answered = answered_call(outcome)
-                            # The response's own status is recorded whether or not it answered, so the
-                            # key state and the run log cannot disagree inside one request.
-                            state = app.key_states.record_call(
-                                model["provider"], answered=answered,
-                                status=outcome.get("status"), latency_ms=latency)
-                            emit("log", {"event": "model_call", "provider": model.get("provider"),
-                                         "model": model.get("model"), "latency_ms": latency,
-                                         "usage": usage, "key_state": state["state"],
-                                         "finish_reason": finish_reason})
+                            # The local provider has no key to verify or downgrade, so the key
+                            # state is only recorded for a provider that has one.
+                            if model.get("provider") != LOCAL_PROVIDER_ID:
+                                answered = answered_call(outcome)
+                                # The response's own status is recorded whether or not it answered,
+                                # so the key state and the run log cannot disagree in one request.
+                                state = app.key_states.record_call(
+                                    model["provider"], answered=answered,
+                                    status=outcome.get("status"), latency_ms=latency)
+                                emit("log", {"event": "model_call", "provider": model.get("provider"),
+                                             "model": model.get("model"), "latency_ms": latency,
+                                             "usage": usage, "key_state": state["state"],
+                                             "finish_reason": finish_reason})
                         app.collector.record_reply(session_id=session_id, provider=model.get("provider", ""),
                                                    model=model.get("model", ""), text=text,
                                                    finish_reason=finish_reason, usage=usage,
