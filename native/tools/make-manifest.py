@@ -275,6 +275,13 @@ def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
     entries = collect(root)
+    if "--manifest" in argv or "--check-manifest" in argv:
+        # Git-ignored files are not part of the tree a reader gets: the run log, the key
+        # store and session.json exist on the machine that ran the engine and nowhere
+        # else. Without this filter the manifest listed three of them and CI, which never
+        # has them, failed on files that were never in the repository.
+        ignored = ignored_paths(root, [item["path"] for item in entries]) or []
+        entries = [item for item in entries if item["path"] not in set(ignored)]
     if "--manifest" in argv:
         return write_manifest(root, entries)
     if "--check-manifest" in argv:

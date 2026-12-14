@@ -1,8 +1,8 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-14T21:46Z",
- "file_count": 405,
+ "generated_at": "2026-12-14T21:56Z",
+ "file_count": 402,
  "files": [
   {
    "path": ".github/workflows/build-exe.yml",
@@ -1279,24 +1279,6 @@
    "state": "unclassified"
   },
   {
-   "path": "engine/data/run_log/collector/collector-20261212.jsonl",
-   "bytes": 157,
-   "sha256": "93bd4f58bfaee22257a68e042eef9a989ea441cbfddeaadfcf74652c1fe73aba",
-   "state": "unclassified"
-  },
-  {
-   "path": "engine/data/secrets/provider_keys.bin",
-   "bytes": 2,
-   "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-   "state": "unclassified"
-  },
-  {
-   "path": "engine/data/session.json",
-   "bytes": 184,
-   "sha256": "f22d20b33718e11e897ba9fe4f7dad0daca4e9fe6abcbbbbdd5b25249e0eddf8",
-   "state": "unclassified"
-  },
-  {
    "path": "engine/docs/ARCHITECTURE.md",
    "bytes": 2294,
    "sha256": "bd934d58088081ce6d77e291caf76de57237b92feca1e319b7b643bcaf3eab48",
@@ -1580,8 +1562,8 @@
   },
   {
    "path": "engine/tests/test_shell_contract.py",
-   "bytes": 10956,
-   "sha256": "08a4f6a8f5350a07e48cf54f6cd98d54f4c9171ea35fa1a8a0176f1ba5414258",
+   "bytes": 11295,
+   "sha256": "8f3af34569d712c316f57301482170d609fbad93b7825a475571a2df491e7077",
    "state": "unclassified"
   },
   {
@@ -1957,8 +1939,8 @@
   },
   {
    "path": "native/tools/make-manifest.py",
-   "bytes": 13345,
-   "sha256": "a3f7ddc7454dd22de3590ea2be8f65ca60dc09cbcc5ed941e1a32f5c47153df7",
+   "bytes": 13901,
+   "sha256": "1ba068c3d66f8485181469fb22658a91227482134cd27cf1cf92b85d940e34d0",
    "state": "unclassified"
   },
   {
@@ -2671,9 +2653,6 @@
   "engine/continuum_tokens/provider.py",
   "engine/continuum_tokens/store.py",
   "engine/continuum_tokens/version.txt",
-  "engine/data/run_log/collector/collector-20261212.jsonl",
-  "engine/data/secrets/provider_keys.bin",
-  "engine/data/session.json",
   "engine/docs/ARCHITECTURE.md",
   "engine/docs/OPERATIONS.md",
   "engine/docs/SECURITY.md",
