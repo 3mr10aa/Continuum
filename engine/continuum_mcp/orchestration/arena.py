@@ -107,14 +107,16 @@ class Arena:
                 key = _normalise(row.get("answer"), labels)
                 if key is None:
                     continue
-                reviews.append({"reviewer": spec.name, "target": labels[key], "label": key,
+                reviews.append({"reviewer": spec.name, "reviewer_key": f"{spec.provider}/{spec.model}",
+                                "target": labels[key], "label": key,
                                 "score": row.get("score"), "strengths": row.get("strengths", ""),
                                 "weaknesses": row.get("weaknesses", ""), "mode": "batched",
                                 "blinded": settings.blinded, "started_at": out.get("started_at"),
                                 "finished_at": out.get("finished_at"), "latency_ms": out.get("latency_ms"),
                                 "raw": out.get("output", ""), "error": out.get("error")})
             if not reviews:
-                reviews.append({"reviewer": spec.name, "target": None, "label": None, "score": None,
+                reviews.append({"reviewer": spec.name, "reviewer_key": f"{spec.provider}/{spec.model}",
+                            "target": None, "label": None, "score": None,
                                 "strengths": "", "weaknesses": "", "mode": "batched",
                                 "blinded": settings.blinded, "started_at": out.get("started_at"),
                                 "finished_at": out.get("finished_at"), "latency_ms": out.get("latency_ms"),
@@ -130,7 +132,8 @@ class Arena:
             out = self._ask(spec, list(messages) + [{"role": "user", "content": prompt}],
                             f"review {target_row['model']} by {spec.name}")
             parsed = self._parse(out.get("output", ""))
-            reviews.append({"reviewer": spec.name, "target": target_row["model"], "label": list(labels)[0],
+            reviews.append({"reviewer": spec.name, "reviewer_key": f"{spec.provider}/{spec.model}",
+                            "target": target_row["model"], "label": list(labels)[0],
                             "score": parsed.get("score"), "strengths": parsed.get("strengths", ""),
                             "weaknesses": parsed.get("weaknesses", ""), "mode": "pairwise",
                             "blinded": settings.blinded, "started_at": out.get("started_at"),
@@ -179,18 +182,22 @@ class Arena:
         # the judge sees answers and critiques anonymised too, and answers in labels
         answer_block, answer_labels = self._block(answered, settings.blinded, numbered=True)
         reverse = {v: k for k, v in answer_labels.items()}
+        # Keyed by the reviewer's identity, not its display name: two cards from
+        # different providers can carry the same name, and keyed by name the second
+        # one silently overwrote the first, so every critique named the same
+        # reviewer.
+        keys = [f"{s.provider}/{s.model}" for s in specs]
         if settings.blinded:
-            reviewers = [r["model"] for r in answered]
-            self.rng.shuffle(reviewers)
-            reviewer_labels = {name: f"Reviewer {LABELS[i]}" for i, name in enumerate(reviewers)}
+            self.rng.shuffle(keys)
+            reviewer_labels = {k: f"Reviewer {LABELS[i]}" for i, k in enumerate(keys)}
         else:
-            reviewer_labels = {r["model"]: r["model"] for r in answered}
+            reviewer_labels = {k: k for k in keys}
         critique_lines = []
         for row in reviews:
             if row["target"] is None:
                 continue
             critique_lines.append(
-                f"- {reviewer_labels.get(row['reviewer'], 'Reviewer')} on {reverse.get(row['target'], 'an answer')}: "
+                f"- {reviewer_labels.get(row.get('reviewer_key'), 'Reviewer')} on {reverse.get(row['target'], 'an answer')}: "
                 f"score {row['score']}; strengths: {row['strengths']}; weaknesses: {row['weaknesses']}")
         judge_spec = judge or next((s for s in specs if s.name == strongest["model"]), None)
         verdict_prompt = (f"These answers respond to the same request. Decide which one wins and why. "
