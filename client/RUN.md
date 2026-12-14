@@ -43,6 +43,21 @@ first use and left alone after that (a 409 means it exists). `--engine` defaults
 to `Autodesk.AutoCAD+26_0`. `--appbundle` is empty by default: the console job
 needs no DLL. Pass it only for the mass-report route in `../03-mass-report`.
 
+## A crash between the record and the POST
+
+The record is written before anything is sent, and the line "submission attempted" is
+written immediately before the POST. A process killed between those two writes leaves
+`job.json` saying `PREPARED` while a WorkItem may already exist, so the record is
+never trusted as "nothing was sent": any read of it promotes `PREPARED` with that
+note to `SUBMISSION_UNKNOWN` and writes the promotion down. `recover` then answers
+"Do not resubmit", and the WorkItem is found by its JobTag rather than sent again.
+
+The record, the transition table and this rule live in one place,
+`../engine/continuum_mcp/da_core.py`, which the engine's own Design Automation tools
+import as well: one implementation, two entry points. This folder therefore needs the
+engine tree beside it (or the `continuum-mcp` package installed); nothing else, and
+no third-party package, is required.
+
 ## What a run leaves on disk
 
 | File | What it is |

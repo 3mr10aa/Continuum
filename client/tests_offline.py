@@ -14,10 +14,40 @@ import argparse
 import json
 import os
 import shutil
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import adsk_da_client as c  # noqa: E402
+
+
+# Runs `submit` for real and dies inside the POST: the window cmd_submit opens
+# when it notes "submission attempted" and only then sends. os._exit leaves no
+# cleanup, which is what a killed process does.
+KILL_SCRIPT = '''
+import os, sys
+sys.path.insert(0, %(client_dir)r)
+import adsk_da_client as c
+
+def die_in_the_post(*a, **k):
+    os._exit(137)
+
+c.get_token = lambda: "token-not-used"
+c.ensure_bucket = lambda *a, **k: None
+c.upload_object = lambda *a, **k: None
+c.signed_url = lambda *a, **k: "https://example.invalid/signed"
+c.ensure_activity = lambda *a, **k: "exists"
+c.submit_workitem = die_in_the_post
+
+def fake_http(method, url, *a, **k):
+    if "/aliases" in url:
+        return 200, {}, {"id": "prod", "version": 1}
+    raise AssertionError("unexpected network call: %%s %%s" %% (method, url))
+
+c.http = fake_http
+sys.argv = ["adsk_da_client.py", "submit", "--dwg", %(dwg)r, "--outdir", %(outdir)r]
+c.main()
+'''
 
 
 def fixture(outdir, name, markers, dwg_bytes, service_status, state="TERMINAL"):
@@ -26,12 +56,14 @@ def fixture(outdir, name, markers, dwg_bytes, service_status, state="TERMINAL"):
     os.makedirs(d)
     with open(os.path.join(d, "input.dwg"), "wb") as f:
         f.write(b"fixture-input")
-    job = c.Job.create(d, argparse.Namespace(
+    job = c.Job.create(
+        d,
         engine="Autodesk.AutoCAD+26_0",
         activity="adsk_mcp_console_job+prod",
         appbundle="adsk_mcp_console",
-        dwg=os.path.join(d, "input.dwg"),
-    ))
+        input_path=os.path.join(d, "input.dwg"),
+        outputs={"dwg_local_name": "out.dwg", "marker_local_name": "aa_markers.log"},
+    )
     job.data["state"] = state
     job.data["workitem"]["service_status"] = service_status
     job.save()
@@ -126,8 +158,8 @@ def main():
     os.makedirs(d)
     with open(os.path.join(d, "input.dwg"), "wb") as f:
         f.write(b"x")
-    job = c.Job.create(d, argparse.Namespace(
-        engine="e", activity="a", appbundle="b", dwg=os.path.join(d, "input.dwg")))
+    job = c.Job.create(d, engine="e", activity="a", appbundle="b",
+                       input_path=os.path.join(d, "input.dwg"))
     refused = False
     try:
         job.transition("POLLING", "should not be allowed")
@@ -207,6 +239,97 @@ def main():
                                               if w in stripped]},
         "pass": ("https://dasprod-store.s3.us-east-1.amazonaws.com/workItem/ABC/report" in stripped
                  and not any(w in stripped for w in ("X-Amz-", "AWS4-HMAC-SHA256", "ASIAEXAMPLE", "3600"))),
+    })
+
+    # 11. The process dies between the write and the POST. cmd_submit notes
+    #     "submission attempted" and only then sends, so a kill in that window
+    #     leaves PREPARED on disk while a WorkItem may exist. The record as the
+    #     crash left it is read first; then a real `recover` process loads it. The
+    #     state it reports and persists must be SUBMISSION_UNKNOWN, and it must
+    #     not resubmit: recover runs with no APS credentials in the environment,
+    #     so any attempt to talk to the service would fail instead of pass quietly.
+    crash_dir = os.path.join(args.outdir, "case-11-killed-between-write-and-post")
+    shutil.rmtree(crash_dir, ignore_errors=True)
+    os.makedirs(crash_dir)
+    crash_dwg = os.path.join(crash_dir, "input.dwg")
+    with open(crash_dwg, "wb") as f:
+        f.write(b"fixture-input")
+    client_dir = os.path.dirname(os.path.abspath(__file__))
+    killer = os.path.join(crash_dir, "die_inside_the_post.py")
+    with open(killer, "w", encoding="utf-8") as f:
+        f.write(KILL_SCRIPT % {"client_dir": client_dir, "dwg": crash_dwg,
+                               "outdir": os.path.join(crash_dir, "run")})
+    killed = subprocess.run([sys.executable, killer], capture_output=True, text=True)
+    crash_job = os.path.join(crash_dir, "run", "job.json")
+    with open(crash_job, encoding="utf-8") as f:
+        as_left = json.load(f)
+    crash_env = {k: v for k, v in os.environ.items() if not k.startswith("APS_")}
+    recovered = subprocess.run(
+        [sys.executable, os.path.join(client_dir, "adsk_da_client.py"),
+         "recover", "--job", crash_job],
+        capture_output=True, text=True, env=crash_env)
+    try:
+        recovered_out = json.loads(recovered.stdout)
+    except ValueError:
+        recovered_out = {}
+    with open(crash_job, encoding="utf-8") as f:
+        after_recover = json.load(f)
+    again = subprocess.run(
+        [sys.executable, os.path.join(client_dir, "adsk_da_client.py"),
+         "recover", "--job", crash_job],
+        capture_output=True, text=True, env=crash_env)
+    with open(crash_job, encoding="utf-8") as f:
+        after_second = json.load(f)
+    cases.append({
+        "case": "killed_between_write_and_post",
+        "expected": {"exit": 137, "state_as_left": "PREPARED",
+                     "state_on_load": "SUBMISSION_UNKNOWN",
+                     "instruction": "Do not resubmit", "resubmit_permitted": False},
+        "actual": {"exit": killed.returncode,
+                   "state_as_left": as_left.get("state"),
+                   "note_present": c.SUBMISSION_ATTEMPTED in [n.get("text") for n in as_left.get("notes", [])],
+                   "workitem_id_as_left": as_left.get("workitem", {}).get("id"),
+                   "state_on_load": recovered_out.get("state"),
+                   "state_on_disk": after_recover.get("state"),
+                   "promotion_reason": (after_recover.get("state_history") or [{}])[-1].get("reason"),
+                   "instruction_starts_do_not_resubmit": str(recovered_out.get("instruction", "")).startswith("Do not resubmit"),
+                   "recover_exit": recovered.returncode,
+                   "recover_stderr": recovered.stderr.strip()[:300],
+                   "history_entries_after_second_recover": len(after_second.get("state_history") or [])},
+        "pass": (killed.returncode == 137
+                 and as_left.get("state") == "PREPARED"
+                 and c.SUBMISSION_ATTEMPTED in [n.get("text") for n in as_left.get("notes", [])]
+                 and as_left.get("workitem", {}).get("id") is None
+                 and recovered.returncode == 0
+                 and recovered_out.get("state") == "SUBMISSION_UNKNOWN"
+                 and after_recover.get("state") == "SUBMISSION_UNKNOWN"
+                 and after_recover.get("resubmit_permitted") is False
+                 and str(recovered_out.get("instruction", "")).startswith("Do not resubmit")
+                 and again.returncode == 0
+                 and len(after_second.get("state_history") or []) == len(after_recover.get("state_history") or [])),
+    })
+
+    # 12. The promotion is narrow: a record with no submission attempt is still
+    #     PREPARED. A dry run and a crash before the note both load as PREPARED,
+    #     because nothing was sent and nothing needs reconciling.
+    quiet = os.path.join(args.outdir, "case-12-prepared-without-attempt")
+    shutil.rmtree(quiet, ignore_errors=True)
+    os.makedirs(quiet)
+    quiet_dwg = os.path.join(quiet, "input.dwg")
+    with open(quiet_dwg, "wb") as f:
+        f.write(b"fixture-input")
+    dry = c.Job.create(os.path.join(quiet, "dry"), engine="e", activity="a",
+                       input_path=quiet_dwg)
+    dry.note("dry run: payload written, nothing sent, no credentials required")
+    untouched = c.Job.create(os.path.join(quiet, "crashed-before-note"), engine="e",
+                             activity="a", input_path=quiet_dwg)
+    dry_state = c.Job.load(dry.path).data["state"]
+    untouched_state = c.Job.load(untouched.path).data["state"]
+    cases.append({
+        "case": "prepared_without_attempt_stays_prepared",
+        "expected": {"dry_run": "PREPARED", "crashed_before_note": "PREPARED"},
+        "actual": {"dry_run": dry_state, "crashed_before_note": untouched_state},
+        "pass": dry_state == "PREPARED" and untouched_state == "PREPARED",
     })
 
     passed = sum(1 for x in cases if x["pass"])

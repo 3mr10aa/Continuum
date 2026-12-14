@@ -7,7 +7,7 @@ import base64
 import json
 from pathlib import Path
 
-from . import lessons, model as M, pipelines as P
+from . import da as DA, lessons, model as M, pipelines as P
 from .adapters import PRODUCTS, resolve_engine
 from .aps import APS
 from .protocol import MCPServer, ToolError
@@ -125,12 +125,16 @@ def da_upsert_activity(spec: dict):
           {"activity": S, "arguments": O, "wait": B, "timeout": I}, ["activity", "arguments"])
 def da_run(activity: str, arguments: dict, wait=True, timeout=900):
     a = aps()
-    wi = a.submit_workitem(activity, arguments)
+    run = P.Run("da_run")
+    wid, job = DA.submit(a, run, activity, arguments)
     if not wait:
-        return wi
-    st = a.wait_workitem(wi["id"], timeout)
+        return {"workitem": wid, "record": str(job.path), "run": run.id}
+    st = a.wait_workitem(wid, timeout)
+    DA.finish(job, st["status"])
     if st["status"] != "success":
         lessons.record(f"da:{activity}", f"{st['status']}: {st.get('reportTail', '')[-1500:]}")
+    st["record"] = str(job.path)
+    st["run"] = run.id
     return st
 
 
@@ -154,10 +158,13 @@ def autocad_run_script(dwg_path: str, script: str, out_path: str, year=None):
         "settings": {"script": {"value": '(command "_.SCRIPT" "user.scr")\n_.QSAVE\n'}}})
     a.upload(bucket, f"{run.id}/input.dwg", Path(dwg_path).read_bytes())
     a.upload(bucket, f"{run.id}/user.scr", script.encode())
-    st = a.wait_workitem(a.submit_workitem(qid, {
+    wid, job = DA.submit(a, run, qid, {
         "inputFile": {"url": a.signed_url(bucket, f"{run.id}/input.dwg")},
         "userScript": {"url": a.signed_url(bucket, f"{run.id}/user.scr")},
-        "result": {"verb": "put", "url": a.signed_url(bucket, f"{run.id}/out.dwg", "readwrite")}})["id"])
+        "result": {"verb": "put", "url": a.signed_url(bucket, f"{run.id}/out.dwg", "readwrite")}},
+        engine=eng, input_path=dwg_path)
+    st = a.wait_workitem(wid)
+    DA.finish(job, st["status"])
     if st["status"] != "success":
         lessons.record("autocad:script", f"{st['status']}: {st.get('reportTail', '')[-1500:]}", product="autocad")
         raise ToolError(f"workitem {st['status']}")
