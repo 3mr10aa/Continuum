@@ -30,6 +30,8 @@ jobs:
         run: python3 native/tools/make-manifest.py --check-manifest
       - name: Every file the README names exists and carries a hash
         run: python3 native/tools/check-claims.py --check
+      - name: The native readers say they are NOT VERIFIED
+        run: python3 native/tools/check-reader-status.py --check
 
   pinned:
     runs-on: ubuntu-latest

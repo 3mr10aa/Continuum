@@ -3,6 +3,11 @@
 //
 //     Scene Read(string path)
 //
+// Status: NOT VERIFIED - compiled against the product's own assemblies and never
+// run inside the product. Nothing in this repository may describe it as a reader
+// that works; the proof that would lift this tag is a run inside the product,
+// with the artefact kept.
+//
 // State: COMPILED against Autodesk.Max.dll for 3ds Max 2022 (NuGet package
 // 3dsMax_API_x64 2022.0.2, a third-party repackaging of the Autodesk assemblies;
 // the assemblies are Autodesk's). NEVER RUN: 3ds Max is not installed here.

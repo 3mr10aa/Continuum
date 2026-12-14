@@ -1,8 +1,8 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-14T22:12Z",
- "file_count": 403,
+ "generated_at": "2026-12-14T22:20Z",
+ "file_count": 405,
  "files": [
   {
    "path": ".github/workflows/build-exe.yml",
@@ -12,8 +12,8 @@
   },
   {
    "path": ".github/workflows/engine-tests.yml",
-   "bytes": 2476,
-   "sha256": "95037b0cb16a00ba599bce98c2c6d99bd0683a7e9de42e63b4bd13b84211e172",
+   "bytes": 2600,
+   "sha256": "c9a04d3f80ce166414c955ead069c94bdd6fda634e4767b9d6856f87c756c15a",
    "state": "unclassified"
   },
   {
@@ -1285,6 +1285,12 @@
    "state": "unclassified"
   },
   {
+   "path": "engine/docs/DECISIONS.md",
+   "bytes": 1954,
+   "sha256": "dd7515830c139e65e5f9f627549e4bdf42264c95b6b0faf48be5aa03a5885967",
+   "state": "unclassified"
+  },
+  {
    "path": "engine/docs/OPERATIONS.md",
    "bytes": 2499,
    "sha256": "1c8d6689d95697eb6f20f36dcd822f77bd9f5ac840d48b6736f592ebb2a1531b",
@@ -1711,8 +1717,8 @@
   },
   {
    "path": "native/README.md",
-   "bytes": 11020,
-   "sha256": "001e1487ba007e47402cfe465bcee1f2f57d0ef6dea9eaef384199d2c422e0e4",
+   "bytes": 11517,
+   "sha256": "8a8f64b091bdc8c2d4e73dee25af0b03b256aca49a6dc524952899e3e34ce6e0",
    "state": "unclassified"
   },
   {
@@ -1741,8 +1747,8 @@
   },
   {
    "path": "native/autocad/Reader.cs",
-   "bytes": 9738,
-   "sha256": "369087b7fad2c8ba98befb8e0055b881c8a6049a88bbdbbe122fe5c6b0fc8f5e",
+   "bytes": 10014,
+   "sha256": "468b881b4639264f0bf151ae0042c2dc3840f6f10df0e52cb6f1fc35a5be08e7",
    "state": "unclassified"
   },
   {
@@ -1759,8 +1765,8 @@
   },
   {
    "path": "native/civil3d/Reader.cs",
-   "bytes": 9544,
-   "sha256": "a08251baa7508555a15cba2c085ccfcefadb63ce63288a28e93d0e5f77f33df6",
+   "bytes": 9820,
+   "sha256": "f8c7b88c1ea6af089ec491f2005af91286e7645e660917941237594455157973",
    "state": "unclassified"
   },
   {
@@ -1813,8 +1819,8 @@
   },
   {
    "path": "native/inventor/Reader.cs",
-   "bytes": 9908,
-   "sha256": "5dca65fc946b5641302785a52b36bea6e6b19b7cfa61a05618a12f2789581098",
+   "bytes": 10181,
+   "sha256": "5912b79146547b4dc8efac1d213fcb5e18b032caa1a3721d63a6b7c1a75e1cd3",
    "state": "unclassified"
   },
   {
@@ -1831,8 +1837,8 @@
   },
   {
    "path": "native/max/Reader.cs",
-   "bytes": 9572,
-   "sha256": "26a0edbad42e50469965d29de38bf90e84a3521c117b99921eb18a9f94cd770c",
+   "bytes": 9845,
+   "sha256": "6417424aa287278c58909c206c73edef6852309689a522b80e0de72fa3167303",
    "state": "unclassified"
   },
   {
@@ -1849,8 +1855,8 @@
   },
   {
    "path": "native/navisworks/Reader.cs",
-   "bytes": 7317,
-   "sha256": "250adf08de9a1f4a40836001401c3168fbbb1f291a8d90d9901da0a53cd61cd7",
+   "bytes": 7590,
+   "sha256": "59c8f63659ca4435bdaca10ab6107d37b47a046c44be38ae24846920263888ba",
    "state": "unclassified"
   },
   {
@@ -1909,8 +1915,8 @@
   },
   {
    "path": "native/revit/Reader.cs",
-   "bytes": 7979,
-   "sha256": "cbbb0885c7e515b70a3b3fbd202be309edba630693fac7e164152ff00cf5c545",
+   "bytes": 8252,
+   "sha256": "86ca5272e2a9cf716e4b1aea55eed9cf9d5e957004f038cefed9bd04d1083bd6",
    "state": "unclassified"
   },
   {
@@ -1941,6 +1947,12 @@
    "path": "native/tools/check-claims.py",
    "bytes": 2719,
    "sha256": "487192c21a9ddc4ae8e3754d4a3cfe0f8130b53cfbb06a12a3c3bd39c47b818b",
+   "state": "unclassified"
+  },
+  {
+   "path": "native/tools/check-reader-status.py",
+   "bytes": 2797,
+   "sha256": "316f702ce60637db1b21589f9cd151c98ca6294ba1fd17d3ac15cbc296abab35",
    "state": "unclassified"
   },
   {
@@ -2660,6 +2672,7 @@
   "engine/continuum_tokens/store.py",
   "engine/continuum_tokens/version.txt",
   "engine/docs/ARCHITECTURE.md",
+  "engine/docs/DECISIONS.md",
   "engine/docs/OPERATIONS.md",
   "engine/docs/SECURITY.md",
   "engine/examples/mcp_client_config.json",
@@ -2764,6 +2777,7 @@
   "native/tools/api-dump/ApiDump.csproj",
   "native/tools/api-dump/Program.cs",
   "native/tools/check-claims.py",
+  "native/tools/check-reader-status.py",
   "native/tools/make-manifest.py",
   "native/tools/readme-counts.py",
   "native/tools/refprobe/Program.cs",

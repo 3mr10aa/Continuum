@@ -3,6 +3,11 @@
 //
 //     Scene Read(string path)
 //
+// Status: NOT VERIFIED - compiled against the product's own assemblies and never
+// run inside the product. Nothing in this repository may describe it as a reader
+// that works; the proof that would lift this tag is a run inside the product,
+// with the artefact kept.
+//
 // State: COMPILED against Autodesk.Navisworks.Api.dll for Navisworks 2026
 // (assembly from NuGet package Speckle.Navisworks.API 2026.0.1, a third-party
 // repackaging of the Autodesk assemblies; the assemblies are Autodesk's).
