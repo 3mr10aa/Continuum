@@ -11,6 +11,8 @@ Writes results.json and one directory of fixtures per case.
 """
 
 import argparse
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -208,6 +210,69 @@ def main():
         "pass": ("https://dasprod-store.s3.us-east-1.amazonaws.com/workItem/ABC/report" in stripped
                  and not any(w in stripped for w in ("X-Amz-", "AWS4-HMAC-SHA256", "ASIAEXAMPLE", "3600"))),
     })
+
+    # 11. F-19: the record says UNKNOWN before the POST leaves, not after the answer.
+    #     Simulated by killing the process at the moment the POST is attempted: the
+    #     stub raises SystemExit, which is not an Exception, so nothing in cmd_submit
+    #     catches it - the same on-disk state a hard kill would leave. Before the fix
+    #     that state was PREPARED and recover answered "No recovery action applies".
+    d = os.path.join(args.outdir, "case-11-state-before-post")
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d)
+    dwg = os.path.join(d, "input.dwg")
+    with open(dwg, "wb") as f:
+        f.write(b"fixture-input")
+
+    real = {name: getattr(c, name) for name in
+            ("get_token", "ensure_bucket", "upload_object", "signed_url",
+             "ensure_activity", "submit_workitem")}
+    real_payload = sys.modules.get("console_payload")
+
+    class _Payload:
+        @staticmethod
+        def write_payload(outdir, job_id):
+            return {"scr": "script", "lsp": "lisp"}
+
+    def _die(*_a, **_k):
+        raise SystemExit("process killed at the POST")
+
+    try:
+        sys.modules["console_payload"] = _Payload
+        c.get_token = lambda: "fake-token"
+        c.ensure_bucket = lambda *a, **k: None
+        c.upload_object = lambda *a, **k: None
+        c.signed_url = lambda *a, **k: "https://example.invalid/signed"
+        c.ensure_activity = lambda *a, **k: None
+        c.submit_workitem = _die
+        try:
+            c.cmd_submit(argparse.Namespace(
+                dwg=dwg, outdir=d, activity="adsk_mcp_console_job+prod",
+                appbundle="", engine="Autodesk.AutoCAD+26_0",
+                bucket="b", region=None, dry_run=False, timeout=1, initial_delay=0.0))
+        except SystemExit:
+            pass
+        job_path = os.path.join(d, "job.json")
+        on_disk = json.load(open(job_path, encoding="utf-8"))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            c.cmd_recover(argparse.Namespace(job=job_path))
+        instruction = json.loads(buf.getvalue())["instruction"]
+        cases.append({
+            "case": "state_is_unknown_before_the_post",
+            "expected": {"state_on_disk": "SUBMISSION_UNKNOWN",
+                         "recover_says_do_not_resubmit": True},
+            "actual": {"state_on_disk": on_disk["state"],
+                       "recover_says_do_not_resubmit": instruction.startswith("Do not resubmit")},
+            "pass": on_disk["state"] == "SUBMISSION_UNKNOWN"
+                    and instruction.startswith("Do not resubmit"),
+        })
+    finally:
+        for name, fn in real.items():
+            setattr(c, name, fn)
+        if real_payload is not None:
+            sys.modules["console_payload"] = real_payload
+        else:
+            sys.modules.pop("console_payload", None)
 
     passed = sum(1 for x in cases if x["pass"])
     result = {

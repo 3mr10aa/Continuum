@@ -633,6 +633,16 @@ def cmd_submit(args):
 
     # From here on, an ambiguous outcome is SUBMISSION_UNKNOWN and the client
     # stops. There is no code path that posts a second WorkItem for this job.
+    #
+    # The record says UNKNOWN before the bytes leave, not after the answer (F-19).
+    # A process killed between the POST and the response used to leave PREPARED on
+    # disk, and recover then answered "No recovery action applies to state
+    # PREPARED" about a WorkItem the service may have accepted and be running.
+    # Written and flushed first, so the window where the disk lies is closed.
+    job.transition(
+        "SUBMISSION_UNKNOWN",
+        "POST about to be sent: the outcome is unknown until the service answers",
+    )
     job.note("submission attempted")
     try:
         status, _, resp = submit_workitem(
@@ -793,6 +803,12 @@ def cmd_recover(args):
         out["instruction"] = "Run: poll --job %s" % job.path
     elif state == "TERMINAL":
         out["instruction"] = "Run: verdict --job %s" % job.path
+    elif state == "PREPARED":
+        out["instruction"] = (
+            "Nothing was sent: PREPARED is written before any network call and the "
+            "state moves to SUBMISSION_UNKNOWN before the POST leaves, so no "
+            "WorkItem can exist for this job. Start it with the submit command."
+        )
     else:
         out["instruction"] = "No recovery action applies to state %s" % state
     print(json.dumps(out, indent=2))
