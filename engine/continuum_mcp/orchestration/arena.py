@@ -26,6 +26,17 @@ class ArenaSettings:
     batched: bool = True      # one review call per model scoring all the others at once
 
 
+def _same_spec(row: dict, spec) -> bool:
+    """Is this result row the one this spec produced?
+
+    A row carries the spec's *name* in "model" and the id it actually called in
+    "model_id". Comparing names was wrong both ways: the app sends a provider's
+    display name, so a name never equals a model id, and two cards can carry the
+    same display name. Provider plus model id is the pair that identifies a card.
+    """
+    return row.get("model_id") == getattr(spec, "model", None) and row.get("provider") == getattr(spec, "provider", None)
+
+
 def _normalise(label: str, labels: dict) -> str | None:
     """Models answer 'A', 'Answer A' or the full label; all three resolve to the same key."""
     label = str(label or "").strip()
@@ -45,13 +56,25 @@ class Arena:
         self.rng = rng or random.SystemRandom()
 
     # ---- prompts carry text, never identity ------------------------------
-    def _block(self, rows: list, blinded: bool, prefix: str = "Answer") -> tuple[str, dict]:
+    def _block(self, rows: list, blinded: bool, prefix: str = "Answer",
+               numbered: bool = False) -> tuple[str, dict]:
+        """The block a model reads. `numbered` labels each answer with the number on
+        its card, which is what the person sees in the arena: a verdict that comes
+        back as "2" then points at the card they are looking at. Numbers and
+        shuffling cannot both hold - a shuffled number is no longer the card's
+        number - so a numbered block keeps the draw order, and the anonymity is
+        carried by the absence of every name instead of by position."""
         order = list(rows)
-        if blinded:
+        if blinded and not numbered:
             self.rng.shuffle(order)
         labels, parts = {}, []
         for i, row in enumerate(order):
-            label = f"{prefix} {LABELS[i]}" if blinded else row["model"]
+            if numbered:
+                label = f"{prefix} {row.get('_card', i + 1)}"
+            elif blinded:
+                label = f"{prefix} {LABELS[i]}"
+            else:
+                label = row["model"]
             labels[label] = row["model"]
             parts.append(f"### {label}\n{row['output']}")
         return "\n\n".join(parts), labels
@@ -68,11 +91,11 @@ class Arena:
 
     # ---- the review step -------------------------------------------------
     def _review(self, spec, answered: list, messages: list, settings: ArenaSettings) -> tuple[list, dict]:
-        others = [r for r in answered if r["model"] != spec.name]
+        others = [r for r in answered if not _same_spec(r, spec)]
         if not others:
             return [], {}
         if settings.batched:
-            block, labels = self._block(others, settings.blinded)
+            block, labels = self._block(others, settings.blinded, numbered=True)
             prompt = (f"You are reviewing {len(others)} answers to the same request.\n\n"
                       f"Answers:\n{block}\n\n--- end of answers ---\n\n"
                       f"Score every answer 0-10 for correctness and usefulness. Reply with JSON only:\n"
@@ -100,7 +123,7 @@ class Arena:
             return reviews, {"phase": "review", "reviewer": spec.name, "mode": "batched", "map": labels}
         reviews = []
         for target_row in others:
-            block, labels = self._block([target_row], settings.blinded)
+            block, labels = self._block([target_row], settings.blinded, numbered=True)
             prompt = ("Score this answer 0-10 for correctness and usefulness and name its strengths and weaknesses.\n\n"
                       f"Answer:\n{block}\n\n--- end of answer ---\n\n"
                       f'Reply with JSON only: {{"score": <int>, "strengths": "...", "weaknesses": "..."}}')
@@ -125,12 +148,21 @@ class Arena:
         settings = ArenaSettings(blinded=blinded, batched=batched)
         base = self.panel.run(specs, messages, purpose)
         answered = [r for r in base["results"] if not r["error"] and r["output"]]
+        # The card's own number: the order the person drew, not the order a block
+        # happened to be built in.
+        for r in answered:
+            r["_card"] = base["results"].index(r) + 1
         if len(answered) < 2:
             raise RuntimeError("Fewer than two models answered; nothing to review.")
 
         reviews, maps = [], []
         for spec in specs:
-            if any(r["model"] == spec.name and not r["error"] for r in answered):
+            # The row carries the model id; the spec's name is what the provider is
+            # called, and the two are different strings. Comparing the row against
+            # the name skipped every review whenever a caller passed a display name,
+            # which is exactly what the app sends - so the judge was reading
+            # "Critiques: none" in a run that had four reviews to read.
+            if any(_same_spec(r, spec) and not r["error"] for r in answered):
                 got, label_map = self._review(spec, answered, messages, settings)
                 reviews.extend(got)
                 if label_map:
@@ -145,7 +177,7 @@ class Arena:
         strongest = ranking[0]
 
         # the judge sees answers and critiques anonymised too, and answers in labels
-        answer_block, answer_labels = self._block(answered, settings.blinded)
+        answer_block, answer_labels = self._block(answered, settings.blinded, numbered=True)
         reverse = {v: k for k, v in answer_labels.items()}
         if settings.blinded:
             reviewers = [r["model"] for r in answered]
@@ -161,7 +193,8 @@ class Arena:
                 f"- {reviewer_labels.get(row['reviewer'], 'Reviewer')} on {reverse.get(row['target'], 'an answer')}: "
                 f"score {row['score']}; strengths: {row['strengths']}; weaknesses: {row['weaknesses']}")
         judge_spec = judge or next((s for s in specs if s.name == strongest["model"]), None)
-        verdict_prompt = (f"These answers respond to the same request. Decide which one wins and why.\n\n"
+        verdict_prompt = (f"These answers respond to the same request. Decide which one wins and why. "
+                          f"The number on each answer is the number of its card in the arena.\n\n"
                           f"{answer_block}\n\n--- end of answers ---\n\nCritiques:\n" + ("\n".join(critique_lines) or "- none") +
                           f'\n\nReply with JSON only: {{"winner": "<label>", "reasons": "...", "ranking": ["<label>", ...]}}')
         verdict = self._ask(judge_spec, list(messages) + [{"role": "user", "content": verdict_prompt}],
@@ -197,7 +230,11 @@ class Arena:
                                                 "reviews": maps},
                                  "ranking": [r["model"] for r in ranking],
                                  "strongest": strongest["model"],
-                                 "judge": {"model": getattr(judge_spec, "name", None), "winner": winner,
+                                 "judge": {"model": getattr(judge_spec, "name", None),
+                                           "from_contestants": bool(
+                                               judge_spec is not None
+                                               and any(s.name == judge_spec.name for s in specs)),
+                                           "winner": winner,
                                            "winner_label": winner_label, "reasons": reasons,
                                            "ranking": judge_ranking,
                                            "started_at": verdict.get("started_at"),

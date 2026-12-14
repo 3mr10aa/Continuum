@@ -64,6 +64,24 @@ def load_providers(path: Path | None = None) -> list:
     return rows
 
 
+def judge_model(app, taken: set) -> dict:
+    """A judge that is not one of the contestants.
+
+    Every keyed provider is a candidate, and the first model it lists that the
+    arena did not draw is the judge. Nothing here spends a key that has never
+    answered: the provider must be configured and its key verified.
+    """
+    for row in app.provider_rows():
+        if not row.get("configured"):
+            continue
+        if (row.get("key_state") or {}).get("state") != "verified":
+            continue
+        for m in (app.catalog.get(row["id"]) or {}).get("live_models") or []:
+            if m not in taken:
+                return {"provider": row["id"], "model": m, "base_url": row.get("api_base") or ""}
+    return {}
+
+
 def auto_model(app) -> dict:
     """What the engine runs when the caller named no model.
 
@@ -717,9 +735,25 @@ class ApiServer:
                     messages = body.get("messages") or [{"role": "user", "content": body.get("request", "")}]
                     purpose = body.get("purpose", "run")
                     if body.get("arena"):
+                        # A judge that is also a contestant is judging its own answer.
+                        # A keyed provider that is not in the arena judges instead,
+                        # and when there is none the record says the judge was one of
+                        # the contestants so the screen can say it too.
+                        judge_spec = None
+                        try:
+                            row = judge_model(app, {s.model for s in specs} | {s.name for s in specs})
+                        except Exception:
+                            row = {}
+                        if row.get("model"):
+                            taken = {s.model for s in specs} | {s.name for s in specs}
+                            if row["model"] not in taken:
+                                judge_spec = ModelSpec(f"{row['provider']}/{row['model']}",
+                                                       row["provider"], row.get("base_url") or "",
+                                                       row["model"], False)
                         record = Arena(app.panel).run(specs, messages, purpose,
                                                       blinded=body.get("blinded", True),
-                                                      batched=body.get("batched", True))
+                                                      batched=body.get("batched", True),
+                                                      judge=judge_spec)
                     else:
                         record = app.panel.run(specs, messages, purpose)
                     return self._send(200, {"ok": True, "run": _run_view(record)})
