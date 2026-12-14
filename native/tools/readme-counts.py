@@ -19,11 +19,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 README = ROOT / "README.md"
+HANDOVER = ROOT / "HANDOVER.md"
 CLIENT = ROOT / "tests" / "client-tests.json"
 RESOLUTION = ROOT / "tests" / "resolution-summary.md"
 
 CLIENT_LINE = re.compile(r"(\d+) of (\d+) offline cases")
 RESOLUTION_LINE = re.compile(r"(resolution layer: )(\d+) of (\d+) cases")
+TABLE_LINE = re.compile(r"(BUILT, )(\d+) of (\d+)( pass)")
 
 
 def counts() -> dict:
@@ -40,23 +42,26 @@ def main(argv: list[str]) -> int:
     found = counts()
     print(f"client: {found['client_passed']} of {found['client_cases']} offline cases")
     print(f"resolution: {found['resolution_passed']} of {found['resolution_cases']} cases")
-    text = README.read_text(encoding="utf-8")
+    docs = {path: path.read_text(encoding="utf-8") for path in (README, HANDOVER)}
     wanted = [
         (CLIENT_LINE, f"{found['client_passed']} of {found['client_cases']} offline cases"),
         (RESOLUTION_LINE, f"resolution layer: {found['resolution_passed']} of {found['resolution_cases']} cases"),
     ]
+    table = (TABLE_LINE, f"BUILT, {found['client_passed']} of {found['client_cases']} pass")
     if "--write" in argv:
-        for pattern, replacement in wanted:
-            text = pattern.sub(replacement, text, count=1)
-        README.write_text(text, encoding="utf-8")
+        for path, text in docs.items():
+            for pattern, replacement in wanted + [table]:
+                text = pattern.sub(replacement, text, count=0 if pattern is TABLE_LINE else 1)
+            path.write_text(text, encoding="utf-8")
         print("README updated")
         return 0
     if "--check" in argv:
         bad = []
-        for pattern, replacement in wanted:
-            match = pattern.search(text)
-            if not match or match.group(0) != replacement:
-                bad.append(replacement)
+        for path, text in docs.items():
+            for pattern, replacement in wanted + [table]:
+                match = pattern.search(text)
+                if match and match.group(0) != replacement:
+                    bad.append(f"{path.name}: {replacement}")
         for line in bad:
             print(f"README disagrees with the artefact: expected '{line}'", file=sys.stderr)
         return 1 if bad else 0
