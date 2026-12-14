@@ -40,7 +40,7 @@ jobs:
         working-directory: engine
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt -c requirements.lock.txt
+          pip install -r requirements.txt -r requirements-dev.txt -c requirements.lock.txt
           python -c "import mcp, importlib.metadata as m; print('mcp', m.version('mcp'))"
       - name: The suite
         working-directory: engine
@@ -58,7 +58,7 @@ jobs:
         working-directory: engine
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install -r requirements.txt -r requirements-dev.txt
           pip install "mcp>=2,<3"
           python -c "import importlib.metadata as m; print('canary mcp', m.version('mcp'))"
       - name: The suite, allowed to fail
