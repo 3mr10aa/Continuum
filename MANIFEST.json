@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-14T21:37Z",
+ "generated_at": "2026-12-14T21:38Z",
  "file_count": 400,
  "files": [
   {
@@ -584,8 +584,8 @@
   },
   {
    "path": "engine/continuum_mcp/http_api.py",
-   "bytes": 84537,
-   "sha256": "9eb7a81d2dd4d8147d960b19a19f89d026cac22dbbddd0e642dc3d2181756af5",
+   "bytes": 84717,
+   "sha256": "dcc2ac25a9567b2ed3a45aff60a6a3d0dbedde8e315f6da4e19304983ce428e5",
    "state": "unclassified"
   },
   {
@@ -1436,8 +1436,8 @@
   },
   {
    "path": "engine/tests/test_http_api.py",
-   "bytes": 9019,
-   "sha256": "2386145b6373531e81392039aa22d84f7d4ccb8b757f0d72e5a325437ddd2455",
+   "bytes": 9769,
+   "sha256": "a446b97b3bc89509e2992991febbd6201214c2ccea39402acfd3513f95bb6c19",
    "state": "unclassified"
   },
   {

@@ -117,9 +117,18 @@ class ApiTests(unittest.TestCase):
         self.assertTrue(any(r.get("event") == "run_approved" for r in rows))
 
     def test_bad_panel_size_and_unknown_run(self):
+        # The rule changed by decision, in e450536 "Arena: accept four models, not only
+        # three or five": the arena takes one to ten models now (arena.py:149), so the
+        # two-model body this test used to refuse is legal and the refusal lives at the
+        # edges. The second half of the test - an unknown run is a 404 - is unchanged.
         self.gate.grant("automation.model_call", user_words="automatic")
-        models = [{"name": n, "provider": "p", "base_url": "http://x", "model": n} for n in ("a", "b")]
-        code, raw = self.req("POST", "/v1/runs", {"request": "x", "models": models, "arena": True})
+        two = [{"name": n, "provider": "p", "base_url": "http://x", "model": n} for n in ("a", "b")]
+        code, raw = self.req("POST", "/v1/runs", {"request": "x", "models": two, "arena": True})
+        self.assertNotEqual((code, json.loads(raw).get("error", {}).get("code")), (400, "bad_panel_size"),
+                            "two models are legal since e450536")
+        eleven = [{"name": f"m{i}", "provider": "p", "base_url": "http://x", "model": f"m{i}"}
+                  for i in range(11)]
+        code, raw = self.req("POST", "/v1/runs", {"request": "x", "models": eleven, "arena": True})
         self.assertEqual((code, json.loads(raw)["error"]["code"]), (400, "bad_panel_size"))
         code, raw = self.req("GET", "/v1/runs/nope")
         self.assertEqual((code, json.loads(raw)["error"]["code"]), (404, "not_found"))

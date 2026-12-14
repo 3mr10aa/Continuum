@@ -735,7 +735,9 @@ class ApiServer:
                     self._fail(413, "request_too_large", str(exc))
                     return
                 if isinstance(exc, ValueError):
-                    code = "bad_panel_size" if "3 or 5" in str(exc) else "bad_request"
+                    # The arena takes one to ten models since e450536; the size refusal is the only
+                    # ValueError that carries its own code.
+                    code = "bad_panel_size" if "between one and ten models" in str(exc) else "bad_request"
                     self._fail(400, code, str(exc))
                     return
                 if isinstance(exc, RuntimeError) and "awaiting approval" in str(exc):
