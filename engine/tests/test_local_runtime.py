@@ -38,6 +38,24 @@ PROVIDERS = Path(__file__).resolve().parents[1] / "continuum_mcp" / "data" / "pr
 PAYLOAD = b"model-bytes-" * 4096
 
 
+def test_the_weights_path_is_absolute_because_the_child_runs_elsewhere():
+    """llama-server is started with its cwd set to its own directory (its DLLs are there).
+
+    A weights path relative to the engine's directory then points at nothing, and the
+    server answers "failed to load model from data\\models\\Qwen3-0.6B-Q4_K_M.gguf" about a
+    file that is present and matches its pinned sha256. Measured on windows-latest.
+    """
+    from continuum_mcp.local_runtime.server import server_argv
+
+    argv = server_argv("data/llama/b13269/llama-server.exe", "data/models/Qwen3-0.6B-Q4_K_M.gguf",
+                       "qwen3-0.6b-q4_k_m", 8080, 2048, 4, 0, {"enable_thinking": False})
+    model = argv[argv.index("-m") + 1]
+    assert os.path.isabs(model), model
+    assert model.endswith("Qwen3-0.6B-Q4_K_M.gguf")
+    assert argv[0].endswith("llama-server.exe")
+    assert "--chat-template-kwargs" in argv
+
+
 class RangeServer:
     """A tiny HTTP server that honours Range, so the resume path is exercised for real."""
 

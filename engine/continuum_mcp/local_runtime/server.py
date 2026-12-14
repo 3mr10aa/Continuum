@@ -36,6 +36,30 @@ def _default_threads() -> int:
     return max(1, min(4, os.cpu_count() or 1))
 
 
+
+def server_argv(binary: str, weights, model_id: str, port: int, context: int,
+                threads: int, gpu_layers: int, chat_template_kwargs: dict | None) -> list[str]:
+    """The command line for llama-server, with every path absolute.
+
+    The child is started with its cwd set to the binary's own directory, because that is
+    where the Windows build keeps its DLLs. A weights path relative to the engine's
+    directory then points at nothing: llama-server said "failed to load model from
+    data\models\Qwen3-0.6B-Q4_K_M.gguf" about a file that was there, 396,705,472 bytes,
+    with the manifest's sha256. The path is resolved here instead.
+    """
+    argv = [binary, "-m", str(Path(weights).resolve()), "-c", str(context), "-t", str(threads),
+            "-ngl", str(gpu_layers), "--host", "127.0.0.1", "--port", str(port),
+            "--no-webui", "-np", "1", "-a", model_id,
+            # A cap, so a model that never emits an end token cannot write until the
+            # context is full while the person watches a cursor blink, and greedy
+            # decoding because that is how this model was measured: at the server's
+            # default 0.8 it wanders off the question.
+            "-n", "512", "--temp", "0"]
+    if chat_template_kwargs:
+        argv += ["--chat-template-kwargs", json.dumps(chat_template_kwargs)]
+    return argv
+
+
 class LocalRuntime:
     """Owns the weights, the binary and the child process. Safe to call from any thread."""
 
@@ -253,17 +277,8 @@ class LocalRuntime:
         binary, weights = self.binary_path, self.weights_path
         for attempt in range(2):
             port = self._free_port()
-            argv = [binary, "-m", str(weights), "-c", str(self.context), "-t", str(self.threads),
-                    "-ngl", str(self.gpu_layers), "--host", "127.0.0.1", "--port", str(port),
-                    "--no-webui", "-np", "1", "-a", self.model_id,
-                    # A cap, so a model that never emits an end token cannot write until the
-                    # context is full while the person watches a cursor blink, and greedy
-                    # decoding because that is how this model was measured: at the server's
-                    # default 0.8 it wanders off the question.
-                    "-n", "512", "--temp", "0"]
-            kwargs = self.spec.get("chat_template_kwargs")
-            if kwargs:
-                argv += ["--chat-template-kwargs", json.dumps(kwargs)]
+            argv = server_argv(binary, weights, self.model_id, port, self.context,
+                               self.threads, self.gpu_layers, self.spec.get("chat_template_kwargs"))
             self.runtime_dir.mkdir(parents=True, exist_ok=True)
             self._log_handle = open(self.log_path, "ab")
             self._log_handle.write(f"\n=== {time.strftime('%Y-%m-%dT%H:%M:%S%z')} {' '.join(argv)}\n".encode())
