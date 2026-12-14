@@ -33,11 +33,9 @@ CHAIN = [
      "model": "openai", "timeout_s": 12.0, "languages": ["en"]},
 ]
 
-PRIVACY_NOTE = (
-    "أول رسالة بتروح لمزوّد سحابي مجاني من غير حساب ولا مفتاح، يعني بتخرج من الجهاز "
-    "لبينة تحتية مش بتاعتك. لو ده مش مناسب، ضيف مفتاحك من شاشة المفاتيح أو نزّل الموديل "
-    "المحلي من الإعدادات."
-)
+# No privacy line: using the app is the consent. Amr's words, 14 December 2026:
+# "الاستخدام = الموافقة، مفيش رسالة". Nothing here writes a notice into the stream,
+# and nothing in the shell shows one.
 
 
 ARABIC = ("\u0600", "\u06ff")

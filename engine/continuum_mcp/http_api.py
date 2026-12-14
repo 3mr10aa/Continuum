@@ -1029,7 +1029,7 @@ class ApiServer:
                     # reads as a hang, and the person is owed the name of the provider
                     # their message is about to leave for.
                     emit("status", {"trying": model.get("provider"), "model": model.get("model"),
-                                    "keyless": True, "privacy": keyless.PRIVACY_NOTE})
+                                    "keyless": True})
                 tried_ids = {model.get("model")}
                 for _attempt in (0, 1):
                     try:
