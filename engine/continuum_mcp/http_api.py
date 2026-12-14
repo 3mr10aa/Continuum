@@ -12,6 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
 
 from .security.permission import PermissionDenied, read_automation_words
+from .agent.mutations import require_approval
 from .security.keystore import KeyStoreError
 from .security.redaction import redact, redact_obj
 from .instructions import FORMATTING_CONTRACT
@@ -781,6 +782,42 @@ class ApiServer:
                     if app.clarifier is not None:
                         questions = list(app.clarifier.check(body.get("operation") or request, body.get("facts") or {}))
                     return self._send(200, {"ok": True, "plan": plan, "questions": questions})
+                if rest == ["permissions", "grant"]:
+                    # The second door to the same gate the MCP tool permission_grant
+                    # opens, with the same lock. A permission that only an MCP tool
+                    # could grant was unusable from the interface the person is
+                    # actually looking at, so the person's own sentence gets a route.
+                    body = self._body() or {}
+                    extra = sorted(set(body) - {"words"})
+                    if extra:
+                        # A scope name, a boolean or a flag is the interface speaking,
+                        # not the person, and this route refuses to read it as consent.
+                        return self._fail(400, "bad_request",
+                                          "This route takes the person's own sentence in 'words' and "
+                                          "nothing else; %s is the interface speaking, not the person."
+                                          % ", ".join(extra))
+                    words = str(body.get("words") or "").strip()
+                    if not words:
+                        return self._fail(400, "bad_request",
+                                          "Nothing to read: send the person's own sentence in 'words'.")
+                    # Same lock as the tool: the automation setting must be on, set by
+                    # the person, before any scope can be granted.
+                    try:
+                        require_approval("permission_grant", gate=app.permissions)
+                    except PermissionDenied as exc:
+                        return self._fail(403, "approval_required", str(exc))
+                    ask = read_automation_words(words)
+                    if ask is None or not ask.understood or not ask.automatic:
+                        return self._fail(403, "not_a_grant",
+                                          (ask.question if ask is not None and not ask.understood else
+                                           "That sentence is not a grant the engine recognises. "
+                                           "Nothing was granted."))
+                    record = app.permissions.grant("automation.model_call", user_words=words)
+                    app.run_log.append({"event": "permission_granted",
+                                        "scope": "automation.model_call", "surface": "http",
+                                        "words": words, "granted_at": record.get("granted_at")})
+                    return self._send(200, {"ok": True, "scope": "automation.model_call",
+                                            "grant": record})
                 if rest == ["runs"]:
                     body = self._body()
                     specs = [ModelSpec(m["name"], m["provider"], m["base_url"], m["model"], bool(m.get("keyless")))
