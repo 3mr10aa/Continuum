@@ -13,6 +13,7 @@ from urllib.parse import urlsplit, parse_qs
 
 from .security.permission import PermissionDenied, read_automation_words
 from .agent.mutations import require_approval
+from .exceptions import ApprovalRequired
 from .security.keystore import KeyStoreError
 from .security.redaction import redact, redact_obj
 from .instructions import FORMATTING_CONTRACT
@@ -804,8 +805,11 @@ class ApiServer:
                     # the person, before any scope can be granted.
                     try:
                         require_approval("permission_grant", gate=app.permissions)
-                    except PermissionDenied as exc:
-                        return self._fail(403, "approval_required", str(exc))
+                    except (PermissionDenied, ApprovalRequired) as exc:
+                        # A refusal is a 403 with the reason, never a 500: the person is
+                        # being told what to say, not shown a broken server.
+                        return self._fail(403, "approval_required",
+                                          str(exc).replace("ApprovalRequired: ", ""))
                     ask = read_automation_words(words)
                     if ask is None or not ask.understood or not ask.automatic:
                         return self._fail(403, "not_a_grant",
