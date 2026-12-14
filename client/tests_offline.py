@@ -284,7 +284,7 @@ def main():
         after_second = json.load(f)
     cases.append({
         "case": "killed_between_write_and_post",
-        "expected": {"exit": 137, "state_as_left": "PREPARED",
+        "expected": {"exit": 137, "state_as_left": "SUBMISSION_UNKNOWN",
                      "state_on_load": "SUBMISSION_UNKNOWN",
                      "instruction": "Do not resubmit", "resubmit_permitted": False},
         "actual": {"exit": killed.returncode,
@@ -299,7 +299,7 @@ def main():
                    "recover_stderr": recovered.stderr.strip()[:300],
                    "history_entries_after_second_recover": len(after_second.get("state_history") or [])},
         "pass": (killed.returncode == 137
-                 and as_left.get("state") == "PREPARED"
+                 and as_left.get("state") == "SUBMISSION_UNKNOWN"
                  and c.SUBMISSION_ATTEMPTED in [n.get("text") for n in as_left.get("notes", [])]
                  and as_left.get("workitem", {}).get("id") is None
                  and recovered.returncode == 0

@@ -63,12 +63,14 @@ Two ways forward, both named in the message:
 
 ## A crash between the record and the POST
 
-The record is written before anything is sent, and the line "submission attempted" is
-written immediately before the POST. A process killed between those two writes leaves
-`job.json` saying `PREPARED` while a WorkItem may already exist, so the record is
-never trusted as "nothing was sent": any read of it promotes `PREPARED` with that
-note to `SUBMISSION_UNKNOWN` and writes the promotion down. `recover` then answers
-"Do not resubmit", and the WorkItem is found by its JobTag rather than sent again.
+The record is written before anything is sent. Immediately before the POST the state
+itself moves to `SUBMISSION_UNKNOWN` and is flushed to disk, next to the line
+"submission attempted": a process killed at that instant leaves `job.json` already
+saying `SUBMISSION_UNKNOWN`, so `cat job.json` tells the truth without any tool having
+to interpret it. `recover` answers "Do not resubmit", and the WorkItem is found by its
+JobTag rather than sent again. A record left `PREPARED` by an older build, or edited by
+hand, still promotes on read: `Job.load` reconciles `PREPARED` plus that note to
+`SUBMISSION_UNKNOWN` and writes the promotion down.
 
 The record, the transition table and this rule live in one place,
 `../engine/continuum_mcp/da_core.py`, which the engine's own Design Automation tools

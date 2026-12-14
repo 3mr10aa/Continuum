@@ -71,7 +71,10 @@ class DaRecordTests(unittest.TestCase):
         self.assertEqual(str(job.path), str(self.record_path()))
 
         at_post = transport.seen_at_post[0]
-        self.assertEqual(at_post["state"], "PREPARED")
+        # The record says unknown before the bytes leave: what is on disk at the
+        # moment of the POST is SUBMISSION_UNKNOWN, so a `cat job.json` after a kill
+        # tells the truth without anything having to reconcile it first.
+        self.assertEqual(at_post["state"], "SUBMISSION_UNKNOWN")
         self.assertIn(SUBMISSION_ATTEMPTED, [n["text"] for n in at_post["notes"]])
         self.assertIsNone(at_post["workitem"]["id"])
 
@@ -79,7 +82,7 @@ class DaRecordTests(unittest.TestCase):
         self.assertEqual(stored.data["state"], "SUBMITTED")
         self.assertEqual(stored.workitem_id(), wid)
         self.assertEqual([h["state"] for h in stored.data["state_history"]],
-                         ["PREPARED", "SUBMITTED"])
+                         ["PREPARED", "SUBMISSION_UNKNOWN", "SUBMITTED"])
 
     def test_a_5xx_is_not_retried_and_is_submission_unknown(self):
         transport = Recorder(post_status=502, record_path=self.record_path())

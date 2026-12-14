@@ -275,6 +275,16 @@ def submit_once(job, post):
     the record is what carries it.
     """
     job.note(SUBMISSION_ATTEMPTED)
+    # The record says UNKNOWN before the bytes leave, not after the answer (F-19).
+    # The note alone is enough for a reader that knows the rule and calls
+    # reconcile(); it is not enough for `cat job.json`, which is how the artefact is
+    # judged. Written and flushed here, so the file on disk tells the truth to any
+    # reader at every instant. reconcile() stays as the safety net for a record whose
+    # note was written by an older build.
+    job.transition(
+        "SUBMISSION_UNKNOWN",
+        "POST about to be sent: the outcome is unknown until the service answers",
+    )
     try:
         status, payload = post()
     except Exception as error:  # network error: we do not know whether it landed
