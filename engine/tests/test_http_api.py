@@ -1,5 +1,5 @@
 """The /v1 surface: loopback only, bearer token, session.json, no key ever leaves the store."""
-import json, sys, tempfile, threading, unittest
+import json, sys, tempfile, threading, time, unittest
 import http.client
 from pathlib import Path
 
@@ -135,3 +135,32 @@ class ApiTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BodyCapTests(ApiTests):
+    def test_a_body_over_the_cap_is_refused_before_it_is_read(self):
+        """The read used to take whatever Content-Length said, with no ceiling.
+
+        The request carries a Content-Length over MAX_BODY_BYTES and no body: if the
+        engine reads first and checks later, this call would block until the timeout.
+        A 413 that comes back at once is the proof the read never happened.
+        """
+        import continuum_mcp.http_api as api
+
+        conn = http.client.HTTPConnection("127.0.0.1", self.info["port"], timeout=5)
+        conn.putrequest("POST", "/v1/chat")
+        conn.putheader("Authorization", f"Bearer {self.token}")
+        conn.putheader("Content-Type", "application/json")
+        conn.putheader("Content-Length", str(api.MAX_BODY_BYTES + 1))
+        conn.endheaders()
+        started = time.time()
+        r = conn.getresponse()
+        body = json.loads(r.read().decode())
+        conn.close()
+        self.assertEqual(r.status, 413)
+        self.assertEqual(body["error"]["code"], "request_too_large")
+        self.assertLess(time.time() - started, 2.0)
+
+    def test_a_body_under_the_cap_still_goes_through(self):
+        code, raw = self.req("POST", "/v1/chat", {"message": "ping"})
+        self.assertEqual(code, 200)

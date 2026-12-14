@@ -19,6 +19,16 @@ from .security.redaction import redact, redact_obj
 from .instructions import FORMATTING_CONTRACT
 from . import terms as vocabulary
 
+# The largest request body the engine will read. A chat turn carrying base64
+# attachments fits well under this; anything larger is refused before a byte of it
+# is read, because reading a length the client chose is how one request takes the
+# engine's memory with it.
+MAX_BODY_BYTES = 16 * 1024 * 1024
+
+
+class RequestTooLarge(ValueError):
+    """The body is bigger than MAX_BODY_BYTES, so it is not read at all."""
+
 # Providers that answered a request carrying a system message with a refusal. Kept
 # for the life of the process so the extra attempt is paid once per provider.
 _SYSTEM_REFUSERS: set[str] = set()
@@ -665,10 +675,22 @@ class ApiServer:
                 self._send(code, redact_obj(payload))
 
             def _body(self) -> dict:
-                length = int(self.headers.get("Content-Length") or 0)
+                raw_length = self.headers.get("Content-Length") or 0
+                try:
+                    length = int(raw_length)
+                except (TypeError, ValueError):
+                    raise ValueError("Content-Length is not a number.")
+                if length < 0:
+                    raise ValueError("Content-Length is negative.")
                 if not length:
                     return {}
+                if length > MAX_BODY_BYTES:
+                    # Refused before the read, so the body never reaches memory.
+                    raise RequestTooLarge(
+                        f"The request body is {length} bytes and the limit is {MAX_BODY_BYTES}.")
                 raw = self.rfile.read(length)
+                if len(raw) != length:
+                    raise ValueError("The request body ended before its Content-Length.")
                 try:
                     return json.loads(raw.decode("utf-8"))
                 except Exception:
@@ -709,6 +731,9 @@ class ApiServer:
                     if isinstance(exc, cls):
                         self._fail(code, name, str(exc))
                         return
+                if isinstance(exc, RequestTooLarge):
+                    self._fail(413, "request_too_large", str(exc))
+                    return
                 if isinstance(exc, ValueError):
                     code = "bad_panel_size" if "3 or 5" in str(exc) else "bad_request"
                     self._fail(400, code, str(exc))
