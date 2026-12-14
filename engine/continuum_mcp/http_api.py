@@ -822,6 +822,33 @@ class ApiServer:
                                         "words": words, "granted_at": record.get("granted_at")})
                     return self._send(200, {"ok": True, "scope": "automation.model_call",
                                             "grant": record})
+                if rest == ["permissions", "revoke"]:
+                    # Taking authority away is easier than granting it, so this door has
+                    # the same shape as grant and no stricter a lock: his own sentence,
+                    # read by the engine, logged with the words and the time.
+                    body = self._body() or {}
+                    extra = sorted(set(body) - {"words"})
+                    if extra:
+                        return self._fail(400, "bad_request",
+                                          "This route takes the person's own sentence in 'words' and "
+                                          "nothing else; %s is the interface speaking, not the person."
+                                          % ", ".join(extra))
+                    words = str(body.get("words") or "").strip()
+                    if not words:
+                        return self._fail(400, "bad_request",
+                                          "Nothing to read: send the person's own sentence in 'words'.")
+                    ask = read_automation_words(words)
+                    if ask is None or not ask.understood or ask.automatic:
+                        return self._fail(403, "not_a_grant",
+                                          "That sentence is not a revoke the engine recognises. "
+                                          "Nothing was revoked.")
+                    removed = app.permissions.revoke("automation.model_call")
+                    app.run_log.append({"event": "permission_revoked",
+                                        "scope": "automation.model_call", "surface": "http",
+                                        "words": words, "removed": bool(removed),
+                                        "revoked_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")})
+                    return self._send(200, {"ok": True, "scope": "automation.model_call",
+                                            "removed": bool(removed)})
                 if rest == ["runs"]:
                     body = self._body()
                     specs = [ModelSpec(m["name"], m["provider"], m["base_url"], m["model"], bool(m.get("keyless")))
