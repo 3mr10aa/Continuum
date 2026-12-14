@@ -89,6 +89,15 @@ class ModelCaller:
             text = ""
         if not isinstance(text, str):   # a tool-call reply carries null content
             text = ""
+        if not text.strip():
+            # Some gateways put the answer in `reasoning` and leave `content`
+            # empty. Reading only `content` showed an empty reply as a reply.
+            try:
+                alt = body["choices"][0]["message"].get("reasoning") or ""
+                if isinstance(alt, str) and alt.strip():
+                    text = alt
+            except Exception:
+                pass
         choices = body.get("choices") if isinstance(body, dict) else None
         choices_count = len(choices) if isinstance(choices, list) else 0
         tool_calls = []
