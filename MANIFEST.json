@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-14T22:20Z",
+ "generated_at": "2026-12-14T22:23Z",
  "file_count": 405,
  "files": [
   {
@@ -24,8 +24,8 @@
   },
   {
    "path": "HANDOVER.md",
-   "bytes": 20396,
-   "sha256": "89fa67baf8e5af366b919e90e1fbe91ad069be278256ee82326268f0969c0083",
+   "bytes": 20453,
+   "sha256": "a0124a6e560d1f7bfcab5c83bfa2cc08cb746097999081e6315034511a3c534f",
    "state": "written",
    "purpose": "The full handover this page summarises: the brief's asks, the access limits, the traps, the build order."
   },
@@ -45,8 +45,8 @@
   },
   {
    "path": "README.md",
-   "bytes": 21560,
-   "sha256": "c030f609e67aef80f2e0a45df9dc7ad1fd06386e7cac05b4ab7f4f1a2f560954",
+   "bytes": 21617,
+   "sha256": "b209f834113ad92a72dce57c2523b5c247e4834d460ee24625efdee71d30ca25",
    "state": "unclassified"
   },
   {
@@ -160,8 +160,8 @@
   },
   {
    "path": "client/adsk_da_client.py",
-   "bytes": 33157,
-   "sha256": "0e78c4736360129ce6a477f38990c0714cbfe21f2eb8a0d4d204bb9d085fc359",
+   "bytes": 34016,
+   "sha256": "5cca289aaf053481d0011dde24d3c2f1d47b6fceccf255f3774fbd844eebaca8",
    "state": "BUILT, MEASURED locally only",
    "purpose": "Design Automation client: submit, poll, fetch report and artefacts, keep service_state and operation_verdict apart, job record before POST, no resubmit path."
   },
@@ -181,8 +181,8 @@
   },
   {
    "path": "client/tests_offline.py",
-   "bytes": 10953,
-   "sha256": "f379e1e47a83531d607998e1003044b745b9102c5b13f45aebab33b73691b100",
+   "bytes": 13814,
+   "sha256": "7144db606880a5d132ccc6cff50ac69e28301ecbd6c7481f29ed23494307fc3f",
    "state": "BUILT",
    "purpose": "Host-free tests for the verdict rule, the state machine, the single submission path and report redaction. 9 cases, 9 pass."
   },
@@ -2447,8 +2447,8 @@
   },
   {
    "path": "tests/client-tests.json",
-   "bytes": 2928,
-   "sha256": "2abb3373aa79da980e449c66bb00f2b67fa18fe3803aafcdcfe8d96efca5d6ec",
+   "bytes": 3345,
+   "sha256": "68926b46827fb77843a99d05655d096865582ed18a5cefe90f6a718bbf60f18b",
    "state": "MEASURED locally",
    "purpose": "8 of 8 offline cases with expected and actual answers."
   },
