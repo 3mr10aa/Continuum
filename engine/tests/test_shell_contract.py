@@ -143,18 +143,22 @@ class ShellContractTests(unittest.TestCase):
                             "two different facts were collapsed into one wire name")
 
     def test_a_chat_without_a_model_asks_the_engine_to_choose(self):
-        # The contract changed by decision: no model in the body is the normal case now, and
-        # the engine picks. With nothing verified it still refuses by name, never streaming
-        # an answer it never got, and it still offers what is configured.
+        # The contract changed by decision, twice. First in 93f8c7a "the engine picks when
+        # no model is named". Then again when the keyless providers were adopted: a fresh
+        # install with no key at all is answered by the keyless chain, so 503 no_verified_key
+        # is no longer what a chat with no model meets. What still holds, and is what this
+        # test is for, is that the engine says who answered and whether it needed a key.
         status, body = self.call("POST", "/v1/chat", {"message": "hi"})
-        self.assertEqual(status, 503, body)
-        payload = json.loads(body)
-        self.assertEqual(payload["error"]["code"], "no_verified_key")
-        self.assertIn("configured", payload, "the refusal did not offer the configured providers")
-        for row in payload["configured"]:
-            self.assertIn("id", row)
-            self.assertIn("api_base", row)
-            self.assertIn("callable", row, "the list must say which are measured, not just present")
+        self.assertEqual(status, 200, body)
+        payloads = [json.loads(line[len("data: "):]) for line in body.splitlines()
+                    if line.startswith("data: ")]
+        status_frames = [p for p in payloads if p.get("event") == "status"]
+        self.assertTrue(status_frames, "the engine never said which provider it took")
+        self.assertIn("trying", status_frames[0], "the frame must name the provider it took")
+        self.assertIn("model", status_frames[0])
+        self.assertIn("keyless", status_frames[0],
+                      "the stream must say whether the provider needed a key")
+
 
     def test_a_chat_without_a_model_is_answered_by_the_verified_provider(self):
         # The three things the pick needs: a stored key, a model list the provider really
