@@ -7002,7 +7002,11 @@ impl App {
                 }
             }
             Msg::ModelGet(i) => {
-                let choice = LADDER[i];
+                let rows = ladder();
+                let choice = match rows.get(i) {
+                    Some(c) => c.clone(),
+                    None => return Task::none(),
+                };
                 self.model_busy = true;
                 self.model_line = self
                     .t("بنزّل الموديل… 0%", "downloading the model… 0%")
@@ -12465,7 +12469,7 @@ fn field_val(v: &serde_json::Value) -> String {
                     &format!(
                         "{} · {} · {} MB",
                         self.t("الموديل موجود", "model present"),
-                        ltr(LADDER[0].label_ar),
+                        ltr(&ladder()[0].label_ar),
                         voice_bytes / 1_048_576
                     ),
                     11.0,
@@ -14095,26 +14099,108 @@ fn parse_commit(body: &str) -> Result<UpdateInfo, String> {
 // constraint on his Arabic; q5_0 is the low-memory choice and the line next to it
 // says it may cost accuracy.
 const MODEL_BASE: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/";
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct ModelChoice {
-    file: &'static str,
-    sha256: &'static str,
+    /// The file name as the registry names it, which is what lands in `models/`.
+    file: String,
+    /// The name the file has at the other end of the URL: the registry name carries a hash
+    /// suffix, the published one does not.
+    url_name: String,
+    sha256: String,
     bytes: u64,
-    label_ar: &'static str,
-    label_en: &'static str,
+    label_ar: String,
+    label_en: String,
 }
-const LADDER: [ModelChoice; 1] = [
-    // One model, the one measured on his own clips: q5_0, 574 MB, 21.6% pooled
-    // word error. q8_0 is 300 MB bigger and measured worse (36.1% at q4_0, 21.6%
-    // at q5_0, and the bigger file buys nothing he can hear).
+
+/// The model the tree carries when no registry is present, which is only a development tree:
+/// the packaged app always ships `data/voice_models.json`.
+fn fallback_choice() -> ModelChoice {
     ModelChoice {
-        file: "ggml-large-v3-turbo-q5_0.bin",
-        sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+        file: "ggml-large-v3-turbo-q5_0.bin".to_string(),
+        url_name: "ggml-large-v3-turbo-q5_0.bin".to_string(),
+        sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2".to_string(),
         bytes: 574_041_195,
-        label_ar: "q5_0",
-        label_en: "q5_0",
-    },
-];
+        label_ar: "q5_0".to_string(),
+        label_en: "q5_0".to_string(),
+    }
+}
+
+/// A name with a trailing hash suffix removed: `x-q5_0-394221709cd5.bin` -> `x-q5_0.bin`.
+fn url_name_of(file: &str) -> String {
+    let (stem, ext) = match file.rfind('.') {
+        Some(i) => (&file[..i], &file[i..]),
+        None => (file, ""),
+    };
+    match stem.rfind('-') {
+        Some(i) => {
+            let suffix = &stem[i + 1..];
+            let is_hash = suffix.len() >= 8 && suffix.chars().all(|c| c.is_ascii_hexdigit());
+            if is_hash { format!("{}{}", &stem[..i], ext) } else { file.to_string() }
+        }
+        None => file.to_string(),
+    }
+}
+
+/// The model ladder, read from the engine's own registry rather than kept here.
+///
+/// The name carries a content hash since the model started shipping inside the installer
+/// (`ggml-large-v3-turbo-q5_0-394221709cd5.bin`), so a ladder holding its own copy of the
+/// name is a copy that goes stale: this interface would look for a file that does not exist
+/// and offer a 574 MB download of bytes already on disk. `data/voice_models.json` is the one
+/// place that knows, and this reads it.
+fn ladder() -> Vec<ModelChoice> {
+    let registry = prefs_path().with_file_name("voice_models.json");
+    let text = match std::fs::read_to_string(&registry) {
+        Ok(t) => t,
+        Err(_) => return vec![fallback_choice()],
+    };
+    let v: serde_json::Value = match serde_json::from_str(&text) {
+        Ok(v) => v,
+        Err(_) => return vec![fallback_choice()],
+    };
+    let models = v
+        .get("models")
+        .and_then(|m| m.as_array())
+        .cloned()
+        .or_else(|| v.as_array().cloned())
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    for m in models {
+        let file = m.get("file").and_then(|x| x.as_str()).unwrap_or("");
+        if file.is_empty() {
+            continue;
+        }
+        // A relative path is resolved beside the registry file, and only the file name is
+        // kept: it is the name that has to match what is on disk in `models/`.
+        let name = std::path::Path::new(file)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| file.to_string());
+        let label = m
+            .get("label")
+            .or_else(|| m.get("display"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("q5_0")
+            .to_string();
+        out.push(ModelChoice {
+            url_name: url_name_of(&name),
+            file: name,
+            sha256: m.get("sha256").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+            bytes: m
+                .get("bytes")
+                .and_then(|x| x.as_u64())
+                .or_else(|| m.get("size_bytes").and_then(|x| x.as_u64()))
+                .unwrap_or(0),
+            label_ar: label.clone(),
+            label_en: label,
+        });
+    }
+    if out.is_empty() {
+        vec![fallback_choice()]
+    } else {
+        out
+    }
+}
 
 /// Word error measured on Amr's own clips, read from `models/measurements.json`,
 /// which `tools/measure-voice.sh` writes. A rung with no entry says "not measured"
@@ -14139,7 +14225,8 @@ fn download_model(c: &ModelChoice, prog: &std::sync::Arc<std::sync::Mutex<(u64, 
     std::fs::create_dir_all(&dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;
     let dest = dir.join(c.file);
     let part = dir.join(format!("{}.part", c.file));
-    let url = format!("{MODEL_BASE}{}", c.file);
+    // The file on this machine carries a hash suffix; the published one does not.
+    let url = format!("{MODEL_BASE}{}", c.url_name);
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(std::time::Duration::from_secs(15))
         .timeout_read(std::time::Duration::from_secs(60))
@@ -14187,7 +14274,7 @@ fn whisper_model_path() -> std::path::PathBuf {
     if let Ok(p) = std::env::var("CONTINUUM_WHISPER_MODEL_FILE") {
         return model_dir().join(p);
     }
-    model_dir().join(LADDER[0].file)
+    model_dir().join(&ladder()[0].file)
 }
 
 fn model_state() -> (bool, u64, String) {
