@@ -342,6 +342,7 @@ slint::slint! {
         in-out property <string> ui-choice: "slint";
         in-out property <string> ui-note;
         callback ui_pick(string);
+        callback lang_pick(string);
         in-out property <string> arena-draft;
         in-out property <string> arena-words: "شغل الموافقة تلقائي";
         callback arena_grant(string);
@@ -421,6 +422,13 @@ slint::slint! {
                     single-line: true;
                     text <=> root.rail-query;
                     edited => { root.rail_filter(root.rail-query); }
+                }
+                // An empty field with no words in it does not say what it is.
+                if root.rail-query == "" : Text {
+                    x: 8px; y: 0px; width: parent.width - 16px; height: 26px;
+                    vertical-alignment: center;
+                    text: root.lang == "en" ? "Search" : "بحث…";
+                    color: root.dim; font-size: 11px; horizontal-alignment: right;
                 }
             }
             VerticalLayout {
@@ -594,10 +602,13 @@ slint::slint! {
                 x: parent.width - 34px; y: 9px; width: 24px; height: 24px;
                 border-radius: 12px;
                 background: transparent;
+                // A microphone, drawn: the capsule, the cradle, the stem and the base.
+                // What was here before was a stem and a U, which read as a download arrow.
                 Path {
                     x: 5px; y: 4px; width: 14px; height: 16px;
+                    viewbox-width: 14; viewbox-height: 16;
                     stroke: root.dim; stroke-width: 1.4px; fill: transparent;
-                    commands: "M 7 0 L 7 9 M 3 7 L 3 10 A 4 4 0 0 0 11 10 L 11 7 M 7 14 L 7 16";
+                    commands: "M7 1 A2.5 2.5 0 0 1 9.5 3.5 V8 A2.5 2.5 0 0 1 4.5 8 V3.5 A2.5 2.5 0 0 1 7 1 Z M3 7.5 V8.5 A4 4 0 0 0 11 8.5 V7.5 M7 12.5 V14.2 M4.6 14.2 H9.4";
                 }
                 TouchArea { clicked => { root.mic(); } }
             }
@@ -811,6 +822,33 @@ slint::slint! {
                 horizontal-alignment: right; wrap: word-wrap;
             }
             // ---- which interface opens next: this build carries both ----
+            // The language, and it takes effect at once: the interface opens Arabic
+            // unless a person chooses English here, and the choice is this shell's own
+            // key so the other interface cannot leave it in the wrong language.
+            Rectangle {
+                x: root.col-x; y: parent.height - 202px; width: root.col-w; height: 72px;
+                border-radius: 12px; background: #0c1016a8;
+                border-width: 1px; border-color: #ffffff1f;
+                Text {
+                    x: 12px; y: 10px; width: parent.width - 24px;
+                    text: root.lang == "en" ? "Language" : "اللغة"; color: root.ink; font-size: 12px; horizontal-alignment: right;
+                }
+                Rectangle {
+                    x: 12px; y: 36px; width: 96px; height: 24px; border-radius: 12px;
+                    background: root.lang != "en" ? #ffffff1f : transparent;
+                    border-width: 1px; border-color: #ffffff26;
+                    Text { x: 0; y: 5px; width: parent.width; text: "العربية"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
+                    TouchArea { clicked => { root.lang_pick("ar"); } }
+                }
+                Rectangle {
+                    x: 116px; y: 36px; width: 96px; height: 24px; border-radius: 12px;
+                    background: root.lang == "en" ? #ffffff1f : transparent;
+                    border-width: 1px; border-color: #ffffff26;
+                    Text { x: 0; y: 5px; width: parent.width; text: "English"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
+                    TouchArea { clicked => { root.lang_pick("en"); } }
+                }
+            }
+
             Rectangle {
                 x: root.col-x; y: parent.height - 118px; width: root.col-w; height: 78px;
                 border-radius: 12px; background: #0c1016a8;
@@ -1419,9 +1457,40 @@ fn apply_prefs(ui: &AppWindow) {
         }
         let _ = ui.window().set_position(slint::PhysicalPosition::new(x as i32, y as i32));
     }
-    if let Some(lang) = v.as_ref().and_then(|v| v.get("lang")).and_then(|x| x.as_str()) {
-        ui.set_lang(lang.into());
-        LANG_EN.store(lang == "en", std::sync::atomic::Ordering::Relaxed);
+    // The language this interface opens in. It is its own key, not the one the other
+    // interface writes: that one had "en" left in it, and this shell read it and opened
+    // an Arabic product in English with no control to change it. Arabic is the default
+    // here, and the Settings row is how a person chooses otherwise.
+    let lang = ui_lang(&v);
+    ui.set_lang(lang.clone().into());
+    LANG_EN.store(lang == "en", std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The language this interface opens in: its own key in the shared prefs, Arabic unless
+/// the person chose English here.
+fn ui_lang(v: &Option<serde_json::Value>) -> String {
+    match v.as_ref().and_then(|x| x.get("ui_lang")).and_then(|x| x.as_str()) {
+        Some("en") => "en".to_string(),
+        _ => "ar".to_string(),
+    }
+}
+
+/// Write the language choice where this interface reads it, leaving every other key in
+/// the file alone - the same rule the window size follows.
+fn save_ui_lang(lang: &str) {
+    let path = std::env::var("PROTO_PREFS").unwrap_or_default();
+    if path.is_empty() {
+        return;
+    }
+    let mut v: serde_json::Value = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    let Some(obj) = v.as_object_mut() else { return };
+    obj.insert("ui_lang".into(), serde_json::json!(lang));
+    let tmp = format!("{path}.tmp");
+    if std::fs::write(&tmp, serde_json::to_string_pretty(&v).unwrap_or_default()).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
     }
 }
 
@@ -2489,6 +2558,19 @@ fn main() -> Result<(), slint::PlatformError> {
     // The interface choice: one word in the data folder, read by the launcher when the app
     // starts. Written here so a person can go back to the older interface from Settings.
     ui.set_ui_choice(ui_choice().into());
+    {
+        // The language takes effect at once and is remembered in this shell's own key.
+        let ui_weak = ui.as_weak();
+        ui.on_lang_pick(move |v: slint::SharedString| {
+            let v = v.to_string();
+            let lang = if v == "en" { "en" } else { "ar" };
+            save_ui_lang(lang);
+            LANG_EN.store(lang == "en", std::sync::atomic::Ordering::Relaxed);
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_lang(lang.into());
+            }
+        });
+    }
     {
         let ui_weak = ui.as_weak();
         ui.on_ui_pick(move |v: slint::SharedString| {
