@@ -207,47 +207,34 @@ slint::slint! {
     // The section marks, copied from the iced build's nav_icon() rather than
     // invented: the same rounded rectangles at the same sizes, so the two builds
     // show the same five drawings. Nothing here is a font glyph.
-    component NavMark inherits Rectangle {
+    // The nine marks, drawn from the old rail's own geometry (shell-push src/rail.rs:
+    // a 24-unit box, stroked at 1.6, no fill). They were five rectangles and a
+    // catch-all three-line glyph for every kind above four, which made Arena, Log,
+    // Settings and About wear the same icon.
+    component NavMark inherits Path {
         in property <int> kind: 0;
         in property <color> tint: #ffffff;
-        width: 16px; height: 16px; background: transparent;
-
-        // chat: an outlined bubble with a tail under it
-        if kind == 0 : Rectangle {
-            x: 1.5px; y: 3px; width: 13px; height: 9px;
-            background: transparent; border-radius: 4px; border-width: 1.6px; border-color: tint;
-        }
-        if kind == 0 : Rectangle { x: 4.5px; y: 12px; width: 4px; height: 3px; background: tint; border-radius: 1px; }
-
-        // workspace: four tiles
-        if kind == 1 : Rectangle { x: 1px; y: 1px; width: 6px; height: 6px; background: tint; border-radius: 2px; }
-        if kind == 1 : Rectangle { x: 9px; y: 1px; width: 6px; height: 6px; background: tint; border-radius: 2px; }
-        if kind == 1 : Rectangle { x: 1px; y: 9px; width: 6px; height: 6px; background: tint; border-radius: 2px; }
-        if kind == 1 : Rectangle { x: 9px; y: 9px; width: 6px; height: 6px; background: tint; border-radius: 2px; }
-
-        // core: a keyhole, which reads at 16 px where a ring and a stem read as "o-"
-        if kind == 2 : Rectangle {
-            x: 3.5px; y: 0px; width: 9px; height: 9px;
-            background: transparent; border-radius: 5px; border-width: 2px; border-color: tint;
-        }
-        if kind == 2 : Rectangle { x: 6.5px; y: 10px; width: 3px; height: 5px; background: tint; border-radius: 1px; }
-
-        // reports and logs: three lines
-        if kind == 3 : Rectangle { x: 1px; y: 2px; width: 14px; height: 2px; background: tint; border-radius: 1px; }
-        if kind == 3 : Rectangle { x: 1px; y: 7px; width: 14px; height: 2px; background: tint; border-radius: 1px; }
-        if kind == 3 : Rectangle { x: 1px; y: 12px; width: 9px; height: 2px; background: tint; border-radius: 1px; }
-
-        // keys: a cube read at 16 px, a small top face and the body under it
-        if kind == 4 : Rectangle { x: 6px; y: 0px; width: 5px; height: 5px; background: tint; border-radius: 1.5px; }
-        if kind == 4 : Rectangle {
-            x: 2.5px; y: 5px; width: 11px; height: 11px;
-            background: transparent; border-radius: 2px; border-width: 1.4px; border-color: tint;
-        }
-
-        // settings: sliders
-        if kind > 4 : Rectangle { x: 1px; y: 2px; width: 14px; height: 2px; background: tint; border-radius: 1px; }
-        if kind > 4 : Rectangle { x: 5px; y: 7px; width: 10px; height: 2px; background: tint; border-radius: 1px; }
-        if kind > 4 : Rectangle { x: 1px; y: 12px; width: 7px; height: 2px; background: tint; border-radius: 1px; }
+        width: 15px; height: 15px;
+        viewbox-width: 24; viewbox-height: 24;
+        stroke: tint; stroke-width: 1.6px; fill: transparent;
+        // chat: the bubble with its tail
+        commands: kind == 0 ? "M7 4 H17 A3 3 0 0 1 20 7 V13 A3 3 0 0 1 17 16 H12.5 L8 20 V16 H7 A3 3 0 0 1 4 13 V7 A3 3 0 0 1 7 4 Z"
+            // workspace: four tiles
+            : kind == 1 ? "M3.5 3.5 H10.5 V10.5 H3.5 Z M13.5 3.5 H20.5 V10.5 H13.5 Z M3.5 13.5 H10.5 V20.5 H3.5 Z M13.5 13.5 H20.5 V20.5 H13.5 Z"
+            // core: the hexagon
+            : kind == 2 ? "M12 2.8 L20.2 7.5 V16.9 L12 21.2 L3.8 16.9 V7.5 Z"
+            // reports: the document and its three lines
+            : kind == 3 ? "M7.6 3.4 H16.4 A2.6 2.6 0 0 1 19 6 V17.4 A2.6 2.6 0 0 1 16.4 20 H7.6 A2.6 2.6 0 0 1 5 17.4 V6 A2.6 2.6 0 0 1 7.6 3.4 Z M8.6 8.4 H15.4 M8.6 12 H15.4 M8.6 15.6 H12.8"
+            // keys: the key
+            : kind == 4 ? "M4.6 12 A3.4 3.4 0 1 1 11.4 12 A3.4 3.4 0 1 1 4.6 12 M11.4 12 H20.5 M17.4 12 V15 M20 12 V14.2"
+            // arena: three columns
+            : kind == 5 ? "M3.4 5.9 A1.7 1.7 0 0 1 5.1 4.2 H6.3 A1.7 1.7 0 0 1 8 5.9 V18.1 A1.7 1.7 0 0 1 6.3 19.8 H5.1 A1.7 1.7 0 0 1 3.4 18.1 Z M9.7 5.9 A1.7 1.7 0 0 1 11.4 4.2 H12.6 A1.7 1.7 0 0 1 14.3 5.9 V18.1 A1.7 1.7 0 0 1 12.6 19.8 H11.4 A1.7 1.7 0 0 1 9.7 18.1 Z M16 5.9 A1.7 1.7 0 0 1 17.7 4.2 H18.9 A1.7 1.7 0 0 1 20.6 5.9 V18.1 A1.7 1.7 0 0 1 18.9 19.8 H17.7 A1.7 1.7 0 0 1 16 18.1 Z"
+            // log: the clock
+            : kind == 6 ? "M12 3.6 A8.4 8.4 0 1 1 11.99 3.6 M12 7.4 V12 L15.3 13.9"
+            // settings: the sliders
+            : kind == 7 ? "M4 8.2 H13.6 M18.2 8.2 H20.5 M4 15.8 H7.2 M11.6 15.8 H20.5 M13.6 8.2 A2.2 2.2 0 1 1 18.2 8.2 A2.2 2.2 0 1 1 13.6 8.2 M7 15.8 A2.2 2.2 0 1 1 11.4 15.8 A2.2 2.2 0 1 1 7 15.8"
+            // about: the circled i
+            : "M12 3.4 A8.6 8.6 0 1 1 11.99 3.4 M12 11.2 V16.4 M12 7.9 A0.95 0.95 0 1 1 11.99 7.9";
     }
 
     export component AppWindow inherits Window {
@@ -267,6 +254,19 @@ slint::slint! {
         in property <image> bg;
         // The nine screens the old interface carries, in its order. About is the ninth
         // and wears the Info mark, the one the old rail defined and never showed.
+        in-out property <[Tab]> shown-tabs: [
+            { screen: 0, ar: "المحادثة", en: "Chat" },
+            { screen: 1, ar: "مساحة العمل", en: "Workspace" },
+            { screen: 2, ar: "النواة", en: "Core" },
+            { screen: 3, ar: "التقارير", en: "Reports" },
+            { screen: 4, ar: "المفاتيح", en: "Keys" },
+            { screen: 5, ar: "الساحة", en: "Arena" },
+            { screen: 6, ar: "السجل", en: "Log" },
+            { screen: 7, ar: "الإعدادات", en: "Settings" },
+            { screen: 8, ar: "حول", en: "About" },
+        ];
+        in-out property <string> rail-query;
+        callback rail_filter(string);
         in property <[Tab]> tabs: [
             { screen: 0, ar: "المحادثة", en: "Chat" },
             { screen: 1, ar: "مساحة العمل", en: "Workspace" },
@@ -389,10 +389,13 @@ slint::slint! {
             background: @radial-gradient(circle at 720px 400px, #06080c59 0%, #06080c85 45%, #06080cd2 100%);
         }
 
-        // ---- sidebar, right, sized to its nine tabs and the profile chip ----
+        // ---- the rail: the old app's own numbers, not approximations of them.
+        // From shell-push src/rail.rs, measured off the approved frame: panel 184 x 519
+        // at 8,8 with radius 16; header 36; search 26; nine rows of 38 with 2 between,
+        // radius 10, icon 15 with an 8 gap; a rule; the account row 32.
         Rectangle {
-            x: parent.width - 16px - 176px; y: 16px;
-            width: 176px; height: 300px;
+            x: parent.width - 8px - 184px; y: 8px;
+            width: 184px; height: 519px;
             border-radius: 16px;
             background: #0c101696;
             border-width: 1px; border-color: #ffffff1f;
@@ -400,27 +403,47 @@ slint::slint! {
                 x: 1px; y: 1px; width: parent.width - 2px; height: 1px;
                 background: @linear-gradient(90deg, #ffffff00 0%, #ffffff73 22%, #ffffff73 78%, #ffffff00 100%);
             }
-            Text { x: 12px; y: 12px; width: parent.width - 24px; text: root.app-name; color: ink; font-size: 13px; horizontal-alignment: right; }
-
+            Text {
+                x: 10px; y: 0px; height: 36px; width: parent.width - 20px;
+                vertical-alignment: center;
+                text: root.app-name; color: ink; font-size: 13px; horizontal-alignment: right;
+            }
+            // The search the old rail carries, and it does something: it filters the nine
+            // rows as you type, because a field that searches nothing is decoration.
+            Rectangle {
+                x: 10px; y: 36px; width: parent.width - 20px; height: 26px;
+                border-radius: 8px; background: #ffffff0f;
+                border-width: 1px; border-color: #ffffff14;
+                TextInput {
+                    x: 8px; y: 0px; width: parent.width - 16px; height: 26px;
+                    vertical-alignment: center;
+                    color: ink; font-size: 11.5px; horizontal-alignment: right;
+                    single-line: true;
+                    text <=> root.rail-query;
+                    edited => { root.rail_filter(root.rail-query); }
+                }
+            }
             VerticalLayout {
-                x: 8px; y: 40px; width: parent.width - 16px;
+                x: 10px; y: 68px; width: parent.width - 20px;
                 spacing: 2px;
                 alignment: start;
-                for tab in root.tabs : Rectangle {
-                    height: 30px;
-                    border-radius: 8px;
+                for tab in root.shown-tabs : Rectangle {
+                    height: 38px;
+                    border-radius: 10px;
                     // every entry here opens a screen; there are no labels left
                     background: root.screen == tab.screen ? #ffffff1f : transparent;
                     Text {
-                        x: 10px; y: 0; height: 30px; vertical-alignment: center;
-                        width: parent.width - 44px;
+                        x: 9px; y: 0; height: 38px; vertical-alignment: center;
+                        width: parent.width - 9px - 15px - 8px - 9px;
                         text: root.lang == "en" ? tab.en : tab.ar;
                         color: root.screen == tab.screen ? ink : dim;
                         font-size: 12px;
                         horizontal-alignment: right;
+                        overflow: elide;
                     }
                     NavMark {
-                        x: root.lang == "en" ? 11px : parent.width - 27px; y: 7px;
+                        // the icon sits on the reading edge: right in Arabic, left in English
+                        x: root.lang == "en" ? 9px : parent.width - 9px - 15px; y: 11.5px;
                         kind: tab.screen;
                         tint: root.screen == tab.screen ? ink : dim;
                     }
@@ -437,10 +460,18 @@ slint::slint! {
                     }
                 }
             }
+            // a rule, then the account row, the way the old rail ends
             Rectangle {
-                x: 8px; y: parent.height - 42px; width: parent.width - 16px; height: 32px;
+                x: 10px; y: parent.height - 32px - 12px - 9px; width: parent.width - 20px; height: 1px;
+                background: #ffffff1f;
+            }
+            Rectangle {
+                x: 10px; y: parent.height - 32px - 12px; width: parent.width - 20px; height: 32px;
                 border-radius: 10px; background: #ffffff0f;
-                Text { x: 10px; y: 9px; width: parent.width - 20px; text: root.lang == "en" ? "amr · local" : "amr · محلي"; color: ink; font-size: 11px; horizontal-alignment: right; }
+                Text {
+                    x: 10px; y: 0; height: 32px; width: parent.width - 20px; vertical-alignment: center;
+                    text: root.lang == "en" ? "amr · local" : "amr · محلي"; color: ink; font-size: 11px; horizontal-alignment: right;
+                }
             }
         }
 
@@ -1101,10 +1132,14 @@ slint::slint! {
                 text: root.chosen-label; color: root.ink; font-size: 11px;
                 horizontal-alignment: right; overflow: elide;
             }
-            Text {
-                x: parent.width - 22px; y: 6px; width: 14px;
-                text: root.menu-open ? "▴" : "▾"; color: root.dim; font-size: 10px;
-                horizontal-alignment: center;
+            // The chevron is drawn, not a character: U+25BE and U+25B4 are not in the
+            // face this shell carries, so the capsule showed a tofu box beside the word -
+            // the same failure the old rail wrote down about U+2715 in its close button.
+            Path {
+                x: parent.width - 22px; y: 11px; width: 12px; height: 8px;
+                viewbox-width: 12; viewbox-height: 8;
+                stroke: root.dim; stroke-width: 1.4px; fill: transparent;
+                commands: root.menu-open ? "M1 6 L6 1.5 L11 6" : "M1 2 L6 6.5 L11 2";
             }
             TouchArea { clicked => { root.menu-open = !root.menu-open; } }
         }
@@ -2276,6 +2311,27 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         ui.on_open_link(move |url: slint::SharedString| {
             open_link(&url.to_string());
+        });
+    }
+    {
+        // The rail's search filters the nine rows as you type, in both languages; an empty
+        // field shows all nine again. It hides nothing for good.
+        let ui_weak = ui.as_weak();
+        ui.on_rail_filter(move |q: slint::SharedString| {
+            let q = q.to_string().trim().to_lowercase();
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let all = ui.get_tabs();
+            let mut out: Vec<Tab> = Vec::new();
+            for i in 0..all.row_count() {
+                if let Some(t) = all.row_data(i) {
+                    let ar = t.ar.to_lowercase();
+                    let en = t.en.to_lowercase();
+                    if q.is_empty() || ar.contains(&q) || en.contains(&q) {
+                        out.push(t);
+                    }
+                }
+            }
+            ui.set_shown_tabs(std::rc::Rc::new(slint::VecModel::from(out)).into());
         });
     }
 
