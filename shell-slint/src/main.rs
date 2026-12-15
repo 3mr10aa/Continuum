@@ -1608,6 +1608,184 @@ mod clip {
     }
 }
 
+// Recording. Windows' own waveIn API, resolved from winmm - no crate for a recorder.
+// 16 kHz, mono, 16-bit: what the engine's transcribe route wants, and small enough that
+// a minute is under two megabytes.
+#[cfg(windows)]
+mod rec {
+    use std::ffi::c_void;
+    use std::sync::Mutex;
+
+    type HWaveIn = *mut c_void;
+
+    #[repr(C)]
+    struct WaveFormatEx {
+        tag: u16,
+        channels: u16,
+        rate: u32,
+        avg_bytes: u32,
+        block_align: u16,
+        bits: u16,
+        cb_size: u16,
+    }
+
+    #[repr(C)]
+    struct WaveHdr {
+        data: *mut u8,
+        len: u32,
+        recorded: u32,
+        user: usize,
+        flags: u32,
+        loops: u32,
+        next: *mut WaveHdr,
+        reserved: usize,
+    }
+
+    const WAVE_MAPPER: u32 = 0xFFFF_FFFF;
+    const WAVE_FORMAT_PCM: u16 = 1;
+    const CALLBACK_NULL: u32 = 0;
+    const WHDR_DONE: u32 = 0x0000_0001;
+    /// Sixty seconds at 16 kHz mono 16-bit.
+    const BYTES: usize = 16_000 * 2 * 60;
+
+    #[link(name = "winmm")]
+    extern "system" {
+        fn waveInOpen(handle: *mut HWaveIn, device: u32, fmt: *const WaveFormatEx,
+                      callback: usize, instance: usize, flags: u32) -> u32;
+        fn waveInPrepareHeader(handle: HWaveIn, hdr: *mut WaveHdr, size: u32) -> u32;
+        fn waveInStart(handle: HWaveIn) -> u32;
+        fn waveInStop(handle: HWaveIn) -> u32;
+        fn waveInReset(handle: HWaveIn) -> u32;
+        fn waveInUnprepareHeader(handle: HWaveIn, hdr: *mut WaveHdr, size: u32) -> u32;
+        fn waveInClose(handle: HWaveIn) -> u32;
+    }
+
+    struct Session {
+        handle: HWaveIn,
+        hdr: Box<WaveHdr>,
+        buf: Vec<u8>,
+    }
+
+    // The handle is only ever touched from the thread that opened it: recording starts
+    // and stops on the UI thread, and nothing else reaches in.
+    unsafe impl Send for Session {}
+
+    static SESSION: Mutex<Option<Session>> = Mutex::new(None);
+
+    pub fn recording() -> bool {
+        SESSION.lock().map(|g| g.is_some()).unwrap_or(false)
+    }
+
+    /// Open the default input and start recording. Every failure is the driver's own
+    /// code, carried up so the screen can say what happened instead of nothing.
+    pub fn start() -> Result<(), String> {
+        let fmt = WaveFormatEx {
+            tag: WAVE_FORMAT_PCM,
+            channels: 1,
+            rate: 16_000,
+            avg_bytes: 16_000 * 2,
+            block_align: 2,
+            bits: 16,
+            cb_size: 0,
+        };
+        let mut handle: HWaveIn = std::ptr::null_mut();
+        let rc = unsafe {
+            waveInOpen(&mut handle, WAVE_MAPPER, &fmt, 0, 0, CALLBACK_NULL)
+        };
+        if rc != 0 {
+            return Err(format!("waveInOpen {rc}"));
+        }
+        let mut buf = vec![0u8; BYTES];
+        let mut hdr: Box<WaveHdr> = Box::new(WaveHdr {
+            data: buf.as_mut_ptr(),
+            len: BYTES as u32,
+            recorded: 0,
+            user: 0,
+            flags: 0,
+            loops: 0,
+            next: std::ptr::null_mut(),
+            reserved: 0,
+        });
+        let size = std::mem::size_of::<WaveHdr>() as u32;
+        let rc = unsafe { waveInPrepareHeader(handle, &mut *hdr, size) };
+        if rc != 0 {
+            unsafe { waveInClose(handle) };
+            return Err(format!("waveInPrepareHeader {rc}"));
+        }
+        let rc = unsafe { waveInStart(handle) };
+        if rc != 0 {
+            unsafe {
+                waveInUnprepareHeader(handle, &mut *hdr, size);
+                waveInClose(handle);
+            }
+            return Err(format!("waveInStart {rc}"));
+        }
+        if let Ok(mut held) = SESSION.lock() {
+            *held = Some(Session { handle, hdr, buf });
+        }
+        Ok(())
+    }
+
+    /// Stop, and hand back a complete WAV file - the bytes the engine's route takes.
+    pub fn stop() -> Result<Vec<u8>, String> {
+        let Some(mut session) = SESSION.lock().ok().and_then(|mut g| g.take()) else {
+            return Err("nothing is recording".to_string());
+        };
+        let size = std::mem::size_of::<WaveHdr>() as u32;
+        unsafe {
+            waveInStop(session.handle);
+            // A reset is what makes the driver hand back the header with its count; a
+            // stop alone leaves the last buffer open.
+            waveInReset(session.handle);
+            let mut waited = 0;
+            while session.hdr.flags & WHDR_DONE == 0 && waited < 2000 {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                waited += 10;
+            }
+            waveInUnprepareHeader(session.handle, &mut *session.hdr, size);
+            waveInClose(session.handle);
+        }
+        let recorded = (session.hdr.recorded as usize).min(session.buf.len());
+        if recorded < 16_000 / 4 {
+            return Err("too_short".to_string());
+        }
+        let pcm = &session.buf[..recorded];
+        Ok(wav(pcm))
+    }
+
+    /// A 44-byte RIFF header in front of the PCM the driver wrote.
+    fn wav(pcm: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(44 + pcm.len());
+        let data_len = pcm.len() as u32;
+        out.extend_from_slice(b"RIFF");
+        out.extend_from_slice(&(36 + data_len).to_le_bytes());
+        out.extend_from_slice(b"WAVEfmt ");
+        out.extend_from_slice(&16u32.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&16_000u32.to_le_bytes());
+        out.extend_from_slice(&(16_000u32 * 2).to_le_bytes());
+        out.extend_from_slice(&2u16.to_le_bytes());
+        out.extend_from_slice(&16u16.to_le_bytes());
+        out.extend_from_slice(b"data");
+        out.extend_from_slice(&data_len.to_le_bytes());
+        out.extend_from_slice(pcm);
+        out
+    }
+}
+#[cfg(not(windows))]
+mod rec {
+    pub fn recording() -> bool {
+        false
+    }
+    pub fn start() -> Result<(), String> {
+        Err("recording runs on Windows only".to_string())
+    }
+    pub fn stop() -> Result<Vec<u8>, String> {
+        Err("recording runs on Windows only".to_string())
+    }
+}
+
 /// The prefs file the launcher and both interfaces share.
 fn prefs_path() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var("PROTO_PREFS").unwrap_or_default())
@@ -2380,6 +2558,91 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         ui.on_open_link(move |url: slint::SharedString| {
             open_link(&url.to_string());
+        });
+    }
+    {
+        // Voice. A press always answers with something: it starts recording, it stops
+        // and transcribes, or it says in Arabic why it cannot. An inert control is the
+        // defect this replaces.
+        let ui_weak = ui.as_weak();
+        ui.on_mic(move || {
+            let say = |ui: &AppWindow, line: String| ui.set_attach_note(line.into());
+            if rec::recording() {
+                let bytes = match rec::stop() {
+                    Ok(b) => b,
+                    Err(e) => {
+                        if let Some(ui) = ui_weak.upgrade() {
+                            say(&ui, if e == "too_short" {
+                                tr("التسجيل قصير جدًا — اضغط، اتكلّم، واضغط تاني.", "the recording is too short").to_string()
+                            } else {
+                                trf(format!("التسجيل وقف: {e}"), format!("recording stopped: {e}"))
+                            });
+                        }
+                        return;
+                    }
+                };
+                if let Some(ui) = ui_weak.upgrade() {
+                    say(&ui, tr("بفرّغ التسجيل…", "transcribing…").to_string());
+                }
+                off(ui_weak.clone(), move || {
+                    let body = serde_json::json!({ "audio_b64": b64(&bytes), "language": "auto" });
+                    match http("POST", "/v1/audio/transcribe", Some(&body)) {
+                        Ok((200, v)) => {
+                            let text = v.as_ref().and_then(|x| x.get("text")).and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+                            (200, text, String::new())
+                        }
+                        Ok((code, v)) => {
+                            let msg = v.as_ref().and_then(|x| x.get("error"))
+                                .and_then(|e| e.get("message")).and_then(|x| x.as_str())
+                                .or_else(|| v.as_ref().and_then(|x| x.get("message")).and_then(|x| x.as_str()))
+                                .unwrap_or("").to_string();
+                            let why = v.as_ref().and_then(|x| x.get("error")).and_then(|e| e.get("code"))
+                                .and_then(|x| x.as_str()).unwrap_or("").to_string();
+                            (code, why, msg)
+                        }
+                        Err(e) => (0, String::new(), e),
+                    }
+                }, |ui, (code, text, msg)| {
+                    if code == 200 && !text.is_empty() {
+                        ui.set_draft(text.into());
+                        ui.set_attach_note(tr("اتكتب اللي قلته.", "what you said is in the box").into());
+                        return;
+                    }
+                    // Never silence, and never a generic "try again": the engine's own
+                    // reason, and what to do about it when it is a missing model.
+                    let missing_model = msg.contains("voice_models") || msg.contains("no voice model")
+                        || msg.contains("registry") || msg.contains("not installed");
+                    let line = if code == 0 {
+                        trf(format!("مش قادر أوصل للمحرّك: {msg}"), format!("cannot reach the engine: {msg}"))
+                    } else if missing_model {
+                        trf(
+                            format!("مفيش موديل صوت متثبت على الجهاز — ثبّته من الإعدادات، وبعدها الميك شغّال. ({msg})"),
+                            format!("no voice model is installed - install one from Settings ({msg})"),
+                        )
+                    } else if code == 200 {
+                        tr("مسمعتش كلام في التسجيل.", "no speech in the recording").to_string()
+                    } else {
+                        trf(format!("المحرّك رفض التسجيل ({code}): {msg}"), format!("the engine refused the recording ({code}): {msg}"))
+                    };
+                    ui.set_attach_note(line.into());
+                });
+            } else {
+                match rec::start() {
+                    Ok(()) => {
+                        if let Some(ui) = ui_weak.upgrade() {
+                            say(&ui, tr("بسجّل… اضغط تاني لما تخلص.", "recording - press again when you are done").to_string());
+                        }
+                    }
+                    Err(e) => {
+                        if let Some(ui) = ui_weak.upgrade() {
+                            say(&ui, trf(
+                                format!("مش قادر أفتح الميكروفون ({e}) — اتأكد إنه متوصل ومش مستخدم في برنامج تاني."),
+                                format!("cannot open the microphone ({e})"),
+                            ));
+                        }
+                    }
+                }
+            }
         });
     }
     {
