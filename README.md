@@ -327,6 +327,13 @@ in this repository. The 2026-12-07 run against that supplied vocabulary passed 1
 9. **The corpus stays internal.** The brief's 11.2: it is not bundled, shipped or
    published with any product, and this form carries none of it. The resolver takes
    the vocabulary path on the command line and refuses with `no_corpus` without it.
+10. **One fact, one home.** A model's name, its size and its hash are known in exactly
+   one place - the registry the engine reads, `data/voice_models.json` - and anything else
+   that needs them reads them there or derives them from the hash. A copy of that fact in a
+   launcher, a check or a document goes stale without anything noticing: on 2026-12-15 a
+   launcher and an interface each carried their own copy of a model's filename and went on
+   looking for a file the build had renamed an hour earlier, so both would have offered to
+   download 574 MB that was already on disk.
 
 ## Build order for the next model
 

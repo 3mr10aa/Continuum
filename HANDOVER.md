@@ -315,32 +315,10 @@ in this repository. The 2026-12-07 run against that supplied vocabulary passed 1
    separate one-off workflow on a side branch can only ever be started by a push - and
    on a shared branch every lane's push then runs it. Fold the step into an existing
    dispatchable workflow behind an input instead.
-
-## Build order for the next model
-
-1. Induce one failure deliberately (a wrong command in the LISP) and confirm the
-   record shows `service_state: success` with `operation_verdict: failed` and a
-   defect. That is the case the brief says it will judge, and it is the one path
-   still only exercised offline.
-2. Take the same client to one more engine, Revit or Fusion, and record what
-   breaks. Everything about those families is a listing until then, and everything
-   about Inventor and 3ds Max is documentation plus an absence.
-3. Build the mass-report DLL against AutoCAD 2026 managed references, upload the
-   AppBundle, and run one WorkItem on a drawing with a single 100 mm box. Expect
-   `volume: 1000000` in `mass-report.json`. That closes item 3.
-4. Then the platform work this package is the base of: one interface across
-   products, session management, one shape for data and reports, one error and
-   recovery vocabulary. Use the official servers where they reach and adapters
-   where they do not.
-5. Only then extend the resolution layer: the phrase layer covers one product per
-   product, and coverage against a real command list is unmeasured (the brief's D2).
-
-## The weakest part
-
-The mass report: it is the only one of the three asks that is still a design, and
-the one assumption it rests on (that a .NET command loads in the core console
-through `/al`) is unmeasured here and not stated in any page I could read today.
-Second weakest, and more consequential for the platform: every engine but AutoCAD.
-The package has one measured AutoCAD run and nothing else, so any claim about Revit,
-Fusion, Inventor or 3ds Max in a document that builds on this one is a listing or a
-documentation claim, never a measurement.
+11. **One fact, one home.** A model's name, its size and its hash are known in exactly
+   one place - the registry the engine reads, `data/voice_models.json` - and anything else
+   that needs them reads them there or derives them from the hash. A copy of that fact in a
+   launcher, a check or a document goes stale without anything noticing: on 2026-12-15 a
+   launcher and an interface each carried their own copy of a model's filename and went on
+   looking for a file the build had renamed an hour earlier, so both would have offered to
+   download 574 MB that was already on disk.
