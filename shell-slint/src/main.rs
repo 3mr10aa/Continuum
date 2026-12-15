@@ -2124,7 +2124,7 @@ fn main() -> Result<(), slint::PlatformError> {
         };
         println!("VOICE wav: {} bytes from {}", bytes.len(), path);
         let body = serde_json::json!({ "audio_b64": b64(&bytes), "language": "auto" });
-        match http("POST", "/v1/audio/transcribe", Some(&body)) {
+        match http_with_timeout("POST", "/v1/audio/transcribe", Some(&body), HTTP_MODEL_TIMEOUT_SECONDS) {
             Ok((200, v)) => {
                 let text = v.as_ref().and_then(|x| x.get("text")).and_then(|x| x.as_str())
                     .unwrap_or("").trim().to_string();
@@ -2707,7 +2707,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 off(ui_weak.clone(), move || {
                     let body = serde_json::json!({ "audio_b64": b64(&bytes), "language": "auto" });
-                    match http("POST", "/v1/audio/transcribe", Some(&body)) {
+                    match http_with_timeout("POST", "/v1/audio/transcribe", Some(&body), HTTP_MODEL_TIMEOUT_SECONDS) {
                         Ok((200, v)) => {
                             let text = v.as_ref().and_then(|x| x.get("text")).and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
                             (200, text, String::new())
@@ -3517,15 +3517,31 @@ fn session() -> Result<(String, String), String> {
     Ok((end, tok))
 }
 
+/// The ceiling for an ordinary engine call: a stalled call has to end, and every caller
+/// of this used to run on the UI thread.
+const HTTP_TIMEOUT_SECONDS: u64 = 25;
+
+/// The ceiling for a call that runs a model. The engine gives whisper 300 seconds for the
+/// same work, so a window that gave up at 25 reported "cannot reach the engine" while the
+/// engine was still transcribing into a socket nobody was reading: a fixed ceiling turning
+/// slow into broken. Any route whose engine side is measured in minutes takes this one.
+const HTTP_MODEL_TIMEOUT_SECONDS: u64 = 320;
+
 fn http(method: &str, path: &str, body: Option<&serde_json::Value>) -> Result<(u16, Option<serde_json::Value>), String> {
+    http_with_timeout(method, path, body, HTTP_TIMEOUT_SECONDS)
+}
+
+/// The same call with its own ceiling, so the next slow route does not inherit the wrong
+/// number by sitting on the generic one.
+fn http_with_timeout(method: &str, path: &str, body: Option<&serde_json::Value>, seconds: u64)
+    -> Result<(u16, Option<serde_json::Value>), String> {
     let (end, tok) = session()?;
     let url = format!("{end}{path}");
     // A connect timeout alone leaves a call that connected and then never answered
-    // waiting forever, and every caller of this used to run on the UI thread. The
-    // overall timeout is the one that ends a stalled call.
+    // waiting forever. The overall timeout is the one that ends a stalled call.
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(std::time::Duration::from_secs(10))
-        .timeout(std::time::Duration::from_secs(25))
+        .timeout(std::time::Duration::from_secs(seconds))
         .build();
     let req = agent.request(method, &url).set("Authorization", &format!("Bearer {tok}"));
     let resp = match body {
