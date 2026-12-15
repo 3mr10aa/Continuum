@@ -24,6 +24,11 @@ from . import terms as vocabulary
 # attachments fits well under this; anything larger is refused before a byte of it
 # is read, because reading a length the client chose is how one request takes the
 # engine's memory with it.
+def eprintln(message: str) -> None:
+    import sys
+    print(message, file=sys.stderr, flush=True)
+
+
 MAX_BODY_BYTES = 16 * 1024 * 1024
 
 
@@ -1385,6 +1390,14 @@ class ApiServer:
                             # method exists: an error payload does not raise out of the loop, so the
                             # caller would fall through to the success record. It now carries its own
                             # outcome and never sets success without a finish that carried text.
+                            if os.environ.get("CONTINUUM_DEBUG_CHAT"):
+                                # What the model is actually handed: the roles, the model name and
+                                # the text, so a reply that echoes the instructions can be traced to
+                                # the request instead of blamed on the model.
+                                eprintln("chat request: " + json.dumps(redact_obj(
+                                    {"model": model.get("model", ""), "provider": model.get("provider", ""),
+                                     "base_url": model.get("base_url", ""), "messages": messages}),
+                                    ensure_ascii=False))
                             for kind, payload in app.model_caller.stream(
                                     provider=model.get("provider", ""), base_url=model.get("base_url", ""),
                                     model=model.get("model", ""), messages=messages,
