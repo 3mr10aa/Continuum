@@ -424,6 +424,39 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "the packaged interpreter could not import the engine's modules (exit $LASTEXITCODE); the reason is above" }
           "check 2: the packaged interpreter imports the MCP SDK, pywin32, jwt and the engine" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
+      - name: The Settings screen, photographed with no mouse
+        if: ${{ inputs.frame }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app = (Resolve-Path 'package').Path
+          $data = Join-Path $app 'data'
+          $env:CONTINUUM_DATA_DIR             = $data
+          $env:CONTINUUM_API_SESSION_PATH     = Join-Path $data 'session.json'
+          $env:CONTINUUM_KEY_STORE_DIR        = Join-Path $data 'secrets'
+          $env:CONTINUUM_ALLOW_PLAINTEXT_KEYS = '1'
+          $session = Join-Path $data 'session.json'
+          Remove-Item $session -Force -ErrorAction SilentlyContinue
+          $p = Start-Process -FilePath (Join-Path $app 'py\python.exe') -ArgumentList '-m','continuum_mcp','--api-only' -WorkingDirectory $app -PassThru
+          $deadline = (Get-Date).AddSeconds(120)
+          while (-not (Test-Path $session) -and (Get-Date) -lt $deadline -and -not $p.HasExited) { Start-Sleep -Seconds 2 }
+          if (-not (Test-Path $session)) { throw "the engine published no session.json for the frame" }
+          # 1920x1080, the size of the machines this is for; the runner starts at 1024x768,
+          # which is not a screen anybody has.
+          Add-Type -AssemblyName System.Windows.Forms
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } catch { "Set-DisplayResolution did not run: $($_.Exception.Message)" }
+          Start-Sleep -Seconds 4
+          python -m pip install pillow
+          $env:PROTO_SESSION = $session
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          try {
+            python .github/scripts/screen7_shot.py (Join-Path $app 'shell\continuum-ui.exe')
+          } finally {
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          }
+          $shots = Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter "settings-*.png" | Sort-Object LastWriteTime
+          if (-not $shots) { throw "no picture was written" }
+          $shots | ForEach-Object { Copy-Item $_.FullName (Join-Path 'out' $_.Name) -Force; "shot: $($_.Name) $($_.Length) bytes" }
+
       - name: CHECK 3 and 4 - the engine answers, and the shell starts and stays up
         run: |
           $ErrorActionPreference = 'Stop'
@@ -649,39 +682,6 @@ jobs:
             throw "the packaged runner and model did not transcribe the clip: $out"
           }
           "CHECK 7: the packaged whisper-cli.exe and the packaged model transcribed a real clip through the engine" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-
-      - name: The Settings screen, photographed with no mouse
-        if: ${{ inputs.frame }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $app = (Resolve-Path 'package').Path
-          $data = Join-Path $app 'data'
-          $env:CONTINUUM_DATA_DIR             = $data
-          $env:CONTINUUM_API_SESSION_PATH     = Join-Path $data 'session.json'
-          $env:CONTINUUM_KEY_STORE_DIR        = Join-Path $data 'secrets'
-          $env:CONTINUUM_ALLOW_PLAINTEXT_KEYS = '1'
-          $session = Join-Path $data 'session.json'
-          Remove-Item $session -Force -ErrorAction SilentlyContinue
-          $p = Start-Process -FilePath (Join-Path $app 'py\python.exe') -ArgumentList '-m','continuum_mcp','--api-only' -WorkingDirectory $app -PassThru
-          $deadline = (Get-Date).AddSeconds(120)
-          while (-not (Test-Path $session) -and (Get-Date) -lt $deadline -and -not $p.HasExited) { Start-Sleep -Seconds 2 }
-          if (-not (Test-Path $session)) { throw "the engine published no session.json for the frame" }
-          # 1920x1080, the size of the machines this is for; the runner starts at 1024x768,
-          # which is not a screen anybody has.
-          Add-Type -AssemblyName System.Windows.Forms
-          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } catch { "Set-DisplayResolution did not run: $($_.Exception.Message)" }
-          Start-Sleep -Seconds 4
-          python -m pip install pillow
-          $env:PROTO_SESSION = $session
-          New-Item -ItemType Directory -Force -Path out | Out-Null
-          try {
-            python .github/scripts/screen7_shot.py (Join-Path $app 'shell\continuum-ui.exe')
-          } finally {
-            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
-          }
-          $shots = Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter "settings-*.png" | Sort-Object LastWriteTime
-          if (-not $shots) { throw "no picture was written" }
-          $shots | ForEach-Object { Copy-Item $_.FullName (Join-Path 'out' $_.Name) -Force; "shot: $($_.Name) $($_.Length) bytes" }
 
       - name: Clean the payload - nothing of this build machine travels
         run: |
