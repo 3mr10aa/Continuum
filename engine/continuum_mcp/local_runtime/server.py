@@ -49,6 +49,13 @@ def server_argv(binary: str, weights, model_id: str, port: int, context: int,
     """
     argv = [binary, "-m", str(Path(weights).resolve()), "-c", str(context), "-t", str(threads),
             "-ngl", str(gpu_layers), "--host", "127.0.0.1", "--port", str(port),
+            # --jinja makes the server build the prompt with the chat template the GGUF
+            # carries (tokenizer.chat_template: 4905 characters, <|im_start|>system).
+            # Without it the messages are laid out by the server's own fallback, and a
+            # 0.6B handed "system ... user ..." as flat text answers by continuing the
+            # system line: measured twice on windows-latest, "بالعربية وباختصار." then
+            # "بالعربية، جدول كميات للخرسانة." - the request was right both times.
+            "--jinja",
             "--no-webui", "-np", "1", "-a", model_id,
             # A cap, so a model that never emits an end token cannot write until the
             # context is full while the person watches a cursor blink, and greedy

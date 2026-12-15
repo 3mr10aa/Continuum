@@ -54,6 +54,9 @@ def test_the_weights_path_is_absolute_because_the_child_runs_elsewhere():
     assert model.endswith("Qwen3-0.6B-Q4_K_M.gguf")
     assert argv[0].endswith("llama-server.exe")
     assert "--chat-template-kwargs" in argv
+    # Without --jinja the server lays the messages out itself and a small model continues
+    # the system line instead of answering.
+    assert "--jinja" in argv
 
 
 class RangeServer:
