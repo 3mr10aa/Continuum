@@ -291,7 +291,9 @@ in this repository. The 2026-12-07 run against that supplied vocabulary passed 1
    one and 24 hours from first receipt on another. Fetch and store; never hold a link.
 2. **That link is a credential.** It carries `X-Amz-Security-Token` and
    `X-Amz-Signature`; storing it raw puts a live token in a record. Redact at the
-   write, not after.
+   write, not after. Since 2026-12-09 a stored URL keeps scheme, host and path and
+   drops the query whole, marked `?[query stripped]`, because a redacted value still
+   left a live-shaped link in the record.
 3. **Design Automation does not issue output links.** The caller mints the signed
    PUT URL, with a short life; a job that outlives its link fails at download for a
    reason unrelated to the drawing.
