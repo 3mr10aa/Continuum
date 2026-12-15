@@ -35,7 +35,10 @@ def download(url: str, dest: Path, *, expected_bytes: int, expected_sha256: str,
     """Fetch one file to `dest`, resuming a `.part`, and refuse anything not pinned.
 
     `progress` is called as progress(received_bytes, total_bytes) often enough to
-    drive a line of text, and never more often than every 8 MiB.
+    drive a line of text: at most once per MiB, which is a line that moves on any
+    connection the row can still be said to be alive on. It used to be every 8 MiB,
+    and on a slow line that is minutes of silence - a screen watching the counter
+    cannot tell that from a download that died.
     """
     import httpx
 
@@ -71,7 +74,7 @@ def download(url: str, dest: Path, *, expected_bytes: int, expected_sha256: str,
                     for block in response.iter_bytes(CHUNK):
                         handle.write(block)
                         received += len(block)
-                        if progress is not None and (received - reported >= 8 * CHUNK or received >= total):
+                        if progress is not None and (received - reported >= CHUNK or received >= total):
                             reported = received
                             progress(received, total)
     size = part.stat().st_size
