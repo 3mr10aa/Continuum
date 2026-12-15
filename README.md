@@ -353,6 +353,20 @@ in this repository. The 2026-12-07 run against that supplied vocabulary passed 1
    interchangeable. Quote a measurement with the build it came from, and never carry one into
    a report about a different build, even when it is the better number.
 
+15. **`Test-Path` reads `[` and `]` as wildcards.** A payload path such as
+   `py\Lib\site-packages\docx\templates\default-docx-template\[Content_Types].xml` tests as
+   missing while the file sits in the install, because PowerShell matches the brackets as a
+   character class. On 2026-12-15 that reported a shipped file as dropped. Any path that came
+   from the payload is tested with `-LiteralPath`, and a check that names files must be able to
+   name the ones that are really there.
+16. **The payload is exactly what ships, so nothing of the workflow travels in it.** CHECK 7
+   runs its harness from inside `package\engine\scripts` because it needs the packaged
+   interpreter and the packaged modules, and no `[Files]` line names that folder, so the file
+   was in the payload and not in the install. The clean step removes it: a build-only file in
+   the payload is a file the install check will rightly demand be installed, and shipping a
+   harness is not shipping the product.
+
+
 ## Build order for the next model
 
 1. Induce one failure deliberately (a wrong command in the LISP) and confirm the
