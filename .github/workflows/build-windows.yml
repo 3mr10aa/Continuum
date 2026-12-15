@@ -494,7 +494,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: C:\whisper
-          key: whisper-ggml-v1.7.4-turbo-q5_0
+          key: whisper-ggml-b5907-turbo-q5_0
 
       - name: CHECK 7 - a real clip through whisper.cpp, the way the app will use it
         run: |
@@ -503,7 +503,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $root | Out-Null
           if (-not (Test-Path (Join-Path $root 'whisper-cli.exe'))) {
             $zip = Join-Path $env:RUNNER_TEMP 'whisper-bin-x64.zip'
-            Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/ggml-org/whisper.cpp/releases/download/v1.7.4/whisper-bin-x64.zip' -OutFile $zip
+            Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip' -OutFile $zip
             Expand-Archive -Path $zip -DestinationPath (Join-Path $root 'bin') -Force
             Get-ChildItem -Path (Join-Path $root 'bin') -Recurse -Filter 'whisper-cli.exe' | ForEach-Object { Copy-Item (Join-Path $_.Directory.FullName '*') $root -Force }
           }
