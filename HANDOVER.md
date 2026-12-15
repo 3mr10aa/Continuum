@@ -310,6 +310,11 @@ in this repository. The 2026-12-07 run against that supplied vocabulary passed 1
 9. **The corpus stays internal.** The brief's 11.2: it is not bundled, shipped or
    published with any product, and this form carries none of it. The resolver takes
    the vocabulary path on the command line and refuses with `no_corpus` without it.
+10. **A GitHub workflow started by hand must exist on the default branch.** A
+   `workflow_dispatch` only finds a workflow file that is on the default branch, so a
+   separate one-off workflow on a side branch can only ever be started by a push - and
+   on a shared branch every lane's push then runs it. Fold the step into an existing
+   dispatchable workflow behind an input instead.
 
 ## Build order for the next model
 
