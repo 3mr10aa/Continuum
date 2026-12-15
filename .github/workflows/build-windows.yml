@@ -827,7 +827,10 @@ jobs:
             })
             Write-Host '--- payload files that did not install ---'
             $missing | Select-Object -First 40 | ForEach-Object { Write-Host "  $_" }
-            throw ("the installer dropped {0} payload file(s), listed above" -f $missing.Count)
+            # The names go in the failure itself, not only in the log above it: an annotation that
+            # says "0 files missing" or "a count difference" costs another twenty-minute run.
+            $named = ($missing | Select-Object -First 6) -join ', '
+            throw ("the installer dropped {0} payload file(s): {1}" -f $missing.Count, $named)
           }
           foreach ($rel in @('continuum_mcp\data\providers.json')) {
             if (-not (Test-Path (Join-Path $dir $rel))) { throw "the installed folder is missing $rel, which the engine reads at startup" }
