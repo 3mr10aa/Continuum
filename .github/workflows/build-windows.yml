@@ -465,6 +465,31 @@ jobs:
           Stop-Process -Id $p.Id -Force
           "check 3 and 4: the engine answered /v1/health, and the shell stayed up for 12s with no panic" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
+      - name: CHECK 6 - the voice path, driven from a file instead of the microphone
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app = (Resolve-Path 'package').Path
+          $session = Join-Path $app 'data\session.json'
+          if (-not (Test-Path $session)) { throw "no engine session to test voice against" }
+          # The clip is made here, not shipped: one second of 16 kHz mono silence.
+          $wav = Join-Path $env:RUNNER_TEMP 'silence.wav'
+          python -c "import wave; w=wave.open(r'$wav','wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(b'\x00\x00'*16000); w.close()"
+          $env:PROTO_SESSION = $session
+          $env:PROTO_VOICE_TEST = $wav
+          $out = (& (Join-Path $app 'shell\continuum-ui.exe') 2>&1 | Out-String)
+          Write-Host $out
+          # Every press answers with something: text, or a refusal in words. Silence is
+          # the defect this check exists for.
+          if ($out -notmatch 'VOICE (text|refuse):') {
+            throw "the voice path printed neither text nor a refusal: $out"
+          }
+          if ($out -match 'VOICE refuse:') {
+            Write-Host "voice: refused in words - this machine has no voice model, and the refusal names it"
+          } else {
+            Write-Host "voice: transcribed from the file"
+          }
+          "CHECK 6: the voice path answers from a file, and never with silence" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
       - name: Clean the payload - nothing of this build machine travels
         run: |
           $ErrorActionPreference = 'Stop'

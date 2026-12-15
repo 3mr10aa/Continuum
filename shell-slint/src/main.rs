@@ -1786,6 +1786,31 @@ mod rec {
     }
 }
 
+/// What a voice attempt says when it did not produce text. One function, so the press
+/// and the file-driven test cannot drift apart, and so no branch is ever silent.
+fn voice_refusal(code: u32, msg: &str) -> String {
+    // Lower-cased first: the engine says "No voice model is installed", and a
+    // case-sensitive check missed it and fell through to the generic refusal - which is
+    // the silent-in-the-important-way failure this line exists to prevent.
+    let said = msg.to_lowercase();
+    let missing_model = said.contains("voice model")
+        || said.contains("voice_models")
+        || said.contains("registry")
+        || said.contains("not installed");
+    if code == 0 {
+        trf(format!("مش قادر أوصل للمحرّك: {msg}"), format!("cannot reach the engine: {msg}"))
+    } else if missing_model {
+        trf(
+            format!("مفيش موديل صوت متثبت على الجهاز — ثبّته من الإعدادات، وبعدها الميك شغّال. ({msg})"),
+            format!("no voice model is installed - install one from Settings ({msg})"),
+        )
+    } else if code == 200 {
+        tr("مسمعتش كلام في التسجيل.", "no speech in the recording").to_string()
+    } else {
+        trf(format!("المحرّك رفض التسجيل ({code}): {msg}"), format!("the engine refused the recording ({code}): {msg}"))
+    }
+}
+
 /// The prefs file the launcher and both interfaces share.
 fn prefs_path() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var("PROTO_PREFS").unwrap_or_default())
@@ -2028,6 +2053,40 @@ fn main() -> Result<(), slint::PlatformError> {
             ("failed", serde_json::json!({"state":"failed","display":"Qwen3 1.7B","error":"HTTP 404 from the mirror"})),
         ] {
             println!("LOCAL [{name}] {}", local_said(Some(&v)));
+        }
+        return Ok(());
+    }
+    // The voice path, driven from a file instead of the microphone: the same POST to the
+    // same route, the same branches, asserted in the output. Everything except the
+    // driver call is proven here, and the driver call is proven by a real press.
+    if let Ok(path) = std::env::var("PROTO_VOICE_TEST") {
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(e) => {
+                println!("VOICE error: cannot read {path}: {e}");
+                std::process::exit(2);
+            }
+        };
+        println!("VOICE wav: {} bytes from {}", bytes.len(), path);
+        let body = serde_json::json!({ "audio_b64": b64(&bytes), "language": "auto" });
+        match http("POST", "/v1/audio/transcribe", Some(&body)) {
+            Ok((200, v)) => {
+                let text = v.as_ref().and_then(|x| x.get("text")).and_then(|x| x.as_str())
+                    .unwrap_or("").trim().to_string();
+                if text.is_empty() {
+                    println!("VOICE refuse: {}", voice_refusal(200, ""));
+                } else {
+                    println!("VOICE text: {text}");
+                }
+            }
+            Ok((code, v)) => {
+                let msg = v.as_ref().and_then(|x| x.get("error"))
+                    .and_then(|e| e.get("message")).and_then(|x| x.as_str())
+                    .or_else(|| v.as_ref().and_then(|x| x.get("message")).and_then(|x| x.as_str()))
+                    .unwrap_or("").to_string();
+                println!("VOICE refuse: {}", voice_refusal(code as u32, &msg));
+            }
+            Err(e) => println!("VOICE refuse: {}", voice_refusal(0, &e)),
         }
         return Ok(());
     }
@@ -2610,21 +2669,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                     // Never silence, and never a generic "try again": the engine's own
                     // reason, and what to do about it when it is a missing model.
-                    let missing_model = msg.contains("voice_models") || msg.contains("no voice model")
-                        || msg.contains("registry") || msg.contains("not installed");
-                    let line = if code == 0 {
-                        trf(format!("مش قادر أوصل للمحرّك: {msg}"), format!("cannot reach the engine: {msg}"))
-                    } else if missing_model {
-                        trf(
-                            format!("مفيش موديل صوت متثبت على الجهاز — ثبّته من الإعدادات، وبعدها الميك شغّال. ({msg})"),
-                            format!("no voice model is installed - install one from Settings ({msg})"),
-                        )
-                    } else if code == 200 {
-                        tr("مسمعتش كلام في التسجيل.", "no speech in the recording").to_string()
-                    } else {
-                        trf(format!("المحرّك رفض التسجيل ({code}): {msg}"), format!("the engine refused the recording ({code}): {msg}"))
-                    };
-                    ui.set_attach_note(line.into());
+                    ui.set_attach_note(voice_refusal(code as u32, &msg).into());
                 });
             } else {
                 match rec::start() {
