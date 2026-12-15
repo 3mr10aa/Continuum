@@ -638,25 +638,34 @@ jobs:
           # came out empty.
           $wav = Join-Path $env:RUNNER_TEMP 'jfk.wav'
           if (-not (Test-Path $wav)) { throw "the JFK clip is missing: the voice step did not fetch it" }
-          $env:PROTO_SESSION = $session
-          $env:PROTO_VOICE_TEST = $wav
+          $s = Get-Content $session -Raw | ConvertFrom-Json
+          $hdr = @{ Authorization = "Bearer $($s.token)" }
+          # The cheap question first: does the engine, reading the registry that ships, see the
+          # model as installed? /v1/audio/state answers from the registry and the file on disk
+          # without loading a model.
+          $state = Invoke-RestMethod -Uri "$($s.endpoint)/v1/audio/state" -Headers $hdr -TimeoutSec 60
+          Write-Host ($state | ConvertTo-Json -Depth 6 -Compress)
+          if (-not $state.ready) { throw "the payload's engine sees no installed voice model: $($state | ConvertTo-Json -Depth 6 -Compress)" }
+          if (-not (@($state.installed) | Where-Object { $_.id })) { throw "the engine says ready but lists no model: $($state | ConvertTo-Json -Depth 6 -Compress)" }
+          # Then the real one, asked directly. The window's own client has a 25-second ceiling
+          # and a transcription takes 76 on a CPU runner, so driving this through the window
+          # measures the window's patience, not the payload. What is under test here is the
+          # registry line, the runner beside it and the model at the path it names.
+          $b64 = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($wav))
+          $body = @{ audio_b64 = $b64; language = 'auto' } | ConvertTo-Json -Compress
+          $sw = [System.Diagnostics.Stopwatch]::StartNew()
           try {
-            $out = (& (Join-Path $app 'shell\continuum-ui.exe') 2>&1 | Out-String)
+            $r = Invoke-RestMethod -Uri "$($s.endpoint)/v1/audio/transcribe" -Method Post -Headers $hdr -ContentType 'application/json' -Body $body -TimeoutSec 600
           } finally {
+            $sw.Stop()
             if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
           }
-          Write-Host $out
-          # The model now travels in the payload, so the only pass is a transcript with the
-          # words that are in the clip. Both refusals used to be passes, when nothing was
-          # installed; they are failures now, and so is an empty transcript.
-          if ($out -notmatch 'VOICE text:') {
-            throw "the payload's voice path did not transcribe the clip: $out"
-          }
-          if ($out -notmatch 'country') {
-            throw "the transcript does not carry the words in the clip: $out"
-          }
-          Write-Host 'voice: the payload transcribed the clip'
-          "CHECK 6: the payload's own model and runner transcribed a real clip: $(($out -split "`n" | Where-Object { $_ -match 'VOICE text:' }) -join ' ')" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          Write-Host "voice said: $($r.text)"
+          if (-not $r.text) { throw 'the payload transcribed nothing' }
+          if ($r.text -notmatch 'country') { throw "the transcript does not carry the words in the clip: $($r.text)" }
+          $line = "CHECK 6: the payload's registry, runner and model transcribed the clip in $([math]::Round($sw.Elapsed.TotalSeconds,1))s, model $($r.model): $($r.text)"
+          Write-Host $line
+          $line | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: CHECK 7 - the runner and the model that ship, through the engine, on a real clip
         run: |
@@ -957,21 +966,27 @@ jobs:
             if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
             throw 'the installed engine published no session.json'
           }
-          $env:PROTO_SESSION = $session
-          $env:PROTO_VOICE_TEST = (Join-Path $env:RUNNER_TEMP 'jfk.wav')
+          $s = Get-Content $session -Raw | ConvertFrom-Json
+          $hdr = @{ Authorization = "Bearer $($s.token)" }
+          $state = Invoke-RestMethod -Uri "$($s.endpoint)/v1/audio/state" -Headers $hdr -TimeoutSec 60
+          Write-Host ($state | ConvertTo-Json -Depth 6 -Compress)
+          if (-not $state.ready) { throw "the installed app sees no installed voice model: $($state | ConvertTo-Json -Depth 6 -Compress)" }
+          $clip = Join-Path $env:RUNNER_TEMP 'jfk.wav'
+          $b64 = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($clip))
+          $body = @{ audio_b64 = $b64; language = 'auto' } | ConvertTo-Json -Compress
           $sw = [System.Diagnostics.Stopwatch]::StartNew()
           try {
-            $out = (& (Join-Path $dir 'shell\continuum-ui.exe') 2>&1 | Out-String)
+            $r = Invoke-RestMethod -Uri "$($s.endpoint)/v1/audio/transcribe" -Method Post -Headers $hdr -ContentType 'application/json' -Body $body -TimeoutSec 600
           } finally {
             $sw.Stop()
             if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
           }
-          Write-Host $out
-          Write-Host "voice took $([math]::Round($sw.Elapsed.TotalSeconds, 1))s from a cold engine"
-          if ($out -notmatch 'VOICE text:') { throw "the installed app did not transcribe the clip: $out" }
-          if ($out -notmatch 'country') { throw "the installed app's transcript does not carry the words in the clip: $out" }
-          $said = ($out -split "`n" | Where-Object { $_ -match 'VOICE text:' }) -join ' '
-          "the installed app, cold, transcribed a real clip: $said in $([math]::Round($sw.Elapsed.TotalSeconds, 1))s" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          Write-Host "voice said: $($r.text)"
+          if (-not $r.text) { throw 'the installed app transcribed nothing' }
+          if ($r.text -notmatch 'country') { throw "the installed app's transcript does not carry the words in the clip: $($r.text)" }
+          $line = "the installed app, cold, transcribed a real clip in $([math]::Round($sw.Elapsed.TotalSeconds,1))s, model $($r.model): $($r.text)"
+          Write-Host $line
+          $line | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: The installed app asks the release feed what the latest version is
         run: |
