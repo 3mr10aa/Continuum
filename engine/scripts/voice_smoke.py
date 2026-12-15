@@ -20,6 +20,9 @@ def main() -> int:
         if not p.exists():
             print(f"MISSING {p}")
             return 1
+    if model.stat().st_size < 100_000_000:
+        print(f"MODEL TOO SMALL: {model} is {model.stat().st_size} bytes")
+        return 1
     data = Path(tempfile.mkdtemp(prefix="voice-smoke-"))
     (data / "voice").mkdir(parents=True, exist_ok=True)
     target = data / "voice" / model.name
@@ -31,6 +34,10 @@ def main() -> int:
         "models": [{"id": "smoke", "label": "smoke", "backend": "whisper-ggml",
                     "file": f"voice/{model.name}", "size_bytes": target.stat().st_size}]}))
     env = dict(os.environ)
+    # The engine is imported from the tree this script sits in, not from the working
+    # directory: the packaged app keeps it somewhere the hosted interpreter does not
+    # search, and "No module named continuum_mcp" is a failed test, not a failed model.
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parent.parent) + os.pathsep + env.get("PYTHONPATH", "")
     env.update({"CONTINUUM_DATA_DIR": str(data),
                 "CONTINUUM_API_SESSION_PATH": str(data / "session.json"),
                 "CONTINUUM_KEY_STORE_DIR": str(data / "secrets"),
