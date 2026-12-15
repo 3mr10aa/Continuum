@@ -1507,6 +1507,15 @@ fn apply_prefs(ui: &AppWindow) {
     let lang = ui_lang(&v);
     ui.set_lang(lang.clone().into());
     LANG_EN.store(lang == "en", std::sync::atomic::Ordering::Relaxed);
+
+    // The pick, restored. Its label is resolved once the rows are known, because the label
+    // is what the capsule shows and a row that no longer exists has no label.
+    if let Some((provider, model, base, kind)) = stored_pick() {
+        ui.set_chosen_provider(provider.into());
+        ui.set_chosen_model(model.into());
+        ui.set_chosen_base(base.into());
+        ui.set_chosen_kind(kind.into());
+    }
 }
 
 /// The language this interface opens in: its own key in the shared prefs, Arabic unless
@@ -1535,6 +1544,62 @@ fn save_ui_lang(lang: &str) {
     if std::fs::write(&tmp, serde_json::to_string_pretty(&v).unwrap_or_default()).is_ok() {
         let _ = std::fs::rename(&tmp, &path);
     }
+}
+
+/// The model pick, written down so a restart does not forget it.
+///
+/// The rule: no stored pick means automatic, always - a fresh install and a machine that
+/// has never chosen both open on it. A stored pick means that pick, restored on start.
+/// All four fields are written together because a half-restored row (a model with no
+/// provider, a base URL with no model) is worse than automatic: it looks like a choice and
+/// sends something nobody chose.
+fn save_pick(provider: &str, model: &str, base: &str, kind: &str) {
+    let path = std::env::var("PROTO_PREFS").unwrap_or_default();
+    if path.is_empty() {
+        return;
+    }
+    let mut v: serde_json::Value = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    let Some(obj) = v.as_object_mut() else { return };
+    obj.insert("model_pick".into(), serde_json::json!({
+        "provider": provider, "model": model, "base_url": base, "kind": kind,
+    }));
+    let tmp = format!("{path}.tmp");
+    if std::fs::write(&tmp, serde_json::to_string_pretty(&v).unwrap_or_default()).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+    }
+}
+
+/// The pick as it was written down, or nothing. Nothing is the normal answer: a machine
+/// that has never chosen has no pick, and automatic is what it opens on.
+fn stored_pick() -> Option<(String, String, String, String)> {
+    let path = std::env::var("PROTO_PREFS").unwrap_or_default();
+    let text = std::fs::read_to_string(path).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let pick = v.get("model_pick")?;
+    let field = |k: &str| pick.get(k).and_then(|x| x.as_str()).map(|s| s.to_string());
+    let kind = field("kind")?;
+    if kind.trim().is_empty() {
+        return None;
+    }
+    // All four, or automatic: a row identity with a hole in it is not a row.
+    Some((field("provider")?, field("model")?, field("base_url")?, kind))
+}
+
+/// The label a stored pick resolves to in this list, or nothing when the row is gone.
+/// Pure, so the same decision can be printed by the test instead of only happening.
+fn resolve_pick(kind: &str, model: &str, rows: &[ModelRow]) -> Option<String> {
+    if kind == "auto" {
+        return rows.iter().find(|r| r.kind == "auto").map(|r| r.label.to_string());
+    }
+    rows.iter()
+        .find(|r| match kind {
+            "named" | "local" => !model.is_empty() && r.model == model,
+            _ => r.kind == kind,
+        })
+        .map(|r| r.label.to_string())
 }
 
 /// The smallest window the layout still works in.
@@ -2098,6 +2163,17 @@ fn main() -> Result<(), slint::PlatformError> {
             println!("     A: {}", answer.chars().take(70).collect::<String>());
         }
         println!("ABOUT version: {}", about_version());
+        // The stored pick, and whether it still resolves against the list the engine gave.
+        match stored_pick() {
+            None => println!("PICKSTORE none: automatic (no pick was ever written down)"),
+            Some((provider, model, base, kind)) => {
+                let rows: Vec<ModelRow> = fixed_model_rows().into_iter().chain(provider_models()).collect();
+                match resolve_pick(&kind, &model, &rows) {
+                    Some(label) => println!("PICKSTORE restored: kind={kind} provider={provider} model={model} base={base} label={label}"),
+                    None => println!("PICKSTORE fallback: kind={kind} provider={provider} model={model} base={base} is not in the list -> automatic"),
+                }
+            }
+        }
         // What each kind of pick sends, printed rather than asserted: automatic and
         // default must carry nothing, so nothing stale can ride behind them.
         for (k, p, m, b) in [("auto", "", "", ""), ("default", "", "", ""), ("keyless", "", "", ""),
@@ -2186,6 +2262,34 @@ fn main() -> Result<(), slint::PlatformError> {
                 for row in more {
                     vm.push(row);
                 }
+                // A stored pick can outlive the thing it pointed at: a provider removed, a
+                // tier renamed. Showing a row that is not in the list is the one outcome
+                // worse than forgetting, so the pick falls back to automatic and says so
+                // once, here, rather than silently.
+                let kind = ui.get_chosen_kind().to_string();
+                if kind != "auto" {
+                    let model = ui.get_chosen_model().to_string();
+                    let mut rows: Vec<ModelRow> = Vec::new();
+                    for i in 0..vm.row_count() {
+                        if let Some(row) = vm.row_data(i) {
+                            rows.push(row);
+                        }
+                    }
+                    match resolve_pick(&kind, &model, &rows) {
+                        Some(label) => ui.set_chosen_label(label.into()),
+                        None => {
+                            eprintln!(
+                                "PICK fallback: the stored pick ({kind}, model {model:?}) is not in the list; opening on automatic"
+                            );
+                            ui.set_chosen_label(tr("تلقائي", "Automatic").into());
+                            ui.set_chosen_provider("".into());
+                            ui.set_chosen_model("".into());
+                            ui.set_chosen_base("".into());
+                            ui.set_chosen_kind("auto".into());
+                            save_pick("", "", "", "auto");
+                        }
+                    }
+                }
             }
         });
     }
@@ -2195,6 +2299,9 @@ fn main() -> Result<(), slint::PlatformError> {
                          model: slint::SharedString, base: slint::SharedString, kind: slint::SharedString| {
             if let Some(ui) = ui_weak.upgrade() {
                 ui.set_chosen_label(label);
+                // Written down before the values are handed to the window, so the row
+                // identity is saved whole.
+                save_pick(&provider, &model, &base, &kind);
                 ui.set_chosen_provider(provider);
                 ui.set_chosen_model(model);
                 ui.set_chosen_base(base);
