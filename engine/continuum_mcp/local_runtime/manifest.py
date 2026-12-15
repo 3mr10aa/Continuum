@@ -75,7 +75,15 @@ DEFAULT_MODEL = "qwen3-0.6b-q4_k_m"
 # models get: measured on the test box, that contract pushed the 0.6B into a degenerate reply
 # ("لا، لا.") to a question it answered coherently under this line. A 0.6B cannot follow a list
 # of nine formatting rules, and pretending it can costs the answer.
-LOCAL_SYSTEM_PROMPT = "أنت مساعد هندسي. أجب بالعربية وباختصار."
+#
+# "وباختصار" is gone, and the reason is measured rather than stylistic. Asked for a concrete
+# quantity table, the 0.6B copied the tail of this line instead of answering: "بالعربية
+# وباختصار." in 9 tokens, and "بالعربية، جدول كميات للخرسانة." in 47, deterministically across
+# five requests that differed only in max_tokens, stream and thinking. The same question with
+# the same sampling and no brief-answer instruction came back as a table with rows in it. A
+# small model takes the last thing it is told as the shape of its reply, so the line states
+# the language and the role and stops there. Run 49438242121 is where that was measured.
+LOCAL_SYSTEM_PROMPT = "أنت مساعد هندسي. أجب بالعربية."
 
 # The 135M and 270M models are not offered here on purpose. Measured: the 135M one
 # repeats the question back, and the 270M one is fluent and says almost nothing

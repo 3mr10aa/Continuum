@@ -381,3 +381,20 @@ class ReclaimTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_the_local_system_prompt_does_not_ask_for_a_brief_answer():
+    """A small model answers the last thing it was told, and "باختصار" was the last thing.
+
+    Measured on windows-latest, run 49438242121: asked for a concrete quantity table under
+    "أنت مساعد هندسي. أجب بالعربية وباختصار." the 0.6B copied the tail of that line back -
+    "بالعربية وباختصار." in 9 tokens - and under five requests that differed only in
+    max_tokens, stream and thinking it never once answered. The same question with the same
+    sampling and a line that does not ask for brevity came back as a table with rows in it.
+    The word goes, and this test keeps it gone: a prompt is not a style preference when the
+    model reads it as the shape of its reply.
+    """
+    from continuum_mcp.local_runtime.manifest import LOCAL_SYSTEM_PROMPT
+
+    assert "باختصار" not in LOCAL_SYSTEM_PROMPT, LOCAL_SYSTEM_PROMPT
+    assert "بالعربية" in LOCAL_SYSTEM_PROMPT, LOCAL_SYSTEM_PROMPT
