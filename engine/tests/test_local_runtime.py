@@ -22,6 +22,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -126,6 +127,10 @@ class FakeRuntime:
 
     def select(self, model_id):
         self.model_id = model_id
+        return self.status()
+
+    def cancel(self):
+        self.state = "absent"
         return self.status()
 
     def status(self):
@@ -571,6 +576,11 @@ class LocalSelectionApiTests(unittest.TestCase):
         self.assertEqual(code, 409)
         self.assertEqual(payload["error"]["code"], "local_model_busy")
 
+    def test_the_row_can_stop_what_it_started(self):
+        code, payload = self.post("/v1/local/cancel", {})
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["local"]["state"], "absent")
+
     def test_the_local_model_link_reports_the_pinned_size_and_not_4b(self):
         code, payload = self.get("/v1/local-model")
         self.assertEqual(code, 200)
@@ -579,3 +589,70 @@ class LocalSelectionApiTests(unittest.TestCase):
         self.assertEqual(payload["state"], "not_downloaded")
         self.assertEqual([row["id"] for row in payload["models"]],
                          ["qwen3-0.6b-q4_k_m", "qwen3-1.7b-q4_k_m"])
+
+
+class CancelTests(unittest.TestCase):
+    """Stopping a download is a control, not a hope.
+
+    The row must be able to stop what it started, and leave nothing half-written behind that
+    a later run could mistake for the pinned file.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _runtime_with_a_slow_download(self):
+        from continuum_mcp.local_runtime import server as runtime_module
+
+        binary = self.root / "llama" / "llama-server"
+        binary.parent.mkdir(parents=True, exist_ok=True)
+        binary.write_bytes(b"")
+        runtime = LocalRuntime(models_dir=self.root / "models", llama_dir=self.root / "llama",
+                               binary=str(binary), allow_download=True)
+        started = threading.Event()
+        original = runtime_module.download
+
+        def slow_download(url, dest, *, expected_bytes, expected_sha256, progress=None, timeout=60.0):
+            dest = Path(dest)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            part = dest.with_suffix(dest.suffix + ".part")
+            with open(part, "wb") as handle:
+                handle.write(b"0" * 4096)
+            started.set()
+            for step in range(1, 600):
+                if progress is not None:
+                    progress(step * 4096, expected_bytes)   # raises once the person cancels
+                time.sleep(0.01)
+            return dest
+
+        runtime_module.download = slow_download
+        return runtime, started, original
+
+    def test_a_download_the_person_cancels_leaves_no_partial_file_and_no_chosen_state(self):
+        from continuum_mcp.local_runtime import server as runtime_module
+
+        runtime, started, original = self._runtime_with_a_slow_download()
+        try:
+            runtime.prepare(wait=False)
+            self.assertTrue(started.wait(5), "the download never started")
+            status = runtime.cancel()
+        finally:
+            runtime_module.download = original
+            if runtime._prepare_thread is not None:
+                runtime._prepare_thread.join(20)
+        self.assertEqual(status["state"], "absent")
+        self.assertEqual(status["progress"], {"received": 0, "total": 0})
+        self.assertIn("اتلغى", status["note"])
+        self.assertFalse(runtime.weights_path.exists())
+        self.assertFalse(runtime.weights_path.with_suffix(".gguf.part").exists())
+
+    def test_cancelling_when_nothing_is_downloading_is_a_no_op_not_an_error(self):
+        runtime = LocalRuntime(models_dir=self.root / "models", llama_dir=self.root / "llama",
+                               allow_download=False)
+        status = runtime.cancel()
+        self.assertEqual(status["state"], "absent")
+        self.assertEqual(status["error"], "")

@@ -998,6 +998,13 @@ class ApiServer:
                     if runtime is None:
                         return self._fail(404, "not_found", "This engine has no local runtime.")
                     return self._send(200, {"ok": True, "local": runtime.prepare(wait=False)})
+                if rest == ["local", "cancel"]:
+                    # Stopping is the person's own act: the partial file goes with it, and
+                    # the row returns to "not on this machine". Nothing else is touched.
+                    runtime = app.local_runtime
+                    if runtime is None:
+                        return self._fail(404, "not_found", "This engine has no local runtime.")
+                    return self._send(200, {"ok": True, "local": runtime.cancel()})
                 if rest == ["local", "select"]:
                     # Choosing a tier is one call: the runtime points at that model's own
                     # weights, and the choice is written down so the next start opens on it.

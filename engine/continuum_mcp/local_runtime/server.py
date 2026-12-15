@@ -31,6 +31,11 @@ LOCAL_PROVIDER_ID = "continuum-local"
 LOCAL_PROVIDER_NAME = "Continuum Local (no key)"
 
 
+class Cancelled(ArtefactError):
+    """The person stopped the download. Nothing is wrong with the machine, so it is not a
+    failure: the tier goes back to "not on this machine" and the half-file is removed."""
+
+
 def choice_path(models_dir) -> Path:
     """Where the chosen tier is kept: beside the runtime's own state, not among the weights."""
     return Path(models_dir).parent / "local_runtime" / "choice.json"
@@ -130,6 +135,7 @@ class LocalRuntime:
         self._error = ""
         self._note = ""
         self._progress = {"received": 0, "total": 0}
+        self._cancel = threading.Event()
         self._last_used = 0.0
 
     # ---- what a caller asks ------------------------------------------------
@@ -175,6 +181,7 @@ class LocalRuntime:
             self.spec = spec
             self.context = int(spec.get("context") or self.context or 2048)
             self._error = ""
+            self._cancel.clear()
             self._progress = {"received": 0, "total": 0}
             on_disk = self._weights_ok()
             self._state = "stopped" if on_disk else "absent"
@@ -267,6 +274,10 @@ class LocalRuntime:
     def _progress_from(self, label: str):
         def report(received: int, total: int) -> None:
             with self._lock:
+                if self._cancel.is_set():
+                    # Raised inside the download's own loop, so the file stops arriving
+                    # immediately instead of at the end of a gigabyte.
+                    raise Cancelled("cancelled by the person")
                 self._progress = {"received": received, "total": total}
                 self._note = f"{label}: {received / (1 << 20):.0f} of {total / (1 << 20):.0f} MiB"
         return report
@@ -285,6 +296,7 @@ class LocalRuntime:
                 if not wait:
                     return self.status()
             else:
+                self._cancel.clear()
                 self._state, self._error = "preparing", ""
                 self._prepare_thread = threading.Thread(target=self._prepare_worker, name="continuum-local-prepare",
                                                         daemon=True)
@@ -302,10 +314,58 @@ class LocalRuntime:
             with self._lock:
                 self._state = "stopped"
                 self._note = f"{self.spec['display']} is ready on disk ({self.spec['bytes'] / (1 << 20):.0f} MiB)"
+        except Cancelled:
+            with self._lock:
+                self._state = "stopped" if self._weights_ok() else "absent"
+                self._error = ""
+                self._note = "اتلغى التحميل، والملف الناقص اتشال"
+                self._progress = {"received": 0, "total": 0}
+                self._drop_partial()
+            self._record("local_runtime_cancelled", {"model": self.model_id})
         except Exception as exc:  # noqa: BLE001 - the sentence is the product here
             with self._lock:
                 self._state, self._error = "failed", f"{type(exc).__name__}: {exc}"
             self._record("local_runtime_failed", {"stage": "prepare", "error": self._error})
+
+    def _drop_partial(self) -> None:
+        """The half-file of a download the person stopped. Removed, so the next press starts
+        from nothing instead of resuming bytes nobody can vouch for."""
+        weights = self.weights_path
+        for path in (weights.with_suffix(weights.suffix + ".part"),
+                     weights.with_suffix(weights.suffix + ".rejected")):
+            try:
+                path.unlink()
+            except OSError:
+                pass
+
+    def cancel(self) -> dict:
+        """Stop the download the person started, and leave nothing of it behind.
+
+        The worker is asked, not killed: the progress callback raises at its next tick, the
+        partial file is removed, and the tier goes back to "not on this machine" - the same
+        state the row was in before the press. Cancelling when nothing is downloading is a
+        no-op that answers with the current state, not an error.
+        """
+        with self._lock:
+            if self._state != "preparing":
+                return self.status()
+            self._cancel.set()
+            thread = self._prepare_thread
+        if thread is not None and thread.is_alive():
+            thread.join(20)
+        with self._lock:
+            if self._state == "preparing":
+                # The worker is still inside a hash or a write it cannot interrupt; say so
+                # rather than claim a state the disk does not have.
+                self._note = "بيتوقف…"
+                return self.status()
+            self._state = "stopped" if self._weights_ok() else "absent"
+            self._error = ""
+            self._note = "اتلغى التحميل، والملف الناقص اتشال"
+            self._progress = {"received": 0, "total": 0}
+            self._drop_partial()
+            self._record("local_runtime_cancelled", {"model": self.model_id})
+            return self.status()
 
     # ---- the child ---------------------------------------------------------
     def ensure(self) -> dict:
