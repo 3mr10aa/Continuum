@@ -132,6 +132,20 @@ slint::slint! {
         size: string,
     }
 
+    // One file in the projects folder: its name, its size, and what the file itself
+    // says about itself. A file that will not parse is a row too, with the reason.
+    export struct WRow {
+        name: string,
+        size: string,
+        note: string,
+    }
+
+    // One report the shell has already written: the title it gave itself and when.
+    export struct RRow {
+        title: string,
+        when: string,
+    }
+
     // A sidebar entry: the screen it opens and its name in both languages. Only the
     // five screens that exist are listed. A label with no screen behind it is a button
     // that lies about being reachable, so there are none.
@@ -251,13 +265,18 @@ slint::slint! {
         preferred-width: 1600px;
         preferred-height: 1000px;
         in property <image> bg;
-        // The five screens that exist, in order. Nothing else is on the sidebar.
+        // The nine screens the old interface carries, in its order. About is the ninth
+        // and wears the Info mark, the one the old rail defined and never showed.
         in property <[Tab]> tabs: [
             { screen: 0, ar: "المحادثة", en: "Chat" },
+            { screen: 1, ar: "مساحة العمل", en: "Workspace" },
+            { screen: 2, ar: "النواة", en: "Core" },
+            { screen: 3, ar: "التقارير", en: "Reports" },
             { screen: 4, ar: "المفاتيح", en: "Keys" },
             { screen: 5, ar: "الساحة", en: "Arena" },
             { screen: 6, ar: "السجل", en: "Log" },
             { screen: 7, ar: "الإعدادات", en: "Settings" },
+            { screen: 8, ar: "حول", en: "About" },
         ];
         // The full-window tint is on by default and off only for the frame test that
         // separates a gradient artefact from a surface one (PROTO_NO_OVERLAY=1).
@@ -339,6 +358,26 @@ slint::slint! {
         callback mic();
         callback arena_run(string);
         callback arena_approve();
+        // The workspace: the files in the projects folder, as the folder itself has them.
+        in-out property <[WRow]> workspace-rows;
+        in property <string> workspace-status;
+        // The reports: the files this shell has already written, newest first.
+        in-out property <[RRow]> report-rows;
+        in property <string> report-status;
+        in property <string> report-title;
+        in property <string> report-question;
+        in property <string> report-answer;
+        // About: the version the app is, the updater's own answer, and the two links.
+        in property <string> about-version;
+        in property <string> about-note;
+        in property <string> log-copied;
+        callback workspace_load();
+        callback reports_load();
+        callback report_pick(int);
+        callback about_load();
+        callback about_update();
+        callback open_link(string);
+        callback logs_copy();
         in property <brush> ink: #ffffff;
         in property <brush> dim: #ffffff9e;
 
@@ -353,7 +392,7 @@ slint::slint! {
         // ---- sidebar, right, sized to its nine tabs and the profile chip ----
         Rectangle {
             x: parent.width - 16px - 176px; y: 16px;
-            width: 176px; height: 248px;
+            width: 176px; height: 300px;
             border-radius: 16px;
             background: #0c101696;
             border-width: 1px; border-color: #ffffff1f;
@@ -389,8 +428,11 @@ slint::slint! {
                         clicked => {
                             // the highlight follows the screen, and the screen is the tab
                             root.screen = tab.screen;
+                            if (tab.screen == 1) { root.workspace_load(); }
+                            if (tab.screen == 3) { root.reports_load(); }
                             if (tab.screen == 6) { root.logs_load(); }
                             if (tab.screen == 7) { root.settings_load(); root.local_load(); root.terms_add(""); }
+                            if (tab.screen == 8) { root.about_load(); }
                         }
                     }
                 }
@@ -776,6 +818,152 @@ slint::slint! {
         }
 
         // ---- the log: the engine's own rows, newest first ----
+        // ---- the workspace: the files in the projects folder, as the folder has them ----
+        if root.screen == 1 : Rectangle {
+            x: 0; y: 0; width: parent.width; height: parent.height;
+            background: transparent;
+            Text {
+                x: root.col-x; y: 28px; width: root.col-w;
+                text: root.lang == "en" ? "Workspace" : "مساحة العمل"; color: root.ink; font-size: 15px; horizontal-alignment: right;
+            }
+            Text {
+                x: root.col-x; y: 52px; width: root.col-w;
+                text: root.workspace-status; color: root.dim; font-size: 11px; horizontal-alignment: right; overflow: elide;
+            }
+            ScrollView {
+                x: root.col-x; y: 76px; width: root.col-w; height: parent.height - 116px;
+                VerticalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    for row in root.workspace-rows : Rectangle {
+                        height: 46px;
+                        border-radius: 10px;
+                        background: #0c101696;
+                        border-width: 1px; border-color: #ffffff1f;
+                        Text {
+                            x: 10px; y: 6px; width: parent.width - 20px;
+                            text: row.name + "  " + row.size; color: root.ink; font-size: 12px;
+                            horizontal-alignment: right; overflow: elide;
+                        }
+                        Text {
+                            x: 10px; y: 24px; width: parent.width - 20px;
+                            text: row.note; color: root.dim; font-size: 10.5px;
+                            horizontal-alignment: right; overflow: elide;
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---- the reports: the files this shell has already written, newest first ----
+        if root.screen == 3 : Rectangle {
+            x: 0; y: 0; width: parent.width; height: parent.height;
+            background: transparent;
+            Text {
+                x: root.col-x; y: 28px; width: root.col-w;
+                text: root.lang == "en" ? "Reports" : "التقارير"; color: root.ink; font-size: 15px; horizontal-alignment: right;
+            }
+            Text {
+                x: root.col-x; y: 52px; width: root.col-w;
+                text: root.report-status; color: root.dim; font-size: 11px; horizontal-alignment: right; overflow: elide;
+            }
+            ScrollView {
+                x: root.col-x; y: 76px; width: root.col-w; height: 176px;
+                VerticalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    for row[i] in root.report-rows : Rectangle {
+                        height: 34px;
+                        border-radius: 10px;
+                        background: #0c101696;
+                        border-width: 1px; border-color: #ffffff1f;
+                        Text {
+                            x: 10px; y: 8px; width: parent.width - 130px;
+                            text: row.title; color: root.ink; font-size: 11.5px;
+                            horizontal-alignment: right; overflow: elide;
+                        }
+                        Text {
+                            x: parent.width - 124px; y: 8px; width: 114px;
+                            text: row.when; color: root.dim; font-size: 10.5px;
+                            horizontal-alignment: left; overflow: elide;
+                        }
+                        TouchArea { clicked => { root.report_pick(i); } }
+                    }
+                }
+            }
+            Rectangle {
+                x: root.col-x; y: 264px; width: root.col-w; height: parent.height - 304px;
+                border-radius: 14px;
+                background: #0c101696;
+                border-width: 1px; border-color: #ffffff1f;
+            }
+            ScrollView {
+                x: root.col-x + 12px; y: 276px; width: root.col-w - 24px; height: parent.height - 328px;
+                VerticalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    // the content's width is the flickable's, given here so a wrapped
+                    // Text does not ask the layout for the width the layout gets from it
+                    width: root.col-w - 24px;
+                    Text {
+                        width: parent.width;
+                        text: root.report-title; color: root.ink; font-size: 12.5px;
+                        horizontal-alignment: right; wrap: word-wrap;
+                    }
+                    Text {
+                        width: parent.width;
+                        text: root.report-question; color: root.dim; font-size: 11.5px;
+                        horizontal-alignment: right; wrap: word-wrap;
+                    }
+                    Text {
+                        width: parent.width;
+                        text: root.report-answer; color: root.ink; font-size: 12px;
+                        horizontal-alignment: right; wrap: word-wrap;
+                    }
+                }
+            }
+        }
+
+        // ---- about: the version this app is, the updater's own answer, the two links ----
+        if root.screen == 8 : Rectangle {
+            x: 0; y: 0; width: parent.width; height: parent.height;
+            background: transparent;
+            Text {
+                x: root.col-x; y: 28px; width: root.col-w;
+                text: root.lang == "en" ? "About" : "حول"; color: root.ink; font-size: 15px; horizontal-alignment: right;
+            }
+            Text {
+                x: root.col-x; y: 60px; width: root.col-w;
+                text: root.about-version; color: root.ink; font-size: 13px; horizontal-alignment: right;
+            }
+            Rectangle {
+                x: root.col-x + root.col-w - 150px; y: 92px; width: 150px; height: 32px;
+                border-radius: 10px; background: #ffffff12;
+                border-width: 1px; border-color: #ffffff1f;
+                Text {
+                    width: parent.width; height: parent.height; vertical-alignment: center;
+                    text: root.lang == "en" ? "Check for updates" : "التحقق من التحديث";
+                    color: root.ink; font-size: 11.5px; horizontal-alignment: center;
+                }
+                TouchArea { clicked => { root.about_update(); } }
+            }
+            Text {
+                x: root.col-x; y: 136px; width: root.col-w;
+                text: root.about-note; color: root.dim; font-size: 11px;
+                horizontal-alignment: right; wrap: word-wrap;
+            }
+            Text {
+                x: root.col-x; y: parent.height - 108px; width: root.col-w;
+                text: "github.com/3mr10aa"; color: root.dim; font-size: 11.5px; horizontal-alignment: right;
+                TouchArea { clicked => { root.open_link("https://github.com/3mr10aa"); } }
+            }
+            Text {
+                x: root.col-x; y: parent.height - 84px; width: root.col-w;
+                text: "linkedin.com/in/amr-eg"; color: root.dim; font-size: 11.5px; horizontal-alignment: right;
+                TouchArea { clicked => { root.open_link("https://linkedin.com/in/amr-eg"); } }
+            }
+        }
+
         if root.screen == 6 : Rectangle {
             x: 0; y: 0; width: parent.width; height: parent.height;
             background: transparent;
@@ -786,6 +974,22 @@ slint::slint! {
             Text {
                 x: root.col-x; y: 52px; width: root.col-w;
                 text: root.log-status; color: root.dim; font-size: 11px; horizontal-alignment: right;
+            }
+            // One control for the whole log: the text the page is holding, at once.
+            Rectangle {
+                x: root.col-x; y: 20px; width: 104px; height: 26px;
+                border-radius: 8px; background: #ffffff12;
+                border-width: 1px; border-color: #ffffff1f;
+                Text {
+                    width: parent.width; height: parent.height; vertical-alignment: center;
+                    text: root.lang == "en" ? "Copy all" : "انسخ الكل";
+                    color: root.ink; font-size: 10.5px; horizontal-alignment: center;
+                }
+                TouchArea { clicked => { root.logs_copy(); } }
+            }
+            if root.log-copied != "" : Text {
+                x: root.col-x; y: 52px; width: root.col-w - 120px;
+                text: root.log-copied; color: root.ink; font-size: 10.5px; horizontal-alignment: left;
             }
             Rectangle {
                 x: root.col-x; y: 76px; width: root.col-w; height: parent.height - 116px;
@@ -1247,7 +1451,293 @@ fn reload_keys(ui_weak: slint::Weak<AppWindow>) {
     });
 }
 
+// The clipboard has no API in Slint 1.19, so it goes through the Windows clipboard
+// directly. Nothing is linked at build time that a machine might not have: user32 is
+// always there, and a failure to copy says so instead of pretending.
+#[cfg(windows)]
+mod clip {
+    use std::ffi::c_void;
+    type Hwnd = *mut c_void;
+    #[link(name = "user32")]
+    extern "system" {
+        fn OpenClipboard(h: Hwnd) -> i32;
+        fn EmptyClipboard() -> i32;
+        fn SetClipboardData(fmt: u32, mem: *mut c_void) -> *mut c_void;
+        fn CloseClipboard() -> i32;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GlobalAlloc(flags: u32, bytes: usize) -> *mut c_void;
+        fn GlobalLock(mem: *mut c_void) -> *mut c_void;
+        fn GlobalUnlock(mem: *mut c_void) -> i32;
+    }
+    pub fn copy(text: &str) -> bool {
+        let utf16: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+        let bytes = utf16.len() * 2;
+        unsafe {
+            if OpenClipboard(std::ptr::null_mut()) == 0 {
+                return false;
+            }
+            EmptyClipboard();
+            let mem = GlobalAlloc(0x0042, bytes); // GMEM_MOVEABLE | GMEM_ZEROINIT
+            if mem.is_null() {
+                CloseClipboard();
+                return false;
+            }
+            let dst = GlobalLock(mem) as *mut u16;
+            if dst.is_null() {
+                CloseClipboard();
+                return false;
+            }
+            std::ptr::copy_nonoverlapping(utf16.as_ptr(), dst, utf16.len());
+            GlobalUnlock(mem);
+            let ok = !SetClipboardData(13, mem).is_null(); // CF_UNICODETEXT
+            CloseClipboard();
+            ok
+        }
+    }
+}
+#[cfg(not(windows))]
+mod clip {
+    pub fn copy(_text: &str) -> bool {
+        false
+    }
+}
+
+/// The prefs file the launcher and both interfaces share.
+fn prefs_path() -> std::path::PathBuf {
+    std::path::PathBuf::from(std::env::var("PROTO_PREFS").unwrap_or_default())
+}
+
+/// The folder this shell writes one report into per arena turn, beside the prefs.
+fn reports_dir() -> std::path::PathBuf {
+    prefs_path().with_file_name("reports")
+}
+
+/// The reports already written, newest first: title, when, question, answer. Nothing
+/// here is invented - a report is a file the shell wrote, and a file that will not parse
+/// is named rather than skipped.
+fn reports_rows() -> (Vec<(String, String, String, String)>, String) {
+    let dir = reports_dir();
+    let rd = match std::fs::read_dir(&dir) {
+        Ok(r) => r,
+        Err(_) => return (Vec::new(), trf(format!("مفيش تقارير لسة · {}", dir.display()), format!("no reports yet · {}", dir.display()))),
+    };
+    let mut rows: Vec<(String, String, String, String)> = Vec::new();
+    let mut broken = 0usize;
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.extension().and_then(|x| x.to_str()) != Some("json") {
+            continue;
+        }
+        match std::fs::read_to_string(&p).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) {
+            Some(v) => {
+                let g = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+                let when = g("ts").replace('T', " ");
+                rows.push((g("title"), when.chars().take(16).collect(), g("question"), g("answer")));
+            }
+            None => broken += 1,
+        }
+    }
+    rows.sort_by(|a, b| b.1.cmp(&a.1));
+    let status = if rows.is_empty() {
+        trf(format!("مفيش تقارير لسة · {}", dir.display()), format!("no reports yet · {}", dir.display()))
+    } else if broken > 0 {
+        trf(format!("{} تقرير · و{broken} ملف مش مقروء", rows.len()), format!("{} reports · and {broken} file(s) that would not parse", rows.len()))
+    } else {
+        trf(format!("{} تقرير · {}", rows.len(), dir.display()), format!("{} reports · {}", rows.len(), dir.display()))
+    };
+    (rows, status)
+}
+
+/// The projects folder: the setting wins, then the folder beside the prefs, the same
+/// order the other interface uses, so both show the same files.
+fn projects_dir() -> std::path::PathBuf {
+    if let Ok(p) = std::env::var("PROTO_PROJECTS") {
+        if !p.trim().is_empty() {
+            return std::path::PathBuf::from(p);
+        }
+    }
+    let prefs = std::fs::read_to_string(prefs_path()).ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
+    if let Some(p) = prefs.as_ref().and_then(|v| v.get("projects")).and_then(|x| x.as_str()) {
+        if !p.trim().is_empty() {
+            return std::path::PathBuf::from(p);
+        }
+    }
+    prefs_path().with_file_name("projects")
+}
+
+/// The files in that folder, as the folder has them: name, size, and what the file says
+/// about itself when it parses. A file that will not parse is a row with the reason.
+fn workspace_rows() -> (Vec<(String, String, String)>, String) {
+    let dir = projects_dir();
+    let rd = match std::fs::read_dir(&dir) {
+        Ok(r) => r,
+        Err(_) => return (Vec::new(), trf(format!("المجلد مش موجود: {}", dir.display()), format!("the folder is not there: {}", dir.display()))),
+    };
+    let mut rows: Vec<(String, String, String)> = Vec::new();
+    for e in rd.flatten() {
+        let p = e.path();
+        if !p.is_file() {
+            continue;
+        }
+        let name = p.file_name().and_then(|x| x.to_str()).unwrap_or("").to_string();
+        let size = e.metadata().map(|m| human_size(m.len())).unwrap_or_default();
+        let note = match std::fs::read_to_string(&p).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) {
+            Some(v) => {
+                let n = |k: &str| v.get(k).and_then(|x| x.as_u64());
+                let mut parts: Vec<String> = Vec::new();
+                if let Some(c) = n("elements").or_else(|| n("element_count")) {
+                    parts.push(trf(format!("{c} عنصر"), format!("{c} elements")));
+                }
+                if let Some(l) = n("levels").or_else(|| n("level_count")) {
+                    parts.push(trf(format!("{l} مستوى"), format!("{l} levels")));
+                }
+                if let Some(u) = v.get("units").and_then(|x| x.as_str()) {
+                    if !u.is_empty() {
+                        parts.push(trf(format!("وحدة {u}"), format!("units {u}")));
+                    }
+                }
+                if parts.is_empty() {
+                    trf("ملف JSON مقروء".to_string(), "a JSON file that parses".to_string())
+                } else {
+                    parts.join(" · ")
+                }
+            }
+            None => trf("مش مقروء كـ JSON".to_string(), "not readable as JSON".to_string()),
+        };
+        rows.push((name, size, note));
+        if rows.len() >= 200 {
+            break;
+        }
+    }
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    let status = if rows.is_empty() {
+        trf(format!("مفيش ملفات في {}", dir.display()), format!("no files in {}", dir.display()))
+    } else {
+        trf(format!("{} ملف · {}", rows.len(), dir.display()), format!("{} files · {}", rows.len(), dir.display()))
+    };
+    (rows, status)
+}
+
+/// The version this app is: the payload's own version.txt, read from beside the exe.
+fn about_version() -> String {
+    let exe = std::env::current_exe().ok();
+    let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+    if let Some(d) = exe.as_ref().and_then(|p| p.parent()) {
+        dirs.push(d.to_path_buf());
+        if let Some(up) = d.parent() {
+            dirs.push(up.to_path_buf());
+        }
+    }
+    for d in dirs {
+        if let Ok(t) = std::fs::read_to_string(d.join("version.txt")) {
+            let t = t.trim().to_string();
+            if !t.is_empty() {
+                return format!("Continuum {t}");
+            }
+        }
+    }
+    format!("Continuum {}", env!("CARGO_PKG_VERSION"))
+}
+
+/// The updater's own answer, never a guess: exit 0 is up to date, 10 is a newer
+/// version, 2 is an error, and the updater's own words are carried up as they are.
+fn about_update() -> (i32, String) {
+    let dir = match std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
+        Some(d) => d,
+        None => return (-1, trf("مش لاقي مكان البرنامج".to_string(), "cannot find where the app is".to_string())),
+    };
+    let script = dir.join("update.ps1");
+    if !script.exists() {
+        let up = dir.parent().map(|p| p.join("update.ps1"));
+        let script = match up {
+            Some(p) if p.exists() => p,
+            _ => return (-1, trf(format!("مفيش update.ps1 جنب البرنامج ({})", script.display()), format!("no update.ps1 beside the app ({})", script.display()))),
+        };
+        return run_updater(&script, &dir);
+    }
+    run_updater(&script, &dir)
+}
+
+fn run_updater(script: &std::path::Path, dir: &std::path::Path) -> (i32, String) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let out = std::process::Command::new("powershell")
+            .arg("-NoProfile")
+            .arg("-ExecutionPolicy")
+            .arg("Bypass")
+            .arg("-File")
+            .arg(script)
+            .arg("-AppDir")
+            .arg(dir)
+            .arg("-Check")
+            .arg("-Force")
+            .creation_flags(0x08000000)
+            .output();
+        return match out {
+            Ok(o) => {
+                let code = o.status.code().unwrap_or(-1);
+                let text = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
+                let said = match code {
+                    0 => trf("البرنامج محدّث.".to_string(), "the app is up to date.".to_string()),
+                    10 => trf("في إصدار أحدث على الإنترنت.".to_string(), "a newer version is published.".to_string()),
+                    _ => trf(format!("المحدّث رجع بكود {code}"), format!("the updater returned {code}")),
+                };
+                let detail = if !text.is_empty() { text } else { err };
+                (code, if detail.is_empty() { said } else { format!("{said} {detail}") })
+            }
+            Err(e) => (-1, trf(format!("مش قادر أشغّل المحدّث: {e}"), format!("cannot run the updater: {e}"))),
+        };
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (script, dir);
+        (-1, trf("المحدّث بيشتغل على ويندوز بس".to_string(), "the updater runs on Windows only".to_string()))
+    }
+}
+
+/// A link is opened by the system's own handler, never by a browser this app chooses.
+fn open_link(url: &str) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .creation_flags(0x08000000)
+            .spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    }
+}
+
 fn main() -> Result<(), slint::PlatformError> {
+    // The two pages that read the person's own disk are proved on a real folder before
+    // anyone sees them: PROTO_SELFTEST prints exactly what the page would show, using the
+    // same functions the page calls, and opens no window.
+    if std::env::var("PROTO_SELFTEST").is_ok() {
+        let (wrows, wstatus) = workspace_rows();
+        println!("WORKSPACE dir: {}", projects_dir().display());
+        println!("WORKSPACE status: {wstatus}");
+        for (name, size, note) in &wrows {
+            println!("  {name} | {size} | {note}");
+        }
+        let (rrows, rstatus) = reports_rows();
+        println!("REPORTS dir: {}", reports_dir().display());
+        println!("REPORTS status: {rstatus}");
+        for (title, when, question, answer) in &rrows {
+            println!("  {when} | {title}");
+            println!("     Q: {}", question.chars().take(70).collect::<String>());
+            println!("     A: {}", answer.chars().take(70).collect::<String>());
+        }
+        println!("ABOUT version: {}", about_version());
+        return Ok(());
+    }
     let ui = AppWindow::new()?;
     apply_prefs(&ui);
     if let Ok(img) = slint::Image::load_from_path(std::path::Path::new("/tmp/bg-ref.png")) {
@@ -1667,6 +2157,114 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 ui.set_log_status(status.into());
             });
+        });
+    }
+
+    {
+        // One control for the whole log: the text the page is holding, in one go.
+        let ui_weak = ui.as_weak();
+        ui.on_logs_copy(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut out = String::new();
+            if let Some(vm) = ui.get_logs().as_any().downcast_ref::<slint::VecModel<LogRow>>() {
+                for i in 0..vm.row_count() {
+                    if let Some(r) = vm.row_data(i) {
+                        out.push_str(&format!("{}  {}\n", r.event, r.detail));
+                    }
+                }
+            }
+            let n = out.lines().count();
+            let said = if out.is_empty() {
+                trf("مفيش سطور تنسخ.".to_string(), "there is nothing to copy.".to_string())
+            } else if clip::copy(&out) {
+                trf(format!("اتنسخ {n} سطر"), format!("copied {n} lines"))
+            } else {
+                trf("مش قادر أوصل للـ clipboard".to_string(), "could not reach the clipboard".to_string())
+            };
+            ui.set_log_copied(said.into());
+        });
+    }
+
+    {
+        // The workspace reads the projects folder. It is the local disk, not the engine,
+        // so it is read here and shows exactly what the folder holds - including the
+        // files that will not parse, which are rows with the reason.
+        let ui_weak = ui.as_weak();
+        ui.on_workspace_load(move || {
+            let (rows, status) = workspace_rows();
+            if let Some(ui) = ui_weak.upgrade() {
+                let model: Vec<WRow> = rows.into_iter().map(|(name, size, note)| WRow {
+                    name: name.into(),
+                    size: size.into(),
+                    note: note.into(),
+                }).collect();
+                ui.set_workspace_rows(std::rc::Rc::new(slint::VecModel::from(model)).into());
+                ui.set_workspace_status(status.into());
+            }
+        });
+    }
+
+    {
+        // The reports are the files this shell has already written, one per turn. The
+        // list is the files; opening one shows what that file says.
+        let ui_weak = ui.as_weak();
+        let held: std::rc::Rc<std::cell::RefCell<Vec<(String, String, String, String)>>> =
+            std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let held_for_load = held.clone();
+        ui.on_reports_load(move || {
+            let (rows, status) = reports_rows();
+            *held_for_load.borrow_mut() = rows.clone();
+            if let Some(ui) = ui_weak.upgrade() {
+                let model: Vec<RRow> = rows.into_iter()
+                    .map(|(title, when, _, _)| RRow { title: title.into(), when: when.into() })
+                    .collect();
+                ui.set_report_rows(std::rc::Rc::new(slint::VecModel::from(model)).into());
+                ui.set_report_status(status.into());
+                ui.set_report_title("".into());
+                ui.set_report_question("".into());
+                ui.set_report_answer("".into());
+            }
+        });
+        let held_for_pick = held.clone();
+        let ui_weak = ui.as_weak();
+        ui.on_report_pick(move |i: i32| {
+            if i < 0 {
+                return;
+            }
+            let picked = held_for_pick.borrow().get(i as usize).cloned();
+            if let (Some((title, _when, question, answer)), Some(ui)) = (picked, ui_weak.upgrade()) {
+                ui.set_report_title(title.into());
+                ui.set_report_question(question.into());
+                ui.set_report_answer(answer.into());
+            }
+        });
+    }
+
+    {
+        // About: the version the payload carries, the updater's own answer, the links.
+        let ui_weak = ui.as_weak();
+        ui.on_about_load(move || {
+            let v = about_version();
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_about_version(v.into());
+                ui.set_about_note("".into());
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_about_update(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_about_note(tr("بسأل المحدّث…", "Asking the updater…").into());
+            }
+            off(ui_weak.clone(), about_update, |ui, (_code, said)| {
+                ui.set_about_note(said.into());
+            });
+        });
+    }
+    {
+        ui.on_open_link(move |url: slint::SharedString| {
+            open_link(&url.to_string());
         });
     }
 
