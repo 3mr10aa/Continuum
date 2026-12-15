@@ -2043,6 +2043,11 @@ fn main() -> Result<(), slint::PlatformError> {
             println!("     A: {}", answer.chars().take(70).collect::<String>());
         }
         println!("ABOUT version: {}", about_version());
+        // The picker's rows, in the order the capsule shows them: the agreed models
+        // first, then the keyless chain, then the provider models.
+        for row in provider_models() {
+            println!("PICK {} | {} | kind={} provider={}", row.label, row.sub, row.kind, row.provider);
+        }
         // The card's line, for every state the engine can report, built from the engine's
         // own numbers rather than from its English note.
         for (name, v) in [
@@ -2165,6 +2170,25 @@ fn main() -> Result<(), slint::PlatformError> {
             ui.set_chips(std::rc::Rc::new(slint::VecModel::from(Vec::<Chip>::new())).into());
             ui.set_attach_note("".into());
         }
+        // Read on the UI thread, at the moment of the press.
+        let chosen_for_send: Option<serde_json::Value> = {
+            let (kind, provider, model, base) = match ui_weak.upgrade() {
+                Some(ui) => (ui.get_chosen_kind().to_string(), ui.get_chosen_provider().to_string(),
+                             ui.get_chosen_model().to_string(), ui.get_chosen_base().to_string()),
+                None => (String::new(), String::new(), String::new(), String::new()),
+            };
+            match kind.as_str() {
+                "named" if !model.is_empty() => Some(serde_json::json!({
+                    "provider": provider, "model": model, "base_url": base,
+                })),
+                "local" if !model.is_empty() => Some(serde_json::json!({
+                    "provider": "continuum-local", "model": model, "base_url": "",
+                })),
+                // automatic, default and the keyless row all leave the choice to the
+                // engine, which is where the rule lives.
+                _ => None,
+            }
+        };
         let tx = tx.clone();
         let ui_for_status = ui_weak.clone();
         std::thread::spawn(move || {
@@ -2179,7 +2203,11 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 });
             };
-            let out = ask_engine_with(&t, None, &going, Some(&say));
+            // The picker's choice is the person's, and it goes with the message. It used
+            // to be read into properties and then dropped: every message went out on the
+            // engine's automatic choice no matter what the capsule said.
+            let chosen = chosen_for_send.clone();
+            let out = ask_engine_with(&t, chosen.as_ref(), &going, Some(&say));
             let _ = tx.send(out);
         });
     });
@@ -3663,6 +3691,54 @@ fn arabic_reason(code: &str) -> &'static str {
 /// menu shows what the engine will actually accept.
 fn provider_models() -> Vec<ModelRow> {
     let mut out = Vec::new();
+    // The models Amr settled on come first, and they read their state from the engine:
+    // the two local tiers, then the keyless chain as one row that names what it tries.
+    // They were only in Settings before, so the picker offered everything except the
+    // models the product is actually built around.
+    if let Ok((200, v)) = http("GET", "/v1/local", None) {
+        if let Some(models) = v.as_ref().and_then(|x| x.get("local")).and_then(|l| l.get("models")).and_then(|x| x.as_array()) {
+            for m in models {
+                let id = m.get("id").and_then(|x| x.as_str()).unwrap_or("");
+                if id.is_empty() {
+                    continue;
+                }
+                let display = m.get("display").and_then(|x| x.as_str()).unwrap_or(id);
+                let mib = m.get("mib").and_then(|x| x.as_u64()).unwrap_or(0);
+                let selected = m.get("selected").and_then(|x| x.as_bool()).unwrap_or(false);
+                let on_disk = m.get("weights_present").and_then(|x| x.as_bool()).unwrap_or(false);
+                let tier = m.get("tier_ar").and_then(|x| x.as_str())
+                    .or_else(|| m.get("tier_en").and_then(|x| x.as_str())).unwrap_or("");
+                let where_ = if on_disk {
+                    trf(format!("محلي · على الجهاز · {mib} ميجا"), format!("local · on disk · {mib} MiB"))
+                } else {
+                    trf(format!("محلي · بيتحمّل لما تختاره · {mib} ميجا"), format!("local · downloads when chosen · {mib} MiB"))
+                };
+                let sub = if tier.is_empty() { where_ } else { format!("{tier} · {where_}") };
+                out.push(ModelRow {
+                    label: if selected {
+                        trf(format!("{display} · مختار"), format!("{display} · selected")).into()
+                    } else {
+                        display.to_string().into()
+                    },
+                    sub: sub.into(),
+                    provider: "continuum-local".into(),
+                    model: id.to_string().into(),
+                    base: "".into(),
+                    kind: "local".into(),
+                });
+            }
+        }
+    }
+    // One row for the chain that answers with no key at all. Choosing it is choosing the
+    // engine's rule, not a model: the engine tries them in its own order.
+    out.push(ModelRow {
+        label: tr("بلا مفتاح · Free.ai ← Kilo ← Pollinations", "no key · Free.ai → Kilo → Pollinations").into(),
+        sub: tr("المحرّك بيجرّبهم بالترتيب لما مفيش مفتاح", "the engine tries them in order when no key answers").into(),
+        provider: "".into(),
+        model: "".into(),
+        base: "".into(),
+        kind: "keyless".into(),
+    });
     let Ok((code, v)) = http("GET", "/v1/providers", None) else { return out };
     if code != 200 {
         return out;
