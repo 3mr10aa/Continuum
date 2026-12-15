@@ -74,7 +74,11 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 ; Never listed here, and therefore never touched by an update or an uninstall:
 ;   {app}\data       the person's settings, keys, session, logs
 ;   {app}\workspace  the person's files
-;   {app}\models     the speech model, downloaded once, 574 MB
+;   {app}\models     the speech models. The model ships inside this installer and is named
+;                    after its own sha256, so onlyifdoesntexist leaves an unchanged one alone
+;                    on an update and a changed one arrives under a new name. A superseded
+;                    model file stays on disk: deleting it is the owner's decision, not this
+;                    installer's.
 ;   {app}\updates    the downloaded setup and its log
 Type: filesandordirs; Name: "{app}\shell"
 Type: filesandordirs; Name: "{app}\py"
@@ -100,7 +104,7 @@ Source: "..\package\workspace\*"; DestDir: "{app}\workspace"; Flags: recursesubd
 ; The speech model. It is already quantised, and quantised weights do not compress: running
 ; lzma2/max over 574 MB of them costs minutes of build time to save a few megabytes. Its own
 ; stream also means Setup can reach it without decompressing everything before it.
-Source: "..\package\models\*"; DestDir: "{app}\models"; Flags: recursesubdirs createallsubdirs skipifsourcedoesntexist solidbreak nocompression
+Source: "..\package\models\*"; DestDir: "{app}\models"; Flags: recursesubdirs createallsubdirs skipifsourcedoesntexist solidbreak nocompression onlyifdoesntexist
 ; The licence and the record of what is inside travel with the program, so a person who keeps
 ; the folder keeps the terms with it.
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion

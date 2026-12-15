@@ -56,6 +56,13 @@ env:
   CARGO_TERM_COLOR: always
   LIBCLANG_PATH: C:\Program Files\LLVM\bin
   PY_VER: 3.12.10
+  # The shipped model's identity is in its own filename: the first 12 hex of its sha256.
+  # That is what makes an update cheap and a change visible. A model that did not change is
+  # already on disk under the same name, so the installer leaves it alone (onlyifdoesntexist
+  # in the .iss); a model that changed arrives once, under a new name.
+  VOICE_MODEL_FILE: ggml-large-v3-turbo-q5_0-394221709cd5.bin
+  VOICE_MODEL_BYTES: '574041195'
+  VOICE_MODEL_SHA256: 394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2
 
 jobs:
   # ---------------------------------------------------------------------------------------
@@ -489,8 +496,13 @@ jobs:
             Write-Host 'fetching the 574 MB model (once per cache key)'
             Invoke-WebRequest -UseBasicParsing -Uri 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin' -OutFile $model
           }
-          $modelBytes  = 574041195
-          $modelSha256 = '394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2'
+          $modelBytes  = [int64]$env:VOICE_MODEL_BYTES
+          $modelSha256 = $env:VOICE_MODEL_SHA256
+          $modelFile   = $env:VOICE_MODEL_FILE
+          $stem = [System.IO.Path]::GetFileNameWithoutExtension($modelFile)
+          if ($stem.Split('-')[-1] -ne $modelSha256.Substring(0,12)) {
+            throw "the shipped model's filename does not carry the first 12 hex of its sha256: $modelFile vs $modelSha256"
+          }
           $got = (Get-Item $model).Length
           if ($got -ne $modelBytes) { throw "the model is $got bytes, the pinned size is $modelBytes" }
           $h = (Get-FileHash $model -Algorithm SHA256).Hash.ToLower()
@@ -519,7 +531,7 @@ jobs:
           # The model, where the installer already puts models and the updater already leaves
           # alone.
           New-Item -ItemType Directory -Force -Path 'package/models' | Out-Null
-          Copy-Item $model 'package/models/ggml-large-v3-turbo-q5_0.bin' -Force
+          Copy-Item $model (Join-Path 'package/models' $modelFile) -Force
 
           # The registry line the engine reads. A relative file is resolved beside the
           # registry file, so ../models is {app}\models seen from {app}\data, and the pair
@@ -530,7 +542,7 @@ jobs:
                 id        = 'whisper-large-v3-turbo-q5_0'
                 label     = 'Whisper large-v3-turbo q5_0'
                 backend   = 'whisper-ggml'
-                file      = '../models/ggml-large-v3-turbo-q5_0.bin'
+                file      = "../models/$modelFile"
                 bytes     = $modelBytes
                 sha256    = $modelSha256
                 languages = @('ar','en')
@@ -549,8 +561,8 @@ jobs:
           $vsize = [math]::Round((Get-ChildItem $voice -File | Measure-Object Length -Sum).Sum / 1MB, 1)
           $lines = @(
             "voice runner: $($want.Count) files, $vsize MB, whisper-cli.exe sha256 $cliSha",
-            "voice model: package/models/ggml-large-v3-turbo-q5_0.bin, 547.4 MB, sha256 $modelSha256",
-            "registry: package/data/voice_models.json names ../models/ggml-large-v3-turbo-q5_0.bin at $modelBytes bytes"
+            "voice model: package/models/$modelFile, $([math]::Round($modelBytes/1MB,1)) MB, sha256 $modelSha256",
+            "registry: package/data/voice_models.json names ../models/$modelFile at $modelBytes bytes"
           )
           $lines | ForEach-Object { Write-Host $_; $_ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
 
@@ -611,12 +623,12 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           # This runs the bytes that are about to be packed: package\voice\whisper-cli.exe
-          # against package\models\ggml-large-v3-turbo-q5_0.bin. Nothing is fetched here.
+          # against the packaged model, whatever its versioned filename says. Nothing is fetched here.
           # A dependency missing from package\voice shows up as this check failing, before
           # the installer is built rather than on Amr's machine.
           $app = (Resolve-Path 'package').Path
           $cli = Join-Path $app 'voice\whisper-cli.exe'
-          $model = Join-Path $app 'models\ggml-large-v3-turbo-q5_0.bin'
+          $model = Join-Path $app "models\$env:VOICE_MODEL_FILE"
           foreach ($f in @($cli, $model)) { if (-not (Test-Path $f)) { throw "the payload has no $f" } }
           $clip = Join-Path $env:RUNNER_TEMP 'jfk.wav'
           $env:CONTINUUM_PY = Join-Path $app 'py\python.exe'
@@ -663,15 +675,16 @@ jobs:
           # that names that file at that size. A check that guards the old state is worse
           # than no check, so it fails on a second model, on a size that drifted, and on a
           # registry that points somewhere the model is not.
-          $modelBytes  = 574041195
-          $modelSha256 = '394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2'
+          $modelBytes  = [int64]$env:VOICE_MODEL_BYTES
+          $modelSha256 = $env:VOICE_MODEL_SHA256
+          $modelFile   = $env:VOICE_MODEL_FILE
           $models = @(Get-ChildItem 'package/models' -Recurse -File -ErrorAction SilentlyContinue)
           if ($models.Count -ne 1) {
             $list = ($models | ForEach-Object { "  $($_.Name)  $([math]::Round($_.Length / 1MB, 1)) MB" }) -join "`n"
             throw "package/models must carry exactly the one shipped model: found $($models.Count)`n$list"
           }
           $m = $models[0]
-          if ($m.Name -ne 'ggml-large-v3-turbo-q5_0.bin') { throw "package/models carries $($m.Name)" }
+          if ($m.Name -ne $modelFile) { throw "package/models carries $($m.Name), not the versioned name $modelFile" }
           if ($m.Length -ne $modelBytes) { throw "the shipped model is $($m.Length) bytes, not $modelBytes" }
           $h = (Get-FileHash $m.FullName -Algorithm SHA256).Hash.ToLower()
           if ($h -ne $modelSha256) { throw "the shipped model's sha256 is $h, not $modelSha256" }
@@ -679,8 +692,15 @@ jobs:
             if (-not (Test-Path (Join-Path 'package' $rel))) { throw "the payload is missing $rel" }
           }
           $reg = Get-Content 'package/data/voice_models.json' -Raw | ConvertFrom-Json
-          $entry = @($reg.models) | Where-Object { $_.id } | Select-Object -First 1
-          if (-not $entry) { throw 'the registry names no model' }
+          # The registry is a list, not a single slot: the tier picker adds entries to it and
+          # voice.py's pick() already chooses among them by language. What this asserts is that
+          # every line in it is well formed and that the shipped model is the one it names.
+          $entries = @(@($reg.models) | Where-Object { $_.id })
+          if ($entries.Count -lt 1) { throw 'the registry names no model' }
+          foreach ($e in $entries) {
+            if (-not $e.file -or -not $e.backend) { throw "registry entry $($e.id) has no file or no backend" }
+          }
+          $entry = $entries[0]
           if ($entry.backend -ne 'whisper-ggml') { throw "the registry's backend is $($entry.backend)" }
           if ([int64]$entry.bytes -ne $m.Length) { throw "the registry says $($entry.bytes) bytes, the shipped file is $($m.Length)" }
           if ($entry.sha256 -ne $h) { throw "the registry's sha256 does not match the shipped file" }
@@ -876,11 +896,11 @@ jobs:
           $session = Join-Path $data 'session.json'
           Remove-Item $session -Force -ErrorAction SilentlyContinue
           foreach ($rel in @('voice\whisper-cli.exe','voice\whisper.dll','voice\ggml.dll','voice\ggml-base.dll',
-                             'models\ggml-large-v3-turbo-q5_0.bin','data\voice_models.json','LICENSE','NOTICE','CREDITS.md')) {
+                             "models\$env:VOICE_MODEL_FILE",'data\voice_models.json','LICENSE','NOTICE','CREDITS.md')) {
             if (-not (Test-Path (Join-Path $dir $rel))) { throw "the installed folder is missing $rel" }
           }
-          $installedModel = (Get-Item (Join-Path $dir 'models\ggml-large-v3-turbo-q5_0.bin')).Length
-          if ($installedModel -ne 574041195) { throw "the installed model is $installedModel bytes, not 574041195" }
+          $installedModel = (Get-Item (Join-Path $dir "models\$env:VOICE_MODEL_FILE")).Length
+          if ($installedModel -ne [int64]$env:VOICE_MODEL_BYTES) { throw "the installed model is $installedModel bytes, not $env:VOICE_MODEL_BYTES" }
           $env:CONTINUUM_DATA_DIR             = $data
           $env:CONTINUUM_API_SESSION_PATH     = $session
           $env:CONTINUUM_KEY_STORE_DIR        = Join-Path $data 'secrets'
