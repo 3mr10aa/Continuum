@@ -178,9 +178,13 @@ class LocalRuntime:
             self._progress = {"received": 0, "total": 0}
             on_disk = self._weights_ok()
             self._state = "stopped" if on_disk else "absent"
-            self._note = (f"{spec['display']} is ready on disk ({int(spec['bytes']) / (1 << 20):.0f} MiB)"
+            # The card prints this line as it is, so it is the product's own language: the
+            # interface is Arabic, and an English sentence in a Settings row is the defect
+            # Amr named on 15 Dec. The model's own name stays Latin because it is a file name.
+            mib = int(spec["bytes"]) / (1 << 20)
+            self._note = (f"{spec['display']} جاهز على القرص ({mib:.0f} ميجا)"
                           if on_disk else
-                          f"{spec['display']} is not on this machine yet; it downloads when it is chosen")
+                          f"{spec['display']} مش على الجهاز لسه؛ بيتحمّل لما تختاره")
             self._write_state()
             self._record("local_model_selected", {"model": model_id, "downloaded": on_disk})
             return self.status()

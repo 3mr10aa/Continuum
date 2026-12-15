@@ -490,7 +490,7 @@ class TierChoiceTests(unittest.TestCase):
         status = runtime.select("qwen3-1.7b-q4_k_m")
         self.assertEqual(status["state"], "absent")
         self.assertFalse(status["weights_present"])
-        self.assertIn("downloads when it is chosen", status["note"])
+        self.assertIn("بيتحمّل لما تختاره", status["note"])   # the card prints this line as it is
 
     def test_a_download_in_flight_is_not_abandoned_by_a_selection(self):
         runtime = LocalRuntime(models_dir=self.root / "models", llama_dir=self.root / "llama",

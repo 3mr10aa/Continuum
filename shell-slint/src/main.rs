@@ -1736,6 +1736,17 @@ fn main() -> Result<(), slint::PlatformError> {
             println!("     A: {}", answer.chars().take(70).collect::<String>());
         }
         println!("ABOUT version: {}", about_version());
+        // The card's line, for every state the engine can report, built from the engine's
+        // own numbers rather than from its English note.
+        for (name, v) in [
+            ("preparing", serde_json::json!({"state":"preparing","display":"Qwen3 1.7B","progress":{"received":220200960,"total":1107296256}})),
+            ("absent", serde_json::json!({"state":"absent","display":"Qwen3 1.7B","weights_bytes":1107296256,"weights_present":false})),
+            ("stopped", serde_json::json!({"state":"stopped","display":"Qwen3 1.7B","weights_bytes":396361728,"weights_present":true})),
+            ("ready", serde_json::json!({"state":"ready","display":"Qwen3 0.6B"})),
+            ("failed", serde_json::json!({"state":"failed","display":"Qwen3 1.7B","error":"HTTP 404 from the mirror"})),
+        ] {
+            println!("LOCAL [{name}] {}", local_said(Some(&v)));
+        }
         return Ok(());
     }
     let ui = AppWindow::new()?;
@@ -3248,19 +3259,54 @@ fn provider_models() -> Vec<ModelRow> {
 /// The engine's own line about the local model, and its state. The error wins when there
 /// is one: a download that stopped must not read like a download that is going, and the
 /// card shows the engine's words, not this screen's guess about them.
+/// The card's line, in the product's own language. The engine's note is an English
+/// sentence written for logs and tests, and the Settings row is Arabic - so the sentence
+/// is built here from the engine's own numbers, and the engine's words are carried up
+/// only when it is reporting a failure, which is its fact and not a sentence we author.
+fn local_said(local: Option<&serde_json::Value>) -> String {
+    let get = |k: &str| local.and_then(|l| l.get(k));
+    let state = get("state").and_then(|x| x.as_str()).unwrap_or("");
+    let error = get("error").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+    if !error.is_empty() {
+        return trf(format!("التحميل وقف: {error}"), format!("the download stopped: {error}"));
+    }
+    let mib = |n: u64| n / (1 << 20);
+    let received = get("progress").and_then(|p| p.get("received")).and_then(|x| x.as_u64()).unwrap_or(0);
+    let total = get("progress").and_then(|p| p.get("total")).and_then(|x| x.as_u64()).unwrap_or(0);
+    let display = get("display").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let weights = get("weights_bytes").and_then(|x| x.as_u64()).unwrap_or(0);
+    let present = get("weights_present").and_then(|x| x.as_bool()).unwrap_or(false);
+    match state {
+        "preparing" if total > 0 =>
+            trf(format!("بيتحمّل: {} من {} ميجا", mib(received), mib(total)),
+                format!("downloading: {} of {} MiB", mib(received), mib(total))),
+        "preparing" =>
+            tr("بيتحمّل…", "downloading…"),
+        "ready" =>
+            trf(format!("{display} شغّال على الجهاز"), format!("{display} is running on this machine")),
+        "starting" =>
+            tr("الموديل بيقوم…", "the model is starting…"),
+        "failed" =>
+            tr("الموديل وقف بعد ما اشتغل", "the model stopped after it had started"),
+        "stopped" if present =>
+            trf(format!("{display} جاهز على القرص ({} ميجا)", mib(weights)),
+                format!("{display} is ready on disk ({} MiB)", mib(weights))),
+        "absent" =>
+            trf(format!("{display} مش على الجهاز لسه؛ بيتحمّل لما تختاره"),
+                format!("{display} is not on this machine yet; it downloads when it is chosen")),
+        _ => get("note").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+    }
+}
+
 fn local_line() -> (String, String) {
     let Ok((200, v)) = http("GET", "/v1/local", None) else {
         return (String::new(), tr("مفيش اتصال بالمحرّك", "no connection to the engine").to_string());
     };
     let local = v.as_ref().and_then(|x| x.get("local"));
     let state = local.and_then(|l| l.get("state")).and_then(|x| x.as_str()).unwrap_or("").to_string();
-    let error = local.and_then(|l| l.get("error")).and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
-    let note = local.and_then(|l| l.get("note")).and_then(|x| x.as_str()).unwrap_or("").to_string();
-    if error.is_empty() {
-        (state, note)
-    } else {
-        (state, trf(format!("التحميل وقف: {error}"), format!("the download stopped: {error}")))
-    }
+    // The engine's English note is not what the card prints: the sentence is built from
+    // its own numbers, and its words are kept for the failure case only.
+    (state, local_said(local))
 }
 
 fn local_tiers() -> (Vec<TierRow>, String) {
@@ -3271,11 +3317,8 @@ fn local_tiers() -> (Vec<TierRow>, String) {
         return (Vec::new(), trf(format!("المحرّك رد ({code})"), format!("the engine answered ({code})")));
     }
     let local = v.as_ref().and_then(|x| x.get("local"));
-    let note = local
-        .and_then(|l| l.get("note"))
-        .and_then(|x| x.as_str())
-        .unwrap_or("")
-        .to_string();
+    // The status line is the card's own Arabic sentence, built from the engine's numbers.
+    let note = local_said(local);
     let mut rows = Vec::new();
     if let Some(models) = local.and_then(|l| l.get("models")).and_then(|x| x.as_array()) {
         for m in models {
