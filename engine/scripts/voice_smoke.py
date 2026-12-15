@@ -7,7 +7,7 @@ that are in the clip.
 
 Usage: python3 voice_smoke.py <model.bin> <clip.wav> <expected-substring> [binary]
 """
-import json, os, subprocess, sys, tempfile, time, urllib.request
+import base64, json, os, subprocess, sys, tempfile, time, urllib.error, urllib.request
 from pathlib import Path
 
 def main() -> int:
@@ -59,13 +59,23 @@ def main() -> int:
         if not session.exists():
             print("ENGINE DID NOT START"); print((proc.stdout.read() or b"")[-2000:].decode("utf-8", "replace")); return 1
         info = json.loads(session.read_text())
+        # The same body the window sends: the clip base64 inside JSON, not raw bytes.
+        # A raw WAV gets "Request body is not valid JSON", which looks like a model fault
+        # and is not one.
+        payload = json.dumps({"audio_b64": base64.b64encode(clip.read_bytes()).decode(),
+                              "language": "auto"}).encode()
         req = urllib.request.Request(
             f"http://127.0.0.1:{info['port']}/v1/audio/transcribe",
-            data=clip.read_bytes(),
-            headers={"Authorization": f"Bearer {info['token']}", "Content-Type": "audio/wav"})
+            data=payload,
+            headers={"Authorization": f"Bearer {info['token']}",
+                     "Content-Type": "application/json"})
         started = time.time()
-        with urllib.request.urlopen(req, timeout=600) as r:
-            body = json.loads(r.read())
+        try:
+            with urllib.request.urlopen(req, timeout=600) as r:
+                body = json.loads(r.read())
+        except urllib.error.HTTPError as exc:
+            print(f"HTTP {exc.code}: {exc.read().decode('utf-8', 'replace')[:600]}")
+            raise
         text = body.get("text") or ""
         print(f"TRANSCRIPT ({time.time() - started:.1f}s): {text!r}")
         print(f"MODEL {body.get('model')} BACKEND {body.get('backend')} LANG {body.get('language')}")
