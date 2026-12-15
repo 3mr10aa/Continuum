@@ -24,10 +24,39 @@ import time
 from pathlib import Path
 
 from .fetch import ArtefactError, download, extract
-from .manifest import DEFAULT_MODEL, LLAMA_BUILD, LLAMA_RELEASE, asset_for_this_platform, model_spec
+from .manifest import (DEFAULT_MODEL, LLAMA_BUILD, LLAMA_RELEASE, MODELS,
+                       asset_for_this_platform, model_rows, model_spec)
 
 LOCAL_PROVIDER_ID = "continuum-local"
 LOCAL_PROVIDER_NAME = "Continuum Local (no key)"
+
+
+def choice_path(models_dir) -> Path:
+    """Where the chosen tier is kept: beside the runtime's own state, not among the weights."""
+    return Path(models_dir).parent / "local_runtime" / "choice.json"
+
+
+def read_choice(models_dir, default: str = DEFAULT_MODEL) -> str:
+    """The tier this machine chose, or the default when nothing valid was ever chosen.
+
+    A choice naming a model this build does not pin is not a reason to refuse to start the
+    engine: the app falls back to the default and the screen shows which one is loaded.
+    """
+    try:
+        data = json.loads(choice_path(models_dir).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return default
+    model = str(data.get("model") or "")
+    return model if model in MODELS else default
+
+
+def write_choice(models_dir, model_id: str) -> None:
+    """Remember the choice across restarts, written whole or not at all."""
+    path = choice_path(models_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"model": model_id}), encoding="utf-8")
+    tmp.replace(path)
 
 
 def _default_threads() -> int:
@@ -118,6 +147,44 @@ class LocalRuntime:
     def touch(self) -> None:
         self._last_used = time.time()
 
+    def available(self) -> list[dict]:
+        """Every tier this build can run, and which of them is on this machine already.
+
+        The screen reads this instead of keeping its own list: there is one place a model is
+        pinned, and one place the person picks from.
+        """
+        return model_rows(self.models_dir, self.model_id)
+
+    def select(self, model_id: str) -> dict:
+        """Point the runtime at another tier and say what the machine still needs.
+
+        One child holds one set of weights, so a server that is up is stopped first: the next
+        question starts the chosen model. A download already in flight is not abandoned
+        halfway - two weights files arriving at once is two 400 MiB writes and a state
+        nobody can read, so the person is told to let it finish instead.
+        """
+        spec = model_spec(model_id)  # an unknown id raises with the list of the ones that exist
+        with self._lock:
+            if self._state == "preparing":
+                raise RuntimeError("the model that is downloading has to finish first")
+            if model_id == self.model_id:
+                return self.status()
+        self.stop()  # a running server holds the old weights
+        with self._lock:
+            self.model_id = model_id
+            self.spec = spec
+            self.context = int(spec.get("context") or self.context or 2048)
+            self._error = ""
+            self._progress = {"received": 0, "total": 0}
+            on_disk = self._weights_ok()
+            self._state = "stopped" if on_disk else "absent"
+            self._note = (f"{spec['display']} is ready on disk ({int(spec['bytes']) / (1 << 20):.0f} MiB)"
+                          if on_disk else
+                          f"{spec['display']} is not on this machine yet; it downloads when it is chosen")
+            self._write_state()
+            self._record("local_model_selected", {"model": model_id, "downloaded": on_disk})
+            return self.status()
+
     def status(self) -> dict:
         with self._lock:
             return {
@@ -134,6 +201,7 @@ class LocalRuntime:
                 "weights_path": str(self.weights_path),
                 "weights_present": self.weights_path.exists(),
                 "binary": self.binary_path or "",
+                "models": self.available(),
                 "progress": dict(self._progress),
                 "error": self._error,
                 "note": self._note,

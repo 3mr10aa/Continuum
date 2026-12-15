@@ -13,6 +13,8 @@ GPU, which is the promise the local route makes.
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 LLAMA_BUILD = "b13269"
 LLAMA_RELEASE = "https://github.com/ggml-org/llama.cpp/releases/download/{build}/{asset}"
 
@@ -43,6 +45,7 @@ MODELS: dict[str, dict] = {
         "display": "Qwen3 0.6B",
         "params": "0.6B",
         "quant": "Q4_K_M",
+        "tier": "amateur",
         "url": "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf",
         "file": "Qwen3-0.6B-Q4_K_M.gguf",
         "bytes": 396705472,
@@ -57,6 +60,7 @@ MODELS: dict[str, dict] = {
         "display": "Qwen3 1.7B",
         "params": "1.7B",
         "quant": "Q4_K_M",
+        "tier": "professional",
         "url": "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf",
         "file": "Qwen3-1.7B-Q4_K_M.gguf",
         "bytes": 1107409472,
@@ -70,6 +74,54 @@ MODELS: dict[str, dict] = {
 }
 
 DEFAULT_MODEL = "qwen3-0.6b-q4_k_m"
+
+# What the picker calls each tier, in the order it shows them. The id is what the engine
+# stores and the manifest pins; these two labels are what the screen says. A model whose
+# tier has no label yet still appears - under its own display name - because a model the
+# engine can run is a choice the person is allowed to see, not a secret.
+TIER_LABELS: dict[str, dict] = {
+    "amateur": {"ar": "مبتدئ", "en": "Amateur"},
+    "professional": {"ar": "محترف", "en": "Professional"},
+}
+
+
+def model_rows(models_dir: Path | None = None, selected: str = DEFAULT_MODEL) -> list[dict]:
+    """Every tier this build can run: what it costs, and whether it is on this machine.
+
+    The screen is built from this list and from nothing else, so a bigger model is one new
+    entry in MODELS: it then appears in the same list, says its own size in bytes and MiB,
+    and downloads when it is chosen. No screen has to learn about it.
+
+    `downloaded` is the size check the runtime itself trusts on the fast path - the sha256
+    is verified once, when the file is written, not on every poll of this list.
+    """
+    rows: list[dict] = []
+    for model_id, spec in MODELS.items():
+        present = False
+        if models_dir is not None:
+            path = Path(models_dir) / str(spec["file"])
+            try:
+                present = path.exists() and path.stat().st_size == int(spec["bytes"])
+            except OSError:
+                present = False
+        labels = TIER_LABELS.get(str(spec.get("tier", "")), {})
+        size = int(spec.get("bytes") or 0)
+        rows.append({
+            "id": model_id,
+            "tier": str(spec.get("tier", "")),
+            "tier_ar": labels.get("ar", ""),
+            "tier_en": labels.get("en", ""),
+            "display": spec.get("display", model_id),
+            "params": spec.get("params", ""),
+            "quant": spec.get("quant", ""),
+            "bytes": size,
+            "mib": round(size / (1 << 20)),
+            "downloaded": present,
+            "selected": model_id == selected,
+            "measured": spec.get("measured", {}),
+            "note": spec.get("note", ""),
+        })
+    return rows
 
 # The one system line the local route sends. Not the English formatting contract the hosted
 # models get: measured on the test box, that contract pushed the 0.6B into a degenerate reply

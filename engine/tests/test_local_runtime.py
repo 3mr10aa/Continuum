@@ -113,6 +113,20 @@ class FakeRuntime:
         self.prepared = 0
         self.ensure_calls = 0
         self.progress = {"received": 40 << 20, "total": 396705472}
+        self.models_dir = Path(tempfile.mkdtemp()) / "models"
+        self.spec = {"display": "Qwen3 0.6B", "params": "0.6B", "bytes": 396705472,
+                     "file": "Qwen3-0.6B-Q4_K_M.gguf", "url": "https://example.invalid/w.gguf"}
+        self.weights_path = self.models_dir / self.spec["file"]
+
+    def available(self):
+        return [{"id": self.model_id, "tier": "amateur", "tier_ar": "مبتدئ", "tier_en": "Amateur",
+                 "display": self.spec["display"], "params": self.spec["params"], "quant": "Q4_K_M",
+                 "bytes": self.spec["bytes"], "mib": 378, "downloaded": self.artifacts,
+                 "selected": True, "measured": {}, "note": ""}]
+
+    def select(self, model_id):
+        self.model_id = model_id
+        return self.status()
 
     def status(self):
         return {"state": self.state, "model": self.model_id, "base_url": self.base_url_value,
@@ -400,3 +414,168 @@ def test_the_local_system_prompt_is_the_one_that_was_measured_to_answer():
 
     assert LOCAL_SYSTEM_PROMPT == "أجب بالعربية.", LOCAL_SYSTEM_PROMPT
     assert "باختصار" not in LOCAL_SYSTEM_PROMPT, LOCAL_SYSTEM_PROMPT
+
+
+class TierChoiceTests(unittest.TestCase):
+    """The picker is the manifest's own list, not a copy of it kept in a screen.
+
+    What these hold: every pinned tier appears with its real size and its measured numbers,
+    a choice survives a restart, and choosing a tier moves the runtime onto that tier's own
+    weights - it never keeps answering from the file that was there before.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_the_picker_lists_every_pinned_tier_with_its_cost_and_what_is_on_disk(self):
+        from continuum_mcp.local_runtime.manifest import model_rows
+
+        models = self.root / "models"
+        models.mkdir()
+        with open(models / "Qwen3-0.6B-Q4_K_M.gguf", "wb") as handle:
+            handle.truncate(396705472)          # the pinned size, without writing 378 MiB
+        rows = model_rows(models, DEFAULT_MODEL)
+        self.assertEqual([row["id"] for row in rows], ["qwen3-0.6b-q4_k_m", "qwen3-1.7b-q4_k_m"])
+        amateur, professional = rows
+        self.assertEqual((amateur["tier"], amateur["tier_ar"], amateur["tier_en"]),
+                         ("amateur", "مبتدئ", "Amateur"))
+        self.assertEqual((professional["tier"], professional["tier_en"]),
+                         ("professional", "Professional"))
+        self.assertEqual((amateur["mib"], professional["mib"]), (378, 1056))
+        self.assertTrue(amateur["downloaded"])
+        self.assertFalse(professional["downloaded"])
+        self.assertTrue(amateur["selected"])
+        self.assertFalse(professional["selected"])
+        # The numbers a person decides with travel with the row, and they are the measured
+        # ones from the manifest - the bigger model is slower and better at Arabic.
+        self.assertEqual(professional["measured"]["peak_rss_mib"], 1798)
+        self.assertGreater(professional["measured"]["arabic_quality_5"],
+                           amateur["measured"]["arabic_quality_5"])
+
+    def test_the_chosen_tier_is_remembered_and_a_bad_choice_falls_back_to_the_default(self):
+        from continuum_mcp.local_runtime.server import choice_path, read_choice, write_choice
+
+        models = self.root / "models"
+        self.assertEqual(read_choice(models), DEFAULT_MODEL)      # nothing chosen yet
+        write_choice(models, "qwen3-1.7b-q4_k_m")
+        self.assertEqual(read_choice(models), "qwen3-1.7b-q4_k_m")
+        choice_path(models).write_text('{"model": "not-a-pinned-model"}', encoding="utf-8")
+        self.assertEqual(read_choice(models), DEFAULT_MODEL)
+        choice_path(models).write_text("{not json", encoding="utf-8")
+        self.assertEqual(read_choice(models), DEFAULT_MODEL)
+
+    def test_selecting_a_tier_moves_the_runtime_to_that_tiers_own_weights(self):
+        runtime = LocalRuntime(models_dir=self.root / "models", llama_dir=self.root / "llama",
+                               allow_download=False)
+        runtime.models_dir.mkdir(parents=True, exist_ok=True)
+        with open(runtime.models_dir / "Qwen3-1.7B-Q4_K_M.gguf", "wb") as handle:
+            handle.truncate(1107409472)
+        runtime._state, runtime._base_url = "ready", "http://127.0.0.1:9/v1"
+        status = runtime.select("qwen3-1.7b-q4_k_m")
+        self.assertEqual(status["model"], "qwen3-1.7b-q4_k_m")
+        self.assertEqual(status["weights_bytes"], 1107409472)
+        self.assertTrue(status["weights_path"].endswith("Qwen3-1.7B-Q4_K_M.gguf"))
+        self.assertEqual(status["base_url"], "")        # no server is answering for the new tier
+        self.assertEqual(status["state"], "stopped")    # on disk, not running
+        selected = [row["id"] for row in status["models"] if row["selected"]]
+        self.assertEqual(selected, ["qwen3-1.7b-q4_k_m"])
+
+    def test_a_tier_that_is_not_on_the_machine_is_absent_and_says_it_downloads_when_chosen(self):
+        runtime = LocalRuntime(models_dir=self.root / "models", llama_dir=self.root / "llama",
+                               allow_download=False)
+        status = runtime.select("qwen3-1.7b-q4_k_m")
+        self.assertEqual(status["state"], "absent")
+        self.assertFalse(status["weights_present"])
+        self.assertIn("downloads when it is chosen", status["note"])
+
+    def test_a_download_in_flight_is_not_abandoned_by_a_selection(self):
+        runtime = LocalRuntime(models_dir=self.root / "models", llama_dir=self.root / "llama",
+                               allow_download=False)
+        runtime._state = "preparing"
+        with self.assertRaises(RuntimeError):
+            runtime.select("qwen3-1.7b-q4_k_m")
+        self.assertEqual(runtime.model_id, DEFAULT_MODEL)
+
+
+class LocalSelectionApiTests(unittest.TestCase):
+    """`POST /v1/local/select` is the one call the picker makes.
+
+    It must change the model, write the choice down, and refuse what it cannot do with a
+    sentence and a code - never a 500 and never a silent switch.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.log = RunLog(self.root / "runlog")
+        self.gate = PermissionGate(self.root / "grants.json", runlog=self.log)
+        self.keys = ProviderKeyStore(self.root / "keys", allow_plaintext=True)
+        self.caller = FakeCaller()
+        self.runtime = LocalRuntime(models_dir=self.root / "models", llama_dir=self.root / "llama",
+                                    allow_download=False)
+        self.app = ApiApp(providers_path=PROVIDERS, key_store=self.keys, run_log=self.log,
+                          permissions=self.gate,
+                          panel=Panel(self.caller, self.log, self.root / "runs", self.gate),
+                          model_caller=self.caller, local_runtime=self.runtime)
+        self.server = ApiServer(self.app, session_path=self.root / "session.json")
+        self.info = self.server.start()
+
+    def tearDown(self):
+        self.server.stop()
+        self.tmp.cleanup()
+
+    def post(self, path, body):
+        conn = http.client.HTTPConnection("127.0.0.1", self.info["port"], timeout=10)
+        conn.request("POST", path, body=json.dumps(body),
+                     headers={"Authorization": f"Bearer {self.info['token']}",
+                              "Content-Type": "application/json"})
+        response = conn.getresponse()
+        raw = response.read().decode()
+        conn.close()
+        return response.status, json.loads(raw)
+
+    def get(self, path):
+        conn = http.client.HTTPConnection("127.0.0.1", self.info["port"], timeout=10)
+        conn.request("GET", path, headers={"Authorization": f"Bearer {self.info['token']}"})
+        response = conn.getresponse()
+        raw = response.read().decode()
+        conn.close()
+        return response.status, json.loads(raw)
+
+    def test_the_picker_can_choose_a_tier_and_the_choice_is_written_down(self):
+        from continuum_mcp.local_runtime.server import read_choice
+
+        code, payload = self.post("/v1/local/select", {"model": "qwen3-1.7b-q4_k_m"})
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["local"]["model"], "qwen3-1.7b-q4_k_m")
+        self.assertEqual(read_choice(self.runtime.models_dir), "qwen3-1.7b-q4_k_m")
+        code, listing = self.get("/v1/local")
+        self.assertEqual(code, 200)
+        self.assertEqual([row["id"] for row in listing["local"]["models"] if row["selected"]],
+                         ["qwen3-1.7b-q4_k_m"])
+
+    def test_a_model_that_is_not_pinned_is_refused_with_the_ones_that_are(self):
+        code, payload = self.post("/v1/local/select", {"model": "llama-4-400b"})
+        self.assertEqual(code, 400)
+        self.assertEqual(payload["error"]["code"], "unknown_local_model")
+        self.assertIn("qwen3-0.6b-q4_k_m", payload["error"]["message"])
+        self.assertEqual(self.runtime.model_id, DEFAULT_MODEL)
+
+    def test_selecting_while_a_download_runs_says_so_instead_of_a_500(self):
+        self.runtime._state = "preparing"
+        code, payload = self.post("/v1/local/select", {"model": "qwen3-1.7b-q4_k_m"})
+        self.assertEqual(code, 409)
+        self.assertEqual(payload["error"]["code"], "local_model_busy")
+
+    def test_the_local_model_link_reports_the_pinned_size_and_not_4b(self):
+        code, payload = self.get("/v1/local-model")
+        self.assertEqual(code, 200)
+        self.assertEqual(payload["params"], "0.6B")
+        self.assertEqual(payload["model"], DEFAULT_MODEL)
+        self.assertEqual(payload["state"], "not_downloaded")
+        self.assertEqual([row["id"] for row in payload["models"]],
+                         ["qwen3-0.6b-q4_k_m", "qwen3-1.7b-q4_k_m"])

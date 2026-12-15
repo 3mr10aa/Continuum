@@ -59,6 +59,7 @@ from .orchestration.arena import Arena
 from . import voice
 from . import keyless
 from .local_runtime import LOCAL_PROVIDER_ID, LOCAL_PROVIDER_NAME, LOCAL_SYSTEM_PROMPT
+from .local_runtime.server import write_choice
 
 from . import __version__ as VERSION  # one source: what pyproject.toml builds the package as
 CODES = {PermissionDenied: (403, "permission_denied"), KeyError: (404, "not_found"),
@@ -883,19 +884,25 @@ class ApiServer:
                     self.end_headers()
                     return self.wfile.write(body)
                 if rest == ["local-model"]:
-                    # The local model is optional and never downloads itself. Its permanent
-                    # link lives here, so the screen has a place to show it before the file
-                    # exists - an empty slot is honest, a missing section is not.
-                    url = os.environ.get("CONTINUUM_LOCAL_MODEL_URL", "").strip()
-                    path = os.environ.get("CONTINUUM_LOCAL_MODEL_PATH", "").strip()
-                    present = bool(path) and Path(path).exists()
+                    # The one permanent link for the local model, and what it costs. The size
+                    # and the parameter count come from the manifest's own pin: this row said
+                    # "4B" about a 0.6B model because it was written before anything was pinned.
+                    runtime = app.local_runtime
+                    if runtime is None:
+                        return self._fail(404, "not_found", "This engine has no local runtime.")
+                    spec = runtime.spec
+                    weights = runtime.weights_path
+                    present = weights.exists() and weights.stat().st_size == int(spec["bytes"])
+                    link = os.environ.get("CONTINUUM_LOCAL_MODEL_URL", "").strip() or str(spec.get("url") or "")
                     return self._send(200, {"ok": True,
-                                            "url": url,
-                                            "path": path,
-                                            "bytes": Path(path).stat().st_size if present else 0,
-                                            "state": "ready" if present else ("link_known" if url else "not_configured"),
-                                            "params": "4B",
-                                            "note": "اختياري. مبيتحمّلش لوحده؛ بيتحمّل لما تطلبه."})
+                                            "url": link,
+                                            "path": str(weights),
+                                            "bytes": int(spec["bytes"]) if present else 0,
+                                            "state": "ready" if present else "not_downloaded",
+                                            "model": runtime.model_id,
+                                            "params": str(spec.get("params") or ""),
+                                            "models": runtime.available(),
+                                            "note": "اختياري. مبيتحمّلش لوحده؛ بيتحمّل لما تختاره."})
                 if rest == ["terms"]:
                     # One list, one place: the shell reads it, every model gets it, and a
                     # term the person adds here is in effect on the next call.
@@ -984,6 +991,26 @@ class ApiServer:
                     if runtime is None:
                         return self._fail(404, "not_found", "This engine has no local runtime.")
                     return self._send(200, {"ok": True, "local": runtime.prepare(wait=False)})
+                if rest == ["local", "select"]:
+                    # Choosing a tier is one call: the runtime points at that model's own
+                    # weights, and the choice is written down so the next start opens on it.
+                    # Nothing downloads here - `/v1/local/prepare` does that, on the person's
+                    # press, which is the difference between a choice and a surprise.
+                    runtime = app.local_runtime
+                    if runtime is None:
+                        return self._fail(404, "not_found", "This engine has no local runtime.")
+                    body = self._body() or {}
+                    wanted = str(body.get("model") or "").strip()
+                    if not wanted:
+                        return self._fail(400, "bad_request", "Send the model id in 'model'.")
+                    try:
+                        status = runtime.select(wanted)
+                    except KeyError as exc:
+                        return self._fail(400, "unknown_local_model", str(exc).strip('"'))
+                    except RuntimeError as exc:
+                        return self._fail(409, "local_model_busy", str(exc))
+                    write_choice(runtime.models_dir, wanted)
+                    return self._send(200, {"ok": True, "local": status})
                 if rest == ["chat"]:
                     return self._chat()
                 if rest == ["plan"]:
