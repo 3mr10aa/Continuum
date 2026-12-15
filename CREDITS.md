@@ -1,0 +1,85 @@
+# Third-party sources
+
+This project is licensed under the GNU General Public License, version 3 (see LICENSE). This file records every
+third-party source we have read or used, its licence as read at the commit, and what the licence allows us to do
+with it now that the project is GPL-3.0.
+
+Two rules. Read the licence's scope, not its headline. And read the version clause, because that is what decides
+compatibility: GPL-2.0-only cannot enter a GPL-3.0 work, while GPL-2.0-or-later, GPL-3.0, AGPL-3.0, LGPL-2.1-or-later,
+LGPL-3.0, MPL-2.0 and Apache-2.0 can.
+
+Role column: **shipped** means it goes inside the application Amr installs. **dev-only** means it is an instrument
+used here to check our work and is never required on his machine. **not used** means recorded, not taken.
+
+## A. Inside the shipped application
+
+Empty today. Every entry here must also appear in section F once the build inventory lands.
+
+## B. Development-only instruments
+
+| # | Project | URL | Commit | Licence | Copyright line | What we take |
+|---|---------|-----|--------|---------|----------------|--------------|
+| 1 | ezdxf | https://github.com/mozman/ezdxf | aa64a27b38efce32af0a696d817efce61eb3e516 | MIT | Copyright (c) 2020 Manfred Moitzi | The DXF side of the DWG/DXF pair check. Never installed on his machine. |
+| 2 | ACadSharp | https://github.com/DomCR/ACadSharp | 8389f74c9fb32f15ff789496ad41421012afed6b | MIT | Copyright (c) 2021 Albert Domenech | Independent DWG reader for the pair check, and the 55-type entity coverage checklist generated from it. |
+| 3 | netDxf | https://github.com/haplokuon/netDxf | 2023-10-11 push | MIT | Copyright (c) 2019-2023 Daniel Carvajal (haplokuon@gmail.com) | DXF write side, if we emit a drawing. |
+
+## C. Now allowed, because the project is GPL-3.0
+
+| # | Project | URL | Licence and the line it was read from | Copyright line | What it gives us | What it takes |
+|---|---------|-----|--------------------------------------|----------------|------------------|---------------|
+| 4 | LibreDWG | https://github.com/LibreDWG/libredwg | GPL-3.0-or-later. COPYING line 639: "either version 3 of the License, or (at your option) any later version" | Copyright (C) 2009-2026 LibreDWG contributors | A complete DWG reader, every format version, the one the drawing lane already trusted as an outside check | Build it (autotools or CMake), wrap it behind our reader interface, ship its source and this licence with the product |
+| 5 | QCAD | https://github.com/qcad/qcad | GPL-3.0 with optional exceptions. LICENSE.txt: "distributed under GPL version 3 with optional exceptions" | Copyright (C) RibbonSoft GmbH and contributors | A mature DXF engine and a second reading of the format | Read gpl-3.0-exceptions.txt before taking any file; the exceptions restrict some uses |
+| 6 | FreeCAD | https://github.com/FreeCAD/FreeCAD | LGPL-2.1-or-later. src/App/Application.cpp lines 9-10: "either version 2.1 of the License, or (at your option) any later version" | Copyright (C) 2001-2026 FreeCAD contributors | A geometry kernel, an IFC reader, and importers for DXF and DWG | Heavy: a full application to vendor or drive as a process |
+| 7 | BIMserver | https://github.com/opensourceBIM/BIMserver | AGPL-3.0. LICENSE line 2: "Version 3, 19 November 2007" | Copyright (C) BIMserver contributors | An IFC model server with revision history | AGPL section 13 allows the combination, but the network-use obligation travels with its parts |
+| 8 | xeokit-sdk | https://github.com/xeokit/xeokit-sdk | AGPL-3.0. LICENSE line 2 | Copyright (C) 2026 xeokit contributors | A fast IFC and BIM web viewer | Same AGPL caveat |
+| 9 | OpenConstructionERP | https://github.com/datadrivenconstruction/OpenConstructionERP | AGPL-3.0. LICENSE line 2 | Copyright (C) Artem Boiko / DataDrivenConstruction.io | A takeoff and cost engine | Same AGPL caveat |
+| 10 | open-pdf-studio | https://github.com/OpenAEC-Foundation/open-pdf-studio | LGPL-3.0. LICENSE.md line 1: "GNU LESSER GENERAL PUBLIC LICENSE Version 3" | Copyright (C) OpenAEC Foundation | Markup and measurement on drawing PDFs | LGPL-3.0 is GPL-3.0 by construction: keep its notices, allow relinking |
+| 11 | ifc-lite | https://github.com/LTplus-AG/ifc-lite | MPL-2.0 | Copyright (C) LTplus AG | A small, fast IFC parser with a WebGPU viewer | Files stay MPL; modifications to their files are published |
+| 12 | engine_web-ifc | https://github.com/ThatOpen/engine_web-ifc | MPL-2.0 | Copyright (C) That Open Company | Fast IFC reading and writing in JavaScript | Same file-level rule |
+| 13 | mlightcad | https://github.com/mlightcad/mlightcad | Viewer MIT, DWG path GPL-3.0 (@mlightcad/libredwg-converter) | Copyright (c) 2026 mlightcad | A third DWG implementation in TypeScript and a browser viewer | Both halves are now compatible; its own docs still recommend the commercial parser for closed products |
+| 14 | llamafile | https://github.com/mozilla-ai/llamafile | Apache-2.0. LICENSE line 1: "The Apache 2.0 License" | Copyright 2023 Mozilla Foundation | A single-file local model runner | Apache-2.0 into GPL-3.0 is one-way compatible |
+| 15 | lytenyte | https://github.com/1771-Technologies/lytenyte | Core packages Apache-2.0, PRO packages proprietary. LICENSE: "Core Packages: Licensed under the Apache License 2.0" | Copyright 2026 1771 Technologies Ltd. | A zero-dependency React data grid for the large-list screens | Core only. The PRO packages are commercial and stay out. |
+
+## D. Still impossible
+
+| # | Project | URL | Licence | Why it still cannot be used | What it would have given us |
+|---|---------|-----|---------|------------------------------|------------------------------|
+| 16 | LibreCAD | https://github.com/LibreCAD/LibreCAD | GPL-2.0-only. LICENSE line 4: "GNU General Public License version 2 (GPLv2) as published by the Free Software Foundation", and the source header repeats it with no "or later" | GPL-2.0-only cannot be combined into a GPL-3.0 work. This is the one whole-application copyleft that the licence change does not unlock | A 2D CAD editor with DXF read and write |
+| 17 | XbimEssentials | https://github.com/xBimTeam/XbimEssentials | CDDL-1.0 | The CDDL is free but not GPL-compatible, and this is version 1.0, which has no secondary-licence route | A mature IFC toolkit in .NET, the same runtime as the add-in |
+| 18 | handsontable | https://github.com/handsontable/handsontable | Non-commercial | Cannot be used in software he gives away | A spreadsheet-grade grid |
+| 19 | cad2data-Revit-IFC-DWG | https://github.com/datadrivenconstruction/cad2data-Revit-IFC-DWG | MIT for workflows, ddc-tools, notebooks, scripts and docs only; converters are proprietary, non-commercial (EULA, effective 2026-10-20) | The converters cannot ship in a product he distributes | DWG to DXF and SVG, RVT to IFC and GLB reference conversions |
+| 20 | hasp | https://github.com/gethasp/hasp | Fair Core License 1.0 with an Apache-2.0 future licence | Not open source today. It becomes Apache-2.0, and therefore compatible, on the second anniversary of its release | A local secrets broker for agent workflows |
+| 21 | vault | https://github.com/hashicorp/vault | BUSL-1.1 | Not open source | Lease-based credential issuing |
+
+## E. Ideas taken, no code copied
+
+| # | Project | URL | Licence | Copyright line | What we took |
+|---|---------|-----|---------|----------------|--------------|
+| 22 | agent-vault | https://github.com/Infisical/agent-vault | MIT except anything under ee/ | Copyright (c) 2022 Infisical Inc. | A key is bound to a destination rule; the credential is injected on the way out. |
+| 23 | keywhiz | https://github.com/square/keywhiz | Apache-2.0 | Copyright (C) 2015 Square, Inc. | Secret series with numbered versions and a current pointer. |
+| 24 | pool-anything | https://github.com/Parithosh-Varma/pool-anything | Apache-2.0 | Copyright 2026 Parithosh Varma | Key state as cooldown_until plus consecutive failures, with capped doubling backoff. |
+| 25 | vahta | https://github.com/vahta-team/vahta | Apache-2.0 | Copyright 2026 key-amnesia contributors | A guard process holds the plaintext; the caller never does. |
+| 26 | NVIDIA llm-router | https://github.com/NVIDIA-AI-Blueprints/llm-router | Apache-2.0 | Copyright (c) 2025, NVIDIA CORPORATION & AFFILIATES | Cheapest model that clears its own confidence threshold. |
+| 27 | semantic-router | https://github.com/vllm-project/semantic-router | Apache-2.0 | Copyright 2025 vLLM Semantic Router. | One decision record per request with a per-attempt outcomes array. |
+| 28 | olla | https://github.com/thushan/olla | Apache-2.0 | Copyright (c) 2016-2025 Thushan Fernando, Jason Wright and contributors | Endpoint state machine with a legal-transition table. |
+| 29 | yolorouter | https://github.com/yolorouter/yolorouter | Apache-2.0 | Copyright 2026 The Yolorouter Authors | One decision table from fact to loop, status, circuit, budget and settle. |
+| 30 | Polly | https://github.com/App-vNext/Polly | BSD-3-Clause | Copyright (c) 2015-2025, App vNext | Manual isolation kept apart from a tripped breaker. |
+| 31 | revogrid | https://github.com/revolist/revogrid | MIT | Copyright (c) 2024 Revolist OU | Visible rows as a derived index list. |
+| 32 | Rapid-MLX | https://github.com/raullenchai/Rapid-MLX | Apache-2.0 | Copyright 2025-2026 the Rapid-MLX contributors | Liveness and readiness are different answers. |
+| 33 | OmniCAD-Skill | https://github.com/Haruhi764/OmniCAD-Skill | MIT | Copyright (c) 2026 OmniCAD-Skill contributors | A drafting QA checklist for DXF output. |
+| 34 | file-viewer | https://github.com/flyfish-dev/file-viewer | Apache-2.0 | No copyright line stated; Apache-2.0 with no NOTICE file | A browser CAD preview path worth reading. |
+
+## F. Packages distributed in the build
+
+Empty on purpose. The installer lane is inventorying the shipped build package by package, with versions and
+licences read from the installed tree; it lands here when it comes back. A credits file that lists the repositories
+we read but not the packages we ship is telling half the story.
+
+## G. Corrections this file has made to itself
+
+1. cad2data was recorded as MIT. Its LICENSE headline says MIT and its scope excludes the converters, which are
+   proprietary and non-commercial. Corrected.
+2. llamafile and lytenyte were recorded as having no licence at the root. Both were fetched from the wrong default
+   branch. llamafile is Apache-2.0; lytenyte's core is Apache-2.0 and only its PRO packages are commercial. Corrected.
+3. LibreDWG's use in the drawing lane was an open question. It was resolved clean: no .wasm, no tarball, no manifest
+   entry, nothing in the tree or the installer, a downloaded tool run outside the tree with the network unshared.

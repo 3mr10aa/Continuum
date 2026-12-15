@@ -356,3 +356,10 @@ Second weakest, and more consequential for the platform: every engine but AutoCA
 The package has one measured AutoCAD run and nothing else, so any claim about Revit,
 Fusion, Inventor or 3ds Max in a document that builds on this one is a listing or a
 documentation claim, never a measurement.
+
+## Licence
+
+Continuum is free software under the GNU General Public License, version 3 or
+any later version. The full text is in `LICENSE`. Third-party sources, their
+licences and what is taken from each are recorded in `CREDITS.md`; the notices
+that must travel with the program are in `NOTICE`.
