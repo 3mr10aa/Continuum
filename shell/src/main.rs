@@ -12271,7 +12271,7 @@ fn field_val(v: &serde_json::Value) -> String {
             ),
             11.0,
             DIM,
-        ));
+        ).into());
         grid.push(hairline(0.06));
 
         // ---- update: the shipped updater's own answer, nothing invented ----
