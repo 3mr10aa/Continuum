@@ -32,6 +32,17 @@ def eprintln(message: str) -> None:
 MAX_BODY_BYTES = 16 * 1024 * 1024
 
 
+class ClientGone(Exception):
+    """The person's window went away while an answer was being written to it.
+
+    Not a provider failure, and the difference is money. A closed socket used to reach
+    the generic handler in the chat loop, which walked the fallback chain: the same
+    question went to the next provider - a paid one, with the person's key - for an
+    answer nobody was left to read, and the model that was working got recorded as
+    broken. The write to the client raises this instead, and the turn ends quietly.
+    """
+
+
 class RequestTooLarge(ValueError):
     """The body is bigger than MAX_BODY_BYTES, so it is not read at all."""
 
@@ -720,12 +731,17 @@ class ApiServer:
             # helpers
             def _send(self, code: int, payload: dict, ctype: str = "application/json"):
                 body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-                self.send_response(code)
-                self.send_header("Content-Type", ctype)
-                self.send_header("Content-Length", str(len(body)))
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                self.wfile.write(body)
+                try:
+                    self.send_response(code)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    self.wfile.write(body)
+                except OSError:
+                    # The client is gone; there is nobody to hand this response to, and
+                    # a traceback here only buries the real one.
+                    pass
 
             def _fail(self, code: int, err: str, message: str, extra: dict | None = None):
                 # The error path is a place a secret can surface too, so it is
@@ -785,6 +801,10 @@ class ApiServer:
                     return
                 try:
                     self._post()
+                except ClientGone:
+                    # The window closed. There is no response to write and no failure to
+                    # record; the chat loop already logged it as a disconnect.
+                    pass
                 except Exception as exc:
                     self._error(exc)
 
@@ -1343,8 +1363,13 @@ class ApiServer:
                     # One place cleans everything this stream emits, so a message a
                     # model or a provider hands back cannot leave the engine as-is.
                     payload = redact_obj(payload)
-                    self.wfile.write(("data: " + json.dumps(payload, ensure_ascii=False) + "\n\n").encode("utf-8"))
-                    self.wfile.flush()
+                    try:
+                        self.wfile.write(("data: " + json.dumps(payload, ensure_ascii=False) + "\n\n").encode("utf-8"))
+                        self.wfile.flush()
+                    except OSError as exc:
+                        # Broken pipe, aborted, reset: the client is gone, whatever the
+                        # errno says. Nothing this stream writes next can land.
+                        raise ClientGone(str(exc)) from exc
 
                 if not body.get("session_id"):
                     # Silent absence cost a shell its per-chat automation and history without a word.
@@ -1496,6 +1521,15 @@ class ApiServer:
                                       "why_code": model.get("why_code", ""),
                                       "why_args": model.get("why_args") or {},
                                       "finish_reason": finish_reason})
+                        break
+                    except ClientGone as exc:
+                        # No fallback and no failure: the model did nothing wrong, and
+                        # another provider's answer would be paid for and thrown away.
+                        app.run_log.append({"event": "client_disconnected",
+                                            "provider": model.get("provider", ""),
+                                            "model": model.get("model", ""),
+                                            "chars_delivered": len(text),
+                                            "reason": str(exc)[:120]})
                         break
                     except PermissionDenied as exc:
                         emit("error", {"code": "permission_denied", "message": str(exc)})
