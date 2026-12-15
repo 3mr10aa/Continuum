@@ -15,6 +15,12 @@ import json, time
 # cut, and a cap that stops a model which never emits an end token.
 SAMPLING = {"temperature": 0, "top_p": 1, "max_tokens": 512}
 
+# The engine's own server. It is the one whose streamed replies arrive with no token
+# counts unless the request spells out that it wants them, and a counter that reads 0
+# for a reply that used 62 tokens is a number the screen cannot show. A test holds this
+# equal to the local runtime's own id, so the two cannot drift apart.
+STREAM_USAGE_PROVIDER = "continuum-local"
+
 
 def sampling_for(messages: list) -> dict:
     """The sampling block for one call. Nothing here depends on the provider."""
@@ -163,11 +169,16 @@ class ModelCaller:
         url = base_url.rstrip("/") + path
         started = time.time()
         status, pieces, finish_reason, usage, tool_calls = None, [], "", {}, []
+        payload = {"model": model, "messages": messages, "stream": True, **sampling_for(messages)}
+        if provider == STREAM_USAGE_PROVIDER:
+            # The token counts travel in the last chunk only when the request asks for
+            # them. Sent to the engine's own server, which supports it; a hosted gateway
+            # that would refuse the field is left exactly as it was until one is measured
+            # refusing it.
+            payload["stream_options"] = {"include_usage": True}
         try:
             with httpx.Client(timeout=self.timeout) as client:
-                with client.stream("POST", url, headers=headers,
-                                   json={"model": model, "messages": messages, "stream": True,
-                                        **sampling_for(messages)}) as response:
+                with client.stream("POST", url, headers=headers, json=payload) as response:
                     status = response.status_code
                     if status >= 400:
                         self.runlog.append({"event": "model_call", "answered": False,
