@@ -49,6 +49,11 @@ Uninstallable=yes
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+; What the installer shows. The program is conveyed under the GPL, so that is the licence
+; page; the credits are shown before anything is written, because the speech model and the
+; whisper.cpp runner now travel inside this package and their licences travel with them.
+LicenseFile=..\LICENSE
+InfoBeforeFile=..\CREDITS.md
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 ; An update runs while the app may still be open. Inno asks Windows' Restart Manager to
@@ -86,10 +91,21 @@ Type: files; Name: "{app}\version.txt"
 ; Carried inside the setup, not installed: the setup extracts it at the moment it needs to
 ; close a running copy of the app, and runs it from there.
 Source: "close-app.ps1"; Flags: dontcopy
-Source: "..\package\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+; The recursive line carries the program. models\, data\ and workspace\ are excluded here
+; and installed by their own lines below, so each file is written once and the model can be
+; given its own compression stream.
+Source: "..\package\*"; DestDir: "{app}"; Excludes: "models\*,data\*,workspace\*"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\package\data\*"; DestDir: "{app}\data"; Flags: recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "..\package\workspace\*"; DestDir: "{app}\workspace"; Flags: recursesubdirs createallsubdirs skipifsourcedoesntexist
-Source: "..\package\models\*"; DestDir: "{app}\models"; Flags: recursesubdirs createallsubdirs skipifsourcedoesntexist
+; The speech model. It is already quantised, and quantised weights do not compress: running
+; lzma2/max over 574 MB of them costs minutes of build time to save a few megabytes. Its own
+; stream also means Setup can reach it without decompressing everything before it.
+Source: "..\package\models\*"; DestDir: "{app}\models"; Flags: recursesubdirs createallsubdirs skipifsourcedoesntexist solidbreak nocompression
+; The licence and the record of what is inside travel with the program, so a person who keeps
+; the folder keeps the terms with it.
+Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\NOTICE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\CREDITS.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Dirs]
 Name: "{app}\data"

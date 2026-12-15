@@ -13,7 +13,18 @@ used here to check our work and is never required on his machine. **not used** m
 
 ## A. Inside the shipped application
 
-Empty today. Every entry here must also appear in section F once the build inventory lands.
+| # | Component | What ships | Version / identity | Licence | Copyright line | Where the licence is read from |
+|---|-----------|-----------|--------------------|---------|----------------|--------------------------------|
+| S1 | whisper.cpp runner | `voice\whisper-cli.exe` with `whisper.dll`, `ggml.dll`, `ggml-base.dll` and the `ggml-cpu-*.dll` family: the program the engine calls to turn a WAV into text | ggml-org/whisper.cpp release b5907, x64 Windows build | MIT | Copyright (c) 2023-2026 The ggml authors | `LICENSE` at the root of ggml-org/whisper.cpp: "MIT License", first line of the copyright block |
+| S2 | Whisper large-v3-turbo, q5_0 quantised | `models\ggml-large-v3-turbo-q5_0.bin`, 574,041,195 bytes, sha256 394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2: the speech model itself | OpenAI Whisper large-v3-turbo weights, converted to ggml and quantised by the ggml authors; file `ggml-large-v3-turbo-q5_0.bin` in ggerganov/whisper.cpp | MIT | The model card at openai/whisper-large-v3-turbo states `license: mit`; the conversion is distributed in ggerganov/whisper.cpp, whose card states `license: mit`, and the conversion code itself carries "Copyright (c) 2023-2026 The ggml authors" | Hugging Face model card metadata for both repositories, read 15 Dec 2026 |
+
+Both are MIT, which enters a GPL-3.0 work without a condition beyond keeping the notice: the
+notices are in `NOTICE`, the whole file is installed beside the program and shown by the
+installer before it writes anything.
+
+Everything else that ships is in section F: the Python runtime, the 50 Python packages, the
+native libraries, the two Rust interfaces and the installer engine, each with the version and
+the licence its own package states.
 
 ## B. Development-only instruments
 
@@ -71,9 +82,23 @@ Empty today. Every entry here must also appear in section F once the build inven
 
 ## F. Packages distributed in the build
 
-Empty on purpose. The installer lane is inventorying the shipped build package by package, with versions and
-licences read from the installed tree; it lands here when it comes back. A credits file that lists the repositories
-we read but not the packages we ship is telling half the story.
+The inventory is taken from the shipped installer of 0.3.3 and is being folded in here. What it
+found, in summary, so this file does not read as if the shipped side were empty:
+
+- Python 3.12.10 embeddable runtime, PSF-2.0, `py\LICENSE.txt` ships. It also carries OpenSSL 3
+  (Apache-2.0), SQLite (public domain), libffi (MIT), expat (MIT), Unicode data (Unicode-3.0) and
+  mpdecimal (BSD-2), and its own licence file names only the PSF terms, libffi and bzip2. OpenSSL's
+  Apache-2.0 text is the one with a written obligation to travel and does not ship yet.
+- 50 Python packages from `engine/requirements-lock-win.txt`. All permissive except certifi and fqdn,
+  which are MPL-2.0 (file-level, unmodified, notices ship in their `dist-info`). Every one of the 50
+  ships its licence text.
+- Two Rust interfaces: `continuum-shell.exe` (iced, 540 crates) and `continuum-ui.exe` (Slint, 576
+  crates), 757 distinct crates, all permissive except the Slint family, which is why the project is
+  GPL-3.0. No crate licence text ships: the binaries are stripped and there is no LICENSES folder.
+- Inno Setup 6.7.0 as the installer engine, and the three MSVC runtime DLLs beside the exe.
+
+The full table, package by package with version and copyright line, is attached to the installer
+lane's report and lands here next.
 
 ## G. Corrections this file has made to itself
 

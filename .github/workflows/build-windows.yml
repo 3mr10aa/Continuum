@@ -465,6 +465,95 @@ jobs:
           Stop-Process -Id $p.Id -Force
           "check 3 and 4: the engine answered /v1/health, and the shell stayed up for 12s with no panic" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
+      - name: Voice cache - the runner and the 574 MB model, fetched once, not on every run
+        uses: actions/cache@v4
+        with:
+          path: C:\whisper
+          key: whisper-b5907-turbo-q5_0-394221709cd5ad1f
+
+      - name: Voice goes into the payload - the model, the runner, and the line that names it
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Amr's instruction, in his words: put it inside the app and let the whole package
+          # come down in one go. So the 574 MB model, the whisper.cpp runner that reads it and
+          # the registry line that points at it are assembled here, and every byte is pinned
+          # by hash: a model that arrives different is a failed build, not a warning.
+          $root = 'C:\whisper'
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          $zip = Join-Path $root 'whisper-bin-x64.zip'
+          if (-not (Test-Path $zip)) {
+            Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip' -OutFile $zip
+          }
+          $model = Join-Path $root 'ggml-large-v3-turbo-q5_0.bin'
+          if (-not (Test-Path $model)) {
+            Write-Host 'fetching the 574 MB model (once per cache key)'
+            Invoke-WebRequest -UseBasicParsing -Uri 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin' -OutFile $model
+          }
+          $modelBytes  = 574041195
+          $modelSha256 = '394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2'
+          $got = (Get-Item $model).Length
+          if ($got -ne $modelBytes) { throw "the model is $got bytes, the pinned size is $modelBytes" }
+          $h = (Get-FileHash $model -Algorithm SHA256).Hash.ToLower()
+          if ($h -ne $modelSha256) { throw "the model's sha256 is $h, the pinned one is $modelSha256" }
+
+          # The runner: whisper-cli.exe and exactly the libraries it loads. Every ggml CPU
+          # variant travels, because which one loads is decided on the machine it lands on,
+          # and a missing variant is a silent fall back to the slowest path.
+          $voice = 'package/voice'
+          New-Item -ItemType Directory -Force -Path $voice | Out-Null
+          $stage = Join-Path $env:RUNNER_TEMP 'wbin'
+          Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
+          Expand-Archive -Path $zip -DestinationPath $stage -Force
+          $binDir = (Get-ChildItem $stage -Recurse -Filter 'whisper-cli.exe' | Select-Object -First 1).Directory.FullName
+          $want = @('whisper-cli.exe','whisper.dll','ggml.dll','ggml-base.dll') + @(Get-ChildItem $binDir -Filter 'ggml-cpu-*.dll' | ForEach-Object { $_.Name })
+          foreach ($n in $want) {
+            $src = Join-Path $binDir $n
+            if (-not (Test-Path $src)) { throw "the whisper.cpp archive has no $n" }
+            Copy-Item $src (Join-Path $voice $n) -Force
+          }
+          $cliSha = (Get-FileHash (Join-Path $voice 'whisper-cli.exe') -Algorithm SHA256).Hash.ToLower()
+          if ($cliSha -ne '5d6dfed3346283b7deda6059540903c9fcffb438bdb9691dbbef8703215e74ab') {
+            throw "whisper-cli.exe is $cliSha, not the pinned b5907 build"
+          }
+
+          # The model, where the installer already puts models and the updater already leaves
+          # alone.
+          New-Item -ItemType Directory -Force -Path 'package/models' | Out-Null
+          Copy-Item $model 'package/models/ggml-large-v3-turbo-q5_0.bin' -Force
+
+          # The registry line the engine reads. A relative file is resolved beside the
+          # registry file, so ../models is {app}\models seen from {app}\data, and the pair
+          # moves together however the app is installed.
+          $registry = [ordered]@{
+            models = @(
+              [ordered]@{
+                id        = 'whisper-large-v3-turbo-q5_0'
+                label     = 'Whisper large-v3-turbo q5_0'
+                backend   = 'whisper-ggml'
+                file      = '../models/ggml-large-v3-turbo-q5_0.bin'
+                bytes     = $modelBytes
+                sha256    = $modelSha256
+                languages = @('ar','en')
+                note      = 'Ships inside the installer: multilingual speech to text, quantised q5_0.'
+              }
+            )
+          }
+          New-Item -ItemType Directory -Force -Path 'package/data' | Out-Null
+          ($registry | ConvertTo-Json -Depth 6) | Set-Content -Path 'package/data/voice_models.json' -Encoding utf8
+
+          # The clip the checks use: eleven seconds of JFK, the one whisper.cpp ships.
+          $clip = Join-Path $env:RUNNER_TEMP 'jfk.wav'
+          if (-not (Test-Path $clip)) {
+            Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/ggml-org/whisper.cpp/master/samples/jfk.wav' -OutFile $clip
+          }
+          $vsize = [math]::Round((Get-ChildItem $voice -File | Measure-Object Length -Sum).Sum / 1MB, 1)
+          $lines = @(
+            "voice runner: $($want.Count) files, $vsize MB, whisper-cli.exe sha256 $cliSha",
+            "voice model: package/models/ggml-large-v3-turbo-q5_0.bin, 547.4 MB, sha256 $modelSha256",
+            "registry: package/data/voice_models.json names ../models/ggml-large-v3-turbo-q5_0.bin at $modelBytes bytes"
+          )
+          $lines | ForEach-Object { Write-Host $_; $_ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+
       - name: CHECK 6 - the voice path, driven from a file instead of the microphone
         run: |
           $ErrorActionPreference = 'Stop'
@@ -492,9 +581,12 @@ jobs:
             Write-Host '--- engine stderr ---'; Get-Content $err -ErrorAction SilentlyContinue | Write-Host
             throw "the engine published no session.json for CHECK 6"
           }
-          # The clip is made here, not shipped: one second of 16 kHz mono silence.
-          $wav = Join-Path $env:RUNNER_TEMP 'silence.wav'
-          python -c "import wave; w=wave.open(r'$wav','wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(b'\x00\x00'*16000); w.close()"
+          # The clip is the one whisper.cpp ships: eleven seconds of JFK, so the answer can
+          # be held to the words in it. One second of silence passed this check for a day
+          # while nothing was installed, because an empty transcript and a missing model both
+          # came out empty.
+          $wav = Join-Path $env:RUNNER_TEMP 'jfk.wav'
+          if (-not (Test-Path $wav)) { throw "the JFK clip is missing: the voice step did not fetch it" }
           $env:PROTO_SESSION = $session
           $env:PROTO_VOICE_TEST = $wav
           try {
@@ -503,65 +595,53 @@ jobs:
             if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
           }
           Write-Host $out
-          # The path must give one of its named answers, matched exactly: a transcript, the
-          # model-missing refusal, or the binary-missing refusal. A connection error, a
-          # timeout, or any other sentence fails the build.
-          $named = @(
-            'VOICE text:',
-            'VOICE refuse: موديل الصوت مش متثبت أو مش في مكانه',
-            'VOICE refuse: برنامج الصوت مش جوه النسخة دي'
-          )
-          $hit = $named | Where-Object { $out.Contains($_) } | Select-Object -First 1
-          if (-not $hit) {
-            throw "the voice path gave none of its named answers (transcript, model missing, binary missing): $out"
+          # The model now travels in the payload, so the only pass is a transcript with the
+          # words that are in the clip. Both refusals used to be passes, when nothing was
+          # installed; they are failures now, and so is an empty transcript.
+          if ($out -notmatch 'VOICE text:') {
+            throw "the payload's voice path did not transcribe the clip: $out"
           }
-          Write-Host "voice: answered with - $hit"
-          "CHECK 6: the voice path gave one of its named answers, with a live engine: $hit" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if ($out -notmatch 'country') {
+            throw "the transcript does not carry the words in the clip: $out"
+          }
+          Write-Host 'voice: the payload transcribed the clip'
+          "CHECK 6: the payload's own model and runner transcribed a real clip: $(($out -split "`n" | Where-Object { $_ -match 'VOICE text:' }) -join ' ')" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
-      - name: Voice model cache - 574 MB is fetched once, not on every run
-        uses: actions/cache@v4
-        with:
-          path: C:\whisper
-          key: whisper-ggml-b5907-turbo-q5_0
-
-      - name: CHECK 7 - a real clip through whisper.cpp, the way the app will use it
+      - name: CHECK 7 - the runner and the model that ship, through the engine, on a real clip
         run: |
           $ErrorActionPreference = 'Stop'
-          $root = 'C:\whisper'
-          New-Item -ItemType Directory -Force -Path $root | Out-Null
-          if (-not (Test-Path (Join-Path $root 'whisper-cli.exe'))) {
-            $zip = Join-Path $env:RUNNER_TEMP 'whisper-bin-x64.zip'
-            Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip' -OutFile $zip
-            Expand-Archive -Path $zip -DestinationPath (Join-Path $root 'bin') -Force
-            Get-ChildItem -Path (Join-Path $root 'bin') -Recurse -Filter 'whisper-cli.exe' | ForEach-Object { Copy-Item (Join-Path $_.Directory.FullName '*') $root -Force }
-          }
-          $model = Join-Path $root 'ggml-large-v3-turbo-q5_0.bin'
-          if (-not (Test-Path $model)) {
-            Write-Host 'fetching the 574 MB model (once per cache key)'
-            Invoke-WebRequest -UseBasicParsing -Uri 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin' -OutFile $model
-          }
-          # A public-domain clip that ships with whisper.cpp itself: eleven seconds of JFK.
-          $clip = Join-Path $env:RUNNER_TEMP 'jfk.wav'
-          Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/ggml-org/whisper.cpp/master/samples/jfk.wav' -OutFile $clip
+          # This runs the bytes that are about to be packed: package\voice\whisper-cli.exe
+          # against package\models\ggml-large-v3-turbo-q5_0.bin. Nothing is fetched here.
+          # A dependency missing from package\voice shows up as this check failing, before
+          # the installer is built rather than on Amr's machine.
           $app = (Resolve-Path 'package').Path
-          $env:CONTINUUM_VOICE_BINARY_PATH = Join-Path $root 'whisper-cli.exe'
+          $cli = Join-Path $app 'voice\whisper-cli.exe'
+          $model = Join-Path $app 'models\ggml-large-v3-turbo-q5_0.bin'
+          foreach ($f in @($cli, $model)) { if (-not (Test-Path $f)) { throw "the payload has no $f" } }
+          $clip = Join-Path $env:RUNNER_TEMP 'jfk.wav'
           $env:CONTINUUM_PY = Join-Path $app 'py\python.exe'
           New-Item -ItemType Directory -Force -Path (Join-Path $app 'engine\scripts') | Out-Null
           Copy-Item 'engine\scripts\voice_smoke.py' (Join-Path $app 'engine\scripts') -Force
           Push-Location (Join-Path $app 'engine')
           try {
-            $out = (& python 'scripts\voice_smoke.py' $model $clip 'ask not what your country can do for you' 2>&1 | Out-String)
+            $out = (& python 'scripts\voice_smoke.py' $model $clip 'ask not what your country can do for you' $cli 2>&1 | Out-String)
           } finally { Pop-Location }
           Write-Host $out
           if ($LASTEXITCODE -ne 0 -or $out -notmatch 'VOICE OK') {
-            throw "the bundled model did not transcribe the clip through whisper.cpp: $out"
+            throw "the packaged runner and model did not transcribe the clip: $out"
           }
-          "CHECK 7: a real clip went through whisper.cpp and came back with its words" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          "CHECK 7: the packaged whisper-cli.exe and the packaged model transcribed a real clip through the engine" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: Clean the payload - nothing of this build machine travels
         run: |
           $ErrorActionPreference = 'Stop'
-          Remove-Item 'package/data/*' -Recurse -Force -ErrorAction SilentlyContinue
+          # Everything the build wrote into data\ goes, except the one file that is part of
+          # the product: the registry line that names the shipped model. Deleting it would
+          # ship a 574 MB file nothing points at.
+          Get-ChildItem 'package/data' -Force -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -ne 'voice_models.json' } |
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          if (-not (Test-Path 'package/data/voice_models.json')) { throw 'the cleaning step removed package/data/voice_models.json, which the installer ships' }
           Remove-Item 'package/data/secrets' -Recurse -Force -ErrorAction SilentlyContinue
           Get-ChildItem 'package' -Recurse -Directory -Filter '__pycache__' | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
           foreach ($forbidden in @('package/data/session.json','package/data/secrets','package/data/update-state.json')) {
@@ -574,26 +654,43 @@ jobs:
           }
           Write-Host "payload cleaned: no session, no secrets, no bytecode, and every file the shortcuts need is there"
 
-      - name: CHECK 5 - no model travels inside the installer
+      - name: CHECK 5 - the model that ships is the model the app loads
         run: |
           $ErrorActionPreference = 'Stop'
-          # Amr's rule: nothing ships with the application, small or large - the tier is
-          # chosen in Settings and downloads then. Nothing before this step would have
-          # noticed a .gguf dropped into package/models: the folder is created empty and
-          # copied into the setup, so a model there grows the installer with no code
-          # change at all. This is the difference between "no model has ever shipped"
-          # and "no model can ship".
-          $stray = @()
-          if (Test-Path 'package/models') {
-            $stray = @(Get-ChildItem 'package/models' -Recurse -File)
+          # This check used to assert the opposite: that package/models was empty. Amr
+          # ordered the model inside the app, so the check now asserts what ships - one
+          # model, its exact size and hash, the runner that reads it, and a registry line
+          # that names that file at that size. A check that guards the old state is worse
+          # than no check, so it fails on a second model, on a size that drifted, and on a
+          # registry that points somewhere the model is not.
+          $modelBytes  = 574041195
+          $modelSha256 = '394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2'
+          $models = @(Get-ChildItem 'package/models' -Recurse -File -ErrorAction SilentlyContinue)
+          if ($models.Count -ne 1) {
+            $list = ($models | ForEach-Object { "  $($_.Name)  $([math]::Round($_.Length / 1MB, 1)) MB" }) -join "`n"
+            throw "package/models must carry exactly the one shipped model: found $($models.Count)`n$list"
           }
-          if ($stray.Count -gt 0) {
-            $list = ($stray | ForEach-Object { "  $($_.FullName)  $([math]::Round($_.Length / 1MB, 1)) MB" }) -join "`n"
-            throw "package/models must be empty before the installer is built: $($stray.Count) file(s) would travel inside the setup.`n$list"
+          $m = $models[0]
+          if ($m.Name -ne 'ggml-large-v3-turbo-q5_0.bin') { throw "package/models carries $($m.Name)" }
+          if ($m.Length -ne $modelBytes) { throw "the shipped model is $($m.Length) bytes, not $modelBytes" }
+          $h = (Get-FileHash $m.FullName -Algorithm SHA256).Hash.ToLower()
+          if ($h -ne $modelSha256) { throw "the shipped model's sha256 is $h, not $modelSha256" }
+          foreach ($rel in @('voice/whisper-cli.exe','voice/whisper.dll','voice/ggml.dll','voice/ggml-base.dll','data/voice_models.json')) {
+            if (-not (Test-Path (Join-Path 'package' $rel))) { throw "the payload is missing $rel" }
           }
-          $size = 0
-          if (Test-Path 'package') { $size = [math]::Round((Get-ChildItem 'package' -Recurse -File | Measure-Object Length -Sum).Sum / 1MB, 1) }
-          "check 5: package/models is empty - no model travels in the installer; payload $size MB" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          $reg = Get-Content 'package/data/voice_models.json' -Raw | ConvertFrom-Json
+          $entry = @($reg.models) | Where-Object { $_.id } | Select-Object -First 1
+          if (-not $entry) { throw 'the registry names no model' }
+          if ($entry.backend -ne 'whisper-ggml') { throw "the registry's backend is $($entry.backend)" }
+          if ([int64]$entry.bytes -ne $m.Length) { throw "the registry says $($entry.bytes) bytes, the shipped file is $($m.Length)" }
+          if ($entry.sha256 -ne $h) { throw "the registry's sha256 does not match the shipped file" }
+          $target = [System.IO.Path]::GetFullPath((Join-Path (Resolve-Path 'package/data').Path $entry.file))
+          $expect = [System.IO.Path]::GetFullPath($m.FullName)
+          if ($target -ne $expect) { throw "the registry points at $target, the model is at $expect" }
+          $size = [math]::Round((Get-ChildItem 'package' -Recurse -File | Measure-Object Length -Sum).Sum / 1MB, 1)
+          $line = "check 5: one model ships, $([math]::Round($m.Length / 1MB, 1)) MB, sha256 $h, named by data/voice_models.json, runner in voice/; payload $size MB"
+          Write-Host $line
+          $line | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: Install Inno Setup
         run: |
@@ -766,6 +863,56 @@ jobs:
             Stop-Process -Force -ErrorAction SilentlyContinue
           Stop-Process -Id $w.Id -Force -ErrorAction SilentlyContinue
           exit 0
+
+      - name: The installed app answers the microphone with the words in the clip
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # The proof Amr asked for, on the installed tree and nothing else: the engine the
+          # installer put on disk, the registry line it shipped, the whisper-cli.exe beside
+          # it, and the 574 MB model in {app}\models. Nothing is fetched here and nothing is
+          # copied in; if the installer got any of it wrong, this step says so.
+          $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
+          $data = Join-Path $dir 'data'
+          $session = Join-Path $data 'session.json'
+          Remove-Item $session -Force -ErrorAction SilentlyContinue
+          foreach ($rel in @('voice\whisper-cli.exe','voice\whisper.dll','voice\ggml.dll','voice\ggml-base.dll',
+                             'models\ggml-large-v3-turbo-q5_0.bin','data\voice_models.json','LICENSE','NOTICE','CREDITS.md')) {
+            if (-not (Test-Path (Join-Path $dir $rel))) { throw "the installed folder is missing $rel" }
+          }
+          $installedModel = (Get-Item (Join-Path $dir 'models\ggml-large-v3-turbo-q5_0.bin')).Length
+          if ($installedModel -ne 574041195) { throw "the installed model is $installedModel bytes, not 574041195" }
+          $env:CONTINUUM_DATA_DIR             = $data
+          $env:CONTINUUM_API_SESSION_PATH     = $session
+          $env:CONTINUUM_KEY_STORE_DIR        = Join-Path $data 'secrets'
+          $env:CONTINUUM_WORKSPACE_ROOTS      = Join-Path $dir 'workspace'
+          $env:CONTINUUM_ALLOW_FILE_WRITES    = '1'
+          $env:CONTINUUM_ALLOW_PLAINTEXT_KEYS = '1'
+          $log = Join-Path $env:RUNNER_TEMP 'engine-voice.log'
+          $err = Join-Path $env:RUNNER_TEMP 'engine-voice.err'
+          $p = Start-Process -FilePath (Join-Path $dir 'py\python.exe') -ArgumentList '-m','continuum_mcp','--api-only' -WorkingDirectory $dir -RedirectStandardOutput $log -RedirectStandardError $err -PassThru
+          $deadline = (Get-Date).AddSeconds(120)
+          while (-not (Test-Path $session) -and (Get-Date) -lt $deadline -and -not $p.HasExited) { Start-Sleep -Seconds 2 }
+          if (-not (Test-Path $session)) {
+            Write-Host '--- engine stdout ---'; Get-Content $log -ErrorAction SilentlyContinue | Write-Host
+            Write-Host '--- engine stderr ---'; Get-Content $err -ErrorAction SilentlyContinue | Write-Host
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+            throw 'the installed engine published no session.json'
+          }
+          $env:PROTO_SESSION = $session
+          $env:PROTO_VOICE_TEST = (Join-Path $env:RUNNER_TEMP 'jfk.wav')
+          $sw = [System.Diagnostics.Stopwatch]::StartNew()
+          try {
+            $out = (& (Join-Path $dir 'shell\continuum-ui.exe') 2>&1 | Out-String)
+          } finally {
+            $sw.Stop()
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          }
+          Write-Host $out
+          Write-Host "voice took $([math]::Round($sw.Elapsed.TotalSeconds, 1))s from a cold engine"
+          if ($out -notmatch 'VOICE text:') { throw "the installed app did not transcribe the clip: $out" }
+          if ($out -notmatch 'country') { throw "the installed app's transcript does not carry the words in the clip: $out" }
+          $said = ($out -split "`n" | Where-Object { $_ -match 'VOICE text:' }) -join ' '
+          "the installed app, cold, transcribed a real clip: $said in $([math]::Round($sw.Elapsed.TotalSeconds, 1))s" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: The installed app asks the release feed what the latest version is
         run: |
