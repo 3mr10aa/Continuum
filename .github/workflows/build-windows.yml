@@ -1316,6 +1316,15 @@ jobs:
           foreach ($k in @('data\my-note.txt', 'workspace\my-file.txt')) {
             $userHashes[$k] = (Get-FileHash (Join-Path $dir $k) -Algorithm SHA256).Hash
           }
+          # The person's settings. The shell reads this file on start, so an update that loses
+          # it takes their choices with it, and the shell lane has just made the voice model
+          # choice persist through it. Only fields every version knows are asserted: a field an
+          # older shell does not have is dropped by that shell, which is not an update defect.
+          # No BOM: the shell parses this as JSON, and a byte-order mark is not JSON.
+          $prefs = Join-Path $dir 'data\shell-prefs.json'
+          $planted = @{ lang = 'en'; provider = 'openai'; model = 'planted-model' }
+          $planted | ConvertTo-Json | Set-Content -Path $prefs -Encoding utf8NoBOM
+          Write-Host ("upgrade: planted the person's settings at {0}: {1}" -f $prefs, ($planted | ConvertTo-Json -Compress))
 
           # The previous version's shell kept its own sealed copy of every provider key in a
           # file inside the app's data folder. A version that stops writing it has to remove the
@@ -1401,6 +1410,19 @@ jobs:
             Start-Sleep -Seconds 3
           }
           Write-Host ("the update opened the app again by itself: {0} process(es) running from the install folder ({1})" -f $relaunched.Count, (($relaunched | ForEach-Object { $_.ProcessName }) -join ', '))
+
+          # What the person had set before the update has to still be set after it. Read here,
+          # after the new version has started and had the chance to rewrite the file, because a
+          # reset shows up as values that went back to defaults rather than as a missing file.
+          if (-not (Test-Path -LiteralPath $prefs)) { throw "the update removed the person's settings file at $prefs" }
+          $after = Get-Content -LiteralPath $prefs -Raw | ConvertFrom-Json
+          $kept = @()
+          foreach ($k in @('lang', 'provider', 'model')) {
+            $now = $after.$k
+            if ("$now" -ne "$($planted[$k])") { throw "the update changed the person's setting '$k' from '$($planted[$k])' to '$now'" }
+            $kept += "$k=$now"
+          }
+          Write-Host ("upgrade: the person's settings survived the update and the new version kept them: " + ($kept -join ', '))
           if (@($relaunched | Where-Object { $_.ProcessName -like '*continuum-shell*' }).Count -eq 0) {
             throw "the app was open when the update began, and no window was opened again afterwards"
           }
