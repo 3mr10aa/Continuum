@@ -2115,7 +2115,10 @@ fn main() -> Result<(), slint::PlatformError> {
                     .unwrap_or("").to_string();
                 println!("VOICE refuse: {}", voice_refusal(code as u32, &msg));
             }
-            Err(e) => println!("VOICE refuse: {}", voice_refusal(0, &e)),
+            // Not a refusal, a failure to ask: the engine was not there. It is printed
+            // differently so a check can tell "the voice path answered" from "nothing
+            // was listening" - the second one passed a check for months.
+            Err(e) => println!("VOICE error: cannot reach the engine: {e}"),
         }
         return Ok(());
     }

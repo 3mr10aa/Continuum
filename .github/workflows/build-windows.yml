@@ -469,26 +469,54 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $app = (Resolve-Path 'package').Path
-          $session = Join-Path $app 'data\session.json'
-          if (-not (Test-Path $session)) { throw "no engine session to test voice against" }
+          $data = Join-Path $app 'data'
+          $env:CONTINUUM_DATA_DIR             = $data
+          $env:CONTINUUM_API_SESSION_PATH     = Join-Path $data 'session.json'
+          $env:CONTINUUM_KEY_STORE_DIR        = Join-Path $data 'secrets'
+          $env:CONTINUUM_WORKSPACE_ROOTS      = Join-Path $app 'workspace'
+          $env:CONTINUUM_ALLOW_FILE_WRITES    = '1'
+          $env:CONTINUUM_ALLOW_PLAINTEXT_KEYS = '1'
+          # The engine CHECK 3 started is stopped by the time this runs, and a check that
+          # accepts "cannot reach the engine" as a pass is not checking the voice path at
+          # all. So this check starts its own engine, and a stale session from the earlier
+          # check is removed first so the wait cannot be satisfied by a dead one.
+          $session = Join-Path $data 'session.json'
+          Remove-Item $session -Force -ErrorAction SilentlyContinue
+          $log = Join-Path $env:RUNNER_TEMP 'engine6.log'
+          $err = Join-Path $env:RUNNER_TEMP 'engine6.err'
+          $p = Start-Process -FilePath (Join-Path $app 'py\python.exe') -ArgumentList '-m','continuum_mcp','--api-only' -WorkingDirectory $app -RedirectStandardOutput $log -RedirectStandardError $err -PassThru
+          $deadline = (Get-Date).AddSeconds(120)
+          while (-not (Test-Path $session) -and (Get-Date) -lt $deadline -and -not $p.HasExited) { Start-Sleep -Seconds 2 }
+          if (-not (Test-Path $session)) {
+            Write-Host '--- engine stdout ---'; Get-Content $log -ErrorAction SilentlyContinue | Write-Host
+            Write-Host '--- engine stderr ---'; Get-Content $err -ErrorAction SilentlyContinue | Write-Host
+            throw "the engine published no session.json for CHECK 6"
+          }
           # The clip is made here, not shipped: one second of 16 kHz mono silence.
           $wav = Join-Path $env:RUNNER_TEMP 'silence.wav'
           python -c "import wave; w=wave.open(r'$wav','wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(b'\x00\x00'*16000); w.close()"
           $env:PROTO_SESSION = $session
           $env:PROTO_VOICE_TEST = $wav
-          $out = (& (Join-Path $app 'shell\continuum-ui.exe') 2>&1 | Out-String)
+          try {
+            $out = (& (Join-Path $app 'shell\continuum-ui.exe') 2>&1 | Out-String)
+          } finally {
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          }
           Write-Host $out
-          # Every press answers with something: text, or a refusal in words. Silence is
-          # the defect this check exists for.
-          if ($out -notmatch 'VOICE (text|refuse):') {
-            throw "the voice path printed neither text nor a refusal: $out"
+          # The path must give one of its named answers, matched exactly: a transcript, the
+          # model-missing refusal, or the binary-missing refusal. A connection error, a
+          # timeout, or any other sentence fails the build.
+          $named = @(
+            'VOICE text:',
+            'VOICE refuse: موديل الصوت مش متثبت أو مش في مكانه',
+            'VOICE refuse: برنامج الصوت مش جوه النسخة دي'
+          )
+          $hit = $named | Where-Object { $out.Contains($_) } | Select-Object -First 1
+          if (-not $hit) {
+            throw "the voice path gave none of its named answers (transcript, model missing, binary missing): $out"
           }
-          if ($out -match 'VOICE refuse:') {
-            Write-Host "voice: refused in words - this machine has no voice model, and the refusal names it"
-          } else {
-            Write-Host "voice: transcribed from the file"
-          }
-          "CHECK 6: the voice path answers from a file, and never with silence" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          Write-Host "voice: answered with - $hit"
+          "CHECK 6: the voice path gave one of its named answers, with a live engine: $hit" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: Voice model cache - 574 MB is fetched once, not on every run
         uses: actions/cache@v4
