@@ -1282,6 +1282,19 @@ class ApiServer:
                         "its own, so the stored key will not be sent to it. Send the key with the "
                         "request, or use the provider's recorded api_base.")
                 messages = body.get("messages") or [{"role": "user", "content": body.get("message", "")}]
+                # A request with nothing in it is refused here, not sent to a model. A
+                # messages list whose last turn is empty is the same request wearing a
+                # different shape, and a small model answers it by continuing the system
+                # line - which reads as a model that cannot answer and is really an empty
+                # question.
+                last_content = ""
+                if messages:
+                    last = messages[-1] if isinstance(messages[-1], dict) else {}
+                    last_content = str(last.get("content") or "").strip()
+                if not messages or not last_content:
+                    return self._fail(400, "empty_message",
+                                      "الرسالة فاضية، فمفيش حاجة تتبعت للموديل. اكتب سؤالك الأول. "
+                                      "/ The message is empty, so there is nothing to send to the model.")
                 attachments = body.get("attachments") or []
                 attachment_names = [str(a.get("name") or "") for a in attachments if isinstance(a, dict)]
                 if attachments:
@@ -1390,14 +1403,25 @@ class ApiServer:
                             # method exists: an error payload does not raise out of the loop, so the
                             # caller would fall through to the success record. It now carries its own
                             # outcome and never sets success without a finish that carried text.
-                            if os.environ.get("CONTINUUM_DEBUG_CHAT"):
+                            if os.environ.get("CONTINUUM_DEBUG_CHAT") or os.environ.get("CONTINUUM_DEBUG_CHAT_FILE"):
                                 # What the model is actually handed: the roles, the model name and
                                 # the text, so a reply that echoes the instructions can be traced to
                                 # the request instead of blamed on the model.
-                                eprintln("chat request: " + json.dumps(redact_obj(
+                                line = "chat request: " + json.dumps(redact_obj(
                                     {"model": model.get("model", ""), "provider": model.get("provider", ""),
                                      "base_url": model.get("base_url", ""), "messages": messages}),
-                                    ensure_ascii=False))
+                                    ensure_ascii=False)
+                                # A file as well as stderr: the CI log does not keep every
+                                # stderr line, and this line is the diagnosis.
+                                debug_path = os.environ.get("CONTINUUM_DEBUG_CHAT_FILE")
+                                if debug_path:
+                                    try:
+                                        with open(debug_path, "a", encoding="utf-8") as debug_file:
+                                            debug_file.write(line + "\n")
+                                    except OSError:
+                                        pass
+                                if os.environ.get("CONTINUUM_DEBUG_CHAT"):
+                                    eprintln(line)
                             for kind, payload in app.model_caller.stream(
                                     provider=model.get("provider", ""), base_url=model.get("base_url", ""),
                                     model=model.get("model", ""), messages=messages,

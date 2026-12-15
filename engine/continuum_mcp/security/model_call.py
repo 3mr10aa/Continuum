@@ -7,6 +7,20 @@ latency, the token counts and the HTTP status - never the key.
 from __future__ import annotations
 import json, time
 
+
+# What every call asks for, explicitly. The server's own defaults decided this before and
+# the request was not deterministic: the 0.6B answered a correct chat request with the tail
+# of its system line ("بالعربية وباختصار.") because nothing in the request pinned the
+# sampling. These are the numbers the local model was measured with - greedy, no nucleus
+# cut, and a cap that stops a model which never emits an end token.
+SAMPLING = {"temperature": 0, "top_p": 1, "max_tokens": 512}
+
+
+def sampling_for(messages: list) -> dict:
+    """The sampling block for one call. Nothing here depends on the provider."""
+    return dict(SAMPLING)
+
+
 class ModelCallError(RuntimeError):
     """A call that did not come back answered. Carries the status so a caller can record it."""
 
@@ -72,7 +86,7 @@ class ModelCaller:
         status, body, error = None, {}, None
         try:
             with httpx.Client(timeout=self.timeout) as client:
-                response = client.post(url, headers=headers, json={"model": model, "messages": messages})
+                response = client.post(url, headers=headers, json={"model": model, "messages": messages, **sampling_for(messages)})
                 status = response.status_code
                 try: body = response.json()
                 except Exception: body = {"raw": response.text[:400]}
@@ -152,7 +166,8 @@ class ModelCaller:
         try:
             with httpx.Client(timeout=self.timeout) as client:
                 with client.stream("POST", url, headers=headers,
-                                   json={"model": model, "messages": messages, "stream": True}) as response:
+                                   json={"model": model, "messages": messages, "stream": True,
+                                        **sampling_for(messages)}) as response:
                     status = response.status_code
                     if status >= 400:
                         self.runlog.append({"event": "model_call", "answered": False,

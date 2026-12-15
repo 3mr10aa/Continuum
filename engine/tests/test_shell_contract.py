@@ -223,6 +223,29 @@ class ShellContractTests(unittest.TestCase):
                   if row.get("event") == "local_model_selected"]
         self.assertTrue(chosen, "the engine took the local route and did not record it")
 
+    def test_an_empty_message_is_refused_before_it_reaches_a_model(self):
+        """A chat with nothing in it is a 400, not a request to a model.
+
+        The shape that caused this: messages whose last turn is empty, which a small model
+        answers by continuing the system line - a reply that reads like a weak model and is
+        really an empty question. Nothing here may reach a provider.
+        """
+        status, body = self.call("POST", "/v1/chat", {"message": "   "})
+        self.assertEqual(status, 400, body)
+        self.assertIn("empty_message", body)
+        status, body = self.call("POST", "/v1/chat", {"messages": [{"role": "user", "content": ""}]})
+        self.assertEqual(status, 400, body)
+        self.assertIn("empty_message", body)
+
+    def test_every_call_pins_its_sampling(self):
+        """No call may let the server's defaults decide: temperature 0, top_p 1, a cap."""
+        from continuum_mcp.security.model_call import SAMPLING, sampling_for
+        block = sampling_for([{"role": "user", "content": "hi"}])
+        self.assertEqual(block["temperature"], 0)
+        self.assertEqual(block["top_p"], 1)
+        self.assertGreater(block["max_tokens"], 0)
+        self.assertEqual(block, SAMPLING, "the sampling block is one constant, not a decision per call")
+
     def test_a_chat_with_a_model_never_takes_the_refusal_path(self):
         status, body = self.call("POST", "/v1/chat", {"model": MODEL, "message": "hi"})
         self.assertEqual(status, 200, body)
