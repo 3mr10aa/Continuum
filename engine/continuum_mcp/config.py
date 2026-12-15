@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     # it, and it is the first thing they would meet. Choosing a tier asks
     # /v1/local/prepare, and that is what fetches.
     local_autostart: bool = False
+    # Where the whisper.cpp executable sits. The installer puts it beside the app; a
+    # build without it refuses voice with backend_not_built rather than failing silently.
+    voice_binary_path: Path = Path("./voice/whisper-cli.exe")
     local_start_timeout_seconds: float = Field(default=180.0, gt=0, le=600)
     local_idle_seconds: float = Field(default=600.0, ge=0, le=86400)
     vector_backend: str = "chroma"

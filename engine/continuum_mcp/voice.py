@@ -16,7 +16,7 @@ silent download. Nothing here is called by a model: no key, no network.
 """
 from __future__ import annotations
 
-import base64, json, os, struct
+import base64, json, os, struct, subprocess, tempfile
 from pathlib import Path
 
 
@@ -142,10 +142,51 @@ def transcribe(audio_b64: str, language: str, settings) -> dict:
             "no_backend",
             f"The installed model {entry.get('id')!r} uses a backend this engine does not have ({backend!r}).",
             status=503)
-    raise VoiceError(
-        "backend_not_built",
-        "The whisper backend is installed but not wired into this build yet.",
-        status=503)
+    text = _whisper_ggml(audio, entry, language, settings)
+    return {"text": text, "model": entry.get("id"), "backend": backend,
+            "seconds": facts["seconds"], "language": language}
+
+
+def _whisper_ggml(audio: bytes, entry: dict, language: str, settings) -> str:
+    """Run the model through whisper.cpp and hand back its text.
+
+    whisper.cpp is a separate executable that takes a WAV and writes text; that is the
+    whole contract, so this is a process call and nothing more. Every way it can fail is
+    a code the window can show: no binary in this build, no model file, or the binary's
+    own exit and its last words.
+    """
+    base = registry_path(settings).parent
+    model = (base / str(entry.get("file") or "")).resolve()
+    if not model.exists():
+        raise VoiceError("model_missing", "The voice model file is not where the registry says it is.", status=503)
+    binary = Path(getattr(settings, "voice_binary_path", Path("./voice/whisper-cli.exe")))
+    if not binary.exists():
+        raise VoiceError(
+            "backend_not_built",
+            "The whisper binary is not in this build.",
+            status=503)
+    lang = (language or "auto").strip() or "auto"
+    with tempfile.TemporaryDirectory(prefix="continuum-voice-") as tmp:
+        wav = Path(tmp) / "in.wav"
+        wav.write_bytes(audio)
+        out = Path(tmp) / "out"
+        cmd = [str(binary), "-m", str(model), "-f", str(wav),
+               "-l", lang, "-otxt", "-of", str(out), "-nt", "-np"]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, timeout=300)
+        except subprocess.TimeoutExpired:
+            raise VoiceError("backend_timeout", "The voice model did not finish in five minutes.", status=504)
+        if proc.returncode != 0:
+            tail = (proc.stderr or b"").decode("utf-8", "replace").strip().splitlines()[-3:]
+            raise VoiceError("backend_failed",
+                             "The voice model failed: " + (" / ".join(tail) or f"exit {proc.returncode}"),
+                             status=503)
+        text_path = out.with_suffix(".txt")
+        if not text_path.exists():
+            raise VoiceError("backend_failed", "The voice model wrote no text.", status=503)
+        text = text_path.read_text(encoding="utf-8", errors="replace")
+    # whisper.cpp pads its lines with spaces and drops a blank first line.
+    return " ".join(line.strip() for line in text.splitlines() if line.strip()).strip()
 
 
 def describe(settings) -> dict:

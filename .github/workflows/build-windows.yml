@@ -490,6 +490,45 @@ jobs:
           }
           "CHECK 6: the voice path answers from a file, and never with silence" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
+      - name: Voice model cache - 574 MB is fetched once, not on every run
+        uses: actions/cache@v4
+        with:
+          path: C:\whisper
+          key: whisper-ggml-v1.7.4-turbo-q5_0
+
+      - name: CHECK 7 - a real clip through whisper.cpp, the way the app will use it
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = 'C:\whisper'
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          if (-not (Test-Path (Join-Path $root 'whisper-cli.exe'))) {
+            $zip = Join-Path $env:RUNNER_TEMP 'whisper-bin-x64.zip'
+            Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/ggml-org/whisper.cpp/releases/download/v1.7.4/whisper-bin-x64.zip' -OutFile $zip
+            Expand-Archive -Path $zip -DestinationPath (Join-Path $root 'bin') -Force
+            Get-ChildItem -Path (Join-Path $root 'bin') -Recurse -Filter 'whisper-cli.exe' | ForEach-Object { Copy-Item (Join-Path $_.Directory.FullName '*') $root -Force }
+          }
+          $model = Join-Path $root 'ggml-large-v3-turbo-q5_0.bin'
+          if (-not (Test-Path $model)) {
+            Write-Host 'fetching the 574 MB model (once per cache key)'
+            Invoke-WebRequest -UseBasicParsing -Uri 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin' -OutFile $model
+          }
+          # A public-domain clip that ships with whisper.cpp itself: eleven seconds of JFK.
+          $clip = Join-Path $env:RUNNER_TEMP 'jfk.wav'
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/ggml-org/whisper.cpp/master/samples/jfk.wav' -OutFile $clip
+          $app = (Resolve-Path 'package').Path
+          $env:CONTINUUM_VOICE_BINARY_PATH = Join-Path $root 'whisper-cli.exe'
+          New-Item -ItemType Directory -Force -Path (Join-Path $app 'engine\scripts') | Out-Null
+          Copy-Item 'engine\scripts\voice_smoke.py' (Join-Path $app 'engine\scripts') -Force
+          Push-Location (Join-Path $app 'engine')
+          try {
+            $out = (& python 'scripts\voice_smoke.py' $model $clip 'ask not what your country can do for you' 2>&1 | Out-String)
+          } finally { Pop-Location }
+          Write-Host $out
+          if ($LASTEXITCODE -ne 0 -or $out -notmatch 'VOICE OK') {
+            throw "the bundled model did not transcribe the clip through whisper.cpp: $out"
+          }
+          "CHECK 7: a real clip went through whisper.cpp and came back with its words" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
       - name: Clean the payload - nothing of this build machine travels
         run: |
           $ErrorActionPreference = 'Stop'

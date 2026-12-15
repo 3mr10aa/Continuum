@@ -1,0 +1,72 @@
+"""One clip through the voice backend, end to end, on a real machine.
+
+This is the proof that a bundled model is a bundled model *that is used*: it registers
+the model file the installer will carry, starts the engine, posts a WAV to the same
+endpoint the window posts to, and fails unless the transcript comes back with the words
+that are in the clip.
+
+Usage: python3 voice_smoke.py <model.bin> <clip.wav> <expected-substring> [binary]
+"""
+import json, os, subprocess, sys, tempfile, time, urllib.request
+from pathlib import Path
+
+def main() -> int:
+    if len(sys.argv) < 4:
+        print("usage: voice_smoke.py <model.bin> <clip.wav> <expected> [binary]")
+        return 2
+    model, clip, expected = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+    binary = Path(sys.argv[4]) if len(sys.argv) > 4 else None
+    for p in (model, clip):
+        if not p.exists():
+            print(f"MISSING {p}")
+            return 1
+    data = Path(tempfile.mkdtemp(prefix="voice-smoke-"))
+    (data / "voice").mkdir(parents=True, exist_ok=True)
+    target = data / "voice" / model.name
+    if not target.exists():
+        import shutil
+        shutil.copyfile(model, target)
+    (data / "voice_models.json").write_text(json.dumps({
+        "selected": "smoke",
+        "models": [{"id": "smoke", "label": "smoke", "backend": "whisper-ggml",
+                    "file": f"voice/{model.name}", "size_bytes": target.stat().st_size}]}))
+    env = dict(os.environ)
+    env.update({"CONTINUUM_DATA_DIR": str(data),
+                "CONTINUUM_API_SESSION_PATH": str(data / "session.json"),
+                "CONTINUUM_KEY_STORE_DIR": str(data / "secrets"),
+                "CONTINUUM_ALLOW_PLAINTEXT_KEYS": "1"})
+    if binary is not None:
+        env["CONTINUUM_VOICE_BINARY_PATH"] = str(binary)
+    proc = subprocess.Popen([sys.executable, "-m", "continuum_mcp", "--api-only"],
+                            env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    try:
+        session = data / "session.json"
+        for _ in range(60):
+            if session.exists():
+                break
+            time.sleep(1)
+        if not session.exists():
+            print("ENGINE DID NOT START"); print((proc.stdout.read() or b"")[-2000:].decode("utf-8", "replace")); return 1
+        info = json.loads(session.read_text())
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{info['port']}/v1/audio/transcribe",
+            data=clip.read_bytes(),
+            headers={"Authorization": f"Bearer {info['token']}", "Content-Type": "audio/wav"})
+        started = time.time()
+        with urllib.request.urlopen(req, timeout=600) as r:
+            body = json.loads(r.read())
+        text = body.get("text") or ""
+        print(f"TRANSCRIPT ({time.time() - started:.1f}s): {text!r}")
+        print(f"MODEL {body.get('model')} BACKEND {body.get('backend')} LANG {body.get('language')}")
+        ok = expected.lower() in text.lower()
+        print("VOICE OK" if ok else f"VOICE FAIL: expected {expected!r} in the transcript")
+        return 0 if ok else 1
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+if __name__ == "__main__":
+    sys.exit(main())
