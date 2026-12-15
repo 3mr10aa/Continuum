@@ -276,6 +276,13 @@ jobs:
           Write-Host $line
           $line | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
+      - name: The shipped lock and the measured lock agree on what the app offers
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python ci/check_locks.py
+          if ($LASTEXITCODE -ne 0) { throw "the two locks disagree; the message above names the package and both versions" }
+          "the two locks agree on what the app offers" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
       - name: Assemble the app folder
         run: |
           $ErrorActionPreference = 'Stop'
@@ -454,6 +461,27 @@ jobs:
             if (-not (Test-Path (Join-Path 'package' $rel))) { throw "the payload is missing $rel" }
           }
           Write-Host "payload cleaned: no session, no secrets, no bytecode, and every file the shortcuts need is there"
+
+      - name: CHECK 5 - no model travels inside the installer
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Amr's rule: nothing ships with the application, small or large - the tier is
+          # chosen in Settings and downloads then. Nothing before this step would have
+          # noticed a .gguf dropped into package/models: the folder is created empty and
+          # copied into the setup, so a model there grows the installer with no code
+          # change at all. This is the difference between "no model has ever shipped"
+          # and "no model can ship".
+          $stray = @()
+          if (Test-Path 'package/models') {
+            $stray = @(Get-ChildItem 'package/models' -Recurse -File)
+          }
+          if ($stray.Count -gt 0) {
+            $list = ($stray | ForEach-Object { "  $($_.FullName)  $([math]::Round($_.Length / 1MB, 1)) MB" }) -join "`n"
+            throw "package/models must be empty before the installer is built: $($stray.Count) file(s) would travel inside the setup.`n$list"
+          }
+          $size = 0
+          if (Test-Path 'package') { $size = [math]::Round((Get-ChildItem 'package' -Recurse -File | Measure-Object Length -Sum).Sum / 1MB, 1) }
+          "check 5: package/models is empty - no model travels in the installer; payload $size MB" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: Install Inno Setup
         run: |

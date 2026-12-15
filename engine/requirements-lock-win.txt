@@ -17,6 +17,12 @@
 #
 # --only-binary=:all: is the point of the command: a package with no wheel fails by name instead of
 # silently building from source on the build machine.
+#
+# The document path. knowledge/ingestion.py reads a PDF with pypdf and a DOCX with
+# python-docx, and the packaged engine serves knowledge_ingest, so these three are part of
+# what this build offers - without them the tool answers "Install the 'documents' extra",
+# which is a sentence a frozen package can never satisfy. lxml is python-docx's compiled
+# dependency and needs its cp312 win_amd64 wheel (verified: 4.1 MB, lxml-6.2.1-cp312-cp312-win_amd64).
 
 mcp==1.30.0
 httpx==0.28.1
@@ -72,3 +78,6 @@ pywin32==312 ; sys_platform == "win32"
 # mcp/client/auth/extensions/client_credentials.py does `import jwt`; without pyjwt that
 # module raises ModuleNotFoundError when the client loads its auth extensions.
 pyjwt==2.15.1 ; sys_platform == "win32"
+pypdf==6.21.4
+python-docx==1.2.0
+lxml==6.2.1          # compiled: cp312-cp312-win_amd64 wheel required
