@@ -44,7 +44,11 @@ def main() -> int:
                 "CONTINUUM_ALLOW_PLAINTEXT_KEYS": "1"})
     if binary is not None:
         env["CONTINUUM_VOICE_BINARY_PATH"] = str(binary)
-    proc = subprocess.Popen([sys.executable, "-m", "continuum_mcp", "--api-only"],
+    # The interpreter that runs the engine: the packaged one when the caller names it,
+    # because the engine's dependencies travel inside the app, not inside the runner's
+    # Python.
+    interpreter = env.get("CONTINUUM_PY") or sys.executable
+    proc = subprocess.Popen([interpreter, "-m", "continuum_mcp", "--api-only"],
                             env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     try:
         session = data / "session.json"

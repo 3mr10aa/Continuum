@@ -545,6 +545,7 @@ jobs:
           Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/ggml-org/whisper.cpp/master/samples/jfk.wav' -OutFile $clip
           $app = (Resolve-Path 'package').Path
           $env:CONTINUUM_VOICE_BINARY_PATH = Join-Path $root 'whisper-cli.exe'
+          $env:CONTINUUM_PY = Join-Path $app 'py\python.exe'
           New-Item -ItemType Directory -Force -Path (Join-Path $app 'engine\scripts') | Out-Null
           Copy-Item 'engine\scripts\voice_smoke.py' (Join-Path $app 'engine\scripts') -Force
           Push-Location (Join-Path $app 'engine')
