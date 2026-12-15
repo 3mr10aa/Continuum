@@ -324,3 +324,16 @@ in this repository. The 2026-12-07 run against that supplied vocabulary passed 1
    launcher and an interface each carried their own copy of a model's filename and went on
    looking for a file the build had renamed an hour earlier, so both would have offered to
    download 574 MB that was already on disk.
+12. **Parse a PowerShell script before pushing it.** `"--- $f: not written ---"` is not a
+   string: inside double quotes PowerShell reads `$f:` as a scope-qualified variable and
+   refuses the entire script, so a step can die in one second without running a line. On
+   2026-12-15 that cost three twenty-minute builds. Use `${f}`, and parse every `run:` block
+   with the PowerShell parser before the push rather than after the run.
+13. **A step that never ran is not a step that failed.** Three builds that night were reported
+   red at the same step and none of them had executed a line of it. Before calling a step
+   failed, say whether its own code ran: a red mark and an unexecuted step look identical on a
+   run summary and mean opposite things, and a week of retries against one is not evidence.
+14. **A number belongs to the commit that produced it.** Two transcripts of the same clip,
+   36.6 s on e40d47e and 38.6 s on the 8a90cd6 build, are both real and are not
+   interchangeable. Quote a measurement with the build it came from, and never carry one into
+   a report about a different build, even when it is the better number.
