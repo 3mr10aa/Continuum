@@ -918,8 +918,11 @@ jobs:
             } elseif ($sawEngine -and -not $engineGoneSince) {
               $engineGoneSince = Get-Date
               Write-Host ("the engine process is gone after {0:N1}s and no window has appeared" -f ((Get-Date) - $t0).TotalSeconds)
-            } elseif ($engineGoneSince -and ((Get-Date) - $engineGoneSince).TotalSeconds -gt 60) {
-              Write-Host 'the engine has been gone for a minute and no window appeared'
+            } elseif ($engineGoneSince -and ((Get-Date) - $engineGoneSince).TotalSeconds -gt 210) {
+              # The launcher's own patience is three minutes of no progress, and it puts the
+              # reason on screen when it gives up. Waiting less than that here means the check
+              # gives up first and never sees the message it was built to read.
+              Write-Host 'the engine has been gone for three and a half minutes and no window appeared'
               break
             }
             Start-Sleep -Seconds 2
