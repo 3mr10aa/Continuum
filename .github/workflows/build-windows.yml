@@ -925,8 +925,8 @@ jobs:
             Write-Host '--- what the launcher and the engine left behind ---'
             foreach ($f in @('data\engine.out.log','data\engine.err.log','data\update-check.log','data\update-apply.log')) {
               $lp = Join-Path $dir $f
-              if (Test-Path $lp) { Write-Host "--- $f ---"; Get-Content $lp -Tail 40 | Write-Host }
-              else { Write-Host "--- $f: not written ---" }
+              if (Test-Path $lp) { Write-Host "--- ${f} ---"; Get-Content $lp -Tail 40 | Write-Host }
+              else { Write-Host "--- ${f}: not written ---" }
             }
             Write-Host ("session.json present: {0}" -f (Test-Path (Join-Path $dir 'data\session.json')))
             Get-Process -Name 'python','pythonw','wscript','powershell' -ErrorAction SilentlyContinue |
