@@ -12247,8 +12247,10 @@ fn field_val(v: &serde_json::Value) -> String {
 
         // ---- which interface opens next: this build carries both ----
         let ui_now = ui_choice();
-        let pick = |label: &'a str, value: &'static str, on: bool| -> Element<'a, Msg> {
-            let t = say_colored(label, 13.5, if on { Color::WHITE } else { DIM });
+        // `self.t` hands back a String, so the closure owns its label; `say_colored` returns
+        // a Text that carries the words itself, which is why borrowing a local is enough.
+        let pick = |label: String, value: &'static str, on: bool| -> Element<'a, Msg> {
+            let t = say_colored(&label, 13.5, if on { Color::WHITE } else { DIM });
             let b = button(t).padding([3, 8]);
             let b = if on { b.style(tab_pill) } else { b.style(ghost_glass) };
             b.on_press(Msg::UiPick(value.to_string())).into()
@@ -12256,14 +12258,14 @@ fn field_val(v: &serde_json::Value) -> String {
         grid.push(line_row(
             self.t("الواجهة", "Interface"),
             row![
-                pick("سليت", "slint", ui_now == "slint"),
-                pick(self.t("آيسد", "iced"), "iced", ui_now == "iced"),
+                pick(self.t("سليت", "Slint").to_string(), "slint", ui_now == "slint"),
+                pick(self.t("آيسد", "Iced").to_string(), "iced", ui_now == "iced"),
             ]
             .spacing(6)
             .into(),
         ));
         grid.push(say_colored(
-            self.t(
+            &self.t(
                 "يتغيّر لما تقفل البرنامج وتفتحه تاني.",
                 "Takes effect when you close the app and open it again.",
             ),
