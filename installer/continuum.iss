@@ -95,15 +95,31 @@ Type: files; Name: "{app}\version.txt"
 ; Carried inside the setup, not installed: the setup extracts it at the moment it needs to
 ; close a running copy of the app, and runs it from there.
 Source: "close-app.ps1"; Flags: dontcopy
-; The recursive line carries the program. models\, data\ and workspace\ are excluded here
-; and installed by their own lines below, so each file is written once and the model can be
-; given its own compression stream.
-Source: "..\package\*"; DestDir: "{app}"; Excludes: "models\*,data\*,workspace\*"; Flags: recursesubdirs createallsubdirs ignoreversion
+; Every subtree of the payload is named here, and nothing is excluded by a pattern.
+;
+; This section used to carry one recursive line for ..\package\* with Excludes for models\,
+; data\ and workspace\. Inno matches an Excludes pattern against the whole relative path with
+; * crossing backslashes, so "data\*" did not mean "the top-level data folder": it also dropped
+; continuum_mcp\data\providers.json, and the installed engine then died at startup with
+; FileNotFoundError on a file that had been in the payload all along. A pattern that can reach
+; into another folder is not an exclusion, it is a trap. One line per subtree cannot do that.
+Source: "..\package\*.vbs"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\package\*.bat"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\package\*.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\package\*.py"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\package\version.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\package\shell\*"; DestDir: "{app}\shell"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "..\package\py\*"; DestDir: "{app}\py"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "..\package\continuum_mcp\*"; DestDir: "{app}\continuum_mcp"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "..\package\continuum_tokens\*"; DestDir: "{app}\continuum_tokens"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "..\package\autodesk_mcp\*"; DestDir: "{app}\autodesk_mcp"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "..\package\voice\*"; DestDir: "{app}\voice"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\package\data\*"; DestDir: "{app}\data"; Flags: recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "..\package\workspace\*"; DestDir: "{app}\workspace"; Flags: recursesubdirs createallsubdirs skipifsourcedoesntexist
 ; The speech model. It is already quantised, and quantised weights do not compress: running
 ; lzma2/max over 574 MB of them costs minutes of build time to save a few megabytes. Its own
-; stream also means Setup can reach it without decompressing everything before it.
+; stream also means Setup can reach it without decompressing everything before it, and
+; onlyifdoesntexist means an update never rewrites a model that has not changed.
 Source: "..\package\models\*"; DestDir: "{app}\models"; Flags: recursesubdirs createallsubdirs skipifsourcedoesntexist solidbreak nocompression onlyifdoesntexist
 ; The licence and the record of what is inside travel with the program, so a person who keeps
 ; the folder keeps the terms with it.

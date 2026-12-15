@@ -811,6 +811,27 @@ jobs:
                              'continuum_mcp\__main__.py','continuum_tokens\__init__.py')) {
             if (-not (Test-Path (Join-Path $dir $rel))) { throw "the installed folder is missing $rel" }
           }
+          # Every file in the payload must be installed, and this is the check that would have
+          # caught the Excludes bug that dropped continuum_mcp\data\: the install succeeded, the
+          # shortcut opened, and the engine died at startup on a file that was in the payload all
+          # along. The installer adds its own uninstaller and the licence trio and takes nothing
+          # away, so the installed tree can only be larger.
+          $payloadFiles = @(Get-ChildItem 'package' -Recurse -File).Count
+          $installedFiles = @(Get-ChildItem $dir -Recurse -File).Count
+          Write-Host ("payload files: {0}; installed files: {1}" -f $payloadFiles, $installedFiles)
+          if ($installedFiles -lt ($payloadFiles + 5)) {
+            $root = (Resolve-Path 'package').Path
+            $missing = @(Get-ChildItem 'package' -Recurse -File | ForEach-Object {
+              $rel = $_.FullName.Substring($root.Length + 1)
+              if (-not (Test-Path (Join-Path $dir $rel))) { $rel }
+            })
+            Write-Host '--- payload files that did not install ---'
+            $missing | Select-Object -First 40 | ForEach-Object { Write-Host "  $_" }
+            throw ("the installer dropped {0} payload file(s), listed above" -f $missing.Count)
+          }
+          foreach ($rel in @('continuum_mcp\data\providers.json')) {
+            if (-not (Test-Path (Join-Path $dir $rel))) { throw "the installed folder is missing $rel, which the engine reads at startup" }
+          }
           $startMenu = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Continuum\Continuum.lnk'
           $deskDir   = [Environment]::GetFolderPath('DesktopDirectory')
           if (-not $deskDir) { $deskDir = Join-Path $env:USERPROFILE 'Desktop' }
