@@ -31,7 +31,24 @@ class VoiceError(Exception):
 
 
 def registry_path(settings) -> Path:
-    return Path(getattr(settings, "voice_registry_path", Path("./data/voice_models.json")))
+    """Where the installed models are listed.
+
+    Resolved against the data directory and not against the process's working
+    directory: a shortcut decides its own working directory, and a registry that
+    follows it would make a bundled model invisible on the machine that has it.
+    """
+    explicit = getattr(settings, "voice_registry_path", None)
+    if explicit:
+        return Path(explicit)
+    return Path(getattr(settings, "data_dir", Path("./data"))) / "voice_models.json"
+
+
+def binary_path(settings) -> Path:
+    """The whisper executable, resolved the same way: beside the app, never by CWD."""
+    p = Path(getattr(settings, "voice_binary_path", Path("./voice/whisper-cli.exe")))
+    if p.is_absolute():
+        return p
+    return Path(getattr(settings, "data_dir", Path("./data"))).parent / p
 
 
 def registry(settings) -> list[dict]:
@@ -132,7 +149,7 @@ def transcribe(audio_b64: str, language: str, settings) -> dict:
     if entry is None:
         raise VoiceError(
             "no_voice_model",
-            "No voice model is installed on this machine yet.",
+            f"No voice model is installed on this machine yet (registry: {registry_path(settings)}).",
             status=503)
     # The backend is chosen by the entry, not by this module: the ladder is a
     # registry, and adding a model is adding a line to it.
@@ -158,12 +175,14 @@ def _whisper_ggml(audio: bytes, entry: dict, language: str, settings) -> str:
     base = registry_path(settings).parent
     model = (base / str(entry.get("file") or "")).resolve()
     if not model.exists():
-        raise VoiceError("model_missing", "The voice model file is not where the registry says it is.", status=503)
-    binary = Path(getattr(settings, "voice_binary_path", Path("./voice/whisper-cli.exe")))
+        raise VoiceError("model_missing",
+                         f"The voice model file is not where the registry says it is: expected {model}.",
+                         status=503)
+    binary = binary_path(settings)
     if not binary.exists():
         raise VoiceError(
             "backend_not_built",
-            "The whisper binary is not in this build.",
+            f"The whisper binary is not in this build: expected {binary}.",
             status=503)
     lang = (language or "auto").strip() or "auto"
     with tempfile.TemporaryDirectory(prefix="continuum-voice-") as tmp:

@@ -1797,12 +1797,24 @@ fn voice_refusal(code: u32, msg: &str) -> String {
         || said.contains("voice_models")
         || said.contains("registry")
         || said.contains("not installed");
+    // A missing binary and a missing model look identical to the person pressing the
+    // button and are fixed in different places, so each says which one it is. Both carry
+    // the engine's own sentence in brackets, and that sentence names the exact path that
+    // was checked.
+    let missing_binary = said.contains("whisper binary")
+        || said.contains("whisper-cli")
+        || said.contains("backend_not_built");
     if code == 0 {
         trf(format!("مش قادر أوصل للمحرّك: {msg}"), format!("cannot reach the engine: {msg}"))
+    } else if missing_binary {
+        trf(
+            format!("برنامج الصوت مش جوه النسخة دي، ومن غيره الميك مش هيشتغل. ({msg})"),
+            format!("the whisper binary is not in this build, and the mic cannot work without it ({msg})"),
+        )
     } else if missing_model {
         trf(
-            format!("مفيش موديل صوت متثبت على الجهاز — ثبّته من الإعدادات، وبعدها الميك شغّال. ({msg})"),
-            format!("no voice model is installed - install one from Settings ({msg})"),
+            format!("موديل الصوت مش متثبت أو مش في مكانه — نزّله من الإعدادات، وبعدها الميك شغّال. ({msg})"),
+            format!("the voice model is not installed or not where it should be - download one from Settings and the mic works ({msg})"),
         )
     } else if code == 200 {
         tr("مسمعتش كلام في التسجيل.", "no speech in the recording").to_string()
