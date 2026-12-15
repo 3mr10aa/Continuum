@@ -452,6 +452,10 @@ jobs:
             python .github/scripts/screen7_shot.py (Join-Path $app 'shell\continuum-ui.exe')
           } finally {
             if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+            # A session file outlives the engine that wrote it, and the next check trusts
+            # one that exists. Leaving it here made CHECK 3 and 4 read a dead endpoint and
+            # fail on "actively refused" - a leftover from this step, not a broken app.
+            Remove-Item $session -Force -ErrorAction SilentlyContinue
           }
           $shots = Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter "settings-*.png" | Sort-Object LastWriteTime
           if (-not $shots) { throw "no picture was written" }
@@ -470,8 +474,11 @@ jobs:
           $env:CONTINUUM_ALLOW_PLAINTEXT_KEYS = '1'
           $log = Join-Path $env:RUNNER_TEMP 'engine.log'
           $err = Join-Path $env:RUNNER_TEMP 'engine.err'
-          $p = Start-Process -FilePath (Join-Path $app 'py\python.exe') -ArgumentList '-m','continuum_mcp','--api-only' -WorkingDirectory $app -RedirectStandardOutput $log -RedirectStandardError $err -PassThru
+          # A session.json from an engine that has since died satisfies "the file exists"
+          # and sends this check at a closed port. Remove it, so the wait means a live one.
           $session = Join-Path $data 'session.json'
+          Remove-Item $session -Force -ErrorAction SilentlyContinue
+          $p = Start-Process -FilePath (Join-Path $app 'py\python.exe') -ArgumentList '-m','continuum_mcp','--api-only' -WorkingDirectory $app -RedirectStandardOutput $log -RedirectStandardError $err -PassThru
           $deadline = (Get-Date).AddSeconds(120)
           while (-not (Test-Path $session) -and (Get-Date) -lt $deadline -and -not $p.HasExited) { Start-Sleep -Seconds 2 }
           if ($p.HasExited) {
