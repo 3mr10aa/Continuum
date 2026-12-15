@@ -6,11 +6,22 @@ tools come from the registry the MCP server itself is built from - `list_tools()
 same FastMCP object - so there is no second list to drift from the first and no tool that
 exists on one surface and not the other.
 
-Published against the 1.0 manual format: `manual_version` 1.0.0, `utcp_version` 1.0.1,
-fields name, description, inputs, tool_call_template, as the specification's own pages
-define them. The call template is `mcp` over stdio, because that is what these tools
-actually are: the engine's own MCP server, started by the client, with no HTTP wrapper
-invented to make the picture look native.
+Published to the 1.1 rules, read from the specification's own pages rather than from
+memory. 1.1's real change is a secure-by-default protocol boundary: a manual's call
+templates may only invoke tools of a protocol they explicitly allow, so every template here
+declares `allowed_communication_protocols: ["mcp"]`. Without it a client reading an
+HTTP-discovered manual filters every one of these tools out and the manual is honest and
+useless at the same time.
+
+Two independent version fields, and they mean different things. `manual_version` is this
+provider's own version of its manual and its tool definitions - ours is 1.1.0, because
+this is the 1.1 shape. `utcp_version` is a compatibility value carried for the client, and
+the 1.1 documentation's own examples still print "1.0.1"; it is not derived from the
+documentation label, so it stays at the value those examples use.
+
+The call template is `mcp` over stdio, because that is what these tools actually are: the
+engine's own MCP server, started by the client, with no HTTP wrapper invented to make the
+picture look native.
 
 A tool that refuses in some contexts says so in its description. A manual that quietly
 leaves out the awkward tools teaches a client that they do not exist, and the client then
@@ -21,7 +32,7 @@ from __future__ import annotations
 import inspect
 from typing import Any, Iterable
 
-MANUAL_VERSION = "1.0.0"
+MANUAL_VERSION = "1.1.0"
 UTCP_VERSION = "1.0.1"
 
 # The sentences a refusal is written with in this tree. A tool whose own code carries one
@@ -69,7 +80,13 @@ def call_template(server_name: str = "continuum", command: str = "python",
     server: dict[str, Any] = {"command": command, "args": list(args)}
     if cwd:
         server["cwd"] = cwd
-    return {"call_template_type": "mcp", "config": {"mcpServers": {server_name: server}}}
+    return {
+        "call_template_type": "mcp",
+        # 1.1's secure default: a template may only invoke tools of a protocol it names.
+        # These tools are MCP tools, so the template names mcp and nothing else.
+        "allowed_communication_protocols": ["mcp"],
+        "config": {"mcpServers": {server_name: server}},
+    }
 
 
 def manual(tools: Iterable[Any], cwd: str | None = None, command: str = "python") -> dict:
