@@ -14223,7 +14223,7 @@ fn download_model(c: &ModelChoice, prog: &std::sync::Arc<std::sync::Mutex<(u64, 
     use sha2::Digest;
     let dir = model_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;
-    let dest = dir.join(c.file);
+    let dest = dir.join(&c.file);
     let part = dir.join(format!("{}.part", c.file));
     // The file on this machine carries a hash suffix; the published one does not.
     let url = format!("{MODEL_BASE}{}", c.url_name);
@@ -14259,7 +14259,7 @@ fn download_model(c: &ModelChoice, prog: &std::sync::Arc<std::sync::Mutex<(u64, 
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
-    if got != c.sha256 {
+    if got != c.sha256.as_str() {
         let _ = std::fs::remove_file(&part);
         return Err(format!("hash mismatch: expected {}, got {}", c.sha256, got));
     }
