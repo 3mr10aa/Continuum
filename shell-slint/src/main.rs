@@ -720,6 +720,7 @@ slint::slint! {
                 Text {
                     x: 12px; y: 70px; width: parent.width - 24px;
                     text: root.auto-when; color: #ffffff7a; font-size: 10px; horizontal-alignment: right;
+                    visible: root.auto-when != "";
                 }
             }
             // Taking authority away is the easy direction, so this control exists and
@@ -1469,6 +1470,10 @@ fn apply_prefs(ui: &AppWindow) {
     // page became unreachable.
     const FRAME_W: i64 = 16;
     const FRAME_H: i64 = 39;
+    // A window whose title bar sits on the very top edge reads as a window that lost its
+    // frame rather than one that was placed. The offset is the gap that makes it look put
+    // there; it is only applied when the work area has the room for it.
+    const EDGE: i64 = 12;
     let area = work_area();
     if let Some((_, _, aw, ah)) = area {
         w = w.min(aw - FRAME_W);
@@ -1491,13 +1496,14 @@ fn apply_prefs(ui: &AppWindow) {
         (Some(x), Some(y)) => (x, y),
         _ => match area {
             Some((ax, ay, aw, ah)) => (ax + (aw - w - FRAME_W).max(0) / 2,
-                                      ay + (ah - h - FRAME_H).max(0) / 2),
+                                      ay + (ah - h - FRAME_H).max(0) / 2 + EDGE),
             None => (0, 0),
         },
     };
     if let Some((ax, ay, aw, ah)) = area {
         x = x.clamp(ax, (ax + aw - w - FRAME_W).max(ax));
-        y = y.clamp(ay, (ay + ah - h - FRAME_H).max(ay));
+        y = y.clamp(ay + EDGE.min((ah - h - FRAME_H).max(0)),
+                    (ay + ah - h - FRAME_H).max(ay));
     }
     let _ = ui.window().set_position(slint::PhysicalPosition::new(x as i32, y as i32));
     // The language this interface opens in. It is its own key, not the one the other
@@ -2163,6 +2169,13 @@ fn main() -> Result<(), slint::PlatformError> {
             println!("     A: {}", answer.chars().take(70).collect::<String>());
         }
         println!("ABOUT version: {}", about_version());
+        // The autostart row, in the state the engine is actually in. Printed as three
+        // parts so an empty label cannot hide: the time part has to be empty when there is
+        // no time, and the card does not draw it then.
+        {
+            let (state, words, when, _note, on) = load_automation();
+            println!("AUTO on={on} state={state:?} words={words:?} when={when:?}");
+        }
         // The stored pick, and whether it still resolves against the list the engine gave.
         match stored_pick() {
             None => println!("PICKSTORE none: automatic (no pick was ever written down)"),
@@ -3886,11 +3899,26 @@ fn load_automation() -> (String, String, String, String, bool) {
             // A close from the settings surface carries no sentence, and an empty line
             // reads as something lost. It says which surface closed it instead.
             let sentence_line = if words.trim().is_empty() {
-                if on { tr("اتفتح من غير جملة مسجّلة", "turned on with no recorded sentence").to_string() } else { "اتقفل من شاشة الإعدادات".to_string() }
+                // Off with no sentence is also what a fresh machine looks like, so the line
+                // does not claim who closed it: a cause it cannot know is the same defect as
+                // a value it does not have.
+                if on {
+                    tr("اتفتح من غير جملة مسجّلة", "turned on with no recorded sentence").to_string()
+                } else {
+                    tr("مفيش جملة مسجّلة — التشغيل التلقائي مقفول", "no sentence recorded - auto-run is off").to_string()
+                }
             } else {
                 trf(format!("الجملة اللي فتحته: {words}"), format!("the sentence that turned it on: {words}"))
             };
-            (state.into(), sentence_line, trf(format!("الوقت: {when}"), format!("time: {when}")), note.into(), on)
+            // A time only exists when something was granted. Off has no time, and a label
+            // with nothing after it is a field that looks filled and shows nothing - so the
+            // line is empty, and the card does not draw an empty line.
+            let when_line = if when.trim().is_empty() {
+                String::new()
+            } else {
+                trf(format!("الوقت: {when}"), format!("time: {when}"))
+            };
+            (state.into(), sentence_line, when_line, note.into(), on)
         }
         None => (
             tr("لسه ماتسجلش حاجة", "nothing recorded yet").into(),
