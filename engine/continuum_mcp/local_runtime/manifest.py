@@ -76,14 +76,18 @@ DEFAULT_MODEL = "qwen3-0.6b-q4_k_m"
 # ("لا، لا.") to a question it answered coherently under this line. A 0.6B cannot follow a list
 # of nine formatting rules, and pretending it can costs the answer.
 #
-# "وباختصار" is gone, and the reason is measured rather than stylistic. Asked for a concrete
-# quantity table, the 0.6B copied the tail of this line instead of answering: "بالعربية
-# وباختصار." in 9 tokens, and "بالعربية، جدول كميات للخرسانة." in 47, deterministically across
-# five requests that differed only in max_tokens, stream and thinking. The same question with
-# the same sampling and no brief-answer instruction came back as a table with rows in it. A
-# small model takes the last thing it is told as the shape of its reply, so the line states
-# the language and the role and stops there. Run 49438242121 is where that was measured.
-LOCAL_SYSTEM_PROMPT = "أنت مساعد هندسي. أجب بالعربية."
+# What is left is one instruction, and it is the only form that was measured to answer. A
+# 0.6B takes the shape of what it is told as the shape of its reply: asked for a concrete
+# quantity table it copies the instruction back instead of answering. Measured on
+# windows-latest, run 49438242121 and run 49440192471, same question and same sampling:
+#   "أنت مساعد هندسي. أجب بالعربية وباختصار."  -> "بالعربية وباختصار."            (9 tokens)
+#   "أنت مساعد هندسي. أجب بالعربية."            -> "بالعربية، جدول كميات للخرسانة." (15 tokens)
+#   "أنت مساعد هندسي."                          -> a numbered table with rows in it
+#   "أجب بالعربية."                             -> a markdown table with rows in it
+#   no system line at all                       -> a markdown table with rows in it
+# Two clauses, one of them an imperative, is what it copies. One clause answers. The line
+# says the language because the product is Arabic; the role was the part it copied.
+LOCAL_SYSTEM_PROMPT = "أجب بالعربية."
 
 # The 135M and 270M models are not offered here on purpose. Measured: the 135M one
 # repeats the question back, and the 270M one is fluent and says almost nothing

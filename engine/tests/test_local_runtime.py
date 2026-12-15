@@ -398,3 +398,7 @@ def test_the_local_system_prompt_does_not_ask_for_a_brief_answer():
 
     assert "باختصار" not in LOCAL_SYSTEM_PROMPT, LOCAL_SYSTEM_PROMPT
     assert "بالعربية" in LOCAL_SYSTEM_PROMPT, LOCAL_SYSTEM_PROMPT
+    # One clause, not two: "أنت مساعد هندسي. أجب بالعربية." also came back copied, in 15
+    # tokens, in run 49440192471 - the role sentence is what a 0.6B copies. A second
+    # sentence in this line is the defect, whatever it says.
+    assert LOCAL_SYSTEM_PROMPT.count(".") == 1, LOCAL_SYSTEM_PROMPT
