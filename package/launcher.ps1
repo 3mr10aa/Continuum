@@ -64,6 +64,53 @@ if ((Test-Path $updater) -and ($env:CONTINUUM_NO_UPDATE -ne '1')) {
   }
 }
 
+# The launcher runs hidden: Continuum.vbs starts it that way, and a console nobody asked for
+# must not appear. That left a slow first start as silence, and silence for a minute is
+# indistinguishable from a crash. One small borderless window says what is happening and how
+# long it has been happening, and it is closed the moment the shell is started.
+$script:splash = $null
+$script:splashLabel = $null
+function StartSplash {
+  if ($script:splash) { return }
+  try {
+    Add-Type -AssemblyName System.Windows.Forms
+    Add-Type -AssemblyName System.Drawing
+    $form = New-Object System.Windows.Forms.Form
+    $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
+    $form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
+    $form.Size = New-Object System.Drawing.Size(380, 110)
+    $form.BackColor = [System.Drawing.Color]::FromArgb(20, 20, 22)
+    $form.TopMost = $true
+    $form.ShowInTaskbar = $false
+    $label = New-Object System.Windows.Forms.Label
+    $label.Dock = [System.Windows.Forms.DockStyle]::Fill
+    $label.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+    $label.ForeColor = [System.Drawing.Color]::FromArgb(235, 235, 235)
+    $label.Font = New-Object System.Drawing.Font('Segoe UI', 10)
+    $label.Text = 'Starting Continuum...'
+    $form.Controls.Add($label)
+    $form.Show()
+    [System.Windows.Forms.Application]::DoEvents()
+    $script:splash = $form
+    $script:splashLabel = $label
+  } catch {
+    # No window system, no splash. The start still works; it is only quieter.
+    $script:splash = $null
+  }
+}
+function UpdateSplash([string]$text) {
+  if (-not $script:splash) { return }
+  try {
+    $script:splashLabel.Text = $text
+    [System.Windows.Forms.Application]::DoEvents()
+  } catch { }
+}
+function CloseSplash {
+  if (-not $script:splash) { return }
+  try { $script:splash.Close(); $script:splash.Dispose() } catch { }
+  $script:splash = $null
+}
+
 function EngineErrorTail {
   if (-not (Test-Path $engineErr)) { return '(the engine wrote nothing)' }
   $lines = @(Get-Content $engineErr -Tail 40 -ErrorAction SilentlyContinue)
@@ -72,6 +119,7 @@ function EngineErrorTail {
 }
 
 function Fail($msg) {
+  CloseSplash
   Write-Host ''
   Write-Host 'Continuum could not start.' -ForegroundColor Red
   Write-Host $msg
@@ -151,15 +199,32 @@ function Get-RemoteFile($url, $dest, $sha256, $bytes) {
   Move-Item -Force $part $dest
 }
 
-# Waits until the engine publishes its session file. Returns 'ok', 'exited' or 'timeout'.
-function WaitForSession($engine, $seconds) {
-  $deadline = (Get-Date).AddSeconds($seconds)
-  while (-not (Test-Path $session)) {
+# Waits until the engine publishes its session file. Returns 'ok', 'exited' or 'stalled'.
+#
+# There is no fixed budget, and that is the point: a first start on a slow disk, with 652 MB
+# of payload being read and scanned for the first time, is slow and perfectly healthy, and a
+# clock cannot tell that apart from a crash. Liveness can. The wait ends when the engine
+# publishes its session, when the process dies, or when it has produced nothing at all - no
+# session, no new bytes in its own log - for three minutes. The person watching gets the
+# seconds counted on screen while it waits, so waiting is visibly not the same as nothing.
+function WaitForEngine($engine, [int]$idleSeconds = 180) {
+  $started = Get-Date
+  $lastProgress = Get-Date
+  $lastSize = -1
+  while ($true) {
+    if (Test-Path $session) { return 'ok' }
     if ($engine.HasExited) { return 'exited' }
-    if ((Get-Date) -gt $deadline) { return 'timeout' }
-    Start-Sleep -Milliseconds 250
+    $size = 0
+    foreach ($f in @($engineOut, $engineErr)) {
+      if (Test-Path $f) { try { $size += (Get-Item $f).Length } catch { } }
+    }
+    if ($size -ne $lastSize) { $lastSize = $size; $lastProgress = Get-Date }
+    $waited = [int]((Get-Date) - $started).TotalSeconds
+    $idle = [int]((Get-Date) - $lastProgress).TotalSeconds
+    UpdateSplash ("Starting Continuum..." + [Environment]::NewLine + "the engine has been starting for $waited s")
+    if ($idle -ge $idleSeconds) { return 'stalled' }
+    Start-Sleep -Milliseconds 500
   }
-  return 'ok'
 }
 
 $python = Join-Path $app 'py\python.exe'
@@ -171,6 +236,8 @@ Remove-Item $engineOut, $engineErr -Force -ErrorAction SilentlyContinue
 # that will run the engine. If a module is missing or an extension will not load, its
 # traceback is printed here, in this window, instead of surfacing later as "the platform
 # is unavailable" with no reason.
+StartSplash
+UpdateSplash ("Starting Continuum..." + [Environment]::NewLine + 'checking the Python runtime')
 Write-Host 'Checking the Python runtime...'
 Write-Host "  interpreter: $python"
 & $python -c "import sys; print('  sys.path:'); [print('    ' + p) for p in sys.path]" 2>&1 | ForEach-Object { Write-Host $_ }
@@ -202,8 +269,9 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Host 'Starting the engine...'
+UpdateSplash ("Starting Continuum..." + [Environment]::NewLine + 'starting the engine')
 $engine = StartEngine
-$state = WaitForSession $engine 90
+$state = WaitForEngine $engine
 
 if ($state -eq 'exited') {
   $tail = EngineErrorTail
@@ -221,12 +289,12 @@ if ($state -eq 'exited') {
     Remove-Item $session -Force -ErrorAction SilentlyContinue
     Remove-Item $engineErr -Force -ErrorAction SilentlyContinue
     $engine = StartEngine
-    $state = WaitForSession $engine 90
+    $state = WaitForEngine $engine
   }
 }
 
 if ($state -eq 'exited') { Fail "The engine stopped before it was ready (exit code $($engine.ExitCode))." }
-if ($state -eq 'timeout') { Fail 'The engine did not publish a session file within 90 seconds.' }
+if ($state -eq 'stalled') { Fail 'The engine started but then produced nothing for three minutes: no session file, and nothing new in its own log. Where it stopped:' }
 
 $s = Get-Content $session -Raw | ConvertFrom-Json
 $endpoint = $s.endpoint
@@ -250,11 +318,30 @@ Write-Host ("  GET /v1/health again, 5s later -> {0}" -f $r2.StatusCode)
 # visible, hash-checked, and skippable: without it the app still opens, Transcribe stays off.
 $modelDir = Join-Path $app 'models'
 New-Item -ItemType Directory -Force -Path $modelDir | Out-Null
-$modelFile = Join-Path $modelDir 'ggml-large-v3-turbo-q5_0.bin'
+# The model ships inside the installer under a name that carries its hash, and data\voice_models.json
+# names it. So this asks the registry whether a model it names is on disk at the size it states,
+# instead of looking for a filename of its own: a launcher with its own copy of the name is a
+# launcher that disagrees with the registry the engine reads, and it would offer to download
+# 574 MB that is already there.
+$registryFile = Join-Path $data 'voice_models.json'
+$modelName = 'ggml-large-v3-turbo-q5_0-394221709cd5.bin'
+$modelFile = Join-Path $modelDir $modelName
 $modelUrl = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin'
 $modelSha = '394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2'
 $modelBytes = 574041195
-if ((-not (Test-Path $modelFile)) -and ($env:CONTINUUM_NO_MODEL -ne '1')) {
+function Test-VoiceReady {
+  if (-not (Test-Path $registryFile)) { return $false }
+  try { $reg = Get-Content $registryFile -Raw | ConvertFrom-Json } catch { return $false }
+  foreach ($e in @($reg.models)) {
+    if (-not $e -or -not $e.file) { continue }
+    $p = Join-Path $data ([string]$e.file)
+    if (-not (Test-Path $p)) { continue }
+    if ($e.bytes -and ((Get-Item $p).Length -ne [int64]$e.bytes)) { continue }
+    return $true
+  }
+  return $false
+}
+if ((-not (Test-VoiceReady)) -and (-not (Test-Path $modelFile)) -and ($env:CONTINUUM_NO_MODEL -ne '1')) {
   Write-Host ''
   Write-Host 'Voice needs its speech model on this machine, and it is not here yet.' -ForegroundColor Yellow
   Write-Host '  q5_0, 574 MB, one time, from Hugging Face (ggerganov/whisper.cpp).'
@@ -295,16 +382,28 @@ if ((-not (Test-Path $modelFile)) -and ($env:CONTINUUM_NO_MODEL -ne '1')) {
     try {
       Get-RemoteFile $modelUrl $modelFile $modelSha $modelBytes
       Write-Host "Voice model in place: $modelFile"
+      # The same registry line the build writes, so a machine that downloaded it and a machine
+      # that was installed with it end up identical.
+      $line = [ordered]@{
+        models = @([ordered]@{
+          id = 'whisper-large-v3-turbo-q5_0'; label = 'Whisper large-v3-turbo q5_0'
+          backend = 'whisper-ggml'; file = ('../models/' + $modelName)
+          bytes = $modelBytes; sha256 = $modelSha; languages = @('ar', 'en')
+          note = 'Downloaded on this machine by the launcher.'
+        })
+      }
+      ($line | ConvertTo-Json -Depth 6) | Set-Content -Path $registryFile -Encoding utf8
     } catch {
       Write-Host ''
       Write-Host "The voice model did not download: $($_.Exception.Message)" -ForegroundColor Red
       Write-Host 'The app still opens. Transcribe stays off until the file is in place.' -ForegroundColor Yellow
     }
   } else {
-    Write-Host 'Skipped. Transcribe stays off until models\ggml-large-v3-turbo-q5_0.bin is there.'
+    Write-Host ("Skipped. Transcribe stays off until models\" + $modelName + ' is there.')
   }
 }
 
+CloseSplash
 Write-Host 'Opening Continuum.'
 $env:PROTO_SESSION = $session
 $env:PROTO_PREFS = $prefs

@@ -877,7 +877,12 @@ jobs:
           # The first start does a hidden update check, starts the engine, waits five seconds to
           # see it still answering, and offers the voice model; two minutes is the honest bound
           # for all of that on a machine that has never run this before.
-          $openDeadline = (Get-Date).AddSeconds(120)
+          # The product's promise is liveness now, not a number: the launcher waits as long as
+          # the engine process is alive and making progress, shows the seconds while it waits,
+          # and gives up only when the engine has died or produced nothing for three minutes.
+          # So this waits the same way. The 900 seconds below is a ceiling for a hung runner,
+          # not the product's promise; the loop ends much earlier when the engine is gone.
+          $openDeadline = (Get-Date).AddSeconds(900)
           # This build carries two interfaces and the launcher opens one of them, so the
           # check looks for either process, not for the one it used to know about.
           $shellNames = @('continuum-shell','continuum-ui')
@@ -888,10 +893,21 @@ jobs:
           # here is a sentence with no evidence.
           $t0 = Get-Date
           $sawEngine = $false
+          $engineGoneSince = $null
           while ((Get-Date) -lt $openDeadline -and @(Get-Process -Name $shellNames -ErrorAction SilentlyContinue).Count -eq 0) {
-            if (-not $sawEngine -and @(Get-Process -Name 'python','pythonw' -ErrorAction SilentlyContinue).Count -gt 0) {
-              $sawEngine = $true
-              Write-Host ("an engine process appeared after {0:N1}s" -f ((Get-Date) - $t0).TotalSeconds)
+            $engines = @(Get-Process -Name 'python','pythonw' -ErrorAction SilentlyContinue)
+            if ($engines.Count -gt 0) {
+              if (-not $sawEngine) {
+                $sawEngine = $true
+                Write-Host ("an engine process appeared after {0:N1}s" -f ((Get-Date) - $t0).TotalSeconds)
+              }
+              $engineGoneSince = $null
+            } elseif ($sawEngine -and -not $engineGoneSince) {
+              $engineGoneSince = Get-Date
+              Write-Host ("the engine process is gone after {0:N1}s and no window has appeared" -f ((Get-Date) - $t0).TotalSeconds)
+            } elseif ($engineGoneSince -and ((Get-Date) - $engineGoneSince).TotalSeconds -gt 60) {
+              Write-Host 'the engine has been gone for a minute and no window appeared: the launcher has given up'
+              break
             }
             Start-Sleep -Seconds 2
           }
@@ -915,7 +931,7 @@ jobs:
             Write-Host ("session.json present: {0}" -f (Test-Path (Join-Path $dir 'data\session.json')))
             Get-Process -Name 'python','pythonw','wscript','powershell' -ErrorAction SilentlyContinue |
               Select-Object Id,ProcessName,StartTime | Format-Table | Out-String | Write-Host
-            throw "the app did not open: no continuum-shell process within 120s"
+            throw "the app did not open: no continuum-shell process, and the engine is gone or still silent"
           }
 
           # A window is only real if the engine behind it answers. The launcher waits for one
