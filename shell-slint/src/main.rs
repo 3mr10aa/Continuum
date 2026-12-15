@@ -1462,10 +1462,17 @@ fn apply_prefs(ui: &AppWindow) {
         w = DRAWN_W;
         h = DRAWN_H;
     }
+    // The client size is not the window size: a 1600x1000 client measured 1616x1039 on a
+    // real desktop, so the title bar and borders are 16 wide and 39 tall. Clamping the
+    // client to the work area and then letting the system place the window put the bottom
+    // 63 pixels off a 1080-tall screen, which is how the Settings card at the bottom of the
+    // page became unreachable.
+    const FRAME_W: i64 = 16;
+    const FRAME_H: i64 = 39;
     let area = work_area();
     if let Some((_, _, aw, ah)) = area {
-        w = w.min(aw);
-        h = h.min(ah);
+        w = w.min(aw - FRAME_W);
+        h = h.min(ah - FRAME_H);
     }
     let _ = ui.window().set_size(slint::PhysicalSize::new(w as u32, h as u32));
     // The prefs are a preference, not the truth: a window wider than the display is
@@ -1477,14 +1484,22 @@ fn apply_prefs(ui: &AppWindow) {
     if actual.width != w as u32 || actual.height != h as u32 {
         let _ = ui.window().set_size(actual);
     }
-    if let (Some(x), Some(y)) = (n("x"), n("y")) {
-        let (mut x, mut y) = (x, y);
-        if let Some((ax, ay, aw, ah)) = area {
-            x = x.clamp(ax, (ax + aw - w).max(ax));
-            y = y.clamp(ay, (ay + ah - h).max(ay));
-        }
-        let _ = ui.window().set_position(slint::PhysicalPosition::new(x as i32, y as i32));
+    // The position is always set, not only when one was saved: with no saved position the
+    // system cascades the window, and a window that nearly fills the screen then hangs off
+    // the bottom. A centred position clamped to the work area cannot.
+    let (mut x, mut y) = match (n("x"), n("y")) {
+        (Some(x), Some(y)) => (x, y),
+        _ => match area {
+            Some((ax, ay, aw, ah)) => (ax + (aw - w - FRAME_W).max(0) / 2,
+                                      ay + (ah - h - FRAME_H).max(0) / 2),
+            None => (0, 0),
+        },
+    };
+    if let Some((ax, ay, aw, ah)) = area {
+        x = x.clamp(ax, (ax + aw - w - FRAME_W).max(ax));
+        y = y.clamp(ay, (ay + ah - h - FRAME_H).max(ay));
     }
+    let _ = ui.window().set_position(slint::PhysicalPosition::new(x as i32, y as i32));
     // The language this interface opens in. It is its own key, not the one the other
     // interface writes: that one had "en" left in it, and this shell read it and opened
     // an Arabic product in English with no control to change it. Arabic is the default
