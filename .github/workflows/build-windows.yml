@@ -1065,18 +1065,31 @@ jobs:
           # installer put on disk, and the window that talks to them.
           $env:PROTO_SESSION = $session
           $env:PROTO_VOICE_TEST = (Join-Path $env:RUNNER_TEMP 'jfk.wav')
-          $sw = [System.Diagnostics.Stopwatch]::StartNew()
-          try {
+          # The clip is transcribed twice in this one job, cold then warm, because a single
+          # number cannot tell a first-load cost from a regression: 38.6s on 8a90cd6 and 70.6s
+          # on 48be356 are the same model, the same clip and the same words. If the second pass
+          # is near the old number the first pass paid a one-time cost (disk, page cache, model
+          # mapping) and that is an expectation to document. If both passes are slow, something
+          # regressed. Neither answer is assumed here; the two numbers decide.
+          $times = @()
+          $texts = @()
+          foreach ($pass in 1, 2) {
+            $label = if ($pass -eq 1) { 'cold' } else { 'warm' }
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
             $out = (& (Join-Path $dir 'shell\continuum-ui.exe') 2>&1 | Out-String)
-          } finally {
             $sw.Stop()
-            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+            Write-Host ("--- pass {0} ({1}) ---" -f $pass, $label)
+            Write-Host $out
+            if ($out -notmatch 'VOICE text:') { throw "the installed window did not transcribe the clip on pass ${pass}: $out" }
+            if ($out -notmatch 'country') { throw "the installed window's transcript on pass ${pass} does not carry the words in the clip: $out" }
+            $times += [math]::Round($sw.Elapsed.TotalSeconds, 1)
+            $texts += (($out -split "`n" | Where-Object { $_ -match 'VOICE text:' }) -join ' ')
           }
-          Write-Host $out
-          if ($out -notmatch 'VOICE text:') { throw "the installed window did not transcribe the clip: $out" }
-          if ($out -notmatch 'country') { throw "the installed window's transcript does not carry the words in the clip: $out" }
-          $said = ($out -split "`n" | Where-Object { $_ -match 'VOICE text:' }) -join ' '
-          $line = "the installed app, cold, transcribed a real clip in $([math]::Round($sw.Elapsed.TotalSeconds,1))s: $said"
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          # The same clip through the same model must give the same words; a difference here is
+          # a nondeterminism nobody has looked for yet.
+          if ($texts[0] -ne $texts[1]) { throw ("the two passes produced different words: cold [{0}] warm [{1}]" -f $texts[0], $texts[1]) }
+          $line = "the installed app transcribed the clip twice in the same job: cold $($times[0])s, warm $($times[1])s, same engine and same model, the same words both times: $($texts[0])"
           Write-Host $line
           $line | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
