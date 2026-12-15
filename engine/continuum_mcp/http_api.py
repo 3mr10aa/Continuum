@@ -879,6 +879,13 @@ class ApiServer:
                     if runtime is None:
                         return self._fail(404, "not_found", "This engine has no local runtime.")
                     return self._send(200, {"ok": True, "local": runtime.status()})
+                if rest == ["audio", "state"]:
+                    # The same answer POST /v1/audio/state gives, served as the read it is: what
+                    # the voice registry names and whether the file it names is on this machine.
+                    # Nothing is loaded, nothing is chosen, and no key is touched. A client that
+                    # cannot read this without a POST cannot tell "no model installed" from
+                    # "model installed and broken" before spending a minute on a transcription.
+                    return self._send(200, {"ok": True, **voice.describe(settings)})
                 if rest == ["history"]:
                     session_id = (query.get("session_id") or [""])[0]
                     since = (query.get("since") or [""])[0]
