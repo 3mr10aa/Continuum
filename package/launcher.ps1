@@ -70,6 +70,7 @@ if ((Test-Path $updater) -and ($env:CONTINUUM_NO_UPDATE -ne '1')) {
 # long it has been happening, and it is closed the moment the shell is started.
 $script:splash = $null
 $script:splashLabel = $null
+$script:splashClosed = $false
 function StartSplash {
   if ($script:splash) { return }
   try {
@@ -88,6 +89,10 @@ function StartSplash {
     $label.ForeColor = [System.Drawing.Color]::FromArgb(235, 235, 235)
     $label.Font = New-Object System.Drawing.Font('Segoe UI', 10)
     $label.Text = 'Starting Continuum...'
+    # Borderless, so there is no close button: a click anywhere is how it is dismissed, and a
+    # failure message stays on screen until it is.
+    $form.Add_Click({ $script:splashClosed = $true })
+    $label.Add_Click({ $script:splashClosed = $true })
     $form.Controls.Add($label)
     $form.Show()
     [System.Windows.Forms.Application]::DoEvents()
@@ -119,15 +124,37 @@ function EngineErrorTail {
 }
 
 function Fail($msg) {
-  CloseSplash
+  $tail = EngineErrorTail
+  $detail = $msg
+  if ($tail -ne '(the engine wrote nothing)') {
+    $detail = $detail + [Environment]::NewLine + [Environment]::NewLine + 'What the engine said:' + [Environment]::NewLine + $tail
+  }
   Write-Host ''
   Write-Host 'Continuum could not start.' -ForegroundColor Red
   Write-Host $msg
-  $tail = EngineErrorTail
   if ($tail -ne '(the engine wrote nothing)') {
     Write-Host ''
     Write-Host 'What the engine said:'
     Write-Host $tail -ForegroundColor DarkYellow
+  }
+  if ($script:splash) {
+    # A launch from the shortcut has no console at all: this window is the only place a person
+    # can read the reason, so it stays until it is clicked, with the reason in it and not just
+    # "could not start".
+    try {
+      $script:splash.Size = New-Object System.Drawing.Size(760, 440)
+      $script:splashLabel.TextAlign = [System.Drawing.ContentAlignment]::MiddleLeft
+      $script:splashLabel.Padding = New-Object System.Windows.Forms.Padding(18)
+    } catch { }
+    $script:splashClosed = $false
+    UpdateSplash ('Continuum could not start.' + [Environment]::NewLine + [Environment]::NewLine + $detail + [Environment]::NewLine + [Environment]::NewLine + 'Click this window to close it.')
+    $deadline = (Get-Date).AddMinutes(10)
+    while (-not $script:splashClosed -and (Get-Date) -lt $deadline) {
+      try { [System.Windows.Forms.Application]::DoEvents() } catch { break }
+      Start-Sleep -Milliseconds 200
+    }
+    CloseSplash
+    exit 1
   }
   Write-Host ''
   Write-Host 'Press any key to close this window.'
