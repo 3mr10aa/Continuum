@@ -171,6 +171,10 @@ slint::slint! {
         id: string,
         label: string,
         size: string,
+        // Tokens per second, peak RAM and the Arabic score, in the engine's own measured
+        // numbers. Megabytes alone say how long the download is, not whether the model is
+        // worth having: these three are what the choice is actually about.
+        facts: string,
         action: string,
         selected: bool,
     }
@@ -317,8 +321,12 @@ slint::slint! {
         // The local model card is as tall as the tiers it lists. The card below it reads
         // this, so it moves down with the list instead of sitting where a one-row card
         // used to end - which is where it collided once the list had two tiers in it.
-        property <length> model-card-h: 78px + root.tiers.length * 32px;
+        property <length> model-card-h: 78px + root.tiers.length * 46px;
+        // True while the engine says "preparing": the only state in which the row offers a
+        // stop, because a control that stops nothing is worse than no control.
+        in property <bool> local-busy: false;
         callback local_pick(string);
+        callback local_cancel();
         in property <string> local-url;
         callback local_load();
         in property <string> terms-count;
@@ -773,26 +781,32 @@ slint::slint! {
                     x: 12px; y: 10px; width: parent.width - 24px;
                     text: root.lang == "en" ? "Local model" : "الموديل المحلي"; color: root.ink; font-size: 12px; horizontal-alignment: right;
                 }
-                // The tiers the engine pins, one row each. The size and the name are the
-                // engine's own numbers; the button is the only thing this screen decides.
+                // The tiers the engine pins, one row each. The name, the size and the three
+                // measured facts are the engine's own numbers; the button is the only thing
+                // this screen decides.
                 VerticalLayout {
                     x: 12px; y: 32px; width: parent.width - 24px;
                     spacing: 2px;
                     for t in root.tiers : Rectangle {
-                        height: 30px;
+                        height: 44px;
                         background: transparent;
                         Text {
-                            x: 0; y: 7px; width: parent.width - 128px;
+                            x: 0; y: 4px; width: parent.width - 128px;
                             text: t.label; color: root.ink; font-size: 11px;
                             horizontal-alignment: right; overflow: elide;
                         }
                         Text {
-                            x: parent.width - 122px; y: 8px; width: 66px;
+                            x: 0; y: 21px; width: parent.width - 128px;
+                            text: t.facts; color: root.dim; font-size: 9.5px;
+                            horizontal-alignment: right; overflow: elide;
+                        }
+                        Text {
+                            x: parent.width - 122px; y: 11px; width: 66px;
                             text: t.size; color: root.dim; font-size: 10px;
                             horizontal-alignment: right;
                         }
                         Rectangle {
-                            x: parent.width - 52px; y: 3px; width: 52px; height: 24px;
+                            x: parent.width - 52px; y: 10px; width: 52px; height: 24px;
                             border-radius: 12px;
                             background: t.selected ? #ffffff2e : #0c101680;
                             border-width: 1px; border-color: #ffffff33;
@@ -806,9 +820,21 @@ slint::slint! {
                     }
                 }
                 Text {
-                    x: 12px; y: parent.height - 24px; width: parent.width - 24px;
+                    x: 12px; y: parent.height - 24px; width: parent.width - 100px;
                     text: root.local-state; color: root.dim; font-size: 11px;
                     horizontal-alignment: right; overflow: elide;
+                }
+                // The download the person started is the download the person can stop.
+                if root.local-busy : Rectangle {
+                    x: parent.width - 76px; y: parent.height - 30px; width: 64px; height: 24px;
+                    border-radius: 12px; background: #0c101680;
+                    border-width: 1px; border-color: #ffffff33;
+                    Text {
+                        x: 0; y: 5px; width: parent.width;
+                        text: root.lang == "en" ? "Stop" : "أوقف"; color: root.ink; font-size: 10px;
+                        horizontal-alignment: center;
+                    }
+                    TouchArea { clicked => { root.local_cancel(); } }
                 }
             }
             Text {
@@ -2797,6 +2823,7 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_local_load(move || {
             off(ui_weak.clone(), || (local_tiers(), local_model()), |ui, ((rows, note), (state, url))| {
                 ui.set_tiers(std::rc::Rc::new(slint::VecModel::from(rows)).into());
+                ui.set_local_busy(state == "preparing");
                 ui.set_local_state(if note.is_empty() { state } else { note }.into());
                 ui.set_local_url(url.into());
             });
@@ -2827,34 +2854,87 @@ fn main() -> Result<(), slint::PlatformError> {
                 (chosen, said, rows, note, state, line)
             }, move |ui, (chosen, said, rows, note, state, line)| {
                 ui.set_tiers(std::rc::Rc::new(slint::VecModel::from(rows)).into());
+                ui.set_local_busy(state == "preparing");
                 let shown = if !line.is_empty() { line } else if !note.is_empty() { note } else { said };
                 ui.set_local_state(shown.into());
                 // The weights are not on this machine: fetch them now, on his press, and
-                // follow the engine's own progress line until it stops saying
-                // "preparing". The wait is a thread of its own, bounded to ten minutes and
-                // to one engine read every two seconds; the window is never in it.
+                // follow the job until the engine says it is over. The ten-minute cap this
+                // used to carry went silent in the middle of a 1.05 GB download on a slow
+                // line: the row looked dead while the file was still arriving. What ends the
+                // wait now is the engine's own terminal state, or five minutes in which not
+                // one byte moved - and it never stops while the counter is still climbing.
                 if chosen == "absent" || chosen == "failed" || state == "absent" || state == "failed" {
+                    ui.set_local_busy(true);
                     std::thread::spawn(move || {
                         let _ = http("POST", "/v1/local/prepare", None);
-                        for _ in 0..300 {
+                        let mut last = 0u64;
+                        let mut quiet = 0u32;
+                        loop {
                             std::thread::sleep(std::time::Duration::from_secs(2));
+                            let (state, received, _total, said) = local_now();
                             let (rows, note) = local_tiers();
-                            let (state, line) = local_line();
-                            let shown = if !line.is_empty() { line } else { note };
-                            let stop = state != "preparing";
+                            let shown = if !said.is_empty() { said } else { note };
+                            let busy = state == "preparing";
                             let ui_weak = ui_for_poll.clone();
-                            let _ = slint::invoke_from_event_loop(move || {
+                            let posted = slint::invoke_from_event_loop(move || {
                                 if let Some(ui) = ui_weak.upgrade() {
                                     ui.set_tiers(std::rc::Rc::new(slint::VecModel::from(rows)).into());
                                     ui.set_local_state(shown.into());
+                                    ui.set_local_busy(busy);
                                 }
                             });
-                            if stop {
-                                break;
+                            if posted.is_err() {
+                                break;   // the window is gone: nothing left to show it on
+                            }
+                            if !busy {
+                                break;   // stopped, ready, absent or failed: the job is over
+                            }
+                            if received > last {
+                                last = received;
+                                quiet = 0;
+                            } else {
+                                quiet += 1;
+                                if quiet >= 150 {
+                                    // Five minutes with no byte moved. Say it plainly and stop
+                                    // pretending the row knows more than it does.
+                                    let ui_weak = ui_for_poll.clone();
+                                    let _ = slint::invoke_from_event_loop(move || {
+                                        if let Some(ui) = ui_weak.upgrade() {
+                                            ui.set_local_state(tr(
+                                                "التحميل واقف: مفيش بايت نزل من ٥ دقايق",
+                                                "the download has stalled: no bytes for 5 minutes").into());
+                                            ui.set_local_busy(true);
+                                        }
+                                    });
+                                    break;
+                                }
                             }
                         }
                     });
                 }
+            });
+        });
+    }
+    {
+        // Stopping a download is the person's own act: one call, and the row shows what the
+        // engine says afterwards - the partial file is gone and the tier is back to "not on
+        // this machine", which is where it was before the press.
+        let ui_weak = ui.as_weak();
+        ui.on_local_cancel(move || {
+            off(ui_weak.clone(), || {
+                let said = match http("POST", "/v1/local/cancel", None) {
+                    Ok((200, _)) => tr("اتلغى التحميل، والملف الناقص اتشال.", "Download stopped, and the partial file was removed."),
+                    Ok((code, _)) => trf(format!("المحرّك رد ({code})"), format!("the engine answered ({code})")),
+                    Err(error) => error,
+                };
+                let (rows, note) = local_tiers();
+                let (state, _received, _total, line) = local_now();
+                (said, rows, note, state, line)
+            }, move |ui, (said, rows, note, state, line)| {
+                ui.set_tiers(std::rc::Rc::new(slint::VecModel::from(rows)).into());
+                let shown = if !said.is_empty() { said } else if !line.is_empty() { line } else { note };
+                ui.set_local_state(shown.into());
+                ui.set_local_busy(state == "preparing");
             });
         });
     }
@@ -3859,6 +3939,24 @@ fn local_said(local: Option<&serde_json::Value>) -> String {
     }
 }
 
+/// One read of the local model: its state, its byte counter and the card's own sentence.
+/// The poll loop needs the counter as well as the state, because a download that is still
+/// moving is still alive whatever else the row happens to be saying.
+fn local_now() -> (String, u64, u64, String) {
+    let Ok((200, v)) = http("GET", "/v1/local", None) else {
+        return (String::new(), 0, 0,
+                tr("مفيش اتصال بالمحرّك", "no connection to the engine"));
+    };
+    let local = v.as_ref().and_then(|x| x.get("local"));
+    let state = local.and_then(|l| l.get("state")).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let received = local.and_then(|l| l.get("progress"))
+        .and_then(|p| p.get("received")).and_then(|x| x.as_u64()).unwrap_or(0);
+    let total = local.and_then(|l| l.get("progress"))
+        .and_then(|p| p.get("total")).and_then(|x| x.as_u64()).unwrap_or(0);
+    let said = local_said(local);
+    (state, received, total, said)
+}
+
 fn local_line() -> (String, String) {
     let Ok((200, v)) = http("GET", "/v1/local", None) else {
         return (String::new(), tr("مفيش اتصال بالمحرّك", "no connection to the engine").to_string());
@@ -3893,10 +3991,28 @@ fn local_tiers() -> (Vec<TierRow>, String) {
             let mib = m.get("mib").and_then(|x| x.as_u64()).unwrap_or(0);
             let selected = m.get("selected").and_then(|x| x.as_bool()).unwrap_or(false);
             let (ar, en) = if selected { ("مختار", "Selected") } else { ("اختار", "Select") };
+            // The three facts that decide whether the model is usable, from the numbers the
+            // engine measured and pinned with the model. "On one core" travels with them:
+            // a laptop with four cores is several times faster, and a row that hid that
+            // would be quoting a worst case as if it were his machine.
+            let measured = m.get("measured");
+            let tok = measured.and_then(|x| x.get("tokens_per_second_one_core"))
+                .and_then(|x| x.as_f64()).unwrap_or(0.0);
+            let ram = measured.and_then(|x| x.get("peak_rss_mib"))
+                .and_then(|x| x.as_u64()).unwrap_or(0);
+            let arabic = measured.and_then(|x| x.get("arabic_quality_5"))
+                .and_then(|x| x.as_f64()).unwrap_or(0.0);
+            let facts = if tok > 0.0 && ram > 0 {
+                trf(format!("{tok:.1} توكن/ث على كور واحد · {ram} ميجا رام · عربي {arabic:.1} من ٥"),
+                    format!("{tok:.1} tok/s on one core · {ram} MiB RAM · Arabic {arabic:.1} of 5"))
+            } else {
+                tr("مفيش قياس على الجهاز ده لسه", "not measured on this machine yet")
+            };
             rows.push(TierRow {
                 id: id.into(),
                 label: format!("{} · {}", tr(tier_ar, tier_en), display).into(),
-                size: format!("{mib} MiB").into(),
+                size: trf(format!("{mib} ميجا"), format!("{mib} MiB")).into(),
+                facts: facts.into(),
                 action: tr(ar, en).into(),
                 selected,
             });
