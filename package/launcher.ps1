@@ -308,8 +308,27 @@ if ((-not (Test-Path $modelFile)) -and ($env:CONTINUUM_NO_MODEL -ne '1')) {
 Write-Host 'Opening Continuum.'
 $env:PROTO_SESSION = $session
 $env:PROTO_PREFS = $prefs
-$shell = Join-Path $app 'shell\continuum-shell.exe'
-if (-not (Test-Path $shell)) { Fail "The shell is missing: $shell" }
+# Which interface opens. This build carries both: the one that was always here and the
+# newer one. The choice is one word in data\ui.txt, written by the Settings row in either
+# interface, and it takes effect the next time this launcher runs. The newer one is what
+# opens first on a fresh install.
+$uiFile = Join-Path $data 'ui.txt'
+$ui = if (Test-Path $uiFile) { ((Get-Content $uiFile -Raw) -replace '\s', '').ToLower() } else { 'slint' }
+if ($ui -ne 'iced' -and $ui -ne 'slint') { $ui = 'slint' }
+$shellExe = if ($ui -eq 'iced') { 'continuum-shell.exe' } else { 'continuum-ui.exe' }
+$otherExe = if ($ui -eq 'iced') { 'continuum-ui.exe' } else { 'continuum-shell.exe' }
+$shell = Join-Path $app ("shell\" + $shellExe)
+if (-not (Test-Path $shell)) {
+  # The chosen interface is missing: open the other one and say so, rather than stopping
+  # a person at a file name they cannot act on.
+  $other = Join-Path $app ("shell\" + $otherExe)
+  if (Test-Path $other) {
+    Write-Host ("The " + $ui + " interface is missing from this install; opening the other one.") -ForegroundColor Yellow
+    $shell = $other
+  } else {
+    Fail "The shell is missing: $shell"
+  }
+}
 # The shell is an MSVC build and imports the Microsoft Visual C++ 2015-2022 x64 runtime
 # (MSVCP140.dll and VCRUNTIME140.dll). Windows does not always have it; the installer
 # provides it. If it is missing, say that in one sentence instead of naming files.

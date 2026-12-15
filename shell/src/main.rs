@@ -3432,6 +3432,25 @@ fn prefs_path() -> std::path::PathBuf {
     session_path().with_file_name("shell-prefs.json")
 }
 
+/// Which interface the launcher opens next. One word in the app's data folder, beside the
+/// prefs: the trial build carries both interfaces, and the launcher is what acts on it, so
+/// the choice is written here and takes effect the next time the app is opened.
+fn ui_choice_path() -> std::path::PathBuf {
+    prefs_path().with_file_name("ui.txt")
+}
+
+fn ui_choice() -> String {
+    std::fs::read_to_string(ui_choice_path())
+        .map(|s| s.trim().to_lowercase())
+        .ok()
+        .filter(|s| s == "slint" || s == "iced")
+        .unwrap_or_else(|| "slint".to_string())
+}
+
+fn ui_set(choice: &str) -> Result<(), String> {
+    std::fs::write(ui_choice_path(), format!("{choice}\n")).map_err(|e| e.to_string())
+}
+
 fn load_prefs() -> Prefs {
     load_prefs_reported().0
 }
@@ -6291,6 +6310,8 @@ enum Msg {
     Path(String),
     Projects(String),
     Lang(String),
+    // Which interface the launcher opens next.
+    UiPick(String),
     Dwg(String),
     Command(String),
     Chat(String),
@@ -7347,6 +7368,18 @@ impl App {
             }
             Msg::Sub(i) => self.sub = i,
             Msg::Note(s) => self.note = s,
+            Msg::UiPick(v) => {
+                let said = match ui_set(&v) {
+                    Ok(()) => self
+                        .t(
+                            "الواجهة اتسجّلت — اقفل البرنامج وافتحه تاني",
+                            "interface saved — close the app and open it again",
+                        )
+                        .to_string(),
+                    Err(e) => format!("{} {e}", self.t("مش قادر أكتب الإعداد:", "could not write the setting:")),
+                };
+                self.note = said;
+            }
             Msg::Path(s) => self.path = s,
             Msg::Projects(s) => {
                 self.projects = s.clone();
@@ -12210,6 +12243,33 @@ fn field_val(v: &serde_json::Value) -> String {
         // The engine first: it is the thing the whole application depends on, and
         // this is the page that owns starting it.
         grid.push(line_row(self.t("المحرّك", "Engine"), self.engine_block()));
+        grid.push(hairline(0.06));
+
+        // ---- which interface opens next: this build carries both ----
+        let ui_now = ui_choice();
+        let pick = |label: &'a str, value: &'static str, on: bool| -> Element<'a, Msg> {
+            let t = say_colored(label, 13.5, if on { Color::WHITE } else { DIM });
+            let b = button(t).padding([3, 8]);
+            let b = if on { b.style(tab_pill) } else { b.style(ghost_glass) };
+            b.on_press(Msg::UiPick(value.to_string())).into()
+        };
+        grid.push(line_row(
+            self.t("الواجهة", "Interface"),
+            row![
+                pick("سليت", "slint", ui_now == "slint"),
+                pick(self.t("آيسد", "iced"), "iced", ui_now == "iced"),
+            ]
+            .spacing(6)
+            .into(),
+        ));
+        grid.push(say_colored(
+            self.t(
+                "يتغيّر لما تقفل البرنامج وتفتحه تاني.",
+                "Takes effect when you close the app and open it again.",
+            ),
+            11.0,
+            DIM,
+        ));
         grid.push(hairline(0.06));
 
         // ---- update: the shipped updater's own answer, nothing invented ----

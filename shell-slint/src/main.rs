@@ -1,0 +1,2467 @@
+// The chat screen, wired: the engine answers, the list scrolls, the model line
+// comes from the engine's own `done` frame and from nowhere else.
+mod files;
+mod md;
+
+use std::io::{BufRead, BufReader};
+use files::{att_of, b64, human_size, Att, MAX_ATT, MAX_ATT_BYTES};
+use slint::Model as _;
+use std::sync::mpsc;
+
+slint::slint! {
+    import { ScrollView } from "std-widgets.slint";
+
+    // A reply is drawn as rows of cells: a line of prose is one cell, a table row is one
+    // cell per column. Nothing here is styled beyond the bubble's own font and colour.
+    export struct Cell {
+        text: string,
+    }
+
+    export struct Row {
+        cells: [Cell],
+    }
+
+    // One file waiting to be sent with the next message. The name and the size are the
+    // file's own; the × removes it. Nothing here is decided by the screen but removal.
+    export struct Chip {
+        name: string,
+        size: string,
+    }
+
+    export struct Msg {
+        mine: bool,
+        text: string,
+        model: string,
+        tokens: int,
+        image: string,
+        picture: image,
+        rows: [Row],
+    }
+
+    // One tier of the local model, exactly as the engine lists it. Nothing here is a
+    // guess: the size, the name and whether it is the chosen one all come from /v1/local.
+    export struct TierRow {
+        id: string,
+        label: string,
+        size: string,
+        action: string,
+        selected: bool,
+    }
+
+    export struct KeyRow {
+        id: string,
+        label: string,
+        state: string,
+        callable: bool,
+    }
+
+    export struct ModelRow {
+        label: string,
+        sub: string,
+        provider: string,
+        model: string,
+        base: string,
+        kind: string,
+    }
+
+    export struct LogRow {
+        event: string,
+        detail: string,
+    }
+
+    export struct Card {
+        name: string,
+        output: string,
+        error: string,
+        h: int,
+        full_h: int,
+    }
+
+    // The section marks, copied from the iced build's nav_icon() rather than
+    // invented: the same rounded rectangles at the same sizes, so the two builds
+    // show the same five drawings. Nothing here is a font glyph.
+    component NavMark inherits Rectangle {
+        in property <int> kind: 0;
+        in property <color> tint: #ffffff;
+        width: 16px; height: 16px; background: transparent;
+
+        // chat: an outlined bubble with a tail under it
+        if kind == 0 : Rectangle {
+            x: 1.5px; y: 3px; width: 13px; height: 9px;
+            background: transparent; border-radius: 4px; border-width: 1.6px; border-color: tint;
+        }
+        if kind == 0 : Rectangle { x: 4.5px; y: 12px; width: 4px; height: 3px; background: tint; border-radius: 1px; }
+
+        // workspace: four tiles
+        if kind == 1 : Rectangle { x: 1px; y: 1px; width: 6px; height: 6px; background: tint; border-radius: 2px; }
+        if kind == 1 : Rectangle { x: 9px; y: 1px; width: 6px; height: 6px; background: tint; border-radius: 2px; }
+        if kind == 1 : Rectangle { x: 1px; y: 9px; width: 6px; height: 6px; background: tint; border-radius: 2px; }
+        if kind == 1 : Rectangle { x: 9px; y: 9px; width: 6px; height: 6px; background: tint; border-radius: 2px; }
+
+        // core: a keyhole, which reads at 16 px where a ring and a stem read as "o-"
+        if kind == 2 : Rectangle {
+            x: 3.5px; y: 0px; width: 9px; height: 9px;
+            background: transparent; border-radius: 5px; border-width: 2px; border-color: tint;
+        }
+        if kind == 2 : Rectangle { x: 6.5px; y: 10px; width: 3px; height: 5px; background: tint; border-radius: 1px; }
+
+        // reports and logs: three lines
+        if kind == 3 : Rectangle { x: 1px; y: 2px; width: 14px; height: 2px; background: tint; border-radius: 1px; }
+        if kind == 3 : Rectangle { x: 1px; y: 7px; width: 14px; height: 2px; background: tint; border-radius: 1px; }
+        if kind == 3 : Rectangle { x: 1px; y: 12px; width: 9px; height: 2px; background: tint; border-radius: 1px; }
+
+        // keys: a cube read at 16 px, a small top face and the body under it
+        if kind == 4 : Rectangle { x: 6px; y: 0px; width: 5px; height: 5px; background: tint; border-radius: 1.5px; }
+        if kind == 4 : Rectangle {
+            x: 2.5px; y: 5px; width: 11px; height: 11px;
+            background: transparent; border-radius: 2px; border-width: 1.4px; border-color: tint;
+        }
+
+        // settings: sliders
+        if kind > 4 : Rectangle { x: 1px; y: 2px; width: 14px; height: 2px; background: tint; border-radius: 1px; }
+        if kind > 4 : Rectangle { x: 5px; y: 7px; width: 10px; height: 2px; background: tint; border-radius: 1px; }
+        if kind > 4 : Rectangle { x: 1px; y: 12px; width: 7px; height: 2px; background: tint; border-radius: 1px; }
+    }
+
+    export component AppWindow inherits Window {
+        title: "Continuum";
+        // A still is taken by drawing the window into a bitmap (PrintWindow). A
+        // transparent window has nothing to draw there, so the picture came back black
+        // with a white strip where the surface ends. PROTO_OPAQUE paints an opaque
+        // surface for stills, the same flag the iced shell reads; on screen the window
+        // keeps its transparent background.
+        in property <bool> solid: false;
+        background: root.solid ? #0a0f16 : transparent;
+        width: 1600px;
+        height: 1000px;
+        in property <image> bg;
+        in property <[Msg]> messages;
+        in property <string> status;
+        // The line that says what is happening, in the place the answer will be.
+        in property <string> pending;
+        // The name follows the interface language: the Latin word in English,
+        // the Arabic one in Arabic. It is one property so every place that shows
+        // the name shows the same thing.
+        in property <string> lang: "ar";
+        property <string> app-name: root.lang == "en" ? "Continuum" : "كونتينيوم";
+
+        in-out property <string> draft;
+        in-out property <int> screen: 0;
+        in property <[Card]> cards;
+        in property <string> arena-status;
+        in property <string> arena-engine;
+        in-out property <bool> arena-details: false;
+        in-out property <bool> arena-granted: false;
+        in property <bool> arena-can-approve: false;
+        in property <[KeyRow]> keys;
+        in-out property <string> key-draft;
+        in property <string> key-status;
+        in-out property <string> key-sel;
+        in property <[LogRow]> logs;
+        in property <string> log-status;
+        callback keys_save(string, string);
+        callback keys_check(string);
+        callback logs_load();
+        in property <string> auto-state;
+        in property <string> auto-words;
+        in property <string> auto-when;
+        in property <string> auto-note;
+        in property <string> local-state;
+        in-out property <[TierRow]> tiers;
+        // The local model card is as tall as the tiers it lists. The card below it reads
+        // this, so it moves down with the list instead of sitting where a one-row card
+        // used to end - which is where it collided once the list had two tiers in it.
+        property <length> model-card-h: 78px + root.tiers.length * 32px;
+        callback local_pick(string);
+        in property <string> local-url;
+        callback local_load();
+        in property <string> terms-count;
+        in-out property <string> term-draft;
+        in property <string> term-status;
+        callback terms_add(string);
+        callback settings_load();
+        callback settings_revoke(string);
+        in-out property <bool> menu-open: false;
+        in property <[ModelRow]> model-rows;
+        in-out property <string> chosen-label: root.lang == "en" ? "Automatic" : "اوتوماتيك";
+        in-out property <string> chosen-provider: "";
+        in-out property <string> chosen-model: "";
+        in-out property <string> chosen-base: "";
+        in-out property <string> chosen-kind: "auto";
+        callback pick_model(string, string, string, string, string);
+        in-out property <bool> auto-on: false;
+        in property <string> auto-revoke-status;
+        // Which interface the launcher opens next. One word in the app's data folder,
+        // beside the prefs: this build carries both interfaces and the launcher acts on it.
+        in-out property <string> ui-choice: "slint";
+        in-out property <string> ui-note;
+        callback ui_pick(string);
+        in-out property <string> arena-draft;
+        in-out property <string> arena-words: "شغل الموافقة تلقائي";
+        callback arena_grant(string);
+        callback send(string);
+        // The files waiting for the next message, and the two ways one arrives: the
+        // system dialog behind the + , and a file dropped on the window.
+        in-out property <[Chip]> chips;
+        in property <string> attach-note;
+        callback attach_pick();
+        callback chip_remove(int);
+        // The drop payload is opaque in Slint code: the area hands it here and the host
+        // reads the paths out of it.
+        callback drop_files(data-transfer);
+        callback mic();
+        callback arena_run(string);
+        callback arena_approve();
+        in property <brush> ink: #ffffff;
+        in property <brush> dim: #ffffff9e;
+
+        // system glass behind everything when the platform gives it; the picture
+        // is the fallback for a dull desktop, and the switch is one flag
+        Image { source: root.bg; x: 0; y: 0; width: parent.width; height: parent.height; }
+        Rectangle {
+            x: 0; y: 0; width: parent.width; height: parent.height;
+            background: @radial-gradient(circle at 720px 400px, #06080c59 0%, #06080c85 45%, #06080cd2 100%);
+        }
+
+        // ---- sidebar, right, sized to its nine tabs and the profile chip ----
+        Rectangle {
+            x: parent.width - 16px - 176px; y: 16px;
+            width: 176px; height: 372px;
+            border-radius: 16px;
+            background: #0c101696;
+            border-width: 1px; border-color: #ffffff1f;
+            Rectangle {
+                x: 1px; y: 1px; width: parent.width - 2px; height: 1px;
+                background: @linear-gradient(90deg, #ffffff00 0%, #ffffff73 22%, #ffffff73 78%, #ffffff00 100%);
+            }
+            Text { x: 12px; y: 12px; width: parent.width - 24px; text: root.app-name; color: ink; font-size: 13px; horizontal-alignment: right; }
+
+            VerticalLayout {
+                x: 8px; y: 40px; width: parent.width - 16px;
+                spacing: 2px;
+                alignment: start;
+                for label[index] in (root.lang == "en" ? ["Chat", "Workspace", "Gateway", "Reports", "Keys", "Arena", "Log", "Settings", "About"] : ["المحادثة", "مساحة العمل", "النواة", "التقارير", "المفاتيح", "الساحة", "السجل", "الإعدادات", "حول"]) : Rectangle {
+                    height: 30px;
+                    border-radius: 8px;
+                    // the two tabs that have a screen behind them say so; the rest are
+                    // still labels, and they look like labels.
+                    background: root.screen == index ? #ffffff1f : transparent;
+                    Text {
+                        x: 10px; y: 0; height: 30px; vertical-alignment: center;
+                        width: parent.width - 44px;
+                        text: label;
+                        color: root.screen == index ? ink : dim;
+                        font-size: 12px;
+                        horizontal-alignment: right;
+                    }
+                    NavMark {
+                        x: root.lang == "en" ? 11px : parent.width - 27px; y: 7px;
+                        kind: index;
+                        tint: root.screen == index ? ink : dim;
+                    }
+                    TouchArea {
+                        clicked => {
+                            // the highlight follows the screen, and the screen is the tab
+                            if (index == 0 || index == 4 || index == 5 || index == 6 || index == 7) {
+                                root.screen = index;
+                            }
+                            if (index == 6) { root.logs_load(); }
+                            if (index == 7) { root.settings_load(); root.local_load(); root.terms_add(""); }
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                x: 8px; y: parent.height - 42px; width: parent.width - 16px; height: 32px;
+                border-radius: 10px; background: #ffffff0f;
+                Text { x: 10px; y: 9px; width: parent.width - 20px; text: root.lang == "en" ? "amr · local" : "amr · محلي"; color: ink; font-size: 11px; horizontal-alignment: right; }
+            }
+        }
+
+        // ---- the column: centred in what the sidebar leaves ----
+        // left edge 24, right edge parent.width - 24 - 176 - 24; equal gaps.
+        property <length> col-x: 24px;
+        property <length> col-w: root.width - 176px - 48px;
+
+        ScrollView {
+            visible: root.screen == 0 && !root.menu-open;
+            x: root.col-x; y: 70px;
+            width: root.col-w;
+            height: parent.height - 190px;
+            VerticalLayout {
+                spacing: 14px;
+                alignment: start;
+                for m in root.messages : Rectangle {
+                    // The row is as tall as what it holds. It used to be a fixed 100px,
+                    // so a long answer ran over the rows below it, and the model line -
+                    // drawn at a fixed 78px from the top - sat inside the answer where
+                    // nobody could read it. A layout gives the row its height, and the
+                    // line follows the last line of the reply. No id: an id is not
+                    // allowed inside a repeated element, so the layout does the work.
+                    width: root.col-w - 20px;
+                    background: transparent;
+                    VerticalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        if m.mine : HorizontalLayout {
+                            alignment: end;
+                            Rectangle {
+                                width: 470px; height: 40px;
+                                border-radius: 12px; background: #ffffff1f;
+                                Text {
+                                    x: 14px; y: 11px; width: parent.width - 28px;
+                                    text: m.text; color: root.ink; font-size: 13px; wrap: word-wrap;
+                                }
+                            }
+                        }
+                        // right-to-left: the answer reads from the same edge as the
+                        // question, one row at a time. The syntax the model writes -
+                        // pipes, asterisks, dashes - never reaches this point; md.rs
+                        // took it out and left rows of cells.
+                        if !m.mine : VerticalLayout {
+                            spacing: 2px;
+                            alignment: start;
+                            for r in m.rows : HorizontalLayout {
+                                for c in r.cells : Text {
+                                    text: c.text; color: root.ink; font-size: 13px;
+                                    wrap: word-wrap; horizontal-alignment: right;
+                                    // A column's edge is where the next one starts, so
+                                    // the cell is given an equal share of the row rather
+                                    // than its own text width plus a share of the rest.
+                                    // With the old stretch the header's cells - longer
+                                    // words - were wider than the numbers under them, and
+                                    // the columns did not line up between rows.
+                                    width: (root.width - 244px) / r.cells.length;
+                                }
+                            }
+                        }
+                        if !m.mine && m.image != "" : HorizontalLayout {
+                            alignment: end;
+                            Image {
+                                width: 240px; height: 240px;
+                                source: m.picture; image-fit: contain;
+                            }
+                        }
+                        if !m.mine && m.model != "" : Text {
+                            text: m.model + " · " + m.tokens + (root.lang == "en" ? " tokens" : " توكن");
+                            color: root.dim; font-size: 10px;
+                            horizontal-alignment: right;
+                        }
+                    }
+                }
+                if root.pending != "" : Rectangle {
+                    height: 24px;
+                    width: root.col-w - 20px;
+                    background: transparent;
+                    Text {
+                        x: 0; y: 2px; width: parent.width;
+                        text: root.pending; color: root.dim; font-size: 12px;
+                        horizontal-alignment: right; wrap: no-wrap; overflow: elide;
+                    }
+                }
+            }
+        }
+
+        // the empty state: one quiet line, centred in the column
+        if root.messages.length == 0 && root.screen == 0 && !root.menu-open : Text {
+            x: root.col-x; y: parent.height / 2 - 30px;
+            width: root.col-w;
+            text: root.lang == "en" ? "Type a message, or ask about your project." : "اكتب رسالة، أو اسأل عن مشروعك.";
+            color: root.dim; font-size: 13px;
+            horizontal-alignment: center;
+        }
+
+        // ---- the input: small, inside the column, mic inside, plus outside ----
+        Rectangle {
+            visible: root.screen == 0;
+            x: root.col-x + (root.col-w - 520px) / 2;
+            y: parent.height - 96px;
+            width: 520px; height: 42px;
+            border-radius: 21px;
+            background: #0c1016a8;
+            border-width: 1px; border-color: #ffffff26;
+            Rectangle {
+                x: 1px; y: 1px; width: parent.width - 2px; height: 1px;
+                background: @linear-gradient(90deg, #ffffff00 0%, #ffffff66 22%, #ffffff66 78%, #ffffff00 100%);
+            }
+            Text {
+                x: 14px; y: 12px; width: parent.width - 80px;
+                text: root.draft != "" ? root.draft : (root.lang == "en" ? "Type a message…" : "اكتب رسالة…");
+                color: root.draft == "" ? root.dim : root.ink;
+                font-size: 12px;
+                horizontal-alignment: right;
+                overflow: elide;
+            }
+            // the microphone, inside the pill at its right end
+            Rectangle {
+                x: parent.width - 34px; y: 9px; width: 24px; height: 24px;
+                border-radius: 12px;
+                background: transparent;
+                Path {
+                    x: 5px; y: 4px; width: 14px; height: 16px;
+                    stroke: root.dim; stroke-width: 1.4px; fill: transparent;
+                    commands: "M 7 0 L 7 9 M 3 7 L 3 10 A 4 4 0 0 0 11 10 L 11 7 M 7 14 L 7 16";
+                }
+                TouchArea { clicked => { root.mic(); } }
+            }
+            TextInput {
+                x: 14px; y: 10px; width: parent.width - 80px; height: 22px;
+                text <=> root.draft;
+                color: transparent;
+                font-size: 12px;
+                single-line: true;
+                accepted => { root.send(root.draft); root.draft = ""; }
+            }
+        }
+        // the plus, outside the pill on its right
+        Rectangle {
+            visible: root.screen == 0;
+            x: root.col-x + (root.col-w - 520px) / 2 + 520px + 10px;
+            y: parent.height - 96px;
+            width: 42px; height: 42px;
+            border-radius: 21px;
+            background: #0c101680;
+            border-width: 1px; border-color: #ffffff1f;
+            Text { x: 0; y: 9px; width: parent.width; text: "＋"; color: root.dim; font-size: 16px; horizontal-alignment: center; }
+            // The button that was a picture until now: it opens the system's own file
+            // dialog, which is the only way to name a file without typing its path.
+            TouchArea { clicked => { root.attach-pick(); } }
+        }
+
+        // The files waiting for the next message: one line above the input, each with its
+        // own size and a × . It is above the pill so it never pushes the send line down.
+        if root.screen == 0 && (root.chips.length > 0 || root.attach-note != "") : Rectangle {
+            x: root.col-x + (root.col-w - 520px) / 2;
+            y: parent.height - 132px;
+            width: 520px; height: 30px;
+            background: transparent;
+            HorizontalLayout {
+                alignment: end;
+                spacing: 6px;
+                for c[idx] in root.chips : Rectangle {
+                    height: 24px;
+                    width: 132px;
+                    border-radius: 12px;
+                    background: #0c1016a8;
+                    border-width: 1px; border-color: #ffffff26;
+                    Text {
+                        x: 10px; y: 4px; width: parent.width - 34px;
+                        text: c.name + " · " + c.size;
+                        color: root.dim; font-size: 10px;
+                        horizontal-alignment: right; overflow: elide;
+                    }
+                    Text {
+                        x: parent.width - 22px; y: 2px; width: 16px;
+                        text: "×"; color: root.dim; font-size: 13px;
+                        horizontal-alignment: center;
+                    }
+                    TouchArea { clicked => { root.chip-remove(idx); } }
+                }
+                if root.attach-note != "" : Text {
+                    text: root.attach-note; color: #ff9e9e; font-size: 10px;
+                    horizontal-alignment: right; overflow: elide;
+                }
+            }
+        }
+
+        // Dropping a file on the window is the other way in: same path, same rules.
+        dropper := DropArea {
+            x: 0; y: 0; width: parent.width; height: parent.height;
+            dropped(event) => { root.drop-files(event.data); return event.proposed-action; }
+        }
+
+        Text {
+            visible: root.screen == 0;
+            x: root.col-x; y: parent.height - 44px; width: root.col-w;
+            text: root.status; color: root.dim; font-size: 11px;
+            horizontal-alignment: center;
+        }
+
+        // ---- the settings: what the engine has recorded, said plainly ----
+        if root.screen == 7 : Rectangle {
+            x: 0; y: 0; width: parent.width; height: parent.height;
+            background: transparent;
+            Text {
+                x: root.col-x; y: 28px; width: root.col-w;
+                text: root.lang == "en" ? "Settings" : "الإعدادات"; color: root.ink; font-size: 15px; horizontal-alignment: right;
+            }
+            Rectangle {
+                x: root.col-x; y: 60px; width: root.col-w; height: 92px;
+                border-radius: 12px; background: #0c1016a8;
+                border-width: 1px; border-color: #ffffff1f;
+                Text {
+                    x: 12px; y: 10px; width: parent.width - 24px;
+                    text: root.lang == "en" ? "Automation" : "التشغيل التلقائي"; color: root.ink; font-size: 12px; horizontal-alignment: right;
+                }
+                Text {
+                    x: 12px; y: 32px; width: parent.width - 24px;
+                    text: root.auto-state; color: root.dim; font-size: 11px; horizontal-alignment: right;
+                }
+                Text {
+                    x: 12px; y: 52px; width: parent.width - 24px;
+                    text: root.auto-words; color: root.dim; font-size: 11px; horizontal-alignment: right;
+                }
+                Text {
+                    x: 12px; y: 70px; width: parent.width - 24px;
+                    text: root.auto-when; color: #ffffff7a; font-size: 10px; horizontal-alignment: right;
+                }
+            }
+            // Taking authority away is the easy direction, so this control exists and
+            // carries his own sentence; nothing here opens the gate.
+            Rectangle {
+                visible: root.auto-on;
+                x: root.col-x + root.col-w - 150px; y: 162px; width: 150px; height: 34px;
+                border-radius: 17px; background: #ffffff14;
+                border-width: 1px; border-color: #ffffff26;
+                Text { x: 0; y: 9px; width: parent.width; text: root.lang == "en" ? "Revoke" : "اسحب الإذن"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
+                TouchArea { clicked => { root.settings_revoke(root.auto-words); } }
+            }
+            Rectangle {
+                x: root.col-x; y: 286px + root.model-card-h + 14px; width: root.col-w; height: 86px;
+                border-radius: 12px; background: #0c1016a8;
+                border-width: 1px; border-color: #ffffff1f;
+                Text {
+                    x: 12px; y: 10px; width: parent.width - 24px;
+                    text: root.lang == "en" ? "Vocabulary" : "المصطلحات"; color: root.ink; font-size: 12px; horizontal-alignment: right;
+                }
+                Text {
+                    x: 12px; y: 30px; width: parent.width - 24px;
+                    text: root.terms-count; color: root.dim; font-size: 11px; horizontal-alignment: right;
+                }
+                Rectangle {
+                    x: parent.width - 300px; y: 48px; width: 200px; height: 30px;
+                    border-radius: 15px; background: #0c101680;
+                    border-width: 1px; border-color: #ffffff26;
+                    TextInput {
+                        x: 10px; y: 6px; width: parent.width - 20px; height: 18px;
+                        text <=> root.term-draft;
+                        color: root.ink; font-size: 11px; single-line: true;
+                        accepted => { root.terms_add(root.term-draft); }
+                    }
+                    if root.term-draft == "" : Text {
+                        x: 10px; y: 7px; width: parent.width - 20px;
+                        text: root.lang == "en" ? "New term" : "مصطلح جديد"; color: root.dim; font-size: 11px; horizontal-alignment: right;
+                    }
+                }
+                Rectangle {
+                    x: parent.width - 92px; y: 48px; width: 80px; height: 30px;
+                    border-radius: 15px; background: #ffffff1f;
+                    border-width: 1px; border-color: #ffffff33;
+                    Text { x: 0; y: 7px; width: parent.width; text: root.lang == "en" ? "Add" : "أضف"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
+                    TouchArea { clicked => { root.terms_add(root.term-draft); } }
+                }
+                Text {
+                    x: 12px; y: 66px; width: parent.width - 320px;
+                    text: root.term-status; color: root.dim; font-size: 10px;
+                    horizontal-alignment: right; overflow: elide;
+                }
+            }
+            Rectangle {
+                x: root.col-x; y: 286px; width: root.col-w;
+                height: root.model-card-h;
+                border-radius: 12px; background: #0c1016a8;
+                border-width: 1px; border-color: #ffffff1f;
+                Text {
+                    x: 12px; y: 10px; width: parent.width - 24px;
+                    text: root.lang == "en" ? "Local model" : "الموديل المحلي"; color: root.ink; font-size: 12px; horizontal-alignment: right;
+                }
+                // The tiers the engine pins, one row each. The size and the name are the
+                // engine's own numbers; the button is the only thing this screen decides.
+                VerticalLayout {
+                    x: 12px; y: 32px; width: parent.width - 24px;
+                    spacing: 2px;
+                    for t in root.tiers : Rectangle {
+                        height: 30px;
+                        background: transparent;
+                        Text {
+                            x: 0; y: 7px; width: parent.width - 128px;
+                            text: t.label; color: root.ink; font-size: 11px;
+                            horizontal-alignment: right; overflow: elide;
+                        }
+                        Text {
+                            x: parent.width - 122px; y: 8px; width: 66px;
+                            text: t.size; color: root.dim; font-size: 10px;
+                            horizontal-alignment: right;
+                        }
+                        Rectangle {
+                            x: parent.width - 52px; y: 3px; width: 52px; height: 24px;
+                            border-radius: 12px;
+                            background: t.selected ? #ffffff2e : #0c101680;
+                            border-width: 1px; border-color: #ffffff33;
+                            Text {
+                                x: 0; y: 5px; width: parent.width;
+                                text: t.action; color: root.ink; font-size: 10px;
+                                horizontal-alignment: center;
+                            }
+                            TouchArea { clicked => { root.local_pick(t.id); } }
+                        }
+                    }
+                }
+                Text {
+                    x: 12px; y: parent.height - 24px; width: parent.width - 24px;
+                    text: root.local-state; color: root.dim; font-size: 11px;
+                    horizontal-alignment: right; overflow: elide;
+                }
+            }
+            Text {
+                x: root.col-x; y: 206px; width: root.col-w;
+                text: root.auto-note; color: root.dim; font-size: 11px;
+                horizontal-alignment: right; wrap: word-wrap;
+            }
+            Text {
+                x: root.col-x; y: 250px; width: root.col-w;
+                text: root.auto-revoke-status; color: root.dim; font-size: 11px;
+                horizontal-alignment: right; wrap: word-wrap;
+            }
+            // ---- which interface opens next: this build carries both ----
+            Rectangle {
+                x: root.col-x; y: parent.height - 118px; width: root.col-w; height: 78px;
+                border-radius: 12px; background: #0c1016a8;
+                border-width: 1px; border-color: #ffffff1f;
+                Text {
+                    x: 12px; y: 10px; width: parent.width - 24px;
+                    text: root.lang == "en" ? "Interface" : "الواجهة"; color: root.ink; font-size: 12px; horizontal-alignment: right;
+                }
+                Text {
+                    x: 12px; y: 30px; width: parent.width - 24px;
+                    text: root.lang == "en"
+                        ? "Takes effect when you close the app and open it again."
+                        : "يتغيّر لما تقفل البرنامج وتفتحه تاني.";
+                    color: root.dim; font-size: 11px; horizontal-alignment: right;
+                }
+                Rectangle {
+                    x: 12px; y: 48px; width: 84px; height: 24px; border-radius: 12px;
+                    background: root.ui-choice == "slint" ? #ffffff1f : transparent;
+                    border-width: 1px; border-color: #ffffff26;
+                    Text { x: 0; y: 5px; width: parent.width; text: root.lang == "en" ? "Slint" : "سليت"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
+                    TouchArea { clicked => { root.ui_pick("slint"); } }
+                }
+                Rectangle {
+                    x: 104px; y: 48px; width: 84px; height: 24px; border-radius: 12px;
+                    background: root.ui-choice == "iced" ? #ffffff1f : transparent;
+                    border-width: 1px; border-color: #ffffff26;
+                    Text { x: 0; y: 5px; width: parent.width; text: root.lang == "en" ? "Iced" : "آيسد"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
+                    TouchArea { clicked => { root.ui_pick("iced"); } }
+                }
+                Text {
+                    x: 200px; y: 52px; width: parent.width - 212px;
+                    text: root.ui-note; color: root.dim; font-size: 10px;
+                    horizontal-alignment: right; overflow: elide;
+                }
+            }
+        }
+
+        // ---- the log: the engine's own rows, newest first ----
+        if root.screen == 6 : Rectangle {
+            x: 0; y: 0; width: parent.width; height: parent.height;
+            background: transparent;
+            Text {
+                x: root.col-x; y: 28px; width: root.col-w;
+                text: root.lang == "en" ? "Log" : "السجل"; color: root.ink; font-size: 15px; horizontal-alignment: right;
+            }
+            Text {
+                x: root.col-x; y: 52px; width: root.col-w;
+                text: root.log-status; color: root.dim; font-size: 11px; horizontal-alignment: right;
+            }
+            Rectangle {
+                x: root.col-x; y: 76px; width: root.col-w; height: parent.height - 116px;
+                border-radius: 14px;
+                background: #0c101696;
+                border-width: 1px; border-color: #ffffff1f;
+            }
+            ScrollView {
+                x: root.col-x + 10px; y: 88px; width: root.col-w - 20px; height: parent.height - 140px;
+                VerticalLayout {
+                    spacing: 4px;
+                    for row in root.logs : Rectangle {
+                        height: 26px;
+                        width: root.col-w - 40px;
+                        border-radius: 6px;
+                        background: #ffffff0a;
+                        Text {
+                            x: 10px; y: 6px; width: parent.width - 20px;
+                            text: row.event + "  " + row.detail;
+                            color: root.dim; font-size: 11px;
+                            font-family: "DejaVu Sans Mono";
+                            horizontal-alignment: right;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---- the keys: every state here is the engine's own record ----
+        if root.screen == 4 : Rectangle {
+            x: 0; y: 0; width: parent.width; height: parent.height;
+            background: transparent;
+
+            Text {
+                x: root.col-x; y: 28px; width: root.col-w;
+                text: root.lang == "en" ? "Keys" : "المفاتيح"; color: root.ink; font-size: 15px; horizontal-alignment: right;
+            }
+            Text {
+                x: root.col-x; y: 52px; width: root.col-w;
+                text: root.lang == "en" ? "The key is stored in the engine and never comes back to this screen. The state is the engine's own." : "المفتاح بيتخزن في المحرّك، ومش بيرجع للشاشة تاني. الحالة من المحرّك نفسه.";
+                color: root.dim; font-size: 11px; horizontal-alignment: right;
+            }
+
+            ScrollView {
+                x: root.col-x; y: 84px; width: root.col-w; height: parent.height - 260px;
+                VerticalLayout {
+                    spacing: 8px;
+                    for row in root.keys : Rectangle {
+                        height: 54px;
+                        width: root.col-w - 20px;
+                        border-radius: 12px;
+                        background: root.key-sel == row.id ? #ffffff1a : #0c1016a8;
+                        border-width: 1px; border-color: #ffffff1f;
+                        Text {
+                            x: 12px; y: 8px; width: parent.width - 24px;
+                            text: row.label; color: root.ink; font-size: 12px; horizontal-alignment: right;
+                        }
+                        Text {
+                            x: 12px; y: 28px; width: parent.width - 24px;
+                            text: row.state; color: row.callable ? #8fd8a2 : root.dim;
+                            font-size: 11px; horizontal-alignment: right;
+                        }
+                        TouchArea { clicked => { root.key-sel = row.id; } }
+                    }
+                }
+            }
+
+            Rectangle {
+                x: root.col-x; y: parent.height - 150px; width: root.col-w - 250px; height: 40px;
+                border-radius: 20px; background: #0c1016a8;
+                border-width: 1px; border-color: #ffffff26;
+                TextInput {
+                    x: 14px; y: 10px; width: parent.width - 28px; height: 20px;
+                    text <=> root.key-draft;
+                    input-type: password;
+                    color: root.ink; font-size: 12px; single-line: true;
+                    accepted => { root.keys_save(root.key-sel, root.key-draft); }
+                }
+            }
+            Rectangle {
+                x: root.col-x + root.col-w - 240px; y: parent.height - 150px; width: 110px; height: 40px;
+                border-radius: 20px; background: #ffffff1f; border-width: 1px; border-color: #ffffff33;
+                Text { x: 0; y: 11px; width: parent.width; text: root.lang == "en" ? "Save key" : "احفظ المفتاح"; color: root.ink; font-size: 12px; horizontal-alignment: center; }
+                TouchArea { clicked => { root.keys_save(root.key-sel, root.key-draft); } }
+            }
+            Rectangle {
+                x: root.col-x + root.col-w - 120px; y: parent.height - 150px; width: 120px; height: 40px;
+                border-radius: 20px; background: #ffffff14; border-width: 1px; border-color: #ffffff26;
+                Text { x: 0; y: 11px; width: parent.width; text: root.lang == "en" ? "Check" : "تحقّق"; color: root.ink; font-size: 12px; horizontal-alignment: center; }
+                TouchArea { clicked => { if (root.key-sel != "") { root.keys_check(root.key-sel); } } }
+            }
+            Text {
+                x: root.col-x; y: parent.height - 100px; width: root.col-w;
+                text: root.key-status; color: root.dim; font-size: 11px; horizontal-alignment: right;
+                wrap: word-wrap;
+            }
+        }
+
+        // ---- the model capsule, on the chat screen only ----
+        if root.screen == 0 : Rectangle {
+            // The person's choice (14 December 2026, via main): top-left, on the
+            // header line, flush with the start of the conversation column.
+            x: root.col-x; y: 16px; width: 150px; height: 30px;
+            border-radius: 15px; background: #0c1016a8;
+            border-width: 1px; border-color: #ffffff26;
+            Text {
+                x: 10px; y: 7px; width: parent.width - 28px;
+                text: root.chosen-label; color: root.ink; font-size: 11px;
+                horizontal-alignment: right; overflow: elide;
+            }
+            Text {
+                x: parent.width - 22px; y: 6px; width: 14px;
+                text: root.menu-open ? "▴" : "▾"; color: root.dim; font-size: 10px;
+                horizontal-alignment: center;
+            }
+            TouchArea { clicked => { root.menu-open = !root.menu-open; } }
+        }
+        if root.screen == 0 && root.menu-open : Rectangle {
+            x: root.col-x; y: 54px; width: 360px;
+            height: min(320px, 24px + root.model-rows.length * 44px);
+            border-radius: 14px; background: #0b0f15f2;
+            border-width: 1px; border-color: #ffffff26;
+            ScrollView {
+                x: 8px; y: 12px; width: parent.width - 16px; height: parent.height - 20px;
+                VerticalLayout {
+                    spacing: 4px;
+                    for row in root.model-rows : Rectangle {
+                        height: 40px;
+                        width: 340px;
+                        border-radius: 8px;
+                        background: root.chosen-label == row.label ? #ffffff1f : transparent;
+                        Text {
+                            x: 10px; y: 6px; width: parent.width - 20px;
+                            text: row.label; color: root.ink; font-size: 11px; horizontal-alignment: right;
+                        }
+                        Text {
+                            x: 10px; y: 22px; width: parent.width - 20px;
+                            text: row.sub; color: root.dim; font-size: 10px;
+                            horizontal-alignment: right; overflow: elide;
+                        }
+                        TouchArea {
+                            clicked => {
+                                root.pick_model(row.label, row.provider, row.model, row.base, row.kind);
+                                root.menu-open = false;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---- the arena: the engine's own run, one card per contestant ----
+        if root.screen == 5 : Rectangle {
+            x: 0; y: 0; width: parent.width; height: parent.height;
+            background: transparent;
+
+            Text {
+                x: root.col-x; y: 28px; width: root.col-w;
+                text: root.lang == "en" ? "Arena" : "الساحة"; color: root.ink; font-size: 15px; horizontal-alignment: right;
+            }
+            Text {
+                x: root.col-x; y: 52px; width: root.col-w;
+                text: root.lang == "en" ? "The same question on more than one model, with the answer coming from the engine itself." : "نفس السؤال على أكتر من موديل، والإجابة بترجع من المحرّك نفسه.";
+                color: root.dim; font-size: 11px; horizontal-alignment: right;
+            }
+
+            // the question, and the one control that starts the run
+            Rectangle {
+                x: root.col-x; y: 78px; width: root.col-w - 140px; height: 40px;
+                border-radius: 20px; background: #0c1016a8;
+                border-width: 1px; border-color: #ffffff26;
+                TextInput {
+                    x: 14px; y: 10px; width: parent.width - 28px; height: 20px;
+                    text <=> root.arena-draft;
+                    color: transparent; font-size: 12px; single-line: true;
+                    accepted => { root.arena_run(root.arena-draft); }
+                }
+                Text {
+                    x: 14px; y: 12px; width: parent.width - 28px;
+                    text: root.arena-draft != "" ? root.arena-draft : (root.lang == "en" ? "Type the question the models will be asked…" : "اكتب السؤال اللي يتسأل للموديلات…");
+                    color: root.arena-draft == "" ? root.dim : root.ink;
+                    font-size: 12px; horizontal-alignment: right; overflow: elide;
+                }
+            }
+            Rectangle {
+                x: root.col-x + root.col-w - 128px; y: 78px; width: 128px; height: 40px;
+                border-radius: 20px; background: #ffffff1f;
+                border-width: 1px; border-color: #ffffff33;
+                Text {
+                    x: 0; y: 11px; width: parent.width; text: root.lang == "en" ? "Run the arena" : "شغّل الساحة";
+                    color: root.ink; font-size: 12px; horizontal-alignment: center;
+                }
+                TouchArea { clicked => { root.arena_run(root.arena-draft); } }
+            }
+
+            // the permission: his sentence, in front of him, and a button that sends it
+            // to the same gate the tool uses. Nothing is granted behind his back.
+            Rectangle {
+                visible: !root.arena-granted;
+                x: root.col-x; y: 126px; width: root.col-w - 150px; height: 34px;
+                border-radius: 17px; background: #0c101680;
+                border-width: 1px; border-color: #ffffff1f;
+                TextInput {
+                    x: 12px; y: 8px; width: parent.width - 24px; height: 18px;
+                    text <=> root.arena-words;
+                    color: root.ink; font-size: 11px; single-line: true;
+                    accepted => { root.arena_grant(root.arena-words); }
+                }
+            }
+            Rectangle {
+                visible: !root.arena-granted;
+                x: root.col-x + root.col-w - 140px; y: 126px; width: 140px; height: 34px;
+                border-radius: 17px; background: #ffffff14; border-width: 1px; border-color: #ffffff26;
+                Text { x: 0; y: 9px; width: parent.width; text: root.lang == "en" ? "Allow the arena" : "اسمح للساحة"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
+                TouchArea { clicked => { root.arena_grant(root.arena-words); } }
+            }
+
+            // the answers
+            ScrollView {
+                x: root.col-x; y: 172px; width: root.col-w; height: parent.height - 290px;
+                VerticalLayout {
+                    spacing: 10px;
+                    for card in root.cards : Rectangle {
+                        height: card.h * 1px;
+                        width: root.col-w - 20px;
+                        border-radius: 12px;
+                        background: #0c1016a8;
+                        border-width: 1px; border-color: #ffffff1f;
+                        Text {
+                            x: 12px; y: 8px; width: parent.width - 24px;
+                            text: card.name; color: root.ink; font-size: 11px; horizontal-alignment: right;
+                        }
+                        // Past the card's ceiling the text scrolls inside the card, so a
+                        // long answer is readable without pushing the rest off the screen.
+                        ScrollView {
+                            x: 12px; y: 26px; width: parent.width - 24px; height: parent.height - 34px;
+                            Text {
+                                width: parent.width;
+                                text: card.error != "" ? card.error : card.output;
+                                color: card.error != "" ? #ff9e9e : root.dim;
+                                font-size: 12px; wrap: word-wrap; horizontal-alignment: right;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // the gate: nothing runs twice, and the engine's own answer is the status
+            Rectangle {
+                x: root.col-x + root.col-w - 150px; y: parent.height - 96px; width: 150px; height: 40px;
+                border-radius: 20px;
+                background: root.arena-can-approve ? #ffffff1f : #ffffff0a;
+                border-width: 1px; border-color: #ffffff26;
+                Text {
+                    x: 0; y: 11px; width: parent.width; text: root.lang == "en" ? "Pick the best" : "اختر الأفضل";
+                    color: root.arena-can-approve ? root.ink : root.dim;
+                    font-size: 12px; horizontal-alignment: center;
+                }
+                TouchArea { clicked => { if (root.arena-can-approve) { root.arena_approve(); } } }
+            }
+            Text {
+                x: root.col-x; y: parent.height - 88px; width: root.col-w - 320px;
+                text: root.arena-status; color: root.dim; font-size: 11px; horizontal-alignment: right;
+                wrap: word-wrap;
+            }
+            // the engine's exact words are one tap away, never in the person's face
+            if root.arena-engine != "" : Text {
+                x: root.col-x + root.col-w - 300px; y: parent.height - 88px; width: 70px;
+                text: root.arena-details ? (root.lang == "en" ? "Hide" : "إخفاء") : (root.lang == "en" ? "Details" : "التفاصيل");
+                color: root.ink; font-size: 11px; horizontal-alignment: right;
+                TouchArea { clicked => { root.arena-details = !root.arena-details; } }
+            }
+            if root.arena-details && root.arena-engine != "" : Text {
+                x: root.col-x; y: parent.height - 70px; width: root.col-w - 170px;
+                text: root.arena-engine; color: #ffffff8a; font-size: 10px;
+                horizontal-alignment: right; wrap: word-wrap;
+            }
+        }
+    }
+}
+
+/// The window's size and place come from the shell's own prefs file, never from
+/// a literal in the layout: a saved size is what the person left behind.
+/// The interface language, set once from the prefs file the shell already reads.
+static LANG_EN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn trf(arabic: String, english: String) -> String {
+    if en() { english } else { arabic }
+}
+
+fn en() -> bool {
+    LANG_EN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// One place that decides between the two languages for a line the Rust side
+/// writes. The Arabic stays the default, so a build with no prefs is Arabic.
+fn tr(ar: &str, english: &str) -> String {
+    if en() { english.to_string() } else { ar.to_string() }
+}
+
+/// The desktop's usable rectangle, as Windows reports it: (x, y, width, height) in
+/// physical pixels, without the taskbar. Read before the window exists so a saved
+/// size larger than the screen is clamped instead of asked for: the system cuts a
+/// window that does not fit, and the layout is then measured against a surface the
+/// person cannot see. No crate is added for this - user32 is called directly.
+#[cfg(windows)]
+fn work_area() -> Option<(i64, i64, i64, i64)> {
+    #[repr(C)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        fn SystemParametersInfoW(action: u32, param: u32, data: *mut Rect, win_ini: u32) -> i32;
+    }
+    const SPI_GETWORKAREA: u32 = 0x0030;
+    let mut r = Rect { left: 0, top: 0, right: 0, bottom: 0 };
+    let ok = unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut r, 0) };
+    if ok == 0 {
+        return None;
+    }
+    let (w, h) = (r.right as i64 - r.left as i64, r.bottom as i64 - r.top as i64);
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    Some((r.left as i64, r.top as i64, w, h))
+}
+
+#[cfg(not(windows))]
+fn work_area() -> Option<(i64, i64, i64, i64)> {
+    None
+}
+
+/// The size the layout was drawn for, used when the prefs file names none.
+const DRAWN_W: i64 = 1600;
+const DRAWN_H: i64 = 1000;
+
+/// Which interface the launcher opens next: one word in the app's data folder, beside the
+/// prefs. This build carries both interfaces, and the launcher is what acts on it.
+fn ui_choice_path() -> std::path::PathBuf {
+    let prefs = std::env::var("PROTO_PREFS").unwrap_or_default();
+    std::path::Path::new(&prefs).with_file_name("ui.txt")
+}
+
+fn ui_choice() -> String {
+    std::fs::read_to_string(ui_choice_path())
+        .map(|s| s.trim().to_lowercase())
+        .ok()
+        .filter(|s| s == "slint" || s == "iced")
+        .unwrap_or_else(|| "slint".to_string())
+}
+
+fn apply_prefs(ui: &AppWindow) {
+    let path = std::env::var("PROTO_PREFS").unwrap_or_default();
+    let raw = std::fs::read_to_string(&path).ok();
+    let v = raw
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok());
+    let n = |k: &str| v.as_ref().and_then(|x| x.get(k)).and_then(|x| x.as_i64());
+
+    // The saved size, or the drawn one when nothing was saved. A saved size too
+    // small to hold the layout is ignored rather than obeyed.
+    let (mut w, mut h) = (n("width").unwrap_or(DRAWN_W), n("height").unwrap_or(DRAWN_H));
+    if w < 640 || h < 400 {
+        w = DRAWN_W;
+        h = DRAWN_H;
+    }
+    let area = work_area();
+    if let Some((_, _, aw, ah)) = area {
+        w = w.min(aw);
+        h = h.min(ah);
+    }
+    let _ = ui.window().set_size(slint::PhysicalSize::new(w as u32, h as u32));
+    // The prefs are a preference, not the truth: a window wider than the display is
+    // clamped by the system, and Slint went on laying out for the width it had asked
+    // for, so the sidebar was drawn past the edge of the surface that existed (measured
+    // on a 1024x768 desktop: layout 1400, surface 984, sidebar at 1110 and invisible).
+    // The window is told the size it actually got, and the layout follows that.
+    let actual = ui.window().size();
+    if actual.width != w as u32 || actual.height != h as u32 {
+        let _ = ui.window().set_size(actual);
+    }
+    if let (Some(x), Some(y)) = (n("x"), n("y")) {
+        let (mut x, mut y) = (x, y);
+        if let Some((ax, ay, aw, ah)) = area {
+            x = x.clamp(ax, (ax + aw - w).max(ax));
+            y = y.clamp(ay, (ay + ah - h).max(ay));
+        }
+        let _ = ui.window().set_position(slint::PhysicalPosition::new(x as i32, y as i32));
+    }
+    if let Some(lang) = v.as_ref().and_then(|v| v.get("lang")).and_then(|x| x.as_str()) {
+        ui.set_lang(lang.into());
+        LANG_EN.store(lang == "en", std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+fn main() -> Result<(), slint::PlatformError> {
+    let ui = AppWindow::new()?;
+    apply_prefs(&ui);
+    if let Ok(img) = slint::Image::load_from_path(std::path::Path::new("/tmp/bg-ref.png")) {
+        ui.set_bg(img);
+    }
+    let rows: std::rc::Rc<slint::VecModel<Msg>> = std::rc::Rc::new(slint::VecModel::default());
+    ui.set_messages(rows.clone().into());
+
+    // The menu: the two fixed entries, then every model the person's own providers
+    // list. Nothing here is invented; an empty provider list leaves the two entries.
+    {
+        let rows_model: std::rc::Rc<slint::VecModel<ModelRow>> = std::rc::Rc::new(slint::VecModel::default());
+        ui.set_model_rows(rows_model.clone().into());
+        let mut rows = vec![
+            ModelRow { label: tr("اوتوماتيك", "Auto").into(),
+                       sub: tr("المحرّك بيختار الموديل بحجم السؤال",
+                              "The engine picks the model by the size of the question").into(),
+                       provider: "".into(), model: "".into(), base: "".into(), kind: "auto".into() },
+            ModelRow { label: tr("الافتراضية", "Default").into(),
+                       sub: tr("المزوّدين بلا مفتاح، وبعدهم المحلي",
+                              "Keyless providers first, then the local one").into(),
+                       provider: "".into(), model: "".into(), base: "".into(), kind: "default".into() },
+        ];
+        for row in provider_models() {
+            rows.push(row);
+        }
+        rows_model.set_vec(rows);
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_pick_model(move |label: slint::SharedString, provider: slint::SharedString,
+                         model: slint::SharedString, base: slint::SharedString, kind: slint::SharedString| {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_chosen_label(label);
+                ui.set_chosen_provider(provider);
+                ui.set_chosen_model(model);
+                ui.set_chosen_base(base);
+                ui.set_chosen_kind(kind);
+            }
+        });
+    }
+
+    let (tx, rx) = mpsc::channel::<(String, String, u32, String)>();
+    let ui_weak = ui.as_weak();
+    // The files waiting for the next message. They live on the UI thread; the dialog
+    // and the network run off it, and come back through invoke_from_event_loop.
+    let files: std::rc::Rc<std::cell::RefCell<Vec<Att>>> =
+        std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let files_for_send = files.clone();
+    let rows_for_send = rows.clone();
+    ui.on_send(move |text: slint::SharedString| {
+        let t = text.to_string();
+        if t.trim().is_empty() {
+            return;
+        }
+        let going: Vec<Att> = files_for_send.borrow_mut().drain(..).collect();
+        rows_for_send.push(Msg { mine: true, text: t.clone().into(), model: "".into(), tokens: 0,
+                                 image: "".into(), picture: slint::Image::default(),
+                                 rows: rows_of(&t) });
+        if let Some(ui) = ui_weak.upgrade() {
+            // One line, in the answer's own place: the bottom of the screen keeps
+            // its room for the other screens' notes.
+            ui.set_pending(tr("ببعت للمحرّك…", "Sending to the engine…").into());
+        }
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_chips(std::rc::Rc::new(slint::VecModel::from(Vec::<Chip>::new())).into());
+            ui.set_attach_note("".into());
+        }
+        let tx = tx.clone();
+        let ui_for_status = ui_weak.clone();
+        std::thread::spawn(move || {
+            // No silent waiting: every provider the chain tries is named on the
+            // status line while it is being tried, in the person's own language.
+            let say = move |line: &str| {
+                let line = line.to_string();
+                let ui_weak = ui_for_status.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_weak.upgrade() {
+                        ui.set_pending(line.clone().into());
+                    }
+                });
+            };
+            let out = ask_engine_with(&t, None, &going, Some(&say));
+            let _ = tx.send(out);
+        });
+    });
+
+    // One place a file is taken in, whatever brought it: the dialog or a drop. The rules
+    // are the engine's, and a file that breaks one is refused here with the reason on
+    // the line above the input, before anything is sent.
+    let take_file = {
+        let files = files.clone();
+        move |ui_weak: slint::Weak<AppWindow>, path: String| {
+            let mut note = String::new();
+            {
+                let mut held = files.borrow_mut();
+                match att_of(&path) {
+                    None => note = trf(format!("مش قادر أقرأ الملف: {path}"),
+                                       format!("cannot read the file: {path}")),
+                    Some(a) if held.iter().any(|x| x.path == a.path) =>
+                        note = trf(format!("{} مرفق بالفعل", a.name), format!("{} is already attached", a.name)),
+                    Some(_) if held.len() >= MAX_ATT =>
+                        note = trf(format!("الحد {} ملف — شيل واحد الأول", MAX_ATT),
+                                   format!("{} files is the limit — remove one first", MAX_ATT)),
+                    Some(a) => {
+                        let total: u64 = held.iter().map(|x| x.size).sum::<u64>() + a.size;
+                        if total > MAX_ATT_BYTES {
+                            note = trf(format!("المرفقات {} — الحد ٨ ميجا", human_size(total)),
+                                       format!("attachments are {} — the limit is 8 MB", human_size(total)));
+                        } else {
+                            held.push(a);
+                        }
+                    }
+                }
+            }
+            if let Some(ui) = ui_weak.upgrade() {
+                let chips: Vec<Chip> = files.borrow().iter().map(|a| Chip {
+                    name: a.name.clone().into(),
+                    size: human_size(a.size).into(),
+                }).collect();
+                ui.set_chips(std::rc::Rc::new(slint::VecModel::from(chips)).into());
+                ui.set_attach_note(note.into());
+            }
+        }
+    };
+
+    // The dialog runs on its own thread - a blocking native dialog on the UI thread
+    // would freeze the window it belongs to - and sends back only the path. The file is
+    // taken here, on the thread that owns the list: the list is not Send, and it should
+    // not be. A timer drains what arrived without blocking anything.
+    let pick_timer = slint::Timer::default();
+    {
+        let ui_weak = ui.as_weak();
+        let take_file = take_file.clone();
+        let (path_tx, path_rx) = std::sync::mpsc::channel::<String>();
+        ui.on_attach_pick(move || {
+            let tx = path_tx.clone();
+            std::thread::spawn(move || {
+                let picked = rfd::FileDialog::new()
+                    .set_title(tr("اختار ملف", "Choose a file"))
+                    .pick_file()
+                    .map(|p| p.to_string_lossy().to_string());
+                if let Some(path) = picked {
+                    let _ = tx.send(path);
+                }
+            });
+        });
+        // Slint 1.19's Timer::start takes the mode first: this one repeats until the
+        // window closes, which is what a drain of arrived paths wants.
+        pick_timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(120), move || {
+            while let Ok(path) = path_rx.try_recv() {
+                take_file(ui_weak.clone(), path);
+            }
+        });
+    }
+    {
+        // A file dropped on the window takes the same road. The payload is opaque in
+        // Slint code, so it is read here, in Rust, where the paths are.
+        let ui_weak = ui.as_weak();
+        let take_file = take_file.clone();
+        ui.on_drop_files(move |data: slint::DataTransfer| {
+            if let Ok(paths) = data.file_paths() {
+                for p in paths {
+                    take_file(ui_weak.clone(), p.to_string_lossy().to_string());
+                }
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let files = files.clone();
+        ui.on_chip_remove(move |index: i32| {
+            {
+                let mut held = files.borrow_mut();
+                if index >= 0 && (index as usize) < held.len() {
+                    held.remove(index as usize);
+                }
+            }
+            if let Some(ui) = ui_weak.upgrade() {
+                let chips: Vec<Chip> = files.borrow().iter().map(|a| Chip {
+                    name: a.name.clone().into(),
+                    size: human_size(a.size).into(),
+                }).collect();
+                ui.set_chips(std::rc::Rc::new(slint::VecModel::from(chips)).into());
+                ui.set_attach_note("".into());
+            }
+        });
+    }
+
+    // the worker's answer lands on the UI thread; nothing touches the model off it
+    let ui_weak = ui.as_weak();
+    std::thread::spawn(move || {
+        while let Ok((text, model, tokens, image)) = rx.recv() {
+            let ui_weak = ui_weak.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = ui_weak.upgrade() {
+                    let rows = ui.get_messages();
+                    if let Some(vm) = rows.as_any().downcast_ref::<slint::VecModel<Msg>>() {
+                        vm.push(Msg {
+                            mine: false,
+                            text: text.clone().into(),
+                            model: model.clone().into(),
+                            tokens: tokens as i32,
+                            image: image.clone().into(),
+                            picture: if image.is_empty() {
+                                slint::Image::default()
+                            } else {
+                                slint::Image::load_from_path(std::path::Path::new(&image))
+                                    .unwrap_or_default()
+                            },
+                            rows: rows_of(&text),
+                        });
+                    }
+                    ui.set_status("".into());
+                    ui.set_pending("".into());
+                }
+            });
+        }
+    });
+
+    // ---- the arena: every number on it comes from the engine ----
+    let cards: std::rc::Rc<slint::VecModel<Card>> = std::rc::Rc::new(slint::VecModel::default());
+    ui.set_cards(cards.clone().into());
+    let run_id: std::rc::Rc<std::cell::RefCell<String>> =
+        std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+
+    {
+        let ui_weak = ui.as_weak();
+        let cards = cards.clone();
+        let run_id = run_id.clone();
+        ui.on_arena_run(move |q: slint::SharedString| {
+            let question = q.to_string();
+            if question.trim().is_empty() {
+                return;
+            }
+            let (code, run, why) = match ask_arena(&question) {
+                Ok(v) => v,
+                Err(e) => {
+                    if let Some(ui) = ui_weak.upgrade() {
+                        { eprintln!("arena: engine did not answer: {e}"); ui.set_arena_status(trf("مش قادر أوصل للمحرّك.".to_string(), "Cannot reach the engine.".to_string()).into()); }
+                    }
+                    return;
+                }
+            };
+            cards.set_vec(Vec::new());
+            let Some(run) = run else {
+                if let Some(ui) = ui_weak.upgrade() {
+                    // One calm sentence for the person; the engine's own words live behind
+                    // tr("التفاصيل", "Details") and in the log, never across the middle of the screen.
+                    let line = if code == 403 {
+                        tr("الساحة محتاجة إذنك بالتشغيل التلقائي، بكلامك في المحادثة: «شغّل الموافقة تلقائي»", "The arena needs your permission to run on its own. Say it in the chat: «شغل الموافقة تلقائي».").to_string()
+                    } else if why.is_empty() {
+                        trf(format!("المحرّك مردّش على الطلب ({code})"), format!("the engine did not answer the request ({code})"))
+                    } else {
+                        tr("المحرّك رفض الطلب، والسبب تحت في التفاصيل", "The engine refused the request. The reason is below, in the details.").to_string()
+                    };
+                    ui.set_arena_status(line.into());
+                    ui.set_arena_engine(format!("{why} ({code})").into());
+                    ui.set_arena_can_approve(false);
+                }
+                return;
+            };
+            let id = run.get("run_id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            *run_id.borrow_mut() = id.clone();
+            let mut out = Vec::new();
+            if let Some(models) = run.get("models").and_then(|x| x.as_array()) {
+                for m in models {
+                    let output = m.get("output").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                    let error = m.get("error").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                    // The card's height follows its own text: a fixed height cut answers
+                    // off, which is a screen lying about what the engine said.
+                    let chars = output.chars().count().max(error.chars().count());
+                    let lines = (chars / 70) + 1;
+                    // height by content, with a ceiling: past four lines the card
+                    // scrolls inside itself instead of growing without limit.
+                    let h = 56 + (lines.min(4) as i32 * 17);
+                    let full_h = 56 + (lines as i32 * 17);
+                    out.push(Card {
+                        name: m.get("name").and_then(|x| x.as_str()).unwrap_or("").into(),
+                        output: output.into(),
+                        error: error.into(),
+                        h,
+                        full_h,
+                    });
+                }
+            }
+            let status = run.get("status").and_then(|x| x.as_str()).unwrap_or("");
+            let n = out.len();
+            cards.set_vec(out);
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_arena_engine(format!("{id} · status={status} · {n}").into());
+                ui.set_arena_status(trf(format!("{n} إجابات من المحرّك · الحالة: {status}"), format!("{n} answers from the engine · state: {status}")).into());
+                ui.set_arena_can_approve(n > 0);
+            }
+        });
+    }
+
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_arena_grant(move |words: slint::SharedString| {
+            let words = words.to_string();
+            let msg = match http("POST", "/v1/permissions/grant", Some(&serde_json::json!({ "words": words }))) {
+                Ok((200, _)) => tr("المحرّك سجّل الإذن بكلامك. اضغط شغّل الساحة.", "The engine recorded your permission. Press Run arena.").to_string(),
+                Ok((code, v)) => {
+                    let why = v.as_ref().and_then(|x| x.get("error")).and_then(|e| e.get("message"))
+                        .and_then(|x| x.as_str()).unwrap_or("");
+                    if code == 403 {
+                        tr("المحرّك محتاج الأول كلمة التشغيل التلقائي في المحادثة، وبعدها الجملة دي.", "The engine needs the auto-approval phrase in the chat first, then this sentence.").to_string()
+                    } else if why.is_empty() {
+                        trf(format!("المحرّك رفض ({code})"), format!("the engine refused ({code})"))
+                    } else {
+                        tr("المحرّك رفض الجملة دي، والسبب في التفاصيل", "The engine refused that sentence. The reason is in the details.").to_string()
+                    }
+                }
+                Err(e) => { eprintln!("no connection: {e}"); trf("مفيش اتصال بالمحرّك.".to_string(), "No connection to the engine.".to_string()) },
+            };
+            let granted = msg.starts_with("المحرّك سجّل") || msg.starts_with("The engine recorded");
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_arena_status(msg.into());
+                if granted {
+                    ui.set_arena_granted(true);
+                }
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let run_id = run_id.clone();
+        ui.on_arena_approve(move || {
+            let id = run_id.borrow().clone();
+            if id.is_empty() {
+                return;
+            }
+            let (code, msg) = approve_run(&id);
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_arena_status(msg.into());
+            }
+            let _ = code;
+        });
+    }
+
+    // ---- the keys: states read from the engine, never guessed here ----
+    let key_rows: std::rc::Rc<slint::VecModel<KeyRow>> = std::rc::Rc::new(slint::VecModel::default());
+    ui.set_keys(key_rows.clone().into());
+    let reload = {
+        let key_rows = key_rows.clone();
+        let ui_weak = ui.as_weak();
+        move || {
+            let rows = load_providers();
+            key_rows.set_vec(rows);
+            if let Some(ui) = ui_weak.upgrade() {
+                if ui.get_key_sel().is_empty() {
+                    if let Some(first) = key_rows.row_data(0) {
+                        ui.set_key_sel(first.id);
+                    }
+                }
+            }
+        }
+    };
+    reload();
+    {
+        let ui_weak = ui.as_weak();
+        let reload = reload.clone();
+        ui.on_keys_save(move |id: slint::SharedString, key: slint::SharedString| {
+            let (id, key) = (id.to_string(), key.to_string());
+            if id.is_empty() || key.trim().is_empty() {
+                return;
+            }
+            let msg = match http("POST", &format!("/v1/providers/{id}/key"), Some(&serde_json::json!({ "key": key }))) {
+                Ok((200, v)) => {
+                    let fp = v.as_ref().and_then(|x| x.get("fingerprint")).and_then(|x| x.as_str()).unwrap_or("");
+                    trf(format!("اتخزن المفتاح · بصمة {fp}"), format!("key stored · fingerprint {fp}"))
+                }
+                Ok((code, _)) => trf(format!("المحرّك رفض تخزين المفتاح ({code})"), format!("the engine refused to store the key ({code})")),
+                Err(e) => {
+                    eprintln!("key check, no connection: {e}");
+                    trf("مفيش اتصال بالمحرّك.".to_string(), "No connection to the engine.".to_string())
+                }
+            };
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_key_status(msg.into());
+                ui.set_key_draft("".into());
+            }
+            reload();
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let reload = reload.clone();
+        ui.on_keys_check(move |id: slint::SharedString| {
+            let id = id.to_string();
+            let msg = match http("POST", &format!("/v1/providers/{id}/check"), None) {
+                Ok((200, v)) => {
+                    let st = v.as_ref().and_then(|x| x.get("key_state")).and_then(|x| x.get("state"))
+                        .and_then(|x| x.as_str()).unwrap_or("");
+                    trf(format!("نتيجة التحقق من المحرّك: {}", arabic_state(st)), format!("the engine's check result: {}", arabic_state(st)))
+                }
+                Ok((code, _)) => trf(format!("التحقق مردّش ({code})"), format!("the check did not answer ({code})")),
+                Err(e) => no_connection(&e),
+            };
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_key_status(msg.into());
+            }
+            reload();
+        });
+    }
+
+    {
+        let ui_weak = ui.as_weak();
+        let log_rows: std::rc::Rc<slint::VecModel<LogRow>> = std::rc::Rc::new(slint::VecModel::default());
+        ui.set_logs(log_rows.clone().into());
+        ui.on_logs_load(move || {
+            let (rows, status) = load_log(300);
+            log_rows.set_vec(rows.clone());
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_log_status(status.into());
+            }
+        });
+    }
+
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_settings_load(move || {
+            let (state, words, when, note, on) = load_automation();
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_auto_on(on);
+                ui.set_auto_state(state.into());
+                ui.set_auto_words(words.into());
+                ui.set_auto_when(when.into());
+                ui.set_auto_note(note.into());
+            }
+        });
+    }
+
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_terms_add(move |term: slint::SharedString| {
+            let term = term.to_string();
+            let mut msg = String::new();
+            let mut count = 0usize;
+            if !term.trim().is_empty() {
+                match http("POST", "/v1/terms", Some(&serde_json::json!({ "term": term }))) {
+                    Ok((200, v)) => {
+                        count = v.as_ref().and_then(|x| x.get("terms")).and_then(|x| x.as_array()).map(|a| a.len()).unwrap_or(0);
+                        msg = trf(format!("اتضاف «{term}» — بيمشي على كل الموديلات من الطلب الجاي"), format!("«{term}» added — it applies to every model from the next request"));
+                    }
+                    Ok((code, _)) => msg = trf(format!("المحرّك رفض الإضافة ({code})"), format!("the engine refused the addition ({code})")),
+                    Err(e) => { eprintln!("no connection: {e}"); msg = trf("مفيش اتصال بالمحرّك.".to_string(), "No connection to the engine.".to_string()) },
+                }
+            } else if let Ok((200, v)) = http("GET", "/v1/terms", None) {
+                count = v.as_ref().and_then(|x| x.get("terms")).and_then(|x| x.as_array()).map(|a| a.len()).unwrap_or(0);
+            }
+            if let Some(ui) = ui_weak.upgrade() {
+                if count > 0 {
+                    ui.set_terms_count(trf(format!("{count} مصطلح · بيتطبق على كل موديل وعلى التفريغ الصوتي"), format!("{count} terms · applied to every model and to voice transcription")).into());
+                }
+                if !msg.is_empty() {
+                    ui.set_term_status(msg.into());
+                    ui.set_term_draft("".into());
+                }
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_local_load(move || {
+            let (rows, note) = local_tiers();
+            let (state, url) = local_model();
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_tiers(std::rc::Rc::new(slint::VecModel::from(rows)).into());
+                ui.set_local_state(if note.is_empty() { state } else { note }.into());
+                ui.set_local_url(url.into());
+            }
+        });
+    }
+    {
+        // Choosing a tier is the person's decision and the engine's record: this only
+        // sends the id and shows what the engine says afterwards.
+        let ui_weak = ui.as_weak();
+        ui.on_local_pick(move |id: slint::SharedString| {
+            let body = serde_json::json!({ "model": id.to_string() });
+            let mut chosen = String::new();
+            let said = match http("POST", "/v1/local/select", Some(&body)) {
+                Ok((200, v)) => {
+                    chosen = v.as_ref().and_then(|x| x.get("local"))
+                        .and_then(|l| l.get("state")).and_then(|x| x.as_str())
+                        .unwrap_or("").to_string();
+                    tr("المستوى اتختار.", "Tier chosen.").to_string()
+                }
+                Ok((code, _)) => trf(format!("المحرّك رد ({code})"), format!("the engine answered ({code})")),
+                Err(error) => error,
+            };
+            let (rows, note) = local_tiers();
+            let (state, line) = local_line();
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_tiers(std::rc::Rc::new(slint::VecModel::from(rows)).into());
+                let shown = if !line.is_empty() { line } else if !note.is_empty() { note } else { said };
+                ui.set_local_state(shown.into());
+            }
+            // The weights are not on this machine: fetch them now, on his press. Amr's
+            // sentence is "the download happens when he chooses it", so choosing asks the
+            // engine to prepare, and the card follows the engine's own progress line until
+            // it stops being "preparing". A failure is the engine's error on the same line,
+            // never a silent stop.
+            if chosen == "absent" || chosen == "failed" || state == "absent" || state == "failed" {
+                let ui_weak = ui_weak.clone();
+                std::thread::spawn(move || {
+                    let _ = http("POST", "/v1/local/prepare", None);
+                    for _ in 0..900 {
+                        std::thread::sleep(std::time::Duration::from_secs(1));
+                        let (rows, note) = local_tiers();
+                        let (state, line) = local_line();
+                        let shown = if !line.is_empty() { line } else { note };
+                        let ui_weak = ui_weak.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = ui_weak.upgrade() {
+                                ui.set_tiers(std::rc::Rc::new(slint::VecModel::from(rows)).into());
+                                ui.set_local_state(shown.into());
+                            }
+                        });
+                        if state != "preparing" {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_settings_revoke(move |words: slint::SharedString| {
+            // The revoke sentence is the person's, not the grant sentence read backwards:
+            // the engine refuses anything it does not recognise, so the screen says which
+            // sentence it is about to send and sends exactly that.
+            let mut w = words.to_string();
+            if let Some(rest) = w.split_once(':') {
+                w = rest.1.trim().to_string();
+            }
+            let sentence = if w.is_empty() { "اقفل الموافقة تلقائي".to_string() } else { "اقفل الموافقة تلقائي".to_string() };
+            // Two closes, one control. Each one reports itself: the scope by the engine's
+            // own sentence route, the automation setting by the settings surface, which is
+            // the other surface the engine names as allowed to change it. Nothing here
+            // puts a sentence in his mouth that he did not see.
+            let scope_line = match http("POST", "/v1/permissions/revoke", Some(&serde_json::json!({ "words": sentence }))) {
+                Ok((200, v)) => {
+                    let removed = v.as_ref().and_then(|x| x.get("removed")).and_then(|x| x.as_bool()).unwrap_or(false);
+                    if removed { trf(format!("اتسحب تصريح تشغيل الموديل · «{sentence}»"), format!("the model's run permission was withdrawn · «{sentence}»")) } else { tr("تصريح تشغيل الموديل كان مسحوب أصلًا", "the model's run permission was already withdrawn").to_string() }
+                }
+                Ok((code, _)) => trf(format!("المحرّك رفض سحب التصريح ({code})"), format!("the engine refused to withdraw the permission ({code})")),
+                Err(e) => no_connection(&e),
+            };
+            let auto_line = match http("POST", "/v1/settings/automation", Some(&serde_json::json!({ "automatic": false }))) {
+                Ok((200, _)) => tr("والتشغيل التلقائي اتقفل", "and auto-run is off").to_string(),
+                Ok((code, _)) => trf(format!("والتشغيل التلقائي المحرّك رفض يقفله ({code})"), format!("and the engine refused to turn auto-run off ({code})")),
+                Err(e) => { eprintln!("auto-run, no connection: {e}"); trf("التشغيل التلقائي: مفيش اتصال بالمحرّك.".to_string(), "Auto-run: no connection to the engine.".to_string()) },
+            };
+            let msg = format!("{scope_line} · {auto_line}");
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_auto_revoke_status(msg.into());
+                let (state, words, when, note, on) = load_automation();
+                ui.set_auto_on(on);
+                ui.set_auto_state(state.into());
+                ui.set_auto_words(words.into());
+                ui.set_auto_when(when.into());
+                ui.set_auto_note(note.into());
+            }
+        });
+    }
+
+    // The interface choice: one word in the data folder, read by the launcher when the app
+    // starts. Written here so a person can go back to the older interface from Settings.
+    ui.set_ui_choice(ui_choice().into());
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_ui_pick(move |v: slint::SharedString| {
+            let said = match std::fs::write(ui_choice_path(), format!("{v}\n")) {
+                Ok(()) => trf(
+                    "الواجهة اتسجّلت — اقفل البرنامج وافتحه تاني".to_string(),
+                    "interface saved — close the app and open it again".to_string(),
+                ),
+                Err(e) => format!(
+                    "{} {e}",
+                    trf(
+                        "مش قادر أكتب الإعداد:".to_string(),
+                        "could not write the setting:".to_string()
+                    )
+                ),
+            };
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_ui_choice(v);
+                ui.set_ui_note(said.into());
+            }
+        });
+    }
+    if std::env::var("PROTO_OPAQUE").is_ok() {
+        ui.set_solid(true);
+    }
+    ui.show()?;
+    // apply_prefs ran once, before the window existed. Running it again here asked
+    // for the size a second time, after the window was on screen and through a
+    // different path; the second request is what the desktop actually honoured.
+    if std::env::var("PROTO_DUMP_SIZE").is_ok() {
+        let size = ui.window().size();
+        eprintln!(
+            "window after show: {}x{} physical, scale {}",
+            size.width,
+            size.height,
+            ui.window().scale_factor()
+        );
+    }
+    slint::run_event_loop()?;
+    Ok(())
+}
+
+/// One call to the engine, read as the frames it sends. The model and the token
+/// count are the engine's own words from the `done` frame.
+/// The image chain, read the same way as the chat: the engine streams which
+/// provider it is trying and hands back the picture when one answers. The file
+/// lands in /tmp and the bubble shows it from there.
+fn ask_image(prompt: &str, status: Option<&dyn Fn(&str)>) -> (String, String) {
+    let (endpoint, token) = match session() {
+        Ok(pair) => pair,
+        Err(e) => return (e, String::new()),
+    };
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(std::time::Duration::from_secs(10))
+        .build();
+    let body = serde_json::json!({ "prompt": prompt });
+    let resp = match agent
+        .post(&format!("{endpoint}/v1/images"))
+        .set("Authorization", &format!("Bearer {token}"))
+        .set("Content-Type", "application/json")
+        .send_string(&body.to_string())
+    {
+        Ok(r) => r,
+        Err(e) => { eprintln!("engine did not answer: {e}"); return (trf("مش قادر أوصل للمحرّك. اتأكد إنه شغال وجرّب تاني.".to_string(), "Cannot reach the engine. Check that it is running and try again.".to_string()), String::new()) },
+    };
+    let mut tried: Vec<String> = Vec::new();
+    for line in BufReader::new(resp.into_reader()).lines().map_while(Result::ok) {
+        let Some(payload) = line.strip_prefix("data: ") else { continue };
+        let Ok(frame) = serde_json::from_str::<serde_json::Value>(payload) else { continue };
+        let step = frame.get("event").and_then(|x| x.as_str()).unwrap_or("");
+        if step != "image_step" && step != "done" {
+            continue;
+        }
+        let provider = frame.get("provider").and_then(|x| x.as_str()).unwrap_or("");
+        let state = frame.get("state").and_then(|x| x.as_str()).unwrap_or("");
+        match state {
+            "failed" => {
+                let name = provider_name(provider);
+                if !name.is_empty() {
+                    tried.push(name.to_string());
+                    if let Some(say) = status {
+                        say(&format!("{}", tr(&format!("{name} مردّش، بجرّب اللي بعده…"), &format!("{name} did not answer, trying the next one…"))));
+                    }
+                }
+            }
+            "exhausted" => {
+                let why = frame.get("why").and_then(|x| x.as_str()).unwrap_or("");
+                return (
+                    format!("{}\n({}: {why})", tr("مفيش صورة دلوقتي: كل مزوّدين الصور رفضوا.", "No picture right now: every image provider refused."), tr("كلام المحرّك", "the engine says")),
+                    String::new(),
+                );
+            }
+            "trying" => {
+                let name = provider_name(provider);
+                if !name.is_empty() {
+                    if let Some(say) = status {
+                        say(&format!("{}", tr(&format!("بجرّب {name}…"), &format!("Trying {name}…"))));
+                    }
+                }
+            }
+            "done" => {
+                let Some(b64) = frame.get("b64").and_then(|x| x.as_str()) else { continue };
+                let Some(bytes) = base64_decode(b64) else {
+                    return (tr("وصلت صورة مش مقروءة", "a picture arrived that could not be read").to_string(), String::new());
+                };
+                let ext = if frame.get("mime").and_then(|x| x.as_str()).unwrap_or("").contains("jpeg") {
+                    "jpg"
+                } else {
+                    "webp"
+                };
+                let path = format!(
+                    "/tmp/continuum-image-{}.{ext}",
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis())
+                        .unwrap_or(0)
+                );
+                if let Err(e) = std::fs::write(&path, &bytes) {
+                    { eprintln!("could not write the picture: {e}"); return (trf("الصورة وصلت ومقدرتش أحفظها.".to_string(), "The picture arrived and I could not save it.".to_string()), String::new()) }
+                }
+                let watermark = frame.get("watermark").and_then(|x| x.as_bool()).unwrap_or(false);
+                let mut line = format!("{} {}", tr("صورة من", "Picture from"), provider_name(provider));
+                if watermark {
+                    line.push_str(&tr(" · عليها علامة مائية", " · watermarked"));
+                }
+                return (line, path);
+            }
+            _ => {}
+        }
+    }
+    let why = if tried.is_empty() {
+        tr("مفيش مزوّد رد", "no provider answered").to_string()
+    } else {
+        trf(format!("جربت {} ومحدش رد", tried.join(if en() { " and " } else { " و" })), format!("tried {} and none answered", tried.join(" و")))
+    };
+    (format!("{}: {why}.", tr("مفيش صورة دلوقتي", "No picture right now")), String::new())
+}
+
+fn provider_name(id: &str) -> &'static str {
+    match id {
+        "flux-schnell" => "FLUX.1-schnell",
+        "flux-dev" => "FLUX.1-dev",
+        "pollinations" => "Pollinations",
+        _ => "",
+    }
+}
+
+fn base64_decode(input: &str) -> Option<Vec<u8>> {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = Vec::with_capacity(input.len() / 4 * 3);
+    let mut acc = 0u32;
+    let mut bits = 0u32;
+    for ch in input.bytes() {
+        let value = match ch {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'+' | b'/' => {
+                TABLE.iter().position(|&c| c == ch)? as u32
+            }
+            b'=' => break,
+            b'\n' | b'\r' | b' ' => continue,
+            _ => return None,
+        };
+        acc = (acc << 6) | value;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+        }
+    }
+    Some(out)
+}
+
+
+/// One sentence in the person's own language, and the raw error in the log.
+///
+/// A network library's text ("Connection Failed ... os error 10061") is what a
+/// diagnosis needs and is not what a person should have to read in an Arabic
+/// interface. Every place that used to append `{e}` to an Arabic sentence goes
+/// through here instead.
+fn no_connection(e: &dyn std::fmt::Display) -> String {
+    eprintln!("no connection to the engine: {e}");
+    tr("مفيش اتصال بالمحرّك.", "No connection to the engine.").to_string()
+}
+
+/// The engine's `attachments` array, built from the files themselves, with the engine's
+/// own limits checked first so a refusal is said here instead of after a long wait.
+fn build_attachments(files: &[Att]) -> Result<Vec<serde_json::Value>, String> {
+    if files.len() > MAX_ATT {
+        return Err(trf(format!("الحد {} ملف — شيل واحد الأول", MAX_ATT),
+                       format!("{} files is the limit — remove one first", MAX_ATT)));
+    }
+    let total: u64 = files.iter().map(|a| a.size).sum();
+    if total > MAX_ATT_BYTES {
+        return Err(trf(format!("المرفقات {} — الحد ٨ ميجا. شيل واحد أو صغّره", human_size(total)),
+                       format!("attachments are {} — the limit is 8 MB. Remove one or shrink it", human_size(total))));
+    }
+    let mut out = Vec::new();
+    for a in files {
+        match a.kind.as_str() {
+            "image" => {
+                let data = std::fs::read(&a.path)
+                    .map_err(|e| trf(format!("مش قادر أقرأ الملف: {} ({e})", a.name),
+                                     format!("cannot read the file: {} ({e})", a.name)))?;
+                out.push(serde_json::json!({
+                    "kind": "image", "name": a.name, "mime": a.mime, "data_b64": b64(&data)
+                }));
+            }
+            "text" => {
+                let data = std::fs::read(&a.path)
+                    .map_err(|e| trf(format!("مش قادر أقرأ الملف: {} ({e})", a.name),
+                                     format!("cannot read the file: {} ({e})", a.name)))?;
+                out.push(serde_json::json!({
+                    "kind": "text", "name": a.name, "text": String::from_utf8_lossy(&data)
+                }));
+            }
+            other => {
+                // Its own kind, by its own extension: the engine decides whether it can
+                // read it, and its refusal names the file. Guessing here would hide it.
+                out.push(serde_json::json!({ "kind": other, "name": a.name }));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// A message's rows for the bubble: the markdown the model wrote, with its syntax gone.
+/// A line of prose becomes a row of one cell and a table row a row of its own cells, so
+/// the bubble draws one shape and the person reads words instead of pipes.
+fn rows_of(text: &str) -> slint::ModelRc<Row> {
+    let rows: Vec<Row> = md::rows(text)
+        .into_iter()
+        // Right to left: the bubble's HorizontalLayout draws its cells left to right,
+        // and an Arabic table starts at the right edge. md.rs reverses the row so the
+        // first column written is the rightmost drawn. A one-cell row is unchanged.
+        .map(md::right_to_left)
+        .map(|cells| Row {
+            cells: std::rc::Rc::new(slint::VecModel::from(
+                cells.into_iter().map(|cell| Cell { text: cell.into() }).collect::<Vec<Cell>>(),
+            ))
+            .into(),
+        })
+        .collect();
+    std::rc::Rc::new(slint::VecModel::from(rows)).into()
+}
+
+fn ask_engine_with(message: &str, chosen: Option<&serde_json::Value>, files: &[Att],
+                   status: Option<&dyn Fn(&str)>) -> (String, String, u32, String) {
+    let path = std::env::var("PROTO_SESSION").unwrap_or_default();
+    // The person reads one sentence in their own language. The technical detail - the
+    // path, the URL, the library's error code - goes to the log, because it is what a
+    // diagnosis needs and it is not what a person should have to read.
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("engine session at {path:?} is unreadable: {e}");
+            return (
+                trf("مفيش جلسة للمحرّك. شغّله وجرّب تاني.".to_string(),
+                    "There is no engine session. Start the engine and try again.".to_string()),
+                String::new(), 0, String::new(),
+            );
+        }
+    };
+    let v: serde_json::Value = match serde_json::from_str(&raw) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("engine session at {path:?} is not JSON: {e}");
+            return (
+                trf("ملف جلسة المحرّك مش مقروء. شغّله من جديد.".to_string(),
+                    "The engine's session file cannot be read. Start it again.".to_string()),
+                String::new(), 0, String::new(),
+            );
+        }
+    };
+    let endpoint = v.get("endpoint").and_then(|x| x.as_str()).unwrap_or("");
+    let token = v.get("token").and_then(|x| x.as_str()).unwrap_or("");
+    let url = format!("{endpoint}/v1/chat");
+    let mut body = serde_json::json!({ "message": message });
+    if !files.is_empty() {
+        // The engine's own contract: an image is bytes as base64 with its mime, a text
+        // file is its text, and anything else is refused there by name. The limits are
+        // the engine's (ten files, eight megabytes) and are enforced before this point.
+        match build_attachments(files) {
+            Ok(list) => body["attachments"] = serde_json::Value::Array(list),
+            Err(said) => return (said, String::new(), 0, String::new()),
+        }
+    }
+    if let Some(model) = chosen {
+        // A named model is the person's choice, and it goes as the engine's own model
+        // object: the engine decides whether it can spend it, the screen does not.
+        body["model"] = model.clone();
+    }
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(std::time::Duration::from_secs(10))
+        .build();
+    // What the app sends, so it can be compared with what the engine sends on: the roles,
+    // the model it named, and whether the question travels as `message` or `messages`.
+    // No token is in this line.
+    eprintln!("app chat body: {body}");
+    let resp = match agent
+        .post(&url)
+        .set("Authorization", &format!("Bearer {token}"))
+        .set("Content-Type", "application/json")
+        .send_string(&body.to_string())
+    {
+        Ok(r) => r,
+        // An answer with an error status is not the same as no answer at all. The
+        // engine was reachable and said 503 (no provider could answer), and a screen
+        // that says "cannot reach the engine" then is telling the person something
+        // false about their own machine.
+        Err(ureq::Error::Status(code, response)) => {
+            // The body says why: no_verified_key, local_model_preparing with real progress,
+            // local_model_unavailable with the reason. The whole body goes to the log; the
+            // person reads one sentence in their own language, in the place the answer
+            // would have been - no new element, the same line with the right words.
+            let body = response.into_string().unwrap_or_default();
+            eprintln!("engine answered POST {url} with HTTP {code}: {}",
+                      body.chars().take(400).collect::<String>());
+            let parsed: serde_json::Value =
+                serde_json::from_str(&body).unwrap_or(serde_json::Value::Null);
+            let code_name = parsed
+                .pointer("/error/code")
+                .and_then(|x| x.as_str())
+                .unwrap_or("");
+            let (ar, en) = match code_name {
+                "local_model_preparing" => {
+                    // The numbers are the engine's own: received and total bytes of the
+                    // download it is running. Nothing is invented when they are absent.
+                    let mib = |key: &str| {
+                        parsed
+                            .pointer(&format!("/local/progress/{key}"))
+                            .and_then(|x| x.as_u64())
+                            .map(|bytes| bytes / (1 << 20))
+                    };
+                    match (mib("received"), mib("total")) {
+                        (Some(done), Some(all)) if all > 0 => (
+                            format!("بننزّل الموديل المحلي مرة واحدة ({all} ميجا) — {done} من {all}. جرّب تاني بعد شوية."),
+                            format!("Downloading the local model once ({all} MiB) - {done} of {all}. Try again shortly."),
+                        ),
+                        _ => (
+                            "بننزّل الموديل المحلي مرة واحدة. جرّب تاني بعد شوية.".to_string(),
+                            "Downloading the local model once. Try again shortly.".to_string(),
+                        ),
+                    }
+                }
+                "local_model_unavailable" => (
+                    "الموديل المحلي مش قادر يشتغل على الجهاز ده. افتح الإعدادات وشوف السبب.".to_string(),
+                    "The local model cannot run on this machine. Open settings for the reason.".to_string(),
+                ),
+                "no_verified_key" => (
+                    "مفيش مفتاح متحقق لسه. اضبط مفتاح من شاشة المفاتيح وجرّب تاني.".to_string(),
+                    "No key has been verified yet. Set one on the keys screen and try again.".to_string(),
+                ),
+                _ if code == 503 => (
+                    "المحرّك شغال بس مش قادر يرد دلوقتي. جرّب تاني.".to_string(),
+                    "The engine is running but cannot answer right now. Try again.".to_string(),
+                ),
+                _ => (
+                    "المحرّك ردّ بخطأ. جرّب تاني.".to_string(),
+                    "The engine answered with an error. Try again.".to_string(),
+                ),
+            };
+            return (trf(ar, en), String::new(), 0, String::new());
+        }
+        Err(e) => {
+            eprintln!("engine did not answer POST {url}: {e}");
+            return (
+                trf("مش قادر أوصل للمحرّك. اتأكد إنه شغال وجرّب تاني.".to_string(),
+                    "Cannot reach the engine. Check that it is running and try again.".to_string()),
+                String::new(), 0, String::new(),
+            );
+        }
+    };
+    let mut text = String::new();
+    let mut model = String::new();
+    let mut tokens = 0u32;
+    for line in BufReader::new(resp.into_reader()).lines().map_while(Result::ok) {
+        let Some(payload) = line.strip_prefix("data: ") else { continue };
+        let Ok(frame) = serde_json::from_str::<serde_json::Value>(payload) else { continue };
+        match frame.get("event").and_then(|x| x.as_str()).unwrap_or("") {
+            "delta" => {
+                if let Some(d) = frame.get("text").and_then(|x| x.as_str()) {
+                    text.push_str(d);
+                }
+            }
+            "done" => {
+                if let Some(t) = frame.get("text").and_then(|x| x.as_str()) {
+                    if !t.is_empty() {
+                        text = t.to_string();
+                    }
+                }
+                model = frame.get("model").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                // The engine says which model it took and why; the screen repeats its
+                // words rather than inventing a reason of its own.
+                // The engine owns the decision and sends a code for it; the Arabic is
+                // this screen's job, so nothing is translated from free prose.
+                let code = frame.get("why_code").and_then(|x| x.as_str()).unwrap_or("");
+                let arabic = arabic_reason(code);
+                if !arabic.is_empty() {
+                    model = format!("{model} · {arabic}");
+                }
+                tokens = frame
+                    .get("usage")
+                    .and_then(|u| u.get("total_tokens"))
+                    .and_then(|x| x.as_u64())
+                    .unwrap_or(0) as u32;
+            }
+            "image_intent" => {
+                let prompt = frame.get("prompt").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                if let Some(say) = status {
+                    say(&tr("بجهّز الصورة…", "Preparing the picture…"));
+                }
+                let (line, path) = ask_image(&prompt, status);
+                return (line, String::new(), 0, path);
+            }
+            "error" => {
+                let m = frame.get("message").and_then(|x| x.as_str()).unwrap_or("خطأ");
+                // A provider that answers 401 to a request with no key is not a broken
+                // app: it is a provider asking for an account. The screen says that,
+                // with the two things the person can actually do, and keeps the
+                // engine's own sentence underneath.
+                if m.contains("401") {
+                    return (
+                        format!("المزوّد المجاني طلب مفتاح، فمفيش رد. عندك اختيارين: ضيف مفتاحك من شاشة المفاتيح، أو نزّل الموديل المحلي من الإعدادات.\n(كلام المحرّك: {m})"),
+                        String::new(),
+                        0,
+                        String::new(),
+                    );
+                }
+                return (m.to_string(), String::new(), 0, String::new());
+            }
+            _ => {}
+        }
+    }
+    if text.is_empty() {
+        return (String::from(tr("المحرّك مارجعش نص", "the engine returned no text")), model, tokens, String::new());
+    }
+    (text, model, tokens, String::new())
+}
+
+
+// ---------------- the engine, over its own HTTP ----------------
+
+fn session() -> Result<(String, String), String> {
+    let path = std::env::var("PROTO_SESSION").unwrap_or_default();
+    let raw = std::fs::read_to_string(&path).map_err(|e| { eprintln!("no session at {path:?}: {e}"); trf("مفيش جلسة للمحرّك.".to_string(), "There is no engine session.".to_string()) })?;
+    let v: serde_json::Value = serde_json::from_str(&raw).map_err(|e| { eprintln!("session not readable: {e}"); tr("ملف الجلسة مش مقروء.", "The session file cannot be read.").to_string() })?;
+    let end = v.get("endpoint").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let tok = v.get("token").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    Ok((end, tok))
+}
+
+fn http(method: &str, path: &str, body: Option<&serde_json::Value>) -> Result<(u16, Option<serde_json::Value>), String> {
+    let (end, tok) = session()?;
+    let url = format!("{end}{path}");
+    let agent = ureq::AgentBuilder::new().timeout_connect(std::time::Duration::from_secs(10)).build();
+    let req = agent.request(method, &url).set("Authorization", &format!("Bearer {tok}"));
+    let resp = match body {
+        Some(b) => req.set("Content-Type", "application/json").send_string(&b.to_string()),
+        None => req.call(),
+    };
+    let (code, raw) = match resp {
+        Ok(r) => (r.status(), r.into_string().unwrap_or_default()),
+        Err(ureq::Error::Status(code, r)) => (code, r.into_string().unwrap_or_default()),
+        Err(e) => { eprintln!("{e}"); return Err(tr("مش قادر أوصل للمحرّك.", "Cannot reach the engine.").to_string()); }
+    };
+    Ok((code, serde_json::from_str(&raw).ok()))
+}
+
+/// The contestants are the providers the engine itself lists, one model each.
+/// Nothing is invented here: an empty list means the screen says so.
+fn contestants() -> Vec<serde_json::Value> {
+    let mut out = Vec::new();
+    let Ok((code, providers)) = http("GET", "/v1/providers", None) else { return out };
+    if code != 200 {
+        return out;
+    }
+    let Some(rows) = providers.as_ref().and_then(|v| v.get("providers")).and_then(|x| x.as_array()) else {
+        return out;
+    };
+    for p in rows {
+        let id = p.get("id").and_then(|x| x.as_str()).unwrap_or("");
+        let base = p.get("api_base").and_then(|x| x.as_str()).unwrap_or("");
+        if id.is_empty() {
+            continue;
+        }
+        let Ok((c, models)) = http("GET", &format!("/v1/providers/{id}/models"), None) else { continue };
+        if c != 200 {
+            continue;
+        }
+        let list = models
+            .as_ref()
+            .and_then(|v| v.get("models").or_else(|| v.get("data")))
+            .and_then(|x| x.as_array())
+            .cloned()
+            .unwrap_or_default();
+        for m in list.into_iter().take(2) {
+            let mid = m.get("id").and_then(|x| x.as_str()).or_else(|| m.as_str()).unwrap_or("");
+            if mid.is_empty() {
+                continue;
+            }
+            out.push(serde_json::json!({
+                "name": format!("{id}/{mid}"), "provider": id, "base_url": base, "model": mid
+            }));
+        }
+        if out.len() >= 2 {
+            break;
+        }
+    }
+    out.truncate(2);
+    out
+}
+
+fn ask_arena(question: &str) -> Result<(u16, Option<serde_json::Value>, String), String> {
+    let models = contestants();
+    if models.is_empty() {
+        return Ok((0, None, tr("مفيش مزوّد متأكد على المحرّك، فمفيش متسابقين", "no provider is confirmed on the engine, so there is nothing to compete").into()));
+    }
+    let body = serde_json::json!({ "request": question, "models": models, "arena": true });
+    let (code, v) = http("POST", "/v1/runs", Some(&body))?;
+    let why = v
+        .as_ref()
+        .and_then(|x| x.get("error"))
+        .and_then(|e| e.get("message"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    Ok((code, v.and_then(|x| x.get("run").cloned()), why))
+}
+
+/// The gate: the engine decides, and its answer is what the line says.
+fn approve_run(run_id: &str) -> (u16, String) {
+    match http("POST", &format!("/v1/runs/{run_id}/approve"), Some(&serde_json::json!({}))) {
+        Ok((200, Some(v))) => {
+            let status = v.get("run").and_then(|r| r.get("status")).and_then(|x| x.as_str()).unwrap_or("");
+            (200, trf(format!("اتنفّذ · الحالة: {status}"), format!("ran · state: {status}")))
+        }
+        Ok((code, v)) => {
+            let msg = v
+                .as_ref()
+                .and_then(|x| x.get("error"))
+                .and_then(|e| e.get("message"))
+                .and_then(|x| x.as_str())
+                .map(|x| x.to_string())
+                .unwrap_or_else(|| tr("المحرّك رفض", "the engine refused"));
+            (code, trf(format!("مرفوض ({code}): {msg}"), format!("refused ({code}): {msg}")))
+        }
+        Err(e) => (0, no_connection(&e)),
+    }
+}
+
+
+/// The engine's own state words, said in Arabic. An unknown word is shown as it
+/// came rather than folded into a nicer one.
+fn arabic_state(state: &str) -> String {
+    match state {
+        "verified" => tr("متأكد — آخر نداء رد", "confirmed — the last call answered").to_string(),
+        "stored_unverified" => tr("مخزّن، لسه مااتأكدش", "stored, not confirmed yet").to_string(),
+        "key_authenticated" => tr("المفتاح اتقبل من المزوّد، ولسه مفيش رد كامل", "the provider accepted the key, and there is no full answer yet").to_string(),
+        "auth_failed" => tr("المفتاح مرفوض", "the key was refused").to_string(),
+        "forbidden" => tr("المزوّد رفض الطلب", "the provider refused the request").to_string(),
+        "rate_limited" => tr("المزوّد بيحدّد عدد الطلبات", "the provider is rate limiting").to_string(),
+        "not_configured" => tr("مفيش مفتاح", "no key").to_string(),
+        "unreachable" => tr("المزوّد مش واصل", "the provider is unreachable").to_string(),
+        "" => tr("مفيش حالة", "no state").to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn load_providers() -> Vec<KeyRow> {
+    let mut out = Vec::new();
+    let Ok((code, v)) = http("GET", "/v1/providers", None) else { return out };
+    if code != 200 {
+        return out;
+    }
+    let Some(rows) = v.as_ref().and_then(|x| x.get("providers")).and_then(|x| x.as_array()) else {
+        return out;
+    };
+    for p in rows {
+        let id = p.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let label = p
+            .get("display_name")
+            .and_then(|x| x.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&id)
+            .to_string();
+        let state = p
+            .get("key_state")
+            .and_then(|k| k.get("state"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("");
+        let callable = p.get("callable").and_then(|x| x.as_bool()).unwrap_or(false);
+        out.push(KeyRow { id: id.into(), label: label.into(), state: arabic_state(state).into(), callable });
+    }
+    out
+}
+
+
+/// The engine's run log, newest first, read as the ndjson it sends. Each row is
+/// shown with its event name and the few fields that matter, and nothing is
+/// summarised into a sentence the engine did not write.
+fn load_log(limit: usize) -> (Vec<LogRow>, String) {
+    let (end, tok) = match session() {
+        Ok(v) => v,
+        Err(e) => return (Vec::new(), e),
+    };
+    let url = format!("{end}/v1/log");
+    let agent = ureq::AgentBuilder::new().timeout_connect(std::time::Duration::from_secs(10)).build();
+    let raw = match agent.get(&url).set("Authorization", &format!("Bearer {tok}")).call() {
+        Ok(r) => r.into_string().unwrap_or_default(),
+        Err(ureq::Error::Status(code, r)) => return (Vec::new(), trf(format!("المحرّك رد ({code})"), format!("the engine answered ({code})"))),
+        Err(e) => return (Vec::new(), no_connection(&e)),
+    };
+    let mut rows = Vec::new();
+    for line in raw.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        let event = v.get("event").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let mut bits = Vec::new();
+        for key in ["provider", "model", "scope", "state", "status", "tool", "reason", "chars_delivered"] {
+            if let Some(val) = v.get(key) {
+                if !val.is_null() {
+                    let text = match val {
+                        serde_json::Value::String(s) => s.clone(),
+                        other => other.to_string(),
+                    };
+                    if !text.is_empty() {
+                        bits.push(format!("{key}={text}"));
+                    }
+                }
+            }
+        }
+        // The event name is padded to one width so the columns line up; the face is
+        // monospace for the same reason, and the detail keeps its own spacing.
+        let name = format!("{event:<18}");
+        rows.push(LogRow { event: name.into(), detail: bits.join(" ").into() });
+    }
+    let total = rows.len();
+    rows.reverse();
+    rows.truncate(limit);
+    let status = trf(format!("{total} سطر من المحرّك، الأحدث فوق"), format!("{total} lines from the engine, newest first"));
+    (rows, status)
+}
+
+
+/// What the engine has recorded about the automation setting, in its own terms.
+/// The screen never decides this: it reads it.
+fn load_automation() -> (String, String, String, String, bool) {
+    let (code, v) = match http("GET", "/v1/settings/automation", None) {
+        Ok(v) => v,
+        Err(e) => return (tr("مفيش اتصال بالمحرّك", "no connection to the engine").into(), String::new(), String::new(), format!("{e}"), false),
+    };
+    if code != 200 {
+        return (trf(format!("المحرّك رد ({code})"), format!("the engine answered ({code})")), String::new(), String::new(), String::new(), false);
+    }
+    let auto = v.as_ref().and_then(|x| x.get("automation"));
+    let project = auto.and_then(|a| a.get("project"));
+    match project {
+        Some(p) => {
+            let on = p.get("automatic").and_then(|x| x.as_bool()).unwrap_or(false);
+            let words = p.get("words").and_then(|x| x.as_str()).unwrap_or("");
+            let when = p.get("granted_at").and_then(|x| x.as_str()).unwrap_or("");
+            let state = if on { tr("مفتوح — المحرّك بيشتغل من غير سؤال", "on — the engine runs without asking") } else { tr("مقفول", "off") };
+            let note = if on {
+                tr("الإذن ده جه من كلامك انت، والمحرّك سجّل الجملة والوقت. قفله بنفس الطريقة: «اقفل الموافقة تلقائي».", "That permission came from your own words, and the engine recorded the sentence and the time. Close it the same way: «اقفل الموافقة تلقائي».")
+            } else {
+                tr("مقفول يعني مفيش تشغيل من غير سؤالك. تفتحه بكلامك في المحادثة: «شغل الموافقة تلقائي».", "Off means nothing runs without asking you. Turn it on with your words in the chat: «شغل الموافقة تلقائي».")
+            };
+            // A close from the settings surface carries no sentence, and an empty line
+            // reads as something lost. It says which surface closed it instead.
+            let sentence_line = if words.trim().is_empty() {
+                if on { tr("اتفتح من غير جملة مسجّلة", "turned on with no recorded sentence").to_string() } else { "اتقفل من شاشة الإعدادات".to_string() }
+            } else {
+                trf(format!("الجملة اللي فتحته: {words}"), format!("the sentence that turned it on: {words}"))
+            };
+            (state.into(), sentence_line, trf(format!("الوقت: {when}"), format!("time: {when}")), note.into(), on)
+        }
+        None => (
+            tr("لسه ماتسجلش حاجة", "nothing recorded yet").into(),
+            String::new(),
+            String::new(),
+            tr("المحرّك مالوش سجل تشغيل تلقائي لحد دلوقتي. تفتحه بكلامك في المحادثة: «شغل الموافقة تلقائي».", "The engine has no auto-run record yet. Turn it on with your words in the chat: «شغل الموافقة تلقائي».").into(),
+            false,
+        ),
+    }
+}
+
+
+/// The engine's reason codes, in Arabic. A code this screen does not know is
+/// shown as nothing rather than guessed at.
+fn arabic_reason(code: &str) -> &'static str {
+    let english = en();
+    match code {
+        "short_single" => {
+            if english { "a short question with one thing in it" } else { "سؤال قصير فيه حاجة واحدة" }
+        }
+        "ordinary" => {
+            if english { "an ordinary message" } else { "رسالة عادية" }
+        }
+        "long_multi" => {
+            if english { "a long message, or one asking more than one thing" } else { "رسالة طويلة أو بتسأل أكتر من حاجة" }
+        }
+        "code" => {
+            if english { "a message with code in it" } else { "رسالة فيها كود" }
+        }
+        "attachment" => {
+            if english { "a message with a file to read" } else { "رسالة فيها ملف محتاج قراية" }
+        }
+        _ => "",
+    }
+}
+
+/// Every model the person's own providers list, each with its provider's name, so the
+/// menu shows what the engine will actually accept.
+fn provider_models() -> Vec<ModelRow> {
+    let mut out = Vec::new();
+    let Ok((code, v)) = http("GET", "/v1/providers", None) else { return out };
+    if code != 200 {
+        return out;
+    }
+    let rows = v.as_ref().and_then(|x| x.get("providers")).and_then(|x| x.as_array()).cloned().unwrap_or_default();
+    for p in rows {
+        if p.get("key_state").and_then(|k| k.get("state")).and_then(|x| x.as_str()) != Some("verified") {
+            continue;
+        }
+        let id = p.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let base = p.get("api_base").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let name = p.get("display_name").and_then(|x| x.as_str()).unwrap_or(&id).to_string();
+        let Ok((c, models)) = http("GET", &format!("/v1/providers/{id}/models"), None) else { continue };
+        if c != 200 {
+            continue;
+        }
+        let list = models.as_ref()
+            .and_then(|x| x.get("models").or_else(|| x.get("data")))
+            .and_then(|x| x.as_array()).cloned().unwrap_or_default();
+        for m in list.into_iter().take(8) {
+            let mid = m.get("id").and_then(|x| x.as_str()).or_else(|| m.as_str()).unwrap_or("").to_string();
+            if mid.is_empty() {
+                continue;
+            }
+            out.push(ModelRow {
+                label: mid.clone().into(),
+                sub: name.clone().into(),
+                provider: id.clone().into(),
+                model: mid.into(),
+                base: base.clone().into(),
+                kind: "named".into(),
+            });
+        }
+    }
+    out
+}
+
+/// The tiers the engine pins, with its own sizes and names, and its own note about the
+/// chosen one. An empty list is an empty list: this screen does not invent a tier.
+/// The engine's own line about the local model, and its state. The error wins when there
+/// is one: a download that stopped must not read like a download that is going, and the
+/// card shows the engine's words, not this screen's guess about them.
+fn local_line() -> (String, String) {
+    let Ok((200, v)) = http("GET", "/v1/local", None) else {
+        return (String::new(), tr("مفيش اتصال بالمحرّك", "no connection to the engine").to_string());
+    };
+    let local = v.as_ref().and_then(|x| x.get("local"));
+    let state = local.and_then(|l| l.get("state")).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let error = local.and_then(|l| l.get("error")).and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+    let note = local.and_then(|l| l.get("note")).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    if error.is_empty() {
+        (state, note)
+    } else {
+        (state, trf(format!("التحميل وقف: {error}"), format!("the download stopped: {error}")))
+    }
+}
+
+fn local_tiers() -> (Vec<TierRow>, String) {
+    let Ok((code, v)) = http("GET", "/v1/local", None) else {
+        return (Vec::new(), tr("مفيش اتصال بالمحرّك", "no connection to the engine").to_string());
+    };
+    if code != 200 {
+        return (Vec::new(), trf(format!("المحرّك رد ({code})"), format!("the engine answered ({code})")));
+    }
+    let local = v.as_ref().and_then(|x| x.get("local"));
+    let note = local
+        .and_then(|l| l.get("note"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    let mut rows = Vec::new();
+    if let Some(models) = local.and_then(|l| l.get("models")).and_then(|x| x.as_array()) {
+        for m in models {
+            let id = m.get("id").and_then(|x| x.as_str()).unwrap_or("");
+            if id.is_empty() {
+                continue;
+            }
+            let tier_ar = m.get("tier_ar").and_then(|x| x.as_str()).unwrap_or("");
+            let tier_en = m.get("tier_en").and_then(|x| x.as_str()).unwrap_or("");
+            let display = m.get("display").and_then(|x| x.as_str()).unwrap_or("");
+            let mib = m.get("mib").and_then(|x| x.as_u64()).unwrap_or(0);
+            let selected = m.get("selected").and_then(|x| x.as_bool()).unwrap_or(false);
+            let (ar, en) = if selected { ("مختار", "Selected") } else { ("اختار", "Select") };
+            rows.push(TierRow {
+                id: id.into(),
+                label: format!("{} · {}", tr(tier_ar, tier_en), display).into(),
+                size: format!("{mib} MiB").into(),
+                action: tr(ar, en).into(),
+                selected,
+            });
+        }
+    }
+    (rows, note)
+}
+
+/// What the engine says about the local model: never a guess, and never a download
+/// started from here.
+fn local_model() -> (String, String) {
+    let Ok((code, v)) = http("GET", "/v1/local-model", None) else {
+        return (tr("مفيش اتصال بالمحرّك", "no connection to the engine").to_string(), String::new());
+    };
+    if code != 200 {
+        return (trf(format!("المحرّك رد ({code})"), format!("the engine answered ({code})")), String::new());
+    }
+    let state = v.as_ref().and_then(|x| x.get("state")).and_then(|x| x.as_str()).unwrap_or("");
+    let url = v.as_ref().and_then(|x| x.get("url")).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let line = match state {
+        "ready" => tr("الموديل موجود على الجهاز", "the model is on this machine").to_string(),
+        "link_known" => trf(format!("لينك التحميل: {url}"), format!("download link: {url}")),
+        _ => tr("الموديل هيتحمّل من هنا لما تجهزه", "the model downloads from here when you prepare it").to_string(),
+    };
+    (line, url)
+}

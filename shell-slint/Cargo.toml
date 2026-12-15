@@ -1,0 +1,20 @@
+[package]
+name = "continuum-ui"
+version = "0.3.0"
+edition = "2021"
+
+[dependencies]
+slint = "1"
+serde_json = "1"
+# One blocking HTTPS client, the same crate the current shell uses: a POST that
+# streams the engine's own frames, read line by line on a worker thread.
+ureq = { version = "2", default-features = false, features = ["tls"] }
+# The system's own file dialog. Slint has no file picker, and typing a path into a text
+# field is not how a person attaches a drawing. The iced shell already depends on this
+# crate (root Cargo.toml), so it is the same picker, not a second one: on Windows it is
+# the native dialog, and nothing extra is shipped beside the exe.
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
+
+# The Windows exe needs a version resource, or CHECK 1 in the release workflow refuses it.
+[target.'cfg(windows)'.build-dependencies]
+winres = "0.1"
