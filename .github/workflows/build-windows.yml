@@ -24,9 +24,10 @@ on:
   workflow_dispatch:
     inputs:
       frame:
-        # Off by default. When on, the build also opens Settings on screen 7 with
-        # PROTO_SCREEN=7 and photographs it, so a Settings change has a picture with it.
-        description: "Photograph the Settings screen (PROTO_SCREEN=7)"
+        # Off by default. When on, the build photographs the Settings screen twice: once from
+        # the app in the payload before an installer exists, and once from the app the
+        # installer put on disk, which is the window a person actually sees.
+        description: "Photograph the Settings screen, from the payload app and the installed app (PROTO_SCREEN=7)"
         type: boolean
         default: false
       publish:
@@ -670,9 +671,14 @@ jobs:
           }
           Write-Host $out
           if ($out -notmatch 'VOICE text:') { throw "the window's voice path did not transcribe the clip: $out" }
-          if ($out -notmatch 'country') { throw "the window's transcript does not carry the words in the clip: $out" }
+          # The whole sentence, not a keyword: the clip is fixed, so the words it must produce
+          # are known, and 'country' passing on a transcript with three words of it right is
+          # the sort of check that accepts a refusal.
+          $want = 'and so my fellow americans ask not what your country can do for you ask what you can do for your country'
+          $got = (($out -split "`n" | Where-Object { $_ -match 'VOICE text:' }) -join ' ').ToLowerInvariant() -replace '[^a-z0-9]', ' ' -replace '\s+', ' '
+          if ($got -notmatch [regex]::Escape($want)) { throw "the window's transcript is not the sentence in the clip. wanted [$want], got [$got]" }
           $said = ($out -split "`n" | Where-Object { $_ -match 'VOICE text:' }) -join ' '
-          $line = "CHECK 6: the shipped window, through the engine, the registry, the runner and the model, transcribed the clip in $([math]::Round($sw.Elapsed.TotalSeconds,1))s: $said"
+          $line = "CHECK 6: the shipped window, through the engine, the registry, the runner and the model, transcribed the clip in $([math]::Round($sw.Elapsed.TotalSeconds,1))s (whole window process, start to exit, which is what a person waits, not the transcription alone): $said"
           Write-Host $line
           $line | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
@@ -974,6 +980,27 @@ jobs:
               Select-Object Id,ProcessName,StartTime | Format-Table | Out-String | Write-Host
             throw ("the window did not open: no shell process after {0:N1}s" -f $facts.waited)
           }
+          # A process is not a window. A shell can be running with nothing a person could see,
+          # which is the difference between "the shortcut started something" and "a window
+          # opened", and it is the second one Amr will judge. The handle is the assertion.
+          $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
+          $shellProc = $null
+          $winDeadline = (Get-Date).AddSeconds(45)
+          while ((Get-Date) -lt $winDeadline) {
+            $shellProc = Get-Process -ErrorAction SilentlyContinue |
+              Where-Object { $_.Path -and $_.Path.StartsWith($dir) -and $_.ProcessName -like 'continuum-*' } |
+              Select-Object -First 1
+            if ($shellProc) { $shellProc.Refresh(); if ($shellProc.MainWindowHandle -ne 0) { break } }
+            Start-Sleep -Seconds 2
+          }
+          if (-not $shellProc) { throw 'no shell process from the install folder is running, so there is no window to find' }
+          $shellProc.Refresh()
+          Write-Host ("window: pid {0} {1}, handle {2}, title '{3}', responding {4}" -f $shellProc.Id, $shellProc.ProcessName, $shellProc.MainWindowHandle, $shellProc.MainWindowTitle, $shellProc.Responding)
+          if ($shellProc.MainWindowHandle -eq 0) {
+            throw ("the shell process {0} is running but owns no visible window after 45s, so a person would see nothing" -f $shellProc.Id)
+          }
+          if (-not $shellProc.Responding) { throw "the window is up but the process is not responding, which is a frozen window a person would have to kill" }
+          "CHECK window: the shortcut opened a visible window, pid $($shellProc.Id), title '$($shellProc.MainWindowTitle)'" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: CHECK - no console window appeared while it started
         run: |
@@ -1021,6 +1048,51 @@ jobs:
           "the window is up, no console window appeared, and the engine behind it is the install folder's own py\python.exe, answering 200 at 0s, 10s and 60s" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir) } | Stop-Process -Force -ErrorAction SilentlyContinue
           exit 0
+
+      - name: The installed app's Settings screen, photographed with no mouse
+        if: ${{ inputs.frame }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Step 13 photographs the app in the payload, before an installer exists. This one
+          # photographs the app the installer put on disk, from the install folder's own binary
+          # and its own engine, because the window a person sees is the installed one. It sits
+          # before the publish step, so a broken screenshot cannot leave a release behind it.
+          $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
+          $data = Join-Path $dir 'data'
+          $session = Join-Path $data 'session.json'
+          Remove-Item $session -Force -ErrorAction SilentlyContinue
+          $env:CONTINUUM_DATA_DIR             = $data
+          $env:CONTINUUM_API_SESSION_PATH     = $session
+          $env:CONTINUUM_KEY_STORE_DIR        = Join-Path $data 'secrets'
+          $env:CONTINUUM_ALLOW_PLAINTEXT_KEYS = '1'
+          $p = Start-Process -FilePath (Join-Path $dir 'py\python.exe') -ArgumentList '-m','continuum_mcp','--api-only' -WorkingDirectory $dir -PassThru
+          $deadline = (Get-Date).AddSeconds(120)
+          while (-not (Test-Path $session) -and (Get-Date) -lt $deadline -and -not $p.HasExited) { Start-Sleep -Seconds 2 }
+          if (-not (Test-Path $session)) { throw 'the installed engine published no session.json, so the installed window has nothing behind it' }
+          Add-Type -AssemblyName System.Windows.Forms
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } catch { "Set-DisplayResolution did not run: $($_.Exception.Message)" }
+          Start-Sleep -Seconds 4
+          python -m pip install --quiet pillow
+          $env:PROTO_SESSION = $session
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          $started = Get-Date
+          try {
+            python .github/scripts/screen7_shot.py (Join-Path $dir 'shell\continuum-ui.exe')
+            if ($LASTEXITCODE -ne 0) { throw "no window was found for the installed app, so there is nothing to photograph (exit $LASTEXITCODE)" }
+          } finally {
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+            Remove-Item $session -Force -ErrorAction SilentlyContinue
+          }
+          # Only the pictures this step wrote: step 13 leaves its own in the same temp folder.
+          $shots = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'settings-*.png' | Where-Object { $_.LastWriteTime -gt $started } | Sort-Object LastWriteTime)
+          if ($shots.Count -eq 0) { throw 'no picture of the installed app was written' }
+          foreach ($s in $shots) {
+            if ($s.Length -lt 20000) { throw ("{0} is only {1} bytes, which is a blank or near-blank frame rather than a screen" -f $s.Name, $s.Length) }
+            $name = 'installed-' + $s.Name
+            Copy-Item $s.FullName (Join-Path 'out' $name) -Force
+            Write-Host ("shot from the installed app: {0} {1} bytes" -f $name, $s.Length)
+            "shot from the installed app: $name $($s.Length) bytes" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
 
       - name: The installed app answers the microphone with the words in the clip
         run: |
@@ -1081,7 +1153,9 @@ jobs:
             Write-Host ("--- pass {0} ({1}) ---" -f $pass, $label)
             Write-Host $out
             if ($out -notmatch 'VOICE text:') { throw "the installed window did not transcribe the clip on pass ${pass}: $out" }
-            if ($out -notmatch 'country') { throw "the installed window's transcript on pass ${pass} does not carry the words in the clip: $out" }
+            $want = 'and so my fellow americans ask not what your country can do for you ask what you can do for your country'
+            $got = (($out -split "`n" | Where-Object { $_ -match 'VOICE text:' }) -join ' ').ToLowerInvariant() -replace '[^a-z0-9]', ' ' -replace '\s+', ' '
+            if ($got -notmatch [regex]::Escape($want)) { throw "the installed window's transcript on pass ${pass} is not the sentence in the clip. wanted [$want], got [$got]" }
             $times += [math]::Round($sw.Elapsed.TotalSeconds, 1)
             $texts += (($out -split "`n" | Where-Object { $_ -match 'VOICE text:' }) -join ' ')
           }
@@ -1089,7 +1163,7 @@ jobs:
           # The same clip through the same model must give the same words; a difference here is
           # a nondeterminism nobody has looked for yet.
           if ($texts[0] -ne $texts[1]) { throw ("the two passes produced different words: cold [{0}] warm [{1}]" -f $texts[0], $texts[1]) }
-          $line = "the installed app transcribed the clip twice in the same job: cold $($times[0])s, warm $($times[1])s, same engine and same model, the same words both times: $($texts[0])"
+          $line = "the installed app transcribed the clip twice in the same job, whole UI process start to exit (what a person waits, not the transcription alone): cold $($times[0])s, warm $($times[1])s, same engine and same model, the same words both times: $($texts[0])"
           Write-Host $line
           $line | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
@@ -1553,5 +1627,6 @@ jobs:
             out/latest.json
             out/latest.json.sig
             out/settings-*.png
+            out/installed-*.png
           if-no-files-found: warn
           retention-days: 30

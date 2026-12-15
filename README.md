@@ -366,6 +366,17 @@ in this repository. The 2026-12-07 run against that supplied vocabulary passed 1
    the payload is a file the install check will rightly demand be installed, and shipping a
    harness is not shipping the product.
 
+17. **A process is not a window.** A shell can be running with nothing a person could see, so
+   "the shortcut started something" and "a window opened" are different facts. On 2026-12-15 the
+   launch checks counted shell processes and the health endpoint and the report said a window
+   appeared; nothing had asserted it. A visible top-level window is `MainWindowHandle`, and that
+   is what the check now requires.
+18. **A stopwatch around a process measures the person's wait, not the work.** `& exe | Out-String`
+   times start, model load, transcription and exit together. That is the right number to quote to
+   a person and the wrong number to call a latency or to compare with a narrower measurement. Two
+   numbers measured differently are two facts, not a regression.
+
+
 
 ## Build order for the next model
 
