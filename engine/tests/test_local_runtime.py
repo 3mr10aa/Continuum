@@ -383,22 +383,20 @@ if __name__ == "__main__":
     unittest.main()
 
 
-def test_the_local_system_prompt_does_not_ask_for_a_brief_answer():
-    """A small model answers the last thing it was told, and "باختصار" was the last thing.
+def test_the_local_system_prompt_is_the_one_that_was_measured_to_answer():
+    """This test holds the shape of one line. It does not hold what the model does.
 
-    Measured on windows-latest, run 49438242121: asked for a concrete quantity table under
-    "أنت مساعد هندسي. أجب بالعربية وباختصار." the 0.6B copied the tail of that line back -
-    "بالعربية وباختصار." in 9 tokens - and under five requests that differed only in
-    max_tokens, stream and thinking it never once answered. The same question with the same
-    sampling and a line that does not ask for brevity came back as a table with rows in it.
-    The word goes, and this test keeps it gone: a prompt is not a style preference when the
-    model reads it as the shape of its reply.
+    What was measured on windows-latest (runs 49438242121 and 49440192471): with the old
+    line the model gave a poor reply instead of an answer, and with "أجب بالعربية." it
+    answered with a table. Why is not established - an independent run of the same weights
+    on Linux got a poor reply rather than a copy for the old line - so nothing here claims
+    the model copies what it is told.
+
+    What the test can bite on is a regression of the line itself: the shipped sentence must
+    stay the one that was measured, in the shape it was measured in. If somebody changes
+    the words, this fails and the measurement has to be redone.
     """
     from continuum_mcp.local_runtime.manifest import LOCAL_SYSTEM_PROMPT
 
+    assert LOCAL_SYSTEM_PROMPT == "أجب بالعربية.", LOCAL_SYSTEM_PROMPT
     assert "باختصار" not in LOCAL_SYSTEM_PROMPT, LOCAL_SYSTEM_PROMPT
-    assert "بالعربية" in LOCAL_SYSTEM_PROMPT, LOCAL_SYSTEM_PROMPT
-    # One clause, not two: "أنت مساعد هندسي. أجب بالعربية." also came back copied, in 15
-    # tokens, in run 49440192471 - the role sentence is what a 0.6B copies. A second
-    # sentence in this line is the defect, whatever it says.
-    assert LOCAL_SYSTEM_PROMPT.count(".") == 1, LOCAL_SYSTEM_PROMPT

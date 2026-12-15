@@ -76,17 +76,19 @@ DEFAULT_MODEL = "qwen3-0.6b-q4_k_m"
 # ("لا، لا.") to a question it answered coherently under this line. A 0.6B cannot follow a list
 # of nine formatting rules, and pretending it can costs the answer.
 #
-# What is left is one instruction, and it is the only form that was measured to answer. A
-# 0.6B takes the shape of what it is told as the shape of its reply: asked for a concrete
-# quantity table it copies the instruction back instead of answering. Measured on
-# windows-latest, run 49438242121 and run 49440192471, same question and same sampling:
-#   "أنت مساعد هندسي. أجب بالعربية وباختصار."  -> "بالعربية وباختصار."            (9 tokens)
-#   "أنت مساعد هندسي. أجب بالعربية."            -> "بالعربية، جدول كميات للخرسانة." (15 tokens)
-#   "أنت مساعد هندسي."                          -> a numbered table with rows in it
-#   "أجب بالعربية."                             -> a markdown table with rows in it
-#   no system line at all                       -> a markdown table with rows in it
-# Two clauses, one of them an imperative, is what it copies. One clause answers. The line
-# says the language because the product is Arabic; the role was the part it copied.
+# What is left is one instruction, and it is the one that was measured to answer. What is
+# actually established, and no more than this: with the old line the model gave a poor
+# reply, and with this line it answers. Measured on windows-latest, run 49438242121 and
+# run 49440192471, same question and same sampling:
+#   "أنت مساعد هندسي. أجب بالعربية وباختصار."  -> a poor reply about a table, not an answer
+#   "أنت مساعد هندسي. أجب بالعربية."            -> the same poor reply
+#   "أنت مساعد هندسي."                          -> a table with rows in it
+#   "أجب بالعربية."                             -> a table with rows in it
+#   no system line at all                       -> a table with rows in it
+# The line says the language because the product is Arabic. Why the shorter line answers
+# is not established: an independent run of the same weights on Linux gave a poor reply
+# rather than a copy for the old line, so "the model copies what it is told" is a guess
+# and is not written here as a cause.
 LOCAL_SYSTEM_PROMPT = "أجب بالعربية."
 
 # The 135M and 270M models are not offered here on purpose. Measured: the 135M one
