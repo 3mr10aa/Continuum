@@ -61,6 +61,38 @@ def _program_category(name: str) -> str:
     return "autodesk" if name in AUTODESK_TOOLS else "core"
 
 
+_REGISTRY = None
+
+
+def tool_registry():
+    """The one tool registry: the MCP server's own, built once.
+
+    Built lazily when nothing has built it yet, because `--api-only` never starts the MCP
+    server, and the UTCP manual must still describe the tools that exist.
+    """
+    global _REGISTRY
+    if _REGISTRY is None:
+        _REGISTRY = create_mcp_server()
+    return _REGISTRY
+
+
+def utcp_manual() -> dict:
+    """The registry, published as a UTCP manual. Data, not a second server."""
+    from . import utcp
+    registry = tool_registry()
+    try:
+        tools = registry._tool_manager.list_tools()
+    except Exception:  # noqa: BLE001 - an older FastMCP, or a registry that will not list
+        tools = []
+    # The command is the interpreter already running this engine, and the directory is the
+    # one that holds the package, so a client starting the MCP server from this manual starts
+    # the same engine rather than whatever `python` happens to be first on its PATH.
+    import sys
+    from pathlib import Path as _Path
+    engine_dir = str(_Path(__file__).resolve().parent.parent)
+    return utcp.manual(tools, command=sys.executable, cwd=engine_dir)
+
+
 def create_mcp_server():
     if FastMCP is None:
         raise RuntimeError("The official MCP SDK is not installed. CONTINUUM requires mcp>=1.9,<2; install it with `pip install \"mcp>=1.9,<2\"` (mcp 2.x renamed FastMCP to MCPServer and is not supported by this tree).")
@@ -673,6 +705,10 @@ def create_mcp_server():
         mcp._mcp_server.instructions=build_instructions(offered)
     except Exception:
         pass  # an older FastMCP: keep the instructions built at construction
+    # The registry is kept, not rebuilt: the UTCP manual is published from this same object,
+    # so the two surfaces cannot disagree about which tools exist.
+    global _REGISTRY
+    _REGISTRY = mcp
     return mcp
 
 

@@ -855,6 +855,12 @@ class ApiServer:
                                             # path is answerable here without reading the code. The
                                             # path only, never a key.
                                             "key_store_path": str(getattr(app.key_store, "dir", ""))})
+                if rest in (["utcp"], ["utcp", "manual"]):
+                    # The tool registry, published as a UTCP manual. Data from the same
+                    # registry the MCP server is built from, so a client that reads this
+                    # cannot be told about a tool that does not exist, or miss one that does.
+                    from .server import utcp_manual
+                    return self._send(200, utcp_manual())
                 if rest == ["providers"]:
                     rows = app.provider_rows()
                     return self._send(200, {"ok": True, "providers": rows,
