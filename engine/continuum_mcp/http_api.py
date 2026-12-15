@@ -296,15 +296,22 @@ def _record_model(app, provider: str, model: str, ok: bool, status=None) -> None
         pass
 
 
-def next_model(app, model: dict, *, tried: set | None = None) -> dict:
+def next_model(app, model: dict, *, tried: set | None = None,
+               listed: list | None = None) -> dict:
     """The next model id this provider lists that has not failed, or {}.
 
     Preference: one that has answered before, then one nobody has tried, and never
     one already tried in this request. An id recorded as 404 is skipped, not retried.
+
+    `listed` is the provider's own list when the caller has just fetched it; without
+    it the cached catalogue is used. The rule is one rule either way - a caller that
+    fetched the list a moment ago must not be told a different model than the one
+    this function would pick from the cache.
     """
     tried = tried or set()
     provider = model.get("provider") or ""
-    listed = (app.catalog.get(provider) or {}).get("live_models") or []
+    if listed is None:
+        listed = ((app.catalog or {}).get(provider) or {}).get("live_models") or []
     health = (_read_health(app).get(provider) or {})
     good, unknown = [], []
     for name in listed:
@@ -1102,8 +1109,35 @@ class ApiServer:
                                             "removed": bool(removed)})
                 if rest == ["runs"]:
                     body = self._body()
-                    specs = [ModelSpec(m["name"], m["provider"], m["base_url"], m["model"], bool(m.get("keyless")))
-                             for m in body.get("models", [])]
+                    specs = []
+                    for m in body.get("models", []):
+                        wanted = (m.get("model") or "").strip()
+                        if not wanted:
+                            # A card that said "automatic" is the engine's choice, not the
+                            # shell's. The rule is the one this engine already uses when a
+                            # chat names no model: a model that has answered, then one
+                            # nobody has tried, and never one recorded as refused. The shell
+                            # used to take the first id the provider listed, which is not
+                            # the same thing as the one that works.
+                            provider = m.get("provider") or ""
+                            try:
+                                fresh = app.provider_models(provider)
+                            except Exception:   # noqa: BLE001 - the cache is the fallback
+                                fresh = {}
+                            listed = [row.get("id") for row in (fresh.get("models") or [])
+                                      if isinstance(row, dict) and row.get("id")]
+                            pick = next_model(app,
+                                              {"provider": provider,
+                                               "model": "",
+                                               "base_url": m.get("base_url") or "",
+                                               "keyless": bool(m.get("keyless"))},
+                                              listed=listed or None)
+                            if not pick.get("model"):
+                                return self._fail(409, "no_auto_model",
+                                                  f"The engine has no model it will try for {provider}.")
+                            wanted = pick["model"]
+                        specs.append(ModelSpec(m["name"], m["provider"], m["base_url"],
+                                               wanted, bool(m.get("keyless"))))
                     messages = body.get("messages") or [{"role": "user", "content": body.get("request", "")}]
                     purpose = body.get("purpose", "run")
                     if body.get("arena"):

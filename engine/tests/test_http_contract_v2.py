@@ -155,6 +155,41 @@ class SurfaceTests(unittest.TestCase):
         row = next(r for r in json.loads(raw)["providers"] if r["id"] == self.provider)
         self.assertEqual(row["key_state"]["state"], "verified")
 
+    # -- the arena's automatic card ----------------------------------------
+    def test_an_automatic_card_is_filled_by_the_engines_own_rule(self):
+        """A card that names no model is the engine's choice, not the shell's.
+
+        The shell used to take the first id the provider listed, which is not the same
+        thing as the one that works: a provider lists ids it refuses. The engine's rule -
+        the one /v1/chat already uses - is a model that has answered, then one nobody has
+        tried, and never one recorded as refused.
+        """
+        self.gate.grant("automation.model_call", user_words="automatic")
+        self.app.provider_models = lambda _p: {
+            "models": [{"id": "refused-model"}, {"id": "works-model"}]}
+        self.app.data_dir = self.root / "data"
+        self.app.data_dir.mkdir(parents=True, exist_ok=True)
+        (self.app.data_dir / "model_health.json").write_text(json.dumps({self.provider: {
+            "refused-model": {"ok": False, "status": 404},
+            "works-model": {"ok": True, "status": 200}}}), encoding="utf-8")
+        status, body = self.raw("POST", "/v1/runs", {
+            "models": [{"name": "one", "provider": self.provider,
+                        "base_url": "http://127.0.0.1:9/v1", "model": ""}],
+            "messages": [{"role": "user", "content": "q"}]})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(self.caller.seen[-1]["model"], "works-model",
+                         "an automatic card must run the model the engine would pick")
+
+    def test_an_automatic_card_with_no_model_left_is_refused_by_name(self):
+        self.gate.grant("automation.model_call", user_words="automatic")
+        self.app.provider_models = lambda _p: {"models": []}
+        status, body = self.raw("POST", "/v1/runs", {
+            "models": [{"name": "one", "provider": self.provider,
+                        "base_url": "http://127.0.0.1:9/v1", "model": ""}],
+            "messages": [{"role": "user", "content": "q"}]})
+        self.assertEqual(status, 409, body)
+        self.assertIn("no_auto_model", body)
+
     # -- session file ------------------------------------------------------
     def test_the_session_file_is_owner_only_on_posix(self):
         if sys.platform.startswith("win"):
