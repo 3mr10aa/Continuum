@@ -881,7 +881,21 @@ jobs:
           # This build carries two interfaces and the launcher opens one of them, so the
           # check looks for either process, not for the one it used to know about.
           $shellNames = @('continuum-shell','continuum-ui')
-          while ((Get-Date) -lt $openDeadline -and @(Get-Process -Name $shellNames -ErrorAction SilentlyContinue).Count -eq 0) { Start-Sleep -Seconds 2 }
+          # The launcher gives the engine 90 seconds to publish its session and then opens the
+          # window, so 120 is the product's own promise plus a margin, not a number of our own.
+          # When it is missed the step now says what the launcher and the engine left behind:
+          # the launcher's window is hidden on this machine, so without these files a failure
+          # here is a sentence with no evidence.
+          $t0 = Get-Date
+          $sawEngine = $false
+          while ((Get-Date) -lt $openDeadline -and @(Get-Process -Name $shellNames -ErrorAction SilentlyContinue).Count -eq 0) {
+            if (-not $sawEngine -and @(Get-Process -Name 'python','pythonw' -ErrorAction SilentlyContinue).Count -gt 0) {
+              $sawEngine = $true
+              Write-Host ("an engine process appeared after {0:N1}s" -f ((Get-Date) - $t0).TotalSeconds)
+            }
+            Start-Sleep -Seconds 2
+          }
+          Write-Host ("waited {0:N1}s for the shell" -f ((Get-Date) - $t0).TotalSeconds)
           Start-Sleep -Seconds 3
 
           $after = @([WindowProbe]::Consoles())
@@ -891,7 +905,18 @@ jobs:
           $shellUp = @(Get-Process -Name $shellNames -ErrorAction SilentlyContinue).Count -gt 0
           Write-Host "the shell is running: $shellUp"
           if ($new.Count -gt 0) { throw ("a console window appeared while the app started: " + ($new -join ' | ')) }
-          if (-not $shellUp) { throw "the app did not open: no continuum-shell process after 30s" }
+          if (-not $shellUp) {
+            Write-Host '--- what the launcher and the engine left behind ---'
+            foreach ($f in @('data\engine.out.log','data\engine.err.log','data\update-check.log','data\update-apply.log')) {
+              $lp = Join-Path $dir $f
+              if (Test-Path $lp) { Write-Host "--- $f ---"; Get-Content $lp -Tail 40 | Write-Host }
+              else { Write-Host "--- $f: not written ---" }
+            }
+            Write-Host ("session.json present: {0}" -f (Test-Path (Join-Path $dir 'data\session.json')))
+            Get-Process -Name 'python','pythonw','wscript','powershell' -ErrorAction SilentlyContinue |
+              Select-Object Id,ProcessName,StartTime | Format-Table | Out-String | Write-Host
+            throw "the app did not open: no continuum-shell process within 120s"
+          }
 
           # A window is only real if the engine behind it answers. The launcher waits for one
           # 200 before it opens the shell, so this asks again after the window is up: an engine
