@@ -32,7 +32,11 @@ class Settings(BaseSettings):
     local_context: int = Field(default=0, ge=0, le=32768)
     local_gpu_layers: int = Field(default=0, ge=0, le=200)
     local_allow_download: bool = True
-    local_autostart: bool = True
+    # Nothing downloads until a tier is chosen. The person's own instruction, and the
+    # reason the Local model row exists: a start-up fetch of 378 MB is the opposite of
+    # it, and it is the first thing they would meet. Choosing a tier asks
+    # /v1/local/prepare, and that is what fetches.
+    local_autostart: bool = False
     local_start_timeout_seconds: float = Field(default=180.0, gt=0, le=600)
     local_idle_seconds: float = Field(default=600.0, ge=0, le=86400)
     vector_backend: str = "chroma"
