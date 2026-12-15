@@ -1,3 +1,4 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 // The chat screen, wired: the engine answers, the list scrolls, the model line
 // comes from the engine's own `done` frame and from nowhere else.
 mod files;

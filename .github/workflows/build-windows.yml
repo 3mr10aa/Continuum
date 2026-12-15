@@ -611,14 +611,17 @@ jobs:
           # see it still answering, and offers the voice model; two minutes is the honest bound
           # for all of that on a machine that has never run this before.
           $openDeadline = (Get-Date).AddSeconds(120)
-          while ((Get-Date) -lt $openDeadline -and @(Get-Process -Name 'continuum-shell' -ErrorAction SilentlyContinue).Count -eq 0) { Start-Sleep -Seconds 2 }
+          # This build carries two interfaces and the launcher opens one of them, so the
+          # check looks for either process, not for the one it used to know about.
+          $shellNames = @('continuum-shell','continuum-ui')
+          while ((Get-Date) -lt $openDeadline -and @(Get-Process -Name $shellNames -ErrorAction SilentlyContinue).Count -eq 0) { Start-Sleep -Seconds 2 }
           Start-Sleep -Seconds 3
 
           $after = @([WindowProbe]::Consoles())
           Write-Host "console windows on this desktop after: $($after.Count)"
           $after | ForEach-Object { Write-Host "  after: $_" }
           $new = @($after | Where-Object { $before -notcontains $_ })
-          $shellUp = @(Get-Process -Name 'continuum-shell' -ErrorAction SilentlyContinue).Count -gt 0
+          $shellUp = @(Get-Process -Name $shellNames -ErrorAction SilentlyContinue).Count -gt 0
           Write-Host "the shell is running: $shellUp"
           if ($new.Count -gt 0) { throw ("a console window appeared while the app started: " + ($new -join ' | ')) }
           if (-not $shellUp) { throw "the app did not open: no continuum-shell process after 30s" }
