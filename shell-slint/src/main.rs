@@ -3023,6 +3023,20 @@ fn main() -> Result<(), slint::PlatformError> {
     if std::env::var("PROTO_NO_OVERLAY").is_ok() {
         ui.set_overlay(false);
     }
+    // The screen to open on, for the picture and for any harness: PROTO_SCREEN=7 opens the
+    // Settings page, which is otherwise a page you can only reach with a mouse. The three
+    // loads are exactly the ones the rail's own click runs, so the page is not photographed
+    // empty and the picture shows the row as a person would find it.
+    if let Ok(screen) = std::env::var("PROTO_SCREEN") {
+        if let Ok(n) = screen.trim().parse::<i32>() {
+            ui.set_screen(n);
+            if n == 7 {
+                ui.invoke_settings_load();
+                ui.invoke_local_load();
+                ui.invoke_terms_add(slint::SharedString::from(""));
+            }
+        }
+    }
     ui.show()?;
     // The acrylic backdrop: Windows only, best effort, and the window is unchanged if it
     // is refused. Retried for a few seconds because the window's handle does not exist
