@@ -1,6 +1,6 @@
 # Third-party sources
 
-This project is licensed under the GNU General Public License, version 3 (see LICENSE). This file records every
+This project is licensed under the GNU General Public License, version 3 or any later version (see LICENSE). This file records every
 third-party source we have read or used, its licence as read at the commit, and what the licence allows us to do
 with it now that the project is GPL-3.0.
 
