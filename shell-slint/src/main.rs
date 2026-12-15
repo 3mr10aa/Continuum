@@ -329,7 +329,7 @@ slint::slint! {
         callback settings_revoke(string);
         in-out property <bool> menu-open: false;
         in property <[ModelRow]> model-rows;
-        in-out property <string> chosen-label: root.lang == "en" ? "Automatic" : "اوتوماتيك";
+        in-out property <string> chosen-label: root.lang == "en" ? "Automatic" : "تلقائي";
         in-out property <string> chosen-provider: "";
         in-out property <string> chosen-model: "";
         in-out property <string> chosen-base: "";
@@ -1194,7 +1194,9 @@ slint::slint! {
                         height: 40px;
                         width: 340px;
                         border-radius: 8px;
-                        background: root.chosen-label == row.label ? #ffffff1f : transparent;
+                        background: (root.chosen-label == row.label
+                                     || (row.model != "" && root.chosen-model == row.model))
+                                    ? #ffffff1f : transparent;
                         Text {
                             x: 10px; y: 6px; width: parent.width - 20px;
                             text: row.label; color: root.ink; font-size: 11px; horizontal-alignment: right;
@@ -2055,9 +2057,19 @@ fn main() -> Result<(), slint::PlatformError> {
             println!("     A: {}", answer.chars().take(70).collect::<String>());
         }
         println!("ABOUT version: {}", about_version());
-        // The picker's rows, in the order the capsule shows them: the agreed models
-        // first, then the keyless chain, then the provider models.
-        for row in provider_models() {
+        // What each kind of pick sends, printed rather than asserted: automatic and
+        // default must carry nothing, so nothing stale can ride behind them.
+        for (k, p, m, b) in [("auto", "", "", ""), ("default", "", "", ""), ("keyless", "", "", ""),
+                             ("local", "continuum-local", "qwen3-0.6b", ""),
+                             ("named", "openai", "gpt-x", "https://api.example")] {
+            match send_choice(k, p, m, b) {
+                Some(v) => println!("CHOICE {k}: {v}"),
+                None => println!("CHOICE {k}: (nothing - the engine decides)"),
+            }
+        }
+        // The picker's rows, in the order the capsule shows them: automatic first,
+        // then default, then the agreed models, the keyless chain, the provider models.
+        for row in fixed_model_rows().into_iter().chain(provider_models()) {
             println!("PICK {} | {} | kind={} provider={}", row.label, row.sub, row.kind, row.provider);
         }
         // The card's line, for every state the engine can report, built from the engine's
@@ -2120,16 +2132,7 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let rows_model: std::rc::Rc<slint::VecModel<ModelRow>> = std::rc::Rc::new(slint::VecModel::default());
         ui.set_model_rows(rows_model.clone().into());
-        let rows = vec![
-            ModelRow { label: tr("اوتوماتيك", "Auto").into(),
-                       sub: tr("المحرّك بيختار الموديل بحجم السؤال",
-                              "The engine picks the model by the size of the question").into(),
-                       provider: "".into(), model: "".into(), base: "".into(), kind: "auto".into() },
-            ModelRow { label: tr("الافتراضية", "Default").into(),
-                       sub: tr("المزوّدين بلا مفتاح، وبعدهم المحلي",
-                              "Keyless providers first, then the local one").into(),
-                       provider: "".into(), model: "".into(), base: "".into(), kind: "default".into() },
-        ];
+        let rows = fixed_model_rows();
         // The provider list is an engine call: it loads on a thread of its own while
         // the two fixed entries are already on screen.
         rows_model.set_vec(rows);
@@ -2189,17 +2192,7 @@ fn main() -> Result<(), slint::PlatformError> {
                              ui.get_chosen_model().to_string(), ui.get_chosen_base().to_string()),
                 None => (String::new(), String::new(), String::new(), String::new()),
             };
-            match kind.as_str() {
-                "named" if !model.is_empty() => Some(serde_json::json!({
-                    "provider": provider, "model": model, "base_url": base,
-                })),
-                "local" if !model.is_empty() => Some(serde_json::json!({
-                    "provider": "continuum-local", "model": model, "base_url": "",
-                })),
-                // automatic, default and the keyless row all leave the choice to the
-                // engine, which is where the rule lives.
-                _ => None,
-            }
+            send_choice(&kind, &provider, &model, &base)
         };
         let tx = tx.clone();
         let ui_for_status = ui_weak.clone();
@@ -3701,6 +3694,37 @@ fn arabic_reason(code: &str) -> &'static str {
 
 /// Every model the person's own providers list, each with its provider's name, so the
 /// menu shows what the engine will actually accept.
+/// What the message actually carries for each kind of pick. Automatic, default and the
+/// keyless row send nothing at all - provider, model and base_url are all cleared - so a
+/// model chosen earlier cannot survive behind a pick that says "automatic".
+fn send_choice(kind: &str, provider: &str, model: &str, base: &str) -> Option<serde_json::Value> {
+    match kind {
+        "named" if !model.is_empty() => Some(serde_json::json!({
+            "provider": provider, "model": model, "base_url": base,
+        })),
+        "local" if !model.is_empty() => Some(serde_json::json!({
+            "provider": "continuum-local", "model": model, "base_url": "",
+        })),
+        _ => None,
+    }
+}
+
+/// The two entries that are always in the list, in this order. Automatic is the first
+/// thing in the list and not only the word in the capsule: choosing it clears provider,
+/// model and base_url, so no stale model survives behind it.
+fn fixed_model_rows() -> Vec<ModelRow> {
+    vec![
+        ModelRow { label: tr("تلقائي", "Automatic").into(),
+                   sub: tr("المحرّك بيختار الموديل بحجم السؤال",
+                          "The engine picks the model by the size of the question").into(),
+                   provider: "".into(), model: "".into(), base: "".into(), kind: "auto".into() },
+        ModelRow { label: tr("الافتراضية", "Default").into(),
+                   sub: tr("المزوّدين بلا مفتاح، وبعدهم المحلي",
+                          "Keyless providers first, then the local one").into(),
+                   provider: "".into(), model: "".into(), base: "".into(), kind: "default".into() },
+    ]
+}
+
 fn provider_models() -> Vec<ModelRow> {
     let mut out = Vec::new();
     // The models Amr settled on come first, and they read their state from the engine:
