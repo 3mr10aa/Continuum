@@ -5,6 +5,8 @@ name: local-ai-frame
 
 on:
   workflow_dispatch:
+  push:
+    branches: [ci/trial-both-ui]
 
 jobs:
   frame:
