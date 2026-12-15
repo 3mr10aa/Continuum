@@ -150,3 +150,52 @@ class KeyStateRegistry:
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(self._rows, ensure_ascii=False, indent=1), encoding="utf-8")
         tmp.replace(self.path)
+
+
+# The rungs a provider climbs, in order, before anything may call it usable. The
+# point of naming them is that "the provider is working" is the seventh rung and not
+# the first: a registered provider, a page that sells a key, an endpoint, a stored key,
+# an authenticated key and a listed model are all things that exist before a single
+# completion has come back. Only `answered` is a real reply.
+LADDER = ("registered", "key_page", "endpoint", "key_stored", "authenticated",
+          "models", "answered", "down", "unsupported")
+
+USABLE_STATE = "answered"
+
+
+def ladder_state(*, registered=True, needs_key=False, has_endpoint=False, has_key=False,
+                 key_state="not_configured", models_listed=False, answered=False,
+                 down=False, supported=True) -> dict:
+    """Which rung a provider is on, with the evidence that put it there.
+
+    `usable` is true only on `answered`: a key that authenticated and a model list
+    that came back are evidence that the provider is reachable, not that it can
+    produce an answer, and calling either of them "working" is how a dead provider
+    gets shown to a person as a live one.
+    """
+    if not supported:
+        return {"state": "unsupported", "usable": False,
+                "why": "this provider is not supported here"}
+    if down:
+        return {"state": "down", "usable": False,
+                "why": "the provider is temporarily down"}
+    if not registered:
+        return {"state": "registered", "usable": False, "why": "nothing is configured for it yet"}
+    if needs_key and not has_key:
+        return {"state": "key_page", "usable": False,
+                "why": "it needs a key and none is stored"}
+    if not has_endpoint:
+        return {"state": "endpoint", "usable": False, "why": "no endpoint is set"}
+    if not has_key:
+        return {"state": "key_stored", "usable": False, "why": "no key is stored"}
+    if answered and key_state == "verified":
+        return {"state": "answered", "usable": True,
+                "why": "a completion came back from it"}
+    if models_listed:
+        return {"state": "models", "usable": False,
+                "why": "it lists models and no completion has come back yet"}
+    if key_state == "key_authenticated":
+        return {"state": "authenticated", "usable": False,
+                "why": "the key authenticated and nothing has answered yet"}
+    return {"state": "key_stored", "usable": False,
+            "why": "the key is stored and has not been exercised"}

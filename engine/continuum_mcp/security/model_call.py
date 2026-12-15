@@ -7,6 +7,26 @@ latency, the token counts and the HTTP status - never the key.
 from __future__ import annotations
 import json, time
 
+
+# What every call asks for, explicitly. The server's own defaults decided this before and
+# the request was not deterministic: the 0.6B answered a correct chat request with the tail
+# of its system line ("بالعربية وباختصار.") because nothing in the request pinned the
+# sampling. These are the numbers the local model was measured with - greedy, no nucleus
+# cut, and a cap that stops a model which never emits an end token.
+SAMPLING = {"temperature": 0, "top_p": 1, "max_tokens": 512}
+
+# The engine's own server. It is the one whose streamed replies arrive with no token
+# counts unless the request spells out that it wants them, and a counter that reads 0
+# for a reply that used 62 tokens is a number the screen cannot show. A test holds this
+# equal to the local runtime's own id, so the two cannot drift apart.
+STREAM_USAGE_PROVIDER = "continuum-local"
+
+
+def sampling_for(messages: list) -> dict:
+    """The sampling block for one call. Nothing here depends on the provider."""
+    return dict(SAMPLING)
+
+
 class ModelCallError(RuntimeError):
     """A call that did not come back answered. Carries the status so a caller can record it."""
 
@@ -72,7 +92,7 @@ class ModelCaller:
         status, body, error = None, {}, None
         try:
             with httpx.Client(timeout=self.timeout) as client:
-                response = client.post(url, headers=headers, json={"model": model, "messages": messages})
+                response = client.post(url, headers=headers, json={"model": model, "messages": messages, **sampling_for(messages)})
                 status = response.status_code
                 try: body = response.json()
                 except Exception: body = {"raw": response.text[:400]}
@@ -89,6 +109,15 @@ class ModelCaller:
             text = ""
         if not isinstance(text, str):   # a tool-call reply carries null content
             text = ""
+        if not text.strip():
+            # Some gateways put the answer in `reasoning` and leave `content`
+            # empty. Reading only `content` showed an empty reply as a reply.
+            try:
+                alt = body["choices"][0]["message"].get("reasoning") or ""
+                if isinstance(alt, str) and alt.strip():
+                    text = alt
+            except Exception:
+                pass
         choices = body.get("choices") if isinstance(body, dict) else None
         choices_count = len(choices) if isinstance(choices, list) else 0
         tool_calls = []
@@ -140,10 +169,16 @@ class ModelCaller:
         url = base_url.rstrip("/") + path
         started = time.time()
         status, pieces, finish_reason, usage, tool_calls = None, [], "", {}, []
+        payload = {"model": model, "messages": messages, "stream": True, **sampling_for(messages)}
+        if provider == STREAM_USAGE_PROVIDER:
+            # The token counts travel in the last chunk only when the request asks for
+            # them. Sent to the engine's own server, which supports it; a hosted gateway
+            # that would refuse the field is left exactly as it was until one is measured
+            # refusing it.
+            payload["stream_options"] = {"include_usage": True}
         try:
             with httpx.Client(timeout=self.timeout) as client:
-                with client.stream("POST", url, headers=headers,
-                                   json={"model": model, "messages": messages, "stream": True}) as response:
+                with client.stream("POST", url, headers=headers, json=payload) as response:
                     status = response.status_code
                     if status >= 400:
                         self.runlog.append({"event": "model_call", "answered": False,

@@ -42,6 +42,18 @@ class _PlaintextProtector:
 class ProviderKeyStore:
     """One encrypted file per machine; provider -> ciphertext, never plaintext."""
 
+    # The fingerprint the interface may show: the first eight hex characters of a
+    # SHA-256 over the stored key. Non-reversible and not part of the key itself.
+    fingerprint_scheme = "sha256-8"
+
+    @classmethod
+    def fingerprint_of(cls, api_key: str) -> str:
+        import hashlib
+        return hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:8]
+
+    def fingerprint(self, provider: str) -> str:
+        return self.fingerprint_of(self.load(provider))
+
     def __init__(self, directory: Path, *, allow_plaintext: bool = False):
         self.dir = Path(directory)
         self.path = self.dir / "provider_keys.bin"
@@ -57,11 +69,25 @@ class ProviderKeyStore:
         return f"ProviderKeyStore(protection={self._protector.name!r}, providers={len(self._read())})"
 
     def _read(self) -> dict:
-        if not self.path.exists(): return {}
-        try:
-            return json.loads(self.path.read_text(encoding="utf-8"))
-        except Exception:
+        # A store that cannot be read is an error, never an empty store. Returning
+        # {} here let the next save() write a file holding one key and lose every
+        # other one without a word: the person's keys were gone and nothing said so.
+        if not self.path.exists():
             return {}
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            raise KeyStoreError(
+                f"The key store at {self.path} cannot be read ({exc}). It is left "
+                "untouched: move it aside or delete it to start a new store, then "
+                "save the keys again. Nothing is written until you do."
+            ) from exc
+        if not isinstance(data, dict):
+            raise KeyStoreError(
+                f"The key store at {self.path} does not hold a provider map. It is "
+                "left untouched: move it aside or delete it, then save the keys again."
+            )
+        return data
 
     def _write(self, data: dict) -> None:
         tmp = self.path.with_suffix(".tmp")
@@ -77,7 +103,9 @@ class ProviderKeyStore:
         data = self._read()
         data[provider] = base64.b64encode(self._protector.protect(api_key.encode("utf-8"))).decode("ascii")
         self._write(data)
-        return {"provider": provider, "protection": self._protector.name, "stored": True}
+        return {"provider": provider, "protection": self._protector.name, "stored": True,
+                "fingerprint": self.fingerprint_of(api_key),
+                "fingerprint_scheme": self.fingerprint_scheme}
 
     def load(self, provider: str) -> str:
         raw = self._read().get(provider)
@@ -90,4 +118,5 @@ class ProviderKeyStore:
         del data[provider]; self._write(data); return True
 
     def describe(self) -> dict:
-        return {"protection": self._protector.name, "providers": sorted(self._read())}
+        return {"protection": self._protector.name, "providers": sorted(self._read()),
+                "fingerprint_scheme": self.fingerprint_scheme}

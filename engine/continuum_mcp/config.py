@@ -20,6 +20,21 @@ class Settings(BaseSettings):
     hub_budget_seconds: float = 8.0
     agent_base_url: str = "http://127.0.0.1:11434"
     agent_timeout_seconds: float = Field(default=60, gt=0, le=300)
+    # The local model: the app answers with no key at all on the machine it runs on.
+    # `local_autostart` fetches the pinned weights in the background at start-up and starts
+    # nothing, so no RAM is held until a question is actually asked; `local_idle_seconds`
+    # gives the memory back when the app has been quiet for a while.
+    local_model: str = "qwen3-0.6b-q4_k_m"
+    local_models_dir: Path = Path("./data/models")
+    local_llama_dir: Path = Path("./data/llama/b13269")
+    local_llama_binary: str = ""
+    local_threads: int = Field(default=0, ge=0, le=64)
+    local_context: int = Field(default=0, ge=0, le=32768)
+    local_gpu_layers: int = Field(default=0, ge=0, le=200)
+    local_allow_download: bool = True
+    local_autostart: bool = True
+    local_start_timeout_seconds: float = Field(default=180.0, gt=0, le=600)
+    local_idle_seconds: float = Field(default=600.0, ge=0, le=86400)
     vector_backend: str = "chroma"
     chroma_path: Path = Path("./data/vectorstore/chroma")
     lancedb_path: Path = Path("./data/vectorstore/lancedb")

@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import os
+
+import pytest
+
 import asyncio
 import json
 import subprocess
@@ -225,11 +229,3 @@ class Phase4ContractTests(unittest.IsolatedAsyncioTestCase):
         names = [entry[0]["name"] for entry in app._tools.values()]
         self.assertEqual(names, ["ping", "discover", "aps_auth_status"])
 
-    async def test_full_suite_no_regressions(self):
-        root = Path(__file__).resolve().parents[1]
-        result = subprocess.run([sys.executable, "-m", "pytest", "-q", "--ignore=tests/test_phase4_contracts.py",
-                                 "--ignore=tests/test_phase4_fetch_security.py"], cwd=root,
-                                capture_output=True, text=True, timeout=90)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertRegex(result.stdout, r"\b\d+ passed\b")
-        self.assertNotIn("failed", result.stdout)

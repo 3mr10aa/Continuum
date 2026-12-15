@@ -676,6 +676,35 @@ def create_mcp_server():
     return mcp
 
 
+def build_local_runtime(log=None):
+    """The model the app answers with when it has no key at all.
+
+    One instance per engine, because the child process, the lock file and the idle timer are
+    all state that must not exist twice. `local_autostart` fetches the pinned files when they
+    are missing and starts nothing: holding 900 MiB of RAM for an app nobody has asked a
+    question in is the sort of thing that makes a weak machine feel broken.
+    """
+    from .local_runtime import DEFAULT_MODEL, LocalRuntime, read_choice
+    common = dict(models_dir=settings.local_models_dir, llama_dir=settings.local_llama_dir,
+                  binary=settings.local_llama_binary, threads=settings.local_threads,
+                  context=settings.local_context, gpu_layers=settings.local_gpu_layers,
+                  allow_download=settings.local_allow_download,
+                  start_timeout=settings.local_start_timeout_seconds,
+                  idle_seconds=settings.local_idle_seconds, runlog=log)
+    # The tier the person chose in Settings outlives the process: it is read here, before the
+    # configuration default, so the app opens on the model they picked last time.
+    chosen = read_choice(settings.local_models_dir, settings.local_model)
+    try:
+        return LocalRuntime(model=chosen, **common)
+    except KeyError as exc:
+        # A model id nobody pinned is a configuration mistake. Refusing to start the whole
+        # engine over it would cost the person their app, so it falls back and says so.
+        if log is not None:
+            log.append({"event": "local_runtime_model_unknown", "requested": chosen,
+                        "using": DEFAULT_MODEL, "error": str(exc)})
+        return LocalRuntime(model=DEFAULT_MODEL, **common)
+
+
 def build_api_server():
     """The local HTTP surface the shell reads. Binding, token and session.json happen in ApiServer.start()."""
     from .http_api import ApiApp, ApiServer
@@ -691,9 +720,11 @@ def build_api_server():
     gate=PermissionGate(settings.grants_path,runlog=log)
     keys=ProviderKeyStore(settings.key_store_dir,allow_plaintext=settings.allow_plaintext_keys)
     caller=ModelCaller(keys,log)
+    local=build_local_runtime(log)
     app=ApiApp(providers_path=settings.providers_path,key_store=keys,run_log=log,permissions=gate,
                panel=Panel(caller,log,settings.runs_dir,gate),model_caller=caller,
-               catalog=ModelCatalog(settings.models_catalog_path),clarifier=ClarificationGate())
+               catalog=ModelCatalog(settings.models_catalog_path),clarifier=ClarificationGate(),
+               local_runtime=local)
     return ApiServer(app,session_path=settings.api_session_path)
 
 
@@ -713,6 +744,11 @@ def main(argv=None) -> int:
         try:
             api=build_api_server()
             info=api.start()
+            # Fetch the pinned model in the background when the app really starts - not when a
+            # test builds the same object. Nothing is loaded here: the RAM is spent on the first
+            # question, and given back after `local_idle_seconds`.
+            if settings.local_autostart and getattr(api.app, "local_runtime", None) is not None:
+                api.app.local_runtime.warm()
             print(f"CONTINUUM API on {info['endpoint']} (session {api.session_path})", flush=True)
         except Exception:
             api=None

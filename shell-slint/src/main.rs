@@ -4,6 +4,109 @@
 mod files;
 mod md;
 
+// Windows gives a window a real acrylic backdrop through one call in user32 that has no
+// header. It is resolved at run time, so nothing links against it and no crate is added.
+// When it is refused - an older Windows, a compositor that will not take it - the call
+// reports failure and the window keeps exactly the look it has today: transparent, with
+// the app's own panels over the desktop.
+#[cfg(windows)]
+mod acrylic {
+    use std::ffi::c_void;
+
+    type Hwnd = *mut c_void;
+
+    #[repr(C)]
+    struct AccentPolicy {
+        state: u32,
+        flags: u32,
+        gradient_color: u32,
+        animation_id: u32,
+    }
+
+    #[repr(C)]
+    struct CompositionAttribData {
+        attrib: u32,
+        data: *mut c_void,
+        size: usize,
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn EnumWindows(cb: extern "system" fn(Hwnd, isize) -> i32, lparam: isize) -> i32;
+        fn GetWindowThreadProcessId(hwnd: Hwnd, pid: *mut u32) -> u32;
+        fn IsWindowVisible(hwnd: Hwnd) -> i32;
+        fn GetWindowTextLengthW(hwnd: Hwnd) -> i32;
+        fn GetWindowTextW(hwnd: Hwnd, buf: *mut u16, max: i32) -> i32;
+        fn GetModuleHandleW(name: *const u16) -> *mut c_void;
+        fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcessId() -> u32;
+    }
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    /// The window this process owns and shows, by its title. The handle is never guessed:
+    /// it is the visible top-level window of this process whose caption is Continuum.
+    extern "system" fn find_cb(hwnd: Hwnd, lparam: isize) -> i32 {
+        let ctx = unsafe { &mut *(lparam as *mut (u32, Hwnd)) };
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+        if pid != ctx.0 || unsafe { IsWindowVisible(hwnd) } == 0 {
+            return 1;
+        }
+        let n = unsafe { GetWindowTextLengthW(hwnd) };
+        if n <= 0 {
+            return 1;
+        }
+        let mut buf = vec![0u16; (n + 1) as usize];
+        let got = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), n + 1) };
+        if got <= 0 {
+            return 1;
+        }
+        if String::from_utf16_lossy(&buf[..got as usize]).contains("Continuum") {
+            ctx.1 = hwnd;
+            return 0;
+        }
+        1
+    }
+
+    /// Ask the compositor for an acrylic backdrop: blurred desktop behind the window,
+    /// tinted by the app's own dark colour. Returns whether the call took it.
+    pub fn apply() -> bool {
+        let mut ctx: (u32, Hwnd) = (unsafe { GetCurrentProcessId() }, std::ptr::null_mut());
+        unsafe { EnumWindows(find_cb, &mut ctx as *mut _ as isize) };
+        let hwnd = ctx.1;
+        if hwnd.is_null() {
+            return false;
+        }
+        unsafe {
+            let user32 = GetModuleHandleW(wide("user32.dll").as_ptr());
+            if user32.is_null() {
+                return false;
+            }
+            let f = GetProcAddress(user32, b"SetWindowCompositionAttribute\0".as_ptr());
+            if f.is_null() {
+                return false;
+            }
+            let f: extern "system" fn(Hwnd, *mut CompositionAttribData) -> i32 = std::mem::transmute(f);
+            // ACCENT_ENABLE_ACRYLICBLURBEHIND = 4, WCA_ACCENT_POLICY = 19, and the
+            // gradient colour is AABBGGRR: #0c1016 at 55% so the blur is visible
+            // through it instead of the window going black.
+            let mut policy = AccentPolicy { state: 4, flags: 2, gradient_color: 0x8c16_100c, animation_id: 0 };
+            let mut data = CompositionAttribData {
+                attrib: 19,
+                data: &mut policy as *mut AccentPolicy as *mut c_void,
+                size: std::mem::size_of::<AccentPolicy>(),
+            };
+            f(hwnd, &mut data) != 0
+        }
+    }
+}
+
 use std::io::{BufRead, BufReader};
 use files::{att_of, b64, human_size, Att, MAX_ATT, MAX_ATT_BYTES};
 use slint::Model as _;
@@ -27,6 +130,15 @@ slint::slint! {
     export struct Chip {
         name: string,
         size: string,
+    }
+
+    // A sidebar entry: the screen it opens and its name in both languages. Only the
+    // five screens that exist are listed. A label with no screen behind it is a button
+    // that lies about being reachable, so there are none.
+    export struct Tab {
+        screen: int,
+        ar: string,
+        en: string,
     }
 
     export struct Msg {
@@ -133,9 +245,23 @@ slint::slint! {
         // keeps its transparent background.
         in property <bool> solid: false;
         background: root.solid ? #0a0f16 : transparent;
-        width: 1600px;
-        height: 1000px;
+        // No fixed width or height: the window follows the size it is given, the person
+        // can resize it, and the layout is drawn for the width it actually has. A fixed
+        // 1600x1000 here is what made the window refuse to adjust on a smaller screen.
+        preferred-width: 1600px;
+        preferred-height: 1000px;
         in property <image> bg;
+        // The five screens that exist, in order. Nothing else is on the sidebar.
+        in property <[Tab]> tabs: [
+            { screen: 0, ar: "المحادثة", en: "Chat" },
+            { screen: 4, ar: "المفاتيح", en: "Keys" },
+            { screen: 5, ar: "الساحة", en: "Arena" },
+            { screen: 6, ar: "السجل", en: "Log" },
+            { screen: 7, ar: "الإعدادات", en: "Settings" },
+        ];
+        // The full-window tint is on by default and off only for the frame test that
+        // separates a gradient artefact from a surface one (PROTO_NO_OVERLAY=1).
+        in property <bool> overlay: true;
         in property <[Msg]> messages;
         in property <string> status;
         // The line that says what is happening, in the place the answer will be.
@@ -219,7 +345,7 @@ slint::slint! {
         // system glass behind everything when the platform gives it; the picture
         // is the fallback for a dull desktop, and the switch is one flag
         Image { source: root.bg; x: 0; y: 0; width: parent.width; height: parent.height; }
-        Rectangle {
+        if root.overlay : Rectangle {
             x: 0; y: 0; width: parent.width; height: parent.height;
             background: @radial-gradient(circle at 720px 400px, #06080c59 0%, #06080c85 45%, #06080cd2 100%);
         }
@@ -227,7 +353,7 @@ slint::slint! {
         // ---- sidebar, right, sized to its nine tabs and the profile chip ----
         Rectangle {
             x: parent.width - 16px - 176px; y: 16px;
-            width: 176px; height: 372px;
+            width: 176px; height: 248px;
             border-radius: 16px;
             background: #0c101696;
             border-width: 1px; border-color: #ffffff1f;
@@ -241,33 +367,30 @@ slint::slint! {
                 x: 8px; y: 40px; width: parent.width - 16px;
                 spacing: 2px;
                 alignment: start;
-                for label[index] in (root.lang == "en" ? ["Chat", "Workspace", "Gateway", "Reports", "Keys", "Arena", "Log", "Settings", "About"] : ["المحادثة", "مساحة العمل", "النواة", "التقارير", "المفاتيح", "الساحة", "السجل", "الإعدادات", "حول"]) : Rectangle {
+                for tab in root.tabs : Rectangle {
                     height: 30px;
                     border-radius: 8px;
-                    // the two tabs that have a screen behind them say so; the rest are
-                    // still labels, and they look like labels.
-                    background: root.screen == index ? #ffffff1f : transparent;
+                    // every entry here opens a screen; there are no labels left
+                    background: root.screen == tab.screen ? #ffffff1f : transparent;
                     Text {
                         x: 10px; y: 0; height: 30px; vertical-alignment: center;
                         width: parent.width - 44px;
-                        text: label;
-                        color: root.screen == index ? ink : dim;
+                        text: root.lang == "en" ? tab.en : tab.ar;
+                        color: root.screen == tab.screen ? ink : dim;
                         font-size: 12px;
                         horizontal-alignment: right;
                     }
                     NavMark {
                         x: root.lang == "en" ? 11px : parent.width - 27px; y: 7px;
-                        kind: index;
-                        tint: root.screen == index ? ink : dim;
+                        kind: tab.screen;
+                        tint: root.screen == tab.screen ? ink : dim;
                     }
                     TouchArea {
                         clicked => {
                             // the highlight follows the screen, and the screen is the tab
-                            if (index == 0 || index == 4 || index == 5 || index == 6 || index == 7) {
-                                root.screen = index;
-                            }
-                            if (index == 6) { root.logs_load(); }
-                            if (index == 7) { root.settings_load(); root.local_load(); root.terms_add(""); }
+                            root.screen = tab.screen;
+                            if (tab.screen == 6) { root.logs_load(); }
+                            if (tab.screen == 7) { root.settings_load(); root.local_load(); root.terms_add(""); }
                         }
                     }
                 }
@@ -1063,6 +1186,67 @@ fn apply_prefs(ui: &AppWindow) {
     }
 }
 
+/// The smallest window the layout still works in.
+const MIN_W: u32 = 900;
+const MIN_H: u32 = 600;
+
+/// Every engine call runs here, on a thread of its own: the window never waits on a
+/// socket. `work` talks to the engine and returns what it got; `apply` runs on the UI
+/// thread with the window and puts that on screen. Neither may capture anything that is
+/// not `Send` - reach the models through the window inside `apply`.
+fn off<T, W, A>(ui_weak: slint::Weak<AppWindow>, work: W, apply: A)
+where
+    T: Send + 'static,
+    W: FnOnce() -> T + Send + 'static,
+    A: FnOnce(&AppWindow, T) + Send + 'static,
+{
+    std::thread::spawn(move || {
+        let out = work();
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                apply(&ui, out);
+            }
+        });
+    });
+}
+
+/// The size and place the window is left at, written back into the prefs the launcher
+/// and the other interface share. Only the four keys this owns are touched; everything
+/// else in that file is left as it was.
+fn save_window_size(w: u32, h: u32, x: i32, y: i32) {
+    let path = std::env::var("PROTO_PREFS").unwrap_or_default();
+    if path.is_empty() {
+        return;
+    }
+    let mut v: serde_json::Value = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    let Some(obj) = v.as_object_mut() else { return };
+    obj.insert("width".into(), serde_json::json!(w));
+    obj.insert("height".into(), serde_json::json!(h));
+    obj.insert("x".into(), serde_json::json!(x));
+    obj.insert("y".into(), serde_json::json!(y));
+    let tmp = format!("{path}.tmp");
+    if std::fs::write(&tmp, serde_json::to_string_pretty(&v).unwrap_or_default()).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+    }
+}
+
+/// The keys page reads the engine's own table, off the UI thread, and again after
+/// anything that changes it.
+fn reload_keys(ui_weak: slint::Weak<AppWindow>) {
+    off(ui_weak, load_providers, |ui, rows| {
+        let first = rows.first().map(|r| r.id.clone());
+        ui.set_keys(std::rc::Rc::new(slint::VecModel::from(rows)).into());
+        if ui.get_key_sel().is_empty() {
+            if let Some(id) = first {
+                ui.set_key_sel(id);
+            }
+        }
+    });
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
     apply_prefs(&ui);
@@ -1077,7 +1261,7 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let rows_model: std::rc::Rc<slint::VecModel<ModelRow>> = std::rc::Rc::new(slint::VecModel::default());
         ui.set_model_rows(rows_model.clone().into());
-        let mut rows = vec![
+        let rows = vec![
             ModelRow { label: tr("اوتوماتيك", "Auto").into(),
                        sub: tr("المحرّك بيختار الموديل بحجم السؤال",
                               "The engine picks the model by the size of the question").into(),
@@ -1087,10 +1271,17 @@ fn main() -> Result<(), slint::PlatformError> {
                               "Keyless providers first, then the local one").into(),
                        provider: "".into(), model: "".into(), base: "".into(), kind: "default".into() },
         ];
-        for row in provider_models() {
-            rows.push(row);
-        }
+        // The provider list is an engine call: it loads on a thread of its own while
+        // the two fixed entries are already on screen.
         rows_model.set_vec(rows);
+        let ui_weak = ui.as_weak();
+        off(ui_weak, provider_models, |ui, more| {
+            if let Some(vm) = ui.get_model_rows().as_any().downcast_ref::<slint::VecModel<ModelRow>>() {
+                for row in more {
+                    vm.push(row);
+                }
+            }
+        });
     }
     {
         let ui_weak = ui.as_weak();
@@ -1287,47 +1478,50 @@ fn main() -> Result<(), slint::PlatformError> {
     // ---- the arena: every number on it comes from the engine ----
     let cards: std::rc::Rc<slint::VecModel<Card>> = std::rc::Rc::new(slint::VecModel::default());
     ui.set_cards(cards.clone().into());
-    let run_id: std::rc::Rc<std::cell::RefCell<String>> =
-        std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+
+    // The run id is shared with the threads that read and write it, so it is a mutex
+    // rather than a cell.
+    let run_id: std::sync::Arc<std::sync::Mutex<String>> =
+        std::sync::Arc::new(std::sync::Mutex::new(String::new()));
 
     {
         let ui_weak = ui.as_weak();
-        let cards = cards.clone();
         let run_id = run_id.clone();
         ui.on_arena_run(move |q: slint::SharedString| {
             let question = q.to_string();
             if question.trim().is_empty() {
                 return;
             }
-            let (code, run, why) = match ask_arena(&question) {
+            let run_id = run_id.clone();
+            off(ui_weak.clone(), move || ask_arena(&question), move |ui, res| {
+            let (code, run, why) = match res {
                 Ok(v) => v,
                 Err(e) => {
-                    if let Some(ui) = ui_weak.upgrade() {
-                        { eprintln!("arena: engine did not answer: {e}"); ui.set_arena_status(trf("مش قادر أوصل للمحرّك.".to_string(), "Cannot reach the engine.".to_string()).into()); }
-                    }
+                    eprintln!("arena: engine did not answer: {e}");
+                    ui.set_arena_status(trf("مش قادر أوصل للمحرّك.".to_string(), "Cannot reach the engine.".to_string()).into());
                     return;
                 }
             };
-            cards.set_vec(Vec::new());
+            set_cards(ui, Vec::new());
             let Some(run) = run else {
-                if let Some(ui) = ui_weak.upgrade() {
-                    // One calm sentence for the person; the engine's own words live behind
-                    // tr("التفاصيل", "Details") and in the log, never across the middle of the screen.
-                    let line = if code == 403 {
-                        tr("الساحة محتاجة إذنك بالتشغيل التلقائي، بكلامك في المحادثة: «شغّل الموافقة تلقائي»", "The arena needs your permission to run on its own. Say it in the chat: «شغل الموافقة تلقائي».").to_string()
-                    } else if why.is_empty() {
-                        trf(format!("المحرّك مردّش على الطلب ({code})"), format!("the engine did not answer the request ({code})"))
-                    } else {
-                        tr("المحرّك رفض الطلب، والسبب تحت في التفاصيل", "The engine refused the request. The reason is below, in the details.").to_string()
-                    };
-                    ui.set_arena_status(line.into());
-                    ui.set_arena_engine(format!("{why} ({code})").into());
-                    ui.set_arena_can_approve(false);
-                }
+                // One calm sentence for the person; the engine's own words live behind
+                // tr("التفاصيل", "Details") and in the log, never across the middle of the screen.
+                let line = if code == 403 {
+                    tr("الساحة محتاجة إذنك بالتشغيل التلقائي، بكلامك في المحادثة: «شغّل الموافقة تلقائي»", "The arena needs your permission to run on its own. Say it in the chat: «شغل الموافقة تلقائي».").to_string()
+                } else if why.is_empty() {
+                    trf(format!("المحرّك مردّش على الطلب ({code})"), format!("the engine did not answer the request ({code})"))
+                } else {
+                    tr("المحرّك رفض الطلب، والسبب تحت في التفاصيل", "The engine refused the request. The reason is below, in the details.").to_string()
+                };
+                ui.set_arena_status(line.into());
+                ui.set_arena_engine(format!("{why} ({code})").into());
+                ui.set_arena_can_approve(false);
                 return;
             };
             let id = run.get("run_id").and_then(|x| x.as_str()).unwrap_or("").to_string();
-            *run_id.borrow_mut() = id.clone();
+            if let Ok(mut held) = run_id.lock() {
+                *held = id.clone();
+            }
             let mut out = Vec::new();
             if let Some(models) = run.get("models").and_then(|x| x.as_array()) {
                 for m in models {
@@ -1352,12 +1546,11 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             let status = run.get("status").and_then(|x| x.as_str()).unwrap_or("");
             let n = out.len();
-            cards.set_vec(out);
-            if let Some(ui) = ui_weak.upgrade() {
-                ui.set_arena_engine(format!("{id} · status={status} · {n}").into());
-                ui.set_arena_status(trf(format!("{n} إجابات من المحرّك · الحالة: {status}"), format!("{n} answers from the engine · state: {status}")).into());
-                ui.set_arena_can_approve(n > 0);
-            }
+            set_cards(ui, out);
+            ui.set_arena_engine(format!("{id} · status={status} · {n}").into());
+            ui.set_arena_status(trf(format!("{n} إجابات من المحرّك · الحالة: {status}"), format!("{n} answers from the engine · state: {status}")).into());
+            ui.set_arena_can_approve(n > 0);
+            });
         });
     }
 
@@ -1365,109 +1558,98 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_weak = ui.as_weak();
         ui.on_arena_grant(move |words: slint::SharedString| {
             let words = words.to_string();
-            let msg = match http("POST", "/v1/permissions/grant", Some(&serde_json::json!({ "words": words }))) {
-                Ok((200, _)) => tr("المحرّك سجّل الإذن بكلامك. اضغط شغّل الساحة.", "The engine recorded your permission. Press Run arena.").to_string(),
-                Ok((code, v)) => {
-                    let why = v.as_ref().and_then(|x| x.get("error")).and_then(|e| e.get("message"))
-                        .and_then(|x| x.as_str()).unwrap_or("");
-                    if code == 403 {
-                        tr("المحرّك محتاج الأول كلمة التشغيل التلقائي في المحادثة، وبعدها الجملة دي.", "The engine needs the auto-approval phrase in the chat first, then this sentence.").to_string()
-                    } else if why.is_empty() {
-                        trf(format!("المحرّك رفض ({code})"), format!("the engine refused ({code})"))
-                    } else {
-                        tr("المحرّك رفض الجملة دي، والسبب في التفاصيل", "The engine refused that sentence. The reason is in the details.").to_string()
+            off(ui_weak.clone(), move || {
+                let msg = match http("POST", "/v1/permissions/grant", Some(&serde_json::json!({ "words": words }))) {
+                    Ok((200, _)) => tr("المحرّك سجّل الإذن بكلامك. اضغط شغّل الساحة.", "The engine recorded your permission. Press Run arena.").to_string(),
+                    Ok((code, v)) => {
+                        let why = v.as_ref().and_then(|x| x.get("error")).and_then(|e| e.get("message"))
+                            .and_then(|x| x.as_str()).unwrap_or("");
+                        if code == 403 {
+                            tr("المحرّك محتاج الأول كلمة التشغيل التلقائي في المحادثة، وبعدها الجملة دي.", "The engine needs the auto-approval phrase in the chat first, then this sentence.").to_string()
+                        } else if why.is_empty() {
+                            trf(format!("المحرّك رفض ({code})"), format!("the engine refused ({code})"))
+                        } else {
+                            tr("المحرّك رفض الجملة دي، والسبب في التفاصيل", "The engine refused that sentence. The reason is in the details.").to_string()
+                        }
                     }
-                }
-                Err(e) => { eprintln!("no connection: {e}"); trf("مفيش اتصال بالمحرّك.".to_string(), "No connection to the engine.".to_string()) },
-            };
-            let granted = msg.starts_with("المحرّك سجّل") || msg.starts_with("The engine recorded");
-            if let Some(ui) = ui_weak.upgrade() {
+                    Err(e) => { eprintln!("no connection: {e}"); trf("مفيش اتصال بالمحرّك.".to_string(), "No connection to the engine.".to_string()) },
+                };
+                let granted = msg.starts_with("المحرّك سجّل") || msg.starts_with("The engine recorded");
+                (msg, granted)
+            }, |ui, (msg, granted)| {
                 ui.set_arena_status(msg.into());
                 if granted {
                     ui.set_arena_granted(true);
                 }
-            }
+            });
         });
     }
     {
         let ui_weak = ui.as_weak();
         let run_id = run_id.clone();
         ui.on_arena_approve(move || {
-            let id = run_id.borrow().clone();
+            let id = run_id.lock().map(|g| g.clone()).unwrap_or_default();
             if id.is_empty() {
                 return;
             }
-            let (code, msg) = approve_run(&id);
-            if let Some(ui) = ui_weak.upgrade() {
+            off(ui_weak.clone(), move || approve_run(&id), |ui, (_code, msg)| {
                 ui.set_arena_status(msg.into());
-            }
-            let _ = code;
+            });
         });
     }
 
     // ---- the keys: states read from the engine, never guessed here ----
     let key_rows: std::rc::Rc<slint::VecModel<KeyRow>> = std::rc::Rc::new(slint::VecModel::default());
     ui.set_keys(key_rows.clone().into());
-    let reload = {
-        let key_rows = key_rows.clone();
-        let ui_weak = ui.as_weak();
-        move || {
-            let rows = load_providers();
-            key_rows.set_vec(rows);
-            if let Some(ui) = ui_weak.upgrade() {
-                if ui.get_key_sel().is_empty() {
-                    if let Some(first) = key_rows.row_data(0) {
-                        ui.set_key_sel(first.id);
-                    }
-                }
-            }
-        }
-    };
-    reload();
+    let key_rows: std::rc::Rc<slint::VecModel<KeyRow>> = std::rc::Rc::new(slint::VecModel::default());
+    ui.set_keys(key_rows.clone().into());
+    reload_keys(ui.as_weak());
     {
         let ui_weak = ui.as_weak();
-        let reload = reload.clone();
         ui.on_keys_save(move |id: slint::SharedString, key: slint::SharedString| {
             let (id, key) = (id.to_string(), key.to_string());
             if id.is_empty() || key.trim().is_empty() {
                 return;
             }
-            let msg = match http("POST", &format!("/v1/providers/{id}/key"), Some(&serde_json::json!({ "key": key }))) {
-                Ok((200, v)) => {
-                    let fp = v.as_ref().and_then(|x| x.get("fingerprint")).and_then(|x| x.as_str()).unwrap_or("");
-                    trf(format!("اتخزن المفتاح · بصمة {fp}"), format!("key stored · fingerprint {fp}"))
+            let ui_for_reload = ui_weak.clone();
+            off(ui_weak.clone(), move || {
+                match http("POST", &format!("/v1/providers/{id}/key"), Some(&serde_json::json!({ "key": key }))) {
+                    Ok((200, v)) => {
+                        let fp = v.as_ref().and_then(|x| x.get("fingerprint")).and_then(|x| x.as_str()).unwrap_or("");
+                        trf(format!("اتخزن المفتاح · بصمة {fp}"), format!("key stored · fingerprint {fp}"))
+                    }
+                    Ok((code, _)) => trf(format!("المحرّك رفض تخزين المفتاح ({code})"), format!("the engine refused to store the key ({code})")),
+                    Err(e) => {
+                        eprintln!("key check, no connection: {e}");
+                        trf("مفيش اتصال بالمحرّك.".to_string(), "No connection to the engine.".to_string())
+                    }
                 }
-                Ok((code, _)) => trf(format!("المحرّك رفض تخزين المفتاح ({code})"), format!("the engine refused to store the key ({code})")),
-                Err(e) => {
-                    eprintln!("key check, no connection: {e}");
-                    trf("مفيش اتصال بالمحرّك.".to_string(), "No connection to the engine.".to_string())
-                }
-            };
-            if let Some(ui) = ui_weak.upgrade() {
+            }, move |ui, msg| {
                 ui.set_key_status(msg.into());
                 ui.set_key_draft("".into());
-            }
-            reload();
+                reload_keys(ui_for_reload);
+            });
         });
     }
     {
         let ui_weak = ui.as_weak();
-        let reload = reload.clone();
         ui.on_keys_check(move |id: slint::SharedString| {
             let id = id.to_string();
-            let msg = match http("POST", &format!("/v1/providers/{id}/check"), None) {
-                Ok((200, v)) => {
-                    let st = v.as_ref().and_then(|x| x.get("key_state")).and_then(|x| x.get("state"))
-                        .and_then(|x| x.as_str()).unwrap_or("");
-                    trf(format!("نتيجة التحقق من المحرّك: {}", arabic_state(st)), format!("the engine's check result: {}", arabic_state(st)))
+            let ui_for_reload = ui_weak.clone();
+            off(ui_weak.clone(), move || {
+                match http("POST", &format!("/v1/providers/{id}/check"), None) {
+                    Ok((200, v)) => {
+                        let st = v.as_ref().and_then(|x| x.get("key_state")).and_then(|x| x.get("state"))
+                            .and_then(|x| x.as_str()).unwrap_or("");
+                        trf(format!("نتيجة التحقق من المحرّك: {}", arabic_state(st)), format!("the engine's check result: {}", arabic_state(st)))
+                    }
+                    Ok((code, _)) => trf(format!("التحقق مردّش ({code})"), format!("the check did not answer ({code})")),
+                    Err(e) => no_connection(&e),
                 }
-                Ok((code, _)) => trf(format!("التحقق مردّش ({code})"), format!("the check did not answer ({code})")),
-                Err(e) => no_connection(&e),
-            };
-            if let Some(ui) = ui_weak.upgrade() {
+            }, move |ui, msg| {
                 ui.set_key_status(msg.into());
-            }
-            reload();
+                reload_keys(ui_for_reload);
+            });
         });
     }
 
@@ -1475,26 +1657,29 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_weak = ui.as_weak();
         let log_rows: std::rc::Rc<slint::VecModel<LogRow>> = std::rc::Rc::new(slint::VecModel::default());
         ui.set_logs(log_rows.clone().into());
+        // The log is read from the engine on a thread of its own: opening the page never
+        // waits on the engine, and a slow engine shows an empty page for a moment instead
+        // of a window that has stopped answering.
         ui.on_logs_load(move || {
-            let (rows, status) = load_log(300);
-            log_rows.set_vec(rows.clone());
-            if let Some(ui) = ui_weak.upgrade() {
+            off(ui_weak.clone(), || load_log(300), |ui, (rows, status)| {
+                if let Some(vm) = ui.get_logs().as_any().downcast_ref::<slint::VecModel<LogRow>>() {
+                    vm.set_vec(rows);
+                }
                 ui.set_log_status(status.into());
-            }
+            });
         });
     }
 
     {
         let ui_weak = ui.as_weak();
         ui.on_settings_load(move || {
-            let (state, words, when, note, on) = load_automation();
-            if let Some(ui) = ui_weak.upgrade() {
+            off(ui_weak.clone(), load_automation, |ui, (state, words, when, note, on)| {
                 ui.set_auto_on(on);
                 ui.set_auto_state(state.into());
                 ui.set_auto_words(words.into());
                 ui.set_auto_when(when.into());
                 ui.set_auto_note(note.into());
-            }
+            });
         });
     }
 
@@ -1502,21 +1687,23 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_weak = ui.as_weak();
         ui.on_terms_add(move |term: slint::SharedString| {
             let term = term.to_string();
-            let mut msg = String::new();
-            let mut count = 0usize;
-            if !term.trim().is_empty() {
-                match http("POST", "/v1/terms", Some(&serde_json::json!({ "term": term }))) {
-                    Ok((200, v)) => {
-                        count = v.as_ref().and_then(|x| x.get("terms")).and_then(|x| x.as_array()).map(|a| a.len()).unwrap_or(0);
-                        msg = trf(format!("اتضاف «{term}» — بيمشي على كل الموديلات من الطلب الجاي"), format!("«{term}» added — it applies to every model from the next request"));
+            off(ui_weak.clone(), move || {
+                let mut msg = String::new();
+                let mut count = 0usize;
+                if !term.trim().is_empty() {
+                    match http("POST", "/v1/terms", Some(&serde_json::json!({ "term": term }))) {
+                        Ok((200, v)) => {
+                            count = v.as_ref().and_then(|x| x.get("terms")).and_then(|x| x.as_array()).map(|a| a.len()).unwrap_or(0);
+                            msg = trf(format!("اتضاف «{term}» — بيمشي على كل الموديلات من الطلب الجاي"), format!("«{term}» added — it applies to every model from the next request"));
+                        }
+                        Ok((code, _)) => msg = trf(format!("المحرّك رفض الإضافة ({code})"), format!("the engine refused the addition ({code})")),
+                        Err(e) => { eprintln!("no connection: {e}"); msg = trf("مفيش اتصال بالمحرّك.".to_string(), "No connection to the engine.".to_string()) },
                     }
-                    Ok((code, _)) => msg = trf(format!("المحرّك رفض الإضافة ({code})"), format!("the engine refused the addition ({code})")),
-                    Err(e) => { eprintln!("no connection: {e}"); msg = trf("مفيش اتصال بالمحرّك.".to_string(), "No connection to the engine.".to_string()) },
+                } else if let Ok((200, v)) = http("GET", "/v1/terms", None) {
+                    count = v.as_ref().and_then(|x| x.get("terms")).and_then(|x| x.as_array()).map(|a| a.len()).unwrap_or(0);
                 }
-            } else if let Ok((200, v)) = http("GET", "/v1/terms", None) {
-                count = v.as_ref().and_then(|x| x.get("terms")).and_then(|x| x.as_array()).map(|a| a.len()).unwrap_or(0);
-            }
-            if let Some(ui) = ui_weak.upgrade() {
+                (msg, count)
+            }, |ui, (msg, count)| {
                 if count > 0 {
                     ui.set_terms_count(trf(format!("{count} مصطلح · بيتطبق على كل موديل وعلى التفريغ الصوتي"), format!("{count} terms · applied to every model and to voice transcription")).into());
                 }
@@ -1524,19 +1711,17 @@ fn main() -> Result<(), slint::PlatformError> {
                     ui.set_term_status(msg.into());
                     ui.set_term_draft("".into());
                 }
-            }
+            });
         });
     }
     {
         let ui_weak = ui.as_weak();
         ui.on_local_load(move || {
-            let (rows, note) = local_tiers();
-            let (state, url) = local_model();
-            if let Some(ui) = ui_weak.upgrade() {
+            off(ui_weak.clone(), || (local_tiers(), local_model()), |ui, ((rows, note), (state, url))| {
                 ui.set_tiers(std::rc::Rc::new(slint::VecModel::from(rows)).into());
                 ui.set_local_state(if note.is_empty() { state } else { note }.into());
                 ui.set_local_url(url.into());
-            }
+            });
         });
     }
     {
@@ -1544,52 +1729,55 @@ fn main() -> Result<(), slint::PlatformError> {
         // sends the id and shows what the engine says afterwards.
         let ui_weak = ui.as_weak();
         ui.on_local_pick(move |id: slint::SharedString| {
-            let body = serde_json::json!({ "model": id.to_string() });
-            let mut chosen = String::new();
-            let said = match http("POST", "/v1/local/select", Some(&body)) {
-                Ok((200, v)) => {
-                    chosen = v.as_ref().and_then(|x| x.get("local"))
-                        .and_then(|l| l.get("state")).and_then(|x| x.as_str())
-                        .unwrap_or("").to_string();
-                    tr("المستوى اتختار.", "Tier chosen.").to_string()
-                }
-                Ok((code, _)) => trf(format!("المحرّك رد ({code})"), format!("the engine answered ({code})")),
-                Err(error) => error,
-            };
-            let (rows, note) = local_tiers();
-            let (state, line) = local_line();
-            if let Some(ui) = ui_weak.upgrade() {
+            let id = id.to_string();
+            let ui_for_poll = ui_weak.clone();
+            off(ui_weak.clone(), move || {
+                let body = serde_json::json!({ "model": id });
+                let mut chosen = String::new();
+                let said = match http("POST", "/v1/local/select", Some(&body)) {
+                    Ok((200, v)) => {
+                        chosen = v.as_ref().and_then(|x| x.get("local"))
+                            .and_then(|l| l.get("state")).and_then(|x| x.as_str())
+                            .unwrap_or("").to_string();
+                        tr("المستوى اتختار.", "Tier chosen.").to_string()
+                    }
+                    Ok((code, _)) => trf(format!("المحرّك رد ({code})"), format!("the engine answered ({code})")),
+                    Err(error) => error,
+                };
+                let (rows, note) = local_tiers();
+                let (state, line) = local_line();
+                (chosen, said, rows, note, state, line)
+            }, move |ui, (chosen, said, rows, note, state, line)| {
                 ui.set_tiers(std::rc::Rc::new(slint::VecModel::from(rows)).into());
                 let shown = if !line.is_empty() { line } else if !note.is_empty() { note } else { said };
                 ui.set_local_state(shown.into());
-            }
-            // The weights are not on this machine: fetch them now, on his press. Amr's
-            // sentence is "the download happens when he chooses it", so choosing asks the
-            // engine to prepare, and the card follows the engine's own progress line until
-            // it stops being "preparing". A failure is the engine's error on the same line,
-            // never a silent stop.
-            if chosen == "absent" || chosen == "failed" || state == "absent" || state == "failed" {
-                let ui_weak = ui_weak.clone();
-                std::thread::spawn(move || {
-                    let _ = http("POST", "/v1/local/prepare", None);
-                    for _ in 0..900 {
-                        std::thread::sleep(std::time::Duration::from_secs(1));
-                        let (rows, note) = local_tiers();
-                        let (state, line) = local_line();
-                        let shown = if !line.is_empty() { line } else { note };
-                        let ui_weak = ui_weak.clone();
-                        let _ = slint::invoke_from_event_loop(move || {
-                            if let Some(ui) = ui_weak.upgrade() {
-                                ui.set_tiers(std::rc::Rc::new(slint::VecModel::from(rows)).into());
-                                ui.set_local_state(shown.into());
+                // The weights are not on this machine: fetch them now, on his press, and
+                // follow the engine's own progress line until it stops saying
+                // "preparing". The wait is a thread of its own, bounded to ten minutes and
+                // to one engine read every two seconds; the window is never in it.
+                if chosen == "absent" || chosen == "failed" || state == "absent" || state == "failed" {
+                    std::thread::spawn(move || {
+                        let _ = http("POST", "/v1/local/prepare", None);
+                        for _ in 0..300 {
+                            std::thread::sleep(std::time::Duration::from_secs(2));
+                            let (rows, note) = local_tiers();
+                            let (state, line) = local_line();
+                            let shown = if !line.is_empty() { line } else { note };
+                            let stop = state != "preparing";
+                            let ui_weak = ui_for_poll.clone();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = ui_weak.upgrade() {
+                                    ui.set_tiers(std::rc::Rc::new(slint::VecModel::from(rows)).into());
+                                    ui.set_local_state(shown.into());
+                                }
+                            });
+                            if stop {
+                                break;
                             }
-                        });
-                        if state != "preparing" {
-                            break;
                         }
-                    }
-                });
-            }
+                    });
+                }
+            });
         });
     }
     {
@@ -1607,29 +1795,29 @@ fn main() -> Result<(), slint::PlatformError> {
             // own sentence route, the automation setting by the settings surface, which is
             // the other surface the engine names as allowed to change it. Nothing here
             // puts a sentence in his mouth that he did not see.
-            let scope_line = match http("POST", "/v1/permissions/revoke", Some(&serde_json::json!({ "words": sentence }))) {
-                Ok((200, v)) => {
-                    let removed = v.as_ref().and_then(|x| x.get("removed")).and_then(|x| x.as_bool()).unwrap_or(false);
-                    if removed { trf(format!("اتسحب تصريح تشغيل الموديل · «{sentence}»"), format!("the model's run permission was withdrawn · «{sentence}»")) } else { tr("تصريح تشغيل الموديل كان مسحوب أصلًا", "the model's run permission was already withdrawn").to_string() }
-                }
-                Ok((code, _)) => trf(format!("المحرّك رفض سحب التصريح ({code})"), format!("the engine refused to withdraw the permission ({code})")),
-                Err(e) => no_connection(&e),
-            };
-            let auto_line = match http("POST", "/v1/settings/automation", Some(&serde_json::json!({ "automatic": false }))) {
-                Ok((200, _)) => tr("والتشغيل التلقائي اتقفل", "and auto-run is off").to_string(),
-                Ok((code, _)) => trf(format!("والتشغيل التلقائي المحرّك رفض يقفله ({code})"), format!("and the engine refused to turn auto-run off ({code})")),
-                Err(e) => { eprintln!("auto-run, no connection: {e}"); trf("التشغيل التلقائي: مفيش اتصال بالمحرّك.".to_string(), "Auto-run: no connection to the engine.".to_string()) },
-            };
-            let msg = format!("{scope_line} · {auto_line}");
-            if let Some(ui) = ui_weak.upgrade() {
+            off(ui_weak.clone(), move || {
+                let scope_line = match http("POST", "/v1/permissions/revoke", Some(&serde_json::json!({ "words": sentence }))) {
+                    Ok((200, v)) => {
+                        let removed = v.as_ref().and_then(|x| x.get("removed")).and_then(|x| x.as_bool()).unwrap_or(false);
+                        if removed { trf(format!("اتسحب تصريح تشغيل الموديل · «{sentence}»"), format!("the model's run permission was withdrawn · «{sentence}»")) } else { tr("تصريح تشغيل الموديل كان مسحوب أصلًا", "the model's run permission was already withdrawn").to_string() }
+                    }
+                    Ok((code, _)) => trf(format!("المحرّك رفض سحب التصريح ({code})"), format!("the engine refused to withdraw the permission ({code})")),
+                    Err(e) => no_connection(&e),
+                };
+                let auto_line = match http("POST", "/v1/settings/automation", Some(&serde_json::json!({ "automatic": false }))) {
+                    Ok((200, _)) => tr("والتشغيل التلقائي اتقفل", "and auto-run is off").to_string(),
+                    Ok((code, _)) => trf(format!("والتشغيل التلقائي المحرّك رفض يقفله ({code})"), format!("and the engine refused to turn auto-run off ({code})")),
+                    Err(e) => { eprintln!("auto-run, no connection: {e}"); trf("التشغيل التلقائي: مفيش اتصال بالمحرّك.".to_string(), "Auto-run: no connection to the engine.".to_string()) },
+                };
+                (format!("{scope_line} · {auto_line}"), load_automation())
+            }, |ui, (msg, (state, words, when, note, on))| {
                 ui.set_auto_revoke_status(msg.into());
-                let (state, words, when, note, on) = load_automation();
                 ui.set_auto_on(on);
                 ui.set_auto_state(state.into());
                 ui.set_auto_words(words.into());
                 ui.set_auto_when(when.into());
                 ui.set_auto_note(note.into());
-            }
+            });
         });
     }
 
@@ -1661,7 +1849,57 @@ fn main() -> Result<(), slint::PlatformError> {
     if std::env::var("PROTO_OPAQUE").is_ok() {
         ui.set_solid(true);
     }
+    if std::env::var("PROTO_NO_OVERLAY").is_ok() {
+        ui.set_overlay(false);
+    }
     ui.show()?;
+    // The acrylic backdrop: Windows only, best effort, and the window is unchanged if it
+    // is refused. Retried for a few seconds because the window's handle does not exist
+    // until the window is really on screen.
+    #[cfg(windows)]
+    std::thread::spawn(|| {
+        for _ in 0..20 {
+            if acrylic::apply() {
+                eprintln!("acrylic: the compositor took the acrylic backdrop");
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        }
+        eprintln!("acrylic: the compositor refused it; the window keeps its own panels");
+    });
+    // The window is the person's to resize: the size it is left at is saved for the next
+    // start, and a size too small to hold the layout is pushed back to the smallest one
+    // that works. Two steady ticks before saving, so a drag is not written 40 times.
+    let watch = slint::Timer::default();
+    let last_size = std::cell::Cell::new(ui.window().size());
+    let steady = std::cell::Cell::new(0u32);
+    {
+        let ui_weak = ui.as_weak();
+        watch.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(600), move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let size = ui.window().size();
+            if size.width < MIN_W || size.height < MIN_H {
+                let _ = ui.window().set_size(slint::PhysicalSize::new(
+                    size.width.max(MIN_W),
+                    size.height.max(MIN_H),
+                ));
+                return;
+            }
+            if size.width != last_size.get().width || size.height != last_size.get().height {
+                last_size.set(size);
+                steady.set(0);
+                return;
+            }
+            if steady.get() >= 2 {
+                return;
+            }
+            steady.set(steady.get() + 1);
+            if steady.get() == 2 {
+                let pos = ui.window().position();
+                save_window_size(size.width, size.height, pos.x, pos.y);
+            }
+        });
+    }
     // apply_prefs ran once, before the window existed. Running it again here asked
     // for the size a second time, after the window was on screen and through a
     // different path; the second request is what the desktop actually honoured.
@@ -1863,6 +2101,14 @@ fn build_attachments(files: &[Att]) -> Result<Vec<serde_json::Value>, String> {
 /// A message's rows for the bubble: the markdown the model wrote, with its syntax gone.
 /// A line of prose becomes a row of one cell and a table row a row of its own cells, so
 /// the bubble draws one shape and the person reads words instead of pipes.
+/// The arena's cards live in the window's own model; a worker thread hands the list
+/// back and this fills it on the thread that owns it.
+fn set_cards(ui: &AppWindow, cards: Vec<Card>) {
+    if let Some(vm) = ui.get_cards().as_any().downcast_ref::<slint::VecModel<Card>>() {
+        vm.set_vec(cards);
+    }
+}
+
 fn rows_of(text: &str) -> slint::ModelRc<Row> {
     let rows: Vec<Row> = md::rows(text)
         .into_iter()
@@ -2089,7 +2335,13 @@ fn session() -> Result<(String, String), String> {
 fn http(method: &str, path: &str, body: Option<&serde_json::Value>) -> Result<(u16, Option<serde_json::Value>), String> {
     let (end, tok) = session()?;
     let url = format!("{end}{path}");
-    let agent = ureq::AgentBuilder::new().timeout_connect(std::time::Duration::from_secs(10)).build();
+    // A connect timeout alone leaves a call that connected and then never answered
+    // waiting forever, and every caller of this used to run on the UI thread. The
+    // overall timeout is the one that ends a stalled call.
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(25))
+        .build();
     let req = agent.request(method, &url).set("Authorization", &format!("Bearer {tok}"));
     let resp = match body {
         Some(b) => req.set("Content-Type", "application/json").send_string(&b.to_string()),
@@ -2241,7 +2493,10 @@ fn load_log(limit: usize) -> (Vec<LogRow>, String) {
         Err(e) => return (Vec::new(), e),
     };
     let url = format!("{end}/v1/log");
-    let agent = ureq::AgentBuilder::new().timeout_connect(std::time::Duration::from_secs(10)).build();
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(25))
+        .build();
     let raw = match agent.get(&url).set("Authorization", &format!("Bearer {tok}")).call() {
         Ok(r) => r.into_string().unwrap_or_default(),
         Err(ureq::Error::Status(code, r)) => return (Vec::new(), trf(format!("المحرّك رد ({code})"), format!("the engine answered ({code})"))),

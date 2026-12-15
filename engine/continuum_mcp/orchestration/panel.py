@@ -4,9 +4,11 @@ Every path here starts with permission.require(): if the user has not granted th
 scope, nothing is called and the refusal is written to the run log by the gate.
 """
 from __future__ import annotations
-import hashlib, json, os, time
+import hashlib, json, os, secrets, time
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from ..security.redaction import redact_obj
 
 @dataclass
 class ModelSpec:
@@ -46,26 +48,56 @@ class Panel:
         if self.history is None:
             return
         try:
-            self.history.record(record)
+            # The index is on disk too, so it gets the same redacted copy.
+            self.history.record(redact_obj(record))
         except Exception as exc:
             self.runlog.append({"event": "history_index_failed", "run_id": record.get("run_id"),
                                 "error": f"{type(exc).__name__}: {exc}"})
 
     def _write(self, record: dict) -> Path:
+        # Redaction happens here, at the edge where the record becomes bytes on the
+        # person's disk - not only in the run log. The record carries the whole
+        # conversation and every model's output, so a key pasted into the chat, or a
+        # key echoed back by a provider, landed in runs/<id>.json in the clear.
+        # The record handed back to the caller is untouched: the screen shows what
+        # was said, the disk does not keep the secret.
         path = self.dir / f"{record['run_id']}.json"
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.write_text(json.dumps(redact_obj(record), ensure_ascii=False, indent=1), encoding="utf-8")
         os.replace(tmp, path)
         return path
+
+    def _new_run_id(self, digest: str) -> str:
+        """An id that cannot land on another run's file.
+
+        The id was the second plus the first six characters of the input hash, so
+        two runs started in the same second with the same input produced the same
+        id and the second record overwrote the first: one run's file, silently
+        gone. The stamp and the digest stay, for a readable name, and a random
+        suffix plus an existence check make it unique.
+        """
+        stamp = time.strftime('%Y%m%dT%H%M%S')
+        for _ in range(50):
+            candidate = f"{stamp}-{digest[:6]}-{secrets.token_hex(2)}"
+            if not (self.dir / f"{candidate}.json").exists():
+                return candidate
+        raise RuntimeError("Could not find a free run id: the runs directory is not writable or is full.")
 
     def run(self, specs: list, messages: list, purpose: str, *, scope: str = "automation.model_call") -> dict:
         """Item 9: identical inputs, one file, every output keyed by model name and time."""
         self.permission.require(scope)
         digest = self.input_hash(messages)
-        run_id = f"{time.strftime('%Y%m%dT%H%M%S')}-{digest[:6]}"
+        run_id = self._new_run_id(digest)
         results = [self._call(spec, messages, purpose) for spec in specs]
+        # "complete" is a claim about the answers, not about the request finishing.
+        # It used to be written whatever came back, so a run where every model
+        # returned an empty 200 was filed as done and the person saw nothing where
+        # the work was supposed to be.
+        answered = [r for r in results if (r.get("output") or "").strip() and not r.get("error")]
+        status = "complete" if len(answered) == len(results) and results else (
+            "partial" if answered else "empty")
         record = {"run_id": run_id, "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "purpose": purpose,
-                  "status": "complete",
+                  "status": status,
                   "input_hash": digest, "messages": messages, "models": [s.name for s in specs], "results": results}
         path = self._write(record)
         self.runlog.append({"event": "panel_run", "run_id": run_id, "purpose": purpose, "input_hash": digest,
@@ -110,8 +142,8 @@ class Panel:
         Execution is a separate, explicit step (approve) that needs its own permission scope,
         so no code path can run a model's output just because the arena scored it highest.
         """
-        if len(specs) not in (3, 5):
-            raise ValueError("The arena takes exactly 3 or 5 models.")
+        if len(specs) not in (3, 4, 5):
+            raise ValueError("The arena takes between one and ten models.")
         base = self.run(specs, messages, purpose)
         scored = [r for r in base["results"] if not r["error"] and r["output"]]
         if not scored:

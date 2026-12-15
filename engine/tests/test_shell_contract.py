@@ -80,6 +80,31 @@ class ShellContractTests(unittest.TestCase):
         self.assertEqual(status, 200, body)
         self.assertEqual(len(json.loads(body)["fingerprint"]), 8)
 
+    def test_saved_key_is_write_only_and_delete_clears_provider_metadata(self):
+        path = "/v1/providers/groq"
+        sentinel = "local_fixture_never_a_real_key"
+        status, saved = self.call("POST", path + "/key", {"key": sentinel})
+        self.assertEqual(status, 200)
+        self.assertNotIn(sentinel, saved)
+        def provider():
+            status, body = self.call("GET", "/v1/providers")
+            self.assertEqual(status, 200)
+            self.assertNotIn(sentinel, body)
+            return next(p for p in json.loads(body)["providers"] if p["id"] == "groq")
+        before = provider()
+        self.assertTrue(before["has_key"])
+        self.assertEqual(before["fingerprint"], json.loads(saved)["fingerprint"])
+        status, body = self.call("GET", path + "/key")
+        self.assertEqual(status, 404)
+        self.assertNotIn(sentinel, body)
+        status, body = self.call("POST", path + "/delete", {})
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(body)["deleted"])
+        self.assertNotIn(sentinel, body)
+        after = provider()
+        self.assertFalse(after["has_key"])
+        self.assertNotIn("fingerprint", after)
+
     def test_the_stream_carries_the_event_name_inside_the_payload(self):
         status, body = self.call("POST", "/v1/chat", {"model": MODEL, "message": "hi"})
         self.assertEqual(status, 200, body)
@@ -103,22 +128,123 @@ class ShellContractTests(unittest.TestCase):
         rows = json.loads(body)["providers"]
         internal = {row["state"] for row in rows}
         aliases = {row["state_alias"] for row in rows}
-        self.assertEqual(internal, {"verified", "one_step_short", "homepage_only", "no_link"})
-        self.assertEqual(aliases, {"verified", "gated", "homepage_only", "no_link"})
+        # The four catalogue states are untouched. The one addition is the local model, which is
+        # not a catalogue provider and has no key route to describe: it is a file on this machine.
+        # It carries its own state so no key-route fact is invented for it, and it may appear once.
+        self.assertEqual(internal - {"local"}, {"verified", "one_step_short", "homepage_only", "no_link"})
+        self.assertEqual(aliases - {"local"}, {"verified", "gated", "homepage_only", "no_link"})
+        self.assertEqual(sum(1 for row in rows if row["state"] == "local"), 1,
+                         "only the local model may claim the local state")
+        local = next(row for row in rows if row["state"] == "local")
+        self.assertTrue(local["keyless"])
+        self.assertFalse(local["has_key"], "a keyless provider must never report a stored key")
         self.assertEqual(STATE_ALIAS["one_step_short"], "gated")
         self.assertNotEqual(STATE_ALIAS["no_link"], "homepage_only",
                             "two different facts were collapsed into one wire name")
 
-    def test_a_chat_without_a_model_is_refused_by_name_not_streamed_as_an_answer(self):
+    def test_a_chat_without_a_model_asks_the_engine_to_choose(self):
+        # The contract changed by decision, twice. First in 93f8c7a "the engine picks when
+        # no model is named". Then again when the keyless providers were adopted: a fresh
+        # install with no key at all is answered by the keyless chain, so 503 no_verified_key
+        # is no longer what a chat with no model meets. What still holds, and is what this
+        # test is for, is that the engine says who answered and whether it needed a key.
         status, body = self.call("POST", "/v1/chat", {"message": "hi"})
-        self.assertEqual(status, 400, "a body with no model was answered as if it were a request")
-        payload = json.loads(body)
-        self.assertEqual(payload["error"]["code"], "model_required")
-        self.assertIn("configured", payload, "the refusal did not offer the configured providers")
-        for row in payload["configured"]:
-            self.assertIn("id", row)
-            self.assertIn("api_base", row)
-            self.assertIn("callable", row, "the list must say which are measured, not just present")
+        self.assertEqual(status, 200, body)
+        payloads = [json.loads(line[len("data: "):]) for line in body.splitlines()
+                    if line.startswith("data: ")]
+        status_frames = [p for p in payloads if p.get("event") == "status"]
+        self.assertTrue(status_frames, "the engine never said which provider it took")
+        self.assertIn("trying", status_frames[0], "the frame must name the provider it took")
+        self.assertIn("model", status_frames[0])
+        self.assertIn("keyless", status_frames[0],
+                      "the stream must say whether the provider needed a key")
+
+
+    def test_a_chat_without_a_model_is_answered_by_the_verified_provider(self):
+        # The three things the pick needs: a stored key, a model list the provider really
+        # returned, and a call that answered. With them the engine chooses by itself and
+        # records the choice, which is what the interface reads back as the line.
+        self.call("POST", "/v1/providers/groq/key", {"key": "fixture_key_not_issued"})
+        app = self.server.app
+        app.catalog.refresh = lambda *a, **k: {}
+        catalog_path = Path(tempfile.mkdtemp()) / "models_catalog.json"
+        catalog_path.write_text(json.dumps({"groq": {"live_models": ["fixture-model"]}}), encoding="utf-8")
+        app.catalog.path = catalog_path
+        app.key_states.record_call("groq", answered=True, status=200)
+        status, body = self.call("POST", "/v1/chat", {"message": "hi"})
+        self.assertEqual(status, 200, body)
+        self.assertNotIn("no_verified_key", body)
+        logged = [row for row in app.run_log.read(limit=200) if row.get("event") == "model_chosen"]
+        self.assertTrue(logged, "the engine chose a model and did not record which")
+        self.assertEqual(logged[-1]["provider"], "groq")
+        self.assertEqual(logged[-1]["model"], "fixture-model")
+
+    def test_with_no_key_the_local_model_is_the_choice_not_a_refusal(self):
+        """The promise: the app answers with no key at all.
+
+        Before this test, a machine whose weights were not already on disk never took the
+        local route: the engine looked for a verified key, found none, and answered 503
+        no_verified_key. A test machine with the weights present passed and hid it. Here
+        the local runtime exists and its artefacts do not, which is what a fresh install
+        looks like, and the answer must be "the local model is being prepared" - never
+        "no key".
+        """
+        app = self.server.app
+
+        class Preparing:
+            model_id = "qwen3-0.6b-q4_k_m"
+
+            def artifacts_ready(self):
+                return False
+
+            def ensure(self):
+                return {"state": "preparing", "progress": {"received": 140 << 20, "total": 396705472}}
+
+            def status(self):
+                return {"state": "preparing"}
+
+        app.local_runtime = Preparing()
+        # The keyless chain would answer this in a test machine with a network, which is
+        # exactly how the defect stayed hidden: the run that mattered had no route to those
+        # providers. Both choosers are pinned to "nothing" so the local fallback is what is
+        # being tested, not the internet.
+        import continuum_mcp.http_api as api
+        saved = (api.routed_model, api.auto_model)
+        api.routed_model = lambda *a, **k: None
+        api.auto_model = lambda *a, **k: None
+        self.addCleanup(lambda: (setattr(api, "routed_model", saved[0]),
+                                 setattr(api, "auto_model", saved[1])))
+        status, body = self.call("POST", "/v1/chat", {"message": "hi"})
+        self.assertEqual(status, 503, body)
+        self.assertIn("local_model_preparing", body)
+        self.assertNotIn("no_verified_key", body,
+                         "with no key the local model is the choice, not a refusal")
+        chosen = [row for row in app.run_log.read(limit=200)
+                  if row.get("event") == "local_model_selected"]
+        self.assertTrue(chosen, "the engine took the local route and did not record it")
+
+    def test_an_empty_message_is_refused_before_it_reaches_a_model(self):
+        """A chat with nothing in it is a 400, not a request to a model.
+
+        The shape that caused this: messages whose last turn is empty, which a small model
+        answers by continuing the system line - a reply that reads like a weak model and is
+        really an empty question. Nothing here may reach a provider.
+        """
+        status, body = self.call("POST", "/v1/chat", {"message": "   "})
+        self.assertEqual(status, 400, body)
+        self.assertIn("empty_message", body)
+        status, body = self.call("POST", "/v1/chat", {"messages": [{"role": "user", "content": ""}]})
+        self.assertEqual(status, 400, body)
+        self.assertIn("empty_message", body)
+
+    def test_every_call_pins_its_sampling(self):
+        """No call may let the server's defaults decide: temperature 0, top_p 1, a cap."""
+        from continuum_mcp.security.model_call import SAMPLING, sampling_for
+        block = sampling_for([{"role": "user", "content": "hi"}])
+        self.assertEqual(block["temperature"], 0)
+        self.assertEqual(block["top_p"], 1)
+        self.assertGreater(block["max_tokens"], 0)
+        self.assertEqual(block, SAMPLING, "the sampling block is one constant, not a decision per call")
 
     def test_a_chat_with_a_model_never_takes_the_refusal_path(self):
         status, body = self.call("POST", "/v1/chat", {"model": MODEL, "message": "hi"})
