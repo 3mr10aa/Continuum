@@ -406,8 +406,11 @@ slint::slint! {
         in property <string> core-note;
         in property <string> core-note-detail;
         // What one frame costs, where a person can glance at it: milliseconds, the rate
-        // that implies, and the sample factor in use. No console, no debug build.
+        // that implies, and the sample factor in use. No console, no debug build. Off until
+        // asked for: a permanent number in the corner of a drawing is a diagnostic on
+        // someone's work, and the page is meant to look like a product.
         in property <string> core-perf;
+        in-out property <bool> core-perf-on: false;
         property <string> app-name: root.lang == "en" ? "Continuum" : "كونتينيوم";
 
         in-out property <string> draft;
@@ -1523,15 +1526,35 @@ slint::slint! {
                 }
             }
 
-            // What a frame costs, on the page: milliseconds, the rate that implies, and
-            // the sample factor the frame was drawn at. It sits at the bottom edge, out
-            // of the drawing's way, and it stays after the drag so the settled frame's
-            // cost can be read without a console.
-            if root.core-perf != "" && !root.core-profile && !root.core-clock : Text {
-                x: root.lang == "en" ? root.col-x + 8px : root.col-x + root.col-w - 200px;
-                y: parent.height - 26px; width: 192px; height: 14px;
-                text: root.core-perf; color: #ffffff6b; font-size: 9.5px;
-                horizontal-alignment: root.lang == "en" ? left : right;
+            // The frame cost, on the page, when someone asks for it: milliseconds, the rate
+            // those imply, and the sample factor the frame was drawn at. Two small marks at
+            // the bottom edge - "ms" and the number - and nothing at all until "ms" is
+            // pressed, because a number that is always in the corner of the drawing reads as
+            // a debug build. The number stays after the drag so the settled frame's cost can
+            // be read without a console.
+            if !root.core-profile && !root.core-clock : Rectangle {
+                x: root.lang == "en" ? root.col-x + 8px : root.col-x + root.col-w - 240px;
+                y: parent.height - 26px; width: 232px; height: 14px;
+                background: transparent;
+                Rectangle {
+                    x: root.lang == "en" ? 0px : parent.width - 24px; y: 0;
+                    width: 24px; height: 14px; border-radius: 7px;
+                    background: perf-toggle.pressed ? #ffffff1f : (perf-toggle.has-hover ? #ffffff14 : transparent);
+                    animate background { duration: 120ms; }
+                    Text {
+                        width: parent.width; height: parent.height;
+                        vertical-alignment: center; horizontal-alignment: center;
+                        text: "ms"; color: root.core-perf-on ? #ffffff8f : #ffffff45; font-size: 9px;
+                    }
+                    perf-toggle := TouchArea { clicked => { root.core-perf-on = !root.core-perf-on; } }
+                }
+                if root.core-perf-on && root.core-perf != "" : Text {
+                    x: root.lang == "en" ? 30px : 0px; y: 0;
+                    width: parent.width - 30px; height: 14px;
+                    vertical-alignment: center;
+                    text: root.core-perf; color: #ffffff6b; font-size: 9.5px;
+                    horizontal-alignment: root.lang == "en" ? left : right;
+                }
             }
 
             // A refusal is drawn as a refusal: the reason in Arabic, and the engine's own
