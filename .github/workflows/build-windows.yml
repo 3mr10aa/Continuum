@@ -815,6 +815,17 @@ jobs:
           path: C:\whisper
           key: whisper-b5907-turbo-q5_0-394221709cd5ad1f
 
+      - name: The voice registry, with nothing in it, for a slim build
+        # The engine reads this file to know which voice models exist. A slim build ships the
+        # file and no model, so the engine reports none, the page says so in Arabic when the
+        # microphone is pressed, and nothing downstream has to guess whether a missing file
+        # means "no models" or "something went wrong".
+        if: ${{ inputs.slim }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path 'package/data' | Out-Null
+          ([ordered]@{ models = @() } | ConvertTo-Json -Depth 6) | Set-Content -Path 'package/data/voice_models.json' -Encoding utf8
+          Write-Host "slim build: data/voice_models.json names no model"
       - name: Voice goes into the payload - the model, the runner, and the line that names it
         if: ${{ !inputs.slim }}
         run: |
