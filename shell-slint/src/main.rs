@@ -2114,8 +2114,12 @@ slint::slint! {
                 Rectangle {
                     x: 8px; y: 9px; width: 26px; height: 24px;
                     border-radius: 12px;
-                    background: root.arena-need-permission ? #4a7ef0d9
-                        : root.arena-draft == "" ? transparent : #ffffff1f;
+                    // The same two states as the chat's controls: a press that shows nothing
+                    // reads as a press that did not land, and this one is the only control on
+                    // the page that spends a run.
+                    background: send-area.pressed ? #ffffff3d
+                        : (root.arena-need-permission ? #4a7ef0d9
+                        : root.arena-draft == "" ? (send-area.has-hover ? #ffffff17 : transparent) : #ffffff2e);
                     Path {
                         x: 6px; y: 4px; width: 14px; height: 16px;
                         viewbox-width: 14; viewbox-height: 16;
@@ -2126,7 +2130,7 @@ slint::slint! {
                             ? "M5 8 A3 3 0 1 1 8 11 V14 H11 M8 11 H11"
                             : "M1 8 H12 M8 3 L13 8 L8 13";
                     }
-                    TouchArea { clicked => { root.arena-run(root.arena-draft); } }
+                    send-area := TouchArea { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px; clicked => { root.arena-run(root.arena-draft); } }
                 }
             }
             // The swap: an icon, not a word, and only when there is a second row of four
