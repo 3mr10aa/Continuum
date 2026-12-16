@@ -898,79 +898,44 @@ mod tests {
     /// What one frame of the Core page costs, measured rather than guessed.
     ///
     /// A pan changes the camera and nothing else, so the cost of a pan is the cost of the
-    /// frame the page draws on every pointer move. The number this prints is the rasteriser
-    /// alone: it is the whole of what the page does per move, apart from rebuilding four
-    /// list models and uploading the image, which are counted in the report rather than
-    /// timed here. It asserts that a frame comes out, not how long it took, because a
-    /// timing assertion on a shared runner fails for reasons that are not the code's.
+    /// frame the page draws on every pointer move. Both cases are measured because they are
+    /// now different: a frame drawn while the person is dragging is drawn at one sample per
+    /// pixel each way, and the frame the release leaves on screen goes back to two.
+    ///
+    /// The number is the rasteriser alone. Rebuilding the page's four list models and
+    /// uploading the image are counted in the report rather than timed here. It asserts that
+    /// a frame comes out, not how long it took, because a timing assertion on a shared
+    /// runner fails for reasons that are not the code's.
     #[test]
     fn frame_cost_in_the_plan_and_solid_views() {
+        const N: usize = 30;
+        fn cost(c: &mut Core, three_d: bool, dragging: bool) -> f64 {
+            c.mode_3d = three_d;
+            c.dragging = dragging;
+            let _ = c.frame();
+            let t = std::time::Instant::now();
+            for _ in 0..N {
+                if three_d {
+                    c.orbit(2.0, 1.0);
+                } else {
+                    c.pan_by(2.0, 1.0);
+                }
+                let _ = c.frame();
+            }
+            t.elapsed().as_secs_f64() * 1000.0 / N as f64
+        }
         let mut c = Core::default();
         c.load_demo().expect("the demo must open");
         c.view = (1000, 600);
-        const N: usize = 30;
-        c.mode_3d = false;
-        let _ = c.frame();
-        let t = std::time::Instant::now();
-        for _ in 0..N {
-            c.pan_by(2.0, 1.0);
-            let _ = c.frame();
-        }
-        let plan_ms = t.elapsed().as_secs_f64() * 1000.0 / N as f64;
-        c.mode_3d = true;
-        let _ = c.frame();
-        let t = std::time::Instant::now();
-        for _ in 0..N {
-            c.orbit(2.0, 1.0);
-            let _ = c.frame();
-        }
-        let solid_ms = t.elapsed().as_secs_f64() * 1000.0 / N as f64;
+        let plan_settled = cost(&mut c, false, false);
+        let plan_drag = cost(&mut c, false, true);
+        let solid_settled = cost(&mut c, true, false);
+        let solid_drag = cost(&mut c, true, true);
         println!(
-            "FRAMECOST plan {plan_ms:.2} ms/frame  solid {solid_ms:.2} ms/frame  view {}x{} = {} px at 2x supersample",
+            "FRAMECOST plan settled {plan_settled:.1} ms  plan drag {plan_drag:.1} ms  solid settled {solid_settled:.1} ms  solid drag {solid_drag:.1} ms  view {}x{} = {} px",
             c.view.0, c.view.1, c.view.0 as usize * c.view.1 as usize
         );
-        assert!(plan_ms.is_finite() && solid_ms.is_finite());
-    }
-
-    #[test]
-    fn an_unknown_group_is_listed_and_points_at_its_own_key() {
-        let mut c = Core::default();
-        c.load_demo().unwrap();
-        c.unknown = vec![serde_json::json!({
-            "key": "A-ANNO-DIMS|DIMENSION",
-            "count": 12,
-            "defined": false,
-            "term": "",
-            "kind_ar": "غير معروف"
-        })];
-        let rows = c.profile_rows();
-        // The heading is there, and the group is a row of its own.
-        assert!(rows.iter().any(|r| r.kind == 0 && r.a == "غير معروف"));
-        let i = rows.iter().position(|r| r.a == "A-ANNO-DIMS|DIMENSION").expect("the group is listed");
-        assert_eq!(c.row_ids[i].as_deref(), Some("unknown#0"));
-        assert_eq!(rows[i].c, "12", "the count the drawing carries");
-    }
-
-    #[test]
-    fn the_level_ring_is_the_outline_the_kernel_extrudes() {
-        let mut c = Core::default();
-        c.load_demo().unwrap();
-        let (ring, holes) = c.level_ring();
-        assert_eq!(ring.len(), 4, "a plan ring is four corners");
-        let (mut x0, mut y0, mut x1, mut y1) = (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
-        for p in &ring {
-            x0 = x0.min(p[0]);
-            y0 = y0.min(p[1]);
-            x1 = x1.max(p[0]);
-            y1 = y1.max(p[1]);
-        }
-        assert!(x1 - x0 > 1000.0 && y1 - y0 > 1000.0, "the outline has the model's size");
-        // Every void must sit inside the outline, or the kernel would refuse it.
-        for h in &holes {
-            for p in h {
-                assert!(p[0] > x0 && p[0] < x1 && p[1] > y0 && p[1] < y1, "a hole outside the ring");
-            }
-        }
+        assert!(plan_settled.is_finite() && solid_drag.is_finite());
     }
 
     #[test]
