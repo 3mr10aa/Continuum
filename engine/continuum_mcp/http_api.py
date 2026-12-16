@@ -19,6 +19,7 @@ from .security.keystore import KeyStoreError
 from .security.redaction import redact, redact_obj
 from .instructions import FORMATTING_CONTRACT
 from . import terms as vocabulary
+from .core_geometry import GeometryRefused, read_drawing
 
 # The largest request body the engine will read. A chat turn carrying base64
 # attachments fits well under this; anything larger is refused before a byte of it
@@ -421,6 +422,10 @@ class ApiApp:
         # The epoch this process started, so /health answers how long it has run
         # instead of printing a zero it never computed.
         self.started_ts = time.time()
+
+    def geometry(self, path: str) -> dict:
+        """The Core page's one read: a drawing file -> canonical model + verify."""
+        return read_drawing(path)
 
     def provider_rows(self) -> list:
         described = self.key_store.describe()
@@ -903,6 +908,15 @@ class ApiServer:
                     self.send_header("Content-Length", str(len(body)))
                     self.end_headers()
                     return self.wfile.write(body)
+                if rest == ["geometry"]:
+                    # One drawing on this machine -> the canonical model the Core page draws.
+                    # A refusal carries its reason, because a page that draws nothing for a
+                    # DWG it cannot read is the defect this route exists to end.
+                    named = (query.get("path") or [""])[0]
+                    try:
+                        return self._send(200, app.geometry(named))
+                    except GeometryRefused as refused:
+                        return self._fail(422, refused.code, refused.message)
                 if rest == ["local-model"]:
                     # The one permanent link for the local model, and what it costs. The size
                     # and the parameter count come from the manifest's own pin: this row said

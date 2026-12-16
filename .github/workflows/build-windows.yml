@@ -281,8 +281,49 @@ jobs:
         run: cargo build --release --locked
 
       - name: Build the second interface (release, MSVC)
+        # The frame hooks are behind a cargo feature now: PROTO_CHAT_FIXTURE, PROTO_ARENA_FIXTURE
+        # and, once it lands, PROTO_SCREEN and the rest are compiled out of a build that does not
+        # ask for them. A frame step that forgets to ask would photograph the app with the hooks
+        # silently ignored, which is worse than failing, so the feature is requested here whenever
+        # this run is photographing, and only when the tree actually declares it: an older tree
+        # has the hooks unconditionally and would fail on an unknown feature.
         working-directory: shell-slint
-        run: cargo build --release --locked
+        run: |
+          # An array, not a string: PowerShell does not split a variable into words, so a string
+          # here reaches cargo as one argument, "--features frames", and cargo refuses it. That is
+          # what the first gated run did.
+          $features = @()
+          if (Select-String -Path 'Cargo.toml' -Pattern '(?m)^frames\s*=' -Quiet) {
+            Write-Host 'this tree declares a frames feature'
+            if ('${{ inputs.frame }}' -eq 'true') { $features = @('--features','frames'); Write-Host 'building with --features frames for the photographs' }
+            else { Write-Host 'not photographing, so the hooks stay compiled out' }
+          } else {
+            Write-Host 'this tree has no frames feature: the hooks are unconditional here'
+          }
+          Write-Host ("cargo build --release --locked {0}" -f ($features -join ' '))
+          cargo build --release --locked @features
+          if ($LASTEXITCODE -ne 0) { throw "the second interface did not build (exit $LASTEXITCODE)" }
+
+      - name: CHECK - the frame hooks are in the binary this run photographs
+        # A photograph step that runs against a build without its hooks does not fail, it quietly
+        # photographs the ordinary app. This says which it is before any picture is taken.
+        if: ${{ inputs.frame }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = "shell-slint/target/release/$env:CONTINUUM_SLINT_BIN.exe"
+          if (-not (Test-Path $exe)) { throw "no exe at $exe" }
+          $text = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes((Resolve-Path $exe)))
+          $hasFeature = Select-String -Path 'shell-slint/Cargo.toml' -Pattern '(?m)^frames\s*=' -Quiet
+          $found = @()
+          foreach ($name in 'PROTO_CORE_DEMO','PROTO_CORE_VIEW','PROTO_CHAT_FIXTURE','PROTO_SCREEN') {
+            if ($text.Contains($name)) { $found += $name }
+          }
+          if ($hasFeature) {
+            if ($found.Count -eq 0) { throw "this tree has a frames feature and this build asked for it, but neither PROTO_CHAT_FIXTURE nor PROTO_SCREEN is in the binary: the photograph would show the ordinary app" }
+            Write-Host ("frame hooks in the binary: {0}" -f ($found -join ', '))
+          } else {
+            Write-Host ("no frames feature in this tree; hooks present in the binary: {0}" -f ($found -join ', '))
+          }
 
       - name: CHECK 1 - the binary is a real PE32+ x86-64 Windows executable, and it carries the version
         run: |
@@ -469,6 +510,39 @@ jobs:
           $shots = Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter "settings-*.png" | Sort-Object LastWriteTime
           if (-not $shots) { throw "no picture was written" }
           $shots | ForEach-Object { Copy-Item $_.FullName (Join-Path 'out' $_.Name) -Force; "shot: $($_.Name) $($_.Length) bytes" }
+
+      - name: The Core page, its plan and its solid view, photographed with no mouse
+        # The page has two views and both are mouse-only. PROTO_SCREEN=2 opens Core, the demo
+        # opens itself so there is a model, and PROTO_CORE_VIEW picks the view. Two frames,
+        # because the plan and the solid model are what Amr asked to have back.
+        if: ${{ inputs.frame }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app = (Resolve-Path 'package').Path
+          $exe = Join-Path $app 'shell\continuum-ui.exe'
+          if (-not (Test-Path $exe)) { throw "no shell at $exe to photograph" }
+          Add-Type -AssemblyName System.Windows.Forms
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } catch { "Set-DisplayResolution did not run: $($_.Exception.Message)" }
+          Start-Sleep -Seconds 3
+          python -m pip install --quiet pillow
+          if ($LASTEXITCODE -ne 0) { throw "pillow did not install" }
+          # The model, the element names and the demo's own label are Arabic.
+          $env:PYTHONUTF8 = '1'
+          $env:PYTHONIOENCODING = 'utf-8'
+          $started = Get-Date
+          foreach ($view in @('plan','3d')) {
+            Write-Host "photographing the $view view"
+            python .github/scripts/core_shot.py $exe $view
+            if ($LASTEXITCODE -ne 0) { throw "the $view frame was not produced (exit $LASTEXITCODE)" }
+          }
+          $shots = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'core-*.png' | Where-Object { $_.LastWriteTime -gt $started.AddMinutes(-2) } | Sort-Object LastWriteTime)
+          if ($shots.Count -eq 0) { throw 'no Core picture was written' }
+          foreach ($s in $shots) {
+            if ($s.Length -lt 20000) { throw ("{0} is only {1} bytes, which is a blank or near-blank frame rather than a screen" -f $s.Name, $s.Length) }
+            Copy-Item $s.FullName (Join-Path 'out' $s.Name) -Force
+            Write-Host ("shot: {0} {1} bytes" -f $s.Name, $s.Length)
+            "shot: $($s.Name) $($s.Length) bytes" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
 
       - name: CHECK 3 and 4 - the engine answers, and the shell starts and stays up
         run: |
@@ -1646,5 +1720,6 @@ jobs:
             out/latest.json.sig
             out/settings-*.png
             out/installed-*.png
+            out/core-*.png
           if-no-files-found: warn
           retention-days: 30

@@ -1,0 +1,1086 @@
+{
+ "schema": "continuum/model-1",
+ "units": "mm",
+ "levels": [
+  {
+   "id": "L3",
+   "name": "السطح",
+   "elevation": 7000.0
+  },
+  {
+   "id": "L2",
+   "name": "الدور الأول",
+   "elevation": 3500.0
+  },
+  {
+   "id": "L1",
+   "name": "الدور الأرضي",
+   "elevation": 0.0
+  }
+ ],
+ "walls": [
+  {
+   "id": "L3W1",
+   "level": "L3",
+   "start": [
+    0.0,
+    0.0
+   ],
+   "end": [
+    12000.0,
+    0.0
+   ],
+   "thickness": 200.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "A-WALL",
+    "segments": [
+     0,
+     1
+    ]
+   }
+  },
+  {
+   "id": "L3W2",
+   "level": "L3",
+   "start": [
+    12000.0,
+    0.0
+   ],
+   "end": [
+    12000.0,
+    8000.0
+   ],
+   "thickness": 200.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "A-WALL",
+    "segments": [
+     2,
+     3
+    ]
+   }
+  },
+  {
+   "id": "L3W3",
+   "level": "L3",
+   "start": [
+    12000.0,
+    8000.0
+   ],
+   "end": [
+    0.0,
+    8000.0
+   ],
+   "thickness": 200.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "A-WALL",
+    "segments": [
+     4,
+     5
+    ]
+   }
+  },
+  {
+   "id": "L3W4",
+   "level": "L3",
+   "start": [
+    0.0,
+    8000.0
+   ],
+   "end": [
+    0.0,
+    0.0
+   ],
+   "thickness": 200.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "A-WALL",
+    "segments": [
+     6,
+     7
+    ]
+   }
+  },
+  {
+   "id": "L3P",
+   "level": "L3",
+   "start": [
+    6000.0,
+    0.0
+   ],
+   "end": [
+    6000.0,
+    8000.0
+   ],
+   "thickness": 120.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "A-WALL",
+    "segments": [
+     8,
+     9
+    ]
+   }
+  },
+  {
+   "id": "L2W1",
+   "level": "L2",
+   "start": [
+    0.0,
+    0.0
+   ],
+   "end": [
+    12000.0,
+    0.0
+   ],
+   "thickness": 200.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "A-WALL",
+    "segments": [
+     10,
+     11
+    ]
+   }
+  },
+  {
+   "id": "L2W2",
+   "level": "L2",
+   "start": [
+    12000.0,
+    0.0
+   ],
+   "end": [
+    12000.0,
+    8000.0
+   ],
+   "thickness": 200.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "A-WALL",
+    "segments": [
+     12,
+     13
+    ]
+   }
+  },
+  {
+   "id": "L2W3",
+   "level": "L2",
+   "start": [
+    12000.0,
+    8000.0
+   ],
+   "end": [
+    0.0,
+    8000.0
+   ],
+   "thickness": 200.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "A-WALL",
+    "segments": [
+     14,
+     15
+    ]
+   }
+  },
+  {
+   "id": "L2W4",
+   "level": "L2",
+   "start": [
+    0.0,
+    8000.0
+   ],
+   "end": [
+    0.0,
+    0.0
+   ],
+   "thickness": 200.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "A-WALL",
+    "segments": [
+     16,
+     17
+    ]
+   }
+  },
+  {
+   "id": "L2P",
+   "level": "L2",
+   "start": [
+    6000.0,
+    0.0
+   ],
+   "end": [
+    6000.0,
+    8000.0
+   ],
+   "thickness": 120.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "A-WALL",
+    "segments": [
+     18,
+     19
+    ]
+   }
+  },
+  {
+   "id": "L1W1",
+   "level": "L1",
+   "start": [
+    0.0,
+    0.0
+   ],
+   "end": [
+    12000.0,
+    0.0
+   ],
+   "thickness": 200.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "A-WALL",
+    "segments": [
+     20,
+     21
+    ]
+   }
+  },
+  {
+   "id": "L1W2",
+   "level": "L1",
+   "start": [
+    12000.0,
+    0.0
+   ],
+   "end": [
+    12000.0,
+    8000.0
+   ],
+   "thickness": 200.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "A-WALL",
+    "segments": [
+     22,
+     23
+    ]
+   }
+  },
+  {
+   "id": "L1W3",
+   "level": "L1",
+   "start": [
+    12000.0,
+    8000.0
+   ],
+   "end": [
+    0.0,
+    8000.0
+   ],
+   "thickness": 200.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "A-WALL",
+    "segments": [
+     24,
+     25
+    ]
+   }
+  },
+  {
+   "id": "L1W4",
+   "level": "L1",
+   "start": [
+    0.0,
+    8000.0
+   ],
+   "end": [
+    0.0,
+    0.0
+   ],
+   "thickness": 200.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "A-WALL",
+    "segments": [
+     26,
+     27
+    ]
+   }
+  },
+  {
+   "id": "L1P",
+   "level": "L1",
+   "start": [
+    6000.0,
+    0.0
+   ],
+   "end": [
+    6000.0,
+    8000.0
+   ],
+   "thickness": 120.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "A-WALL",
+    "segments": [
+     28,
+     29
+    ]
+   }
+  }
+ ],
+ "openings": [
+  {
+   "id": "L3D1",
+   "kind": "door",
+   "host": "L3W1",
+   "offset": 3000.0,
+   "width": 1000.0,
+   "height": 2100.0,
+   "sill": 0.0,
+   "source": {
+    "block": "DOOR"
+   }
+  },
+  {
+   "id": "L3D2",
+   "kind": "door",
+   "host": "L3P",
+   "offset": 5500.0,
+   "width": 900.0,
+   "height": 2100.0,
+   "sill": 0.0,
+   "source": {
+    "block": "DOOR"
+   }
+  },
+  {
+   "id": "L3N1",
+   "kind": "window",
+   "host": "L3W2",
+   "offset": 2500.0,
+   "width": 1600.0,
+   "height": 1400.0,
+   "sill": 900.0,
+   "source": {
+    "block": "WINDOW"
+   }
+  },
+  {
+   "id": "L3N2",
+   "kind": "window",
+   "host": "L3W4",
+   "offset": 4000.0,
+   "width": 1600.0,
+   "height": 1400.0,
+   "sill": 900.0,
+   "source": {
+    "block": "WINDOW"
+   }
+  },
+  {
+   "id": "L2D1",
+   "kind": "door",
+   "host": "L2W1",
+   "offset": 3000.0,
+   "width": 1000.0,
+   "height": 2100.0,
+   "sill": 0.0,
+   "source": {
+    "block": "DOOR"
+   }
+  },
+  {
+   "id": "L2D2",
+   "kind": "door",
+   "host": "L2P",
+   "offset": 5500.0,
+   "width": 900.0,
+   "height": 2100.0,
+   "sill": 0.0,
+   "source": {
+    "block": "DOOR"
+   }
+  },
+  {
+   "id": "L2N1",
+   "kind": "window",
+   "host": "L2W2",
+   "offset": 2500.0,
+   "width": 1600.0,
+   "height": 1400.0,
+   "sill": 900.0,
+   "source": {
+    "block": "WINDOW"
+   }
+  },
+  {
+   "id": "L2N2",
+   "kind": "window",
+   "host": "L2W4",
+   "offset": 4000.0,
+   "width": 1600.0,
+   "height": 1400.0,
+   "sill": 900.0,
+   "source": {
+    "block": "WINDOW"
+   }
+  },
+  {
+   "id": "L1D1",
+   "kind": "door",
+   "host": "L1W1",
+   "offset": 3000.0,
+   "width": 1000.0,
+   "height": 2100.0,
+   "sill": 0.0,
+   "source": {
+    "block": "DOOR"
+   }
+  },
+  {
+   "id": "L1D2",
+   "kind": "door",
+   "host": "L1P",
+   "offset": 5500.0,
+   "width": 900.0,
+   "height": 2100.0,
+   "sill": 0.0,
+   "source": {
+    "block": "DOOR"
+   }
+  },
+  {
+   "id": "L1N1",
+   "kind": "window",
+   "host": "L1W2",
+   "offset": 2500.0,
+   "width": 1600.0,
+   "height": 1400.0,
+   "sill": 900.0,
+   "source": {
+    "block": "WINDOW"
+   }
+  },
+  {
+   "id": "L1N2",
+   "kind": "window",
+   "host": "L1W4",
+   "offset": 4000.0,
+   "width": 1600.0,
+   "height": 1400.0,
+   "sill": 900.0,
+   "source": {
+    "block": "WINDOW"
+   }
+  }
+ ],
+ "columns": [
+  {
+   "id": "L3C1",
+   "level": "L3",
+   "center": [
+    400.0,
+    400.0
+   ],
+   "width": 300.0,
+   "depth": 300.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "S-COLS"
+   }
+  },
+  {
+   "id": "L3C2",
+   "level": "L3",
+   "center": [
+    11600.0,
+    400.0
+   ],
+   "width": 300.0,
+   "depth": 300.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "S-COLS"
+   }
+  },
+  {
+   "id": "L3C3",
+   "level": "L3",
+   "center": [
+    11600.0,
+    7600.0
+   ],
+   "width": 300.0,
+   "depth": 300.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "S-COLS"
+   }
+  },
+  {
+   "id": "L3C4",
+   "level": "L3",
+   "center": [
+    400.0,
+    7600.0
+   ],
+   "width": 300.0,
+   "depth": 300.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "S-COLS"
+   }
+  },
+  {
+   "id": "L2C1",
+   "level": "L2",
+   "center": [
+    400.0,
+    400.0
+   ],
+   "width": 300.0,
+   "depth": 300.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "S-COLS"
+   }
+  },
+  {
+   "id": "L2C2",
+   "level": "L2",
+   "center": [
+    11600.0,
+    400.0
+   ],
+   "width": 300.0,
+   "depth": 300.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "S-COLS"
+   }
+  },
+  {
+   "id": "L2C3",
+   "level": "L2",
+   "center": [
+    11600.0,
+    7600.0
+   ],
+   "width": 300.0,
+   "depth": 300.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "S-COLS"
+   }
+  },
+  {
+   "id": "L2C4",
+   "level": "L2",
+   "center": [
+    400.0,
+    7600.0
+   ],
+   "width": 300.0,
+   "depth": 300.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "S-COLS"
+   }
+  },
+  {
+   "id": "L1C1",
+   "level": "L1",
+   "center": [
+    400.0,
+    400.0
+   ],
+   "width": 300.0,
+   "depth": 300.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "S-COLS"
+   }
+  },
+  {
+   "id": "L1C2",
+   "level": "L1",
+   "center": [
+    11600.0,
+    400.0
+   ],
+   "width": 300.0,
+   "depth": 300.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "S-COLS"
+   }
+  },
+  {
+   "id": "L1C3",
+   "level": "L1",
+   "center": [
+    11600.0,
+    7600.0
+   ],
+   "width": 300.0,
+   "depth": 300.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "S-COLS"
+   }
+  },
+  {
+   "id": "L1C4",
+   "level": "L1",
+   "center": [
+    400.0,
+    7600.0
+   ],
+   "width": 300.0,
+   "depth": 300.0,
+   "height": 3000.0,
+   "source": {
+    "layer": "S-COLS"
+   }
+  }
+ ],
+ "demo": true,
+ "demo_note": "بيانات تجريبية للعرض: النماذج والأوقات والأعمال مكتوبة في الملف ده عشان تعبّي التقارير والليجند. مش من محرك، ومش قياس.",
+ "events": [
+  {
+   "model": "Claude Opus 4.5",
+   "title": "جدول الكميات للدور الأرضي والأول · ساب بند العزل من غير كمية",
+   "at": "2026-12-12T10:14:00"
+  },
+  {
+   "model": "Gemini 2.5 Flash",
+   "title": "قرأ ٤ ملفات وطلّع المساحات · ساب الواجهة الحرة من غير مقاربة",
+   "at": "2026-12-12T10:18:00"
+  },
+  {
+   "model": "Qwen3 Max",
+   "title": "سماكة البلاطة ٢٠ سم · ساب حيطة السلم على الرسم القديم",
+   "at": "2026-12-12T10:24:00"
+  },
+  {
+   "model": "GPT-5.2",
+   "title": "قرأ تختين من جدول الحديد · ساب سبب الفرق من غير تفسير",
+   "at": "2026-12-12T10:31:00"
+  }
+ ],
+ "arenas": [
+  {
+   "title": "فيلا المعادي",
+   "status": "شغال",
+   "status_tone": "ok",
+   "line": "٤ نماذج اشتغلت على المشروع · آخر خطوة 12 Dec 10:33",
+   "updated_at": "2026-12-12T10:33:00",
+   "scopes": 24,
+   "answers": [
+    {
+     "model": "Claude Opus 4.5",
+     "line": "جدول الكميات للدور الأرضي والأول · ساب بند العزل من غير كمية",
+     "at": "2026-12-12T10:14:00"
+    },
+    {
+     "model": "Gemini 2.5 Flash",
+     "line": "قرأ ٤ ملفات وطلّع المساحات · ساب الواجهة الحرة من غير مقاربة",
+     "at": "2026-12-12T10:18:00"
+    },
+    {
+     "model": "Qwen3 Max",
+     "line": "سماكة البلاطة ٢٠ سم · ساب حيطة السلم على الرسم القديم",
+     "at": "2026-12-12T10:24:00"
+    },
+    {
+     "model": "GPT-5.2",
+     "line": "قرأ تختين من جدول الحديد · ساب سبب الفرق من غير تفسير",
+     "at": "2026-12-12T10:31:00"
+    }
+   ]
+  }
+ ],
+ "foundations": [
+  {
+   "id": "F1",
+   "level": "L1",
+   "kind": "raft",
+   "boundary": [
+    0,
+    0,
+    12000,
+    8000
+   ],
+   "thickness": 600,
+   "top_elevation": 0.0,
+   "source": {
+    "layer": "S-FNDN",
+    "rule": "raft under the lowest level"
+   }
+  }
+ ],
+ "beams": [
+  {
+   "id": "B11",
+   "level": "L1",
+   "start": [
+    0,
+    0
+   ],
+   "end": [
+    12000,
+    0
+   ],
+   "width": 300,
+   "depth": 600,
+   "top_offset": 0.0,
+   "source": {
+    "layer": "S-BEAM",
+    "rule": "span between the outer walls"
+   }
+  },
+  {
+   "id": "B12",
+   "level": "L1",
+   "start": [
+    0,
+    4000
+   ],
+   "end": [
+    12000,
+    4000
+   ],
+   "width": 300,
+   "depth": 600,
+   "top_offset": 0.0,
+   "source": {
+    "layer": "S-BEAM",
+    "rule": "span between the outer walls"
+   }
+  },
+  {
+   "id": "B13",
+   "level": "L1",
+   "start": [
+    0,
+    8000
+   ],
+   "end": [
+    12000,
+    8000
+   ],
+   "width": 300,
+   "depth": 600,
+   "top_offset": 0.0,
+   "source": {
+    "layer": "S-BEAM",
+    "rule": "span between the outer walls"
+   }
+  },
+  {
+   "id": "B21",
+   "level": "L2",
+   "start": [
+    0,
+    0
+   ],
+   "end": [
+    12000,
+    0
+   ],
+   "width": 300,
+   "depth": 600,
+   "top_offset": 0.0,
+   "source": {
+    "layer": "S-BEAM",
+    "rule": "span between the outer walls"
+   }
+  },
+  {
+   "id": "B22",
+   "level": "L2",
+   "start": [
+    0,
+    4000
+   ],
+   "end": [
+    12000,
+    4000
+   ],
+   "width": 300,
+   "depth": 600,
+   "top_offset": 0.0,
+   "source": {
+    "layer": "S-BEAM",
+    "rule": "span between the outer walls"
+   }
+  },
+  {
+   "id": "B23",
+   "level": "L2",
+   "start": [
+    0,
+    8000
+   ],
+   "end": [
+    12000,
+    8000
+   ],
+   "width": 300,
+   "depth": 600,
+   "top_offset": 0.0,
+   "source": {
+    "layer": "S-BEAM",
+    "rule": "span between the outer walls"
+   }
+  },
+  {
+   "id": "B31",
+   "level": "L3",
+   "start": [
+    0,
+    0
+   ],
+   "end": [
+    12000,
+    0
+   ],
+   "width": 300,
+   "depth": 600,
+   "top_offset": 0.0,
+   "source": {
+    "layer": "S-BEAM",
+    "rule": "span between the outer walls"
+   }
+  },
+  {
+   "id": "B32",
+   "level": "L3",
+   "start": [
+    0,
+    4000
+   ],
+   "end": [
+    12000,
+    4000
+   ],
+   "width": 300,
+   "depth": 600,
+   "top_offset": 0.0,
+   "source": {
+    "layer": "S-BEAM",
+    "rule": "span between the outer walls"
+   }
+  },
+  {
+   "id": "B33",
+   "level": "L3",
+   "start": [
+    0,
+    8000
+   ],
+   "end": [
+    12000,
+    8000
+   ],
+   "width": 300,
+   "depth": 600,
+   "top_offset": 0.0,
+   "source": {
+    "layer": "S-BEAM",
+    "rule": "span between the outer walls"
+   }
+  }
+ ],
+ "stairs": [
+  {
+   "id": "S1",
+   "level": "L1",
+   "to_level": "L2",
+   "boundary": [
+    5000,
+    1000,
+    6200,
+    3800
+   ],
+   "kind": "dog-leg",
+   "width": 1200,
+   "riser": 175,
+   "tread": 280,
+   "direction": "up:+y",
+   "source": {
+    "layer": "A-FLOR-STRS",
+    "rule": "risers = rise / riser"
+   }
+  },
+  {
+   "id": "S2",
+   "level": "L2",
+   "to_level": "L3",
+   "boundary": [
+    5000,
+    1000,
+    6200,
+    3800
+   ],
+   "kind": "dog-leg",
+   "width": 1200,
+   "riser": 175,
+   "tread": 280,
+   "direction": "up:+y",
+   "source": {
+    "layer": "A-FLOR-STRS",
+    "rule": "risers = rise / riser"
+   }
+  }
+ ],
+ "rooms": [
+  {
+   "id": "L1R01",
+   "level": "L1",
+   "name": "صالون",
+   "number": "01",
+   "boundary": [
+    [
+     100,
+     100
+    ],
+    [
+     5940,
+     100
+    ],
+    [
+     5940,
+     7900
+    ],
+    [
+     100,
+     7900
+    ]
+   ],
+   "source": {
+    "layer": "A-AREA",
+    "rule": "closed boundary from the walls"
+   }
+  },
+  {
+   "id": "L1R02",
+   "level": "L1",
+   "name": "مطبخ",
+   "number": "02",
+   "boundary": [
+    [
+     6060,
+     100
+    ],
+    [
+     11900,
+     100
+    ],
+    [
+     11900,
+     7900
+    ],
+    [
+     6060,
+     7900
+    ]
+   ],
+   "source": {
+    "layer": "A-AREA",
+    "rule": "closed boundary from the walls"
+   }
+  },
+  {
+   "id": "L2R03",
+   "level": "L2",
+   "name": "غرفة نوم",
+   "number": "03",
+   "boundary": [
+    [
+     100,
+     100
+    ],
+    [
+     5940,
+     100
+    ],
+    [
+     5940,
+     7900
+    ],
+    [
+     100,
+     7900
+    ]
+   ],
+   "source": {
+    "layer": "A-AREA",
+    "rule": "closed boundary from the walls"
+   }
+  },
+  {
+   "id": "L2R04",
+   "level": "L2",
+   "name": "حمام",
+   "number": "04",
+   "boundary": [
+    [
+     6060,
+     100
+    ],
+    [
+     11900,
+     100
+    ],
+    [
+     11900,
+     7900
+    ],
+    [
+     6060,
+     7900
+    ]
+   ],
+   "source": {
+    "layer": "A-AREA",
+    "rule": "closed boundary from the walls"
+   }
+  },
+  {
+   "id": "L3R05",
+   "level": "L3",
+   "name": "سطح",
+   "number": "05",
+   "boundary": [
+    [
+     100,
+     100
+    ],
+    [
+     11900,
+     100
+    ],
+    [
+     11900,
+     7900
+    ],
+    [
+     100,
+     7900
+    ]
+   ],
+   "source": {
+    "layer": "A-AREA",
+    "rule": "closed boundary from the walls"
+   }
+  }
+ ]
+}

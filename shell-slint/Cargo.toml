@@ -4,10 +4,11 @@ version = "0.3.6"
 edition = "2021"
 
 [features]
-# Off by default. It compiles in the screenshot fixtures (PROTO_CHAT_FIXTURE), which put
-# messages into the transcript so a frame can be taken without a mouse. A release build
-# without this feature carries none of that code, so no environment variable can inject a
-# message into the app a person runs. The frame job builds with `--features frames`.
+# Off by default. It compiles in the screenshot fixtures: the chat transcript and the arena
+# run (PROTO_CHAT_FIXTURE, PROTO_ARENA_FIXTURE), the Core page's model and view (PROTO_CORE_DEMO,
+# PROTO_CORE_VIEW), and the rest of the test hooks. A release build without this feature carries
+# none of that code, so no environment variable can put a demo on a person's page or a message
+# in their transcript. The frame job builds with `--features frames`.
 frames = []
 
 [dependencies]
