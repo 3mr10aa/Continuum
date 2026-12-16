@@ -229,6 +229,99 @@ impl Core {
     }
 
 
+
+    /// The level's own outline and its voids, in the model's millimetres: the ring
+    /// the geometry kernel extrudes. The outline is the walls' footprint with the
+    /// same margin the plate is drawn with, and every stair is a hole through it.
+    pub fn level_ring(&self) -> (Vec<[f32; 2]>, Vec<Vec<[f32; 2]>>) {
+        let Some(m) = &self.model else { return (Vec::new(), Vec::new()) };
+        let on = |l: &str| l == self.plan_level;
+        let (mut x0, mut y0, mut x1, mut y1) =
+            (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+        for w in m.walls.iter().filter(|w| on(&w.level)) {
+            for p in [w.start, w.end] {
+                x0 = x0.min(p[0]);
+                y0 = y0.min(p[1]);
+                x1 = x1.max(p[0]);
+                y1 = y1.max(p[1]);
+            }
+        }
+        if !x0.is_finite() || x1 <= x0 {
+            return (Vec::new(), Vec::new());
+        }
+        let margin = 400.0;
+        let ring = vec![
+            [x0 - margin, y0 - margin],
+            [x1 + margin, y0 - margin],
+            [x1 + margin, y1 + margin],
+            [x0 - margin, y1 + margin],
+        ];
+        let mut holes = Vec::new();
+        for st in m.stairs.iter().filter(|st| on(&st.level)) {
+            let (a, b, c, d) = (st.boundary[0], st.boundary[1], st.boundary[2], st.boundary[3]);
+            if (c - a).abs() > 1.0 && (d - b).abs() > 1.0 {
+                holes.push(vec![[a, b], [c, b], [c, d], [a, d]]);
+            }
+        }
+        (ring, holes)
+    }
+
+    /// The solid the kernel answered with: its mesh, in the page's own scene.
+    pub fn load_mesh_json(&mut self, value: &serde_json::Value) -> Result<(), String> {
+        let mesh = value.get("mesh").ok_or_else(|| "the answer carried no mesh".to_string())?;
+        let verts: Vec<[f32; 3]> = mesh
+            .get("vertices")
+            .and_then(|v| v.as_array())
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(|r| {
+                        let a = r.as_array()?;
+                        Some([a.first()?.as_f64()? as f32, a.get(1)?.as_f64()? as f32, a.get(2)?.as_f64()? as f32])
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let faces: Vec<Vec<usize>> = mesh
+            .get("faces")
+            .and_then(|v| v.as_array())
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(|r| {
+                        let a = r.as_array()?;
+                        Some(a.iter().filter_map(|i| i.as_u64().map(|n| n as usize)).collect())
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let scene = geom::scene_from_faces(&verts, &faces, [0.62, 0.78, 0.95]);
+        if scene.indices.is_empty() {
+            return Err("the kernel's mesh carried no faces".to_string());
+        }
+        let part = value.get("part").cloned().unwrap_or(serde_json::Value::Null);
+        let features = value.get("features").cloned().unwrap_or(serde_json::Value::Null);
+        self.levels = vec![("S".to_string(), "solid".to_string(), scene.bbox_min[2])];
+        self.hidden = vec![false];
+        self.cam = Camera::for_scene(&scene);
+        self.yaw = 0.0;
+        self.pitch = 0.0;
+        self.zoom = 1.0;
+        self.pan = [0.0, 0.0];
+        self.mode_3d = true;
+        self.profile = false;
+        self.clock = false;
+        let volume = part.get("volume_mm3").and_then(|v| v.as_f64()).unwrap_or(0.0) / 1e9;
+        let thin = features.get("wall_min").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        self.status = format!(
+            "سوليد: {:.2} م³ · أقل سماكة {:.0} مم · {} مثلث",
+            volume,
+            thin,
+            scene.triangles()
+        );
+        self.scene = Some(scene);
+        self.loaded = true;
+        Ok(())
+    }
+
     /// A solid from the geometry kernel, shown in the same view as the model. It
     /// replaces the scene and leaves the model alone: the drawing stays what the file
     /// said, and the solid is what the kernel made of it.
@@ -605,6 +698,28 @@ mod tests {
         assert!(rows.iter().any(|r| r.kind == 1 && r.b == "غرفة"));
         // The history is the demo's own events, and says so.
         assert!(!c.history.is_empty());
+    }
+
+    #[test]
+    fn the_level_ring_is_the_outline_the_kernel_extrudes() {
+        let mut c = Core::default();
+        c.load_demo().unwrap();
+        let (ring, holes) = c.level_ring();
+        assert_eq!(ring.len(), 4, "a plan ring is four corners");
+        let (mut x0, mut y0, mut x1, mut y1) = (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+        for p in &ring {
+            x0 = x0.min(p[0]);
+            y0 = y0.min(p[1]);
+            x1 = x1.max(p[0]);
+            y1 = y1.max(p[1]);
+        }
+        assert!(x1 - x0 > 1000.0 && y1 - y0 > 1000.0, "the outline has the model's size");
+        // Every void must sit inside the outline, or the kernel would refuse it.
+        for h in &holes {
+            for p in h {
+                assert!(p[0] > x0 && p[0] < x1 && p[1] > y0 && p[1] < y1, "a hole outside the ring");
+            }
+        }
     }
 
     #[test]

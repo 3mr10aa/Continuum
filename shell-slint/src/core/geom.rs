@@ -674,7 +674,6 @@ pub fn polygon_area(p: &[[f32; 2]]) -> f32 {
 /// a quad; a triangle is kept as a quad with its last corner repeated, which the
 /// rasteriser draws as the triangle it is.
 pub fn scene_from_obj(text: &str, color: [f32; 3]) -> Scene {
-    let mut s = Scene::new();
     let mut verts: Vec<[f32; 3]> = Vec::new();
     let mut faces: Vec<Vec<usize>> = Vec::new();
     for line in text.lines() {
@@ -694,6 +693,13 @@ pub fn scene_from_obj(text: &str, color: [f32; 3]) -> Scene {
             }
         }
     }
+    scene_from_faces(&verts, &faces, color)
+}
+
+/// The same, from vertices and faces already parsed: the JSON the engine's solid
+/// route answers with carries them as arrays, and both roads must draw the same way.
+pub fn scene_from_faces(verts: &[[f32; 3]], faces: &[Vec<usize>], color: [f32; 3]) -> Scene {
+    let mut s = Scene::new();
     for (fi, f) in faces.iter().enumerate() {
         let get = |i: usize| verts.get(i).copied().unwrap_or([0.0; 3]);
         // A fan over the polygon: a triangle is one quad with its last corner

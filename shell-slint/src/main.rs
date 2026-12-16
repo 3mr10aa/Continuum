@@ -382,6 +382,7 @@ slint::slint! {
         callback core_size(w: float, h: float);
         callback core_row_pick(int);
         callback core_fit();
+        callback core_solid_make();
         property <string> app-name: root.lang == "en" ? "Continuum" : "كونتينيوم";
 
         in-out property <string> draft;
@@ -1388,6 +1389,16 @@ slint::slint! {
                 }
                 TouchArea { x: 3px; y: 3px; width: 42px; height: 26px; clicked => { root.core_mode(true); } }
                 TouchArea { x: 47px; y: 3px; width: 42px; height: 26px; clicked => { root.core_mode(false); } }
+            }
+            if root.core-has-model && !root.core-profile && !root.core-clock : Rectangle {
+                x: root.col-x + (root.col-w - 92px) / 2 - 100px; y: 58px; width: 92px; height: 32px;
+                border-radius: 10px; background: #ffffff0f; border-width: 1px; border-color: #ffffff14;
+                Text {
+                    x: 0; y: 0; width: 92px; height: 32px; vertical-alignment: center;
+                    text: root.lang == "en" ? "make solid" : "اعمل سوليد";
+                    color: #ffffffd0; font-size: 11px; horizontal-alignment: center;
+                }
+                TouchArea { clicked => { root.core_solid_make(); } }
             }
             if !root.core-3d : Rectangle {
                 x: root.col-x + (root.col-w - 92px) / 2 + 100px; y: 58px; width: 86px; height: 32px;
@@ -3297,6 +3308,68 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
             core_apply(&ui, &mut c);
         });
     }
+
+    {
+        // A press that asks the geometry kernel for the level's solid. The call is on a
+        // worker, never on the UI thread: a kernel that hangs must not freeze the window.
+        let ui_weak = ui.as_weak();
+        let st_inner = state.clone();
+        ui.on_core_solid_make(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let st = st_inner.clone();
+            let (ring, holes, z0) = {
+                let c = st.lock().unwrap();
+                let (ring, holes) = c.level_ring();
+                let z0 = c
+                    .levels
+                    .iter()
+                    .find(|(id, _, _)| id == &c.plan_level)
+                    .map(|(_, _, e)| *e)
+                    .unwrap_or(0.0);
+                (ring, holes, z0)
+            };
+            if ring.is_empty() {
+                let mut c = st.lock().unwrap();
+                c.status = tr("مفيش مستوى بحدود تتعمل سوليد", "no level with an outline to extrude").to_string();
+                core_apply(&ui, &mut c);
+                return;
+            }
+            let body = serde_json::json!({
+                "points": ring,
+                "holes": holes,
+                "z0": z0,
+                "z1": z0 + 300.0,
+            });
+            let ui_weak2 = ui.as_weak();
+            let st2 = st.clone();
+            std::thread::spawn(move || {
+                let answer = http_with_timeout("POST", "/v1/solid", Some(&body), 60);
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = ui_weak2.upgrade() else { return };
+                    let mut c = st2.lock().unwrap();
+                    match answer {
+                        Ok((200, Some(v))) => {
+                            if let Err(e) = c.load_mesh_json(&v) {
+                                c.status = e;
+                            }
+                        }
+                        Ok((code, v)) => {
+                            let said = v
+                                .as_ref()
+                                .and_then(|x| x.get("error"))
+                                .and_then(|e| e.get("message"))
+                                .and_then(|m| m.as_str())
+                                .map(|m| m.to_string())
+                                .unwrap_or_else(|| trf(format!("المحرّك رد ({code})"), format!("the engine answered ({code})")));
+                            c.status = said;
+                        }
+                        Err(e) => c.status = e,
+                    }
+                    core_apply(&ui, &mut c);
+                });
+            });
+        });
+    }
     {
         let ui_weak = ui.as_weak();
         let st = state.clone();
@@ -3592,7 +3665,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
             }
             if let Some(ui) = ui_weak.upgrade() {
-                let chips: Vec<Chip> = files.borrow().iter().map(|a| Chip {
+                let chips: Vec<Chip> = files.borrow_mut().iter().map(|a| Chip {
                     name: a.name.clone().into(),
                     size: human_size(a.size).into(),
                 }).collect();
@@ -3655,7 +3728,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
             }
             if let Some(ui) = ui_weak.upgrade() {
-                let chips: Vec<Chip> = files.borrow().iter().map(|a| Chip {
+                let chips: Vec<Chip> = files.borrow_mut().iter().map(|a| Chip {
                     name: a.name.clone().into(),
                     size: human_size(a.size).into(),
                 }).collect();
@@ -3986,7 +4059,7 @@ fn main() -> Result<(), slint::PlatformError> {
             if i < 0 {
                 return;
             }
-            let picked = held_for_pick.borrow().get(i as usize).cloned();
+            let picked = held_for_pick.borrow_mut().get(i as usize).cloned();
             if let (Some((title, _when, question, answer)), Some(ui)) = (picked, ui_weak.upgrade()) {
                 ui.set_report_title(title.into());
                 ui.set_report_question(question.into());

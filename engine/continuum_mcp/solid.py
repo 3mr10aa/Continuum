@@ -11,10 +11,28 @@ room, a wall footprint) and this turns it into a closed solid with its openings 
 out, then asks the kernel two questions we cannot answer ourselves - what the wall
 thickness actually is, and whether two solids intersect, touch or stand apart.
 
-Two things it will not do, and the caller must not pretend otherwise:
-* it does not read a drawing. The polygon comes from us.
-* it is geometry, not engineering. A 30 mm "wall" is a legal solid here; nothing in
-  this file knows a code, a material or a load path.
+WHAT A PASSING CHECK DOES NOT MEAN. Every limit below was measured on this kernel, not
+inferred from its README, and they are the reason nothing here may be reported as "the
+geometry is sound":
+
+* It reads no drawing. No DWG, DXF, IFC or RVT. The plan comes from our reader or
+  there is no solid.
+* It is geometry, not engineering. A 30 mm wall passed every check: wall_min 30, no
+  finding. The only thin-wall finding that could be provoked was a 0.4 mm plate, and
+  its threshold is a fraction of the model (wall_proxy 0.0001 < 0.0050), not a
+  thickness in millimetres. A 50 mm partition, a 100 mm load-bearing wall and a 30 mm
+  slab all pass silently. It knows nothing about codes, materials, spans or loads.
+* `features()` reports wall_med as the largest through-thickness, so a 30 mm wall three
+  metres tall reports wall_med=3000. An engineer reading that as the wall's thickness
+  would be misled; only wall_min and wall_p01 are the thickness.
+* The contact graph is not a clash detector. A box that genuinely overlaps a plate in
+  all three axes was reported FlushContact, while a real overlap elsewhere was
+  reported Intersecting. A clash can be reported as contact.
+* clearance() answers CLEAR with a distance even for a 0.5 mm gap; NEAR_GAP lives in
+  the lint graph, not in clearance. "Is it touching" depends on which call you ask,
+  and the two disagree.
+* No semantics above the mesh: a hole is a hole, not a door; a level is not a level.
+  Levels, rooms and element names stay with our canonical model.
 """
 from __future__ import annotations
 
