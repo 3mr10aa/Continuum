@@ -294,6 +294,11 @@ slint::slint! {
         color: color,
     }
 
+    export struct CoreChip {
+        code: string,
+        label: string,
+    }
+
     export struct CoreLabel {
         x: float,
         y: float,
@@ -383,6 +388,13 @@ slint::slint! {
         callback core_row_pick(int);
         callback core_fit();
         callback core_solid_make();
+        in property <string> core-def-key;
+        in property <[CoreChip]> core-kind-chips;
+        in property <string> core-def-kind;
+        in-out property <string> core-def-term;
+        callback core_term_set(string);
+        callback core_kind_set(string);
+        callback core_def_save();
         property <string> app-name: root.lang == "en" ? "Continuum" : "كونتينيوم";
 
         in-out property <string> draft;
@@ -1460,7 +1472,9 @@ slint::slint! {
                     source: root.core-img; image-fit: fill;
                 }
                 for lab in root.core-labels : Text {
-                    x: lab.x * 1px - 40px; y: lab.y * 1px - 8px; width: 80px;
+                    // Wide enough for a room's name, its number and its area: at 80 px
+                    // "صالون 01 · 45.6 م²" elided to a word that read as another name.
+                    x: lab.x * 1px - 70px; y: lab.y * 1px - 8px; width: 140px;
                     text: lab.text; color: #f2f4f8cc; font-size: 10px; horizontal-alignment: center; overflow: elide;
                 }
                 TouchArea {
@@ -1516,6 +1530,44 @@ slint::slint! {
                             if !row.head : TouchArea { clicked => { root.core_row_pick(i); } }
                         }
                     }
+                }
+            }
+
+            // The one thing a person must be able to do with what the reader could not
+            // name: say what it is, once, and have it apply from then on.
+            if root.core-profile && root.core-def-key != "" : Rectangle {
+                x: root.col-x; y: parent.height - 132px; width: root.col-w; height: 112px;
+                border-radius: 12px; background: #101520f2; border-width: 1px; border-color: #ffffff24;
+                Text {
+                    x: 12px; y: 8px; width: parent.width - 24px;
+                    text: (root.lang == "en" ? "what is  " : "إيه هو  ") + root.core-def-key;
+                    color: #ffffffb0; font-size: 10.5px; horizontal-alignment: root.lang == "en" ? left : right; overflow: elide;
+                }
+                Rectangle {
+                    x: 12px; y: 28px; width: parent.width - 24px; height: 30px; border-radius: 8px;
+                    background: #ffffff0f; border-width: 1px; border-color: #ffffff1f;
+                    TextInput {
+                        x: 8px; y: 4px; width: parent.width - 16px; height: 22px;
+                        text: root.core-def-term; font-size: 12px;
+                        color: #ffffffff; single-line: true;
+                        edited => { root.core_term_set(self.text); }
+                    }
+                }
+                for chip[i] in root.core-kind-chips : Rectangle {
+                    x: 12px + i * 74px; y: 64px; width: 68px; height: 22px; border-radius: 6px;
+                    background: root.core-def-kind == chip.code ? #4f8ef7ff : #ffffff0f;
+                    Text {
+                        x: 0; y: 0; width: 68px; height: 22px; vertical-alignment: center;
+                        text: chip.label; color: root.core-def-kind == chip.code ? #ffffffff : #ffffffb0; font-size: 10px; horizontal-alignment: center;
+                    }
+                    TouchArea { clicked => { root.core_kind_set(chip.code); } }
+                }
+                Rectangle {
+                    x: parent.width - 78px; y: 64px; width: 66px; height: 22px; border-radius: 6px;
+                    background: #ffffff1f;
+                    Text { x: 0; y: 0; width: 66px; height: 22px; vertical-alignment: center;
+                        text: root.lang == "en" ? "save" : "احفظ"; color: #ffffffff; font-size: 10.5px; horizontal-alignment: center; }
+                    TouchArea { clicked => { root.core_def_save(); } }
                 }
             }
 
@@ -3056,6 +3108,11 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     let det = core_rows(&c.detail_rows());
     ui.set_core_detail_rows(slint::ModelRc::new(slint::VecModel::from(det)));
     ui.set_core_detail_open(c.picked.is_some() && !c.profile && !c.clock);
+    ui.set_core_def_key(c.def_key.clone().into());
+    ui.set_core_def_kind(c.def_kind.clone().into());
+    if ui.get_core_def_term().as_str() != c.def_term {
+        ui.set_core_def_term(c.def_term.clone().into());
+    }
     let frame = c.frame();
     let labels: Vec<CoreLabel> = c
         .labels
@@ -3232,7 +3289,35 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
             let Some(ui) = ui_weak.upgrade() else { return };
             let mut c = st.lock().unwrap();
             if let Some(Some(id)) = c.row_ids.get(i.max(0) as usize).cloned() {
-                c.picked = Some(id);
+                if let Some(rest) = id.strip_prefix("unknown#") {
+                    // The form opens on the group's own key, and the name starts empty.
+                    if let Ok(k) = rest.parse::<usize>() {
+                        c.def_key = c
+                            .unknown
+                            .get(k)
+                            .and_then(|u| u.get("key"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        c.def_term = c
+                            .unknown
+                            .get(k)
+                            .and_then(|u| u.get("term"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        c.def_kind = c
+                            .unknown
+                            .get(k)
+                            .and_then(|u| u.get("kind"))
+                            .and_then(|v| v.as_str())
+                            .filter(|k| !k.is_empty())
+                            .unwrap_or("other")
+                            .to_string();
+                    }
+                } else {
+                    c.picked = Some(id);
+                }
             }
             core_apply(&ui, &mut c);
         });
@@ -3362,6 +3447,103 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
                                 .map(|m| m.to_string())
                                 .unwrap_or_else(|| trf(format!("المحرّك رد ({code})"), format!("the engine answered ({code})")));
                             c.status = said;
+                        }
+                        Err(e) => c.status = e,
+                    }
+                    core_apply(&ui, &mut c);
+                });
+            });
+        });
+    }
+
+    {
+        // The kinds a name can take, in the words an engineer uses. Four of them are
+        // the ones a drawing gives up most often; anything else is "أخرى".
+        ui.set_core_kind_chips(slint::ModelRc::new(slint::VecModel::from(vec![
+            CoreChip { code: "wall".into(), label: "حيطة".into() },
+            CoreChip { code: "column".into(), label: "عمود".into() },
+            CoreChip { code: "beam".into(), label: "كمرة".into() },
+            CoreChip { code: "dimension".into(), label: "بُعد".into() },
+        ])));
+    }
+    {
+        let st = state.clone();
+        ui.on_core_term_set(move |t: slint::SharedString| {
+            st.lock().unwrap().def_term = t.to_string();
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_kind_set(move |k: slint::SharedString| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut c = st.lock().unwrap();
+            c.def_kind = k.to_string();
+            core_apply(&ui, &mut c);
+        });
+    }
+    {
+        // The name goes to the engine, which keeps it: a definition given once applies
+        // to every later drawing with the same key, so it must outlive this session.
+        let ui_weak = ui.as_weak();
+        let st_inner = state.clone();
+        ui.on_core_def_save(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let st = st_inner.clone();
+            let (key, term, kind) = {
+                let c = st.lock().unwrap();
+                (c.def_key.clone(), c.def_term.clone(), c.def_kind.clone())
+            };
+            if key.is_empty() || term.trim().is_empty() {
+                let mut c = st.lock().unwrap();
+                c.status = tr("اكتب الاسم الأول", "type the name first").to_string();
+                core_apply(&ui, &mut c);
+                return;
+            }
+            let body = serde_json::json!({ "key": key, "term": term, "kind": kind });
+            let ui_weak2 = ui.as_weak();
+            let st2 = st.clone();
+            std::thread::spawn(move || {
+                let answer = http_with_timeout("POST", "/v1/definitions", Some(&body), 30);
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = ui_weak2.upgrade() else { return };
+                    let mut c = st2.lock().unwrap();
+                    match answer {
+                        Ok((200, _)) => {
+                            for u in c.unknown.iter_mut() {
+                                if u.get("key").and_then(|v| v.as_str()) == Some(body["key"].as_str().unwrap_or("")) {
+                                    u["defined"] = serde_json::json!(true);
+                                    u["term"] = serde_json::json!(body["term"].as_str().unwrap_or(""));
+                                    u["kind"] = serde_json::json!(body["kind"].as_str().unwrap_or("other"));
+                                    let ar = match body["kind"].as_str().unwrap_or("other") {
+                                        "wall" => "حيطة",
+                                        "column" => "عمود",
+                                        "beam" => "كمرة",
+                                        "dimension" => "بُعد",
+                                        "stair" => "سلم",
+                                        "foundation" => "أساس",
+                                        "slab" => "بلاطة",
+                                        "room" => "غرفة",
+                                        "opening" => "فتحة",
+                                        "text" => "نص",
+                                        "hatch" => "تهشير",
+                                        _ => "أخرى",
+                                    };
+                                    u["kind_ar"] = serde_json::json!(ar);
+                                }
+                            }
+                            c.def_key.clear();
+                            c.def_term.clear();
+                            c.status = tr("التعريف اتحفظ", "the definition is saved").to_string();
+                        }
+                        Ok((code, v)) => {
+                            c.status = v
+                                .as_ref()
+                                .and_then(|x| x.get("error"))
+                                .and_then(|e| e.get("message"))
+                                .and_then(|m| m.as_str())
+                                .map(|m| m.to_string())
+                                .unwrap_or_else(|| trf(format!("المحرّك رد ({code})"), format!("the engine answered ({code})")));
                         }
                         Err(e) => c.status = e,
                     }
@@ -4538,6 +4720,12 @@ fn main() -> Result<(), slint::PlatformError> {
                 other => eprintln!("core view: '{other}' is neither plan nor 3d; the page stays on the plan"),
             }
         }
+    }
+    // The details layer is off by default, because detail is hidden until it is asked
+    // for. A frame that has to show the layer opens with it on: the same flag the iced
+    // page read as PROTO_DETAILS. Wrap it in the frames feature with the other hooks.
+    if std::env::var("PROTO_CORE_DETAILS").is_ok() {
+        core_state.lock().unwrap().details = true;
     }
     ui.show()?;
     // The acrylic backdrop: Windows only, best effort, and the window is unchanged if it

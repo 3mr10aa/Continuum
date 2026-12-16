@@ -18,8 +18,11 @@ What it refuses, and why the refusal is the point:
 """
 from __future__ import annotations
 
+import re
 import time
 from pathlib import Path
+
+from . import definitions
 
 SCHEMA = "canonical-bim/1"
 
@@ -56,6 +59,59 @@ CLOUD_ONLY = {
         "A DGN is not read on this machine: this build has no reader for it.",
     ),
 }
+
+
+# The reader's own patterns, mirrored here so "recognised" means the same thing in
+# both places. They are copied rather than imported because they are the program's
+# internals, and a definition of "unknown" must not drift with them silently.
+WALL_LAYER = re.compile(r"wall|جدار|حائط|حوائط|A-WALL|مباني", re.I)
+COL_LAYER = re.compile(r"col|عمود|أعمدة|اعمدة|S-COLS", re.I)
+DOOR_BLK = re.compile(r"door|باب|DR", re.I)
+WIN_BLK = re.compile(r"win|شباك|نافذة|WD", re.I)
+
+
+def unknown_elements(entities: list[dict]) -> list[dict]:
+    """What the reader did not turn into a wall, an opening or a column.
+
+    Grouped by what the drawing itself carries - the layer and the entity type, and the
+    block name for an insert - so one definition covers every instance in every file.
+    Nothing here is guessed: an entity is unknown when no rule of the reader claims it.
+    """
+    has_wall_layer = any(WALL_LAYER.search(str(e.get("layer") or "")) for e in entities)
+    groups: dict[str, dict] = {}
+    for e in entities:
+        kind = str(e.get("type") or "")
+        layer = str(e.get("layer") or "")
+        name = str(e.get("name") or "")
+        recognised = False
+        if kind == "INSERT" and (DOOR_BLK.search(name) or WIN_BLK.search(name)):
+            recognised = True
+        elif kind in ("LINE", "LWPOLYLINE", "POLYLINE") and (
+            WALL_LAYER.search(layer) or not has_wall_layer
+        ):
+            # The reader's own fallback: with no wall layer named, every line is a wall.
+            recognised = True
+        elif COL_LAYER.search(layer):
+            recognised = True
+        if recognised:
+            continue
+        key = f"{layer or '(no layer)'}|{kind}" + (f"|{name}" if name else "")
+        slot = groups.setdefault(key, {"key": key, "layer": layer, "type": kind, "block": name, "count": 0,
+                                       "bbox": [float("inf"), float("inf"), float("-inf"), float("-inf")]})
+        slot["count"] += 1
+        for p in e.get("pts") or []:
+            if len(p) >= 2:
+                slot["bbox"][0] = min(slot["bbox"][0], float(p[0]))
+                slot["bbox"][1] = min(slot["bbox"][1], float(p[1]))
+                slot["bbox"][2] = max(slot["bbox"][2], float(p[0]))
+                slot["bbox"][3] = max(slot["bbox"][3], float(p[1]))
+    out = []
+    for slot in groups.values():
+        b = slot["bbox"]
+        slot["bbox"] = None if b[0] == float("inf") else [round(v, 1) for v in b]
+        out.append(slot)
+    out.sort(key=lambda r: (-r["count"], r["key"]))
+    return out
 
 
 def _counts(model: dict) -> dict:
@@ -109,6 +165,7 @@ def read_drawing(path: str, wall_height: float = 3000.0) -> dict:
             f"{file.name}; its layers are: {', '.join(layers[:8]) or 'none named'}",
         )
     check = verify(model)
+    unknown = definitions.apply(unknown_elements(entities))
     return {
         "ok": True,
         "path": str(file),
@@ -118,6 +175,7 @@ def read_drawing(path: str, wall_height: float = 3000.0) -> dict:
         "model": model,
         "verify": check,
         "counts": counts,
+        "unknown": unknown,
         "layers": layers,
         "read_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }

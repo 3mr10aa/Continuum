@@ -21,6 +21,7 @@ from .instructions import FORMATTING_CONTRACT
 from . import terms as vocabulary
 from .core_geometry import GeometryRefused, read_drawing
 from .solid import SolidRefused, extrude
+from . import definitions
 
 # The largest request body the engine will read. A chat turn carrying base64
 # attachments fits well under this; anything larger is refused before a byte of it
@@ -423,6 +424,15 @@ class ApiApp:
         # The epoch this process started, so /health answers how long it has run
         # instead of printing a zero it never computed.
         self.started_ts = time.time()
+
+    def definitions(self) -> dict:
+        """What has been named by hand, and the kinds a name can be."""
+        return {"ok": True, "definitions": definitions.load(), "kinds": definitions.KINDS}
+
+    def define(self, body: dict) -> dict:
+        entry = definitions.define(body.get("key", ""), body.get("term", ""),
+                                   body.get("kind", "other"), body.get("note", ""))
+        return {"ok": True, "definition": entry}
 
     def solid(self, body: dict) -> dict:
         """A plan ring -> a closed solid, with the geometry kernel's own checks."""
@@ -914,6 +924,8 @@ class ApiServer:
                     self.send_header("Content-Length", str(len(body)))
                     self.end_headers()
                     return self.wfile.write(body)
+                if rest == ["definitions"]:
+                    return self._send(200, app.definitions())
                 if rest == ["geometry"]:
                     # One drawing on this machine -> the canonical model the Core page draws.
                     # A refusal carries its reason, because a page that draws nothing for a
@@ -962,6 +974,13 @@ class ApiServer:
                 if parts[:1] != ["v1"]:
                     return self._fail(404, "not_found", "Unknown path.")
                 rest = parts[1:]
+                if rest == ["definitions"]:
+                    # A name given once, for a key the drawing carries. It applies to
+                    # every later drawing with the same key, which is the rule.
+                    try:
+                        return self._send(200, app.define(self._body() or {}))
+                    except ValueError as bad:
+                        return self._fail(400, "bad_definition", str(bad))
                 if rest == ["solid"]:
                     # A plan polygon from our own reader, extruded and checked. The kernel
                     # is an external program: when it is not on the machine the refusal

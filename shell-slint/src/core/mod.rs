@@ -81,6 +81,13 @@ pub struct Core {
     pub panning: bool,
     /// The element each record row opens, so a row press names an element.
     pub row_ids: Vec<Option<String>>,
+    /// What the reader could not name, as the engine answered: one row per key, with
+    /// its layer, its type and how many of it the drawing carries.
+    pub unknown: Vec<serde_json::Value>,
+    /// The key being defined, empty when no form is open, and the words typed so far.
+    pub def_key: String,
+    pub def_term: String,
+    pub def_kind: String,
 }
 
 impl Default for Core {
@@ -130,6 +137,10 @@ impl Default for Core {
             moved: false,
             panning: false,
             row_ids: Vec::new(),
+            unknown: Vec::new(),
+            def_key: String::new(),
+            def_term: String::new(),
+            def_kind: "other".to_string(),
         }
     }
 }
@@ -164,6 +175,12 @@ impl Core {
             .to_string();
         let verify = value.get("verify").cloned().unwrap_or(serde_json::Value::Null);
         self.load_value(&model, &name, &path, false)?;
+        self.unknown = value
+            .get("unknown")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        self.def_key.clear();
         self.synced = at;
         self.verify_errors = verify.get("errors").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
         self.verify_warnings = verify.get("warnings").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
@@ -405,6 +422,33 @@ impl Core {
                 self.row_ids.push(Some(e.id.clone()));
             }
         }
+        // What the reader could not name is listed, not dropped: one row per key, with
+        // the count and whatever a person has already called it.
+        if !self.unknown.is_empty() {
+            let named = self.unknown.iter().filter(|u| u.get("defined").and_then(|d| d.as_bool()).unwrap_or(false)).count();
+            out.push(Row {
+                kind: 0,
+                a: "غير معروف".to_string(),
+                b: format!("{} مجموعة · {} معمّلة", self.unknown.len(), named),
+                c: String::new(),
+                tint: 9,
+            });
+            self.row_ids.push(None);
+            for (i, u) in self.unknown.iter().enumerate() {
+                let key = u.get("key").and_then(|v| v.as_str()).unwrap_or("");
+                let term = u.get("term").and_then(|v| v.as_str()).unwrap_or("");
+                let count = u.get("count").and_then(|v| v.as_u64()).unwrap_or(0);
+                out.push(Row {
+                    kind: 1,
+                    a: if term.is_empty() { key.to_string() } else { format!("{term} · {key}") },
+                    b: if term.is_empty() { "غير معروف".to_string() } else { u.get("kind_ar").and_then(|v| v.as_str()).unwrap_or("").to_string() },
+                    c: format!("{count}"),
+                    tint: 9,
+                });
+                self.row_ids.push(Some(format!("unknown#{i}")));
+            }
+        }
+
         // Elements on no level (a foundation with a level the file forgot) are not
         // dropped: they are listed under their own heading rather than lost.
         let loose: Vec<_> = m
@@ -698,6 +742,25 @@ mod tests {
         assert!(rows.iter().any(|r| r.kind == 1 && r.b == "غرفة"));
         // The history is the demo's own events, and says so.
         assert!(!c.history.is_empty());
+    }
+
+    #[test]
+    fn an_unknown_group_is_listed_and_points_at_its_own_key() {
+        let mut c = Core::default();
+        c.load_demo().unwrap();
+        c.unknown = vec![serde_json::json!({
+            "key": "A-ANNO-DIMS|DIMENSION",
+            "count": 12,
+            "defined": false,
+            "term": "",
+            "kind_ar": "غير معروف"
+        })];
+        let rows = c.profile_rows();
+        // The heading is there, and the group is a row of its own.
+        assert!(rows.iter().any(|r| r.kind == 0 && r.a == "غير معروف"));
+        let i = rows.iter().position(|r| r.a == "A-ANNO-DIMS|DIMENSION").expect("the group is listed");
+        assert_eq!(c.row_ids[i].as_deref(), Some("unknown#0"));
+        assert_eq!(rows[i].c, "12", "the count the drawing carries");
     }
 
     #[test]
