@@ -355,6 +355,20 @@ slint::slint! {
         in-out property <bool> arena-details: false;
         in-out property <bool> arena-granted: false;
         in property <bool> arena-can-approve: false;
+        // How many models the engine lists for this install, beside the word الساحة.
+        in property <string> arena-count-text: "";
+        // More than one row of four: the swap control exists only when it does something.
+        in property <bool> arena-has-more: false;
+        // Which row of four is in front of him. A view over the same run, so swapping
+        // never throws away an answer that was already given.
+        in-out property <bool> arena-page-two: false;
+        // The verdict in words, and whether it is the judge's own decision or the review
+        // ranking standing in for one. The two are never drawn the same way.
+        in property <string> arena-verdict-line: "";
+        in property <bool> arena-verdict-real: false;
+        // The engine asked for permission. The send control says so and, pressed again,
+        // records the permission and runs the question it was holding.
+        in property <bool> arena-need-permission: false;
         in property <[KeyRow]> keys;
         in-out property <string> key-draft;
         in property <string> key-status;
@@ -400,6 +414,7 @@ slint::slint! {
         callback ui_pick(string);
         callback lang_pick(string);
         in-out property <string> arena-draft;
+        in-out property <string> judge-draft;
         in-out property <string> arena-words: "شغل الموافقة تلقائي";
         callback arena_grant(string);
         callback send(string);
@@ -420,6 +435,10 @@ slint::slint! {
         // Pressing a thumbnail opens the file with the system's own handler.
         callback open_media(string);
         callback arena_run(string);
+        callback arena_run_all(string);
+        callback arena_swap();
+        // Put the question to one model: the card that was pressed.
+        callback arena_ask_one(int, string);
         callback arena_approve();
         // The workspace: the files in the projects folder, as the folder itself has them.
         in-out property <[WRow]> workspace-rows;
@@ -510,6 +529,15 @@ slint::slint! {
                         font-size: 12px;
                         horizontal-alignment: right;
                         overflow: elide;
+                    }
+                    // How many models there are, beside the word, on the far edge of
+                    // the row. The engine's number, not a constant: nothing here counts
+                    // anything the engine did not list.
+                    if tab.screen == 5 && root.arena-count-text != "" : Text {
+                        x: 9px; y: 0; height: 38px; width: 22px;
+                        vertical-alignment: center;
+                        text: root.arena-count-text; color: root.screen == tab.screen ? ink : dim;
+                        font-size: 11px; horizontal-alignment: center;
                     }
                     NavMark {
                         // the icon sits on the reading edge: right in Arabic, left in English
@@ -713,11 +741,13 @@ slint::slint! {
                 background: @linear-gradient(90deg, #ffffff00 0%, #ffffff66 22%, #ffffff66 78%, #ffffff00 100%);
             }
             Text {
-                // While the meter is drawn the text gives it the room, so the two never
-                // sit on top of each other however long the draft is.
+                // The placeholder while the field is empty, and the microphone's own state
+                // while it is recording. What is typed is drawn by the field itself, in its own
+                // colour, with its own caret, so this line never draws the draft a second time.
                 x: 14px; y: 12px; width: parent.width - (root.mic-on ? 130px : 80px);
-                text: root.draft != "" ? root.draft : (root.mic-on ? (root.lang == "en" ? "listening…" : "بسمعك…") : (root.lang == "en" ? "Type a message…" : "اكتب رسالة…"));
-                color: root.draft == "" ? root.dim : root.ink;
+                visible: root.draft == "";
+                text: root.mic-on ? (root.lang == "en" ? "listening…" : "بسمعك…") : (root.lang == "en" ? "Type a message…" : "اكتب رسالة…");
+                color: root.dim;
                 font-size: 12px;
                 horizontal-alignment: right;
                 overflow: elide;
@@ -773,12 +803,16 @@ slint::slint! {
                 background: #ff8f8f;
                 animate height { duration: 90ms; }
             }
+            // A real field: a real colour, so the caret it draws is visible, and a press
+            // puts the cursor where the press landed. The transparent field under a mirror
+            // of itself was why typing here felt like nothing was happening.
             TextInput {
                 x: 14px; y: 10px; width: parent.width - 80px; height: 22px;
                 text <=> root.draft;
-                color: transparent;
+                color: root.ink;
                 font-size: 12px;
                 single-line: true;
+                horizontal-alignment: right;
                 accepted => { root.send(root.draft); root.draft = ""; }
             }
         }
@@ -1468,8 +1502,9 @@ slint::slint! {
                 text: root.arena-head; color: root.dim; font-size: 11px; horizontal-alignment: right;
             }
             Text {
-                x: root.col-x + root.col-w - 120px; y: 24px; width: 120px;
-                text: root.lang == "en" ? "Arena" : "الساحة";
+                x: root.col-x + root.col-w - 160px; y: 24px; width: 160px;
+                text: (root.lang == "en" ? "Arena" : "الساحة")
+                    + (root.arena-count-text == "" ? "" : " · " + root.arena-count-text);
                 color: root.ink; font-size: 15px; horizontal-alignment: right;
             }
 
@@ -1499,13 +1534,21 @@ slint::slint! {
                     }
                 }
                 if root.judge-winner != "" : Text {
-                    x: 12px; y: 140px; width: parent.width - 24px;
+                    x: 12px; y: 136px; width: parent.width - 24px;
                     text: root.judge-winner; color: #8fe3a8; font-size: 10px; horizontal-alignment: right;
+                }
+                // Which kind of answer this is: the judge's own decision, or the review
+                // ranking standing in for one. Never the same colour, never the same words.
+                if root.arena-verdict-line != "" : Text {
+                    x: 12px; y: 150px; width: parent.width - 24px; height: 24px;
+                    text: root.arena-verdict-line;
+                    color: root.arena-verdict-real ? #8fe3a8 : #ffcf8a;
+                    font-size: 9px; horizontal-alignment: right; wrap: word-wrap;
                 }
                 // The score table: one line per answer, the engine's average and how many
                 // reviews it came from, in the order the judge ranked them.
                 for row[i] in root.scores : Rectangle {
-                    x: 12px; y: 160px + i * 19px; width: parent.width - 24px; height: 16px;
+                    x: 12px; y: 178px + i * 19px; width: parent.width - 24px; height: 16px;
                     background: transparent;
                     Text {
                         x: 0; y: 1px; width: parent.width - 74px;
@@ -1522,7 +1565,7 @@ slint::slint! {
                     }
                 }
                 if root.scores.length == 0 : Text {
-                    x: 12px; y: 160px; width: parent.width - 24px;
+                    x: 12px; y: 178px; width: parent.width - 24px;
                     text: root.lang == "en" ? "The table fills after the first run." : "الجدول بيتملا بعد أول جولة.";
                     color: #ffffff59; font-size: 10px; horizontal-alignment: right;
                 }
@@ -1545,15 +1588,23 @@ slint::slint! {
                     TouchArea { clicked => { if (root.arena-can-approve) { root.arena-approve(); } } }
                 }
 
-                // The judge's field, with the microphone inside it.
+                // Asking again: a real field, so another question can be put to the arena
+                // without going back to the capsule. Pressing enter sends it as a new round.
                 Rectangle {
                     x: 12px; y: parent.height - 48px; width: parent.width - 24px; height: 32px;
                     border-radius: 16px; background: #ffffff0d;
                     border-width: 1px; border-color: #ffffff1f;
-                    Text {
+                    if root.judge-draft == "" : Text {
                         x: 34px; y: 8px; width: parent.width - 44px;
-                        text: root.lang == "en" ? "ask the judge…" : "اسأل الحكم…";
+                        text: root.lang == "en" ? "ask again…" : "اسأل تاني…";
                         color: root.dim; font-size: 10px; horizontal-alignment: right;
+                    }
+                    TextInput {
+                        x: 34px; y: 6px; width: parent.width - 44px; height: 20px;
+                        text <=> root.judge-draft;
+                        color: root.ink; font-size: 10px; single-line: true;
+                        horizontal-alignment: right;
+                        accepted => { root.arena-run(root.judge-draft); root.judge-draft = ""; }
                     }
                     Rectangle {
                         x: parent.width - 28px; y: 6px; width: 20px; height: 20px;
@@ -1629,33 +1680,10 @@ slint::slint! {
                         text: card.verdict; color: #ffffff6b; font-size: 9px;
                         horizontal-alignment: right; overflow: elide;
                     }
+                    // A press puts the question in the capsule to this model alone, so the
+                    // judge can single one out rather than only compare all of them.
+                    TouchArea { clicked => { root.arena-ask-one(i, root.arena-draft); } }
                 }
-            }
-
-            // The permission, only while the engine has no record of it: his sentence,
-            // in front of him, sent to the same gate the tool uses.
-            if !root.arena-granted : Rectangle {
-                x: root.col-x + 308px; y: parent.height - 148px;
-                width: 330px; height: 34px;
-                border-radius: 17px; background: #0c101680;
-                border-width: 1px; border-color: #ffffff1f;
-                TextInput {
-                    x: 12px; y: 8px; width: parent.width - 24px; height: 18px;
-                    text <=> root.arena-words;
-                    color: root.ink; font-size: 11px; single-line: true;
-                    accepted => { root.arena-grant(root.arena-words); }
-                }
-            }
-            if !root.arena-granted : Rectangle {
-                x: root.col-x + 646px; y: parent.height - 148px; width: 140px; height: 34px;
-                border-radius: 17px; background: #ffffff14;
-                border-width: 1px; border-color: #ffffff26;
-                Text {
-                    x: 0; y: 9px; width: parent.width;
-                    text: root.lang == "en" ? "Allow the arena" : "اسمح للساحة";
-                    color: root.ink; font-size: 11px; horizontal-alignment: center;
-                }
-                TouchArea { clicked => { root.arena-grant(root.arena-words); } }
             }
 
             // The engine's own answer to the last action, and its exact words one tap
@@ -1689,10 +1717,13 @@ slint::slint! {
                     x: 1px; y: 1px; width: parent.width - 2px; height: 1px;
                     background: @linear-gradient(90deg, #ffffff00 0%, #ffffff66 22%, #ffffff66 78%, #ffffff00 100%);
                 }
-                Text {
+                // The words that say what the field is, while it is empty. They are not a
+                // copy of what is typed: the field below draws its own text, in its own
+                // colour, with its own caret.
+                if root.arena-draft == "" : Text {
                     x: 44px; y: 12px; width: parent.width - 96px;
-                    text: root.arena-draft != "" ? root.arena-draft : root.arena-ask;
-                    color: root.arena-draft == "" ? root.dim : root.ink;
+                    text: root.arena-ask;
+                    color: root.dim;
                     font-size: 12px; horizontal-alignment: right; overflow: elide;
                 }
                 // the microphone, inside the pill at its right end
@@ -1707,12 +1738,70 @@ slint::slint! {
                     }
                     TouchArea { clicked => { root.mic(); } }
                 }
+                // A real field: a real colour, so the caret it draws is visible, and a
+                // press anywhere on it puts the cursor where the press landed. The
+                // transparent field under a mirror of itself was why the bar felt dead.
                 TextInput {
                     x: 44px; y: 10px; width: parent.width - 96px; height: 22px;
                     text <=> root.arena-draft;
-                    color: transparent; font-size: 12px; single-line: true;
+                    color: root.ink; font-size: 12px; single-line: true;
+                    horizontal-alignment: right;
                     accepted => { root.arena-run(root.arena-draft); }
                 }
+                // The send: a drawn arrow, and pressing it starts the round with what is
+                // in the field. No press on this page is inert any more.
+                Rectangle {
+                    x: 8px; y: 9px; width: 26px; height: 24px;
+                    border-radius: 12px;
+                    background: root.arena-need-permission ? #4a7ef0d9
+                        : root.arena-draft == "" ? transparent : #ffffff1f;
+                    Path {
+                        x: 6px; y: 4px; width: 14px; height: 16px;
+                        viewbox-width: 14; viewbox-height: 16;
+                        // A key, not an arrow, while the press is the permission.
+                        stroke: root.arena-need-permission || root.arena-draft != "" ? root.ink : root.dim;
+                        stroke-width: 1.5px; fill: transparent;
+                        commands: root.arena-need-permission
+                            ? "M5 8 A3 3 0 1 1 8 11 V14 H11 M8 11 H11"
+                            : "M1 8 H12 M8 3 L13 8 L8 13";
+                    }
+                    TouchArea { clicked => { root.arena-run(root.arena-draft); } }
+                }
+            }
+            // The swap: an icon, not a word, and only when there is a second row of four
+            // behind this one. Swapping is a view over the same run, so an answer already
+            // given stays where it was given.
+            if root.arena-has-more : Rectangle {
+                x: root.col-x + (root.col-w - 520px) / 2 - 46px;
+                y: parent.height - 96px;
+                width: 36px; height: 42px;
+                border-radius: 21px;
+                background: #0c101680;
+                border-width: 1px; border-color: #ffffff1f;
+                Path {
+                    x: 9px; y: 10px; width: 18px; height: 22px;
+                    viewbox-width: 18; viewbox-height: 22;
+                    stroke: root.ink; stroke-width: 1.4px; fill: transparent;
+                    commands: "M3 7 H13 M10 4 L13 7 L10 10 M15 15 H5 M8 12 L5 15 L8 18";
+                }
+                TouchArea { clicked => { root.arena-swap(); } }
+            }
+            // And the whole set: the count itself is the control, so the question can go
+            // to all of them without a second word on the page.
+            if root.arena-has-more : Rectangle {
+                x: root.col-x + (root.col-w - 520px) / 2 - 92px;
+                y: parent.height - 96px;
+                width: 36px; height: 42px;
+                border-radius: 21px;
+                background: #0c101680;
+                border-width: 1px; border-color: #ffffff1f;
+                Text {
+                    x: 0; y: 0; height: parent.height; width: parent.width;
+                    vertical-alignment: center;
+                    text: root.arena-count-text; color: root.ink;
+                    font-size: 12px; horizontal-alignment: center;
+                }
+                TouchArea { clicked => { root.arena-run-all(root.arena-draft); } }
             }
             // the plus, outside the capsule on its right, as the chat's composer has it
             Rectangle {
@@ -2684,6 +2773,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // The two pages that read the person's own disk are proved on a real folder before
     // anyone sees them: PROTO_SELFTEST prints exactly what the page would show, using the
     // same functions the page calls, and opens no window.
+    #[cfg(feature = "frames")]
     if std::env::var("PROTO_SELFTEST").is_ok() {
         let (wrows, wstatus) = workspace_rows();
         println!("WORKSPACE dir: {}", projects_dir().display());
@@ -2749,6 +2839,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // The voice path, driven from a file instead of the microphone: the same POST to the
     // same route, the same branches, asserted in the output. Everything except the
     // driver call is proven here, and the driver call is proven by a real press.
+    #[cfg(feature = "frames")]
     if let Ok(path) = std::env::var("PROTO_VOICE_TEST") {
         let bytes = match std::fs::read(&path) {
             Ok(b) => b,
@@ -2794,13 +2885,20 @@ fn main() -> Result<(), slint::PlatformError> {
     // fill the send path uses, so a frame of an attachment is a frame of the row the app
     // really draws and not of a shape drawn for the picture. One line to stdout says the
     // fixture was used and what it carried.
-    if let Some((path, loaded)) = chat_fixture() {
-        match loaded {
-            Ok(v) => {
-                let n = seed_chat(&rows, &v);
-                println!("chat fixture: {n} message(s) from {path}");
+    //
+    // Behind the `frames` feature, which is off by default: the code below is not compiled
+    // into a release build at all, so the shipped app cannot be made to inject messages by
+    // setting a variable, whatever its value. The frame build asks for it by name.
+    #[cfg(feature = "frames")]
+    {
+        if let Some((path, loaded)) = chat_fixture() {
+            match loaded {
+                Ok(v) => {
+                    let n = seed_chat(&rows, &v);
+                    println!("chat fixture: {n} message(s) from {path}");
+                }
+                Err(why) => println!("chat fixture: {path} could not be used: {why}"),
             }
-            Err(why) => println!("chat fixture: {path} could not be used: {why}"),
         }
     }
 
@@ -3088,51 +3186,117 @@ fn main() -> Result<(), slint::PlatformError> {
     // rather than a cell.
     let run_id: std::sync::Arc<std::sync::Mutex<String>> =
         std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    // Every card the last round produced, in the order the engine ran them, so the swap is
+    // a view over a run that exists and not a second run: an answer already given is never
+    // thrown away by looking at the other four.
+    let all_cards: std::sync::Arc<std::sync::Mutex<Vec<Card>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let page: std::sync::Arc<std::sync::atomic::AtomicBool> =
+        std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // Which round this is. The next one starts from a different order, so a position in
+    // the arena carries no signal about which model it is.
+    let round: std::sync::Arc<std::sync::atomic::AtomicUsize> =
+        std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    // The engine has no permission recorded yet. The next press on the same control is the
+    // permission, and it runs the question it was holding: no press on this page is inert.
+    let need_permission: std::sync::Arc<std::sync::atomic::AtomicBool> =
+        std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
 
     {
         let ui_weak = ui.as_weak();
         let run_id = run_id.clone();
+        let ui_weak_run = ui_weak.clone();
+        let run_id_run = run_id.clone();
+        let all_run = all_cards.clone();
+        let page_run = page.clone();
+        let round_run = round.clone();
+        let need_run = need_permission.clone();
         ui.on_arena_run(move |q: slint::SharedString| {
             let question = q.to_string();
             if question.trim().is_empty() {
                 return;
             }
-            let run_id = run_id.clone();
-            off(ui_weak.clone(), move || ask_arena(&question), move |ui, res| {
-            let (code, run, why) = match res {
-                Ok(v) => v,
-                Err(e) => {
-                    eprintln!("arena: engine did not answer: {e}");
-                    ui.set_arena_status(trf("مش قادر أوصل للمحرّك.".to_string(), "Cannot reach the engine.".to_string()).into());
+            start_round(ui_weak_run.clone(), run_id_run.clone(), all_run.clone(), page_run.clone(),
+                        round_run.clone(), need_run.clone(), question, false);
+        });
+        let ui_weak_all = ui_weak.clone();
+        let run_id_all = run_id.clone();
+        let all_all = all_cards.clone();
+        let page_all = page.clone();
+        let round_all = round.clone();
+        let need_all = need_permission.clone();
+        // The whole set: the same round, sent to every model the engine lists, not only
+        // the four in front of him.
+        ui.on_arena_run_all(move |q: slint::SharedString| {
+            let question = q.to_string();
+            if question.trim().is_empty() {
+                return;
+            }
+            start_round(ui_weak_all.clone(), run_id_all.clone(), all_all.clone(), page_all.clone(),
+                        round_all.clone(), need_all.clone(), question, true);
+        });
+        // One model, one question: the card that was pressed answers it.
+        {
+            let ui_weak = ui.as_weak();
+            let all = all_cards.clone();
+            let page = page.clone();
+            ui.on_arena_ask_one(move |index: i32, q: slint::SharedString| {
+                let question = q.to_string();
+                if question.trim().is_empty() {
+                    if let Some(ui) = ui_weak.upgrade() {
+                        ui.set_arena_status(trf("اكتب السؤال في الكبسولة الأول، وبعدها اضغط الكارت.".to_string(),
+                                                "Write the question in the capsule first, then press the card.".to_string()).into());
+                    }
                     return;
                 }
-            };
-            set_cards(ui, Vec::new());
-            let Some(run) = run else {
-                // One calm sentence for the person; the engine's own words live behind
-                // tr("التفاصيل", "Details") and in the log, never across the middle of the screen.
-                let line = if code == 403 {
-                    tr("الساحة محتاجة إذنك بالتشغيل التلقائي، بكلامك في المحادثة: «شغّل الموافقة تلقائي»", "The arena needs your permission to run on its own. Say it in the chat: «شغل الموافقة تلقائي».").to_string()
-                } else if why.is_empty() {
-                    trf(format!("المحرّك مردّش على الطلب ({code})"), format!("the engine did not answer the request ({code})"))
-                } else {
-                    tr("المحرّك رفض الطلب، والسبب تحت في التفاصيل", "The engine refused the request. The reason is below, in the details.").to_string()
+                let second = page.load(std::sync::atomic::Ordering::Relaxed);
+                let slot = card_slot(index, second);
+                let name = match all.lock() {
+                    Ok(held) => held.get(slot).map(|c| c.name.to_string()).unwrap_or_default(),
+                    Err(_) => String::new(),
                 };
-                ui.set_arena_status(line.into());
-                ui.set_arena_engine(format!("{why} ({code})").into());
-                ui.set_arena_can_approve(false);
-                return;
-            };
-            let id = run.get("run_id").and_then(|x| x.as_str()).unwrap_or("").to_string();
-            if let Ok(mut held) = run_id.lock() {
-                *held = id.clone();
-            }
-            // One function fills the page, whether the run came from the engine or from
-            // a fixture, so the fixture cannot draw a shape the engine never produces.
-            let line = apply_arena(ui, &run);
-            ui.set_arena_status(line.into());
+                if name.is_empty() {
+                    return;
+                }
+                let all = all.clone();
+                let page = page.clone();
+                off(ui_weak.clone(), move || ask_one(&question, &name), move |ui, res| {
+                    match res {
+                        Ok((output, error)) => {
+                            if let Ok(mut held) = all.lock() {
+                                if let Some(card) = held.get_mut(slot) {
+                                    card.output = output.into();
+                                    card.error = error.into();
+                                    card.meta = tr("سؤال للموديل ده لوحده", "asked on its own").into();
+                                }
+                                let cards = held.clone();
+                                push_page(ui, &cards, page.load(std::sync::atomic::Ordering::Relaxed));
+                            }
+                        }
+                        Err(why) => {
+                            ui.set_arena_status(trf(format!("مش قادر أسأل الموديل ده: {why}"),
+                                                    format!("cannot ask that model: {why}")).into());
+                        }
+                    }
+                });
             });
-        });
+        }
+        // The swap: a view over the run that already exists, so nothing given is lost.
+        {
+            let ui_weak = ui.as_weak();
+            let all = all_cards.clone();
+            let page = page.clone();
+            ui.on_arena_swap(move || {
+                let second = !page.load(std::sync::atomic::Ordering::Relaxed);
+                page.store(second, std::sync::atomic::Ordering::Relaxed);
+                let cards = all.lock().map(|g| g.clone()).unwrap_or_default();
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_arena_page_two(second);
+                    push_page(&ui, &cards, second);
+                }
+            });
+        }
+
     }
 
     {
@@ -3192,19 +3356,41 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_weak = ui.as_weak();
         off(ui_weak.clone(), || load_automation().4, |ui, on| { ui.set_arena_granted(on); });
     }
+    // How many models this install has, beside the word الساحة, read from the engine's own
+    // list on a thread of its own. An empty list leaves the count empty rather than a zero.
+    {
+        let ui_weak = ui.as_weak();
+        off(ui_weak, || contestants(8).len(), |ui, n| {
+            ui.set_arena_count_text(if n == 0 { String::new() } else { digits(&format!("{n}")) }.into());
+        });
+    }
     // The screenshot step can point the arena page at a recorded run. Off unless the
     // variable is set, so a real build cannot be affected, and the run it carries goes
     // through the same fill the live path uses, so the fixture cannot draw a shape the
     // engine never produces. One line to stdout says the fixture was used and what it
     // drew, because a frame of a page that silently failed to load would otherwise look
     // exactly like a frame of a page with nothing in it.
+    #[cfg(feature = "frames")]
     if let Some((path, loaded)) = arena_fixture() {
         match loaded {
             Ok(run) => {
                 let line = apply_arena(&ui, &run);
+                // The count and the swap come from the same run the page was filled from,
+                // so a frame of the fixture shows what a live round shows: the whole set,
+                // the four in front, and the count beside the word.
+                if let Some(vm) = ui.get_cards().as_any().downcast_ref::<slint::VecModel<Card>>() {
+                    let drawn: Vec<Card> = (0..vm.row_count()).filter_map(|i| vm.row_data(i)).collect();
+                    if let Ok(mut held) = all_cards.lock() {
+                        *held = drawn.clone();
+                    }
+                    ui.set_arena_count_text(digits(&format!("{}", drawn.len())).into());
+                    ui.set_arena_has_more(drawn.len() > 4);
+                    push_page(&ui, &drawn, false);
+                }
                 let cards = ui.get_cards().row_count();
                 let verdict = if ui.get_arena_can_approve() { "on" } else { "off" };
-                println!("ARENA FIXTURE {path} cards={cards} verdict={verdict}");
+                println!("ARENA FIXTURE {path} cards={cards} verdict={verdict} count={}",
+                         ui.get_arena_count_text());
                 ui.set_arena_status(line.into());
             }
             Err(why) => {
@@ -3798,6 +3984,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // Settings page, which is otherwise a page you can only reach with a mouse. The three
     // loads are exactly the ones the rail's own click runs, so the page is not photographed
     // empty and the picture shows the row as a person would find it.
+    #[cfg(feature = "frames")]
     if let Ok(screen) = std::env::var("PROTO_SCREEN") {
         if let Ok(n) = screen.trim().parse::<i32>() {
             ui.set_screen(n);
@@ -3859,6 +4046,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // apply_prefs ran once, before the window existed. Running it again here asked
     // for the size a second time, after the window was on screen and through a
     // different path; the second request is what the desktop actually honoured.
+    #[cfg(feature = "frames")]
     if std::env::var("PROTO_DUMP_SIZE").is_ok() {
         let size = ui.window().size();
         eprintln!(
@@ -4100,6 +4288,8 @@ struct ArenaView {
     judge_reasons: String,
     judge_winner: String,
     can_approve: bool,
+    verdict_real: bool,
+    verdict_line: String,
     engine: String,
     status_line: String,
 }
@@ -4142,7 +4332,7 @@ fn arena_view(run: &serde_json::Value) -> ArenaView {
                 error: error.into(),
                 badge: letter.into(),
                 tone: i as i32,
-                order: digits(&format!("{}", total.saturating_sub(i))).into(),
+                order: digits(&format!("{}", i + 1)).into(),
                 meta: meta.into(),
                 verdict: match avg {
                     Some(v) => format!("{} {:.1}", tr("الحكم:", "verdict:"), v),
@@ -4157,14 +4347,27 @@ fn arena_view(run: &serde_json::Value) -> ArenaView {
     let rounds = arena.and_then(|a| a.get("calls")).and_then(|x| x.as_i64()).unwrap_or(0);
     let reasons = arena.and_then(|a| a.pointer("/judge/reasons")).and_then(|x| x.as_str()).unwrap_or("");
     let winner = arena.and_then(|a| a.pointer("/judge/winner")).and_then(|x| x.as_str()).unwrap_or("");
+    // A judge that replied with prose instead of the JSON it was asked for leaves the
+    // ranking to the reviews, and the engine says so in its own sentence. The page must
+    // not present that as a decision: the two are different answers and he reads this.
+    let fell_back = reasons.contains("not parseable") || reasons.trim().is_empty() || winner.trim().is_empty();
     let n = cards.len();
     let status = run.get("status").and_then(|x| x.as_str()).unwrap_or("");
     let id = run.get("run_id").and_then(|x| x.as_str()).unwrap_or("");
     let counts = format!("{} {} · {} {}",
                          digits(&format!("{n}")), tr("إجابات", "answers"),
                          digits(&format!("{rounds}")), tr("جولات", "rounds"));
+    // Where each model sits in this run, as a number the judge and the page both use.
+    let order: Vec<String> = run.get("models").and_then(|x| x.as_array()).cloned().unwrap_or_default()
+        .iter().map(|m| m.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string()).collect();
+    let number_of = |name: &str| -> String {
+        match order.iter().position(|m| m == name) {
+            Some(i) => digits(&format!("{}", i + 1)),
+            None => "—".to_string(),
+        }
+    };
     ArenaView {
-        scores: score_rows(&table),
+        scores: score_rows(&table, &number_of),
         head: counts.clone(),
         judge_state: if reasons.trim().is_empty() { tr("لسه", "nothing yet") } else { tr("موجود", "present") }.to_string(),
         judge_head: format!("{counts}:"),
@@ -4173,9 +4376,17 @@ fn arena_view(run: &serde_json::Value) -> ArenaView {
                "The judge compares the answers and gives its reasons. With no clear reason, it says so and names no winner.").to_string()
         } else { reasons.to_string() },
         judge_winner: if winner.trim().is_empty() { String::new() }
-            else { format!("{}: {}", tr("الأقرب للفوز", "closest to winning"), winner) },
+            else { format!("{}: {}", tr("الأقرب للفوز", "closest to winning"), number_of(winner)) },
         // The verdict is offered only while a run is waiting for it.
         can_approve: n > 0 && status == "awaiting_approval",
+        verdict_real: !fell_back,
+        verdict_line: if n == 0 { String::new() }
+            else if fell_back {
+                tr("الحكم مردّش قرار، والترتيب ده جه من المراجعات مش منه.",
+                   "The judge gave no decision; this ranking came from the reviews, not from it.").to_string()
+            } else {
+                tr("الحكم قرر بنفسه، والقرار فوق.", "The judge decided itself; the decision is above.").to_string()
+            },
         engine: format!("{id} · status={status} · {n}"),
         status_line: trf(format!("{n} إجابات من المحرّك · الحالة: {status}"),
                          format!("{n} answers from the engine · state: {status}")),
@@ -4204,6 +4415,8 @@ fn apply_arena(ui: &AppWindow, run: &serde_json::Value) -> String {
     ui.set_judge_winner(v.judge_winner.into());
     ui.set_arena_engine(v.engine.into());
     ui.set_arena_can_approve(v.can_approve && drawn > 0);
+    ui.set_arena_verdict_real(v.verdict_real);
+    ui.set_arena_verdict_line(v.verdict_line.into());
     let status = run.get("status").and_then(|x| x.as_str()).unwrap_or("");
     trf(format!("{drawn} إجابات من المحرّك · الحالة: {status}"),
         format!("{drawn} answers from the engine · state: {status}"))
@@ -4212,6 +4425,7 @@ fn apply_arena(ui: &AppWindow, run: &serde_json::Value) -> String {
 /// The transcript the screenshot step points at, when it points at one. Read from the
 /// same kind of file the arena page takes: a JSON object with a `messages` array, each
 /// message a person's own (`mine`) or the app's, with the paths of the files it carried.
+#[cfg(feature = "frames")]
 fn chat_fixture() -> Option<(String, Result<serde_json::Value, String>)> {
     let path = std::env::var("PROTO_CHAT_FIXTURE").ok()?;
     let read = std::fs::read_to_string(&path)
@@ -4223,6 +4437,7 @@ fn chat_fixture() -> Option<(String, Result<serde_json::Value, String>)> {
 /// Puts the fixture's messages into the transcript and answers how many went in. Every
 /// message is filled the way `on_send` fills one, files and all, so a frame of this shows
 /// the row the app really draws.
+#[cfg(feature = "frames")]
 fn seed_chat(rows: &std::rc::Rc<slint::VecModel<Msg>>, v: &serde_json::Value) -> usize {
     let list = v.get("messages").and_then(|x| x.as_array()).cloned().unwrap_or_default();
     let mut n = 0;
@@ -4278,6 +4493,7 @@ fn run_of(value: &serde_json::Value) -> Result<serde_json::Value, String> {
     }
 }
 
+#[cfg(feature = "frames")]
 fn arena_fixture() -> Option<(String, Result<serde_json::Value, String>)> {
     let path = std::env::var("PROTO_ARENA_FIXTURE").unwrap_or_default();
     if path.trim().is_empty() {
@@ -4288,13 +4504,15 @@ fn arena_fixture() -> Option<(String, Result<serde_json::Value, String>)> {
 
 /// The judge's table, in the engine's own ranking order: the review average decides,
 /// and a row with no average yet sits after the ones that have one.
-fn score_rows(table: &[serde_json::Value]) -> Vec<ScoreRow> {
+fn score_rows(table: &[serde_json::Value], number_of: &dyn Fn(&str) -> String) -> Vec<ScoreRow> {
     let mut rows: Vec<(f64, ScoreRow)> = table.iter().map(|r| {
-        let name = r.get("model").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let name = r.get("model").and_then(|x| x.as_str()).unwrap_or("");
         let avg = r.get("review_average").and_then(|x| x.as_f64());
         let got = r.get("reviews_received").and_then(|x| x.as_i64()).unwrap_or(0);
         (avg.unwrap_or(-1.0), ScoreRow {
-            name: name.into(),
+            // The number of the answer, not the name of the model: this is the judge's own
+            // view of the run, and the judge never learns which model wrote an answer.
+            name: number_of(name).into(),
             avg: match avg { Some(v) => format!("{v:.1}"), None => tr("—", "—").to_string() }.into(),
             got: digits(&format!("{got}")).into(),
         })
@@ -4626,7 +4844,7 @@ fn http_with_timeout(method: &str, path: &str, body: Option<&serde_json::Value>,
 
 /// The contestants are the providers the engine itself lists, one model each.
 /// Nothing is invented here: an empty list means the screen says so.
-fn contestants() -> Vec<serde_json::Value> {
+fn contestants(limit: usize) -> Vec<serde_json::Value> {
     let mut out = Vec::new();
     let Ok((code, providers)) = http("GET", "/v1/providers", None) else { return out };
     if code != 200 {
@@ -4651,7 +4869,9 @@ fn contestants() -> Vec<serde_json::Value> {
             .and_then(|x| x.as_array())
             .cloned()
             .unwrap_or_default();
-        for m in list.into_iter().take(2) {
+        // Up to four from one provider, so eight is reachable on an install with two
+        // providers and still comes from what the engine lists rather than from a guess.
+        for m in list.into_iter().take(4) {
             let mid = m.get("id").and_then(|x| x.as_str()).or_else(|| m.as_str()).unwrap_or("");
             if mid.is_empty() {
                 continue;
@@ -4663,7 +4883,7 @@ fn contestants() -> Vec<serde_json::Value> {
         // The reference's page carries five cards, and the arena's own count is what
         // the engine is asked for: a page that shows two when the engine can run five
         // is the shell deciding something the engine owns.
-        if out.len() >= 5 {
+        if out.len() >= limit {
             break;
         }
     }
@@ -4671,8 +4891,142 @@ fn contestants() -> Vec<serde_json::Value> {
     out
 }
 
-fn ask_arena(question: &str) -> Result<(u16, Option<serde_json::Value>, String), String> {
-    let models = contestants();
+/// The models this round asks, in the order it asks them: the four in front, and the
+/// whole set. The order turns by one each round, so the same model is not always the
+/// first card the judge reads.
+fn round_models(round: usize) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
+    let all = turn_order(contestants(8), round);
+    let visible = all.iter().take(4).cloned().collect();
+    (visible, all)
+}
+
+/// The order this round asks in: the list turned by one each round, so the model that was
+/// first last time is not first again. Position carries no signal about which model it is.
+fn turn_order(mut list: Vec<serde_json::Value>, round: usize) -> Vec<serde_json::Value> {
+    if !list.is_empty() {
+        let turn = round % list.len();
+        list.rotate_left(turn);
+    }
+    list
+}
+
+/// Draws the row of four that is in front: the first four, or the ones behind them.
+fn push_page(ui: &AppWindow, all: &[Card], second: bool) {
+    set_cards(ui, page_slice(all, second));
+}
+
+/// Which card a press landed on: the one in front, or the one behind the swap. The page
+/// shows four at a time, so a press on the first card of the second row is the fifth card
+/// of the run, not the first.
+fn card_slot(index: i32, second: bool) -> usize {
+    index.max(0) as usize + if second { 4 } else { 0 }
+}
+
+/// The four that are in front: the first four, or the ones behind them. Never more than
+/// four on the page, and never a card that was not run.
+fn page_slice(all: &[Card], second: bool) -> Vec<Card> {
+    let from = if second { all.len().min(4) } else { 0 };
+    let to = if second { all.len().min(8) } else { all.len().min(4) };
+    all[from..to].to_vec()
+}
+
+/// One round of the arena, from the press to the cards. `whole` sends the question to every
+/// model the engine lists; otherwise it goes to the four in front. A refusal from the engine
+/// for want of permission is not silence: it leaves the page in a state where the same
+/// control records the permission and runs the question it was holding.
+fn start_round(ui_weak: slint::Weak<AppWindow>, run_id: std::sync::Arc<std::sync::Mutex<String>>,
+               all_cards: std::sync::Arc<std::sync::Mutex<Vec<Card>>>,
+               page: std::sync::Arc<std::sync::atomic::AtomicBool>,
+               round: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+               need: std::sync::Arc<std::sync::atomic::AtomicBool>,
+               question: String, whole: bool) {
+    let round_for_work = round.clone();
+    off(ui_weak, move || {
+        let (visible, everything) = round_models(round_for_work.load(std::sync::atomic::Ordering::Relaxed));
+        let total = everything.len();
+        let ask = if whole { everything.clone() } else { visible.clone() };
+        if need.load(std::sync::atomic::Ordering::Relaxed) {
+            let words = tr("شغل الموافقة تلقائي", "run the approval automatically").to_string();
+            let granted = matches!(http("POST", "/v1/permissions/grant",
+                                        Some(&serde_json::json!({ "words": words }))),
+                                   Ok((200, _)));
+            if !granted {
+                return (0, None, String::new(), true, total);
+            }
+        }
+        match ask_arena(&question, ask) {
+            Ok((code, run, why)) => (code, run, why, false, total),
+            Err(e) => (0, None, e, false, total),
+        }
+    }, move |ui, res| {
+        let (code, run, why, refused, total) = res;
+        ui.set_arena_need_permission(code == 403 && !refused);
+        // The number beside الساحة is how many models the engine lists, not how many
+        // answered: a round of four on an install of eight still says eight.
+        ui.set_arena_count_text(digits(&format!("{total}")).into());
+        if refused {
+            ui.set_arena_status(trf("المحرّك مردّش على الإذن، والسبب في التفاصيل".to_string(),
+                                    "the engine did not record the permission; the reason is in the details".to_string()).into());
+            return;
+        }
+        let Some(run) = run else {
+            let line = if code == 403 {
+                tr("المحرّك محتاج إذنك مرة واحدة. اضغط الإرسال تاني وهيوافق ويشتغل.", "The engine needs your permission once. Press send again and it will allow it and run.").to_string()
+            } else if why.is_empty() {
+                trf(format!("المحرّك مردّش على الطلب ({code})"), format!("the engine did not answer the request ({code})"))
+            } else {
+                tr("المحرّك رفض الطلب، والسبب تحت في التفاصيل", "The engine refused the request. The reason is below, in the details.").to_string()
+            };
+            ui.set_arena_status(line.into());
+            ui.set_arena_engine(format!("{why} ({code})").into());
+            ui.set_arena_can_approve(false);
+            return;
+        };
+        ui.set_arena_need_permission(false);
+        let id = run.get("run_id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        if let Ok(mut held) = run_id.lock() {
+            *held = id.clone();
+        }
+        let line = apply_arena(ui, &run);
+        // The four in front come from what was drawn, so the page cannot claim a model it
+        // did not run, and the count beside الساحة is the engine's own list.
+        if let Some(vm) = ui.get_cards().as_any().downcast_ref::<slint::VecModel<Card>>() {
+            let drawn: Vec<Card> = (0..vm.row_count()).filter_map(|i| vm.row_data(i)).collect();
+            if let Ok(mut held) = all_cards.lock() {
+                *held = drawn.clone();
+            }
+            page.store(false, std::sync::atomic::Ordering::Relaxed);
+            ui.set_arena_page_two(false);
+            push_page(ui, &drawn, false);
+            ui.set_arena_has_more(drawn.len() > 4);
+        }
+        round.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        ui.set_arena_status(line.into());
+    });
+}
+
+/// One question to one model, for the card that was pressed. Not an arena run: a single
+/// answer, in the card it belongs to, so the judge can single a model out instead of only
+/// comparing the whole set.
+fn ask_one(question: &str, name: &str) -> Result<(String, String), String> {
+    let spec = contestants(8).into_iter()
+        .find(|m| m.get("name").and_then(|x| x.as_str()) == Some(name))
+        .ok_or_else(|| tr("الموديل ده مش في قايمة المحرّك دلوقتي", "that model is not in the engine's list now").to_string())?;
+    let body = serde_json::json!({ "request": question, "models": [spec],
+                                   "messages": [{ "role": "user", "content": question }] });
+    let (code, v) = http("POST", "/v1/runs", Some(&body))?;
+    if code != 200 {
+        let why = v.as_ref().and_then(|x| x.get("error")).and_then(|e| e.get("message"))
+            .and_then(|x| x.as_str()).unwrap_or("").to_string();
+        return Err(if why.is_empty() { format!("({code})") } else { format!("{why} ({code})") });
+    }
+    let m = v.as_ref().and_then(|x| x.get("run")).and_then(|r| r.get("models"))
+        .and_then(|x| x.as_array()).and_then(|a| a.first()).cloned().unwrap_or_default();
+    Ok((m.get("output").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        m.get("error").and_then(|x| x.as_str()).unwrap_or("").to_string()))
+}
+
+fn ask_arena(question: &str, models: Vec<serde_json::Value>) -> Result<(u16, Option<serde_json::Value>, String), String> {
     if models.is_empty() {
         return Ok((0, None, tr("مفيش مزوّد متأكد على المحرّك، فمفيش متسابقين", "no provider is confirmed on the engine, so there is nothing to compete").into()));
     }
@@ -5254,6 +5608,116 @@ fn local_model() -> (String, String) {
         _ => tr("الموديل هيتحمّل من هنا لما تجهزه", "the model downloads from here when you prepare it").to_string(),
     };
     (line, url)
+}
+
+#[cfg(test)]
+mod arena_round_tests {
+    use super::*;
+
+    fn a_card(name: &str) -> Card {
+        Card { name: name.into(), output: "".into(), error: "".into(), badge: "".into(), tone: 0,
+               order: "".into(), meta: "".into(), verdict: "".into(), h: 56, full_h: 56 }
+    }
+
+    fn eight() -> Vec<Card> {
+        (1..=8).map(|i| a_card(&format!("m{i}"))).collect()
+    }
+
+    #[test]
+    fn the_page_shows_four_and_the_other_four_sit_behind_the_swap() {
+        let all = eight();
+        let front: Vec<String> = page_slice(&all, false).iter().map(|c| c.name.to_string()).collect();
+        let behind: Vec<String> = page_slice(&all, true).iter().map(|c| c.name.to_string()).collect();
+        assert_eq!(front, ["m1", "m2", "m3", "m4"]);
+        assert_eq!(behind, ["m5", "m6", "m7", "m8"]);
+    }
+
+    #[test]
+    fn a_round_of_five_shows_four_and_puts_the_fifth_behind_the_swap() {
+        let all: Vec<Card> = (1..=5).map(|i| a_card(&format!("m{i}"))).collect();
+        assert_eq!(page_slice(&all, false).len(), 4);
+        assert_eq!(page_slice(&all, true).len(), 1, "the fifth card has somewhere to go");
+        assert_eq!(page_slice(&all, true)[0].name, "m5");
+    }
+
+    #[test]
+    fn swapping_never_changes_a_card_it_only_changes_which_four_are_in_front() {
+        let all = eight();
+        let before = all.clone();
+        let _ = page_slice(&all, true);
+        let _ = page_slice(&all, false);
+        assert_eq!(all.len(), before.len());
+        assert_eq!(all[0].name, before[0].name);
+    }
+
+    #[test]
+    fn the_order_turns_by_one_each_round_so_no_model_keeps_first_place() {
+        let list: Vec<serde_json::Value> = (1..=8).map(|i| serde_json::json!({"name": format!("m{i}")})).collect();
+        let names = |v: &Vec<serde_json::Value>| -> Vec<String> {
+            v.iter().map(|m| m["name"].as_str().unwrap_or("").to_string()).collect()
+        };
+        assert_eq!(names(&turn_order(list.clone(), 0))[0], "m1");
+        assert_eq!(names(&turn_order(list.clone(), 1))[0], "m2");
+        assert_eq!(names(&turn_order(list.clone(), 3))[0], "m4");
+        assert_eq!(names(&turn_order(list.clone(), 8))[0], "m1", "it comes round again");
+        // Nothing is lost or duplicated by turning it.
+        let mut sorted = names(&turn_order(list, 5));
+        sorted.sort();
+        assert_eq!(sorted, ["m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8"]);
+    }
+
+    #[test]
+    fn a_press_on_a_card_asks_the_model_whose_card_it_is() {
+        assert_eq!(card_slot(0, false), 0);
+        assert_eq!(card_slot(3, false), 3);
+        assert_eq!(card_slot(0, true), 4, "the first card behind the swap is the fifth model");
+        assert_eq!(card_slot(3, true), 7);
+        assert_eq!(card_slot(-1, false), 0, "a press that arrives out of range does not panic");
+    }
+
+    #[test]
+    fn the_judge_view_numbers_the_answers_and_never_names_the_models() {
+        let run = serde_json::json!({
+            "run_id": "run-3", "status": "awaiting_approval",
+            "models": [{"name": "P1/a", "output": "one", "error": ""},
+                       {"name": "P2/b", "output": "two", "error": ""}],
+            "table": [{"model": "P1/a", "review_average": 9.0, "reviews_received": 4},
+                      {"model": "P2/b", "review_average": 6.5, "reviews_received": 4}],
+            "arena": {"calls": 6, "judge": {"winner": "P1/a", "reasons": "واضحة."}}
+        });
+        let v = arena_view(&run);
+        let names: Vec<String> = v.scores.iter().map(|r| r.name.to_string()).collect();
+        assert_eq!(names, ["١", "٢"], "the table is numbers, in the judge's own order");
+        assert!(v.judge_winner.contains("١"), "{}", v.judge_winner);
+        assert!(!v.judge_winner.contains("P1/a"), "{}", v.judge_winner);
+    }
+
+    #[test]
+    fn a_judge_that_answered_in_prose_is_not_drawn_as_a_decision() {
+        let run = serde_json::json!({
+            "run_id": "run-1", "status": "awaiting_approval",
+            "models": [{"name": "P1/a", "output": "one", "error": ""}],
+            "table": [],
+            "arena": {"calls": 3, "judge": {"winner": "P1/a",
+                "reasons": "judge reply was not parseable JSON; the review ranking decided it"}}
+        });
+        let v = arena_view(&run);
+        assert!(!v.verdict_real, "a fallback must not read as the judge deciding");
+        assert!(v.verdict_line.contains("المراجعات"), "{}", v.verdict_line);
+    }
+
+    #[test]
+    fn a_judge_that_decided_is_drawn_as_a_decision() {
+        let run = serde_json::json!({
+            "run_id": "run-2", "status": "awaiting_approval",
+            "models": [{"name": "P1/a", "output": "one", "error": ""}],
+            "table": [],
+            "arena": {"calls": 3, "judge": {"winner": "P1/a", "reasons": "أربع إجابات اتفقت."}}
+        });
+        let v = arena_view(&run);
+        assert!(v.verdict_real);
+        assert!(v.verdict_line.contains("قرر"), "{}", v.verdict_line);
+    }
 }
 
 #[cfg(test)]
