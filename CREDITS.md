@@ -92,9 +92,11 @@ found, in summary, so this file does not read as if the shipped side were empty:
 - 50 Python packages from `engine/requirements-lock-win.txt`. All permissive except certifi and fqdn,
   which are MPL-2.0 (file-level, unmodified, notices ship in their `dist-info`). Every one of the 50
   ships its licence text.
-- Two Rust interfaces: `continuum-shell.exe` (iced, 540 crates) and `continuum-ui.exe` (Slint, 576
-  crates), 757 distinct crates, all permissive except the Slint family, which is why the project is
-  GPL-3.0. No crate licence text ships: the binaries are stripped and there is no LICENSES folder.
+- One Rust interface ships: `continuum-ui.exe` (Slint, 576 crates), all permissive except the Slint
+  family, which is why the project is GPL-3.0. The earlier interface (`continuum-shell.exe`, iced,
+  540 crates) is still in the source repository but is no longer built into or shipped with this
+  installer, so it is not part of this list. No crate licence text ships: the binary is stripped and
+  there is no LICENSES folder.
 - Inno Setup 6.7.0 as the installer engine, and the three MSVC runtime DLLs beside the exe.
 
 The full table, package by package with version and copyright line, is attached to the installer

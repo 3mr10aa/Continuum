@@ -44,7 +44,7 @@ OutputDir=..\out
 OutputBaseFilename=Continuum-Setup-{#AppVersion}
 SetupIconFile=..\shell\icon-c.ico
 UninstallDisplayName={#AppName}
-UninstallDisplayIcon={app}\shell\continuum-shell.exe
+UninstallDisplayIcon={app}\shell\continuum-ui.exe
 Uninstallable=yes
 Compression=lzma2/max
 SolidCompression=yes
@@ -135,9 +135,9 @@ Name: "{app}\updates"
 
 [Icons]
 ; Both shortcuts are created without a question: the app is installed to be opened.
-Name: "{group}\{#AppName}"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\{#AppExe}"""; WorkingDir: "{app}"; IconFilename: "{app}\shell\continuum-shell.exe"; Comment: "Open {#AppName}"
+Name: "{group}\{#AppName}"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\{#AppExe}"""; WorkingDir: "{app}"; IconFilename: "{app}\shell\continuum-ui.exe"; Comment: "Open {#AppName}"
 Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#AppName}"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\{#AppExe}"""; WorkingDir: "{app}"; IconFilename: "{app}\shell\continuum-shell.exe"; Comment: "Open {#AppName}"
+Name: "{autodesktop}\{#AppName}"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\{#AppExe}"""; WorkingDir: "{app}"; IconFilename: "{app}\shell\continuum-ui.exe"; Comment: "Open {#AppName}"
 
 [Run]
 ; Opening the app right after a manual install is the last step of the wizard. skipifsilent

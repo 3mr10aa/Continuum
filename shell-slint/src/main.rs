@@ -465,11 +465,6 @@ slint::slint! {
         callback pick_model(string, string, string, string, string);
         in-out property <bool> auto-on: false;
         in property <string> auto-revoke-status;
-        // Which interface the launcher opens next. One word in the app's data folder,
-        // beside the prefs: this build carries both interfaces and the launcher acts on it.
-        in-out property <string> ui-choice: "slint";
-        in-out property <string> ui-note;
-        callback ui_pick(string);
         callback lang_pick(string);
         in-out property <string> arena-draft;
         in-out property <string> judge-draft;
@@ -1241,49 +1236,10 @@ slint::slint! {
                         }
                     }
 
-                    // ---- which interface opens next: this build carries both ----
-                    Rectangle {
-                        border-radius: 12px; background: #0c1016a8;
-                        border-width: 1px; border-color: #ffffff1f;
-                        VerticalLayout {
-                            padding-left: 12px; padding-right: 12px;
-                            padding-top: 10px; padding-bottom: 10px;
-                            spacing: 8px;
-                            alignment: start;
-                            Text {
-                                text: root.lang == "en" ? "Interface" : "الواجهة"; color: root.ink; font-size: 12px; horizontal-alignment: right;
-                            }
-                            Text {
-                                text: root.lang == "en"
-                                    ? "Takes effect when you close the app and open it again."
-                                    : "يتغيّر لما تقفل البرنامج وتفتحه تاني.";
-                                color: root.dim; font-size: 11px; horizontal-alignment: right; wrap: word-wrap;
-                            }
-                            HorizontalLayout {
-                                spacing: 8px;
-                                alignment: start;
-                                Rectangle {
-                                    width: 84px; height: 24px; border-radius: 12px;
-                                    background: root.ui-choice == "slint" ? #ffffff1f : transparent;
-                                    border-width: 1px; border-color: #ffffff26;
-                                    Text { x: 0; y: 5px; width: parent.width; text: root.lang == "en" ? "Slint" : "سليت"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
-                                    TouchArea { clicked => { root.ui_pick("slint"); } }
-                                }
-                                Rectangle {
-                                    width: 84px; height: 24px; border-radius: 12px;
-                                    background: root.ui-choice == "iced" ? #ffffff1f : transparent;
-                                    border-width: 1px; border-color: #ffffff26;
-                                    Text { x: 0; y: 5px; width: parent.width; text: root.lang == "en" ? "Iced" : "آيسد"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
-                                    TouchArea { clicked => { root.ui_pick("iced"); } }
-                                }
-                                Text {
-                                    text: root.ui-note; color: root.dim; font-size: 10px;
-                                    horizontal-alignment: right; vertical-alignment: center;
-                                    overflow: elide; horizontal-stretch: 1;
-                                }
-                            }
-                        }
-                    }
+                    // The interface switch is gone with the second interface: one window
+                    // ships, so there is nothing to choose and a control that offered a
+                    // choice would be offering a file that is not in the install.
+
                 }
             }
         }
@@ -2266,21 +2222,6 @@ fn work_area() -> Option<(i64, i64, i64, i64)> {
 /// The size the layout was drawn for, used when the prefs file names none.
 const DRAWN_W: i64 = 1600;
 const DRAWN_H: i64 = 1000;
-
-/// Which interface the launcher opens next: one word in the app's data folder, beside the
-/// prefs. This build carries both interfaces, and the launcher is what acts on it.
-fn ui_choice_path() -> std::path::PathBuf {
-    let prefs = std::env::var("PROTO_PREFS").unwrap_or_default();
-    std::path::Path::new(&prefs).with_file_name("ui.txt")
-}
-
-fn ui_choice() -> String {
-    std::fs::read_to_string(ui_choice_path())
-        .map(|s| s.trim().to_lowercase())
-        .ok()
-        .filter(|s| s == "slint" || s == "iced")
-        .unwrap_or_else(|| "slint".to_string())
-}
 
 fn apply_prefs(ui: &AppWindow) {
     let path = std::env::var("PROTO_PREFS").unwrap_or_default();
@@ -4750,7 +4691,6 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // The interface choice: one word in the data folder, read by the launcher when the app
     // starts. Written here so a person can go back to the older interface from Settings.
-    ui.set_ui_choice(ui_choice().into());
     {
         // The language takes effect at once and is remembered in this shell's own key.
         let ui_weak = ui.as_weak();
@@ -4761,28 +4701,6 @@ fn main() -> Result<(), slint::PlatformError> {
             LANG_EN.store(lang == "en", std::sync::atomic::Ordering::Relaxed);
             if let Some(ui) = ui_weak.upgrade() {
                 ui.set_lang(lang.into());
-            }
-        });
-    }
-    {
-        let ui_weak = ui.as_weak();
-        ui.on_ui_pick(move |v: slint::SharedString| {
-            let said = match std::fs::write(ui_choice_path(), format!("{v}\n")) {
-                Ok(()) => trf(
-                    "الواجهة اتسجّلت — اقفل البرنامج وافتحه تاني".to_string(),
-                    "interface saved — close the app and open it again".to_string(),
-                ),
-                Err(e) => format!(
-                    "{} {e}",
-                    trf(
-                        "مش قادر أكتب الإعداد:".to_string(),
-                        "could not write the setting:".to_string()
-                    )
-                ),
-            };
-            if let Some(ui) = ui_weak.upgrade() {
-                ui.set_ui_choice(v);
-                ui.set_ui_note(said.into());
             }
         });
     }

@@ -199,18 +199,18 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $required = @('installer/continuum.iss','installer/sign-manifest.py','package/launcher.ps1',
                         'package/update.ps1','package/Continuum.bat','package/Continuum.vbs',
-                        'shell/Cargo.toml','shell-slint/Cargo.toml','engine/requirements-lock-win.txt')
+                        'shell-slint/Cargo.toml','engine/requirements-lock-win.txt')
           foreach ($r in $required) { if (-not (Test-Path $r)) { throw "the tree is missing $r" } }
 
           # One version, one place. The shell's package version is what the window shows,
           # what the installer is named after, what version.txt carries and what the update
           # feed compares, so a release is a change to this line and nothing else.
-          $cargo = Get-Content 'shell/Cargo.toml' -Raw
+          $cargo = Get-Content 'shell-slint/Cargo.toml' -Raw
           $m = [regex]::Match($cargo, '(?ms)^\[package\].*?^name\s*=\s*"([^"]+)"')
-          if (-not $m.Success) { throw "shell/Cargo.toml has no [package] name" }
+          if (-not $m.Success) { throw "shell-slint/Cargo.toml has no [package] name" }
           $bin = $m.Groups[1].Value
           $v = [regex]::Match($cargo, '(?ms)^\[package\].*?^version\s*=\s*"([^"]+)"')
-          if (-not $v.Success) { throw "shell/Cargo.toml has no [package] version" }
+          if (-not $v.Success) { throw "shell-slint/Cargo.toml has no [package] version" }
           $ver = $v.Groups[1].Value
           if ($ver -notmatch '^\d+\.\d+\.\d+$') { throw "the version '$ver' is not three numbers; the updater compares versions" }
 
@@ -234,11 +234,14 @@ jobs:
                     Select-Object -ExpandProperty Name
           if (-not ($pkgs -contains 'continuum_mcp')) { throw "engine/ has no continuum_mcp package" }
 
-          # One catalogue, two halves: the Keys page embeds shell/providers.compile.json and
-          # the engine serves engine/continuum_mcp/data/providers.json over /v1/providers.
-          # This reports whether the two agree. It does not stop the installer build, because
-          # the installer neither creates nor repairs that disagreement - but a tree that
-          # ships two counts is a defect, and it is written into the run's summary by name.
+          # One catalogue. The shipped window has no provider table of its own any more: it
+          # asks the engine for the list (/v1/providers), so the table that reaches a person
+          # is engine/continuum_mcp/data/providers.json. This step still proves two things
+          # about that table: every URL field in it is a URL, and it has not drifted from the
+          # compile-time copy that the older crate in the repository still carries (that copy
+          # is no longer built into anything). It does not stop the installer build, because
+          # the installer neither creates nor repairs a disagreement; the result goes into the
+          # run's summary by name.
           Push-Location shell
           try {
             $env:CONTINUUM_PROVIDERS = '../engine/continuum_mcp/data/providers.json'
@@ -250,14 +253,13 @@ jobs:
           }
           $report | ForEach-Object { Write-Host $_ }
           if ($providersAgree) {
-            "providers: the Keys page and the engine agree" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            "providers: the engine's table is well-formed and matches the retired copy" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           } else {
-            Write-Host "::warning::the Keys page and the engine carry different provider tables; this build does not change that"
+            Write-Host "::warning::the engine's provider table and the retired compile-time copy differ; the shipped app reads only the engine's"
             @("providers: THE TWO HALVES DISAGREE - this build does not change that", '', '```', ($report | Out-String).Trim(), '```') |
               Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           }
 
-          "CONTINUUM_BIN=$bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "CONTINUUM_VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "CONTINUUM_PKGS=$($pkgs -join ',')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "preflight: version=$ver binary=$bin packages=$($pkgs -join ',')"
@@ -275,10 +277,6 @@ jobs:
           workspaces: |
             shell
             shell-slint
-
-      - name: Build the shell (release, MSVC)
-        working-directory: shell
-        run: cargo build --release --locked
 
       - name: Build the second interface (release, MSVC)
         # The frame hooks are behind a cargo feature now: PROTO_CHAT_FIXTURE, PROTO_ARENA_FIXTURE
@@ -304,17 +302,15 @@ jobs:
           cargo build --release --locked @features
           if ($LASTEXITCODE -ne 0) { throw "the second interface did not build (exit $LASTEXITCODE)" }
 
-      - name: Both Rust test suites
-        # Fifty tests live in these two crates and nothing in this pipeline has ever run them.
-        # They run here, on the build that just compiled the code, and a failure stops the run
-        # before an installer exists.
+      - name: The Rust test suite
+        # The tests of the crate that ships run here, on the build that just compiled the code,
+        # and a failure stops the run before an installer exists.
         #
-        # One exception, named and counted rather than skipped: the geometry builder in the older
-        # iced interface produces 290 triangles for the sample plan where its reference says 288.
-        # That code is byte-identical to the released tree and predates every change in this
-        # build, and the test had never run here before tonight. It is allowed to fail and every
-        # other failure in either crate is not; the run says which case it took, in the summary
-        # and in the release notes, so the defect is on the record rather than in a log.
+        # What changed with one interface: the older crate's ten tests no longer run, because
+        # the crate is no longer built. That retires the exception this step used to carry - the
+        # geometry builder in the older interface produced 290 triangles where its reference says
+        # 288 - along with the code it was about. The equivalent test in the crate that ships
+        # passes here, so the exception below is listed but no longer expected to be taken.
         run: |
           $ErrorActionPreference = 'Stop'
           $known = @(
@@ -322,7 +318,9 @@ jobs:
             'core::geom::tests::full_sample_matches_the_python_reference'
           )
           $carried = @()
-          foreach ($crate in @('shell','shell-slint')) {
+          # The older interface is no longer built or shipped, so its tests are no longer part
+          # of the release's proof. Its ten tests and the known geometry failure go with it.
+          foreach ($crate in @('shell-slint')) {
             Write-Host "cargo test --release in $crate"
             Push-Location $crate
             $out = & cargo test --release --locked 2>&1
@@ -384,10 +382,10 @@ jobs:
       - name: CHECK 1 - the binary is a real PE32+ x86-64 Windows executable, and it carries the version
         run: |
           $ErrorActionPreference = 'Stop'
-          $exe = "shell/target/release/$env:CONTINUUM_BIN.exe"
+          # One window ships now. The older interface is still in the repository and is no
+          # longer built, so this check reads the executable the installer actually carries.
+          $exe = "shell-slint/target/release/$env:CONTINUUM_SLINT_BIN.exe"
           if (-not (Test-Path $exe)) { throw "no exe at $exe" }
-          $exe2 = "shell-slint/target/release/$env:CONTINUUM_SLINT_BIN.exe"
-          if (-not (Test-Path $exe2)) { throw "no exe at $exe2" }
           $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path $exe))
           $pe = [System.BitConverter]::ToInt32($bytes, 0x3C)
           $sig = [System.Text.Encoding]::ASCII.GetString($bytes, $pe, 4)
@@ -417,7 +415,6 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $app = 'package'
           New-Item -ItemType Directory -Force -Path "$app/shell","$app/py","$app/data","$app/workspace","$app/models" | Out-Null
-          Copy-Item "shell/target/release/$env:CONTINUUM_BIN.exe" "$app/shell/continuum-shell.exe" -Force
           Copy-Item "shell-slint/target/release/$env:CONTINUUM_SLINT_BIN.exe" "$app/shell/continuum-ui.exe" -Force
           foreach ($pkg in ($env:CONTINUUM_PKGS -split ',')) {
             Copy-Item (Join-Path 'engine' $pkg) "$app/" -Recurse -Force
@@ -705,7 +702,7 @@ jobs:
           $env:PROTO_OPAQUE = '1'
           $shOut = Join-Path $env:RUNNER_TEMP 'shell.out'
           $shErr = Join-Path $env:RUNNER_TEMP 'shell.err'
-          $sh = Start-Process -FilePath (Join-Path $app 'shell\continuum-shell.exe') -WorkingDirectory $app -PassThru -RedirectStandardOutput $shOut -RedirectStandardError $shErr
+          $sh = Start-Process -FilePath (Join-Path $app 'shell\continuum-ui.exe') -WorkingDirectory $app -PassThru -RedirectStandardOutput $shOut -RedirectStandardError $shErr
           Start-Sleep -Seconds 12
           $shErrText = (Get-Content $shErr -Raw -ErrorAction SilentlyContinue)
           if ($sh.HasExited) {
@@ -934,7 +931,7 @@ jobs:
           # engine\scripts\voice_smoke.py was never installed because no [Files] line names it.
           Remove-Item 'package/engine' -Recurse -Force -ErrorAction SilentlyContinue
           if (Test-Path 'package/engine') { throw 'the payload still carries engine\scripts\voice_smoke.py, a build harness that must not ship' }
-          foreach ($rel in @('shell/continuum-shell.exe','shell/continuum-ui.exe','shell/msvcp140.dll','shell/vcruntime140.dll','shell/vcruntime140_1.dll','py/python.exe','py/pythonw.exe','Continuum.vbs','Continuum.bat','launcher.ps1','update.ps1','version.txt','py/Lib/site-packages/win32/win32api.pyd','py/pywintypes312.dll')) {
+          foreach ($rel in @('shell/continuum-ui.exe','shell/msvcp140.dll','shell/vcruntime140.dll','shell/vcruntime140_1.dll','py/python.exe','py/pythonw.exe','Continuum.vbs','Continuum.bat','launcher.ps1','update.ps1','version.txt','py/Lib/site-packages/win32/win32api.pyd','py/pywintypes312.dll')) {
             if (-not (Test-Path (Join-Path 'package' $rel))) { throw "the payload is missing $rel" }
           }
           Write-Host "payload cleaned: no session, no secrets, no bytecode, and every file the shortcuts need is there"
@@ -1023,7 +1020,7 @@ jobs:
           }
           $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
           foreach ($rel in @('Continuum.vbs','Continuum.bat','launcher.ps1','update.ps1','version.txt','unins000.exe',
-                             'shell\continuum-shell.exe','shell\msvcp140.dll','py\python.exe','py\pythonw.exe',
+                             'shell\continuum-ui.exe','shell\msvcp140.dll','py\python.exe','py\pythonw.exe',
                              'continuum_mcp\__main__.py','continuum_tokens\__init__.py')) {
             if (-not (Test-Path (Join-Path $dir $rel))) { throw "the installed folder is missing $rel" }
           }
@@ -1068,7 +1065,7 @@ jobs:
           if (-not (Test-Path $uninstallKey)) { throw "the app is not in Settings > Apps: $uninstallKey is missing" }
           $entry = Get-ItemProperty $uninstallKey
           $installed = (Get-Content (Join-Path $dir 'version.txt') -Raw).Trim()
-          $info = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $dir 'shell\continuum-shell.exe'))
+          $info = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $dir 'shell\continuum-ui.exe'))
           $lines = @(
             "installed to $dir",
             "version.txt says $installed",
@@ -1130,7 +1127,7 @@ jobs:
           # ceiling for a hung runner, not the product's promise.
           $t0 = Get-Date
           $openDeadline = $t0.AddSeconds(900)
-          $shellNames = @('continuum-shell','continuum-ui')
+          $shellNames = @('continuum-ui')
           $sawEngine = $false
           $engineGoneSince = $null
           while ((Get-Date) -lt $openDeadline -and @(Get-Process -Name $shellNames -ErrorAction SilentlyContinue).Count -eq 0) {
@@ -1654,7 +1651,7 @@ jobs:
           $env:PROTO_OPAQUE = '1'
           $oldOut = Join-Path $env:RUNNER_TEMP 'old-shell.out'
           $oldErr = Join-Path $env:RUNNER_TEMP 'old-shell.err'
-          $oldShell = Start-Process -FilePath (Join-Path $dir 'shell\continuum-shell.exe') -WorkingDirectory $dir -PassThru -RedirectStandardOutput $oldOut -RedirectStandardError $oldErr
+          $oldShell = Start-Process -FilePath (Join-Path $dir 'shell\continuum-ui.exe') -WorkingDirectory $dir -PassThru -RedirectStandardOutput $oldOut -RedirectStandardError $oldErr
           Start-Sleep -Seconds 8
           if ($oldShell.HasExited) {
             Stop-Process -Id $oldEng.Id -Force -ErrorAction SilentlyContinue
@@ -1693,7 +1690,7 @@ jobs:
           $relaunched = @()
           while ((Get-Date) -lt $relaunchDeadline) {
             $relaunched = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir) })
-            if (@($relaunched | Where-Object { $_.ProcessName -like '*continuum-shell*' }).Count -gt 0) { break }
+            if (@($relaunched | Where-Object { $_.ProcessName -like '*continuum-ui*' }).Count -gt 0) { break }
             Start-Sleep -Seconds 3
           }
           Write-Host ("the update opened the app again by itself: {0} process(es) running from the install folder ({1})" -f $relaunched.Count, (($relaunched | ForEach-Object { $_.ProcessName }) -join ', '))
@@ -1710,7 +1707,7 @@ jobs:
             $kept += "$k=$now"
           }
           Write-Host ("upgrade: the person's settings survived the update and the new version kept them: " + ($kept -join ', '))
-          if (@($relaunched | Where-Object { $_.ProcessName -like '*continuum-shell*' }).Count -eq 0) {
+          if (@($relaunched | Where-Object { $_.ProcessName -like '*continuum-ui*' }).Count -eq 0) {
             throw "the app was open when the update began, and no window was opened again afterwards"
           }
           # The new shell removes the old sealed key file when it starts, so give the window it
@@ -1756,7 +1753,7 @@ jobs:
             if ((Get-FileHash $p -Algorithm SHA256).Hash -ne $userHashes[$k]) { throw "the update changed the person's own file $k" }
           }
           Write-Host 'refresh: the person''s own files are untouched (data\my-note.txt, workspace\my-file.txt)'
-          $exeVer = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $dir 'shell\continuum-shell.exe')).FileVersion
+          $exeVer = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $dir 'shell\continuum-ui.exe')).FileVersion
           Write-Host "refresh: version.txt says $after and the shell exe itself says $exeVer"
           if ($exeVer -ne $env:CONTINUUM_VERSION) { throw "the shell exe on the machine says $exeVer, expected $($env:CONTINUUM_VERSION)" }
           # One install, not two: the same AppId replaces in place, so one folder and one entry.
@@ -1791,10 +1788,10 @@ jobs:
           $env:PROTO_OPAQUE = '1'
           $shOut = Join-Path $env:RUNNER_TEMP 'upd-shell.out'
           $shErr = Join-Path $env:RUNNER_TEMP 'upd-shell.err'
-          $sh = Start-Process -FilePath (Join-Path $dir 'shell\continuum-shell.exe') -WorkingDirectory $dir -PassThru -RedirectStandardOutput $shOut -RedirectStandardError $shErr
+          $sh = Start-Process -FilePath (Join-Path $dir 'shell\continuum-ui.exe') -WorkingDirectory $dir -PassThru -RedirectStandardOutput $shOut -RedirectStandardError $shErr
           Start-Sleep -Seconds 10
           $shellUp = -not $sh.HasExited
-          $ver = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $dir 'shell\continuum-shell.exe')).FileVersion
+          $ver = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $dir 'shell\continuum-ui.exe')).FileVersion
           Stop-Process -Id $sh.Id -Force -ErrorAction SilentlyContinue
           Stop-Process -Id $eng.Id -Force -ErrorAction SilentlyContinue
           if (-not $shellUp) { throw "the updated shell exited within 10s of starting" }
@@ -1815,8 +1812,8 @@ jobs:
           # Wait for both: the shell goes early, and the uninstaller deletes itself last, a
           # moment after the shell is gone. Checking the second too soon is a race, not a defect.
           $deadline = (Get-Date).AddSeconds(180)
-          while (((Test-Path (Join-Path $dir 'shell\continuum-shell.exe')) -or (Test-Path (Join-Path $dir 'unins000.exe'))) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
-          if (Test-Path (Join-Path $dir 'shell\continuum-shell.exe')) { throw "the uninstaller left the shell behind after 180s" }
+          while (((Test-Path (Join-Path $dir 'shell\continuum-ui.exe')) -or (Test-Path (Join-Path $dir 'unins000.exe'))) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
+          if (Test-Path (Join-Path $dir 'shell\continuum-ui.exe')) { throw "the uninstaller left the shell behind after 180s" }
           if (Test-Path (Join-Path $dir 'unins000.exe')) { throw "the uninstaller left itself behind after 180s" }
           $startMenu = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Continuum'
           $deskDir   = [Environment]::GetFolderPath('DesktopDirectory')
