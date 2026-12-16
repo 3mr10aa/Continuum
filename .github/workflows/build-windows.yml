@@ -281,8 +281,45 @@ jobs:
         run: cargo build --release --locked
 
       - name: Build the second interface (release, MSVC)
+        # The frame hooks are behind a cargo feature now: PROTO_CHAT_FIXTURE, PROTO_ARENA_FIXTURE
+        # and, once it lands, PROTO_SCREEN and the rest are compiled out of a build that does not
+        # ask for them. A frame step that forgets to ask would photograph the app with the hooks
+        # silently ignored, which is worse than failing, so the feature is requested here whenever
+        # this run is photographing, and only when the tree actually declares it: an older tree
+        # has the hooks unconditionally and would fail on an unknown feature.
         working-directory: shell-slint
-        run: cargo build --release --locked
+        run: |
+          $features = ''
+          if (Select-String -Path 'Cargo.toml' -Pattern '(?m)^frames\s*=' -Quiet) {
+            Write-Host 'this tree declares a frames feature'
+            if ('${{ inputs.frame }}' -eq 'true') { $features = '--features frames'; Write-Host 'building with --features frames for the photographs' }
+            else { Write-Host 'not photographing, so the hooks stay compiled out' }
+          } else {
+            Write-Host 'this tree has no frames feature: the hooks are unconditional here'
+          }
+          cargo build --release --locked $features
+          if ($LASTEXITCODE -ne 0) { throw "the second interface did not build (exit $LASTEXITCODE)" }
+
+      - name: CHECK - the frame hooks are in the binary this run photographs
+        # A photograph step that runs against a build without its hooks does not fail, it quietly
+        # photographs the ordinary app. This says which it is before any picture is taken.
+        if: ${{ inputs.frame }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = "shell-slint/target/release/$env:CONTINUUM_SLINT_BIN.exe"
+          if (-not (Test-Path $exe)) { throw "no exe at $exe" }
+          $text = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes((Resolve-Path $exe)))
+          $hasFeature = Select-String -Path 'shell-slint/Cargo.toml' -Pattern '(?m)^frames\s*=' -Quiet
+          $found = @()
+          foreach ($name in 'PROTO_CHAT_FIXTURE','PROTO_SCREEN') {
+            if ($text.Contains($name)) { $found += $name }
+          }
+          if ($hasFeature) {
+            if ($found.Count -eq 0) { throw "this tree has a frames feature and this build asked for it, but neither PROTO_CHAT_FIXTURE nor PROTO_SCREEN is in the binary: the photograph would show the ordinary app" }
+            Write-Host ("frame hooks in the binary: {0}" -f ($found -join ', '))
+          } else {
+            Write-Host ("no frames feature in this tree; hooks present in the binary: {0}" -f ($found -join ', '))
+          }
 
       - name: CHECK 1 - the binary is a real PE32+ x86-64 Windows executable, and it carries the version
         run: |
