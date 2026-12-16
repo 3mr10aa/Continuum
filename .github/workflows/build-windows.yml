@@ -437,7 +437,15 @@ jobs:
           $env:CONTINUUM_ALLOW_PLAINTEXT_KEYS = '1'
           $session = Join-Path $data 'session.json'
           Remove-Item $session -Force -ErrorAction SilentlyContinue
-          $p = Start-Process -FilePath (Join-Path $app 'py\python.exe') -ArgumentList '-m','continuum_mcp','--api-only' -WorkingDirectory $app -PassThru
+          # Hidden and redirected, exactly as launcher.ps1 starts it for a person. Started
+          # plainly, python.exe is a console program and leaves a console window on the
+          # desktop printing engine JSON - which then sits in the picture and makes the
+          # frame look like the app opened one. The 87bc4a8 and ddc2487 desktop frames
+          # both carry that window, and it is this line that put it there.
+          $p = Start-Process -FilePath (Join-Path $app 'py\python.exe') -ArgumentList '-m','continuum_mcp','--api-only' -WorkingDirectory $app `
+            -PassThru -WindowStyle Hidden `
+            -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP 'frame-engine.out') `
+            -RedirectStandardError (Join-Path $env:RUNNER_TEMP 'frame-engine.err')
           $deadline = (Get-Date).AddSeconds(120)
           while (-not (Test-Path $session) -and (Get-Date) -lt $deadline -and -not $p.HasExited) { Start-Sleep -Seconds 2 }
           if (-not (Test-Path $session)) { throw "the engine published no session.json for the frame" }
@@ -1008,6 +1016,10 @@ jobs:
           $facts = Get-Content (Join-Path $env:RUNNER_TEMP 'launch.json') -Raw | ConvertFrom-Json
           $new = @($facts.after | Where-Object { $facts.before -notcontains $_ })
           Write-Host ("console windows before: {0}; after: {1}; new: {2}" -f @($facts.before).Count, @($facts.after).Count, $new.Count)
+          # A count cannot be checked against a picture. Name them, so a frame that shows a
+          # console window can be matched to the window this step enumerated.
+          $facts.before | ForEach-Object { Write-Host ("  before: {0}" -f $_) }
+          $facts.after | ForEach-Object { Write-Host ("  after: {0}" -f $_) }
           $new | ForEach-Object { Write-Host ("  new: {0}" -f $_) }
           if ($new.Count -gt 0) { throw ("a console window appeared while the app started: " + ($new -join ' | ')) }
 
@@ -1065,7 +1077,13 @@ jobs:
           $env:CONTINUUM_API_SESSION_PATH     = $session
           $env:CONTINUUM_KEY_STORE_DIR        = Join-Path $data 'secrets'
           $env:CONTINUUM_ALLOW_PLAINTEXT_KEYS = '1'
-          $p = Start-Process -FilePath (Join-Path $dir 'py\python.exe') -ArgumentList '-m','continuum_mcp','--api-only' -WorkingDirectory $dir -PassThru
+          # Hidden and redirected, as launcher.ps1 does it for a person: a plainly started
+          # python.exe is a console program and leaves its console on the desktop, inside
+          # the picture, looking like the app opened it.
+          $p = Start-Process -FilePath (Join-Path $dir 'py\python.exe') -ArgumentList '-m','continuum_mcp','--api-only' -WorkingDirectory $dir `
+            -PassThru -WindowStyle Hidden `
+            -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP 'frame-engine-installed.out') `
+            -RedirectStandardError (Join-Path $env:RUNNER_TEMP 'frame-engine-installed.err')
           $deadline = (Get-Date).AddSeconds(120)
           while (-not (Test-Path $session) -and (Get-Date) -lt $deadline -and -not $p.HasExited) { Start-Sleep -Seconds 2 }
           if (-not (Test-Path $session)) { throw 'the installed engine published no session.json, so the installed window has nothing behind it' }
