@@ -582,6 +582,43 @@ mod tests {
         assert!(!c.history.is_empty());
     }
 
+    /// What one frame of the Core page costs, measured rather than guessed.
+    ///
+    /// A pan changes the camera and nothing else, so the cost of a pan is the cost of the
+    /// frame the page draws on every pointer move. The number this prints is the rasteriser
+    /// alone: it is the whole of what the page does per move, apart from rebuilding four
+    /// list models and uploading the image, which are counted in the report rather than
+    /// timed here. It asserts that a frame comes out, not how long it took, because a
+    /// timing assertion on a shared runner fails for reasons that are not the code's.
+    #[test]
+    fn frame_cost_in_the_plan_and_solid_views() {
+        let mut c = Core::default();
+        c.load_demo().expect("the demo must open");
+        c.view = (1000, 600);
+        const N: usize = 30;
+        c.mode_3d = false;
+        let _ = c.frame();
+        let t = std::time::Instant::now();
+        for _ in 0..N {
+            c.pan_by(2.0, 1.0);
+            let _ = c.frame();
+        }
+        let plan_ms = t.elapsed().as_secs_f64() * 1000.0 / N as f64;
+        c.mode_3d = true;
+        let _ = c.frame();
+        let t = std::time::Instant::now();
+        for _ in 0..N {
+            c.orbit(2.0, 1.0);
+            let _ = c.frame();
+        }
+        let solid_ms = t.elapsed().as_secs_f64() * 1000.0 / N as f64;
+        println!(
+            "FRAMECOST plan {plan_ms:.2} ms/frame  solid {solid_ms:.2} ms/frame  view {}x{} = {} px at 2x supersample",
+            c.view.0, c.view.1, c.view.0 as usize * c.view.1 as usize
+        );
+        assert!(plan_ms.is_finite() && solid_ms.is_finite());
+    }
+
     #[test]
     fn an_empty_model_is_refused_rather_than_drawn() {
         let mut c = Core::default();

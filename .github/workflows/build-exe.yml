@@ -74,6 +74,21 @@ jobs:
           }
           "all DLL names in the file: " + ($dlls -join ' ')
 
+      - name: What one Core frame costs
+        # Item 5: the number, from the code that ships, on this runner's CPU. The test prints
+        # one line and asserts only that a frame comes out; a timing assertion on a shared
+        # runner would fail for reasons that are not the code's.
+        shell: pwsh
+        working-directory: shell-slint
+        run: |
+          $out = cargo test --release --quiet frame_cost_in_the_plan_and_solid_views -- --nocapture 2>&1 | Out-String
+          $lines = @($out -split "`r?`n" | Where-Object { $_ -match 'FRAMECOST' })
+          if ($lines.Count -eq 0) { throw "the frame-cost test printed nothing; the test did not run" }
+          foreach ($l in $lines) {
+            Write-Host $l
+            $l | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
+
       - name: Upload the exe
         uses: actions/upload-artifact@v4
         with:
