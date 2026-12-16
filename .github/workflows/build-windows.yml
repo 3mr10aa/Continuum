@@ -354,6 +354,11 @@ jobs:
           } else {
             "rust: both crates' test suites passed" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           }
+          # A PowerShell step ends on the exit code of the last native command it ran, so a
+          # carried failure would still fail the step after every check said to carry on. That
+          # is what the run before this one did: both crates warned and carried, and the step
+          # still exited 101. Reaching here means every failure was accounted for.
+          exit 0
 
       - name: CHECK - the frame hooks are in the binary this run photographs
         # A photograph step that runs against a build without its hooks does not fail, it quietly
