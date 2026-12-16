@@ -167,9 +167,6 @@ slint::slint! {
     }
 
     export struct Msg {
-        // Where this row sits in the transcript. A repeated element cannot carry an id, so
-        // the row carries its own position: that is what copy, retry and edit act on.
-        seq: int,
         mine: bool,
         text: string,
         model: string,
@@ -724,13 +721,13 @@ slint::slint! {
             VerticalLayout {
                 spacing: 14px;
                 alignment: start;
-                for m in root.messages : Rectangle {
+                for m[i] in root.messages : Rectangle {
                     // The row is as tall as what it holds. It used to be a fixed 100px,
                     // so a long answer ran over the rows below it, and the model line -
                     // drawn at a fixed 78px from the top - sat inside the answer where
                     // nobody could read it. A layout gives the row its height, and the
-                    // line follows the last line of the reply. No id: an id is not
-                    // allowed inside a repeated element, so the layout does the work.
+                    // line follows the last line of the reply. The layout does the work
+                    // rather than a fixed height.
                     width: root.col-w - 20px;
                     background: transparent;
                     VerticalLayout {
@@ -866,7 +863,7 @@ slint::slint! {
                                     vertical-alignment: center; horizontal-alignment: center;
                                     text: root.lang == "en" ? "Edit" : "تعديل"; color: root.dim; font-size: 10.5px;
                                 }
-                                ed := TouchArea { clicked => { root.msg_edit(m.seq); } }
+                                ed := TouchArea { clicked => { root.msg_edit(i); } }
                             }
                             if !m.mine : Rectangle {
                                 width: 76px; height: 24px; border-radius: 12px;
@@ -878,7 +875,7 @@ slint::slint! {
                                     vertical-alignment: center; horizontal-alignment: center;
                                     text: root.lang == "en" ? "Retry" : "إعادة"; color: root.dim; font-size: 10.5px;
                                 }
-                                rt := TouchArea { clicked => { root.msg_retry(m.seq); } }
+                                rt := TouchArea { clicked => { root.msg_retry(i); } }
                             }
                         }
                     }
@@ -4143,8 +4140,7 @@ fn main() -> Result<(), slint::PlatformError> {
         // sent and then forgotten: the model received the picture and the transcript drew
         // the words alone, which is why an attached photo looked like it never arrived.
         let pics = pics_of(&going);
-        let seq = rows_for_send.row_count() as i32;
-        rows_for_send.push(Msg { seq, mine: true, text: t.clone().into(), model: "".into(), tokens: 0, note: "".into(),
+        rows_for_send.push(Msg { mine: true, text: t.clone().into(), model: "".into(), tokens: 0, note: "".into(),
                                  image: "".into(), picture: slint::Image::default(),
                                  rows: rows_of(&t),
                                  pics: std::rc::Rc::new(slint::VecModel::from(pics)).into() });
@@ -4301,7 +4297,6 @@ fn main() -> Result<(), slint::PlatformError> {
                     let rows = ui.get_messages();
                     if let Some(vm) = rows.as_any().downcast_ref::<slint::VecModel<Msg>>() {
                         vm.push(Msg {
-                            seq: vm.row_count() as i32,
                             mine: false,
                             text: text.clone().into(),
                             model: model.clone().into(),
@@ -5709,7 +5704,6 @@ fn seed_chat(rows: &std::rc::Rc<slint::VecModel<Msg>>, v: &serde_json::Value) ->
                      p.name, p.kind, p.path, p.thumb.size().width, p.thumb.size().height);
         }
         rows.push(Msg {
-            seq: n as i32,
             mine,
             text: text.into(),
             model: m.get("model").and_then(|x| x.as_str()).unwrap_or("").into(),
