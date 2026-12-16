@@ -2436,6 +2436,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // The two pages that read the person's own disk are proved on a real folder before
     // anyone sees them: PROTO_SELFTEST prints exactly what the page would show, using the
     // same functions the page calls, and opens no window.
+    #[cfg(feature = "frames")]
     if std::env::var("PROTO_SELFTEST").is_ok() {
         let (wrows, wstatus) = workspace_rows();
         println!("WORKSPACE dir: {}", projects_dir().display());
@@ -2501,6 +2502,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // The voice path, driven from a file instead of the microphone: the same POST to the
     // same route, the same branches, asserted in the output. Everything except the
     // driver call is proven here, and the driver call is proven by a real press.
+    #[cfg(feature = "frames")]
     if let Ok(path) = std::env::var("PROTO_VOICE_TEST") {
         let bytes = match std::fs::read(&path) {
             Ok(b) => b,
@@ -3523,6 +3525,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // Settings page, which is otherwise a page you can only reach with a mouse. The three
     // loads are exactly the ones the rail's own click runs, so the page is not photographed
     // empty and the picture shows the row as a person would find it.
+    #[cfg(feature = "frames")]
     if let Ok(screen) = std::env::var("PROTO_SCREEN") {
         if let Ok(n) = screen.trim().parse::<i32>() {
             ui.set_screen(n);
@@ -3584,6 +3587,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // apply_prefs ran once, before the window existed. Running it again here asked
     // for the size a second time, after the window was on screen and through a
     // different path; the second request is what the desktop actually honoured.
+    #[cfg(feature = "frames")]
     if std::env::var("PROTO_DUMP_SIZE").is_ok() {
         let size = ui.window().size();
         eprintln!(
