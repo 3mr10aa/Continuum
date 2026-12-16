@@ -289,15 +289,19 @@ jobs:
         # has the hooks unconditionally and would fail on an unknown feature.
         working-directory: shell-slint
         run: |
-          $features = ''
+          # An array, not a string: PowerShell does not split a variable into words, so a string
+          # here reaches cargo as one argument, "--features frames", and cargo refuses it. That is
+          # what the first gated run did.
+          $features = @()
           if (Select-String -Path 'Cargo.toml' -Pattern '(?m)^frames\s*=' -Quiet) {
             Write-Host 'this tree declares a frames feature'
-            if ('${{ inputs.frame }}' -eq 'true') { $features = '--features frames'; Write-Host 'building with --features frames for the photographs' }
+            if ('${{ inputs.frame }}' -eq 'true') { $features = @('--features','frames'); Write-Host 'building with --features frames for the photographs' }
             else { Write-Host 'not photographing, so the hooks stay compiled out' }
           } else {
             Write-Host 'this tree has no frames feature: the hooks are unconditional here'
           }
-          cargo build --release --locked $features
+          Write-Host ("cargo build --release --locked {0}" -f ($features -join ' '))
+          cargo build --release --locked @features
           if ($LASTEXITCODE -ne 0) { throw "the second interface did not build (exit $LASTEXITCODE)" }
 
       - name: CHECK - the frame hooks are in the binary this run photographs
