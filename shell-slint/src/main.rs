@@ -288,6 +288,25 @@ slint::slint! {
     }
 
 
+    // The transcript's own marks: copy, retry, edit. Drawn the way the navigation icons
+    // are - one 24-unit box, one 1.6 stroke, no fill, the same tint - so the window keeps
+    // one icon language rather than a second style beside the first. Nothing here is a
+    // glyph from a system font: a font glyph is a different weight on every machine.
+    component Glyph inherits Path {
+        in property <int> kind: 0;
+        // A brush, not a colour: the caller passes the page's own ink, which is a brush.
+        in property <brush> tint: #ffffff;
+        width: 15px; height: 15px;
+        viewbox-width: 24; viewbox-height: 24;
+        stroke: tint; stroke-width: 1.6px; fill: transparent;
+        // copy: the sheet in front, and the corner of the one behind it
+        // retry: a circle open at the top right, with a head on the open end
+        // edit: a pencil, its tip at the bottom left
+        commands: kind == 0 ? "M9 3 H19 A2 2 0 0 1 21 5 V15 A2 2 0 0 1 19 17 H9 A2 2 0 0 1 7 15 V5 A2 2 0 0 1 9 3 Z M5 7 V19 A2 2 0 0 0 7 21 H17"
+            : kind == 1 ? "M16 5.07 A8 8 0 1 1 12 4 M12 4 L8.5 7.5 M12 4 L12 7.5"
+            : "M4 20 L4.8 16.2 L16.4 4.6 H19.4 V7.6 L7.8 19.2 Z M15 6 L18 9";
+    }
+
     // ---- النواة: the model page ----
     export struct CoreLevel {
         name: string,
@@ -836,44 +855,39 @@ slint::slint! {
                             horizontal-alignment: root.is-rtl ? right : left;
                         }
                         // The controls under the message, on the side the message is on and
-                        // always drawn. They used to not exist at all; a control revealed by
-                        // hover is one a person does not know is there.
+                        // always drawn. They are marks, not words: the same 24-unit box and
+                        // the same stroke as the navigation icons, at one size, so the row
+                        // reads at a glance and the window keeps one icon language.
                         HorizontalLayout {
                             alignment: m.mine ? end : start;
-                            spacing: 6px;
+                            spacing: 4px;
                             Rectangle {
-                                width: 76px; height: 24px; border-radius: 12px;
-                                background: cp.pressed ? #ffffff26 : (cp.has-hover ? #ffffff1a : #ffffff0d);
-                                border-width: 1px; border-color: cp.has-hover ? #ffffff33 : #ffffff1a;
+                                width: 28px; height: 28px; border-radius: 14px;
+                                background: cp.pressed ? #ffffff26 : (cp.has-hover ? #ffffff1a : transparent);
                                 animate background { duration: 120ms; }
-                                Text {
-                                    width: parent.width; height: parent.height;
-                                    vertical-alignment: center; horizontal-alignment: center;
-                                    text: root.lang == "en" ? "Copy" : "نسخ"; color: root.dim; font-size: 10.5px;
+                                Glyph {
+                                    x: (parent.width - 15px) / 2; y: (parent.height - 15px) / 2;
+                                    kind: 0; tint: cp.has-hover ? root.ink : root.dim;
                                 }
                                 cp := TouchArea { clicked => { root.msg_copy(m.text); } }
                             }
                             if m.mine : Rectangle {
-                                width: 76px; height: 24px; border-radius: 12px;
-                                background: ed.pressed ? #ffffff26 : (ed.has-hover ? #ffffff1a : #ffffff0d);
-                                border-width: 1px; border-color: ed.has-hover ? #ffffff33 : #ffffff1a;
+                                width: 28px; height: 28px; border-radius: 14px;
+                                background: ed.pressed ? #ffffff26 : (ed.has-hover ? #ffffff1a : transparent);
                                 animate background { duration: 120ms; }
-                                Text {
-                                    width: parent.width; height: parent.height;
-                                    vertical-alignment: center; horizontal-alignment: center;
-                                    text: root.lang == "en" ? "Edit" : "تعديل"; color: root.dim; font-size: 10.5px;
+                                Glyph {
+                                    x: (parent.width - 15px) / 2; y: (parent.height - 15px) / 2;
+                                    kind: 2; tint: ed.has-hover ? root.ink : root.dim;
                                 }
                                 ed := TouchArea { clicked => { root.msg_edit(i); } }
                             }
                             if !m.mine : Rectangle {
-                                width: 76px; height: 24px; border-radius: 12px;
-                                background: rt.pressed ? #ffffff26 : (rt.has-hover ? #ffffff1a : #ffffff0d);
-                                border-width: 1px; border-color: rt.has-hover ? #ffffff33 : #ffffff1a;
+                                width: 28px; height: 28px; border-radius: 14px;
+                                background: rt.pressed ? #ffffff26 : (rt.has-hover ? #ffffff1a : transparent);
                                 animate background { duration: 120ms; }
-                                Text {
-                                    width: parent.width; height: parent.height;
-                                    vertical-alignment: center; horizontal-alignment: center;
-                                    text: root.lang == "en" ? "Retry" : "إعادة"; color: root.dim; font-size: 10.5px;
+                                Glyph {
+                                    x: (parent.width - 15px) / 2; y: (parent.height - 15px) / 2;
+                                    kind: 1; tint: rt.has-hover ? root.ink : root.dim;
                                 }
                                 rt := TouchArea { clicked => { root.msg_retry(i); } }
                             }
@@ -910,22 +924,22 @@ slint::slint! {
             y: composer.y - 30px;
             width: 520px; height: 24px;
             background: transparent;
+            // The whole conversation, in one press: the same copy mark as under a message,
+            // at the reading edge of the column. The line beside it says what happened,
+            // which is also how the mark explains itself the first time it is used.
             Rectangle {
-                x: root.is-rtl ? parent.width - 150px : 0px; y: 0;
-                width: 150px; height: 24px; border-radius: 12px;
-                background: ca.pressed ? #ffffff26 : (ca.has-hover ? #ffffff1a : #ffffff0d);
-                border-width: 1px; border-color: ca.has-hover ? #ffffff33 : #ffffff1a;
+                x: root.is-rtl ? parent.width - 28px : 0px; y: -2px;
+                width: 28px; height: 28px; border-radius: 14px;
+                background: ca.pressed ? #ffffff26 : (ca.has-hover ? #ffffff1a : transparent);
                 animate background { duration: 120ms; }
-                Text {
-                    width: parent.width; height: parent.height;
-                    vertical-alignment: center; horizontal-alignment: center;
-                    text: root.lang == "en" ? "Copy conversation" : "انسخ المحادثة";
-                    color: root.dim; font-size: 10.5px;
+                Glyph {
+                    x: (parent.width - 15px) / 2; y: (parent.height - 15px) / 2;
+                    kind: 0; tint: ca.has-hover ? root.ink : root.dim;
                 }
                 ca := TouchArea { clicked => { root.copy_all(); } }
             }
             if root.copy-note != "" : Text {
-                x: root.is-rtl ? 0px : 158px; y: 0; width: 200px; height: 24px;
+                x: root.is-rtl ? 0px : 36px; y: 0; width: 300px; height: 24px;
                 vertical-alignment: center;
                 text: root.copy-note; color: root.dim; font-size: 10.5px;
                 horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
