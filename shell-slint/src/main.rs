@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 // The chat screen, wired: the engine answers, the list scrolls, the model line
 // comes from the engine's own `done` frame and from nowhere else.
+mod core;
 mod files;
 mod md;
 
@@ -275,6 +276,30 @@ slint::slint! {
             : "M12 3.4 A8.6 8.6 0 1 1 11.99 3.4 M12 11.2 V16.4 M12 7.9 A0.95 0.95 0 1 1 11.99 7.9";
     }
 
+
+    // ---- النواة: the model page ----
+    export struct CoreLevel {
+        name: string,
+        elev: string,
+        active: bool,
+        on: bool,
+    }
+
+    // One line in the record, the history or an element's own fields.
+    export struct CoreRow {
+        head: bool,
+        a: string,
+        b: string,
+        c: string,
+        color: color,
+    }
+
+    export struct CoreLabel {
+        x: float,
+        y: float,
+        text: string,
+    }
+
     export component AppWindow inherits Window {
         title: "Continuum";
         // A still is taken by drawing the window into a bitmap (PrintWindow). A
@@ -327,6 +352,36 @@ slint::slint! {
         // the Arabic one in Arabic. It is one property so every place that shows
         // the name shows the same thing.
         in property <string> lang: "ar";
+        // ---- النواة: one model, two views, one toolbar ----
+        in-out property <image> core-img;
+        in property <bool> core-has-model;
+        in property <bool> core-demo;
+        in property <string> core-name;
+        in property <string> core-sync;
+        in property <string> core-status;
+        in property <bool> core-3d: true;
+        in property <bool> core-solid: true;
+        in property <bool> core-details;
+        in property <bool> core-profile;
+        in property <bool> core-clock;
+        in property <bool> core-detail-open;
+        in property <[CoreLevel]> core-levels;
+        in property <[CoreRow]> core-rows;
+        in property <[CoreRow]> core-history;
+        in property <[CoreRow]> core-detail-rows;
+        in property <[CoreLabel]> core-labels;
+        // A press, a drag or a release on the drawing. kind: 1 down, 2 move, 3 up.
+        callback core_pointer(x: float, y: float, kind: int, button: int);
+        callback core_wheel(dy: float, ctrl: bool);
+        callback core_double(x: float, y: float);
+        callback core_enter();
+        callback core_mode(bool);
+        callback core_flag(string);
+        callback core_level(int);
+        callback core_eye(int);
+        callback core_size(w: float, h: float);
+        callback core_row_pick(int);
+        callback core_fit();
         property <string> app-name: root.lang == "en" ? "Continuum" : "كونتينيوم";
 
         in-out property <string> draft;
@@ -1265,6 +1320,259 @@ slint::slint! {
                 x: root.col-x; y: parent.height - 84px; width: root.col-w;
                 text: "linkedin.com/in/amr-eg"; color: root.dim; font-size: 11.5px; horizontal-alignment: right;
                 TouchArea { clicked => { root.open_link("https://linkedin.com/in/amr-eg"); } }
+            }
+        }
+
+        // ---- النواة: the model page. One model, two views, one toolbar, and the
+        // record, the history and the details in the same place.
+        if root.screen == 2 : FocusScope {
+            x: 0; y: 0; width: parent.width; height: parent.height;
+            init => { self.focus(); root.core_enter(); }
+
+            // The head: the two icon tabs at the reading end, the sync stamp, the name.
+            Rectangle {
+                x: root.lang == "en" ? root.col-x : root.col-x + root.col-w - 26px;
+                y: 16px; width: 26px; height: 26px; border-radius: 8px;
+                background: root.core-profile ? #ffffff24 : transparent;
+                // profile: three stacked layers, the record's own mark
+                Rectangle { x: 7px; y: 8px; width: 12px; height: 2px; background: root.core-profile ? #ffffffff : #ffffffa6; }
+                Rectangle { x: 5px; y: 12px; width: 16px; height: 2px; background: root.core-profile ? #ffffffff : #ffffffa6; }
+                Rectangle { x: 7px; y: 16px; width: 12px; height: 2px; background: root.core-profile ? #ffffffff : #ffffffa6; }
+                TouchArea { clicked => { root.core_flag("profile"); } }
+            }
+            Rectangle {
+                x: root.lang == "en" ? root.col-x + 30px : root.col-x + root.col-w - 56px;
+                y: 16px; width: 26px; height: 26px; border-radius: 8px;
+                background: root.core-clock ? #ffffff24 : transparent;
+                // the clock: a ring and a hand
+                Rectangle { x: 6px; y: 6px; width: 14px; height: 14px; border-radius: 7px; border-width: 1.4px; border-color: root.core-clock ? #ffffffff : #ffffffa6; background: transparent; }
+                Rectangle { x: 12.4px; y: 9px; width: 1.4px; height: 5px; background: root.core-clock ? #ffffffff : #ffffffa6; }
+                TouchArea { clicked => { root.core_flag("clock"); } }
+            }
+            Text {
+                x: root.lang == "en" ? root.col-x + 62px : root.col-x;
+                y: 22px; width: 180px;
+                text: (root.lang == "en" ? "last sync  " : "آخر مزامنة  ") + (root.core-sync == "" ? "—" : root.core-sync);
+                color: root.dim; font-size: 10.5px; horizontal-alignment: root.lang == "en" ? left : right; overflow: elide;
+            }
+            Text {
+                x: root.col-x; y: 18px; width: root.col-w - 250px;
+                text: root.core-name; color: root.ink; font-size: 13px;
+                horizontal-alignment: root.lang == "en" ? left : right; overflow: elide;
+            }
+            Text {
+                x: root.col-x; y: 38px; width: root.col-w;
+                text: root.core-demo
+                    ? (root.lang == "en" ? "demo project · demonstration data, not from an engine and not a measurement" : "مشروع تجريبي · بيانات للعرض، مش من محرك ومش قياس")
+                    : root.core-status;
+                color: root.core-demo ? #e9c46aff : root.dim; font-size: 10.5px;
+                horizontal-alignment: root.lang == "en" ? left : right; overflow: elide;
+            }
+
+            // The capsule: 3D and 2D, and beside it in the plan the one control that
+            // opens the extra layers. Detail is hidden until it is asked for.
+            Rectangle {
+                x: root.col-x + (root.col-w - 92px) / 2; y: 58px; width: 92px; height: 32px;
+                border-radius: 16px; background: #ffffff0b; border-width: 1px; border-color: #ffffff12;
+                Rectangle {
+                    x: root.core-3d ? 3px : 45px; y: 3px; width: 42px; height: 26px;
+                    border-radius: 13px; background: #ffffff24;
+                }
+                Text {
+                    x: 3px; y: 3px; width: 42px; height: 26px; vertical-alignment: center;
+                    text: "3D"; color: root.core-3d ? #ffffffff : #ffffff9e; font-size: 11px; horizontal-alignment: center;
+                }
+                Text {
+                    x: 47px; y: 3px; width: 42px; height: 26px; vertical-alignment: center;
+                    text: "2D"; color: root.core-3d ? #ffffff9e : #ffffffff; font-size: 11px; horizontal-alignment: center;
+                }
+                TouchArea { x: 3px; y: 3px; width: 42px; height: 26px; clicked => { root.core_mode(true); } }
+                TouchArea { x: 47px; y: 3px; width: 42px; height: 26px; clicked => { root.core_mode(false); } }
+            }
+            if !root.core-3d : Rectangle {
+                x: root.col-x + (root.col-w - 92px) / 2 + 100px; y: 58px; width: 86px; height: 32px;
+                border-radius: 10px; background: root.core-details ? #ffffff1f : transparent;
+                border-width: 1px; border-color: #ffffff14;
+                Text {
+                    x: 0; y: 0; width: 86px; height: 32px; vertical-alignment: center;
+                    text: (root.lang == "en" ? "Details " : "التفاصيل ") + (root.core-details ? "▾" : "▸");
+                    color: root.core-details ? #ffffffff : #ffffff9e; font-size: 11px; horizontal-alignment: center;
+                }
+                TouchArea { clicked => { root.core_flag("details"); } }
+            }
+
+            // The level strip: outside the plan, one row per level, an eye per row.
+            if root.core-has-model && !root.core-profile && !root.core-clock : Rectangle {
+                x: root.lang == "en" ? root.col-x : root.col-x + root.col-w - 168px;
+                y: 100px; width: 168px; height: Math.min(parent.height - 124px, 6px + root.core-levels.length * 36px + 8px);
+                border-radius: 12px; background: #181818c7; border-width: 1px; border-color: #ffffff10;
+                Rectangle { x: 6px; y: 6px; width: parent.width - 12px; height: 2px; border-radius: 1px; background: #ffffff14; }
+                for lv[i] in root.core-levels : Rectangle {
+                    x: 6px; y: 12px + i * 36px; width: parent.width - 12px; height: 34px;
+                    border-radius: 10px; background: lv.active ? #ffffff0f : transparent;
+                    Text {
+                        x: 8px; y: 4px; width: parent.width - 40px;
+                        text: lv.name; color: lv.active ? #ffffffff : #ffffffb8; font-size: 12px;
+                        horizontal-alignment: root.lang == "en" ? left : right; overflow: elide;
+                    }
+                    Text {
+                        x: 8px; y: 18px; width: parent.width - 40px;
+                        text: lv.elev; color: #ffffff7d; font-size: 9px;
+                        horizontal-alignment: root.lang == "en" ? left : right;
+                    }
+                    // the eye: a ring with a pupil, filled when the level is on
+                    Rectangle {
+                        x: root.lang == "en" ? parent.width - 26px : 12px; y: 12px; width: 12px; height: 8px;
+                        border-radius: 6px; border-width: 1.2px;
+                        border-color: lv.on ? #ffffffcc : #ffffff4d;
+                        background: lv.on ? #ffffff2e : transparent;
+                        TouchArea { clicked => { root.core_eye(i); } }
+                    }
+                    // the accent on the reading edge of the level the plan is on
+                    Rectangle {
+                        x: root.lang == "en" ? 0 : parent.width - 2px; y: 8px; width: 2px; height: 18px;
+                        border-radius: 1px; background: lv.active ? #4f8ef7ff : transparent;
+                    }
+                    TouchArea { clicked => { root.core_level(i); } }
+                }
+            }
+
+            // The drawing: the buffer the rasteriser filled, at the size it was given.
+            if root.core-has-model && !root.core-profile && !root.core-clock : Rectangle {
+                x: root.lang == "en" ? root.col-x + 176px : root.col-x;
+                y: 100px; width: root.col-w - 176px; height: parent.height - 124px;
+                background: transparent;
+                changed width => { root.core_size(self.width / 1px, self.height / 1px); }
+                changed height => { root.core_size(self.width / 1px, self.height / 1px); }
+                Image {
+                    x: 0; y: 0; width: parent.width; height: parent.height;
+                    source: root.core-img; image-fit: fill;
+                }
+                for lab in root.core-labels : Text {
+                    x: lab.x * 1px - 40px; y: lab.y * 1px - 8px; width: 80px;
+                    text: lab.text; color: #f2f4f8cc; font-size: 10px; horizontal-alignment: center; overflow: elide;
+                }
+                TouchArea {
+                    x: 0; y: 0; width: parent.width; height: parent.height;
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down) {
+                            root.core_pointer(self.pressed-x / 1px, self.pressed-y / 1px, 1, e.button == PointerEventButton.middle ? 2 : 1);
+                        }
+                        if (e.kind == PointerEventKind.move) {
+                            root.core_pointer(self.mouse-x / 1px, self.mouse-y / 1px, 2, e.button == PointerEventButton.middle ? 2 : 1);
+                        }
+                        if (e.kind == PointerEventKind.up) {
+                            root.core_pointer(self.mouse-x / 1px, self.mouse-y / 1px, 3, 0);
+                        }
+                    }
+                    double-clicked => { root.core_double(self.mouse-x / 1px, self.mouse-y / 1px); }
+                    scroll-event(e) => {
+                        root.core_wheel(e.delta-y / 1px, e.modifiers.control);
+                        return EventResult.accept;
+                    }
+                }
+            }
+
+            // The record: every element by level, its number, its kind and its type.
+            if root.core-has-model && root.core-profile : Rectangle {
+                x: root.col-x; y: 100px; width: root.col-w; height: parent.height - 124px;
+                border-radius: 14px; background: #0c101696; border-width: 1px; border-color: #ffffff1f;
+                ScrollView {
+                    x: 8px; y: 8px; width: parent.width - 16px; height: parent.height - 16px;
+                    VerticalLayout {
+                        spacing: 2px; alignment: start;
+                        for row[i] in root.core-rows : Rectangle {
+                            height: row.head ? 30px : 26px;
+                            border-radius: 8px;
+                            background: row.head ? #ffffff0b : transparent;
+                            Rectangle {
+                                x: root.lang == "en" ? 8px : parent.width - 16px; y: 9px;
+                                width: 8px; height: 8px; border-radius: 2px;
+                                background: row.color;
+                            }
+                            Text {
+                                x: 22px; y: 0; width: parent.width - 130px; height: parent.height; vertical-alignment: center;
+                                text: row.head ? row.a + "   " + row.b : row.a + "   " + row.b;
+                                color: row.head ? #ffffffff : #ffffffd0; font-size: row.head ? 11.5px : 11px;
+                                horizontal-alignment: root.lang == "en" ? left : right; overflow: elide;
+                            }
+                            Text {
+                                x: parent.width - 104px; y: 0; width: 82px; height: parent.height; vertical-alignment: center;
+                                text: row.head ? row.c : row.c;
+                                color: #ffffff7d; font-size: 9.5px;
+                                horizontal-alignment: root.lang == "en" ? right : left; overflow: elide;
+                            }
+                            if !row.head : TouchArea { clicked => { root.core_row_pick(i); } }
+                        }
+                    }
+                }
+            }
+
+            // The clock: what has happened to this model, newest first.
+            if root.core-has-model && root.core-clock : Rectangle {
+                x: root.col-x; y: 100px; width: root.col-w; height: parent.height - 124px;
+                border-radius: 14px; background: #0c101696; border-width: 1px; border-color: #ffffff1f;
+                ScrollView {
+                    x: 8px; y: 8px; width: parent.width - 16px; height: parent.height - 16px;
+                    VerticalLayout {
+                        spacing: 2px; alignment: start;
+                        for row in root.core-history : Rectangle {
+                            height: 40px; border-radius: 8px;
+                            Text {
+                                x: 10px; y: 5px; width: parent.width - 20px;
+                                text: row.a; color: #ffffffff; font-size: 11.5px;
+                                horizontal-alignment: root.lang == "en" ? left : right; overflow: elide;
+                            }
+                            Text {
+                                x: 10px; y: 21px; width: parent.width - 20px;
+                                text: row.b + (row.c == "" ? "" : "  ·  " + row.c); color: #ffffff7d; font-size: 9.5px;
+                                horizontal-alignment: root.lang == "en" ? left : right; overflow: elide;
+                            }
+                        }
+                        if root.core-history.length == 0 : Text {
+                            text: root.lang == "en" ? "nothing has happened to this model yet" : "مفيش أحداث على النموذج لسه";
+                            color: #ffffff7d; font-size: 11px; horizontal-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            // The element a press landed on: its own fields, in the file's own order.
+            if root.core-detail-open && !root.core-profile : Rectangle {
+                x: root.lang == "en" ? root.col-x : root.col-x + root.col-w - 320px;
+                y: parent.height - 190px; width: 320px; height: 166px;
+                border-radius: 12px; background: #101520f2; border-width: 1px; border-color: #ffffff1f;
+                ScrollView {
+                    x: 10px; y: 8px; width: parent.width - 20px; height: parent.height - 16px;
+                    VerticalLayout {
+                        spacing: 1px; alignment: start;
+                        for row in root.core-detail-rows : Rectangle {
+                            height: row.head ? 26px : 22px;
+                            Text {
+                                x: 0; y: 0; width: parent.width; height: parent.height; vertical-alignment: center;
+                                text: row.head ? row.a + "   " + row.b : row.a + "   " + row.b;
+                                color: row.head ? #ffffffff : #ffffffb0; font-size: row.head ? 11.5px : 10.5px;
+                                horizontal-alignment: root.lang == "en" ? left : right; overflow: elide;
+                            }
+                        }
+                    }
+                }
+                // the × closes the panel, and the selection with it
+                Rectangle {
+                    x: root.lang == "en" ? parent.width - 24px : 8px; y: 6px; width: 16px; height: 16px; border-radius: 8px;
+                    background: #ffffff14;
+                    Text { x: 0; y: 0; width: 16px; height: 16px; text: "×"; color: #ffffffcc; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
+                    TouchArea { clicked => { root.core_flag("clear"); } }
+                }
+            }
+
+            // Shift+S: solid and edges, the shortcut the frame asks for.
+            key-pressed(event) => {
+                if (event.modifiers.shift && (event.text == "S" || event.text == "s")) {
+                    root.core_flag("solid");
+                    return EventResult.accept;
+                }
+                return EventResult.reject;
             }
         }
 
@@ -2680,6 +2988,331 @@ fn open_link(url: &str) {
     }
 }
 
+
+// ---------------------------------------------------------------- النواة
+
+/// One record row as the page draws it: a heading, an element, or one of an
+/// element's own fields, with the colour its kind wears.
+fn core_rows(rows: &[core::Row]) -> Vec<CoreRow> {
+    rows.iter()
+        .map(|r| CoreRow {
+            head: r.kind == 0,
+            a: r.a.clone().into(),
+            b: r.b.clone().into(),
+            c: r.c.clone().into(),
+            color: core_tint(r.tint),
+        })
+        .collect()
+}
+
+fn core_tint(tint: i32) -> slint::Color {
+    let (r, g, b) = match tint {
+        1 => (0xe9, 0xec, 0xf3),
+        2 => (0xec, 0xef, 0xf5),
+        3 => (0x59, 0xb8, 0xad),
+        4 => (0xb8, 0xc2, 0xdc),
+        5 => (0x73, 0xc7, 0xf2),
+        6 => (0x9e, 0xa8, 0xc0),
+        7 => (0x8f, 0x95, 0xa6),
+        8 => (0x4f, 0x8e, 0xf7),
+        _ => return slint::Color::from_argb_u8(0, 0, 0, 0),
+    };
+    slint::Color::from_rgb_u8(r, g, b)
+}
+
+/// Everything the page shows, set from the one state it has.
+fn core_apply(ui: &AppWindow, c: &mut core::Core) {
+    ui.set_core_has_model(c.loaded);
+    ui.set_core_demo(c.demo);
+    ui.set_core_name(c.name.clone().into());
+    ui.set_core_sync(c.synced.clone().into());
+    ui.set_core_status(c.status.clone().into());
+    ui.set_core_3d(c.mode_3d);
+    ui.set_core_solid(c.solid);
+    ui.set_core_details(c.details);
+    ui.set_core_profile(c.profile);
+    ui.set_core_clock(c.clock);
+    let levels: Vec<CoreLevel> = c
+        .level_rows()
+        .into_iter()
+        .map(|l| CoreLevel { name: l.name.into(), elev: l.elev.into(), active: l.active, on: l.on })
+        .collect();
+    ui.set_core_levels(slint::ModelRc::new(slint::VecModel::from(levels)));
+    let rows = core_rows(&c.profile_rows());
+    ui.set_core_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
+    let hist = core_rows(&c.history);
+    ui.set_core_history(slint::ModelRc::new(slint::VecModel::from(hist)));
+    let det = core_rows(&c.detail_rows());
+    ui.set_core_detail_rows(slint::ModelRc::new(slint::VecModel::from(det)));
+    ui.set_core_detail_open(c.picked.is_some() && !c.profile && !c.clock);
+    let frame = c.frame();
+    let labels: Vec<CoreLabel> = c
+        .labels
+        .iter()
+        .map(|l| CoreLabel { x: l.x, y: l.y, text: l.text.clone().into() })
+        .collect();
+    ui.set_core_labels(slint::ModelRc::new(slint::VecModel::from(labels)));
+    if let Some(f) = frame {
+        let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&f.rgba, f.width, f.height);
+        ui.set_core_img(slint::Image::from_rgba8(buf));
+    }
+}
+
+/// The page's own history file: what has been read, beside the shell's other data.
+fn core_history_path() -> Option<std::path::PathBuf> {
+    std::env::var("PROTO_SESSION")
+        .ok()
+        .and_then(|p| std::path::Path::new(&p).parent().map(|d| d.join("core-history.jsonl")))
+        .or_else(|| std::env::var("CONTINUUM_DATA_DIR").ok().map(|d| std::path::Path::new(&d).join("core-history.jsonl")))
+}
+
+fn core_history_note(c: &core::Core) {
+    let Some(path) = core_history_path() else { return };
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let line = serde_json::json!({
+            "at": c.synced,
+            "name": c.name,
+            "path": c.path,
+            "elements": c.model.as_ref().map(|m| m.elements.len()).unwrap_or(0),
+            "demo": c.demo,
+        });
+        let _ = writeln!(f, "{}", line);
+    }
+}
+
+/// The history as the clock tab shows it: the newest reads first, and the demo's own
+/// events only while the demo is the open model.
+fn core_history_load(c: &mut core::Core) {
+    if c.demo {
+        return;
+    }
+    let mut rows: Vec<core::Row> = Vec::new();
+    if let Some(path) = core_history_path() {
+        if let Ok(text) = std::fs::read_to_string(path) {
+            for line in text.lines().rev().take(20) {
+                let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+                let name = v.get("name").and_then(|x| x.as_str()).unwrap_or("");
+                if !c.path.is_empty() && v.get("path").and_then(|x| x.as_str()).unwrap_or("") != c.path {
+                    continue;
+                }
+                rows.push(core::Row {
+                    kind: 1,
+                    a: format!("قراءة {name}"),
+                    b: v.get("at").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    c: format!("{} عنصر", v.get("elements").and_then(|x| x.as_u64()).unwrap_or(0)),
+                    tint: 0,
+                });
+            }
+        }
+    }
+    if rows.is_empty() {
+        rows.push(core::Row {
+            kind: 1,
+            a: "مفيش قراءات مسجّلة للنموذج ده".to_string(),
+            b: String::new(),
+            c: String::new(),
+            tint: 0,
+        });
+    }
+    c.history = rows;
+}
+
+fn core_wire(ui: &AppWindow, state: std::rc::Rc<std::cell::RefCell<core::Core>>) {
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_enter(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut c = st.borrow_mut();
+            if !c.loaded {
+                // The demo opens by itself: something to look at before a real file.
+                if c.load_demo().is_ok() {
+                    c.synced = "—".to_string();
+                }
+            }
+            core_apply(&ui, &mut c);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_mode(move |three: bool| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut c = st.borrow_mut();
+            c.mode_3d = three;
+            c.profile = false;
+            c.clock = false;
+            c.pan = [0.0, 0.0];
+            core_apply(&ui, &mut c);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_flag(move |flag: slint::SharedString| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut c = st.borrow_mut();
+            match flag.as_str() {
+                "solid" => c.solid = !c.solid,
+                "details" => c.details = !c.details,
+                "profile" => {
+                    c.profile = !c.profile;
+                    if c.profile {
+                        c.clock = false;
+                    }
+                }
+                "clock" => {
+                    c.clock = !c.clock;
+                    if c.clock {
+                        c.profile = false;
+                        core_history_load(&mut c);
+                    }
+                }
+                "clear" => c.picked = None,
+                _ => {}
+            }
+            core_apply(&ui, &mut c);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_level(move |i: i32| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut c = st.borrow_mut();
+            if i >= 0 {
+                c.set_level(i as usize);
+            }
+            core_apply(&ui, &mut c);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_eye(move |i: i32| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut c = st.borrow_mut();
+            if i >= 0 {
+                c.toggle_eye(i as usize);
+            }
+            core_apply(&ui, &mut c);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_size(move |w: f32, h: f32| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut c = st.borrow_mut();
+            let w = w.max(8.0) as u32;
+            let h = h.max(8.0) as u32;
+            if (w, h) == c.view {
+                return;
+            }
+            c.view = (w, h);
+            core_apply(&ui, &mut c);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_row_pick(move |i: i32| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut c = st.borrow_mut();
+            if let Some(Some(id)) = c.row_ids.get(i.max(0) as usize).cloned() {
+                c.picked = Some(id);
+            }
+            core_apply(&ui, &mut c);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_pointer(move |x: f32, y: f32, kind: i32, button: i32| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut c = st.borrow_mut();
+            match kind {
+                1 => {
+                    c.press = Some([x, y]);
+                    c.moved = false;
+                    c.panning = button == 2;
+                    c.dragging = true;
+                }
+                2 => {
+                    if let Some(last) = c.press {
+                        let (dx, dy) = (x - last[0], y - last[1]);
+                        if dx.abs() + dy.abs() > 1.5 {
+                            c.moved = true;
+                        }
+                        if c.panning {
+                            c.pan_by(dx, dy);
+                        } else if c.mode_3d {
+                            c.orbit(dx, dy);
+                        } else {
+                            c.pan_by(dx, dy);
+                        }
+                        c.press = Some([x, y]);
+                        core_apply(&ui, &mut c);
+                    }
+                }
+                _ => {
+                    let was_click = !c.moved;
+                    c.press = None;
+                    c.dragging = false;
+                    c.panning = false;
+                    if was_click {
+                        c.pick(x, y);
+                    }
+                    core_apply(&ui, &mut c);
+                }
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_wheel(move |dy: f32, ctrl: bool| {
+            // Zoom is ctrl with the wheel, the rule he set; the bare wheel is left alone.
+            if !ctrl {
+                return;
+            }
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut c = st.borrow_mut();
+            c.zoom_by(dy / 40.0);
+            core_apply(&ui, &mut c);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_double(move |x: f32, y: f32| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut c = st.borrow_mut();
+            c.pick(x, y);
+            if c.picked.is_some() {
+                c.profile = true;
+                c.clock = false;
+            }
+            core_apply(&ui, &mut c);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_fit(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut c = st.borrow_mut();
+            c.zoom = 1.0;
+            c.yaw = 0.0;
+            c.pitch = 0.0;
+            c.pan = [0.0, 0.0];
+            c.plan_zoom = 1.0;
+            core_apply(&ui, &mut c);
+        });
+    }
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     // The two pages that read the person's own disk are proved on a real folder before
     // anyone sees them: PROTO_SELFTEST prints exactly what the page would show, using the
@@ -3801,12 +4434,21 @@ fn main() -> Result<(), slint::PlatformError> {
     if let Ok(screen) = std::env::var("PROTO_SCREEN") {
         if let Ok(n) = screen.trim().parse::<i32>() {
             ui.set_screen(n);
+            if n == 2 {
+                ui.invoke_core_enter();
+            }
             if n == 7 {
                 ui.invoke_settings_load();
                 ui.invoke_local_load();
                 ui.invoke_terms_add(slint::SharedString::from(""));
             }
         }
+    }
+    // ---- النواة: the model page's own state, and everything it draws ----
+    let core_state = std::rc::Rc::new(std::cell::RefCell::new(core::Core::default()));
+    core_wire(&ui, core_state.clone());
+    if std::env::var("PROTO_CORE_DEMO").is_ok() {
+        core_state.borrow_mut().load_demo().ok();
     }
     ui.show()?;
     // The acrylic backdrop: Windows only, best effort, and the window is unchanged if it
