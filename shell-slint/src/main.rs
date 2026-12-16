@@ -419,7 +419,8 @@ slint::slint! {
         in property <[CoreLabel]> core-labels;
         // A press, a drag or a release on the drawing. kind: 1 down, 2 move, 3 up.
         callback core_pointer(x: float, y: float, kind: int, button: int);
-        callback core_wheel(dy: float, ctrl: bool);
+        // The wheel, with where the pointer is: the 3D view zooms at the pointer.
+        callback core_wheel(dy: float, ctrl: bool, x: float, y: float);
         callback core_double(x: float, y: float);
         callback core_enter();
         callback core_mode(bool);
@@ -1886,7 +1887,7 @@ slint::slint! {
                     }
                     double-clicked => { root.core_double(self.mouse-x / 1px, self.mouse-y / 1px); }
                     scroll-event(e) => {
-                        root.core_wheel(e.delta-y / 1px, e.modifiers.control);
+                        root.core_wheel(e.delta-y / 1px, e.modifiers.control, self.mouse-x / 1px, self.mouse-y / 1px);
                         return EventResult.accept;
                     }
                 }
@@ -4122,14 +4123,24 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
     {
         let ui_weak = ui.as_weak();
         let st = state.clone();
-        ui.on_core_wheel(move |dy: f32, ctrl: bool| {
-            // Zoom is ctrl with the wheel, the rule he set; the bare wheel is left alone.
-            if !ctrl {
-                return;
-            }
+        ui.on_core_wheel(move |dy: f32, ctrl: bool, x: f32, y: f32| {
             let Some(ui) = ui_weak.upgrade() else { return };
             let mut c = lock_core(&st);
-            c.zoom_by(dy / 40.0);
+            if c.mode_3d {
+                // The solid view zooms on the wheel, with or without ctrl, at the point
+                // under the pointer. A trackpad's two-finger scroll arrives here as the
+                // same wheel event, and a pinch arrives as ctrl with the wheel on the
+                // platforms that send it that way, so all three take this one road.
+                // Scrolling down moves the eye back, scrolling up moves it in.
+                c.zoom_3d(-dy / 40.0, Some([x, y]));
+            } else {
+                // In the plan the rule is his: zoom is ctrl with the wheel, and the bare
+                // wheel is left alone.
+                if !ctrl {
+                    return;
+                }
+                c.zoom_by(dy / 40.0);
+            }
             core_apply(&ui, &mut c);
         });
     }

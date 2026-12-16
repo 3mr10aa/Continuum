@@ -526,6 +526,25 @@ impl Camera {
         ]
     }
 
+    /// The camera's right and up axes in world space: what a screen offset is measured
+    /// along. A zoom at the cursor needs them, because the point under the pointer has
+    /// to keep its place while the eye moves.
+    pub fn right_up(&self) -> ([f32; 3], [f32; 3]) {
+        let (sy, cy) = (self.yaw.sin(), self.yaw.cos());
+        let (sp, cp) = (self.pitch.sin(), self.pitch.cos());
+        let dir = [cp * cy, cp * sy, sp];
+        let f = [-dir[0], -dir[1], -dir[2]];
+        let mut right = [f[1], -f[0], 0.0];
+        let rl = (right[0] * right[0] + right[1] * right[1]).sqrt().max(1e-6);
+        right = [right[0] / rl, right[1] / rl, 0.0];
+        let up = [
+            right[1] * f[2] - right[2] * f[1],
+            right[2] * f[0] - right[0] * f[2],
+            right[0] * f[1] - right[1] * f[0],
+        ];
+        (right, up)
+    }
+
     /// Distance that makes the scene fill a view of this aspect ratio.
     ///
     /// The eight corners of the model are pushed into camera space and each

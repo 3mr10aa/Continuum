@@ -472,6 +472,12 @@ pub fn pick_plan(args: &PlanArgs, x: f32, y: f32, width: u32, height: u32) -> Op
 pub struct SolidArgs<'a> {
     /// Samples per pixel each way for this frame: QUALITY settled, DRAG while moving.
     pub ss: usize,
+    /// What the person has zoomed the view by, on top of the distance that fits the
+    /// model to the frame. One is the fitted view.
+    pub zoom: f32,
+    /// The point the camera looks at and turns around. It moves when the zoom is taken
+    /// at the cursor, so the point under the pointer keeps its place.
+    pub target: [f32; 3],
     pub scene: &'a Scene,
     pub cam: &'a Camera,
     /// Level elevations, in the order the page lists them.
@@ -587,6 +593,10 @@ pub fn solid_frame(width: u32, height: u32, args: &SolidArgs) -> Frame {
     }
     let mut cam = args.cam.clone();
     cam.fit(args.scene, width as f32, height as f32);
+    // The fit is the view the page opens with; the person's zoom is applied on top of
+    // it, and the pivot is theirs too once they have zoomed at a point.
+    cam.distance = (cam.distance * args.zoom).max(1.0);
+    cam.target = args.target;
     let m = cam.view_proj(width as f32, height as f32);
     let mut qs = quads(args, &m, w as f32, h as f32);
     // Painter's order, far to near: the faces are see-through, so what is behind has

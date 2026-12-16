@@ -72,6 +72,11 @@ pub struct Core {
     pub yaw: f32,
     pub pitch: f32,
     pub zoom: f32,
+    /// The point the solid view looks at. It starts as the model's centre and moves
+    /// when a zoom is taken at the cursor, which is what keeps the point under the
+    /// pointer still. It is clamped to the model's own box, so a zoom cannot walk the
+    /// view off the building and leave it in a corner.
+    pub pivot3d: [f32; 3],
     pub verify_errors: usize,
     pub verify_warnings: usize,
     pub view: (u32, u32),
@@ -135,6 +140,7 @@ impl Default for Core {
             yaw: 0.0,
             pitch: 0.0,
             zoom: 1.0,
+            pivot3d: [0.0, 0.0, 0.0],
             verify_errors: 0,
             verify_warnings: 0,
             view: (900, 520),
@@ -227,6 +233,7 @@ impl Core {
             .collect();
         self.hidden = vec![false; self.levels.len()];
         self.cam = Camera::for_scene(&scene);
+        self.pivot3d = self.cam.target;
         self.yaw = 0.0;
         self.pitch = 0.0;
         self.zoom = 1.0;
@@ -329,6 +336,7 @@ impl Core {
         self.levels = vec![("S".to_string(), "solid".to_string(), scene.bbox_min[2])];
         self.hidden = vec![false];
         self.cam = Camera::for_scene(&scene);
+        self.pivot3d = self.cam.target;
         self.yaw = 0.0;
         self.pitch = 0.0;
         self.zoom = 1.0;
@@ -360,6 +368,7 @@ impl Core {
         self.levels = vec![("S".to_string(), "solid".to_string(), scene.bbox_min[2])];
         self.hidden = vec![false];
         self.cam = Camera::for_scene(&scene);
+        self.pivot3d = self.cam.target;
         self.yaw = 0.0;
         self.pitch = 0.0;
         self.zoom = 1.0;
@@ -602,6 +611,8 @@ impl Core {
             let Some(scene) = self.scene.as_ref() else { return };
             let args = raster::SolidArgs {
                 ss: self.ss_used,
+                zoom: self.zoom,
+                target: self.pivot3d,
                 scene,
                 cam: &cam,
                 elevs: &elevs,
@@ -660,6 +671,8 @@ impl Core {
             let scene = self.scene.as_ref()?;
             let args = raster::SolidArgs {
                 ss: self.ss_used,
+                zoom: self.zoom,
+                target: self.pivot3d,
                 scene,
                 cam: &cam,
                 elevs: &elevs,
@@ -689,11 +702,89 @@ impl Core {
     }
 
     pub fn zoom_by(&mut self, steps: f32) {
-        if self.mode_3d {
-            self.zoom = (self.zoom * 0.88f32.powf(steps)).clamp(0.02, 60.0);
-        } else {
+        self.zoom_3d(steps, None);
+    }
+
+    /// The solid view's zoom: a step toward or away from the model, and, when the pointer
+    /// is over the view, taken at the pointer rather than at the middle of the screen.
+    ///
+    /// Two limits, because a zoom that can pass through the model or leave it entirely is
+    /// worse than no zoom. The eye never comes closer than half the distance that fits the
+    /// model to the window, nor inside the model's own box, and never further than eight
+    /// times the fitted distance. The pivot never leaves the model's box, so zooming at a corner of the
+    /// screen cannot walk the view off the building.
+    pub fn zoom_3d(&mut self, steps: f32, at: Option<[f32; 2]>) {
+        if !self.mode_3d {
             self.plan_zoom = (self.plan_zoom * 0.88f32.powf(steps)).clamp(0.2, 40.0);
+            return;
         }
+        let Some(scene) = self.scene.as_ref() else { return };
+        let (w, h) = self.view;
+        if w < 8 || h < 8 {
+            return;
+        }
+        let mut cam = self.live_camera();
+        cam.fit(scene, w as f32, h as f32);
+        let fitted = cam.distance.max(1.0);
+        cam.target = self.pivot3d;
+        // How far the eye has to be to be outside the model's own box, along the
+        // direction it is looking from. Beyond this line the camera is inside the
+        // building, looking at the backs of the walls it just crossed.
+        let exit = {
+            let eye = cam.eye();
+            let mut d = [
+                eye[0] - self.pivot3d[0],
+                eye[1] - self.pivot3d[1],
+                eye[2] - self.pivot3d[2],
+            ];
+            let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-6);
+            for v in d.iter_mut() {
+                *v /= len;
+            }
+            let mut t = f32::INFINITY;
+            for i in 0..3 {
+                if d[i].abs() < 1e-6 {
+                    continue;
+                }
+                let bound = if d[i] > 0.0 { scene.bbox_max[i] } else { scene.bbox_min[i] };
+                let hit = (bound - self.pivot3d[i]) / d[i];
+                if hit > 0.0 {
+                    t = t.min(hit);
+                }
+            }
+            if t.is_finite() { t } else { fitted }
+        };
+        // Two floors on how close the eye may come: half the distance that fits the model
+        // to the window, and outside the model's own box with a margin. The first is the
+        // limit the picture sets - closer than that the see-through plates fill the frame
+        // and the model stops reading as a model - and the second is the limit the
+        // geometry sets. Whichever is further away wins.
+        let min = (fitted * 0.5).max(exit * 1.05).max(200.0);
+        let max = (fitted * 8.0).max(min * 2.0);
+        let before = (fitted * self.zoom).clamp(min, max);
+        let after = (before * 0.88f32.powf(steps)).clamp(min, max);
+        if let Some([x, y]) = at {
+            // The point under the pointer keeps its place: the pivot moves toward it by
+            // the fraction of the distance the step took away, measured along the
+            // camera's own screen axes.
+            let ndc = [(x / w as f32) * 2.0 - 1.0, 1.0 - (y / h as f32) * 2.0];
+            let k = (1.0 - after / before).clamp(-1.0, 1.0);
+            let (right, up) = cam.right_up();
+            let half = (cam.fov_deg.to_radians() * 0.5).tan() * before;
+            let aspect = w as f32 / h as f32;
+            let (bx, by) = (ndc[0].clamp(-1.0, 1.0), ndc[1].clamp(-1.0, 1.0));
+            for i in 0..3 {
+                self.pivot3d[i] += (right[i] * bx * half * aspect + up[i] * by * half) * k;
+                // The pivot may walk toward what is under the pointer, but only inside the
+                // middle of the model: held against a corner it stops there, so the view
+                // keeps the building in it instead of sliding off to one end.
+                let span = (scene.bbox_max[i] - scene.bbox_min[i]).max(0.0);
+                let lo = scene.bbox_min[i] + span * 0.35;
+                let hi = scene.bbox_max[i] - span * 0.35;
+                self.pivot3d[i] = self.pivot3d[i].clamp(lo.min(hi), hi.max(lo));
+            }
+        }
+        self.zoom = (after / fitted).clamp(min / fitted, max / fitted);
     }
 
     /// The camera the solid view draws with, deltas applied on top of the fit.
@@ -1104,5 +1195,73 @@ mod tests {
         let again = c.frame().expect("a settled frame again");
         assert_eq!(c.ss_used, raster::QUALITY);
         assert_eq!(again.rgba, settled.rgba, "the settled frame is exactly what it was");
+    }
+
+    /// The solid view's zoom stops at both ends: close enough to be inside a room, never
+    /// through the model, and never so far that the building is a dot in the corner.
+    #[test]
+    fn the_solid_zoom_stops_at_both_ends() {
+        let mut c = Core::default();
+        c.load_demo().unwrap();
+        c.view = (900, 520);
+        c.mode_3d = true;
+        let fitted = {
+            let scene = c.scene.as_ref().unwrap();
+            let mut cam = c.live_camera();
+            cam.fit(scene, 900.0, 520.0);
+            cam.distance
+        };
+        let start = c.zoom;
+        for _ in 0..80 {
+            c.zoom_3d(1.0, None);
+        }
+        let closest = fitted * c.zoom;
+        assert!(closest >= fitted * 0.5 - 1.0, "the eye stops at half the fitted distance: {closest} against {}", fitted * 0.5);
+        assert!(c.zoom < start, "zooming in does come closer");
+        for _ in 0..200 {
+            c.zoom_3d(-1.0, None);
+        }
+        let furthest = fitted * c.zoom;
+        assert!(furthest <= fitted * 8.0 + 1.0, "and never further than eight times the fitted view: {furthest}");
+        assert!(furthest > fitted, "zooming out does go further away");
+    }
+
+    /// A zoom taken at a corner of the view cannot walk the pivot off the building: the
+    /// pivot is clamped to the model's own box, so the view cannot end up in empty space.
+    #[test]
+    fn a_zoom_at_the_cursor_keeps_its_pivot_on_the_model() {
+        let mut c = Core::default();
+        c.load_demo().unwrap();
+        c.view = (900, 520);
+        c.mode_3d = true;
+        let (min, max) = {
+            let s = c.scene.as_ref().unwrap();
+            (s.bbox_min, s.bbox_max)
+        };
+        for _ in 0..40 {
+            c.zoom_3d(1.0, Some([895.0, 8.0]));
+        }
+        for i in 0..3 {
+            assert!(
+                c.pivot3d[i] >= min[i] - 0.01 && c.pivot3d[i] <= max[i] + 0.01,
+                "the pivot stays on the model: {:?} inside {:?}..{:?}", c.pivot3d, min, max
+            );
+        }
+    }
+
+    /// The zoom reaches the picture: the solid frame is drawn at the zoom the page has.
+    #[test]
+    fn the_zoom_reaches_the_frame() {
+        let mut c = Core::default();
+        c.load_demo().unwrap();
+        c.view = (400, 300);
+        c.mode_3d = true;
+        c.zoom = 1.0;
+        let near = c.frame().expect("a frame at the fitted view");
+        for _ in 0..8 {
+            c.zoom_3d(-1.0, None);
+        }
+        let far = c.frame().expect("a frame zoomed out");
+        assert_ne!(near.rgba, far.rgba, "the solid frame is drawn at the zoom the page has");
     }
 }
