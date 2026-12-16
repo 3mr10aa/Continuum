@@ -497,6 +497,8 @@ pub struct Quad {
     pub rgb: [f32; 3],
     pub alpha: f32,
     pub owner: String,
+    /// The polygon of the file this quad came from, 0 when there is none.
+    pub face: u32,
     pub dist: f32,
 }
 
@@ -533,6 +535,7 @@ fn quads(args: &SolidArgs, m: &[[f32; 4]; 4], w: f32, h: f32) -> Vec<Quad> {
             rgb: vs[0].color,
             alpha: vs[0].alpha,
             owner: scene.quad_ids.get(q).cloned().unwrap_or_default(),
+            face: scene.quad_face.get(q).copied().unwrap_or(0),
             dist: dist / 4.0,
         });
     }
@@ -589,6 +592,32 @@ pub fn solid_frame(width: u32, height: u32, args: &SolidArgs) -> Frame {
     // Every quad's own outline, once: two quads that share an edge would otherwise
     // draw it twice, and a triangulation diagonal is not an edge at all.
     let mut seen: std::collections::HashSet<(i64, i64, i64, i64, i64, i64)> = std::collections::HashSet::new();
+    // Which polygons each edge belongs to: an edge shared by two pieces of one
+    // polygon is the fan's own seam, not an edge of the model.
+    let mut faces_of: std::collections::HashMap<(i64, i64, i64, i64, i64, i64), (u32, [f32; 3], [f32; 3])> =
+        std::collections::HashMap::new();
+    for q in &qs {
+        if q.face == 0 {
+            continue;
+        }
+        for i in 0..4 {
+            let a = q.pts[i];
+            let b = q.pts[(i + 1) % 4];
+            let mut key = ((a[0] * 4.0) as i64, (a[1] * 4.0) as i64, (a[2] * 4.0) as i64,
+                           (b[0] * 4.0) as i64, (b[1] * 4.0) as i64, (b[2] * 4.0) as i64);
+            let rkey = (key.3, key.4, key.5, key.0, key.1, key.2);
+            if rkey < key {
+                key = rkey;
+            }
+            let slot = faces_of.entry(key).or_insert((0, [0.0; 3], [0.0; 3]));
+            if slot.0 == 0 {
+                slot.0 = q.face;
+                slot.1 = q.normal;
+            } else {
+                slot.2 = q.normal;
+            }
+        }
+    }
     for q in &qs {
         let c = edge_colour(q.rgb);
         for i in 0..4 {
@@ -605,6 +634,20 @@ pub fn solid_frame(width: u32, height: u32, args: &SolidArgs) -> Frame {
             let rkey = (key.3, key.4, key.5, key.0, key.1, key.2);
             if !seen.insert(key) || seen.contains(&rkey) {
                 continue;
+            }
+            if q.face != 0 {
+                let mut k = key;
+                if rkey < k {
+                    k = rkey;
+                }
+                if let Some((_f0, n0, n1)) = faces_of.get(&k) {
+                    // Two faces on the same plane share no edge: the line between them
+                    // is the kernel's own triangulation, not a line of the model.
+                    let dot = n0[0] * n1[0] + n0[1] * n1[1] + n0[2] * n1[2];
+                    if dot > 0.999 {
+                        continue;
+                    }
+                }
             }
             buf.line(a, b, c, SS as f32, 1.0);
         }

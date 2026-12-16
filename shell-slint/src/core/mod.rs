@@ -228,6 +228,31 @@ impl Core {
         Ok(())
     }
 
+
+    /// A solid from the geometry kernel, shown in the same view as the model. It
+    /// replaces the scene and leaves the model alone: the drawing stays what the file
+    /// said, and the solid is what the kernel made of it.
+    pub fn load_mesh_obj(&mut self, text: &str) -> Result<(), String> {
+        let scene = geom::scene_from_obj(text, [0.62, 0.78, 0.95]);
+        if scene.indices.is_empty() {
+            return Err("the kernel's mesh carried no faces".to_string());
+        }
+        self.levels = vec![("S".to_string(), "solid".to_string(), scene.bbox_min[2])];
+        self.hidden = vec![false];
+        self.cam = Camera::for_scene(&scene);
+        self.yaw = 0.0;
+        self.pitch = 0.0;
+        self.zoom = 1.0;
+        self.pan = [0.0, 0.0];
+        self.mode_3d = true;
+        self.profile = false;
+        self.clock = false;
+        self.status = format!("{} مثلث من الـkernel", scene.triangles());
+        self.scene = Some(scene);
+        self.loaded = true;
+        Ok(())
+    }
+
     pub fn level_rows(&self) -> Vec<LevelRow> {
         self.levels
             .iter()
@@ -603,6 +628,28 @@ mod tests {
         if let Some(id) = &c.picked {
             assert!(c.element(id).is_some(), "a picked id must be an element: {id}");
         }
+    }
+
+    /// CORE_DUMP=1 with CORE_OBJ=<file> renders a kernel mesh through the same view,
+    /// so the geometry the kernel produced can be looked at rather than assumed.
+    #[test]
+    fn dump_a_kernel_solid() {
+        let Ok(path) = std::env::var("CORE_OBJ") else { return };
+        let Ok(text) = std::fs::read_to_string(&path) else { return };
+        let mut c = Core::default();
+        c.load_mesh_obj(&text).expect("the mesh must load");
+        c.view = (900, 520);
+        let f = c.frame().expect("a frame");
+        let mut out = format!("P6\n{} {}\n255\n", f.width, f.height).into_bytes();
+        for px in f.rgba.chunks(4) {
+            let a = px[3] as f32 / 255.0;
+            let bg = [10.0f32, 15.0, 22.0];
+            for i in 0..3 {
+                let v = px[i] as f32 * a + bg[i] * (1.0 - a);
+                out.push(v.round().clamp(0.0, 255.0) as u8);
+            }
+        }
+        std::fs::write("/tmp/core-kernel.ppm", out).unwrap();
     }
 
     /// CORE_DUMP=1 writes the two views as PPM beside the test, so the drawing can be

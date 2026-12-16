@@ -20,6 +20,7 @@ from .security.redaction import redact, redact_obj
 from .instructions import FORMATTING_CONTRACT
 from . import terms as vocabulary
 from .core_geometry import GeometryRefused, read_drawing
+from .solid import SolidRefused, extrude
 
 # The largest request body the engine will read. A chat turn carrying base64
 # attachments fits well under this; anything larger is refused before a byte of it
@@ -422,6 +423,11 @@ class ApiApp:
         # The epoch this process started, so /health answers how long it has run
         # instead of printing a zero it never computed.
         self.started_ts = time.time()
+
+    def solid(self, body: dict) -> dict:
+        """A plan ring -> a closed solid, with the geometry kernel's own checks."""
+        return extrude(body.get("points") or [], body.get("holes") or [],
+                       float(body.get("z0", 0.0)), float(body.get("z1", 3000.0)))
 
     def geometry(self, path: str) -> dict:
         """The Core page's one read: a drawing file -> canonical model + verify."""
@@ -956,6 +962,15 @@ class ApiServer:
                 if parts[:1] != ["v1"]:
                     return self._fail(404, "not_found", "Unknown path.")
                 rest = parts[1:]
+                if rest == ["solid"]:
+                    # A plan polygon from our own reader, extruded and checked. The kernel
+                    # is an external program: when it is not on the machine the refusal
+                    # names it, because an empty solid is worse than a missing one.
+                    body = self._body() or {}
+                    try:
+                        return self._send(200, app.solid(body))
+                    except SolidRefused as refused:
+                        return self._fail(422, refused.code, refused.message)
                 if len(rest) == 3 and rest[0] == "providers" and rest[2] == "key":
                     provider = rest[1]
                     if provider not in app.by_id:
