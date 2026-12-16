@@ -4248,7 +4248,12 @@ fn load_providers() -> Vec<KeyRow> {
 fn load_log(limit: usize) -> (Vec<LogRow>, String) {
     let (end, tok) = match session() {
         Ok(v) => v,
-        Err(e) => return (Vec::new(), e),
+        // No engine running. Its output still went somewhere: the launcher starts it with
+        // both streams sent to files beside the session file it never wrote. Saying "there
+        // is no engine session" leaves a person with nothing to read after a failed start,
+        // which is the complaint this page exists to answer, so the page reads those files
+        // itself and prints their tails with the path.
+        Err(_) => return engine_log_tail(limit),
     };
     let url = format!("{end}/v1/log");
     let agent = ureq::AgentBuilder::new()
@@ -4294,6 +4299,78 @@ fn load_log(limit: usize) -> (Vec<LogRow>, String) {
     (rows, status)
 }
 
+
+/// Where the engine keeps its data: the folder the session file lives in. With no session
+/// variable set, the same place the launcher uses on Windows.
+fn engine_data_dir() -> Option<std::path::PathBuf> {
+    let session = std::env::var("PROTO_SESSION").unwrap_or_default();
+    if !session.is_empty() {
+        if let Some(dir) = std::path::Path::new(&session).parent() {
+            if !dir.as_os_str().is_empty() {
+                return Some(dir.to_path_buf());
+            }
+        }
+    }
+    std::env::var("LOCALAPPDATA").ok().filter(|s| !s.trim().is_empty())
+        .map(|base| std::path::Path::new(&base).join("Continuum").join("data"))
+}
+
+/// The last lines of the engine's two output files, with the folder they came from. A file
+/// that is not there is said to be not there, with its path: an empty page and a missing
+/// file are different facts, and only one of them is the person's to act on.
+fn engine_log_tail(limit: usize) -> (Vec<LogRow>, String) {
+    match engine_data_dir() {
+        Some(dir) => engine_log_tail_in(&dir, limit),
+        None => (Vec::new(),
+                 tr("المحرّك مش شغّال، ومش عارف مكان ملفاته على الجهاز ده.",
+                    "The engine is not running, and this machine does not say where its files are.").to_string()),
+    }
+}
+
+/// The same, for a folder that is already known: this is what the tests drive, so the page's
+/// behaviour with no engine can be checked without one.
+fn engine_log_tail_in(dir: &std::path::Path, limit: usize) -> (Vec<LogRow>, String) {
+    let mut rows = Vec::new();
+    let mut missing = Vec::new();
+    for (label, name) in [("err", "engine.err.log"), ("out", "engine.out.log")] {
+        let path = dir.join(name);
+        match std::fs::read_to_string(&path) {
+            Ok(text) => {
+                let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+                let from = lines.len().saturating_sub(limit);
+                for line in &lines[from..] {
+                    // The file keeps its own order: a tail read bottom-up is a tail read
+                    // backwards, and the last line is the reason the engine stopped.
+                    rows.push(LogRow { event: format!("{label:<6}").into(),
+                                       detail: line.chars().take(300).collect::<String>().into() });
+                }
+            }
+            Err(_) => missing.push(format!("{}", path.display())),
+        }
+    }
+    let status = if rows.is_empty() {
+        if missing.len() == 2 {
+            trf(format!("المحرّك مش شغّال، ومفيش ملفات ليه في {}. لو شغّلته من الاختصار، الملفين بيتكتبوا هنا.",
+                        dir.display()),
+                format!("The engine is not running, and it has no files in {}. A start from the shortcut writes them here.",
+                        dir.display()))
+        } else {
+            trf(format!("المحرّك مش شغّال، والملفين فاضيين في {}.", dir.display()),
+                format!("The engine is not running, and both files are empty in {}.", dir.display()))
+        }
+    } else {
+        let mut line = trf(format!("المحرّك مش شغّال. دي آخر سطور ملفيه في {}، والأحدث تحت في كل ملف.",
+                                   dir.display()),
+                           format!("The engine is not running. These are the last lines of its files in {}, newest at the bottom of each.",
+                                   dir.display()));
+        if !missing.is_empty() {
+            line.push_str(&trf(format!(" · مش موجود: {}", missing.join(" · ")),
+                               format!(" · not there: {}", missing.join(" · "))));
+        }
+        line
+    };
+    (rows, status)
+}
 
 /// What the engine has recorded about the automation setting, in its own terms.
 /// The screen never decides this: it reads it.
@@ -4672,6 +4749,46 @@ mod arena_tests {
             {"model": "P4/d", "latency_ms": 2000, "tokens": {"total_tokens": 300}, "review_average": 6.75, "reviews_received": 4},
             {"model": "P5/e", "latency_ms": 2000, "tokens": {"total_tokens": 300}, "review_average": 6.0, "reviews_received": 4}
         ])
+    }
+
+    #[test]
+    fn with_no_engine_and_no_files_the_page_names_the_paths_instead_of_printing_nothing() {
+        let dir = std::env::temp_dir().join("continuum-log-empty");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (rows, status) = engine_log_tail_in(&dir, 40);
+        assert!(rows.is_empty());
+        assert!(status.contains("engine.err.log") || status.contains(&dir.display().to_string()),
+                "the status names where it looked: {status}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_start_shows_the_tail_of_the_run_that_died() {
+        let dir = std::env::temp_dir().join("continuum-log-tail");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("engine.err.log"),
+                       "Traceback (most recent call last):\nModuleNotFoundError: No module named 'httpx'\n").unwrap();
+        std::fs::write(dir.join("engine.out.log"), "CONTINUUM API starting\n").unwrap();
+        let (rows, status) = engine_log_tail_in(&dir, 40);
+        assert_eq!(rows.len(), 3, "two lines from err and one from out");
+        assert!(rows[1].detail.contains("ModuleNotFoundError"), "the reason is the line the person needs");
+        assert!(status.contains("not running") || status.contains("مش شغّال"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_tail_keeps_the_last_lines_and_not_the_first_ones() {
+        let dir = std::env::temp_dir().join("continuum-log-limit");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let body: String = (1..=100).map(|i| format!("line {i}\n")).collect();
+        std::fs::write(dir.join("engine.err.log"), body).unwrap();
+        let (rows, _status) = engine_log_tail_in(&dir, 5);
+        assert_eq!(rows.len(), 5);
+        assert!(rows[4].detail.contains("line 100"), "the last line is the newest");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
