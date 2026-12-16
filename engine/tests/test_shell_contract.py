@@ -19,6 +19,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from continuum_mcp.http_api import STATE_ALIAS, ApiServer, _pid_alive, _read_session
 
 MODEL = {"provider": "groq", "base_url": "http://127.0.0.1:9", "model": "m"}
+# A call whose model points at a dead endpoint waits on the engine's own attempt to reach
+# it, and the engine gives one provider call 60 seconds before it gives up. The client used
+# to allow itself 10, so under load it stopped waiting before the engine did and failed a
+# test about the engine's patience by being less patient than the engine. Sized against the
+# engine's own ceiling with margin, not against a number that makes today's run pass.
+DEAD_PROVIDER_TIMEOUT = 75
 
 
 class ShellContractTests(unittest.TestCase):
@@ -55,7 +61,7 @@ class ShellContractTests(unittest.TestCase):
             except Exception:
                 pass
 
-    def call(self, method, path, body=None):
+    def call(self, method, path, body=None, timeout=10):
         headers = {"Authorization": "Bearer " + self.token}
         data = None
         if body is not None:
@@ -63,7 +69,7 @@ class ShellContractTests(unittest.TestCase):
             headers["Content-Type"] = "application/json"
         request = urllib.request.Request(self.base + path, data=data, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(request, timeout=10) as response:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
                 return response.status, response.read().decode()
         except urllib.error.HTTPError as error:
             return error.code, error.read().decode()
@@ -106,7 +112,7 @@ class ShellContractTests(unittest.TestCase):
         self.assertNotIn("fingerprint", after)
 
     def test_the_stream_carries_the_event_name_inside_the_payload(self):
-        status, body = self.call("POST", "/v1/chat", {"model": MODEL, "message": "hi"})
+        status, body = self.call("POST", "/v1/chat", {"model": MODEL, "message": "hi"}, timeout=DEAD_PROVIDER_TIMEOUT)
         self.assertEqual(status, 200, body)
         frames = [line for line in body.splitlines() if line.startswith("data: ")]
         self.assertTrue(frames, "the stream carried no data frames at all")
@@ -115,7 +121,7 @@ class ShellContractTests(unittest.TestCase):
             self.assertIn("event", payload, "a frame the shell cannot route: %r" % (payload,))
 
     def test_a_missing_session_id_is_announced_not_silent(self):
-        status, body = self.call("POST", "/v1/chat", {"model": MODEL, "message": "hi"})
+        status, body = self.call("POST", "/v1/chat", {"model": MODEL, "message": "hi"}, timeout=DEAD_PROVIDER_TIMEOUT)
         payloads = [json.loads(line[len("data: "):]) for line in body.splitlines()
                     if line.startswith("data: ")]
         notice = [p for p in payloads if p.get("event") == "notice"]
@@ -247,7 +253,7 @@ class ShellContractTests(unittest.TestCase):
         self.assertEqual(block, SAMPLING, "the sampling block is one constant, not a decision per call")
 
     def test_a_chat_with_a_model_never_takes_the_refusal_path(self):
-        status, body = self.call("POST", "/v1/chat", {"model": MODEL, "message": "hi"})
+        status, body = self.call("POST", "/v1/chat", {"model": MODEL, "message": "hi"}, timeout=DEAD_PROVIDER_TIMEOUT)
         self.assertEqual(status, 200, body)
         self.assertNotIn("model_required", body)
 
@@ -266,9 +272,11 @@ class ShellContractTests(unittest.TestCase):
         self.assertEqual(json.loads(body)["error"]["code"], "base_url_refused")
 
     def test_loopback_override_is_allowed_because_it_holds_no_secret(self):
+        # A loopback base URL is allowed and then dialled, so this one also waits on the
+        # engine's own attempt to reach a dead endpoint rather than on the server here.
         status, body = self.call("POST", "/v1/chat", {
             "model": {"provider": "groq", "base_url": "http://127.0.0.1:9/v1", "model": "m"},
-            "message": "hi"})
+            "message": "hi"}, timeout=DEAD_PROVIDER_TIMEOUT)
         self.assertEqual(status, 200, body)
         self.assertNotIn("base_url_refused", body)
 
