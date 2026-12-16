@@ -404,6 +404,10 @@ slint::slint! {
         // reads the paths out of it.
         callback drop_files(data-transfer);
         callback mic();
+        // While a recording runs: the pill's own state, and the level the capture thread
+        // measured, 0.0 to 1.0. Both are written from Rust; the markup only draws them.
+        in-out property <bool> mic-on: false;
+        in-out property <float> mic-level: 0.0;
         callback arena_run(string);
         callback arena_approve();
         // The workspace: the files in the projects folder, as the folder itself has them.
@@ -644,14 +648,19 @@ slint::slint! {
             width: 520px; height: 42px;
             border-radius: 21px;
             background: #0c1016a8;
-            border-width: 1px; border-color: #ffffff26;
+            border-width: 1px;
+            // While the microphone is on, the pill carries the accent: the state is visible
+            // at the width of the window and not only in a 10px note.
+            border-color: root.mic-on ? #ff8f8f99 : #ffffff26;
             Rectangle {
                 x: 1px; y: 1px; width: parent.width - 2px; height: 1px;
                 background: @linear-gradient(90deg, #ffffff00 0%, #ffffff66 22%, #ffffff66 78%, #ffffff00 100%);
             }
             Text {
-                x: 14px; y: 12px; width: parent.width - 80px;
-                text: root.draft != "" ? root.draft : (root.lang == "en" ? "Type a message…" : "اكتب رسالة…");
+                // While the meter is drawn the text gives it the room, so the two never
+                // sit on top of each other however long the draft is.
+                x: 14px; y: 12px; width: parent.width - (root.mic-on ? 130px : 80px);
+                text: root.draft != "" ? root.draft : (root.mic-on ? (root.lang == "en" ? "listening…" : "بسمعك…") : (root.lang == "en" ? "Type a message…" : "اكتب رسالة…"));
                 color: root.draft == "" ? root.dim : root.ink;
                 font-size: 12px;
                 horizontal-alignment: right;
@@ -667,10 +676,46 @@ slint::slint! {
                 Path {
                     x: 5px; y: 4px; width: 14px; height: 16px;
                     viewbox-width: 14; viewbox-height: 16;
-                    stroke: root.dim; stroke-width: 1.4px; fill: transparent;
+                    stroke: root.mic-on ? #ff8f8f : root.dim; stroke-width: 1.4px; fill: transparent;
                     commands: "M7 1 A2.5 2.5 0 0 1 9.5 3.5 V8 A2.5 2.5 0 0 1 4.5 8 V3.5 A2.5 2.5 0 0 1 7 1 Z M3 7.5 V8.5 A4 4 0 0 0 11 8.5 V7.5 M7 12.5 V14.2 M4.6 14.2 H9.4";
                 }
                 TouchArea { clicked => { root.mic(); } }
+            }
+            // The level: four bars whose height is the peak of what the microphone is
+            // hearing right now, measured on the capture thread and drawn here. They stand
+            // on the pill's bottom edge and grow with his voice, so a press that is working
+            // never looks like a press that did nothing.
+            Rectangle {
+                visible: root.mic-on;
+                x: parent.width - 96px; width: 3px; border-radius: 2px;
+                height: 2px + 11px * root.mic-level;
+                y: 31px - self.height;
+                background: #ff8f8f;
+                animate height { duration: 90ms; }
+            }
+            Rectangle {
+                visible: root.mic-on;
+                x: parent.width - 89px; width: 3px; border-radius: 2px;
+                height: 2px + 7px * root.mic-level;
+                y: 31px - self.height;
+                background: #ff8f8f;
+                animate height { duration: 90ms; }
+            }
+            Rectangle {
+                visible: root.mic-on;
+                x: parent.width - 82px; width: 3px; border-radius: 2px;
+                height: 2px + 13px * root.mic-level;
+                y: 31px - self.height;
+                background: #ff8f8f;
+                animate height { duration: 90ms; }
+            }
+            Rectangle {
+                visible: root.mic-on;
+                x: parent.width - 75px; width: 3px; border-radius: 2px;
+                height: 2px + 6px * root.mic-level;
+                y: 31px - self.height;
+                background: #ff8f8f;
+                animate height { duration: 90ms; }
             }
             TextInput {
                 x: 14px; y: 10px; width: parent.width - 80px; height: 22px;
@@ -1948,10 +1993,18 @@ mod clip {
 // Recording. Windows' own waveIn API, resolved from winmm - no crate for a recorder.
 // 16 kHz, mono, 16-bit: what the engine's transcribe route wants, and small enough that
 // a minute is under two megabytes.
+//
+// The device only ever writes into buffers it was handed with waveInAddBuffer. A buffer
+// that is prepared and started without being added is never filled: Windows throws the
+// audio away and dwBytesRecorded stays zero, which is what made every press in the last
+// trial end as "too short". So the buffers are queued here, and the capture thread hands
+// each one straight back as it fills, which also means a long press keeps recording
+// instead of stopping when the first buffer is full.
 #[cfg(windows)]
 mod rec {
     use std::ffi::c_void;
-    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::{mpsc, Arc, Mutex};
 
     type HWaveIn = *mut c_void;
 
@@ -1982,14 +2035,26 @@ mod rec {
     const WAVE_FORMAT_PCM: u16 = 1;
     const CALLBACK_NULL: u32 = 0;
     const WHDR_DONE: u32 = 0x0000_0001;
-    /// Sixty seconds at 16 kHz mono 16-bit.
-    const BYTES: usize = 16_000 * 2 * 60;
+
+    /// One queued buffer: two seconds at 16 kHz mono 16-bit.
+    const CHUNK: usize = 16_000 * 2 * 2;
+    /// How many sit in the device at once. The capture thread tops them up every 20 ms, so
+    /// this is the cushion for a slow tick and not the length of a recording.
+    const CHUNKS: usize = 8;
+    /// Sixty seconds of speech, the same ceiling the single buffer had.
+    const MAX_BYTES: usize = 16_000 * 2 * 60;
+    /// What counts as speech worth transcribing: 0.4 s at 16 kHz mono 16-bit, 12 800
+    /// bytes. The number before this was 16_000 / 4, a quarter of a second, which is not a
+    /// word in any language and rejected a press that had barely started. The sentence the
+    /// person sees is unchanged; the bar for it moved to where a person can reach it.
+    const MIN_BYTES: usize = 16_000 * 2 * 4 / 10;
 
     #[link(name = "winmm")]
     extern "system" {
         fn waveInOpen(handle: *mut HWaveIn, device: u32, fmt: *const WaveFormatEx,
                       callback: usize, instance: usize, flags: u32) -> u32;
         fn waveInPrepareHeader(handle: HWaveIn, hdr: *mut WaveHdr, size: u32) -> u32;
+        fn waveInAddBuffer(handle: HWaveIn, hdr: *mut WaveHdr, size: u32) -> u32;
         fn waveInStart(handle: HWaveIn) -> u32;
         fn waveInStop(handle: HWaveIn) -> u32;
         fn waveInReset(handle: HWaveIn) -> u32;
@@ -1997,15 +2062,26 @@ mod rec {
         fn waveInClose(handle: HWaveIn) -> u32;
     }
 
-    struct Session {
+    /// The device and the buffers it writes into, held as one value so the thread that
+    /// drains it owns both. A device handle and the raw pointers inside the headers are not
+    /// `Send` on their own; the capture thread is the only thing that touches them after
+    /// `start` returns, which is what makes this sound.
+    struct Device {
         handle: HWaveIn,
-        hdr: Box<WaveHdr>,
-        buf: Vec<u8>,
+        bufs: Vec<(Box<WaveHdr>, Vec<u8>)>,
     }
 
-    // The handle is only ever touched from the thread that opened it: recording starts
-    // and stops on the UI thread, and nothing else reaches in.
-    unsafe impl Send for Session {}
+    unsafe impl Send for Device {}
+
+    /// The window's half of a recording: the switch the capture thread reads, the level it
+    /// last measured, and the clip it sends back. The device and its buffers never leave the
+    /// capture thread.
+    struct Session {
+        stop: Arc<AtomicBool>,
+        level: Arc<AtomicU32>,
+        clip: mpsc::Receiver<Result<Vec<u8>, String>>,
+        worker: std::thread::JoinHandle<()>,
+    }
 
     static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 
@@ -2013,8 +2089,20 @@ mod rec {
         SESSION.lock().map(|g| g.is_some()).unwrap_or(false)
     }
 
-    /// Open the default input and start recording. Every failure is the driver's own
-    /// code, carried up so the screen can say what happened instead of nothing.
+    /// The loudest sample the capture thread saw since its last tick, 0.0 to 1.0: what the
+    /// pill's meter draws. Zero when nothing is recording, so the meter falls the moment a
+    /// press ends.
+    pub fn level() -> f32 {
+        SESSION
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|s| f32::from_bits(s.level.load(Ordering::Relaxed))))
+            .unwrap_or(0.0)
+    }
+
+    /// Open the default input, queue the buffers, start, and hand the device to a thread
+    /// that drains it. Every failure is the driver's own code, carried up so the screen can
+    /// say what happened instead of nothing.
     pub fn start() -> Result<(), String> {
         let fmt = WaveFormatEx {
             tag: WAVE_FORMAT_PCM,
@@ -2032,62 +2120,152 @@ mod rec {
         if rc != 0 {
             return Err(format!("waveInOpen {rc}"));
         }
-        let mut buf = vec![0u8; BYTES];
-        let mut hdr: Box<WaveHdr> = Box::new(WaveHdr {
-            data: buf.as_mut_ptr(),
-            len: BYTES as u32,
-            recorded: 0,
-            user: 0,
-            flags: 0,
-            loops: 0,
-            next: std::ptr::null_mut(),
-            reserved: 0,
-        });
         let size = std::mem::size_of::<WaveHdr>() as u32;
-        let rc = unsafe { waveInPrepareHeader(handle, &mut *hdr, size) };
-        if rc != 0 {
-            unsafe { waveInClose(handle) };
-            return Err(format!("waveInPrepareHeader {rc}"));
-        }
-        let rc = unsafe { waveInStart(handle) };
-        if rc != 0 {
-            unsafe {
-                waveInUnprepareHeader(handle, &mut *hdr, size);
-                waveInClose(handle);
+        let mut device = Device { handle, bufs: Vec::with_capacity(CHUNKS) };
+        for _ in 0..CHUNKS {
+            let mut buf = vec![0u8; CHUNK];
+            let mut hdr: Box<WaveHdr> = Box::new(WaveHdr {
+                data: buf.as_mut_ptr(),
+                len: CHUNK as u32,
+                recorded: 0,
+                user: 0,
+                flags: 0,
+                loops: 0,
+                next: std::ptr::null_mut(),
+                reserved: 0,
+            });
+            let rc = unsafe { waveInPrepareHeader(device.handle, &mut *hdr, size) };
+            if rc != 0 {
+                release(&mut device, size);
+                return Err(format!("waveInPrepareHeader {rc}"));
             }
+            let rc = unsafe { waveInAddBuffer(device.handle, &mut *hdr, size) };
+            if rc != 0 {
+                unsafe { waveInUnprepareHeader(device.handle, &mut *hdr, size) };
+                release(&mut device, size);
+                return Err(format!("waveInAddBuffer {rc}"));
+            }
+            device.bufs.push((hdr, buf));
+        }
+        let rc = unsafe { waveInStart(device.handle) };
+        if rc != 0 {
+            release(&mut device, size);
             return Err(format!("waveInStart {rc}"));
         }
+        let stop = Arc::new(AtomicBool::new(false));
+        let level = Arc::new(AtomicU32::new(0));
+        let (tx, clip) = mpsc::channel();
+        let worker = {
+            let stop = stop.clone();
+            let level = level.clone();
+            std::thread::spawn(move || {
+                let out = drain(device, &stop, &level);
+                let _ = tx.send(out);
+            })
+        };
         if let Ok(mut held) = SESSION.lock() {
-            *held = Some(Session { handle, hdr, buf });
+            *held = Some(Session { stop, level, clip, worker });
         }
         Ok(())
     }
 
-    /// Stop, and hand back a complete WAV file - the bytes the engine's route takes.
-    pub fn stop() -> Result<Vec<u8>, String> {
-        let Some(mut session) = SESSION.lock().ok().and_then(|mut g| g.take()) else {
-            return Err("nothing is recording".to_string());
+    /// Ask the capture thread to stop and hand the clip back. This returns at once: the
+    /// answer arrives on the receiver, so a driver that never answers cannot freeze the
+    /// window the way the old two-second wait did.
+    pub fn stop() -> mpsc::Receiver<Result<Vec<u8>, String>> {
+        let taken = SESSION.lock().ok().and_then(|mut g| g.take());
+        let Some(session) = taken else {
+            let (tx, clip) = mpsc::channel();
+            let _ = tx.send(Err("nothing is recording".to_string()));
+            return clip;
         };
-        let size = std::mem::size_of::<WaveHdr>() as u32;
-        unsafe {
-            waveInStop(session.handle);
-            // A reset is what makes the driver hand back the header with its count; a
-            // stop alone leaves the last buffer open.
-            waveInReset(session.handle);
-            let mut waited = 0;
-            while session.hdr.flags & WHDR_DONE == 0 && waited < 2000 {
-                std::thread::sleep(std::time::Duration::from_millis(10));
-                waited += 10;
-            }
-            waveInUnprepareHeader(session.handle, &mut *session.hdr, size);
-            waveInClose(session.handle);
+        session.stop.store(true, Ordering::Relaxed);
+        let Session { clip, worker, .. } = session;
+        // Joining belongs to a thread of its own: the capture thread closes the device and
+        // sends the clip before it ends, and nothing on the window waits for it.
+        std::thread::spawn(move || {
+            let _ = worker.join();
+        });
+        clip
+    }
+
+    /// Unprepare and close on the way out of a failed start, so a refused device leaves no
+    /// handle and no prepared header behind.
+    fn release(device: &mut Device, size: u32) {
+        for (hdr, _) in device.bufs.iter_mut() {
+            unsafe { waveInUnprepareHeader(device.handle, &mut **hdr, size) };
         }
-        let recorded = (session.hdr.recorded as usize).min(session.buf.len());
-        if recorded < 16_000 / 4 {
+        unsafe { waveInClose(device.handle) };
+    }
+
+    /// The capture thread: hand every full buffer back and keep the queue topped up until
+    /// the window says stop, then take what the driver still holds and close the device.
+    fn drain(device: Device, stop: &AtomicBool, level: &AtomicU32) -> Result<Vec<u8>, String> {
+        let Device { handle, mut bufs } = device;
+        let size = std::mem::size_of::<WaveHdr>() as u32;
+        let mut pcm: Vec<u8> = Vec::with_capacity(MAX_BYTES);
+        while !stop.load(Ordering::Relaxed) {
+            let mut peak = 0u16;
+            for (hdr, buf) in bufs.iter_mut() {
+                if hdr.flags & WHDR_DONE == 0 {
+                    continue;
+                }
+                let n = (hdr.recorded as usize).min(buf.len());
+                if n > 0 {
+                    peak = peak.max(peak_of(&buf[..n]));
+                    if pcm.len() < MAX_BYTES {
+                        let take = n.min(MAX_BYTES - pcm.len());
+                        pcm.extend_from_slice(&buf[..take]);
+                    }
+                }
+                // The same buffer goes straight back in: it is still prepared, and the
+                // device has finished with it.
+                hdr.flags = 0;
+                hdr.recorded = 0;
+                unsafe { waveInAddBuffer(handle, &mut **hdr, size) };
+            }
+            let shown = if peak > 0 {
+                peak as f32 / 32768.0
+            } else {
+                f32::from_bits(level.load(Ordering::Relaxed)) * 0.6
+            };
+            level.store(shown.to_bits(), Ordering::Relaxed);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        unsafe {
+            waveInStop(handle);
+            // A reset is what makes the driver hand every queued buffer back with its
+            // count; a stop alone leaves the last one open.
+            waveInReset(handle);
+        }
+        let mut waited = 0;
+        while bufs.iter().any(|(h, _)| h.flags & WHDR_DONE == 0) && waited < 1000 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            waited += 10;
+        }
+        for (hdr, buf) in bufs.iter_mut() {
+            let n = (hdr.recorded as usize).min(buf.len());
+            if hdr.flags & WHDR_DONE != 0 && n > 0 && pcm.len() < MAX_BYTES {
+                let take = n.min(MAX_BYTES - pcm.len());
+                pcm.extend_from_slice(&buf[..take]);
+            }
+            unsafe { waveInUnprepareHeader(handle, &mut **hdr, size) };
+        }
+        unsafe { waveInClose(handle) };
+        level.store(0f32.to_bits(), Ordering::Relaxed);
+        if pcm.len() < MIN_BYTES {
             return Err("too_short".to_string());
         }
-        let pcm = &session.buf[..recorded];
-        Ok(wav(pcm))
+        Ok(wav(&pcm))
+    }
+
+    /// The loudest sample in a chunk of 16-bit PCM, as a positive number.
+    fn peak_of(bytes: &[u8]) -> u16 {
+        bytes
+            .chunks_exact(2)
+            .map(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs())
+            .max()
+            .unwrap_or(0)
     }
 
     /// A 44-byte RIFF header in front of the PCM the driver wrote.
@@ -2112,14 +2290,21 @@ mod rec {
 }
 #[cfg(not(windows))]
 mod rec {
+    use std::sync::mpsc;
+
     pub fn recording() -> bool {
         false
+    }
+    pub fn level() -> f32 {
+        0.0
     }
     pub fn start() -> Result<(), String> {
         Err("recording runs on Windows only".to_string())
     }
-    pub fn stop() -> Result<Vec<u8>, String> {
-        Err("recording runs on Windows only".to_string())
+    pub fn stop() -> mpsc::Receiver<Result<Vec<u8>, String>> {
+        let (tx, clip) = mpsc::channel();
+        let _ = tx.send(Err("recording runs on Windows only".to_string()));
+        clip
     }
 }
 
@@ -2158,6 +2343,18 @@ fn voice_refusal(code: u32, msg: &str) -> String {
     } else {
         trf(format!("المحرّك رفض التسجيل ({code}): {msg}"), format!("the engine refused the recording ({code}): {msg}"))
     }
+}
+
+
+/// What one press of the microphone produced, in the four shapes the screen can show. The
+/// two failures are kept apart on purpose: a clip under the window's own minimum is a
+/// different thing from a refusal that came back from the engine, and only the second one
+/// carries the engine's sentence.
+enum VoiceOutcome {
+    Text(String),
+    TooShort,
+    Stopped(String),
+    Refused(u32, String),
 }
 
 /// The prefs file the launcher and both interfaces share.
@@ -3062,67 +3259,102 @@ fn main() -> Result<(), slint::PlatformError> {
             open_link(&url.to_string());
         });
     }
+    // The pill's meter. A Timer is stopped by its own drop, so it is declared here and
+    // started in the block below: while a recording runs it reads the peak the capture
+    // thread measured, and the pill draws it.
+    let mic_meter = slint::Timer::default();
     {
-        // Voice. A press always answers with something: it starts recording, it stops
-        // and transcribes, or it says in Arabic why it cannot. An inert control is the
-        // defect this replaces.
+        let ui_weak = ui.as_weak();
+        mic_meter.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(60), move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if rec::recording() {
+                ui.set_mic_on(true);
+                ui.set_mic_level(rec::level());
+            } else if ui.get_mic_on() {
+                ui.set_mic_on(false);
+                ui.set_mic_level(0.0);
+            }
+        });
+    }
+    {
+        // Voice. A press always answers with something: it starts recording, it stops and
+        // transcribes, or it says in Arabic why it cannot. An inert control is the defect
+        // this replaces, and a press that shows nothing while it records is the same defect
+        // one step later: the pill takes the accent, its text says it is listening, and the
+        // meter moves with his voice.
+        //
+        // Both halves run off the UI thread. The capture thread hands the clip back on a
+        // channel, so a driver that never answers cannot freeze the window while he waits.
         let ui_weak = ui.as_weak();
         ui.on_mic(move || {
             let say = |ui: &AppWindow, line: String| ui.set_attach_note(line.into());
             if rec::recording() {
-                let bytes = match rec::stop() {
-                    Ok(b) => b,
-                    Err(e) => {
-                        if let Some(ui) = ui_weak.upgrade() {
-                            say(&ui, if e == "too_short" {
-                                tr("التسجيل قصير جدًا — اضغط، اتكلّم، واضغط تاني.", "the recording is too short").to_string()
-                            } else {
-                                trf(format!("التسجيل وقف: {e}"), format!("recording stopped: {e}"))
-                            });
-                        }
-                        return;
-                    }
-                };
+                let clip = rec::stop();
                 if let Some(ui) = ui_weak.upgrade() {
-                    say(&ui, tr("بفرّغ التسجيل…", "transcribing…").to_string());
+                    ui.set_mic_on(false);
+                    ui.set_mic_level(0.0);
+                    say(&ui, tr("بجهّز التسجيل وبفرّغه…", "preparing the recording and transcribing…").to_string());
                 }
                 off(ui_weak.clone(), move || {
+                    let bytes = match clip.recv_timeout(std::time::Duration::from_secs(3)) {
+                        Ok(Ok(b)) => b,
+                        Ok(Err(e)) if e == "too_short" => return VoiceOutcome::TooShort,
+                        Ok(Err(e)) => return VoiceOutcome::Stopped(e),
+                        Err(_) => {
+                            return VoiceOutcome::Stopped(
+                                "the microphone did not answer within three seconds".to_string(),
+                            )
+                        }
+                    };
                     let body = serde_json::json!({ "audio_b64": b64(&bytes), "language": "auto" });
                     match http_with_timeout("POST", "/v1/audio/transcribe", Some(&body), HTTP_MODEL_TIMEOUT_SECONDS) {
                         Ok((200, v)) => {
-                            let text = v.as_ref().and_then(|x| x.get("text")).and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
-                            (200, text, String::new())
+                            let text = v.as_ref().and_then(|x| x.get("text")).and_then(|x| x.as_str())
+                                .unwrap_or("").trim().to_string();
+                            VoiceOutcome::Text(text)
                         }
                         Ok((code, v)) => {
                             let msg = v.as_ref().and_then(|x| x.get("error"))
                                 .and_then(|e| e.get("message")).and_then(|x| x.as_str())
                                 .or_else(|| v.as_ref().and_then(|x| x.get("message")).and_then(|x| x.as_str()))
                                 .unwrap_or("").to_string();
-                            let why = v.as_ref().and_then(|x| x.get("error")).and_then(|e| e.get("code"))
-                                .and_then(|x| x.as_str()).unwrap_or("").to_string();
-                            (code, why, msg)
+                            VoiceOutcome::Refused(code as u32, msg)
                         }
-                        Err(e) => (0, String::new(), e),
+                        Err(e) => VoiceOutcome::Refused(0, e),
                     }
-                }, |ui, (code, text, msg)| {
-                    if code == 200 && !text.is_empty() {
+                }, |ui, out| match out {
+                    VoiceOutcome::Text(text) if !text.is_empty() => {
                         ui.set_draft(text.into());
                         ui.set_attach_note(tr("اتكتب اللي قلته.", "what you said is in the box").into());
-                        return;
+                    }
+                    VoiceOutcome::Text(_) => {
+                        ui.set_attach_note(voice_refusal(200, "").into());
+                    }
+                    VoiceOutcome::TooShort => {
+                        ui.set_attach_note(tr("التسجيل قصير جدًا — اضغط، اتكلّم، واضغط تاني.", "the recording is too short").into());
+                    }
+                    VoiceOutcome::Stopped(e) => {
+                        ui.set_attach_note(trf(format!("التسجيل وقف: {e}"), format!("recording stopped: {e}")).into());
                     }
                     // Never silence, and never a generic "try again": the engine's own
                     // reason, and what to do about it when it is a missing model.
-                    ui.set_attach_note(voice_refusal(code as u32, &msg).into());
+                    VoiceOutcome::Refused(code, msg) => {
+                        ui.set_attach_note(voice_refusal(code, &msg).into());
+                    }
                 });
             } else {
                 match rec::start() {
                     Ok(()) => {
                         if let Some(ui) = ui_weak.upgrade() {
+                            ui.set_mic_on(true);
+                            ui.set_mic_level(0.0);
                             say(&ui, tr("بسجّل… اضغط تاني لما تخلص.", "recording - press again when you are done").to_string());
                         }
                     }
                     Err(e) => {
                         if let Some(ui) = ui_weak.upgrade() {
+                            ui.set_mic_on(false);
+                            ui.set_mic_level(0.0);
                             say(&ui, trf(
                                 format!("مش قادر أفتح الميكروفون ({e}) — اتأكد إنه متوصل ومش مستخدم في برنامج تاني."),
                                 format!("cannot open the microphone ({e})"),
