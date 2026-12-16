@@ -324,10 +324,16 @@ slint::slint! {
         color: color,
     }
 
+    export struct CoreChip {
+        code: string,
+        label: string,
+    }
+
     export struct CoreLabel {
         x: float,
         y: float,
         text: string,
+        w: float,
     }
 
     export component AppWindow inherits Window {
@@ -409,6 +415,7 @@ slint::slint! {
         in property <[CoreRow]> core-rows;
         in property <[CoreRow]> core-history;
         in property <[CoreRow]> core-detail-rows;
+        in property <[CoreRow]> core-dim-rows;
         in property <[CoreLabel]> core-labels;
         // A press, a drag or a release on the drawing. kind: 1 down, 2 move, 3 up.
         callback core_pointer(x: float, y: float, kind: int, button: int);
@@ -422,6 +429,28 @@ slint::slint! {
         callback core_size(w: float, h: float);
         callback core_row_pick(int);
         callback core_fit();
+        callback core_solid_make();
+        in property <string> core-def-key;
+        in property <[CoreChip]> core-kind-chips;
+        in property <string> core-def-kind;
+        in-out property <string> core-def-term;
+        callback core_term_set(string);
+        callback core_kind_set(string);
+        callback core_def_save();
+        // The loader: a drawing comes in through the dialog or a drop, and the engine
+        // answers with a model, or with a refusal that names its own reason.
+        callback core_open_pick();
+        callback core_open(string);
+        callback core_drop(data-transfer);
+        // The refusal the page is showing, and the engine's own words under it.
+        in property <string> core-note;
+        in property <string> core-note-detail;
+        // What one frame costs, where a person can glance at it: milliseconds, the rate
+        // that implies, and the sample factor in use. No console, no debug build. Off until
+        // asked for: a permanent number in the corner of a drawing is a diagnostic on
+        // someone's work, and the page is meant to look like a product.
+        in property <string> core-perf;
+        in-out property <bool> core-perf-on: false;
         property <string> app-name: root.lang == "en" ? "Continuum" : "كونتينيوم";
 
         in-out property <string> draft;
@@ -1755,6 +1784,26 @@ slint::slint! {
                 TouchArea { x: 3px; y: 3px; width: 42px; height: 26px; clicked => { root.core_mode(true); } }
                 TouchArea { x: 47px; y: 3px; width: 42px; height: 26px; clicked => { root.core_mode(false); } }
             }
+            if !root.core-profile && !root.core-clock : Rectangle {
+                x: root.col-x + (root.col-w - 92px) / 2 - 200px; y: 58px; width: 92px; height: 32px;
+                border-radius: 10px; background: #ffffff0f; border-width: 1px; border-color: #ffffff14;
+                Text {
+                    x: 0; y: 0; width: 92px; height: 32px; vertical-alignment: center;
+                    text: root.lang == "en" ? "open drawing" : "افتح رسمة";
+                    color: #ffffffd0; font-size: 11px; horizontal-alignment: center;
+                }
+                TouchArea { clicked => { root.core_open_pick(); } }
+            }
+            if root.core-has-model && !root.core-profile && !root.core-clock : Rectangle {
+                x: root.col-x + (root.col-w - 92px) / 2 - 100px; y: 58px; width: 92px; height: 32px;
+                border-radius: 10px; background: #ffffff0f; border-width: 1px; border-color: #ffffff14;
+                Text {
+                    x: 0; y: 0; width: 92px; height: 32px; vertical-alignment: center;
+                    text: root.lang == "en" ? "make solid" : "اعمل سوليد";
+                    color: #ffffffd0; font-size: 11px; horizontal-alignment: center;
+                }
+                TouchArea { clicked => { root.core_solid_make(); } }
+            }
             if !root.core-3d : Rectangle {
                 x: root.col-x + (root.col-w - 92px) / 2 + 100px; y: 58px; width: 86px; height: 32px;
                 border-radius: 10px; background: root.core-details ? #ffffff1f : transparent;
@@ -1815,7 +1864,11 @@ slint::slint! {
                     source: root.core-img; image-fit: fill;
                 }
                 for lab in root.core-labels : Text {
-                    x: lab.x * 1px - 40px; y: lab.y * 1px - 8px; width: 80px;
+                    // The box follows the text: a fixed width cut a room's name, and a
+                    // bigger constant would cut the next longer name the same way.
+                    x: lab.x * 1px - (lab.w / 2) * 1px;
+                    y: lab.y * 1px - 8px;
+                    width: lab.w * 1px;
                     text: lab.text; color: #f2f4f8cc; font-size: 10px; horizontal-alignment: center; overflow: elide;
                 }
                 TouchArea {
@@ -1835,6 +1888,87 @@ slint::slint! {
                     scroll-event(e) => {
                         root.core_wheel(e.delta-y / 1px, e.modifiers.control);
                         return EventResult.accept;
+                    }
+                }
+            }
+
+            // The frame cost, on the page, when someone asks for it: milliseconds, the rate
+            // those imply, and the sample factor the frame was drawn at. Two small marks at
+            // the bottom edge - "ms" and the number - and nothing at all until "ms" is
+            // pressed, because a number that is always in the corner of the drawing reads as
+            // a debug build. The number stays after the drag so the settled frame's cost can
+            // be read without a console.
+            if !root.core-profile && !root.core-clock : Rectangle {
+                x: root.lang == "en" ? root.col-x + 8px : root.col-x + root.col-w - 240px;
+                y: parent.height - 26px; width: 232px; height: 14px;
+                background: transparent;
+                Rectangle {
+                    x: root.lang == "en" ? 0px : parent.width - 24px; y: 0;
+                    width: 24px; height: 14px; border-radius: 7px;
+                    background: perf-toggle.pressed ? #ffffff1f : (perf-toggle.has-hover ? #ffffff14 : transparent);
+                    animate background { duration: 120ms; }
+                    Text {
+                        width: parent.width; height: parent.height;
+                        vertical-alignment: center; horizontal-alignment: center;
+                        text: "ms"; color: root.core-perf-on ? #ffffff8f : #ffffff45; font-size: 9px;
+                    }
+                    perf-toggle := TouchArea { clicked => { root.core-perf-on = !root.core-perf-on; } }
+                }
+                if root.core-perf-on && root.core-perf != "" : Text {
+                    x: root.lang == "en" ? 30px : 0px; y: 0;
+                    width: parent.width - 30px; height: 14px;
+                    vertical-alignment: center;
+                    text: root.core-perf; color: #ffffff6b; font-size: 9.5px;
+                    horizontal-alignment: root.lang == "en" ? left : right;
+                }
+            }
+
+            // A refusal is drawn as a refusal: the reason in Arabic, and the engine's own
+            // words under it, because the engine's message is the fact and the sentence is
+            // only the reading of it. Never an empty model in place of a reason.
+            if root.core-note != "" : Rectangle {
+                x: root.lang == "en" ? root.col-x : root.col-x + root.col-w - 392px;
+                y: 100px; width: 392px; height: root.core-note-detail == "" ? 56px : 78px;
+                border-radius: 12px; background: #2a1414f2; border-width: 1px; border-color: #ff8a8a55;
+                Text {
+                    x: 12px; y: 8px; width: parent.width - 24px; height: 34px;
+                    text: root.core-note; color: #ffc9c9ff; font-size: 11px; wrap: word-wrap;
+                    horizontal-alignment: root.lang == "en" ? left : right;
+                }
+                if root.core-note-detail != "" : Text {
+                    x: 12px; y: 44px; width: parent.width - 24px; height: 28px;
+                    text: root.core-note-detail; color: #ffffff7a; font-size: 9.5px; wrap: word-wrap;
+                    horizontal-alignment: root.lang == "en" ? left : right;
+                }
+            }
+
+            // The dimensions table: what the model actually measures, for the level the
+            // plan is drawn at. It is part of the details layer, so it appears with it.
+            if root.core-has-model && root.core-details && !root.core-3d && !root.core-profile && !root.core-clock : Rectangle {
+                x: root.col-x; y: parent.height - 176px; width: 392px; height: 152px;
+                border-radius: 12px; background: #101520f2; border-width: 1px; border-color: #ffffff24;
+                Text {
+                    x: 10px; y: 6px; width: parent.width - 20px;
+                    text: root.lang == "en" ? "dimensions · measured from the geometry" : "جدول الأبعاد · مقاسة من الرسم";
+                    color: #ffffffb0; font-size: 10px; horizontal-alignment: root.lang == "en" ? left : right;
+                }
+                ScrollView {
+                    x: 8px; y: 24px; width: parent.width - 16px; height: parent.height - 32px;
+                    VerticalLayout {
+                        spacing: 1px; alignment: start;
+                        for row in root.core-dim-rows : Rectangle {
+                            height: 22px;
+                            Text {
+                                x: 4px; y: 0; width: parent.width - 8px; height: 22px; vertical-alignment: center;
+                                text: row.a + "   " + row.b + (row.c == "" ? "" : "   " + row.c);
+                                color: #ffffffcc; font-size: 10px;
+                                horizontal-alignment: root.lang == "en" ? left : right; overflow: elide;
+                            }
+                        }
+                        if root.core-dim-rows.length == 0 : Text {
+                            text: root.lang == "en" ? "nothing measured on this level" : "مفيش مقاسات على المستوى ده";
+                            color: #ffffff7d; font-size: 10.5px; horizontal-alignment: center;
+                        }
                     }
                 }
             }
@@ -1871,6 +2005,44 @@ slint::slint! {
                             if !row.head : TouchArea { clicked => { root.core_row_pick(i); } }
                         }
                     }
+                }
+            }
+
+            // The one thing a person must be able to do with what the reader could not
+            // name: say what it is, once, and have it apply from then on.
+            if root.core-profile && root.core-def-key != "" : Rectangle {
+                x: root.col-x; y: parent.height - 132px; width: root.col-w; height: 112px;
+                border-radius: 12px; background: #101520f2; border-width: 1px; border-color: #ffffff24;
+                Text {
+                    x: 12px; y: 8px; width: parent.width - 24px;
+                    text: (root.lang == "en" ? "what is  " : "إيه هو  ") + root.core-def-key;
+                    color: #ffffffb0; font-size: 10.5px; horizontal-alignment: root.lang == "en" ? left : right; overflow: elide;
+                }
+                Rectangle {
+                    x: 12px; y: 28px; width: parent.width - 24px; height: 30px; border-radius: 8px;
+                    background: #ffffff0f; border-width: 1px; border-color: #ffffff1f;
+                    TextInput {
+                        x: 8px; y: 4px; width: parent.width - 16px; height: 22px;
+                        text: root.core-def-term; font-size: 12px;
+                        color: #ffffffff; single-line: true;
+                        edited => { root.core_term_set(self.text); }
+                    }
+                }
+                for chip[i] in root.core-kind-chips : Rectangle {
+                    x: 12px + i * 74px; y: 64px; width: 68px; height: 22px; border-radius: 6px;
+                    background: root.core-def-kind == chip.code ? #4f8ef7ff : #ffffff0f;
+                    Text {
+                        x: 0; y: 0; width: 68px; height: 22px; vertical-alignment: center;
+                        text: chip.label; color: root.core-def-kind == chip.code ? #ffffffff : #ffffffb0; font-size: 10px; horizontal-alignment: center;
+                    }
+                    TouchArea { clicked => { root.core_kind_set(chip.code); } }
+                }
+                Rectangle {
+                    x: parent.width - 78px; y: 64px; width: 66px; height: 22px; border-radius: 6px;
+                    background: #ffffff1f;
+                    Text { x: 0; y: 0; width: 66px; height: 22px; vertical-alignment: center;
+                        text: root.lang == "en" ? "save" : "احفظ"; color: #ffffffff; font-size: 10.5px; horizontal-alignment: center; }
+                    TouchArea { clicked => { root.core_def_save(); } }
                 }
             }
 
@@ -1930,6 +2102,13 @@ slint::slint! {
                     Text { x: 0; y: 0; width: 16px; height: 16px; text: "×"; color: #ffffffcc; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
                     TouchArea { clicked => { root.core_flag("clear"); } }
                 }
+            }
+
+            // A drawing dropped on the page is opened by the page: the same road the
+            // dialog takes, so a drop cannot arrive as a message attachment instead.
+            DropArea {
+                x: 0; y: 0; width: parent.width; height: parent.height;
+                dropped(event) => { root.core_drop(event.data); return event.proposed-action; }
             }
 
             // Shift+S: solid and edges, the shortcut the frame asks for.
@@ -3532,6 +3711,43 @@ fn core_tint(tint: i32) -> slint::Color {
     slint::Color::from_rgb_u8(r, g, b)
 }
 
+/// The cost of the last frame, in nanoseconds, and the drag's running totals. They are
+/// statics because they are a measurement of the page, not part of the model.
+static LAST_FRAME_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DRAG_FRAMES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DRAG_NANOS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// One frame's cost as the page says it: the milliseconds, the rate those imply, and the
+/// sample factor the frame was drawn at. No words, so it reads the same in either
+/// language, and the factor is the honest half of it: a 1x frame is a softer frame.
+fn core_perf_line(ss: usize) -> String {
+    let ns = LAST_FRAME_NS.load(std::sync::atomic::Ordering::Relaxed);
+    if ns == 0 {
+        return String::new();
+    }
+    let ms = ns as f64 / 1e6;
+    let rate = if ms > 0.0 { 1000.0 / ms } else { 0.0 };
+    format!("{ms:.1} ms · {rate:.0}/s · {ss}×")
+}
+
+/// The drag's own numbers, written once when the button comes up: how many frames the
+/// drag drew, what one cost on average, and the rate that is. It goes beside the page's
+/// journal, in the app's own folder, and nowhere else.
+fn core_perf_log(c: &core::Core, frames: u64, nanos: u64) {
+    let Some(dir) = core::journal_path().and_then(|p| p.parent().map(|d| d.to_path_buf())) else { return };
+    let _ = std::fs::create_dir_all(&dir);
+    let avg_ms = nanos as f64 / frames.max(1) as f64 / 1e6;
+    let rate = if avg_ms > 0.0 { 1000.0 / avg_ms } else { 0.0 };
+    let line = format!(
+        "{}  {}x{}  {}x  {} frames  {:.1} ms each  {:.1}/s  {}\n",
+        c.synced, c.view.0, c.view.1, c.ss_used, frames, avg_ms, rate, c.name
+    );
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("core-frame-log.txt")) {
+        let _ = f.write_all(line.as_bytes());
+    }
+}
+
 /// Everything the page shows, set from the one state it has.
 fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     ui.set_core_has_model(c.loaded);
@@ -3539,6 +3755,8 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     ui.set_core_name(c.name.clone().into());
     ui.set_core_sync(c.synced.clone().into());
     ui.set_core_status(c.status.clone().into());
+    ui.set_core_note(c.note.clone().into());
+    ui.set_core_note_detail(c.note_detail.clone().into());
     ui.set_core_3d(c.mode_3d);
     ui.set_core_solid(c.solid);
     ui.set_core_details(c.details);
@@ -3554,14 +3772,44 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     ui.set_core_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
     let hist = core_rows(&c.history);
     ui.set_core_history(slint::ModelRc::new(slint::VecModel::from(hist)));
+    let dims = if c.details {
+        let rows = c.dimension_rows();
+        core_rows(&rows)
+    } else {
+        Vec::new()
+    };
+    ui.set_core_dim_rows(slint::ModelRc::new(slint::VecModel::from(dims)));
     let det = core_rows(&c.detail_rows());
     ui.set_core_detail_rows(slint::ModelRc::new(slint::VecModel::from(det)));
     ui.set_core_detail_open(c.picked.is_some() && !c.profile && !c.clock);
+    ui.set_core_def_key(c.def_key.clone().into());
+    ui.set_core_def_kind(c.def_kind.clone().into());
+    if ui.get_core_def_term().as_str() != c.def_term {
+        ui.set_core_def_term(c.def_term.clone().into());
+    }
+    let started = std::time::Instant::now();
     let frame = c.frame();
+    let frame_ns = started.elapsed().as_nanos() as u64;
+    if frame.is_some() {
+        LAST_FRAME_NS.store(frame_ns, std::sync::atomic::Ordering::Relaxed);
+        if c.dragging {
+            DRAG_FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            DRAG_NANOS.fetch_add(frame_ns, std::sync::atomic::Ordering::Relaxed);
+        } else {
+            // The button is up: one line for the record, in the app's own folder, so the
+            // numbers on his machine can be sent without a console or a debug build.
+            let n = DRAG_FRAMES.swap(0, std::sync::atomic::Ordering::Relaxed);
+            let ns = DRAG_NANOS.swap(0, std::sync::atomic::Ordering::Relaxed);
+            if n > 0 {
+                core_perf_log(c, n, ns);
+            }
+        }
+    }
+    ui.set_core_perf(core_perf_line(c.ss_used).into());
     let labels: Vec<CoreLabel> = c
         .labels
         .iter()
-        .map(|l| CoreLabel { x: l.x, y: l.y, text: l.text.clone().into() })
+        .map(|l| CoreLabel { x: l.x, y: l.y, text: l.text.clone().into(), w: l.w })
         .collect();
     ui.set_core_labels(slint::ModelRc::new(slint::VecModel::from(labels)));
     if let Some(f) = frame {
@@ -3570,73 +3818,115 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     }
 }
 
-/// The page's own history file: what has been read, beside the shell's other data.
-fn core_history_path() -> Option<std::path::PathBuf> {
-    std::env::var("PROTO_SESSION")
-        .ok()
-        .and_then(|p| std::path::Path::new(&p).parent().map(|d| d.join("core-history.jsonl")))
-        .or_else(|| std::env::var("CONTINUUM_DATA_DIR").ok().map(|d| std::path::Path::new(&d).join("core-history.jsonl")))
-}
-
-fn core_history_note(c: &core::Core) {
-    let Some(path) = core_history_path() else { return };
-    use std::io::Write;
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        let line = serde_json::json!({
-            "at": c.synced,
-            "name": c.name,
-            "path": c.path,
-            "elements": c.model.as_ref().map(|m| m.elements.len()).unwrap_or(0),
-            "demo": c.demo,
-        });
-        let _ = writeln!(f, "{}", line);
-    }
-}
-
-/// The history as the clock tab shows it: the newest reads first, and the demo's own
-/// events only while the demo is the open model.
-fn core_history_load(c: &mut core::Core) {
-    if c.demo {
-        return;
-    }
-    let mut rows: Vec<core::Row> = Vec::new();
-    if let Some(path) = core_history_path() {
-        if let Ok(text) = std::fs::read_to_string(path) {
-            for line in text.lines().rev().take(20) {
-                let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
-                let name = v.get("name").and_then(|x| x.as_str()).unwrap_or("");
-                if !c.path.is_empty() && v.get("path").and_then(|x| x.as_str()).unwrap_or("") != c.path {
-                    continue;
-                }
-                rows.push(core::Row {
-                    kind: 1,
-                    a: format!("قراءة {name}"),
-                    b: v.get("at").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                    c: format!("{} عنصر", v.get("elements").and_then(|x| x.as_u64()).unwrap_or(0)),
-                    tint: 0,
-                });
-            }
+/// A path as the geometry route's query takes it. A Windows path carries spaces,
+/// backslashes and a colon, and a raw one cuts the query at the first space, so the
+/// engine is asked about a path nobody named. Everything but an unreserved byte is
+/// percent-encoded.
+fn query_escape(path: &str) -> String {
+    let mut out = String::with_capacity(path.len() + 8);
+    for b in path.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(*b as char),
+            _ => out.push_str(&format!("%{b:02X}")),
         }
     }
-    if rows.is_empty() {
-        rows.push(core::Row {
-            kind: 1,
-            a: "مفيش قراءات مسجّلة للنموذج ده".to_string(),
-            b: String::new(),
-            c: String::new(),
-            tint: 0,
-        });
-    }
-    c.history = rows;
+    out
 }
 
-fn core_wire(ui: &AppWindow, state: std::rc::Rc<std::cell::RefCell<core::Core>>) {
+/// The engine's refusal as the page says it: an Arabic sentence for the reason the
+/// engine gave, and the engine's own message kept underneath it. The sentence is a
+/// reading of the code, never a replacement for the message: a DXF with nothing
+/// recognisable carries the layers it saw in that message, and those are the fact.
+fn core_refusal(code: &str, message: &str) -> (String, String) {
+    let line = match code {
+        "dwg_needs_cloud" => "الـDWG مش بيتقرأ على الجهاز ده: مساره Autodesk Design Automation بمفتاح APS وشبكة، أو احفظه DXF وافتحه.",
+        "ifc_needs_cloud" => "الـIFC مالوش قارئ على الجهاز ده: بيتقرأ على السحابة بـAutodesk Model Derivative.",
+        "rvt_needs_product" => "ملف Revit بيتقرأ جوه Revit نفسه، والقارئ ده متسجّل إنه مااتجربش. مش هيفتح هنا.",
+        "no_reader" => "الامتداد ده مالوش قارئ في النسخة دي.",
+        "unsupported_format" => "الصفحة دي بتفتح DXF، والامتداد اللي جالك مش DXF.",
+        "no_path" => "مفيش ملف متحدد.",
+        "not_found" => "مفيش ملف بالمسار ده على الجهاز.",
+        "not_a_file" => "المسار ده مش ملف.",
+        "no_entities" => "الملف اتقرأ ومفيهوش أي عنصر في الموديل سبيس.",
+        "no_elements" => "الملف اتقرأ بس مفيش فيه حوائط ولا أعمدة. الطبقات اللي شافها مكتوبة تحت: قول لي أنهي طبقة فيها الشغل.",
+        "read_failed" => "الـDXF مقروءش. السبب تحت.",
+        _ => "المحرّك رفض الرسمة دي.",
+    };
+    (line.to_string(), message.trim().to_string())
+}
+
+/// The page's state, locked.
+///
+/// A poisoned lock is recovered rather than propagated. A panic inside one action poisons the
+/// mutex, and `.lock().unwrap()` everywhere after it would panic too: the window would stay up
+/// and answer nothing, which reads as a broken app rather than as one action that failed. So the
+/// guard is taken out of the poison and the action that follows works normally.
+fn lock_core(st: &std::sync::Mutex<core::Core>) -> std::sync::MutexGuard<'_, core::Core> {
+    st.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Open one drawing through the engine's own route, off the UI thread, and put the
+/// answer on the page: a model through load_file, or a refusal with its reason. The
+/// journal is written only when a real model really opened, so the clock tab is a
+/// record of reads that happened rather than a tab over nothing.
+fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<core::Core>>, path: String) {
+    {
+        let Some(ui) = ui.upgrade() else { return };
+        let mut c = lock_core(&st);
+        c.note = tr("بفتح الرسمة…", "Opening the drawing…").to_string();
+        c.note_detail = String::new();
+        core_apply(&ui, &mut c);
+    }
+    std::thread::spawn(move || {
+        let route = format!("/v1/geometry?path={}", query_escape(&path));
+        let answer = http_with_timeout("GET", &route, None, 120);
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = ui.upgrade() else { return };
+            let mut c = lock_core(&st);
+            match answer {
+                Ok((200, Some(v))) => match c.load_file(&v) {
+                    Ok(()) => {
+                        c.note.clear();
+                        c.note_detail.clear();
+                        if let Some(file) = core::journal_path() {
+                            c.journal_note_to(&file);
+                        }
+                    }
+                    Err(e) => {
+                        c.note = trf(format!("الرسمة اتقرأت والمحرّك بعتها، بس الصفحة مش قادرة ترسمها: {e}"),
+                                     format!("the drawing was read and the engine sent it, but the page cannot draw it: {e}"));
+                        c.note_detail.clear();
+                    }
+                },
+                Ok((_, Some(v))) => {
+                    let code = v.get("code").and_then(|x| x.as_str()).unwrap_or("");
+                    let message = v.get("message").and_then(|x| x.as_str()).unwrap_or("");
+                    let (line, detail) = core_refusal(code, message);
+                    c.note = line;
+                    c.note_detail = detail;
+                }
+                Ok((code, None)) => {
+                    c.note = trf(format!("المحرّك رد ({code}) من غير سبب مكتوب."),
+                                 format!("the engine answered ({code}) with no reason written."));
+                    c.note_detail.clear();
+                }
+                Err(e) => {
+                    c.note = tr("مش قادر أوصل للمحرّك.", "Cannot reach the engine.").to_string();
+                    c.note_detail = e;
+                }
+            }
+            core_apply(&ui, &mut c);
+        });
+    });
+}
+
+fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>) {
     {
         let ui_weak = ui.as_weak();
         let st = state.clone();
         ui.on_core_enter(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut c = st.borrow_mut();
+            let mut c = lock_core(&st);
             if !c.loaded {
                 // The demo opens by itself: something to look at before a real file.
                 if c.load_demo().is_ok() {
@@ -3649,9 +3939,47 @@ fn core_wire(ui: &AppWindow, state: std::rc::Rc<std::cell::RefCell<core::Core>>)
     {
         let ui_weak = ui.as_weak();
         let st = state.clone();
+        ui.on_core_open(move |path: slint::SharedString| {
+            core_open(ui_weak.clone(), st.clone(), path.to_string());
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_open_pick(move || {
+            let ui_weak = ui_weak.clone();
+            let st = st.clone();
+            // The native dialog blocks, so it runs on its own thread; the answer comes
+            // back through core_open, which is safe from any thread.
+            std::thread::spawn(move || {
+                let picked = rfd::FileDialog::new()
+                    .set_title(tr("اختار رسمة", "Choose a drawing"))
+                    .add_filter("DXF", &["dxf"])
+                    .pick_file()
+                    .map(|p| p.to_string_lossy().to_string());
+                if let Some(path) = picked {
+                    core_open(ui_weak, st, path);
+                }
+            });
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_drop(move |data: slint::DataTransfer| {
+            if let Ok(paths) = data.file_paths() {
+                if let Some(first) = paths.into_iter().next() {
+                    core_open(ui_weak.clone(), st.clone(), first.to_string_lossy().to_string());
+                }
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
         ui.on_core_mode(move |three: bool| {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut c = st.borrow_mut();
+            let mut c = lock_core(&st);
             c.mode_3d = three;
             c.profile = false;
             c.clock = false;
@@ -3664,7 +3992,7 @@ fn core_wire(ui: &AppWindow, state: std::rc::Rc<std::cell::RefCell<core::Core>>)
         let st = state.clone();
         ui.on_core_flag(move |flag: slint::SharedString| {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut c = st.borrow_mut();
+            let mut c = lock_core(&st);
             match flag.as_str() {
                 "solid" => c.solid = !c.solid,
                 "details" => c.details = !c.details,
@@ -3678,7 +4006,9 @@ fn core_wire(ui: &AppWindow, state: std::rc::Rc<std::cell::RefCell<core::Core>>)
                     c.clock = !c.clock;
                     if c.clock {
                         c.profile = false;
-                        core_history_load(&mut c);
+                        if let Some(file) = core::journal_path() {
+                            c.journal_load_from(&file);
+                        }
                     }
                 }
                 "clear" => c.picked = None,
@@ -3692,7 +4022,7 @@ fn core_wire(ui: &AppWindow, state: std::rc::Rc<std::cell::RefCell<core::Core>>)
         let st = state.clone();
         ui.on_core_level(move |i: i32| {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut c = st.borrow_mut();
+            let mut c = lock_core(&st);
             if i >= 0 {
                 c.set_level(i as usize);
             }
@@ -3704,7 +4034,7 @@ fn core_wire(ui: &AppWindow, state: std::rc::Rc<std::cell::RefCell<core::Core>>)
         let st = state.clone();
         ui.on_core_eye(move |i: i32| {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut c = st.borrow_mut();
+            let mut c = lock_core(&st);
             if i >= 0 {
                 c.toggle_eye(i as usize);
             }
@@ -3716,7 +4046,7 @@ fn core_wire(ui: &AppWindow, state: std::rc::Rc<std::cell::RefCell<core::Core>>)
         let st = state.clone();
         ui.on_core_size(move |w: f32, h: f32| {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut c = st.borrow_mut();
+            let mut c = lock_core(&st);
             let w = w.max(8.0) as u32;
             let h = h.max(8.0) as u32;
             if (w, h) == c.view {
@@ -3731,9 +4061,37 @@ fn core_wire(ui: &AppWindow, state: std::rc::Rc<std::cell::RefCell<core::Core>>)
         let st = state.clone();
         ui.on_core_row_pick(move |i: i32| {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut c = st.borrow_mut();
+            let mut c = lock_core(&st);
             if let Some(Some(id)) = c.row_ids.get(i.max(0) as usize).cloned() {
-                c.picked = Some(id);
+                if let Some(rest) = id.strip_prefix("unknown#") {
+                    // The form opens on the group's own key, and the name starts empty.
+                    if let Ok(k) = rest.parse::<usize>() {
+                        c.def_key = c
+                            .unknown
+                            .get(k)
+                            .and_then(|u| u.get("key"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        c.def_term = c
+                            .unknown
+                            .get(k)
+                            .and_then(|u| u.get("term"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        c.def_kind = c
+                            .unknown
+                            .get(k)
+                            .and_then(|u| u.get("kind"))
+                            .and_then(|v| v.as_str())
+                            .filter(|k| !k.is_empty())
+                            .unwrap_or("other")
+                            .to_string();
+                    }
+                } else {
+                    c.picked = Some(id);
+                }
             }
             core_apply(&ui, &mut c);
         });
@@ -3743,7 +4101,7 @@ fn core_wire(ui: &AppWindow, state: std::rc::Rc<std::cell::RefCell<core::Core>>)
         let st = state.clone();
         ui.on_core_pointer(move |x: f32, y: f32, kind: i32, button: i32| {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut c = st.borrow_mut();
+            let mut c = lock_core(&st);
             match kind {
                 1 => {
                     c.press = Some([x, y]);
@@ -3790,7 +4148,7 @@ fn core_wire(ui: &AppWindow, state: std::rc::Rc<std::cell::RefCell<core::Core>>)
                 return;
             }
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut c = st.borrow_mut();
+            let mut c = lock_core(&st);
             c.zoom_by(dy / 40.0);
             core_apply(&ui, &mut c);
         });
@@ -3800,7 +4158,7 @@ fn core_wire(ui: &AppWindow, state: std::rc::Rc<std::cell::RefCell<core::Core>>)
         let st = state.clone();
         ui.on_core_double(move |x: f32, y: f32| {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut c = st.borrow_mut();
+            let mut c = lock_core(&st);
             c.pick(x, y);
             if c.picked.is_some() {
                 c.profile = true;
@@ -3809,12 +4167,171 @@ fn core_wire(ui: &AppWindow, state: std::rc::Rc<std::cell::RefCell<core::Core>>)
             core_apply(&ui, &mut c);
         });
     }
+
+    {
+        // A press that asks the geometry kernel for the level's solid. The call is on a
+        // worker, never on the UI thread: a kernel that hangs must not freeze the window.
+        let ui_weak = ui.as_weak();
+        let st_inner = state.clone();
+        ui.on_core_solid_make(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let st = st_inner.clone();
+            let (ring, holes, z0) = {
+                let c = lock_core(&st);
+                let (ring, holes) = c.level_ring();
+                let z0 = c
+                    .levels
+                    .iter()
+                    .find(|(id, _, _)| id == &c.plan_level)
+                    .map(|(_, _, e)| *e)
+                    .unwrap_or(0.0);
+                (ring, holes, z0)
+            };
+            if ring.is_empty() {
+                let mut c = lock_core(&st);
+                c.status = tr("مفيش مستوى بحدود تتعمل سوليد", "no level with an outline to extrude").to_string();
+                core_apply(&ui, &mut c);
+                return;
+            }
+            let body = serde_json::json!({
+                "points": ring,
+                "holes": holes,
+                "z0": z0,
+                "z1": z0 + 300.0,
+            });
+            let ui_weak2 = ui.as_weak();
+            let st2 = st.clone();
+            std::thread::spawn(move || {
+                let answer = http_with_timeout("POST", "/v1/solid", Some(&body), 60);
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = ui_weak2.upgrade() else { return };
+                    let mut c = lock_core(&st2);
+                    match answer {
+                        Ok((200, Some(v))) => {
+                            if let Err(e) = c.load_mesh_json(&v) {
+                                c.status = e;
+                            }
+                        }
+                        Ok((code, v)) => {
+                            let said = v
+                                .as_ref()
+                                .and_then(|x| x.get("error"))
+                                .and_then(|e| e.get("message"))
+                                .and_then(|m| m.as_str())
+                                .map(|m| m.to_string())
+                                .unwrap_or_else(|| trf(format!("المحرّك رد ({code})"), format!("the engine answered ({code})")));
+                            c.status = said;
+                        }
+                        Err(e) => c.status = e,
+                    }
+                    core_apply(&ui, &mut c);
+                });
+            });
+        });
+    }
+
+    {
+        // The kinds a name can take, in the words an engineer uses. Four of them are
+        // the ones a drawing gives up most often; anything else is "أخرى".
+        ui.set_core_kind_chips(slint::ModelRc::new(slint::VecModel::from(vec![
+            CoreChip { code: "wall".into(), label: "حيطة".into() },
+            CoreChip { code: "column".into(), label: "عمود".into() },
+            CoreChip { code: "beam".into(), label: "كمرة".into() },
+            CoreChip { code: "dimension".into(), label: "بُعد".into() },
+        ])));
+    }
+    {
+        let st = state.clone();
+        ui.on_core_term_set(move |t: slint::SharedString| {
+            lock_core(&st).def_term = t.to_string();
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_kind_set(move |k: slint::SharedString| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut c = lock_core(&st);
+            c.def_kind = k.to_string();
+            core_apply(&ui, &mut c);
+        });
+    }
+    {
+        // The name goes to the engine, which keeps it: a definition given once applies
+        // to every later drawing with the same key, so it must outlive this session.
+        let ui_weak = ui.as_weak();
+        let st_inner = state.clone();
+        ui.on_core_def_save(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let st = st_inner.clone();
+            let (key, term, kind) = {
+                let c = lock_core(&st);
+                (c.def_key.clone(), c.def_term.clone(), c.def_kind.clone())
+            };
+            if key.is_empty() || term.trim().is_empty() {
+                let mut c = lock_core(&st);
+                c.status = tr("اكتب الاسم الأول", "type the name first").to_string();
+                core_apply(&ui, &mut c);
+                return;
+            }
+            let body = serde_json::json!({ "key": key, "term": term, "kind": kind });
+            let ui_weak2 = ui.as_weak();
+            let st2 = st.clone();
+            std::thread::spawn(move || {
+                let answer = http_with_timeout("POST", "/v1/definitions", Some(&body), 30);
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = ui_weak2.upgrade() else { return };
+                    let mut c = lock_core(&st2);
+                    match answer {
+                        Ok((200, _)) => {
+                            for u in c.unknown.iter_mut() {
+                                if u.get("key").and_then(|v| v.as_str()) == Some(body["key"].as_str().unwrap_or("")) {
+                                    u["defined"] = serde_json::json!(true);
+                                    u["term"] = serde_json::json!(body["term"].as_str().unwrap_or(""));
+                                    u["kind"] = serde_json::json!(body["kind"].as_str().unwrap_or("other"));
+                                    let ar = match body["kind"].as_str().unwrap_or("other") {
+                                        "wall" => "حيطة",
+                                        "column" => "عمود",
+                                        "beam" => "كمرة",
+                                        "dimension" => "بُعد",
+                                        "stair" => "سلم",
+                                        "foundation" => "أساس",
+                                        "slab" => "بلاطة",
+                                        "room" => "غرفة",
+                                        "opening" => "فتحة",
+                                        "text" => "نص",
+                                        "hatch" => "تهشير",
+                                        _ => "أخرى",
+                                    };
+                                    u["kind_ar"] = serde_json::json!(ar);
+                                }
+                            }
+                            c.def_key.clear();
+                            c.def_term.clear();
+                            c.status = tr("التعريف اتحفظ", "the definition is saved").to_string();
+                        }
+                        Ok((code, v)) => {
+                            c.status = v
+                                .as_ref()
+                                .and_then(|x| x.get("error"))
+                                .and_then(|e| e.get("message"))
+                                .and_then(|m| m.as_str())
+                                .map(|m| m.to_string())
+                                .unwrap_or_else(|| trf(format!("المحرّك رد ({code})"), format!("the engine answered ({code})")));
+                        }
+                        Err(e) => c.status = e,
+                    }
+                    core_apply(&ui, &mut c);
+                });
+            });
+        });
+    }
     {
         let ui_weak = ui.as_weak();
         let st = state.clone();
         ui.on_core_fit(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut c = st.borrow_mut();
+            let mut c = lock_core(&st);
             c.zoom = 1.0;
             c.yaw = 0.0;
             c.pitch = 0.0;
@@ -4228,7 +4745,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
             }
             if let Some(ui) = ui_weak.upgrade() {
-                let chips: Vec<Chip> = files.borrow().iter().map(|a| Chip {
+                let chips: Vec<Chip> = files.borrow_mut().iter().map(|a| Chip {
                     name: a.name.clone().into(),
                     size: human_size(a.size).into(),
                 }).collect();
@@ -4291,7 +4808,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
             }
             if let Some(ui) = ui_weak.upgrade() {
-                let chips: Vec<Chip> = files.borrow().iter().map(|a| Chip {
+                let chips: Vec<Chip> = files.borrow_mut().iter().map(|a| Chip {
                     name: a.name.clone().into(),
                     size: human_size(a.size).into(),
                 }).collect();
@@ -4761,7 +5278,7 @@ fn main() -> Result<(), slint::PlatformError> {
             if i < 0 {
                 return;
             }
-            let picked = held_for_pick.borrow().get(i as usize).cloned();
+            let picked = held_for_pick.borrow_mut().get(i as usize).cloned();
             if let (Some((title, _when, question, answer)), Some(ui)) = (picked, ui_weak.upgrade()) {
                 ui.set_report_title(title.into());
                 ui.set_report_question(question.into());
@@ -5237,7 +5754,7 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     }
     // ---- النواة: the model page's own state, and everything it draws ----
-    let core_state = std::rc::Rc::new(std::cell::RefCell::new(core::Core::default()));
+    let core_state = std::sync::Arc::new(std::sync::Mutex::new(core::Core::default()));
     core_wire(&ui, core_state.clone());
     // Both of these are test entry points: one loads a model from nowhere, the other chooses a
     // view. Behind the `frames` feature, which is off by default, so the app a person installs
@@ -5245,7 +5762,7 @@ fn main() -> Result<(), slint::PlatformError> {
     #[cfg(feature = "frames")]
     {
         if std::env::var("PROTO_CORE_DEMO").is_ok() {
-            core_state.borrow_mut().load_demo().ok();
+            lock_core(&core_state).load_demo().ok();
         }
         // Which of the page's two views the picture is of. Both are otherwise reachable only with
         // a mouse, and the model has to be loaded before the view is set, so this sits after the
@@ -5257,6 +5774,22 @@ fn main() -> Result<(), slint::PlatformError> {
                 other => eprintln!("core view: '{other}' is neither plan nor 3d; the page stays on the plan"),
             }
         }
+        // The details layer is off by default, because detail is hidden until it is
+        // asked for: stairs, beams, the raft, the dimensions table. A frame that has to
+        // show the layer opens with it on.
+        if std::env::var("PROTO_CORE_DETAILS").is_ok() {
+            lock_core(&core_state).details = true;
+        }
+    }
+    // A frame that has to photograph a real drawing opens one, through the same road a
+    // person's click takes: the engine's route, the page's loader, and nothing faked.
+    #[cfg(feature = "frames")]
+    if let Ok(path) = std::env::var("PROTO_CORE_PATH") {
+        let ui_weak = ui.as_weak();
+        let st = core_state.clone();
+        slint::Timer::single_shot(std::time::Duration::from_millis(400), move || {
+            core_open(ui_weak.clone(), st.clone(), path.clone());
+        });
     }
     ui.show()?;
     // The acrylic backdrop: Windows only, best effort, and the window is unchanged if it
@@ -7260,5 +7793,65 @@ mod arena_tests {
         let why = load_fixture(path.to_str().unwrap()).unwrap_err();
         assert!(why.contains("not JSON"), "{why}");
         let _ = std::fs::remove_file(&path);
+    }
+}
+
+#[cfg(test)]
+mod loader_tests {
+    use super::*;
+
+    /// A Windows path goes into the query whole. A raw one is cut at the first space,
+    /// and the engine is then asked about a path nobody named.
+    #[test]
+    fn a_path_with_spaces_and_backslashes_is_encoded_whole() {
+        let p = r"C:\Users\Amr\My Plans\ground floor.dxf";
+        let e = query_escape(p);
+        assert!(!e.contains(' ') && !e.contains('\\') && !e.contains(':'), "{e}");
+        assert_eq!(e.matches("%20").count(), 2);
+        assert!(e.starts_with("C%3A%5CUsers%5CAmr"), "{e}");
+    }
+
+    /// The refusal keeps the engine's own words. For a DXF with nothing recognisable,
+    /// the layers it saw are the fact, and they are not paraphrased away.
+    #[test]
+    fn a_refusal_keeps_the_engines_own_reason() {
+        let (line, detail) = core_refusal(
+            "no_elements",
+            "no walls and no columns were recognised in notes.dxf; its layers are: A-ANNO-TEXT",
+        );
+        assert!(line.contains("طبقة"), "{line}");
+        assert!(detail.contains("A-ANNO-TEXT"), "{detail}");
+        // A DWG names the route that can read it, so the next question is answerable.
+        let (dwg, _) = core_refusal("dwg_needs_cloud", "x");
+        assert!(dwg.contains("Design Automation"), "{dwg}");
+        let (_, kept) = core_refusal("something_new", "engine said so");
+        assert_eq!(kept, "engine said so");
+    }
+}
+
+#[cfg(test)]
+mod lock_recovery_tests {
+    use super::*;
+
+    /// A panic while the state is locked must not take the page with it. The lock is poisoned
+    /// here the way a real panic under it would poison it, and the next action still gets the
+    /// state and changes it. A recovery path that is only reasoned about is not a recovery path.
+    #[test]
+    fn a_poisoned_lock_still_lets_an_action_through() {
+        let state = std::sync::Arc::new(std::sync::Mutex::new(core::Core::default()));
+        let poisoner = state.clone();
+        let died = std::thread::spawn(move || {
+            let _guard = poisoner.lock().unwrap();
+            panic!("poison the lock on purpose");
+        })
+        .join();
+        assert!(died.is_err(), "the poisoning thread was supposed to panic");
+        assert!(state.is_poisoned(), "the lock was not poisoned, so this proves nothing");
+        {
+            let mut c = lock_core(&state);
+            c.status = "the page still answers".to_string();
+        }
+        let c = lock_core(&state);
+        assert_eq!(c.status, "the page still answers");
     }
 }

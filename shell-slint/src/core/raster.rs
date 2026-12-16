@@ -15,7 +15,13 @@ use super::geom::{Camera, PlanKind, PlanShape, Scene};
 
 /// Supersampling. Everything is drawn at this multiple and box-filtered down, which
 /// is what keeps a 1 px edge smooth without a line-antialiasing pass.
-const SS: usize = 2;
+/// The quality the frame settles at: two samples per pixel each way, box-filtered
+/// down. Sharp edges, and four times the pixel work.
+pub const QUALITY: usize = 2;
+/// What a frame is drawn at while the model is being dragged. The same picture at one
+/// sample per pixel: the whole frame costs a quarter as much, and it is the frame the
+/// person is not studying because it is moving. The drag settles back to QUALITY.
+pub const DRAG: usize = 1;
 
 pub struct Frame {
     pub width: u32,
@@ -30,6 +36,9 @@ pub struct Label {
     pub y: f32,
     pub text: String,
     pub size: f32,
+    /// The width the text needs at its own size, so the box follows the words instead
+    /// of a constant that cuts the next longer name.
+    pub w: f32,
 }
 
 struct Buf {
@@ -39,6 +48,8 @@ struct Buf {
     px: Vec<[u8; 4]>,
     depth: Vec<f32>,
     use_depth: bool,
+    /// Samples per pixel each way. The buffer is this much wider than the window.
+    ss: usize,
 }
 
 #[inline]
@@ -62,13 +73,14 @@ fn blend(px: &mut [u8; 4], rgb: [f32; 3], a: f32) {
 }
 
 impl Buf {
-    fn new(w: usize, h: usize, use_depth: bool) -> Self {
+    fn new(w: usize, h: usize, use_depth: bool, ss: usize) -> Self {
         Self {
             w,
             h,
             px: vec![[0, 0, 0, 0]; w * h],
             depth: if use_depth { vec![f32::INFINITY; w * h] } else { Vec::new() },
             use_depth,
+            ss: ss.max(1),
         }
     }
 
@@ -169,18 +181,20 @@ impl Buf {
         }
     }
 
-    /// Box-filter down by SS and unpremultiply, which is what Slint's RGBA image wants.
+    /// Box-filter down by the buffer's own factor and unpremultiply, which is what
+    /// Slint's RGBA image wants.
     fn finish(self, width: u32, height: u32) -> Frame {
-        let w = self.w / SS;
-        let h = self.h / SS;
+        let ss = self.ss;
+        let w = self.w / ss;
+        let h = self.h / ss;
         let mut out = vec![0u8; w * h * 4];
-        let n = (SS * SS) as f32;
+        let n = (ss * ss) as f32;
         for y in 0..h {
             for x in 0..w {
                 let mut acc = [0u32; 4];
-                for sy in 0..SS {
-                    for sx in 0..SS {
-                        let p = self.px[(y * SS + sy) * self.w + x * SS + sx];
+                for sy in 0..ss {
+                    for sx in 0..ss {
+                        let p = self.px[(y * ss + sy) * self.w + x * ss + sx];
                         for c in 0..4 {
                             acc[c] += p[c] as u32;
                         }
@@ -204,6 +218,8 @@ impl Buf {
 // ---------------------------------------------------------------- the plan
 
 pub struct PlanArgs<'a> {
+    /// Samples per pixel each way for this frame: QUALITY settled, DRAG while moving.
+    pub ss: usize,
     pub shapes: &'a [PlanShape],
     pub center: [f32; 2],
     pub span: f32,
@@ -246,7 +262,7 @@ impl View2 {
             cx: args.center[0],
             cy: args.center[1],
             s: base * args.zoom,
-            pan: [args.pan[0] * SS as f32, args.pan[1] * SS as f32],
+            pan: [args.pan[0] * args.ss as f32, args.pan[1] * args.ss as f32],
         }
     }
 
@@ -288,12 +304,13 @@ fn point_in(poly: &[[f32; 2]], p: [f32; 2]) -> bool {
 }
 
 pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label>) {
-    let w = (width as usize) * SS;
-    let h = (height as usize) * SS;
-    let mut buf = Buf::new(w, h, false);
+    let ss = args.ss.max(1);
+    let w = (width as usize) * ss;
+    let h = (height as usize) * ss;
+    let mut buf = Buf::new(w, h, false, ss);
     let v = View2::new(args, w as f32, h as f32);
     let mut labels: Vec<Label> = Vec::new();
-    let lw = SS as f32;
+    let lw = ss as f32;
     let d = args.details.clamp(0.0, 1.0);
     let centre = [v.w / 2.0, v.h / 2.0, 0.0];
 
@@ -314,12 +331,9 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
                 if !s.label.is_empty() && pts.len() > 2 {
                     let cx = pts.iter().map(|p| p[0]).sum::<f32>() / pts.len() as f32;
                     let cy = pts.iter().map(|p| p[1]).sum::<f32>() / pts.len() as f32;
-                    labels.push(Label {
-                        x: cx / SS as f32,
-                        y: cy / SS as f32,
-                        text: s.label.clone(),
-                        size: 10.0,
-                    });
+                    let text = s.label.clone();
+                    let w = text.chars().count() as f32 * 6.0 + 24.0;
+                    labels.push(Label { x: cx / ss as f32, y: cy / ss as f32, text, size: 10.0, w });
                 }
             }
             PlanKind::Door => {
@@ -402,8 +416,8 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
                         C_HIDDEN,
                         lw,
                         0.75 * d,
-                        7.0 * SS as f32,
-                        5.0 * SS as f32,
+                        7.0 * ss as f32,
+                        5.0 * ss as f32,
                     );
                 }
             }
@@ -433,8 +447,8 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
 /// The shape a press landed on, in the model's own millimetres. Columns and walls
 /// first: they are drawn on top, so they are what a press means.
 pub fn pick_plan(args: &PlanArgs, x: f32, y: f32, width: u32, height: u32) -> Option<usize> {
-    let v = View2::new(args, (width as f32) * SS as f32, (height as f32) * SS as f32);
-    let p = v.from(x * SS as f32, y * SS as f32);
+    let v = View2::new(args, (width as f32) * args.ss as f32, (height as f32) * args.ss as f32);
+    let p = v.from(x * args.ss as f32, y * args.ss as f32);
     for kind in [PlanKind::Column, PlanKind::Wall] {
         for (i, s) in args.shapes.iter().enumerate().rev() {
             if s.kind == kind && !s.id.is_empty() && point_in(&s.points, p) {
@@ -456,6 +470,8 @@ pub fn pick_plan(args: &PlanArgs, x: f32, y: f32, width: u32, height: u32) -> Op
 // ---------------------------------------------------------------- the solid
 
 pub struct SolidArgs<'a> {
+    /// Samples per pixel each way for this frame: QUALITY settled, DRAG while moving.
+    pub ss: usize,
     pub scene: &'a Scene,
     pub cam: &'a Camera,
     /// Level elevations, in the order the page lists them.
@@ -497,6 +513,8 @@ pub struct Quad {
     pub rgb: [f32; 3],
     pub alpha: f32,
     pub owner: String,
+    /// The polygon of the file this quad came from, 0 when there is none.
+    pub face: u32,
     pub dist: f32,
 }
 
@@ -533,6 +551,7 @@ fn quads(args: &SolidArgs, m: &[[f32; 4]; 4], w: f32, h: f32) -> Vec<Quad> {
             rgb: vs[0].color,
             alpha: vs[0].alpha,
             owner: scene.quad_ids.get(q).cloned().unwrap_or_default(),
+            face: scene.quad_face.get(q).copied().unwrap_or(0),
             dist: dist / 4.0,
         });
     }
@@ -559,9 +578,10 @@ fn edge_colour(rgb: [f32; 3]) -> [f32; 3] {
 }
 
 pub fn solid_frame(width: u32, height: u32, args: &SolidArgs) -> Frame {
-    let w = (width as usize) * SS;
-    let h = (height as usize) * SS;
-    let mut buf = Buf::new(w, h, true);
+    let ss = args.ss.max(1);
+    let w = (width as usize) * ss;
+    let h = (height as usize) * ss;
+    let mut buf = Buf::new(w, h, true, ss);
     if args.scene.vertices.is_empty() {
         return buf.finish(width, height);
     }
@@ -589,6 +609,32 @@ pub fn solid_frame(width: u32, height: u32, args: &SolidArgs) -> Frame {
     // Every quad's own outline, once: two quads that share an edge would otherwise
     // draw it twice, and a triangulation diagonal is not an edge at all.
     let mut seen: std::collections::HashSet<(i64, i64, i64, i64, i64, i64)> = std::collections::HashSet::new();
+    // Which polygons each edge belongs to: an edge shared by two pieces of one
+    // polygon is the fan's own seam, not an edge of the model.
+    let mut faces_of: std::collections::HashMap<(i64, i64, i64, i64, i64, i64), (u32, [f32; 3], [f32; 3])> =
+        std::collections::HashMap::new();
+    for q in &qs {
+        if q.face == 0 {
+            continue;
+        }
+        for i in 0..4 {
+            let a = q.pts[i];
+            let b = q.pts[(i + 1) % 4];
+            let mut key = ((a[0] * 4.0) as i64, (a[1] * 4.0) as i64, (a[2] * 4.0) as i64,
+                           (b[0] * 4.0) as i64, (b[1] * 4.0) as i64, (b[2] * 4.0) as i64);
+            let rkey = (key.3, key.4, key.5, key.0, key.1, key.2);
+            if rkey < key {
+                key = rkey;
+            }
+            let slot = faces_of.entry(key).or_insert((0, [0.0; 3], [0.0; 3]));
+            if slot.0 == 0 {
+                slot.0 = q.face;
+                slot.1 = q.normal;
+            } else {
+                slot.2 = q.normal;
+            }
+        }
+    }
     for q in &qs {
         let c = edge_colour(q.rgb);
         for i in 0..4 {
@@ -606,7 +652,21 @@ pub fn solid_frame(width: u32, height: u32, args: &SolidArgs) -> Frame {
             if !seen.insert(key) || seen.contains(&rkey) {
                 continue;
             }
-            buf.line(a, b, c, SS as f32, 1.0);
+            if q.face != 0 {
+                let mut k = key;
+                if rkey < k {
+                    k = rkey;
+                }
+                if let Some((_f0, n0, n1)) = faces_of.get(&k) {
+                    // Two faces on the same plane share no edge: the line between them
+                    // is the kernel's own triangulation, not a line of the model.
+                    let dot = n0[0] * n1[0] + n0[1] * n1[1] + n0[2] * n1[2];
+                    if dot > 0.999 {
+                        continue;
+                    }
+                }
+            }
+            buf.line(a, b, c, ss as f32, 1.0);
         }
     }
     buf.finish(width, height)
@@ -630,10 +690,10 @@ pub fn pick_solid(args: &SolidArgs, x: f32, y: f32, width: u32, height: u32) -> 
     let mut cam = args.cam.clone();
     cam.fit(args.scene, width as f32, height as f32);
     let m = cam.view_proj(width as f32, height as f32);
-    let w = (width as f32) * SS as f32;
-    let h = (height as f32) * SS as f32;
-    let px = x * SS as f32;
-    let py = y * SS as f32;
+    let w = (width as f32) * args.ss as f32;
+    let h = (height as f32) * args.ss as f32;
+    let px = x * args.ss as f32;
+    let py = y * args.ss as f32;
     let qs = quads(args, &m, w, h);
     let mut best: Option<(f32, String)> = None;
     for q in qs {

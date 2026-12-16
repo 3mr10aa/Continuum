@@ -118,6 +118,24 @@ class RouteTests(unittest.TestCase):
         conn.close()
         return r.status, body
 
+    def test_a_path_with_a_space_arrives_whole(self):
+        # The shell encodes every byte but an unreserved one, so a path with a space in
+        # it arrives as one value. A raw space would cut the query, and the engine would
+        # be asked about a path nobody named - the failure would look like a missing file.
+        import shutil
+        with tempfile.TemporaryDirectory() as d:
+            copy = Path(d) / "ground floor plan.dxf"
+            shutil.copyfile(SAMPLE, copy)
+            esc = "".join(
+                ch if (ch.isalnum() or ch in "-_.~")
+                else "".join(f"%{b:02X}" for b in ch.encode())
+                for ch in str(copy)
+            )
+            status, body = self.get("/v1/geometry?path=" + esc)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["name"], "ground floor plan")
+        self.assertGreater(body["counts"]["walls"], 0)
+
     def test_the_route_answers_with_the_model(self):
         status, body = self.get("/v1/geometry?path=" + str(SAMPLE).replace("/", "%2F"))
         self.assertEqual(status, 200, body)

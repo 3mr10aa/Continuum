@@ -170,6 +170,10 @@ pub struct Vertex {
 pub struct Scene {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
+    /// One entry per quad, in the order the quads were pushed: the polygon of the
+    /// file it came from, so a fan's internal edges are not drawn as if they were
+    /// edges of the model. Zero means "no face", and then every edge is drawn.
+    pub quad_face: Vec<u32>,
     /// One entry per quad, in the order the quads were pushed: the element the
     /// quad belongs to. The page needs it to answer a click in the solid view,
     /// which has no element list of its own. Empty for geometry that is not an
@@ -200,6 +204,18 @@ impl Scene {
         }
         self.indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
         self.quad_ids.push(owner.to_string());
+        self.quad_face.push(0);
+    }
+
+    /// A quad that belongs to a polygon of the file, so the fan that fills a face
+    /// with more than four corners does not put lines across it.
+    fn push_quad_face(&mut self, a: [f32; 3], b: [f32; 3], c: [f32; 3], d: [f32; 3],
+                      color: [f32; 3], face: u32, owner: &str) {
+        self.push_quad_of(a, b, c, d, color, 0.0, 1.0, owner);
+        let n = self.quad_face.len();
+        if n > 0 {
+            self.quad_face[n - 1] = face;
+        }
     }
 
     fn note(&mut self, p: [f32; 3]) {
@@ -217,6 +233,7 @@ impl Scene {
         Self {
             vertices: Vec::new(),
             indices: Vec::new(),
+            quad_face: Vec::new(),
             quad_ids: Vec::new(),
             bbox_min: [f32::INFINITY; 3],
             bbox_max: [f32::NEG_INFINITY; 3],
@@ -649,6 +666,56 @@ pub fn polygon_area(p: &[[f32; 2]]) -> f32 {
 
 /// A plan is a section of the same model at plan height: wall footprints,
 /// gaps where doors and windows sit, column footprints.
+
+/// A mesh from the geometry kernel, as the page's own scene.
+///
+/// The kernel writes OBJ in millimetres with Z up, which is this file's own frame, so
+/// nothing is converted: the vertices are read as they are. A face of four corners is
+/// a quad; a triangle is kept as a quad with its last corner repeated, which the
+/// rasteriser draws as the triangle it is.
+pub fn scene_from_obj(text: &str, color: [f32; 3]) -> Scene {
+    let mut verts: Vec<[f32; 3]> = Vec::new();
+    let mut faces: Vec<Vec<usize>> = Vec::new();
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("v ") {
+            let n: Vec<f32> = rest.split_whitespace().filter_map(|t| t.parse::<f32>().ok()).collect();
+            if n.len() >= 3 {
+                verts.push([n[0], n[1], n[2]]);
+            }
+        } else if let Some(rest) = line.strip_prefix("f ") {
+            let idx: Vec<usize> = rest
+                .split_whitespace()
+                .filter_map(|t| t.split('/').next().and_then(|x| x.parse::<i64>().ok()))
+                .map(|i| if i > 0 { (i - 1) as usize } else { (verts.len() as i64 + i) as usize })
+                .collect();
+            if idx.len() >= 3 {
+                faces.push(idx);
+            }
+        }
+    }
+    scene_from_faces(&verts, &faces, color)
+}
+
+/// The same, from vertices and faces already parsed: the JSON the engine's solid
+/// route answers with carries them as arrays, and both roads must draw the same way.
+pub fn scene_from_faces(verts: &[[f32; 3]], faces: &[Vec<usize>], color: [f32; 3]) -> Scene {
+    let mut s = Scene::new();
+    for (fi, f) in faces.iter().enumerate() {
+        let get = |i: usize| verts.get(i).copied().unwrap_or([0.0; 3]);
+        // A fan over the polygon: a triangle is one quad with its last corner
+        // repeated, a quad is one quad, and anything larger is fanned. Every piece
+        // carries the face's own id, so the fan's internal edges are not drawn.
+        for k in 1..f.len().saturating_sub(1) {
+            let a = get(f[0]);
+            let b = get(f[k]);
+            let c = get(f[k + 1]);
+            let d = if f.len() == 4 { get(f[3]) } else { c };
+            s.push_quad_face(a, b, c, d, color, fi as u32 + 1, "solid");
+        }
+    }
+    s
+}
+
 pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
     let mut out = Vec::new();
     let on_level = |l: &str| level.is_empty() || l == level;
@@ -883,11 +950,16 @@ mod tests {
 
     #[test]
     fn full_sample_matches_the_python_reference() {
-        // plan_model.json is the canonical model the Python renderer drew; the
-        // same model must give the same triangle count here.
+        // plan_model.json is the canonical model the Python renderer drew; the same
+        // model must give the same triangle count here, plus the level's own plate:
+        // one quad, two triangles, added after that reference was taken because Amr
+        // chose a blue slab at every level. So the count is the reference's 288 + 2,
+        // and the difference is the plate and nothing else.
         let s = build_scene(&full_sample());
-        assert_eq!(s.triangles(), 288, "triangles");
-        assert_eq!(s.vertices.len(), 288 * 2);
+        assert_eq!(s.triangles(), 290, "the reference's 288 and the level's plate");
+        assert_eq!(s.vertices.len(), 290 * 2);
+        let plate = s.quad_ids.iter().filter(|id| id.is_empty()).count();
+        assert!(plate >= 1, "the plate is a quad of its own, not an element");
     }
 
     #[test]
