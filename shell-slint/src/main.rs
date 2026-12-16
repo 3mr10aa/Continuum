@@ -516,9 +516,13 @@ slint::slint! {
         in property <string> report-title;
         in property <string> report-question;
         in property <string> report-answer;
-        // About: the version the app is, the updater's own answer, and the two links.
+        // About: the version the app is, the updater's own answer, and the developer block.
         in property <string> about-version;
         in property <string> about-note;
+        // The developer block arrives rather than being there already: it starts a little low
+        // and clear, and rises into place when the page is opened. Driven from Rust so it
+        // replays every time the tab is pressed, not only on the first draw.
+        in-out property <bool> about-in: false;
         in property <string> log-copied;
         callback workspace_load();
         callback reports_load();
@@ -1351,43 +1355,162 @@ slint::slint! {
             }
         }
 
-        // ---- about: the version this app is, the updater's own answer, the two links ----
+        // ---- about: the version this app is, the updater's own answer, and who wrote it ----
+        //
+        // One column, centred, top to bottom: the app and its version, the one control that
+        // does something, then the person. The links are controls with a shape and a press
+        // state, not underlined text pretending to be one, and every value here is one the
+        // person can check against the same page in a browser.
         if root.screen == 8 : Rectangle {
             x: 0; y: 0; width: parent.width; height: parent.height;
             background: transparent;
-            Text {
-                x: root.col-x; y: 28px; width: root.col-w;
-                text: root.lang == "en" ? "About" : "حول"; color: root.ink; font-size: 15px; horizontal-alignment: right;
-            }
-            Text {
-                x: root.col-x; y: 60px; width: root.col-w;
-                text: root.about-version; color: root.ink; font-size: 13px; horizontal-alignment: right;
-            }
-            Rectangle {
-                x: root.col-x + root.col-w - 150px; y: 92px; width: 150px; height: 32px;
-                border-radius: 10px; background: #ffffff12;
-                border-width: 1px; border-color: #ffffff1f;
+
+            VerticalLayout {
+                x: 0; y: 0; width: parent.width; height: parent.height;
+                padding-top: 34px; padding-bottom: 26px;
+                spacing: 6px;
+                // Centred across the page: the column of text is full width, and the two
+                // things with a width of their own - the update control and the developer
+                // card - sit on the middle line rather than at the reading edge.
+                alignment: center;
+
                 Text {
-                    width: parent.width; height: parent.height; vertical-alignment: center;
-                    text: root.lang == "en" ? "Check for updates" : "التحقق من التحديث";
-                    color: root.ink; font-size: 11.5px; horizontal-alignment: center;
+                    width: parent.width;
+                    text: root.lang == "en" ? "Continuum" : "كونتينيوم";
+                    color: root.ink; font-size: 17px; font-weight: 600;
+                    horizontal-alignment: center;
                 }
-                TouchArea { clicked => { root.about_update(); } }
-            }
-            Text {
-                x: root.col-x; y: 136px; width: root.col-w;
-                text: root.about-note; color: root.dim; font-size: 11px;
-                horizontal-alignment: right; wrap: word-wrap;
-            }
-            Text {
-                x: root.col-x; y: parent.height - 108px; width: root.col-w;
-                text: "github.com/3mr10aa"; color: root.dim; font-size: 11.5px; horizontal-alignment: right;
-                TouchArea { clicked => { root.open_link("https://github.com/3mr10aa"); } }
-            }
-            Text {
-                x: root.col-x; y: parent.height - 84px; width: root.col-w;
-                text: "linkedin.com/in/amr-eg"; color: root.dim; font-size: 11.5px; horizontal-alignment: right;
-                TouchArea { clicked => { root.open_link("https://linkedin.com/in/amr-eg"); } }
+                Text {
+                    width: parent.width;
+                    text: root.about-version;
+                    color: root.dim; font-size: 12px; horizontal-alignment: center;
+                }
+                Rectangle {
+                    width: 170px; height: 32px; border-radius: 10px;
+                    background: touch.pressed ? #ffffff24 : (touch.has-hover ? #ffffff1a : #ffffff12);
+                    border-width: 1px; border-color: touch.has-hover ? #ffffff3d : #ffffff1f;
+                    animate background { duration: 120ms; }
+                    Text {
+                        width: parent.width; height: parent.height; vertical-alignment: center;
+                        text: root.lang == "en" ? "Check for updates" : "التحقق من التحديث";
+                        color: root.ink; font-size: 11.5px; horizontal-alignment: center;
+                    }
+                    touch := TouchArea { clicked => { root.about_update(); } }
+                }
+                if root.about-note != "" : Text {
+                    width: parent.width;
+                    text: root.about-note; color: root.dim; font-size: 11px;
+                    horizontal-alignment: center; wrap: word-wrap;
+                }
+
+                // The room between the app and the person is a spacer that takes what is left,
+                // so the developer block sits at the bottom of the page however tall it is.
+                Rectangle { vertical-stretch: 1; }
+
+                // ---- the developer block ----
+                // The holder takes the layout's height; the card inside it is free to move,
+                // which is what lets the entrance animate a position rather than a fade alone.
+                Rectangle {
+                    width: 360px; height: 250px;
+                    Rectangle {
+                    width: parent.width; height: parent.height;
+                    border-radius: 16px;
+                    background: #0c1016a8;
+                    border-width: 1px; border-color: #ffffff1f;
+                    // It arrives: clear and 14px low, then rises and settles.
+                    y: root.about-in ? 0px : 14px;
+                    opacity: root.about-in ? 1.0 : 0.0;
+                    animate y { duration: 300ms; easing: ease-out; }
+                    animate opacity { duration: 300ms; easing: ease-out; }
+
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 8px;
+                        alignment: center;
+
+                        // His own picture, the one the avatar in the corner shows, in a circle.
+                        // With no picture there is a placeholder rather than an empty ring: a
+                        // ring reads as a picture that failed to load.
+                        Rectangle {
+                            width: 64px; height: 64px; border-radius: 32px;
+                            background: #ffffff14;
+                            border-width: 1px; border-color: #ffffff26;
+                            clip: true;
+                            if root.avatar.width > 0 : Image {
+                                width: parent.width; height: parent.height;
+                                source: root.avatar; image-fit: cover;
+                            }
+                            if root.avatar.width == 0 : Text {
+                                width: parent.width; height: parent.height;
+                                vertical-alignment: center; horizontal-alignment: center;
+                                text: "AA"; color: root.dim; font-size: 20px; font-weight: 600;
+                            }
+                        }
+
+                        Text {
+                            width: parent.width;
+                            text: "Amr Ahmed";
+                            color: root.ink; font-size: 15px; font-weight: 600;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            width: parent.width;
+                            text: "MET";
+                            color: root.dim; font-size: 11px; horizontal-alignment: center;
+                        }
+
+                        // The motto, in his words and then in the English that carries them.
+                        // Both are shown in both languages: the Arabic line is his sentence,
+                        // not a translation of it.
+                        Text {
+                            width: parent.width;
+                            text: "«سر حلاوتها في بساطتها»";
+                            color: root.ink; font-size: 12.5px;
+                            horizontal-alignment: center; wrap: word-wrap;
+                        }
+                        Text {
+                            width: parent.width;
+                            text: "The secret of its sweetness is its simplicity.";
+                            color: root.dim; font-size: 11px;
+                            horizontal-alignment: center; wrap: word-wrap;
+                        }
+
+                        Rectangle { height: 2px; }
+
+                        // The two links, as controls: a shape, a border, a hover and a press.
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: center;
+                            Rectangle {
+                                width: 150px; height: 30px; border-radius: 9px;
+                                background: gh.pressed ? #ffffff26 : (gh.has-hover ? #ffffff1a : #ffffff10);
+                                border-width: 1px; border-color: gh.has-hover ? #ffffff3d : #ffffff1f;
+                                animate background { duration: 120ms; }
+                                Text {
+                                    width: parent.width; height: parent.height; vertical-alignment: center;
+                                    text: "GitHub"; color: root.ink; font-size: 11.5px; horizontal-alignment: center;
+                                }
+                                gh := TouchArea { clicked => { root.open_link("https://github.com/3mr10aa"); } }
+                            }
+                            Rectangle {
+                                width: 150px; height: 30px; border-radius: 9px;
+                                background: li.pressed ? #ffffff26 : (li.has-hover ? #ffffff1a : #ffffff10);
+                                border-width: 1px; border-color: li.has-hover ? #ffffff3d : #ffffff1f;
+                                animate background { duration: 120ms; }
+                                Text {
+                                    width: parent.width; height: parent.height; vertical-alignment: center;
+                                    text: "LinkedIn"; color: root.ink; font-size: 11.5px; horizontal-alignment: center;
+                                }
+                                li := TouchArea { clicked => { root.open_link("https://linkedin.com/in/amr-eg"); } }
+                            }
+                            // The email control goes here, the third of three, once Amr gives
+                            // the address: same shape, text "Email", open_link("mailto:...").
+                            // Nothing is drawn until then, because a button with no address is
+                            // a control that does nothing.
+                        }
+                    }
+                    }
+                }
             }
         }
 
@@ -4301,6 +4424,9 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+    // The developer block's entrance. A Timer is stopped by its own drop, so it lives out
+    // here and the handler below starts it; the clone is what the closure holds.
+    let entrance = std::rc::Rc::new(slint::Timer::default());
     {
         // About: the version the payload carries, the updater's own answer, the links.
         let ui_weak = ui.as_weak();
@@ -4309,6 +4435,21 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(ui) = ui_weak.upgrade() {
                 ui.set_about_version(v.into());
                 ui.set_about_note("".into());
+                // The developer block arrives again on every visit: it is put back to its
+                // starting state, then released one frame later so the animation has a change
+                // to run. Without the gap Slint sees no transition and the card is simply
+                // there, which is what the page did before.
+                ui.set_about_in(false);
+                let ui_next = ui.as_weak();
+                entrance.start(
+                    slint::TimerMode::SingleShot,
+                    std::time::Duration::from_millis(60),
+                    move || {
+                        if let Some(ui) = ui_next.upgrade() {
+                            ui.set_about_in(true);
+                        }
+                    },
+                );
             }
         });
     }
@@ -4725,6 +4866,12 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.invoke_settings_load();
                 ui.invoke_local_load();
                 ui.invoke_terms_add(slint::SharedString::from(""));
+            }
+            if n == 8 {
+                // About carries its own load, and the developer block only exists once that
+                // load has run: a frame of this page taken without it would photograph an
+                // empty page and look like a page with nothing on it.
+                ui.invoke_about_load();
             }
         }
     }
