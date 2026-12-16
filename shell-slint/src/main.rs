@@ -204,8 +204,26 @@ slint::slint! {
         name: string,
         output: string,
         error: string,
+        // The five parts the reference gives every card: a letter in its own colour,
+        // the card's number, the model, one line of measured facts, the answer, and
+        // the judge's average at the foot.
+        badge: string,
+        tone: int,
+        order: string,
+        meta: string,
+        verdict: string,
         h: int,
         full_h: int,
+    }
+
+    // One line of the judge's table: the model, the average its reviews gave it, and
+    // how many reviews that average came from. Nothing here is computed in the shell:
+    // the engine's table is the source, and an empty line says so rather than showing
+    // a zero.
+    export struct ScoreRow {
+        name: string,
+        avg: string,
+        got: string,
     }
 
     // The section marks, copied from the iced build's nav_icon() rather than
@@ -298,6 +316,16 @@ slint::slint! {
         in-out property <string> draft;
         in-out property <int> screen: 0;
         in property <[Card]> cards;
+        // The judge's panel and the page's own header, all of it read from the run the
+        // engine wrote: the counts, the reasons, the winner and the table.
+        in property <[ScoreRow]> scores;
+        in property <string> arena-head;
+        in property <string> judge-state;
+        in property <string> judge-head;
+        in property <string> judge-reasons;
+        in property <string> judge-winner;
+        // What the composer asks: "ask the five" is words, "ask 5" is a form.
+        in property <string> arena-ask: "اسأل الخمسة…";
         in property <string> arena-status;
         in property <string> arena-engine;
         in-out property <bool> arena-details: false;
@@ -1245,130 +1273,276 @@ slint::slint! {
         }
 
         // ---- the arena: the engine's own run, one card per contestant ----
+        // Ported from the build Amr approved on 14 December, not redrawn: the judge's
+        // panel at the left end of the content, one card per model running to its
+        // right, and the ask-the-models capsule at the foot. The frames are drawn
+        // before a run and after one, so the page has its shape either way; only what
+        // is inside them changes, and everything inside comes from the engine.
         if root.screen == 5 : Rectangle {
             x: 0; y: 0; width: parent.width; height: parent.height;
             background: transparent;
 
+            // The title at the right edge, and the engine's own count beside it.
             Text {
-                x: root.col-x; y: 28px; width: root.col-w;
-                text: root.lang == "en" ? "Arena" : "الساحة"; color: root.ink; font-size: 15px; horizontal-alignment: right;
+                x: root.col-x; y: 27px; width: root.col-w - 130px;
+                text: root.arena-head; color: root.dim; font-size: 11px; horizontal-alignment: right;
             }
             Text {
-                x: root.col-x; y: 52px; width: root.col-w;
-                text: root.lang == "en" ? "The same question on more than one model, with the answer coming from the engine itself." : "نفس السؤال على أكتر من موديل، والإجابة بترجع من المحرّك نفسه.";
-                color: root.dim; font-size: 11px; horizontal-alignment: right;
+                x: root.col-x + root.col-w - 120px; y: 24px; width: 120px;
+                text: root.lang == "en" ? "Arena" : "الساحة";
+                color: root.ink; font-size: 15px; horizontal-alignment: right;
             }
 
-            // the question, and the one control that starts the run
+            // ---- the judge's panel, at the left end of the content ----
             Rectangle {
-                x: root.col-x; y: 78px; width: root.col-w - 140px; height: 40px;
-                border-radius: 20px; background: #0c1016a8;
-                border-width: 1px; border-color: #ffffff26;
-                TextInput {
-                    x: 14px; y: 10px; width: parent.width - 28px; height: 20px;
-                    text <=> root.arena-draft;
-                    color: transparent; font-size: 12px; single-line: true;
-                    accepted => { root.arena_run(root.arena-draft); }
+                x: root.col-x; y: 56px; width: 300px; height: parent.height - 212px;
+                border-radius: 12px; background: #0c1016a8;
+                border-width: 1px; border-color: #ffffff1f;
+
+                Text {
+                    x: 12px; y: 10px; width: parent.width - 24px;
+                    text: root.lang == "en" ? "Judge · " + root.judge-state : "الحكم · " + root.judge-state;
+                    color: root.ink; font-size: 12px; horizontal-alignment: right;
                 }
                 Text {
-                    x: 14px; y: 12px; width: parent.width - 28px;
-                    text: root.arena-draft != "" ? root.arena-draft : (root.lang == "en" ? "Type the question the models will be asked…" : "اكتب السؤال اللي يتسأل للموديلات…");
-                    color: root.arena-draft == "" ? root.dim : root.ink;
-                    font-size: 12px; horizontal-alignment: right; overflow: elide;
+                    x: 12px; y: 30px; width: parent.width - 24px;
+                    text: root.judge-head; color: root.dim; font-size: 10px; horizontal-alignment: right;
                 }
-            }
-            Rectangle {
-                x: root.col-x + root.col-w - 128px; y: 78px; width: 128px; height: 40px;
-                border-radius: 20px; background: #ffffff1f;
-                border-width: 1px; border-color: #ffffff33;
-                Text {
-                    x: 0; y: 11px; width: parent.width; text: root.lang == "en" ? "Run the arena" : "شغّل الساحة";
-                    color: root.ink; font-size: 12px; horizontal-alignment: center;
+                // The judge's own words, or the sentence that says what fills them. It
+                // scrolls inside its frame rather than pushing the table down.
+                ScrollView {
+                    x: 12px; y: 48px; width: parent.width - 24px; height: 88px;
+                    Text {
+                        width: parent.width;
+                        text: root.judge-reasons;
+                        color: #ffffffc7; font-size: 10px; wrap: word-wrap; horizontal-alignment: right;
+                    }
                 }
-                TouchArea { clicked => { root.arena_run(root.arena-draft); } }
+                if root.judge-winner != "" : Text {
+                    x: 12px; y: 140px; width: parent.width - 24px;
+                    text: root.judge-winner; color: #8fe3a8; font-size: 10px; horizontal-alignment: right;
+                }
+                // The score table: one line per answer, the engine's average and how many
+                // reviews it came from, in the order the judge ranked them.
+                for row[i] in root.scores : Rectangle {
+                    x: 12px; y: 160px + i * 19px; width: parent.width - 24px; height: 16px;
+                    background: transparent;
+                    Text {
+                        x: 0; y: 1px; width: parent.width - 74px;
+                        text: row.name; color: #ffffffcc; font-size: 10px;
+                        horizontal-alignment: right; overflow: elide;
+                    }
+                    Text {
+                        x: parent.width - 70px; y: 1px; width: 34px;
+                        text: row.avg; color: root.dim; font-size: 10px; horizontal-alignment: left;
+                    }
+                    Text {
+                        x: parent.width - 32px; y: 1px; width: 32px;
+                        text: row.got; color: #ffffff59; font-size: 9px; horizontal-alignment: left;
+                    }
+                }
+                if root.scores.length == 0 : Text {
+                    x: 12px; y: 160px; width: parent.width - 24px;
+                    text: root.lang == "en" ? "The table fills after the first run." : "الجدول بيتملا بعد أول جولة.";
+                    color: #ffffff59; font-size: 10px; horizontal-alignment: right;
+                }
+
+                // The verdict: the only control on this page that executes a model's
+                // output. It is dead until a run is waiting for approval, and the engine
+                // is the one that refuses a second approval.
+                Rectangle {
+                    x: 12px; y: parent.height - 90px; width: parent.width - 24px; height: 34px;
+                    border-radius: 10px;
+                    background: root.arena-can-approve ? #4a7ef0d9 : #ffffff0a;
+                    border-width: 1px;
+                    border-color: root.arena-can-approve ? #7aa2ffb3 : #ffffff1f;
+                    Text {
+                        x: 0; y: 9px; width: parent.width;
+                        text: root.lang == "en" ? "Pick the best" : "اختر الأفضل";
+                        color: root.arena-can-approve ? #ffffff : root.dim;
+                        font-size: 12px; horizontal-alignment: center;
+                    }
+                    TouchArea { clicked => { if (root.arena-can-approve) { root.arena-approve(); } } }
+                }
+
+                // The judge's field, with the microphone inside it.
+                Rectangle {
+                    x: 12px; y: parent.height - 48px; width: parent.width - 24px; height: 32px;
+                    border-radius: 16px; background: #ffffff0d;
+                    border-width: 1px; border-color: #ffffff1f;
+                    Text {
+                        x: 34px; y: 8px; width: parent.width - 44px;
+                        text: root.lang == "en" ? "ask the judge…" : "اسأل الحكم…";
+                        color: root.dim; font-size: 10px; horizontal-alignment: right;
+                    }
+                    Rectangle {
+                        x: parent.width - 28px; y: 6px; width: 20px; height: 20px;
+                        border-radius: 10px; background: transparent;
+                        Path {
+                            x: 4px; y: 3px; width: 12px; height: 14px;
+                            viewbox-width: 14; viewbox-height: 16;
+                            stroke: root.dim; stroke-width: 1.4px; fill: transparent;
+                            commands: "M7 1 A2.5 2.5 0 0 1 9.5 3.5 V8 A2.5 2.5 0 0 1 4.5 8 V3.5 A2.5 2.5 0 0 1 7 1 Z M3 7.5 V8.5 A4 4 0 0 0 11 8.5 V7.5 M7 12.5 V14.2 M4.6 14.2 H9.4";
+                        }
+                        TouchArea { clicked => { root.mic(); } }
+                    }
+                }
             }
 
-            // the permission: his sentence, in front of him, and a button that sends it
-            // to the same gate the tool uses. Nothing is granted behind his back.
-            Rectangle {
-                visible: !root.arena-granted;
-                x: root.col-x; y: 126px; width: root.col-w - 150px; height: 34px;
+            // ---- the cards, nearest the judge first, one per model ----
+            Flickable {
+                x: root.col-x + 308px; y: 56px;
+                width: root.col-w - 308px; height: parent.height - 212px;
+                content-width: root.cards.length * 208px;
+                content-height: self.height;
+                interactive: true;
+                for card[i] in root.cards : Rectangle {
+                    x: i * 208px; y: 0; width: 198px; height: parent.height;
+                    border-radius: 12px; background: #0c1016a8;
+                    border-width: 1px; border-color: #ffffff1f;
+
+                    // the letter, in its own colour, at the card's right edge
+                    Rectangle {
+                        x: parent.width - 34px; y: 10px; width: 22px; height: 22px;
+                        border-radius: 11px;
+                        background: card.tone == 0 ? #f26a4ad9
+                            : card.tone == 1 ? #5a8ef0d9
+                            : card.tone == 2 ? #7ac98ad9
+                            : card.tone == 3 ? #c06ae0d9
+                            : #e8b83ad9;
+                        Text {
+                            x: 0; y: 3px; width: parent.width;
+                            text: card.badge; color: #ffffff; font-size: 11px; horizontal-alignment: center;
+                        }
+                    }
+                    // the card's number, beside the letter
+                    Text {
+                        x: parent.width - 60px; y: 14px; width: 22px;
+                        text: card.order; color: #ffffff66; font-size: 9px; horizontal-alignment: right;
+                    }
+                    // the model's name, right-aligned toward the letter
+                    Text {
+                        x: 10px; y: 13px; width: parent.width - 74px;
+                        text: card.name; color: root.ink; font-size: 10.5px;
+                        horizontal-alignment: right; overflow: elide;
+                    }
+                    // one line of measured facts: the engine's latency and its tokens
+                    Text {
+                        x: 10px; y: 34px; width: parent.width - 20px;
+                        text: card.meta; color: #ffffff6b; font-size: 9px;
+                        horizontal-alignment: right; overflow: elide;
+                    }
+                    // the answer, scrolling inside the card when it is long
+                    ScrollView {
+                        x: 10px; y: 50px; width: parent.width - 20px; height: parent.height - 84px;
+                        Text {
+                            width: parent.width;
+                            text: card.error != "" ? card.error : card.output;
+                            color: card.error != "" ? #ff9e9e : #ffffffd6;
+                            font-size: 10px; wrap: word-wrap; horizontal-alignment: right;
+                        }
+                    }
+                    // the judge's average for this card, at its foot
+                    Text {
+                        x: 10px; y: parent.height - 28px; width: parent.width - 20px;
+                        text: card.verdict; color: #ffffff6b; font-size: 9px;
+                        horizontal-alignment: right; overflow: elide;
+                    }
+                }
+            }
+
+            // The permission, only while the engine has no record of it: his sentence,
+            // in front of him, sent to the same gate the tool uses.
+            if !root.arena-granted : Rectangle {
+                x: root.col-x + 308px; y: parent.height - 148px;
+                width: 330px; height: 34px;
                 border-radius: 17px; background: #0c101680;
                 border-width: 1px; border-color: #ffffff1f;
                 TextInput {
                     x: 12px; y: 8px; width: parent.width - 24px; height: 18px;
                     text <=> root.arena-words;
                     color: root.ink; font-size: 11px; single-line: true;
-                    accepted => { root.arena_grant(root.arena-words); }
+                    accepted => { root.arena-grant(root.arena-words); }
                 }
             }
-            Rectangle {
-                visible: !root.arena-granted;
-                x: root.col-x + root.col-w - 140px; y: 126px; width: 140px; height: 34px;
-                border-radius: 17px; background: #ffffff14; border-width: 1px; border-color: #ffffff26;
-                Text { x: 0; y: 9px; width: parent.width; text: root.lang == "en" ? "Allow the arena" : "اسمح للساحة"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
-                TouchArea { clicked => { root.arena_grant(root.arena-words); } }
-            }
-
-            // the answers
-            ScrollView {
-                x: root.col-x; y: 172px; width: root.col-w; height: parent.height - 290px;
-                VerticalLayout {
-                    spacing: 10px;
-                    for card in root.cards : Rectangle {
-                        height: card.h * 1px;
-                        width: root.col-w - 20px;
-                        border-radius: 12px;
-                        background: #0c1016a8;
-                        border-width: 1px; border-color: #ffffff1f;
-                        Text {
-                            x: 12px; y: 8px; width: parent.width - 24px;
-                            text: card.name; color: root.ink; font-size: 11px; horizontal-alignment: right;
-                        }
-                        // Past the card's ceiling the text scrolls inside the card, so a
-                        // long answer is readable without pushing the rest off the screen.
-                        ScrollView {
-                            x: 12px; y: 26px; width: parent.width - 24px; height: parent.height - 34px;
-                            Text {
-                                width: parent.width;
-                                text: card.error != "" ? card.error : card.output;
-                                color: card.error != "" ? #ff9e9e : root.dim;
-                                font-size: 12px; wrap: word-wrap; horizontal-alignment: right;
-                            }
-                        }
-                    }
-                }
-            }
-
-            // the gate: nothing runs twice, and the engine's own answer is the status
-            Rectangle {
-                x: root.col-x + root.col-w - 150px; y: parent.height - 96px; width: 150px; height: 40px;
-                border-radius: 20px;
-                background: root.arena-can-approve ? #ffffff1f : #ffffff0a;
+            if !root.arena-granted : Rectangle {
+                x: root.col-x + 646px; y: parent.height - 148px; width: 140px; height: 34px;
+                border-radius: 17px; background: #ffffff14;
                 border-width: 1px; border-color: #ffffff26;
                 Text {
-                    x: 0; y: 11px; width: parent.width; text: root.lang == "en" ? "Pick the best" : "اختر الأفضل";
-                    color: root.arena-can-approve ? root.ink : root.dim;
-                    font-size: 12px; horizontal-alignment: center;
+                    x: 0; y: 9px; width: parent.width;
+                    text: root.lang == "en" ? "Allow the arena" : "اسمح للساحة";
+                    color: root.ink; font-size: 11px; horizontal-alignment: center;
                 }
-                TouchArea { clicked => { if (root.arena-can-approve) { root.arena_approve(); } } }
+                TouchArea { clicked => { root.arena-grant(root.arena-words); } }
             }
+
+            // The engine's own answer to the last action, and its exact words one tap
+            // away, never across the middle of the page.
             Text {
-                x: root.col-x; y: parent.height - 88px; width: root.col-w - 320px;
-                text: root.arena-status; color: root.dim; font-size: 11px; horizontal-alignment: right;
-                wrap: word-wrap;
+                x: root.col-x + 308px; y: parent.height - 176px; width: root.col-w - 420px;
+                text: root.arena-status; color: root.dim; font-size: 10px;
+                horizontal-alignment: right; overflow: elide;
             }
-            // the engine's exact words are one tap away, never in the person's face
             if root.arena-engine != "" : Text {
-                x: root.col-x + root.col-w - 300px; y: parent.height - 88px; width: 70px;
+                x: root.col-x; y: parent.height - 176px; width: 90px;
                 text: root.arena-details ? (root.lang == "en" ? "Hide" : "إخفاء") : (root.lang == "en" ? "Details" : "التفاصيل");
-                color: root.ink; font-size: 11px; horizontal-alignment: right;
+                color: root.ink; font-size: 10px; horizontal-alignment: left;
                 TouchArea { clicked => { root.arena-details = !root.arena-details; } }
             }
             if root.arena-details && root.arena-engine != "" : Text {
-                x: root.col-x; y: parent.height - 70px; width: root.col-w - 170px;
-                text: root.arena-engine; color: #ffffff8a; font-size: 10px;
-                horizontal-alignment: right; wrap: word-wrap;
+                x: root.col-x; y: parent.height - 166px; width: 290px;
+                text: root.arena-engine; color: #ffffff8a; font-size: 9px;
+                horizontal-alignment: left; wrap: word-wrap;
+            }
+
+            // ---- the ask-the-models capsule, at the foot, where the chat's composer lives ----
+            Rectangle {
+                x: root.col-x + (root.col-w - 520px) / 2;
+                y: parent.height - 96px;
+                width: 520px; height: 42px;
+                border-radius: 21px;
+                background: #0c1016a8;
+                border-width: 1px; border-color: #ffffff26;
+                Rectangle {
+                    x: 1px; y: 1px; width: parent.width - 2px; height: 1px;
+                    background: @linear-gradient(90deg, #ffffff00 0%, #ffffff66 22%, #ffffff66 78%, #ffffff00 100%);
+                }
+                Text {
+                    x: 44px; y: 12px; width: parent.width - 96px;
+                    text: root.arena-draft != "" ? root.arena-draft : root.arena-ask;
+                    color: root.arena-draft == "" ? root.dim : root.ink;
+                    font-size: 12px; horizontal-alignment: right; overflow: elide;
+                }
+                // the microphone, inside the pill at its right end
+                Rectangle {
+                    x: parent.width - 34px; y: 9px; width: 24px; height: 24px;
+                    border-radius: 12px; background: transparent;
+                    Path {
+                        x: 5px; y: 4px; width: 14px; height: 16px;
+                        viewbox-width: 14; viewbox-height: 16;
+                        stroke: root.dim; stroke-width: 1.4px; fill: transparent;
+                        commands: "M7 1 A2.5 2.5 0 0 1 9.5 3.5 V8 A2.5 2.5 0 0 1 4.5 8 V3.5 A2.5 2.5 0 0 1 7 1 Z M3 7.5 V8.5 A4 4 0 0 0 11 8.5 V7.5 M7 12.5 V14.2 M4.6 14.2 H9.4";
+                    }
+                    TouchArea { clicked => { root.mic(); } }
+                }
+                TextInput {
+                    x: 44px; y: 10px; width: parent.width - 96px; height: 22px;
+                    text <=> root.arena-draft;
+                    color: transparent; font-size: 12px; single-line: true;
+                    accepted => { root.arena-run(root.arena-draft); }
+                }
+            }
+            // the plus, outside the capsule on its right, as the chat's composer has it
+            Rectangle {
+                x: root.col-x + (root.col-w - 520px) / 2 + 520px + 10px;
+                y: parent.height - 96px;
+                width: 42px; height: 42px;
+                border-radius: 21px;
+                background: #0c101680;
+                border-width: 1px; border-color: #ffffff1f;
+                Text { x: 0; y: 9px; width: parent.width; text: "＋"; color: root.dim; font-size: 16px; horizontal-alignment: center; }
+                TouchArea { clicked => { root.attach-pick(); } }
             }
         }
     }
@@ -2562,22 +2736,50 @@ fn main() -> Result<(), slint::PlatformError> {
                 *held = id.clone();
             }
             let mut out = Vec::new();
+            // The engine's table is where the measured facts live: latency, tokens and
+            // the reviews' average. The cards carry them, and nothing on this page is
+            // computed here except the arithmetic of a count the engine already made.
+            let table = run.get("table").and_then(|x| x.as_array()).cloned().unwrap_or_default();
+            let row_for = |name: &str| table.iter().find(|r| {
+                r.get("model").and_then(|x| x.as_str()) == Some(name)
+            });
             if let Some(models) = run.get("models").and_then(|x| x.as_array()) {
-                for m in models {
+                let total = models.len();
+                for (i, m) in models.iter().enumerate() {
+                    let name = m.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string();
                     let output = m.get("output").and_then(|x| x.as_str()).unwrap_or("").to_string();
                     let error = m.get("error").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                    let row = row_for(&name);
+                    let ms = row.and_then(|r| r.get("latency_ms")).and_then(|x| x.as_i64()).unwrap_or(0);
+                    let tok = row.map(tokens_of).unwrap_or(0);
+                    let avg = row.and_then(|r| r.get("review_average")).and_then(|x| x.as_f64());
                     // The card's height follows its own text: a fixed height cut answers
                     // off, which is a screen lying about what the engine said.
                     let chars = output.chars().count().max(error.chars().count());
                     let lines = (chars / 70) + 1;
-                    // height by content, with a ceiling: past four lines the card
-                    // scrolls inside itself instead of growing without limit.
                     let h = 56 + (lines.min(4) as i32 * 17);
                     let full_h = 56 + (lines as i32 * 17);
+                    let letter = name.chars().next()
+                        .map(|c| c.to_uppercase().to_string())
+                        .unwrap_or_else(|| "—".to_string());
                     out.push(Card {
-                        name: m.get("name").and_then(|x| x.as_str()).unwrap_or("").into(),
+                        name: name.clone().into(),
                         output: output.into(),
                         error: error.into(),
+                        badge: letter.into(),
+                        // The colour is the card's place in the row, as the reference has
+                        // it: one tone per card, in the same order every time.
+                        tone: i as i32,
+                        order: digits(&format!("{}", total.saturating_sub(i))).into(),
+                        meta: format!("{} {} · {} {}",
+                                      digits(&format!("{}", ms / 1000)),
+                                      if en() { "s" } else { "ث" },
+                                      digits(&format!("{tok}")),
+                                      if en() { "tokens" } else { "توكن" }).into(),
+                        verdict: match avg {
+                            Some(v) => format!("{} {:.1}", tr("الحكم:", "verdict:"), v),
+                            None => tr("لسه مفيش تقييم", "no review yet").to_string(),
+                        }.into(),
                         h,
                         full_h,
                     });
@@ -2586,9 +2788,31 @@ fn main() -> Result<(), slint::PlatformError> {
             let status = run.get("status").and_then(|x| x.as_str()).unwrap_or("");
             let n = out.len();
             set_cards(ui, out);
+            set_scores(ui, score_rows(&table));
+            let arena = run.get("arena");
+            let rounds = arena.and_then(|a| a.get("calls")).and_then(|x| x.as_i64()).unwrap_or(0);
+            let reasons = arena.and_then(|a| a.pointer("/judge/reasons"))
+                .and_then(|x| x.as_str()).unwrap_or("");
+            let winner = arena.and_then(|a| a.pointer("/judge/winner"))
+                .and_then(|x| x.as_str()).unwrap_or("");
+            ui.set_arena_head(format!("{} {} · {} {}",
+                                      digits(&format!("{n}")), tr("إجابات", "answers"),
+                                      digits(&format!("{rounds}")), tr("جولات", "rounds")).into());
+            ui.set_judge_state(if reasons.trim().is_empty() { tr("لسه", "nothing yet") } else { tr("موجود", "present") }.into());
+            ui.set_judge_head(format!("{} {} · {} {}:",
+                                      digits(&format!("{n}")), tr("إجابات", "answers"),
+                                      digits(&format!("{rounds}")), tr("جولات", "rounds")).into());
+            ui.set_judge_reasons(if reasons.trim().is_empty() {
+                tr("الحكم بيقارن الإجابات ويقول السبب. لو مفيش سبب واضح، بيقول كده وميدّيش فايز.",
+                   "The judge compares the answers and gives its reasons. With no clear reason, it says so and names no winner.").to_string()
+            } else { reasons.to_string() }.into());
+            ui.set_judge_winner(if winner.trim().is_empty() { String::new() }
+                else { format!("{}: {}", tr("الأقرب للفوز", "closest to winning"), winner) }.into());
             ui.set_arena_engine(format!("{id} · status={status} · {n}").into());
             ui.set_arena_status(trf(format!("{n} إجابات من المحرّك · الحالة: {status}"), format!("{n} answers from the engine · state: {status}")).into());
-            ui.set_arena_can_approve(n > 0);
+            // The verdict is offered only while the engine is holding a run that is
+            // waiting for it: a control that cannot act is worse than none.
+            ui.set_arena_can_approve(n > 0 && status == "awaiting_approval");
             });
         });
     }
@@ -2643,6 +2867,13 @@ fn main() -> Result<(), slint::PlatformError> {
     let key_rows: std::rc::Rc<slint::VecModel<KeyRow>> = std::rc::Rc::new(slint::VecModel::default());
     ui.set_keys(key_rows.clone().into());
     reload_keys(ui.as_weak());
+    // The arena's permission row follows the engine's record, not the shell's memory:
+    // an approval the engine already holds must not be asked for again on a page that
+    // has it, and one it does not hold must not be assumed.
+    {
+        let ui_weak = ui.as_weak();
+        off(ui_weak.clone(), || load_automation().4, |ui, on| { ui.set_arena_granted(on); });
+    }
     {
         let ui_weak = ui.as_weak();
         ui.on_keys_save(move |id: slint::SharedString, key: slint::SharedString| {
@@ -3449,6 +3680,59 @@ fn set_cards(ui: &AppWindow, cards: Vec<Card>) {
     }
 }
 
+/// The judge's table, in the engine's own ranking order: the review average decides,
+/// and a row with no average yet sits after the ones that have one.
+fn score_rows(table: &[serde_json::Value]) -> Vec<ScoreRow> {
+    let mut rows: Vec<(f64, ScoreRow)> = table.iter().map(|r| {
+        let name = r.get("model").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let avg = r.get("review_average").and_then(|x| x.as_f64());
+        let got = r.get("reviews_received").and_then(|x| x.as_i64()).unwrap_or(0);
+        (avg.unwrap_or(-1.0), ScoreRow {
+            name: name.into(),
+            avg: match avg { Some(v) => format!("{v:.1}"), None => tr("—", "—").to_string() }.into(),
+            got: digits(&format!("{got}")).into(),
+        })
+    }).collect();
+    rows.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    rows.into_iter().map(|(_, row)| row).collect()
+}
+
+fn set_scores(ui: &AppWindow, rows: Vec<ScoreRow>) {
+    if let Some(vm) = ui.get_scores().as_any().downcast_ref::<slint::VecModel<ScoreRow>>() {
+        vm.set_vec(rows);
+    }
+}
+
+/// The tokens a row reports. The engine hands back the provider's own usage object, so
+/// the total is read where it exists and summed where it does not; a row with no usage
+/// reports zero rather than a number invented here.
+fn tokens_of(row: &serde_json::Value) -> i64 {
+    let Some(usage) = row.get("tokens") else { return 0 };
+    if let Some(total) = usage.get("total_tokens").and_then(|x| x.as_i64()) {
+        return total;
+    }
+    if let Some(n) = usage.as_i64() {
+        return n;
+    }
+    ["prompt_tokens", "completion_tokens"]
+        .iter()
+        .filter_map(|k| usage.get(*k).and_then(|x| x.as_i64()))
+        .sum()
+}
+
+/// A number as the interface's own digits: Arabic-Indic in Arabic, Latin in English.
+/// The engine's counts are Latin in the record and Arabic on the page, the same way the
+/// rest of the app writes them.
+fn digits(s: &str) -> String {
+    if en() {
+        return s.to_string();
+    }
+    s.chars().map(|c| match c {
+        '0'..='9' => char::from_u32(c as u32 - '0' as u32 + 0x0660).unwrap_or(c),
+        _ => c,
+    }).collect()
+}
+
 fn rows_of(text: &str) -> slint::ModelRc<Row> {
     let rows: Vec<Row> = md::rows(text)
         .into_iter()
@@ -3747,11 +4031,14 @@ fn contestants() -> Vec<serde_json::Value> {
                 "name": format!("{id}/{mid}"), "provider": id, "base_url": base, "model": mid
             }));
         }
-        if out.len() >= 2 {
+        // The reference's page carries five cards, and the arena's own count is what
+        // the engine is asked for: a page that shows two when the engine can run five
+        // is the shell deciding something the engine owns.
+        if out.len() >= 5 {
             break;
         }
     }
-    out.truncate(2);
+    out.truncate(5);
     out
 }
 
