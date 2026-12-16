@@ -326,6 +326,14 @@ slint::slint! {
         in property <string> judge-winner;
         // What the composer asks: "ask the five" is words, "ask 5" is a form.
         in property <string> arena-ask: "اسأل الخمسة…";
+        // The row's geometry comes from the count the page holds, not from a fixed card
+        // width that assumes a number: five cards at a width chosen for five would be
+        // pushed under the rail on a narrow window, and a row that clips its own last card
+        // is a page telling the person there are four.
+        property <length> cards-area: root.col-w - 308px;
+        property <length> card-gap: 8px;
+        property <length> card-w: Math.max(140px, Math.min(360px,
+            (root.cards-area - (root.cards.length - 1) * root.card-gap) / Math.max(root.cards.length, 1)));
         in property <string> arena-status;
         in property <string> arena-engine;
         in-out property <bool> arena-details: false;
@@ -1392,12 +1400,13 @@ slint::slint! {
             // ---- the cards, nearest the judge first, one per model ----
             Flickable {
                 x: root.col-x + 308px; y: 56px;
-                width: root.col-w - 308px; height: parent.height - 212px;
-                content-width: root.cards.length * 208px;
+                width: root.cards-area; height: parent.height - 212px;
+                content-width: root.cards.length * root.card-w + (root.cards.length - 1) * root.card-gap;
                 content-height: self.height;
                 interactive: true;
                 for card[i] in root.cards : Rectangle {
-                    x: i * 208px; y: 0; width: 198px; height: parent.height;
+                    x: i * (root.card-w + root.card-gap); y: 0;
+                    width: root.card-w; height: parent.height;
                     border-radius: 12px; background: #0c1016a8;
                     border-width: 1px; border-color: #ffffff1f;
 
@@ -3754,14 +3763,25 @@ fn apply_arena(ui: &AppWindow, run: &serde_json::Value) -> String {
     let v = arena_view(run);
     set_cards(ui, v.cards);
     set_scores(ui, v.scores);
-    ui.set_arena_head(v.head.into());
+    // The count the page prints is read back from the model it draws, not from the run it
+    // was built from. Two counts of the same thing on one screen that can disagree is worse
+    // than either being wrong alone: it teaches the reader to trust neither.
+    let drawn = ui.get_cards().row_count();
+    let rounds = run.get("arena").and_then(|a| a.get("calls")).and_then(|x| x.as_i64()).unwrap_or(0);
+    let counts = format!("{} {} · {} {}",
+                         digits(&format!("{drawn}")), tr("إجابات", "answers"),
+                         digits(&format!("{rounds}")), tr("جولات", "rounds"));
+    ui.set_arena_head(counts.clone().into());
+    ui.set_judge_head(format!("{counts}:").into());
     ui.set_judge_state(v.judge_state.into());
     ui.set_judge_head(v.judge_head.into());
     ui.set_judge_reasons(v.judge_reasons.into());
     ui.set_judge_winner(v.judge_winner.into());
     ui.set_arena_engine(v.engine.into());
-    ui.set_arena_can_approve(v.can_approve);
-    v.status_line
+    ui.set_arena_can_approve(v.can_approve && drawn > 0);
+    let status = run.get("status").and_then(|x| x.as_str()).unwrap_or("");
+    trf(format!("{drawn} إجابات من المحرّك · الحالة: {status}"),
+        format!("{drawn} answers from the engine · state: {status}"))
 }
 
 /// The fixture the screenshot step points at, when it points at one. None means the
