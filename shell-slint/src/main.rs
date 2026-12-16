@@ -3007,21 +3007,33 @@ fn main() -> Result<(), slint::PlatformError> {
                         loop {
                             std::thread::sleep(std::time::Duration::from_secs(2));
                             let (state, received, _total, said) = local_now();
+                            // No answer is not the same as "not downloading". One failed poll
+                            // used to read as a finished job and end the follow while the file
+                            // was still arriving; it now counts as a quiet tick instead, so a
+                            // dead engine still ends the watch - after five minutes, not one.
+                            let answered = !state.is_empty();
                             let (rows, note) = local_tiers();
                             let shown = if !said.is_empty() { said } else { note };
                             let busy = state == "preparing";
+                            let keep_rows = !rows.is_empty();
                             let ui_weak = ui_for_poll.clone();
                             let posted = slint::invoke_from_event_loop(move || {
                                 if let Some(ui) = ui_weak.upgrade() {
-                                    ui.set_tiers(std::rc::Rc::new(slint::VecModel::from(rows)).into());
+                                    // A poll that got no answer brings no rows back; blanking
+                                    // the card for one tick is the same lie as ending the follow.
+                                    if keep_rows {
+                                        ui.set_tiers(std::rc::Rc::new(slint::VecModel::from(rows)).into());
+                                    }
                                     ui.set_local_state(shown.into());
-                                    ui.set_local_busy(busy);
+                                    // While a download is under way the row is busy whether or
+                                    // not this poll was answered, or the stop control vanishes.
+                                    ui.set_local_busy(if answered { busy } else { true });
                                 }
                             });
                             if posted.is_err() {
                                 break;   // the window is gone: nothing left to show it on
                             }
-                            if !busy {
+                            if answered && !busy {
                                 break;   // stopped, ready, absent or failed: the job is over
                             }
                             if received > last {
@@ -3035,9 +3047,17 @@ fn main() -> Result<(), slint::PlatformError> {
                                     let ui_weak = ui_for_poll.clone();
                                     let _ = slint::invoke_from_event_loop(move || {
                                         if let Some(ui) = ui_weak.upgrade() {
-                                            ui.set_local_state(tr(
-                                                "التحميل واقف: مفيش بايت نزل من ٥ دقايق",
-                                                "the download has stalled: no bytes for 5 minutes").into());
+                                            // Five minutes of silence is the download stalling
+                                            // only if the engine was answering. If it was not,
+                                            // the row says that instead of blaming the line.
+                                            let why = if answered {
+                                                tr("التحميل واقف: مفيش بايت نزل من ٥ دقايق",
+                                                   "the download has stalled: no bytes for 5 minutes")
+                                            } else {
+                                                tr("مفيش اتصال بالمحرّك من ٥ دقايق",
+                                                   "no answer from the engine for 5 minutes")
+                                            };
+                                            ui.set_local_state(why.into());
                                             ui.set_local_busy(true);
                                         }
                                     });
