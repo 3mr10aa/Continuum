@@ -17,3 +17,9 @@ Third-party sources, their licences and what is taken from each are recorded in
 CREDITS.md. Where a component's licence requires a notice to travel with the
 program, that notice belongs here and is added at the moment the component is
 taken in.
+
+Some files under native/ and bridge/ carry an additional permission under section 7 of
+the GNU General Public License, version 3, permitting them to link named Autodesk
+assemblies. That permission is in LICENSE-EXCEPTION.md. It relaxes our licence only; it
+grants no right in any Autodesk assembly, and no Autodesk file is ever conveyed with this
+program.

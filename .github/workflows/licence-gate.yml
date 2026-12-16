@@ -1,0 +1,24 @@
+name: licence gate
+
+# Fails the build when a file declares no licence, or when an Autodesk file appears
+# in the core payload. Both are conditions of the licence structure, not warnings.
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  licences:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: every file declares a licence
+        run: python3 tools/check-licences.py
+      - name: no Autodesk file in the core payload
+        run: |
+          mkdir -p dist/core
+          cp -r engine shell client resolution dist/core/ 2>/dev/null || true
+          python3 tools/check-payload.py --payload dist/core

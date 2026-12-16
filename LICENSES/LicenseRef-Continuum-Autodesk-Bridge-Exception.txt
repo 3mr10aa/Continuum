@@ -1,0 +1,2 @@
+This is a LicenseRef for the additional permission in LICENSE-EXCEPTION.md at the root of this tree.
+It is not a licence in its own right: it supplements GPL-3.0-or-later for the files that carry it.

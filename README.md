@@ -28,7 +28,7 @@ file-by-file state.
 | `resolution/` | The Arabic/English to command layer and its refusal rules. The vocabulary it reads is supplied separately and is not in this repository |
 | `tests/` | Test artefacts: the client's 9 offline cases, the resolution suite's summary, the credential scan |
 | `run-record/` | The one live run: marker log, saved drawing, job record, submitted payload, the service's report, and a dry run |
-| `mass-report/` | The mass-report route: the .NET command, the AppBundle manifest, the activity, and the argument for why the console route cannot do it. DESIGNED, not built |
+| `bridge/mass-report/` | The mass-report route: the .NET command, the AppBundle manifest, the activity, and the argument for why the console route cannot do it. DESIGNED, not built |
 | `reference/` | Source documents: the headless route matrix, the capability check script, the other account's brief, and the alignment note |
 | `engine/` | The application's engine: the MCP server and its `/v1` HTTP API, the provider registry, the key store, the knowledge hub reader, the arena, and the tests that hold the shell contract. `python -m continuum_mcp --api-only`. |
 | `shell/` | The application's shell: the five-tab desktop client, one Rust file, `cargo build --release`, pointed at the engine's session file. |
@@ -135,7 +135,7 @@ A claim that is none of these is not a claim, and this package labels every file
 | Its offline tests | `client/tests_offline.py` | BUILT, 9 of 9 pass (`tests/client-tests.json`) |
 | How to run it | `client/RUN.md` | written |
 | **2. The job record** and its state machine | `client/job-record.schema.json` + the client | **BUILT**, tested offline, and **MEASURED**: written 6 s before the POST on the live run |
-| **3. The mass report**, as code and as an argument | `mass-report/` | **DESIGNED**. Not compiled, not run |
+| **3. The mass report**, as code and as an argument | `bridge/mass-report/` | **DESIGNED**. Not compiled, not run |
 | **4. The resolution layer** | `resolution/resolve.py` + a separately supplied vocabulary | **BUILT**; 17 of 17 acceptance cases pass on a vocabulary the tests build themselves (`tests/resolution-summary.md`) |
 | The artefacts from the runs that did happen | `run-record/` | MEASURED, on this machine and from the service |
 | File list with hashes | `MANIFEST.json` | generated |
@@ -224,7 +224,7 @@ instead of resubmitted. On the live run the tag came back in the marker log as
 
 ### 3. The mass report
 
-Two halves, in `mass-report/mass_report.md`:
+Two halves, in `bridge/mass-report/mass_report.md`:
 
 - **Why the console route cannot do it**, structurally: MASSPROP is prompt-driven,
   a `.scr` cannot answer prompts (every space is an Enter feeding whatever prompt
@@ -281,7 +281,7 @@ in this repository. The 2026-12-07 run against that supplied vocabulary passed 1
   `tests/resolution-summary.md` here, the full artefact in the full form.
   Evidence about the rules, no evidence about any installed product.
 - The API shapes the client calls: each one names the page it came from in the code
-  and in `mass-report/mass_report.md` (OAuth token, OSS signed upload/download,
+  and in `bridge/mass-report/mass_report.md` (OAuth token, OSS signed upload/download,
   Activity `commandLine`/`parameters`/`appbundles`, WorkItem POST/GET, the nine
   statuses, `Solid3d.MassProperties`).
 
@@ -295,7 +295,7 @@ in this repository. The 2026-12-07 run against that supplied vocabulary passed 1
   this app's engine list at all.
 - That `.NET` commands load in the core console through `/al`. The mass-report
   route rests on it and it is unmeasured.
-- That the AppBundle manifest in `mass-report/` is correct. It is the least
+- That the AppBundle manifest in `bridge/mass-report/` is correct. It is the least
   evidenced file here.
 - Anything at all about Windows, licensing, or an installed product. Including
   Autodesk's own MCP servers: they are documented above, not tried.
