@@ -357,10 +357,6 @@ slint::slint! {
         in property <string> auto-note;
         in property <string> local-state;
         in-out property <[TierRow]> tiers;
-        // The local model card is as tall as the tiers it lists. The card below it reads
-        // this, so it moves down with the list instead of sitting where a one-row card
-        // used to end - which is where it collided once the list had two tiers in it.
-        property <length> model-card-h: 78px + root.tiers.length * 46px;
         // True while the engine says "preparing": the only state in which the row offers a
         // stop, because a control that stops nothing is worse than no control.
         in property <bool> local-busy: false;
@@ -791,6 +787,15 @@ slint::slint! {
         }
 
         // ---- the settings: what the engine has recorded, said plainly ----
+        //
+        // One column that flows, inside a ScrollView, so the page is laid out for the
+        // window it actually has rather than for the 1600x1000 it was drawn against.
+        // Every card is as tall as what it holds and sits under the card before it, and
+        // the two cards that used to be pinned to the bottom of the page - the language
+        // and the interface - are in the same flow as the rest. Nothing here is placed at
+        // a y measured from parent.height, and no card is placed at a y measured from
+        // another card's height: at the smallest window the page scrolls to the cards
+        // that do not fit, and at the default window they all sit in one column.
         if root.screen == 7 : Rectangle {
             x: 0; y: 0; width: parent.width; height: parent.height;
             background: transparent;
@@ -798,214 +803,260 @@ slint::slint! {
                 x: root.col-x; y: 28px; width: root.col-w;
                 text: root.lang == "en" ? "Settings" : "الإعدادات"; color: root.ink; font-size: 15px; horizontal-alignment: right;
             }
-            Rectangle {
-                x: root.col-x; y: 60px; width: root.col-w; height: 92px;
-                border-radius: 12px; background: #0c1016a8;
-                border-width: 1px; border-color: #ffffff1f;
-                Text {
-                    x: 12px; y: 10px; width: parent.width - 24px;
-                    text: root.lang == "en" ? "Automation" : "التشغيل التلقائي"; color: root.ink; font-size: 12px; horizontal-alignment: right;
-                }
-                Text {
-                    x: 12px; y: 32px; width: parent.width - 24px;
-                    text: root.auto-state; color: root.dim; font-size: 11px; horizontal-alignment: right;
-                }
-                Text {
-                    x: 12px; y: 52px; width: parent.width - 24px;
-                    text: root.auto-words; color: root.dim; font-size: 11px; horizontal-alignment: right;
-                }
-                Text {
-                    x: 12px; y: 70px; width: parent.width - 24px;
-                    text: root.auto-when; color: #ffffff7a; font-size: 10px; horizontal-alignment: right;
-                    visible: root.auto-when != "";
-                }
-            }
-            // Taking authority away is the easy direction, so this control exists and
-            // carries his own sentence; nothing here opens the gate.
-            Rectangle {
-                visible: root.auto-on;
-                x: root.col-x + root.col-w - 150px; y: 162px; width: 150px; height: 34px;
-                border-radius: 17px; background: #ffffff14;
-                border-width: 1px; border-color: #ffffff26;
-                Text { x: 0; y: 9px; width: parent.width; text: root.lang == "en" ? "Revoke" : "اسحب الإذن"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
-                TouchArea { clicked => { root.settings_revoke(root.auto-words); } }
-            }
-            Rectangle {
-                x: root.col-x; y: 286px + root.model-card-h + 14px; width: root.col-w; height: 86px;
-                border-radius: 12px; background: #0c1016a8;
-                border-width: 1px; border-color: #ffffff1f;
-                Text {
-                    x: 12px; y: 10px; width: parent.width - 24px;
-                    text: root.lang == "en" ? "Vocabulary" : "المصطلحات"; color: root.ink; font-size: 12px; horizontal-alignment: right;
-                }
-                Text {
-                    x: 12px; y: 30px; width: parent.width - 24px;
-                    text: root.terms-count; color: root.dim; font-size: 11px; horizontal-alignment: right;
-                }
-                Rectangle {
-                    x: parent.width - 300px; y: 48px; width: 200px; height: 30px;
-                    border-radius: 15px; background: #0c101680;
-                    border-width: 1px; border-color: #ffffff26;
-                    TextInput {
-                        x: 10px; y: 6px; width: parent.width - 20px; height: 18px;
-                        text <=> root.term-draft;
-                        color: root.ink; font-size: 11px; single-line: true;
-                        accepted => { root.terms_add(root.term-draft); }
-                    }
-                    if root.term-draft == "" : Text {
-                        x: 10px; y: 7px; width: parent.width - 20px;
-                        text: root.lang == "en" ? "New term" : "مصطلح جديد"; color: root.dim; font-size: 11px; horizontal-alignment: right;
-                    }
-                }
-                Rectangle {
-                    x: parent.width - 92px; y: 48px; width: 80px; height: 30px;
-                    border-radius: 15px; background: #ffffff1f;
-                    border-width: 1px; border-color: #ffffff33;
-                    Text { x: 0; y: 7px; width: parent.width; text: root.lang == "en" ? "Add" : "أضف"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
-                    TouchArea { clicked => { root.terms_add(root.term-draft); } }
-                }
-                Text {
-                    x: 12px; y: 66px; width: parent.width - 320px;
-                    text: root.term-status; color: root.dim; font-size: 10px;
-                    horizontal-alignment: right; overflow: elide;
-                }
-            }
-            Rectangle {
-                x: root.col-x; y: 286px; width: root.col-w;
-                height: root.model-card-h;
-                border-radius: 12px; background: #0c1016a8;
-                border-width: 1px; border-color: #ffffff1f;
-                Text {
-                    x: 12px; y: 10px; width: parent.width - 24px;
-                    text: root.lang == "en" ? "Local model" : "الموديل المحلي"; color: root.ink; font-size: 12px; horizontal-alignment: right;
-                }
-                // The tiers the engine pins, one row each. The name, the size and the three
-                // measured facts are the engine's own numbers; the button is the only thing
-                // this screen decides.
+            ScrollView {
+                x: root.col-x; y: 58px; width: root.col-w; height: parent.height - 70px;
                 VerticalLayout {
-                    x: 12px; y: 32px; width: parent.width - 24px;
-                    spacing: 2px;
-                    for t in root.tiers : Rectangle {
-                        height: 44px;
-                        background: transparent;
-                        Text {
-                            x: 0; y: 4px; width: parent.width - 128px;
-                            text: t.label; color: root.ink; font-size: 11px;
-                            horizontal-alignment: right; overflow: elide;
-                        }
-                        Text {
-                            x: 0; y: 21px; width: parent.width - 128px;
-                            text: t.facts; color: root.dim; font-size: 9.5px;
-                            horizontal-alignment: right; overflow: elide;
-                        }
-                        Text {
-                            x: parent.width - 122px; y: 11px; width: 66px;
-                            text: t.size; color: root.dim; font-size: 10px;
-                            horizontal-alignment: right;
-                        }
-                        Rectangle {
-                            x: parent.width - 52px; y: 10px; width: 52px; height: 24px;
-                            border-radius: 12px;
-                            background: t.selected ? #ffffff2e : #0c101680;
-                            border-width: 1px; border-color: #ffffff33;
-                            Text {
-                                x: 0; y: 5px; width: parent.width;
-                                text: t.action; color: root.ink; font-size: 10px;
-                                horizontal-alignment: center;
-                            }
-                            TouchArea { clicked => { root.local_pick(t.id); } }
-                        }
-                    }
-                }
-                Text {
-                    x: 12px; y: parent.height - 24px; width: parent.width - 100px;
-                    text: root.local-state; color: root.dim; font-size: 11px;
-                    horizontal-alignment: right; overflow: elide;
-                }
-                // The download the person started is the download the person can stop.
-                if root.local-busy : Rectangle {
-                    x: parent.width - 76px; y: parent.height - 30px; width: 64px; height: 24px;
-                    border-radius: 12px; background: #0c101680;
-                    border-width: 1px; border-color: #ffffff33;
-                    Text {
-                        x: 0; y: 5px; width: parent.width;
-                        text: root.lang == "en" ? "Stop" : "أوقف"; color: root.ink; font-size: 10px;
-                        horizontal-alignment: center;
-                    }
-                    TouchArea { clicked => { root.local_cancel(); } }
-                }
-            }
-            Text {
-                x: root.col-x; y: 206px; width: root.col-w;
-                text: root.auto-note; color: root.dim; font-size: 11px;
-                horizontal-alignment: right; wrap: word-wrap;
-            }
-            Text {
-                x: root.col-x; y: 250px; width: root.col-w;
-                text: root.auto-revoke-status; color: root.dim; font-size: 11px;
-                horizontal-alignment: right; wrap: word-wrap;
-            }
-            // ---- which interface opens next: this build carries both ----
-            // The language, and it takes effect at once: the interface opens Arabic
-            // unless a person chooses English here, and the choice is this shell's own
-            // key so the other interface cannot leave it in the wrong language.
-            Rectangle {
-                x: root.col-x; y: parent.height - 202px; width: root.col-w; height: 72px;
-                border-radius: 12px; background: #0c1016a8;
-                border-width: 1px; border-color: #ffffff1f;
-                Text {
-                    x: 12px; y: 10px; width: parent.width - 24px;
-                    text: root.lang == "en" ? "Language" : "اللغة"; color: root.ink; font-size: 12px; horizontal-alignment: right;
-                }
-                Rectangle {
-                    x: 12px; y: 36px; width: 96px; height: 24px; border-radius: 12px;
-                    background: root.lang != "en" ? #ffffff1f : transparent;
-                    border-width: 1px; border-color: #ffffff26;
-                    Text { x: 0; y: 5px; width: parent.width; text: "العربية"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
-                    TouchArea { clicked => { root.lang_pick("ar"); } }
-                }
-                Rectangle {
-                    x: 116px; y: 36px; width: 96px; height: 24px; border-radius: 12px;
-                    background: root.lang == "en" ? #ffffff1f : transparent;
-                    border-width: 1px; border-color: #ffffff26;
-                    Text { x: 0; y: 5px; width: parent.width; text: "English"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
-                    TouchArea { clicked => { root.lang_pick("en"); } }
-                }
-            }
+                    spacing: 14px;
+                    alignment: start;
 
-            Rectangle {
-                x: root.col-x; y: parent.height - 118px; width: root.col-w; height: 78px;
-                border-radius: 12px; background: #0c1016a8;
-                border-width: 1px; border-color: #ffffff1f;
-                Text {
-                    x: 12px; y: 10px; width: parent.width - 24px;
-                    text: root.lang == "en" ? "Interface" : "الواجهة"; color: root.ink; font-size: 12px; horizontal-alignment: right;
-                }
-                Text {
-                    x: 12px; y: 30px; width: parent.width - 24px;
-                    text: root.lang == "en"
-                        ? "Takes effect when you close the app and open it again."
-                        : "يتغيّر لما تقفل البرنامج وتفتحه تاني.";
-                    color: root.dim; font-size: 11px; horizontal-alignment: right;
-                }
-                Rectangle {
-                    x: 12px; y: 48px; width: 84px; height: 24px; border-radius: 12px;
-                    background: root.ui-choice == "slint" ? #ffffff1f : transparent;
-                    border-width: 1px; border-color: #ffffff26;
-                    Text { x: 0; y: 5px; width: parent.width; text: root.lang == "en" ? "Slint" : "سليت"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
-                    TouchArea { clicked => { root.ui_pick("slint"); } }
-                }
-                Rectangle {
-                    x: 104px; y: 48px; width: 84px; height: 24px; border-radius: 12px;
-                    background: root.ui-choice == "iced" ? #ffffff1f : transparent;
-                    border-width: 1px; border-color: #ffffff26;
-                    Text { x: 0; y: 5px; width: parent.width; text: root.lang == "en" ? "Iced" : "آيسد"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
-                    TouchArea { clicked => { root.ui_pick("iced"); } }
-                }
-                Text {
-                    x: 200px; y: 52px; width: parent.width - 212px;
-                    text: root.ui-note; color: root.dim; font-size: 10px;
-                    horizontal-alignment: right; overflow: elide;
+                    // ---- automation: the state the engine recorded, and the one control
+                    // that takes authority away. The revoke button and both notes live
+                    // inside the card, so a note that wraps to two lines makes the card
+                    // taller instead of running over the card below it.
+                    Rectangle {
+                        border-radius: 12px; background: #0c1016a8;
+                        border-width: 1px; border-color: #ffffff1f;
+                        VerticalLayout {
+                            padding-left: 12px; padding-right: 12px;
+                            padding-top: 10px; padding-bottom: 10px;
+                            spacing: 6px;
+                            alignment: start;
+                            Text {
+                                text: root.lang == "en" ? "Automation" : "التشغيل التلقائي"; color: root.ink; font-size: 12px; horizontal-alignment: right;
+                            }
+                            Text {
+                                text: root.auto-state; color: root.dim; font-size: 11px; horizontal-alignment: right; wrap: word-wrap;
+                            }
+                            Text {
+                                text: root.auto-words; color: root.dim; font-size: 11px; horizontal-alignment: right; wrap: word-wrap;
+                            }
+                            if root.auto-when != "" : Text {
+                                text: root.auto-when; color: #ffffff7a; font-size: 10px; horizontal-alignment: right; wrap: word-wrap;
+                            }
+                            if root.auto-note != "" : Text {
+                                text: root.auto-note; color: root.dim; font-size: 11px; horizontal-alignment: right; wrap: word-wrap;
+                            }
+                            // Taking authority away is the easy direction, so this control
+                            // exists and carries his own sentence; nothing here opens the gate.
+                            if root.auto-on : HorizontalLayout {
+                                alignment: end;
+                                Rectangle {
+                                    width: 150px; height: 34px;
+                                    border-radius: 17px; background: #ffffff14;
+                                    border-width: 1px; border-color: #ffffff26;
+                                    Text { x: 0; y: 9px; width: parent.width; text: root.lang == "en" ? "Revoke" : "اسحب الإذن"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
+                                    TouchArea { clicked => { root.settings_revoke(root.auto-words); } }
+                                }
+                            }
+                            if root.auto-revoke-status != "" : Text {
+                                text: root.auto-revoke-status; color: root.dim; font-size: 11px; horizontal-alignment: right; wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    // ---- the local model: one row per tier the engine pins, then the
+                    // state line and the stop control for the download the person started.
+                    Rectangle {
+                        border-radius: 12px; background: #0c1016a8;
+                        border-width: 1px; border-color: #ffffff1f;
+                        VerticalLayout {
+                            padding-left: 12px; padding-right: 12px;
+                            padding-top: 10px; padding-bottom: 10px;
+                            spacing: 6px;
+                            alignment: start;
+                            Text {
+                                text: root.lang == "en" ? "Local model" : "الموديل المحلي"; color: root.ink; font-size: 12px; horizontal-alignment: right;
+                            }
+                            // The tiers the engine pins, one row each. The name, the size and
+                            // the three measured facts are the engine's own numbers; the
+                            // button is the only thing this screen decides. The card grows
+                            // with the list because the list is in the card's own column.
+                            VerticalLayout {
+                                spacing: 2px;
+                                alignment: start;
+                                for t in root.tiers : Rectangle {
+                                    height: 44px;
+                                    background: transparent;
+                                    Text {
+                                        x: 0; y: 4px; width: parent.width - 128px;
+                                        text: t.label; color: root.ink; font-size: 11px;
+                                        horizontal-alignment: right; overflow: elide;
+                                    }
+                                    Text {
+                                        x: 0; y: 21px; width: parent.width - 128px;
+                                        text: t.facts; color: root.dim; font-size: 9.5px;
+                                        horizontal-alignment: right; overflow: elide;
+                                    }
+                                    Text {
+                                        x: parent.width - 122px; y: 11px; width: 66px;
+                                        text: t.size; color: root.dim; font-size: 10px;
+                                        horizontal-alignment: right;
+                                    }
+                                    Rectangle {
+                                        x: parent.width - 52px; y: 10px; width: 52px; height: 24px;
+                                        border-radius: 12px;
+                                        background: t.selected ? #ffffff2e : #0c101680;
+                                        border-width: 1px; border-color: #ffffff33;
+                                        Text {
+                                            x: 0; y: 5px; width: parent.width;
+                                            text: t.action; color: root.ink; font-size: 10px;
+                                            horizontal-alignment: center;
+                                        }
+                                        TouchArea { clicked => { root.local_pick(t.id); } }
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text {
+                                    text: root.local-state; color: root.dim; font-size: 11px;
+                                    horizontal-alignment: right; vertical-alignment: center;
+                                    overflow: elide; horizontal-stretch: 1;
+                                }
+                                // The download the person started is the download the person can stop.
+                                if root.local-busy : Rectangle {
+                                    width: 64px; height: 24px;
+                                    border-radius: 12px; background: #0c101680;
+                                    border-width: 1px; border-color: #ffffff33;
+                                    Text {
+                                        x: 0; y: 5px; width: parent.width;
+                                        text: root.lang == "en" ? "Stop" : "أوقف"; color: root.ink; font-size: 10px;
+                                        horizontal-alignment: center;
+                                    }
+                                    TouchArea { clicked => { root.local_cancel(); } }
+                                }
+                            }
+                        }
+                    }
+
+                    // ---- the vocabulary: the count the engine reports, the field and the
+                    // button that adds one, and the last answer from that route.
+                    Rectangle {
+                        border-radius: 12px; background: #0c1016a8;
+                        border-width: 1px; border-color: #ffffff1f;
+                        VerticalLayout {
+                            padding-left: 12px; padding-right: 12px;
+                            padding-top: 10px; padding-bottom: 10px;
+                            spacing: 6px;
+                            alignment: start;
+                            Text {
+                                text: root.lang == "en" ? "Vocabulary" : "المصطلحات"; color: root.ink; font-size: 12px; horizontal-alignment: right;
+                            }
+                            Text {
+                                text: root.terms-count; color: root.dim; font-size: 11px; horizontal-alignment: right; wrap: word-wrap;
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: end;
+                                Rectangle {
+                                    width: 200px; height: 30px;
+                                    border-radius: 15px; background: #0c101680;
+                                    border-width: 1px; border-color: #ffffff26;
+                                    TextInput {
+                                        x: 10px; y: 6px; width: parent.width - 20px; height: 18px;
+                                        text <=> root.term-draft;
+                                        color: root.ink; font-size: 11px; single-line: true;
+                                        accepted => { root.terms_add(root.term-draft); }
+                                    }
+                                    if root.term-draft == "" : Text {
+                                        x: 10px; y: 7px; width: parent.width - 20px;
+                                        text: root.lang == "en" ? "New term" : "مصطلح جديد"; color: root.dim; font-size: 11px; horizontal-alignment: right;
+                                    }
+                                }
+                                Rectangle {
+                                    width: 80px; height: 30px;
+                                    border-radius: 15px; background: #ffffff1f;
+                                    border-width: 1px; border-color: #ffffff33;
+                                    Text { x: 0; y: 7px; width: parent.width; text: root.lang == "en" ? "Add" : "أضف"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
+                                    TouchArea { clicked => { root.terms_add(root.term-draft); } }
+                                }
+                            }
+                            if root.term-status != "" : Text {
+                                text: root.term-status; color: root.dim; font-size: 10px;
+                                horizontal-alignment: right; wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    // ---- the language, and it takes effect at once: the interface opens
+                    // Arabic unless a person chooses English here, and the choice is this
+                    // shell's own key so the other interface cannot leave it in the wrong
+                    // language.
+                    Rectangle {
+                        border-radius: 12px; background: #0c1016a8;
+                        border-width: 1px; border-color: #ffffff1f;
+                        VerticalLayout {
+                            padding-left: 12px; padding-right: 12px;
+                            padding-top: 10px; padding-bottom: 10px;
+                            spacing: 8px;
+                            alignment: start;
+                            Text {
+                                text: root.lang == "en" ? "Language" : "اللغة"; color: root.ink; font-size: 12px; horizontal-alignment: right;
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                Rectangle {
+                                    width: 96px; height: 24px; border-radius: 12px;
+                                    background: root.lang != "en" ? #ffffff1f : transparent;
+                                    border-width: 1px; border-color: #ffffff26;
+                                    Text { x: 0; y: 5px; width: parent.width; text: "العربية"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
+                                    TouchArea { clicked => { root.lang_pick("ar"); } }
+                                }
+                                Rectangle {
+                                    width: 96px; height: 24px; border-radius: 12px;
+                                    background: root.lang == "en" ? #ffffff1f : transparent;
+                                    border-width: 1px; border-color: #ffffff26;
+                                    Text { x: 0; y: 5px; width: parent.width; text: "English"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
+                                    TouchArea { clicked => { root.lang_pick("en"); } }
+                                }
+                            }
+                        }
+                    }
+
+                    // ---- which interface opens next: this build carries both ----
+                    Rectangle {
+                        border-radius: 12px; background: #0c1016a8;
+                        border-width: 1px; border-color: #ffffff1f;
+                        VerticalLayout {
+                            padding-left: 12px; padding-right: 12px;
+                            padding-top: 10px; padding-bottom: 10px;
+                            spacing: 8px;
+                            alignment: start;
+                            Text {
+                                text: root.lang == "en" ? "Interface" : "الواجهة"; color: root.ink; font-size: 12px; horizontal-alignment: right;
+                            }
+                            Text {
+                                text: root.lang == "en"
+                                    ? "Takes effect when you close the app and open it again."
+                                    : "يتغيّر لما تقفل البرنامج وتفتحه تاني.";
+                                color: root.dim; font-size: 11px; horizontal-alignment: right; wrap: word-wrap;
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                Rectangle {
+                                    width: 84px; height: 24px; border-radius: 12px;
+                                    background: root.ui-choice == "slint" ? #ffffff1f : transparent;
+                                    border-width: 1px; border-color: #ffffff26;
+                                    Text { x: 0; y: 5px; width: parent.width; text: root.lang == "en" ? "Slint" : "سليت"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
+                                    TouchArea { clicked => { root.ui_pick("slint"); } }
+                                }
+                                Rectangle {
+                                    width: 84px; height: 24px; border-radius: 12px;
+                                    background: root.ui-choice == "iced" ? #ffffff1f : transparent;
+                                    border-width: 1px; border-color: #ffffff26;
+                                    Text { x: 0; y: 5px; width: parent.width; text: root.lang == "en" ? "Iced" : "آيسد"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
+                                    TouchArea { clicked => { root.ui_pick("iced"); } }
+                                }
+                                Text {
+                                    text: root.ui-note; color: root.dim; font-size: 10px;
+                                    horizontal-alignment: right; vertical-alignment: center;
+                                    overflow: elide; horizontal-stretch: 1;
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
