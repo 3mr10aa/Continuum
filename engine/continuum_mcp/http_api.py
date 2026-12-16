@@ -1398,8 +1398,9 @@ class ApiServer:
                                       "/ The message is empty, so there is nothing to send to the model.")
                 attachments = body.get("attachments") or []
                 attachment_names = [str(a.get("name") or "") for a in attachments if isinstance(a, dict)]
+                set_aside = []
                 if attachments:
-                    messages = _with_attachments(messages, attachments)
+                    messages, set_aside = _with_attachments(messages, attachments)
                 # The chat route is not an MCP client, so it never receives the server's
                 # instructions. The same contract is prepended here: ours first, the caller's own
                 # system message after it, and theirs is never overwritten or dropped.
@@ -1595,6 +1596,7 @@ class ApiServer:
                                                    finish_reason=finish_reason, usage=usage,
                                                    attachments=attachment_names, latency_ms=latency)
                         emit("done", {"text": text, "session_id": session_id,
+                                      "set_aside": set_aside,
                                       "model": model.get("model"), "usage": usage,
                                       "provider": model.get("provider"),
                                       "auto_chosen": bool(model.get("auto")),
@@ -1677,47 +1679,83 @@ MAX_ATTACHMENTS = 10
 MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024
 
 
-def _with_attachments(messages: list, attachments: list) -> list:
-    """Turn the contract's `attachments` into content the model receives."""
+# What a file that was left out says in the reply, keyed on the reason and written in one
+# place. The wording for a kind will change: dxf and dwg are a hand-off to the drawing route
+# rather than a refusal once that route exists, and that becomes a one-line change here.
+SET_ASIDE_SAID = {
+    "unsupported_kind": "{name}: the chat cannot read {kind} files, so it was left out",
+    "unreadable_image": "{name}: the image arrived without usable data, so it was left out",
+    "unreadable_text": "{name}: the text file arrived without its text, so it was left out",
+    "too_large": "{name}: the files together are over the 8 MB limit, so it was left out",
+    "not_an_object": "attachment {index}: it did not arrive as a file, so it was left out",
+}
+
+
+def _with_attachments(messages: list, attachments: list) -> tuple[list, list]:
+    """Turn the contract's `attachments` into content the model receives.
+
+    An attachment the engine cannot use is set aside rather than allowed to take the whole
+    message with it: the rest of the message is a person's question, and losing it because
+    one file was the wrong kind is a worse answer than answering without that file. What was
+    set aside comes back with the reply, named, with a reason, so the screen can say which
+    file was left out and why - a file dropped in silence is the defect this replaces.
+    """
     import base64
     if not isinstance(attachments, list):
         raise ValueError("attachments must be a list")
     if len(attachments) > MAX_ATTACHMENTS:
-        raise ValueError(f"at most {MAX_ATTACHMENTS} attachments per message")
-    parts, total = [], 0
+        # The same shape as a set-aside: name the limit, what the app does, what happened to
+        # the rest. A person does not care which of our limits they hit.
+        raise ValueError(f"{len(attachments)} files: one message carries at most {MAX_ATTACHMENTS}, "
+                         f"so the message was not sent")
+    parts, total, set_aside = [], 0, []
+
+    def put_aside(name: str, kind: str, reason: str, index: int = 0) -> None:
+        said = SET_ASIDE_SAID[reason].format(name=name, kind=kind or "that kind of", index=index)
+        set_aside.append({"name": name, "kind": kind, "reason": reason, "said": said})
+
     for index, item in enumerate(attachments):
         if not isinstance(item, dict):
-            raise ValueError(f"attachment {index} is not an object")
+            put_aside(f"attachment-{index}", "", "not_an_object", index=index)
+            continue
         kind = str(item.get("kind") or "").lower()
         name = str(item.get("name") or f"attachment-{index}")
         if kind == "image":
             mime = str(item.get("mime") or "image/png")
             raw = item.get("data_b64")
             if not mime.startswith("image/") or not raw:
-                raise ValueError(f"attachment {name!r} is not a usable image")
-            payload = base64.b64decode(raw, validate=True)
+                put_aside(name, kind, "unreadable_image")
+                continue
+            try:
+                payload = base64.b64decode(raw, validate=True)
+            except Exception:
+                put_aside(name, kind, "unreadable_image")
+                continue
+            if total + len(payload) > MAX_ATTACHMENT_BYTES:
+                put_aside(name, kind, "too_large")
+                continue
             total += len(payload)
-            if total > MAX_ATTACHMENT_BYTES:
-                raise ValueError("attachments exceed the 8 MB limit")
             parts.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{raw}"}})
         elif kind == "text":
             body = item.get("text")
             if body is None and item.get("data_b64"):
                 body = base64.b64decode(item["data_b64"]).decode("utf-8", "replace")
             if body is None:
-                raise ValueError(f"attachment {name!r} has neither text nor data_b64")
+                put_aside(name, kind, "unreadable_text")
+                continue
+            if total + len(body.encode("utf-8")) > MAX_ATTACHMENT_BYTES:
+                put_aside(name, kind, "too_large")
+                continue
             total += len(body.encode("utf-8"))
-            if total > MAX_ATTACHMENT_BYTES:
-                raise ValueError("attachments exceed the 8 MB limit")
             parts.append({"type": "text", "text": f"[attachment: {name}]\n{body}"})
         else:
-            raise ValueError(f"attachment {name!r} has an unsupported kind {kind!r}")
+            put_aside(name, kind, "unsupported_kind")
     if not parts:
-        return messages
+        return messages, set_aside
     out = [dict(m) for m in messages]
     content = out[-1].get("content")
     out[-1]["content"] = ([{"type": "text", "text": str(content or "")}] if not isinstance(content, list) else list(content)) + parts
-    return out
+    return out, set_aside
 
 
 def _run_view(record: dict) -> dict:

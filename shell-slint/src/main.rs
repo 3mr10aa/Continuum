@@ -163,6 +163,9 @@ slint::slint! {
         image: string,
         picture: image,
         rows: [Row],
+        // What the engine left out of this message and why. Under the bubble, never on it:
+        // the bubble is the person's own words, and a mark there would read as theirs.
+        note: string,
     }
 
     // One tier of the local model, exactly as the engine lists it. Nothing here is a
@@ -552,15 +555,28 @@ slint::slint! {
                     VerticalLayout {
                         spacing: 6px;
                         alignment: start;
-                        if m.mine : HorizontalLayout {
+                        if m.mine : VerticalLayout {
+                            spacing: 4px;
                             alignment: end;
-                            Rectangle {
-                                width: 470px; height: 40px;
-                                border-radius: 12px; background: #ffffff1f;
-                                Text {
-                                    x: 14px; y: 11px; width: parent.width - 28px;
-                                    text: m.text; color: root.ink; font-size: 13px; wrap: word-wrap;
+                            HorizontalLayout {
+                                alignment: end;
+                                Rectangle {
+                                    width: 470px; height: 40px;
+                                    border-radius: 12px; background: #ffffff1f;
+                                    Text {
+                                        x: 14px; y: 11px; width: parent.width - 28px;
+                                        text: m.text; color: root.ink; font-size: 13px; wrap: word-wrap;
+                                    }
                                 }
+                            }
+                            // What the engine left out of this message, under the bubble
+                            // and not on it: the bubble is the person's own words, and a
+                            // mark there would read as something they wrote. It stays with
+                            // the message it belongs to, so scrolling back still shows it.
+                            if m.note != "" : Text {
+                                width: 470px;
+                                text: m.note; color: #ffcf8a; font-size: 11px;
+                                wrap: word-wrap; horizontal-alignment: right;
                             }
                         }
                         // right-to-left: the answer reads from the same edge as the
@@ -2530,7 +2546,7 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    let (tx, rx) = mpsc::channel::<(String, String, u32, String)>();
+    let (tx, rx) = mpsc::channel::<(String, String, u32, String, String)>();
     let ui_weak = ui.as_weak();
     // The files waiting for the next message. They live on the UI thread; the dialog
     // and the network run off it, and come back through invoke_from_event_loop.
@@ -2544,7 +2560,7 @@ fn main() -> Result<(), slint::PlatformError> {
             return;
         }
         let going: Vec<Att> = files_for_send.borrow_mut().drain(..).collect();
-        rows_for_send.push(Msg { mine: true, text: t.clone().into(), model: "".into(), tokens: 0,
+        rows_for_send.push(Msg { mine: true, text: t.clone().into(), model: "".into(), tokens: 0, note: "".into(),
                                  image: "".into(), picture: slint::Image::default(),
                                  rows: rows_of(&t) });
         if let Some(ui) = ui_weak.upgrade() {
@@ -2693,7 +2709,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // the worker's answer lands on the UI thread; nothing touches the model off it
     let ui_weak = ui.as_weak();
     std::thread::spawn(move || {
-        while let Ok((text, model, tokens, image)) = rx.recv() {
+        while let Ok((text, model, tokens, image, aside)) = rx.recv() {
             let ui_weak = ui_weak.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = ui_weak.upgrade() {
@@ -2712,7 +2728,23 @@ fn main() -> Result<(), slint::PlatformError> {
                                     .unwrap_or_default()
                             },
                             rows: rows_of(&text),
+                            note: "".into(),
                         });
+                        // The line belongs under the person's own message: it is their
+                        // file that was left out, and it has to stay with the words it
+                        // came with rather than with the answer.
+                        if !aside.is_empty() {
+                            let count = vm.row_count();
+                            for i in (0..count).rev() {
+                                if let Some(mut row) = vm.row_data(i) {
+                                    if row.mine {
+                                        row.note = aside.clone().into();
+                                        vm.set_row_data(i, row);
+                                        break;
+                                    }
+                                }
+                            }
+                        }
                     }
                     ui.set_status("".into());
                     ui.set_pending("".into());
@@ -3886,7 +3918,7 @@ fn rows_of(text: &str) -> slint::ModelRc<Row> {
 }
 
 fn ask_engine_with(message: &str, chosen: Option<&serde_json::Value>, files: &[Att],
-                   status: Option<&dyn Fn(&str)>) -> (String, String, u32, String) {
+                   status: Option<&dyn Fn(&str)>) -> (String, String, u32, String, String) {
     let path = std::env::var("PROTO_SESSION").unwrap_or_default();
     // The person reads one sentence in their own language. The technical detail - the
     // path, the URL, the library's error code - goes to the log, because it is what a
@@ -3898,7 +3930,7 @@ fn ask_engine_with(message: &str, chosen: Option<&serde_json::Value>, files: &[A
             return (
                 trf("مفيش جلسة للمحرّك. شغّله وجرّب تاني.".to_string(),
                     "There is no engine session. Start the engine and try again.".to_string()),
-                String::new(), 0, String::new(),
+                String::new(), 0, String::new(), String::new(),
             );
         }
     };
@@ -3909,7 +3941,7 @@ fn ask_engine_with(message: &str, chosen: Option<&serde_json::Value>, files: &[A
             return (
                 trf("ملف جلسة المحرّك مش مقروء. شغّله من جديد.".to_string(),
                     "The engine's session file cannot be read. Start it again.".to_string()),
-                String::new(), 0, String::new(),
+                String::new(), 0, String::new(), String::new(),
             );
         }
     };
@@ -3923,7 +3955,7 @@ fn ask_engine_with(message: &str, chosen: Option<&serde_json::Value>, files: &[A
         // the engine's (ten files, eight megabytes) and are enforced before this point.
         match build_attachments(files) {
             Ok(list) => body["attachments"] = serde_json::Value::Array(list),
-            Err(said) => return (said, String::new(), 0, String::new()),
+            Err(said) => return (said, String::new(), 0, String::new(), String::new()),
         }
     }
     if let Some(model) = chosen {
@@ -3996,25 +4028,37 @@ fn ask_engine_with(message: &str, chosen: Option<&serde_json::Value>, files: &[A
                     "المحرّك شغال بس مش قادر يرد دلوقتي. جرّب تاني.".to_string(),
                     "The engine is running but cannot answer right now. Try again.".to_string(),
                 ),
+                // A refusal that names its cause is not a retry: the engine's own
+                // sentence is the one that says which file and why, so it goes to the
+                // person and no retry is offered for something a retry cannot change.
+                "bad_request" | "empty_message" => {
+                    let said = parsed.pointer("/error/message").and_then(|x| x.as_str()).unwrap_or("");
+                    if said.trim().is_empty() {
+                        ("المحرّك رفض الطلب.".to_string(), "The engine refused the request.".to_string())
+                    } else {
+                        (said.to_string(), said.to_string())
+                    }
+                }
                 _ => (
                     "المحرّك ردّ بخطأ. جرّب تاني.".to_string(),
                     "The engine answered with an error. Try again.".to_string(),
                 ),
             };
-            return (trf(ar, en), String::new(), 0, String::new());
+            return (trf(ar, en), String::new(), 0, String::new(), String::new());
         }
         Err(e) => {
             eprintln!("engine did not answer POST {url}: {e}");
             return (
                 trf("مش قادر أوصل للمحرّك. اتأكد إنه شغال وجرّب تاني.".to_string(),
                     "Cannot reach the engine. Check that it is running and try again.".to_string()),
-                String::new(), 0, String::new(),
+                String::new(), 0, String::new(), String::new(),
             );
         }
     };
     let mut text = String::new();
     let mut model = String::new();
     let mut tokens = 0u32;
+    let mut aside = String::new();
     for line in BufReader::new(resp.into_reader()).lines().map_while(Result::ok) {
         let Some(payload) = line.strip_prefix("data: ") else { continue };
         let Ok(frame) = serde_json::from_str::<serde_json::Value>(payload) else { continue };
@@ -4045,6 +4089,16 @@ fn ask_engine_with(message: &str, chosen: Option<&serde_json::Value>, files: &[A
                     .and_then(|u| u.get("total_tokens"))
                     .and_then(|x| x.as_u64())
                     .unwrap_or(0) as u32;
+                // What the engine could not use came back with the answer rather than
+                // taking the question down with it. The screen says which file and why,
+                // in Arabic, from the reason code - the engine's own sentence is the
+                // fallback, never the first thing a person reads.
+                if let Some(items) = frame.get("set_aside").and_then(|x| x.as_array()) {
+                    let line = aside_line(items);
+                    if !line.is_empty() {
+                        aside = line;
+                    }
+                }
             }
             "image_intent" => {
                 let prompt = frame.get("prompt").and_then(|x| x.as_str()).unwrap_or("").to_string();
@@ -4052,7 +4106,7 @@ fn ask_engine_with(message: &str, chosen: Option<&serde_json::Value>, files: &[A
                     say(&tr("بجهّز الصورة…", "Preparing the picture…"));
                 }
                 let (line, path) = ask_image(&prompt, status);
-                return (line, String::new(), 0, path);
+                return (line, String::new(), 0, path, String::new());
             }
             "error" => {
                 let m = frame.get("message").and_then(|x| x.as_str()).unwrap_or("خطأ");
@@ -4066,17 +4120,18 @@ fn ask_engine_with(message: &str, chosen: Option<&serde_json::Value>, files: &[A
                         String::new(),
                         0,
                         String::new(),
+                        String::new(),
                     );
                 }
-                return (m.to_string(), String::new(), 0, String::new());
+                return (m.to_string(), String::new(), 0, String::new(), String::new());
             }
             _ => {}
         }
     }
     if text.is_empty() {
-        return (String::from(tr("المحرّك مارجعش نص", "the engine returned no text")), model, tokens, String::new());
+        return (String::from(tr("المحرّك مارجعش نص", "the engine returned no text")), model, tokens, String::new(), aside);
     }
-    (text, model, tokens, String::new())
+    (text, model, tokens, String::new(), aside)
 }
 
 
@@ -4390,6 +4445,29 @@ fn engine_log_tail_in(dir: &std::path::Path, limit: usize) -> (Vec<LogRow>, Stri
         line
     };
     (rows, status)
+}
+
+/// The line that goes under the person's message when the engine left a file out. The
+/// engine's own sentence is the fallback; the Arabic is built here from its reason code, so
+/// nothing is translated from free prose and no English reaches an Arabic screen.
+fn aside_line(items: &[serde_json::Value]) -> String {
+    let lines: Vec<String> = items.iter().map(|row| {
+        let name = row.get("name").and_then(|x| x.as_str()).unwrap_or("");
+        let kind = row.get("kind").and_then(|x| x.as_str()).unwrap_or("");
+        let reason = row.get("reason").and_then(|x| x.as_str()).unwrap_or("");
+        if en() {
+            return row.get("said").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        }
+        match reason {
+            "unsupported_kind" => format!("«{name}»: الشات مش بيقرا ملفات {kind}، فاتساب بره الرسالة."),
+            "unreadable_image" => format!("«{name}»: الصورة وصلت من غير بيانات تتحمّل، فاتسابت بره الرسالة."),
+            "unreadable_text" => format!("«{name}»: الملف النصي وصل من غير نصه، فاتساب بره الرسالة."),
+            "too_large" => format!("«{name}»: الملفات مع بعضها فوق حد ٨ ميجا، فاتساب بره الرسالة."),
+            "not_an_object" => format!("«{name}»: مش وصل كملف، فاتساب بره الرسالة."),
+            _ => row.get("said").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        }
+    }).filter(|l| !l.is_empty()).collect();
+    lines.join("\n")
 }
 
 /// What the engine has recorded about the automation setting, in its own terms.
@@ -4769,6 +4847,33 @@ mod arena_tests {
             {"model": "P4/d", "latency_ms": 2000, "tokens": {"total_tokens": 300}, "review_average": 6.75, "reviews_received": 4},
             {"model": "P5/e", "latency_ms": 2000, "tokens": {"total_tokens": 300}, "review_average": 6.0, "reviews_received": 4}
         ])
+    }
+
+    #[test]
+    fn a_file_the_engine_left_out_is_named_under_the_message_in_arabic() {
+        let items = vec![serde_json::json!({"name": "plan.dxf", "kind": "dxf",
+                                            "reason": "unsupported_kind",
+                                            "said": "plan.dxf: the chat cannot read dxf files, so it was left out"})];
+        let line = aside_line(&items);
+        assert!(line.contains("plan.dxf"), "{line}");
+        assert!(line.contains("dxf"), "{line}");
+        assert!(!line.contains("the chat cannot read"), "no English on an Arabic screen: {line}");
+    }
+
+    #[test]
+    fn several_files_left_out_each_get_their_own_line() {
+        let items = vec![
+            serde_json::json!({"name": "a.dwg", "kind": "dwg", "reason": "unsupported_kind", "said": "a"}),
+            serde_json::json!({"name": "b.png", "kind": "image", "reason": "unreadable_image", "said": "b"}),
+        ];
+        let line = aside_line(&items);
+        assert_eq!(line.lines().count(), 2, "{line}");
+        assert!(line.contains("a.dwg") && line.contains("b.png"), "{line}");
+    }
+
+    #[test]
+    fn nothing_left_out_is_no_line_at_all() {
+        assert!(aside_line(&[]).is_empty());
     }
 
     #[test]

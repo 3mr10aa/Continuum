@@ -112,13 +112,22 @@ class SurfaceTests(unittest.TestCase):
         content = self.caller.seen[-1]["messages"][-1]["content"]
         self.assertTrue(any("notes.txt" in part.get("text", "") for part in content if part["type"] == "text"))
 
-    def test_an_unsupported_attachment_kind_is_refused_by_name(self):
+    def test_an_unsupported_attachment_is_set_aside_by_name_and_the_message_goes(self):
+        # It used to refuse the whole message with a 400: one unusable file took the
+        # person's question with it. The file is now named in the reply instead, and the
+        # question is answered without it.
         status, body = self.raw("POST", "/v1/chat", {
             "model": {"provider": self.provider, "base_url": "http://127.0.0.1:9", "model": "m"},
             "message": "hi",
             "attachments": [{"kind": "video", "name": "clip.mp4"}]})
-        self.assertEqual(status, 400)
-        self.assertIn("video", body)
+        self.assertEqual(status, 200)
+        done = [json.loads(line[len("data: "):]) for line in body.splitlines()
+                if line.startswith("data: ") and '"done"' in line]
+        self.assertTrue(done, "the reply still finishes")
+        set_aside = done[-1].get("set_aside") or []
+        self.assertEqual([row["name"] for row in set_aside], ["clip.mp4"])
+        self.assertEqual(set_aside[0]["reason"], "unsupported_kind")
+        self.assertIn("video", set_aside[0]["said"])
 
     def test_more_than_ten_attachments_is_refused(self):
         items = [{"kind": "text", "name": f"n{i}.txt", "text": "x"} for i in range(11)]
@@ -129,7 +138,7 @@ class SurfaceTests(unittest.TestCase):
 
     def test_attachment_helper_leaves_plain_messages_alone(self):
         messages = [{"role": "user", "content": "hello"}]
-        self.assertEqual(_with_attachments(messages, []), messages)
+        self.assertEqual(_with_attachments(messages, []), (messages, []))
 
     # -- SSE ---------------------------------------------------------------
     def test_the_stream_carries_a_log_event_before_done(self):
