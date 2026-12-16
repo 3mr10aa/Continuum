@@ -9,6 +9,11 @@
 fn set_icon() {
     let mut res = winres::WindowsResource::new();
     res.set_icon("icon-c.ico");
+    // The name the system shows beside the icon, in the taskbar and in the file's own
+    // properties. Without this it is the crate's name, continuum-ui, not the product.
+    res.set("ProductName", "Continuum");
+    res.set("FileDescription", "Continuum");
+    res.set("OriginalFilename", "continuum-ui.exe");
     if let Err(e) = res.compile() {
         println!("cargo:warning=icon resource not compiled: {e}");
     }

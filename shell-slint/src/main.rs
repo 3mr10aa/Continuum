@@ -302,6 +302,9 @@ slint::slint! {
 
     export component AppWindow inherits Window {
         title: "Continuum";
+        // The product's own mark, the same one the exe resource carries, so the title bar
+        // and the taskbar show Continuum and not a generic window.
+        icon: @image-url("../icon-c.png");
         // A still is taken by drawing the window into a bitmap (PrintWindow). A
         // transparent window has nothing to draw there, so the picture came back black
         // with a white strip where the surface ends. PROTO_OPAQUE paints an opaque
@@ -470,6 +473,9 @@ slint::slint! {
         callback lang_pick(string);
         in-out property <string> arena-draft;
         in-out property <string> judge-draft;
+        // The picture beside his name, once he has chosen one. Empty means he has not, and
+        // the pill draws exactly what it drew before.
+        in property <image> avatar;
         in-out property <string> arena-words: "شغل الموافقة تلقائي";
         callback arena_grant(string);
         callback send(string);
@@ -494,6 +500,8 @@ slint::slint! {
         callback arena_swap();
         // Put the question to one model: the card that was pressed.
         callback arena_ask_one(int, string);
+        // Pressing the picture in the account row chooses another one.
+        callback avatar_pick();
         callback arena_approve();
         // The workspace: the files in the projects folder, as the folder itself has them.
         in-out property <[WRow]> workspace-rows;
@@ -621,9 +629,28 @@ slint::slint! {
             Rectangle {
                 x: 10px; y: parent.height - 32px - 12px; width: parent.width - 20px; height: 32px;
                 border-radius: 10px; background: #ffffff0f;
+                // The word is local in both languages: it names where the model runs, not a
+                // word to be translated.
                 Text {
                     x: 10px; y: 0; height: 32px; width: parent.width - 20px; vertical-alignment: center;
-                    text: root.lang == "en" ? "amr · local" : "amr · محلي"; color: ink; font-size: 11px; horizontal-alignment: right;
+                    text: "amr · local"; color: ink; font-size: 11px; horizontal-alignment: right;
+                }
+                // The picture beside the name, once he has chosen one. Until then the pill
+                // looks exactly as it did, and the press target below still works.
+                if root.avatar.width > 0 : Rectangle {
+                    x: parent.width - 26px - 6px; y: 4px; width: 24px; height: 24px;
+                    border-radius: 12px;
+                    clip: true;
+                    Image {
+                        x: 0; y: 0; width: parent.width; height: parent.height;
+                        source: root.avatar; image-fit: cover;
+                    }
+                }
+                // A press anywhere in the row's left end chooses another picture, from the
+                // gallery or the files, and whatever he picks becomes this avatar.
+                TouchArea {
+                    x: parent.width - 40px; y: 0; width: 40px; height: parent.height;
+                    clicked => { root.avatar-pick(); }
                 }
             }
         }
@@ -2866,6 +2893,48 @@ enum VoiceOutcome {
 }
 
 /// The prefs file the launcher and both interfaces share.
+/// The picture he chose for the account row, or nothing when he has not chosen one. The
+/// file is copied beside the prefs when it is picked, so the avatar survives the original
+/// being moved or deleted; a saved path that no longer resolves draws nothing rather than
+/// an empty circle.
+fn saved_avatar() -> Option<slint::Image> {
+    let path = std::env::var("PROTO_PREFS").unwrap_or_default();
+    let raw = std::fs::read_to_string(&path).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let saved = v.get("avatar").and_then(|x| x.as_str()).unwrap_or("");
+    if saved.is_empty() {
+        return None;
+    }
+    let image = slint::Image::load_from_path(std::path::Path::new(saved)).ok()?;
+    if image.size().width == 0 {
+        return None;
+    }
+    Some(image)
+}
+
+/// Copies the picture he picked beside the prefs file and writes down where it went, so the
+/// choice outlives the file it came from. Returns the path that was written.
+fn keep_avatar(chosen: &str) -> Option<String> {
+    let source = std::path::Path::new(chosen);
+    let ext = source.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_else(|| "png".into());
+    let target = prefs_path().with_file_name(format!("avatar.{ext}"));
+    std::fs::copy(source, &target).ok()?;
+    let path = std::env::var("PROTO_PREFS").unwrap_or_default();
+    if path.is_empty() {
+        return None;
+    }
+    let mut v: serde_json::Value = std::fs::read_to_string(&path).ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    if let Some(obj) = v.as_object_mut() {
+        obj.insert("avatar".into(), serde_json::json!(target.to_string_lossy()));
+    }
+    let tmp = format!("{path}.tmp");
+    std::fs::write(&tmp, serde_json::to_string_pretty(&v).unwrap_or_default()).ok()?;
+    std::fs::rename(&tmp, &path).ok()?;
+    Some(target.to_string_lossy().to_string())
+}
+
 fn prefs_path() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var("PROTO_PREFS").unwrap_or_default())
 }
@@ -3509,6 +3578,10 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     let ui = AppWindow::new()?;
     apply_prefs(&ui);
+    // The picture he chose last time, if there is one. Nothing is drawn when there is not.
+    if let Some(avatar) = saved_avatar() {
+        ui.set_avatar(avatar);
+    }
     if let Ok(img) = slint::Image::load_from_path(std::path::Path::new("/tmp/bg-ref.png")) {
         ui.set_bg(img);
     }
@@ -3868,6 +3941,25 @@ fn main() -> Result<(), slint::PlatformError> {
             start_round(ui_weak_all.clone(), run_id_all.clone(), all_all.clone(), page_all.clone(),
                         round_all.clone(), need_all.clone(), question, true);
         });
+        // The picture beside his name: the system's own picker, the choice copied beside the
+        // prefs so it persists, and the pill keeps what it drew before until he chooses.
+        {
+            let ui_weak = ui.as_weak();
+            ui.on_avatar_pick(move || {
+                let picked = rfd::FileDialog::new()
+                    .set_title(tr("اختار صورة", "Choose a picture"))
+                    .add_filter(tr("صور", "Pictures"), &["png", "jpg", "jpeg", "bmp", "gif", "webp"])
+                    .pick_file()
+                    .map(|p| p.to_string_lossy().to_string());
+                let Some(chosen) = picked else { return };
+                let Some(kept) = keep_avatar(&chosen) else { return };
+                if let Ok(image) = slint::Image::load_from_path(std::path::Path::new(&kept)) {
+                    if let Some(ui) = ui_weak.upgrade() {
+                        ui.set_avatar(image);
+                    }
+                }
+            });
+        }
         // One model, one question: the card that was pressed answers it.
         {
             let ui_weak = ui.as_weak();
