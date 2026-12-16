@@ -1630,12 +1630,13 @@ slint::slint! {
 
                         Rectangle { height: 2px; }
 
-                        // The two links, as controls: a shape, a border, a hover and a press.
+                        // The three links, as controls: a shape, a border, a hover and a
+                        // press. Three across, so each is narrower than two were.
                         HorizontalLayout {
                             spacing: 8px;
                             alignment: center;
                             Rectangle {
-                                width: 150px; height: 30px; border-radius: 9px;
+                                width: 100px; height: 30px; border-radius: 9px;
                                 background: gh.pressed ? #ffffff26 : (gh.has-hover ? #ffffff1a : #ffffff10);
                                 border-width: 1px; border-color: gh.has-hover ? #ffffff3d : #ffffff1f;
                                 animate background { duration: 120ms; }
@@ -1646,7 +1647,7 @@ slint::slint! {
                                 gh := TouchArea { clicked => { root.open_link("https://github.com/3mr10aa"); } }
                             }
                             Rectangle {
-                                width: 150px; height: 30px; border-radius: 9px;
+                                width: 100px; height: 30px; border-radius: 9px;
                                 background: li.pressed ? #ffffff26 : (li.has-hover ? #ffffff1a : #ffffff10);
                                 border-width: 1px; border-color: li.has-hover ? #ffffff3d : #ffffff1f;
                                 animate background { duration: 120ms; }
@@ -1656,10 +1657,20 @@ slint::slint! {
                                 }
                                 li := TouchArea { clicked => { root.open_link("https://linkedin.com/in/amr-eg"); } }
                             }
-                            // The email control goes here, the third of three, once Amr gives
-                            // the address: same shape, text "Email", open_link("mailto:...").
-                            // Nothing is drawn until then, because a button with no address is
-                            // a control that does nothing.
+                            // The address he gave, as the third of the three. It opens a
+                            // compose window rather than copying the words: a person who
+                            // presses it wants to write, not to paste.
+                            Rectangle {
+                                width: 100px; height: 30px; border-radius: 9px;
+                                background: em.pressed ? #ffffff26 : (em.has-hover ? #ffffff1a : #ffffff10);
+                                border-width: 1px; border-color: em.has-hover ? #ffffff3d : #ffffff1f;
+                                animate background { duration: 120ms; }
+                                Text {
+                                    width: parent.width; height: parent.height; vertical-alignment: center;
+                                    text: root.lang == "en" ? "Email" : "إيميل"; color: root.ink; font-size: 11.5px; horizontal-alignment: center;
+                                }
+                                em := TouchArea { clicked => { root.open_link("mailto:3mr10aa@gmail.com"); } }
+                            }
                         }
                     }
                     }
