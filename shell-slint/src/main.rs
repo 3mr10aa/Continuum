@@ -2546,13 +2546,20 @@ fn main() -> Result<(), slint::PlatformError> {
     // fill the send path uses, so a frame of an attachment is a frame of the row the app
     // really draws and not of a shape drawn for the picture. One line to stdout says the
     // fixture was used and what it carried.
-    if let Some((path, loaded)) = chat_fixture() {
-        match loaded {
-            Ok(v) => {
-                let n = seed_chat(&rows, &v);
-                println!("chat fixture: {n} message(s) from {path}");
+    //
+    // Behind the `frames` feature, which is off by default: the code below is not compiled
+    // into a release build at all, so the shipped app cannot be made to inject messages by
+    // setting a variable, whatever its value. The frame build asks for it by name.
+    #[cfg(feature = "frames")]
+    {
+        if let Some((path, loaded)) = chat_fixture() {
+            match loaded {
+                Ok(v) => {
+                    let n = seed_chat(&rows, &v);
+                    println!("chat fixture: {n} message(s) from {path}");
+                }
+                Err(why) => println!("chat fixture: {path} could not be used: {why}"),
             }
-            Err(why) => println!("chat fixture: {path} could not be used: {why}"),
         }
     }
 
@@ -2950,6 +2957,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // engine never produces. One line to stdout says the fixture was used and what it
     // drew, because a frame of a page that silently failed to load would otherwise look
     // exactly like a frame of a page with nothing in it.
+    #[cfg(feature = "frames")]
     if let Some((path, loaded)) = arena_fixture() {
         match loaded {
             Ok(run) => {
@@ -3929,6 +3937,7 @@ fn apply_arena(ui: &AppWindow, run: &serde_json::Value) -> String {
 /// The transcript the screenshot step points at, when it points at one. Read from the
 /// same kind of file the arena page takes: a JSON object with a `messages` array, each
 /// message a person's own (`mine`) or the app's, with the paths of the files it carried.
+#[cfg(feature = "frames")]
 fn chat_fixture() -> Option<(String, Result<serde_json::Value, String>)> {
     let path = std::env::var("PROTO_CHAT_FIXTURE").ok()?;
     let read = std::fs::read_to_string(&path)
@@ -3940,6 +3949,7 @@ fn chat_fixture() -> Option<(String, Result<serde_json::Value, String>)> {
 /// Puts the fixture's messages into the transcript and answers how many went in. Every
 /// message is filled the way `on_send` fills one, files and all, so a frame of this shows
 /// the row the app really draws.
+#[cfg(feature = "frames")]
 fn seed_chat(rows: &std::rc::Rc<slint::VecModel<Msg>>, v: &serde_json::Value) -> usize {
     let list = v.get("messages").and_then(|x| x.as_array()).cloned().unwrap_or_default();
     let mut n = 0;
@@ -3995,6 +4005,7 @@ fn run_of(value: &serde_json::Value) -> Result<serde_json::Value, String> {
     }
 }
 
+#[cfg(feature = "frames")]
 fn arena_fixture() -> Option<(String, Result<serde_json::Value, String>)> {
     let path = std::env::var("PROTO_ARENA_FIXTURE").unwrap_or_default();
     if path.trim().is_empty() {

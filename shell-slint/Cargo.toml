@@ -3,6 +3,13 @@ name = "continuum-ui"
 version = "0.3.5"
 edition = "2021"
 
+[features]
+# Off by default. It compiles in the screenshot fixtures (PROTO_CHAT_FIXTURE), which put
+# messages into the transcript so a frame can be taken without a mouse. A release build
+# without this feature carries none of that code, so no environment variable can inject a
+# message into the app a person runs. The frame job builds with `--features frames`.
+frames = []
+
 [dependencies]
 slint = "1"
 serde_json = "1"
