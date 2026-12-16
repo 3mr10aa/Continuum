@@ -588,10 +588,51 @@ jobs:
             python .github/scripts/core_shot.py $exe $view
             if ($LASTEXITCODE -ne 0) { throw "the $view frame was not produced (exit $LASTEXITCODE)" }
           }
+          # The frame that proves an open: the sample plan through PROTO_CORE_PATH, which is
+          # the same function the file dialog's answer ends in, with the details layer on so
+          # the journal and the frame counter are in the picture. The script fails when the
+          # journal has no row, because a journal that draws empty is the defect this exists
+          # to catch rather than a picture to collect.
+          $plan = (Resolve-Path 'engine/continuum_mcp/programs/autodesk/examples/sample_plan.dxf').Path
+          Write-Host "opening the sample plan through the engine: $plan"
+          python .github/scripts/core_shot.py $exe plan $plan
+          if ($LASTEXITCODE -ne 0) { throw "the sample plan frame was not produced, or the journal it wrote has no row (exit $LASTEXITCODE)" }
+          "core: the sample plan opened through PROTO_CORE_PATH and the journal has a row" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           $shots = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'core-*.png' | Where-Object { $_.LastWriteTime -gt $started.AddMinutes(-2) } | Sort-Object LastWriteTime)
           if ($shots.Count -eq 0) { throw 'no Core picture was written' }
           foreach ($s in $shots) {
             if ($s.Length -lt 20000) { throw ("{0} is only {1} bytes, which is a blank or near-blank frame rather than a screen" -f $s.Name, $s.Length) }
+            Copy-Item $s.FullName (Join-Path 'out' $s.Name) -Force
+            Write-Host ("shot: {0} {1} bytes" -f $s.Name, $s.Length)
+            "shot: $($s.Name) $($s.Length) bytes" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
+
+      - name: The About page, photographed with no mouse, and checked where it must have ink
+        # He called this page cheap and it is the page he will show people, so the frame
+        # asserts the four things he said were missing are drawn - the name, the school, the
+        # motto and a control that opens a compose - by reading the picture where they must
+        # be, rather than by trusting the render. What it proves is ink in those places, not
+        # that the glyphs spell those words: no OCR runs here, and saying otherwise would be
+        # the same defect as a step that asserts only that an image exists.
+        if: ${{ inputs.frame }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app = (Resolve-Path 'package').Path
+          $exe = Join-Path $app 'shell\continuum-ui.exe'
+          if (-not (Test-Path $exe)) { throw "no shell at $exe to photograph" }
+          Add-Type -AssemblyName System.Windows.Forms
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } catch { "Set-DisplayResolution did not run: $($_.Exception.Message)" }
+          Start-Sleep -Seconds 3
+          python -m pip install --quiet pillow
+          if ($LASTEXITCODE -ne 0) { throw "pillow did not install" }
+          $env:PYTHONUTF8 = '1'
+          $env:PYTHONIOENCODING = 'utf-8'
+          $started = Get-Date
+          python .github/scripts/about_shot.py $exe
+          if ($LASTEXITCODE -ne 0) { throw "the About frame was not produced, or a region that must carry ink did not (exit $LASTEXITCODE)" }
+          $shots = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'about-*.png' | Where-Object { $_.LastWriteTime -gt $started.AddMinutes(-2) } | Sort-Object LastWriteTime)
+          if ($shots.Count -eq 0) { throw 'no About picture was written' }
+          foreach ($s in $shots) {
             Copy-Item $s.FullName (Join-Path 'out' $s.Name) -Force
             Write-Host ("shot: {0} {1} bytes" -f $s.Name, $s.Length)
             "shot: $($s.Name) $($s.Length) bytes" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8

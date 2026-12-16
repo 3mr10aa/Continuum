@@ -92,6 +92,16 @@ jobs:
             Write-Host $l
             $l | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           }
+          # The drag frame is meant to be cheaper than the settled one, in both views. The
+          # test prints the four numbers; the assertion is here, because a claim about speed
+          # that nothing checks is how "three times faster" ends up in notes it never earned.
+          $m = [regex]::Match($lines[0], 'plan settled ([0-9.]+) ms\s+plan drag ([0-9.]+) ms\s+solid settled ([0-9.]+) ms\s+solid drag ([0-9.]+) ms')
+          if (-not $m.Success) { throw "the frame-cost line is not in the shape this check reads: $($lines[0])" }
+          $planS = [double]$m.Groups[1].Value; $planD = [double]$m.Groups[2].Value
+          $solidS = [double]$m.Groups[3].Value; $solidD = [double]$m.Groups[4].Value
+          if (-not ($planD -lt $planS)) { throw ("a drag frame in the plan is not cheaper than a settled one: {0} ms against {1} ms" -f $planD, $planS) }
+          if (-not ($solidD -lt $solidS)) { throw ("a drag frame in the solid view is not cheaper than a settled one: {0} ms against {1} ms" -f $solidD, $solidS) }
+          Write-Host ("drag is cheaper than settled: plan {0:N1} vs {1:N1} ms, solid {2:N1} vs {3:N1} ms" -f $planD, $planS, $solidD, $solidS)
 
       - name: Upload the exe
         uses: actions/upload-artifact@v4

@@ -145,13 +145,27 @@ def main() -> int:
     if not os.path.exists(exe):
         print(f"error: no exe at {exe}", file=sys.stderr)
         return 2
+    # A third argument is a drawing to open through the same door the file dialog uses.
+    # With it, the demo is not used: the point of this frame is that a real open happened.
+    drawing = os.path.abspath(sys.argv[3]) if len(sys.argv) > 3 else ""
+    if drawing and not os.path.exists(drawing):
+        print(f"error: no drawing at {drawing}", file=sys.stderr)
+        return 2
 
     outdir = tempfile.mkdtemp(dir=os.environ.get("RUNNER_TEMP") or None)
     env = dict(os.environ)
     env["PROTO_SCREEN"] = "2"       # the Core page, which is otherwise a mouse-only screen
-    env["PROTO_CORE_DEMO"] = "1"    # the demo opens itself, marked as a demo, so there is a model
     env["PROTO_CORE_VIEW"] = view
     env["PROTO_OPAQUE"] = "1"
+    if drawing:
+        # PROTO_CORE_PATH calls core_open(), the function the Open button ends in: the same
+        # load path, past the dialog itself. The details layer is on because the journal and
+        # the frame counter live there, and this frame is meant to show both.
+        env["PROTO_CORE_PATH"] = drawing
+        env["PROTO_CORE_DETAILS"] = "1"
+        print("opening through PROTO_CORE_PATH:", drawing)
+    else:
+        env["PROTO_CORE_DEMO"] = "1"    # the demo opens itself, marked as a demo, so there is a model
 
     log = open(os.path.join(outdir, "app.log"), "wb")
     proc = subprocess.Popen([exe], env=env, stdout=log, stderr=log)
@@ -177,6 +191,19 @@ def main() -> int:
                           f"{len(window.getcolors(maxcolors=64) or [])} colour(s)")
         window.save(os.path.join(outdir, f"core-{view}-window.png"))
         ImageGrab.grab().save(os.path.join(outdir, f"core-{view}-desktop.png"))
+        if drawing:
+            # The journal the page keeps beside its data. An open that draws a picture but
+            # writes no row is the exact defect this check was written for, so it is read
+            # here rather than assumed from the picture.
+            data = env.get("CONTINUUM_DATA_DIR") or os.path.dirname(env.get("PROTO_SESSION", ""))
+            journal = os.path.join(data, "core-history.jsonl") if data else ""
+            rows = 0
+            if journal and os.path.exists(journal):
+                with open(journal, "r", encoding="utf-8", errors="replace") as handle:
+                    rows = sum(1 for line in handle if line.strip())
+            print("journal:", journal, "rows:", rows)
+            if rows < 1:
+                raise Failure(f"the page opened {os.path.basename(drawing)} and wrote no row to its journal ({journal}); a journal that draws empty is the failure this frame exists to catch")
     except Failure as error:
         proc.terminate()
         log.close()
