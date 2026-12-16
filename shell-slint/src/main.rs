@@ -810,9 +810,17 @@ slint::slint! {
         Rectangle {
             visible: root.screen == 0;
             x: root.col-x + (root.col-w - 520px) / 2;
-            y: parent.height - 96px;
-            width: 520px; height: 42px;
+            // Anchored at the bottom, so the pill grows upward and the line being typed never
+            // moves off the bottom of the window.
+            y: parent.height - 54px - self.height;
+            width: 520px;
+            // One line is 42px; it grows with the words up to three lines and stops there, and
+            // past that the field scrolls to keep the caret in view. The height comes from a
+            // mirror of the text with the field's own font and width, because a field cannot
+            // measure itself.
+            height: min(max(42px, measure.preferred-height + 20px), 108px);
             border-radius: 21px;
+            clip: true;
             background: #0c1016a8;
             border-width: 1px;
             // While the microphone is on, the pill carries the accent: the state is visible
@@ -821,6 +829,15 @@ slint::slint! {
             Rectangle {
                 x: 1px; y: 1px; width: parent.width - 2px; height: 1px;
                 background: @linear-gradient(90deg, #ffffff00 0%, #ffffff66 22%, #ffffff66 78%, #ffffff00 100%);
+            }
+            // The same words, in the same font, at the same width, drawn invisibly: this is
+            // what tells the pill how tall to be. A TextInput does not report its own height.
+            measure := Text {
+                x: 14px; y: 10px; width: parent.width - 80px;
+                text: root.draft;
+                wrap: word-wrap;
+                font-size: 12px;
+                opacity: 0;
             }
             Text {
                 // The placeholder while the field is empty, and the microphone's own state
@@ -836,9 +853,12 @@ slint::slint! {
             }
             // the microphone, inside the pill at its right end
             Rectangle {
-                x: parent.width - 34px; y: 9px; width: 24px; height: 24px;
+                x: parent.width - 34px; y: parent.height - 33px; width: 24px; height: 24px;
                 border-radius: 12px;
-                background: transparent;
+                // A press that shows nothing reads as a press that did not land. The control
+                // lightens under the pointer, darkens while it is held, and the pill's own
+                // border takes the accent the moment recording starts.
+                background: mic-area.pressed ? #ffffff2e : (mic-area.has-hover ? #ffffff17 : transparent);
                 // A microphone, drawn: the capsule, the cradle, the stem and the base.
                 // What was here before was a stem and a U, which read as a download arrow.
                 Path {
@@ -847,7 +867,7 @@ slint::slint! {
                     stroke: root.mic-on ? #ff8f8f : root.dim; stroke-width: 1.4px; fill: transparent;
                     commands: "M7 1 A2.5 2.5 0 0 1 9.5 3.5 V8 A2.5 2.5 0 0 1 4.5 8 V3.5 A2.5 2.5 0 0 1 7 1 Z M3 7.5 V8.5 A4 4 0 0 0 11 8.5 V7.5 M7 12.5 V14.2 M4.6 14.2 H9.4";
                 }
-                TouchArea { clicked => { root.mic(); } }
+                mic-area := TouchArea { clicked => { root.mic(); } }
             }
             // The level: four bars whose height is the peak of what the microphone is
             // hearing right now, measured on the capture thread and drawn here. They stand
@@ -857,7 +877,7 @@ slint::slint! {
                 visible: root.mic-on;
                 x: parent.width - 96px; width: 3px; border-radius: 2px;
                 height: 2px + 11px * root.mic-level;
-                y: 31px - self.height;
+                y: parent.height - 11px - self.height;
                 background: #ff8f8f;
                 animate height { duration: 90ms; }
             }
@@ -865,7 +885,7 @@ slint::slint! {
                 visible: root.mic-on;
                 x: parent.width - 89px; width: 3px; border-radius: 2px;
                 height: 2px + 7px * root.mic-level;
-                y: 31px - self.height;
+                y: parent.height - 11px - self.height;
                 background: #ff8f8f;
                 animate height { duration: 90ms; }
             }
@@ -873,7 +893,7 @@ slint::slint! {
                 visible: root.mic-on;
                 x: parent.width - 82px; width: 3px; border-radius: 2px;
                 height: 2px + 13px * root.mic-level;
-                y: 31px - self.height;
+                y: parent.height - 11px - self.height;
                 background: #ff8f8f;
                 animate height { duration: 90ms; }
             }
@@ -881,7 +901,7 @@ slint::slint! {
                 visible: root.mic-on;
                 x: parent.width - 75px; width: 3px; border-radius: 2px;
                 height: 2px + 6px * root.mic-level;
-                y: 31px - self.height;
+                y: parent.height - 11px - self.height;
                 background: #ff8f8f;
                 animate height { duration: 90ms; }
             }
@@ -889,12 +909,15 @@ slint::slint! {
             // puts the cursor where the press landed. The transparent field under a mirror
             // of itself was why typing here felt like nothing was happening.
             TextInput {
-                x: 14px; y: 10px; width: parent.width - 80px; height: 22px;
+                x: 14px; y: 10px; width: parent.width - 80px;
+                height: max(22px, parent.height - 20px);
                 text <=> root.draft;
                 color: root.ink;
                 font-size: 12px;
-                single-line: true;
+                wrap: word-wrap;
+                single-line: false;
                 horizontal-alignment: right;
+                vertical-alignment: top;
                 accepted => { root.send(root.draft); root.draft = ""; }
             }
         }
