@@ -2816,8 +2816,11 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_arena_status(line.into());
             }
             Err(why) => {
+                // A fixture that cannot be read is not a page with nothing on it: it is a
+                // step about to photograph an empty page. The process says so on stderr and
+                // exits non-zero, so the step fails at the load rather than at the frame.
                 eprintln!("{why}");
-                ui.set_arena_status(why.into());
+                std::process::exit(2);
             }
         }
     }
