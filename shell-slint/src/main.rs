@@ -303,6 +303,7 @@ slint::slint! {
         x: float,
         y: float,
         text: string,
+        w: float,
     }
 
     export component AppWindow inherits Window {
@@ -374,6 +375,7 @@ slint::slint! {
         in property <[CoreRow]> core-rows;
         in property <[CoreRow]> core-history;
         in property <[CoreRow]> core-detail-rows;
+        in property <[CoreRow]> core-dim-rows;
         in property <[CoreLabel]> core-labels;
         // A press, a drag or a release on the drawing. kind: 1 down, 2 move, 3 up.
         callback core_pointer(x: float, y: float, kind: int, button: int);
@@ -1472,9 +1474,11 @@ slint::slint! {
                     source: root.core-img; image-fit: fill;
                 }
                 for lab in root.core-labels : Text {
-                    // Wide enough for a room's name, its number and its area: at 80 px
-                    // "صالون 01 · 45.6 م²" elided to a word that read as another name.
-                    x: lab.x * 1px - 70px; y: lab.y * 1px - 8px; width: 140px;
+                    // The box follows the text: a fixed width cut a room's name, and a
+                    // bigger constant would cut the next longer name the same way.
+                    x: lab.x * 1px - (lab.w / 2) * 1px;
+                    y: lab.y * 1px - 8px;
+                    width: lab.w * 1px;
                     text: lab.text; color: #f2f4f8cc; font-size: 10px; horizontal-alignment: center; overflow: elide;
                 }
                 TouchArea {
@@ -1494,6 +1498,37 @@ slint::slint! {
                     scroll-event(e) => {
                         root.core_wheel(e.delta-y / 1px, e.modifiers.control);
                         return EventResult.accept;
+                    }
+                }
+            }
+
+            // The dimensions table: what the model actually measures, for the level the
+            // plan is drawn at. It is part of the details layer, so it appears with it.
+            if root.core-has-model && root.core-details && !root.core-3d && !root.core-profile && !root.core-clock : Rectangle {
+                x: root.col-x; y: parent.height - 176px; width: 392px; height: 152px;
+                border-radius: 12px; background: #101520f2; border-width: 1px; border-color: #ffffff24;
+                Text {
+                    x: 10px; y: 6px; width: parent.width - 20px;
+                    text: root.lang == "en" ? "dimensions · measured from the geometry" : "جدول الأبعاد · مقاسة من الرسم";
+                    color: #ffffffb0; font-size: 10px; horizontal-alignment: root.lang == "en" ? left : right;
+                }
+                ScrollView {
+                    x: 8px; y: 24px; width: parent.width - 16px; height: parent.height - 32px;
+                    VerticalLayout {
+                        spacing: 1px; alignment: start;
+                        for row in root.core-dim-rows : Rectangle {
+                            height: 22px;
+                            Text {
+                                x: 4px; y: 0; width: parent.width - 8px; height: 22px; vertical-alignment: center;
+                                text: row.a + "   " + row.b + (row.c == "" ? "" : "   " + row.c);
+                                color: #ffffffcc; font-size: 10px;
+                                horizontal-alignment: root.lang == "en" ? left : right; overflow: elide;
+                            }
+                        }
+                        if root.core-dim-rows.length == 0 : Text {
+                            text: root.lang == "en" ? "nothing measured on this level" : "مفيش مقاسات على المستوى ده";
+                            color: #ffffff7d; font-size: 10.5px; horizontal-alignment: center;
+                        }
                     }
                 }
             }
@@ -3105,6 +3140,13 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     ui.set_core_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
     let hist = core_rows(&c.history);
     ui.set_core_history(slint::ModelRc::new(slint::VecModel::from(hist)));
+    let dims = if c.details {
+        let rows = c.dimension_rows();
+        core_rows(&rows)
+    } else {
+        Vec::new()
+    };
+    ui.set_core_dim_rows(slint::ModelRc::new(slint::VecModel::from(dims)));
     let det = core_rows(&c.detail_rows());
     ui.set_core_detail_rows(slint::ModelRc::new(slint::VecModel::from(det)));
     ui.set_core_detail_open(c.picked.is_some() && !c.profile && !c.clock);
@@ -3117,7 +3159,7 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     let labels: Vec<CoreLabel> = c
         .labels
         .iter()
-        .map(|l| CoreLabel { x: l.x, y: l.y, text: l.text.clone().into() })
+        .map(|l| CoreLabel { x: l.x, y: l.y, text: l.text.clone().into(), w: l.w })
         .collect();
     ui.set_core_labels(slint::ModelRc::new(slint::VecModel::from(labels)));
     if let Some(f) = frame {
@@ -4720,13 +4762,14 @@ fn main() -> Result<(), slint::PlatformError> {
                 other => eprintln!("core view: '{other}' is neither plan nor 3d; the page stays on the plan"),
             }
         }
+        // The details layer is off by default, because detail is hidden until it is
+        // asked for: stairs, beams, the raft, the dimensions table. A frame that has to
+        // show the layer opens with it on.
+        if std::env::var("PROTO_CORE_DETAILS").is_ok() {
+            core_state.lock().unwrap().details = true;
+        }
     }
     // The details layer is off by default, because detail is hidden until it is asked
-    // for. A frame that has to show the layer opens with it on: the same flag the iced
-    // page read as PROTO_DETAILS. Wrap it in the frames feature with the other hooks.
-    if std::env::var("PROTO_CORE_DETAILS").is_ok() {
-        core_state.lock().unwrap().details = true;
-    }
     ui.show()?;
     // The acrylic backdrop: Windows only, best effort, and the window is unchanged if it
     // is refused. Retried for a few seconds because the window's handle does not exist

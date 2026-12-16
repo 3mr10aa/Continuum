@@ -4,9 +4,10 @@ version = "0.3.6"
 edition = "2021"
 
 [features]
-# Off by default. It compiles in the screenshot fixtures (PROTO_CORE_DEMO, PROTO_CORE_VIEW, and
-# on the other branches PROTO_CHAT_FIXTURE and the rest), which put a model on the page and choose
-# the view so a frame can be taken without a mouse. A release build without this feature carries
+# Off by default. It compiles in the screenshot fixtures (PROTO_CORE_DEMO, PROTO_CORE_VIEW,
+# PROTO_CORE_DETAILS, PROTO_CORE_PATH, and on the other branches PROTO_CHAT_FIXTURE and the rest),
+# which put a model on the page, open a real drawing, turn the detail layer on and choose the view
+# so a frame can be taken without a mouse. A release build without this feature carries
 # none of that code. The frame job builds with `--features frames`.
 frames = []
 

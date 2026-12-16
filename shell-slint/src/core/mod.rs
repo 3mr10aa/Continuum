@@ -472,6 +472,68 @@ impl Core {
         out
     }
 
+
+    /// The dimensions table: every element on the level the plan is drawn at, with the
+    /// measurements the model actually carries. Nothing here is read from a dimension
+    /// entity, because our reader does not read them yet; these are measured from the
+    /// geometry, and the table says so in its heading.
+    pub fn dimension_rows(&mut self) -> Vec<Row> {
+        self.row_ids.clear();
+        let Some(m) = &self.model else { return Vec::new() };
+        let level = self.plan_level.clone();
+        let mut out: Vec<Row> = Vec::new();
+        let m2 = |v: f32| v / 1000.0;
+        let mut push = |kind: &str, id: &str, text: String, note: String| {
+            out.push(Row { kind: 1, a: format!("{kind} {id}"), b: text, c: note, tint: 0 });
+        };
+        for w in m.walls.iter().filter(|w| w.level == level) {
+            let len = ((w.end[0] - w.start[0]).powi(2) + (w.end[1] - w.start[1]).powi(2)).sqrt();
+            push("حيطة", &w.id,
+                 format!("{:.2} × {:.2} × {:.2} م", m2(len), m2(w.thickness), m2(w.height)),
+                 "طول × سماكة × ارتفاع".to_string());
+        }
+        for c in m.columns.iter().filter(|c| c.level == level) {
+            push("عمود", &c.id,
+                 format!("{:.2} × {:.2} × {:.2} م", m2(c.width), m2(c.depth), m2(c.height)),
+                 "عرض × عمق × ارتفاع".to_string());
+        }
+        for o in m.openings.iter() {
+            let host = m.walls.iter().find(|w| w.id == o.host);
+            if host.map(|w| w.level != level).unwrap_or(true) {
+                continue;
+            }
+            push(if o.kind == "door" { "باب" } else { "شباك" }, &o.id,
+                 format!("{:.2} × {:.2} م", m2(o.width), m2(o.height)),
+                 format!("منسوب العتب {:.2} م", m2(o.sill)));
+        }
+        for r in m.rooms.iter().filter(|r| r.level == level) {
+            let a = geom::polygon_area(&r.boundary) / 1_000_000.0;
+            push("غرفة", &r.id, format!("{a:.2} م²"), if r.name.is_empty() { r.number.clone() } else { r.name.clone() });
+        }
+        for st in m.stairs.iter().filter(|s| s.level == level) {
+            let rise = if st.rise > 1.0 { st.rise } else { m.elevation(&st.to_level) - m.elevation(&st.level) };
+            push("سلم", &st.id,
+                 format!("{:.2} م ارتفاع · {} درجة", m2(rise.max(0.0)), st.steps),
+                 format!("نائمة {:.0} مم · قائمة {:.0} مم", st.tread, st.riser));
+        }
+        for b in m.beams.iter().filter(|b| b.level == level) {
+            let span = ((b.end[0] - b.start[0]).powi(2) + (b.end[1] - b.start[1]).powi(2)).sqrt();
+            push("كمرة", &b.id,
+                 format!("{:.2} × {:.2} × {:.2} م", m2(span), m2(b.width), m2(b.depth)),
+                 "بحر × عرض × عمق".to_string());
+        }
+        for f in m.foundations.iter().filter(|f| f.level == level) {
+            let (w, d) = ((f.boundary[2] - f.boundary[0]).abs(), (f.boundary[3] - f.boundary[1]).abs());
+            push("أساس", &f.id,
+                 format!("{:.2} × {:.2} × {:.2} م", m2(w), m2(d), m2(f.thickness)),
+                 "طول × عرض × سماكة".to_string());
+        }
+        for _ in &out {
+            self.row_ids.push(None);
+        }
+        out
+    }
+
     pub fn element(&self, id: &str) -> Option<&geom::ElementRec> {
         self.model.as_ref()?.elements.iter().find(|e| e.id == id)
     }

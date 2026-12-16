@@ -30,6 +30,9 @@ pub struct Label {
     pub y: f32,
     pub text: String,
     pub size: f32,
+    /// The width the text needs at its own size, so the box follows the words instead
+    /// of a constant that cuts the next longer name.
+    pub w: f32,
 }
 
 struct Buf {
@@ -314,12 +317,9 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
                 if !s.label.is_empty() && pts.len() > 2 {
                     let cx = pts.iter().map(|p| p[0]).sum::<f32>() / pts.len() as f32;
                     let cy = pts.iter().map(|p| p[1]).sum::<f32>() / pts.len() as f32;
-                    labels.push(Label {
-                        x: cx / SS as f32,
-                        y: cy / SS as f32,
-                        text: s.label.clone(),
-                        size: 10.0,
-                    });
+                    let text = s.label.clone();
+                    let w = text.chars().count() as f32 * 6.0 + 24.0;
+                    labels.push(Label { x: cx / SS as f32, y: cy / SS as f32, text, size: 10.0, w });
                 }
             }
             PlanKind::Door => {
