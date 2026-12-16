@@ -867,7 +867,7 @@ slint::slint! {
                     stroke: root.mic-on ? #ff8f8f : root.dim; stroke-width: 1.4px; fill: transparent;
                     commands: "M7 1 A2.5 2.5 0 0 1 9.5 3.5 V8 A2.5 2.5 0 0 1 4.5 8 V3.5 A2.5 2.5 0 0 1 7 1 Z M3 7.5 V8.5 A4 4 0 0 0 11 8.5 V7.5 M7 12.5 V14.2 M4.6 14.2 H9.4";
                 }
-                mic-area := TouchArea { clicked => { root.mic(); } }
+                mic-area := TouchArea { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px; clicked => { root.mic(); } }
             }
             // The level: four bars whose height is the peak of what the microphone is
             // hearing right now, measured on the capture thread and drawn here. They stand
@@ -928,12 +928,15 @@ slint::slint! {
             y: parent.height - 96px;
             width: 42px; height: 42px;
             border-radius: 21px;
-            background: #0c101680;
+            // The same two states the microphone has, and a hit area three pixels larger than
+            // the circle on every side: a control that is only exactly as big as it looks is a
+            // control that misses when a thumb lands a little wide.
+            background: plus-area.pressed ? #ffffff2e : (plus-area.has-hover ? #ffffff17 : #0c101680);
             border-width: 1px; border-color: #ffffff1f;
             Text { x: 0; y: 9px; width: parent.width; text: "＋"; color: root.dim; font-size: 16px; horizontal-alignment: center; }
             // The button that was a picture until now: it opens the system's own file
             // dialog, which is the only way to name a file without typing its path.
-            TouchArea { clicked => { root.attach-pick(); } }
+            plus-area := TouchArea { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px; clicked => { root.attach-pick(); } }
         }
 
         // The files waiting for the next message: one line above the input, each with its
