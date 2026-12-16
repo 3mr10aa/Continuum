@@ -167,6 +167,9 @@ slint::slint! {
     }
 
     export struct Msg {
+        // Where this row sits in the transcript. A repeated element cannot carry an id, so
+        // the row carries its own position: that is what copy, retry and edit act on.
+        seq: int,
         mine: bool,
         text: string,
         model: string,
@@ -406,6 +409,10 @@ slint::slint! {
         property <string> app-name: root.lang == "en" ? "Continuum" : "كونتينيوم";
 
         in-out property <string> draft;
+        // The one-line answer to "was it copied", shown under the conversation and cleared a
+        // moment later. A control that does something without saying so is a control a person
+        // presses twice.
+        in-out property <string> copy-note;
         in-out property <int> screen: 0;
         in property <[Card]> cards;
         // The judge's panel and the page's own header, all of it read from the run the
@@ -492,6 +499,10 @@ slint::slint! {
         in-out property <string> arena-words: "شغل الموافقة تلقائي";
         callback arena_grant(string);
         callback send(string);
+        callback msg_copy(string);
+        callback msg_retry(int);
+        callback msg_edit(int);
+        callback copy_all();
         // The files waiting for the next message, and the two ways one arrives: the
         // system dialog behind the + , and a file dropped on the window.
         in-out property <[Chip]> chips;
@@ -827,6 +838,49 @@ slint::slint! {
                             color: root.dim; font-size: 10px;
                             horizontal-alignment: root.is-rtl ? right : left;
                         }
+                        // The controls under the message, on the side the message is on and
+                        // always drawn. They used to not exist at all; a control revealed by
+                        // hover is one a person does not know is there.
+                        HorizontalLayout {
+                            alignment: m.mine ? end : start;
+                            spacing: 6px;
+                            Rectangle {
+                                width: 76px; height: 24px; border-radius: 12px;
+                                background: cp.pressed ? #ffffff26 : (cp.has-hover ? #ffffff1a : #ffffff0d);
+                                border-width: 1px; border-color: cp.has-hover ? #ffffff33 : #ffffff1a;
+                                animate background { duration: 120ms; }
+                                Text {
+                                    width: parent.width; height: parent.height;
+                                    vertical-alignment: center; horizontal-alignment: center;
+                                    text: root.lang == "en" ? "Copy" : "نسخ"; color: root.dim; font-size: 10.5px;
+                                }
+                                cp := TouchArea { clicked => { root.msg_copy(m.text); } }
+                            }
+                            if m.mine : Rectangle {
+                                width: 76px; height: 24px; border-radius: 12px;
+                                background: ed.pressed ? #ffffff26 : (ed.has-hover ? #ffffff1a : #ffffff0d);
+                                border-width: 1px; border-color: ed.has-hover ? #ffffff33 : #ffffff1a;
+                                animate background { duration: 120ms; }
+                                Text {
+                                    width: parent.width; height: parent.height;
+                                    vertical-alignment: center; horizontal-alignment: center;
+                                    text: root.lang == "en" ? "Edit" : "تعديل"; color: root.dim; font-size: 10.5px;
+                                }
+                                ed := TouchArea { clicked => { root.msg_edit(m.seq); } }
+                            }
+                            if !m.mine : Rectangle {
+                                width: 76px; height: 24px; border-radius: 12px;
+                                background: rt.pressed ? #ffffff26 : (rt.has-hover ? #ffffff1a : #ffffff0d);
+                                border-width: 1px; border-color: rt.has-hover ? #ffffff33 : #ffffff1a;
+                                animate background { duration: 120ms; }
+                                Text {
+                                    width: parent.width; height: parent.height;
+                                    vertical-alignment: center; horizontal-alignment: center;
+                                    text: root.lang == "en" ? "Retry" : "إعادة"; color: root.dim; font-size: 10.5px;
+                                }
+                                rt := TouchArea { clicked => { root.msg_retry(m.seq); } }
+                            }
+                        }
                     }
                 }
                 if root.pending != "" : Rectangle {
@@ -851,8 +905,38 @@ slint::slint! {
             horizontal-alignment: center;
         }
 
+        // ---- under the whole conversation: one control for all of it, and the line that
+        // says the last thing that happened. It sits above the composer, so it is in reach
+        // without scrolling to the end of the transcript.
+        if root.screen == 0 && !root.menu-open && root.messages.length > 0 : Rectangle {
+            x: root.col-x + (root.col-w - 520px) / 2;
+            y: composer.y - 30px;
+            width: 520px; height: 24px;
+            background: transparent;
+            Rectangle {
+                x: root.is-rtl ? parent.width - 150px : 0px; y: 0;
+                width: 150px; height: 24px; border-radius: 12px;
+                background: ca.pressed ? #ffffff26 : (ca.has-hover ? #ffffff1a : #ffffff0d);
+                border-width: 1px; border-color: ca.has-hover ? #ffffff33 : #ffffff1a;
+                animate background { duration: 120ms; }
+                Text {
+                    width: parent.width; height: parent.height;
+                    vertical-alignment: center; horizontal-alignment: center;
+                    text: root.lang == "en" ? "Copy conversation" : "انسخ المحادثة";
+                    color: root.dim; font-size: 10.5px;
+                }
+                ca := TouchArea { clicked => { root.copy_all(); } }
+            }
+            if root.copy-note != "" : Text {
+                x: root.is-rtl ? 0px : 158px; y: 0; width: 200px; height: 24px;
+                vertical-alignment: center;
+                text: root.copy-note; color: root.dim; font-size: 10.5px;
+                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+            }
+        }
+
         // ---- the input: small, inside the column, mic inside, plus outside ----
-        Rectangle {
+        composer := Rectangle {
             visible: root.screen == 0;
             x: root.col-x + (root.col-w - 520px) / 2;
             // Anchored at the bottom, so the pill grows upward and the line being typed never
@@ -3919,6 +4003,117 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+    // ---- the controls under a message, and the one under the whole conversation ----
+    //
+    // Copy takes the words as they are. Retry and edit work on the row's own position: the
+    // question is the nearest of the person's messages at or above that row, and everything
+    // from the question onward is removed before it is asked again. That is what makes the
+    // answer replace the old one instead of piling a second one under it.
+    let note_timer = std::rc::Rc::new(slint::Timer::default());
+    {
+        let ui_weak = ui.as_weak();
+        let note_timer = note_timer.clone();
+        ui.on_msg_copy(move |text: slint::SharedString| {
+            let said = if clip::copy(&text.to_string()) {
+                trf("اتنسخ".to_string(), "copied".to_string())
+            } else {
+                trf("مش قادر أوصل للـ clipboard".to_string(), "could not reach the clipboard".to_string())
+            };
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_copy_note(said.into());
+            }
+            let ui_next = ui_weak.clone();
+            note_timer.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(1400), move || {
+                if let Some(ui) = ui_next.upgrade() {
+                    ui.set_copy_note("".into());
+                }
+            });
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let note_timer = note_timer.clone();
+        ui.on_copy_all(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let rows = ui.get_messages();
+            let Some(vm) = rows.as_any().downcast_ref::<slint::VecModel<Msg>>() else { return };
+            let mut out = String::new();
+            for i in 0..vm.row_count() {
+                let Some(r) = vm.row_data(i) else { continue };
+                if !out.is_empty() {
+                    out.push_str("\n\n");
+                }
+                out.push_str(&r.text);
+            }
+            let said = if out.is_empty() {
+                trf("مفيش كلام في المحادثة.".to_string(), "the conversation is empty.".to_string())
+            } else if clip::copy(&out) {
+                trf(format!("اتنسخت المحادثة ({} رسالة)", vm.row_count()),
+                    format!("copied the conversation ({} messages)", vm.row_count()))
+            } else {
+                trf("مش قادر أوصل للـ clipboard".to_string(), "could not reach the clipboard".to_string())
+            };
+            ui.set_copy_note(said.into());
+            let ui_next = ui.as_weak();
+            note_timer.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(1800), move || {
+                if let Some(ui) = ui_next.upgrade() {
+                    ui.set_copy_note("".into());
+                }
+            });
+        });
+    }
+    // The question a row belongs to: the nearest of the person's messages at or above it.
+    fn question_at(vm: &slint::VecModel<Msg>, seq: i32) -> Option<(i32, String)> {
+        let n = vm.row_count() as i32;
+        let start = seq.min(n - 1);
+        for i in (0..=start).rev() {
+            if let Some(r) = vm.row_data(i as usize) {
+                if r.mine {
+                    return Some((i, r.text.to_string()));
+                }
+            }
+        }
+        None
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_msg_retry(move |seq: i32| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let rows = ui.get_messages();
+            let Some(vm) = rows.as_any().downcast_ref::<slint::VecModel<Msg>>() else { return };
+            let Some((at, question)) = question_at(vm, seq) else {
+                ui.set_copy_note(trf("مفيش سؤال تحت الرسالة دي.".to_string(),
+                                     "there is no question above this reply.".to_string()).into());
+                return;
+            };
+            // Everything from the question onward goes: the question is asked again, so the
+            // answer that follows it is the new one and not a second one under the old.
+            while vm.row_count() as i32 > at {
+                vm.remove((vm.row_count() - 1) as usize);
+            }
+            ui.set_copy_note(trf("بسأل تاني…".to_string(), "asking again…".to_string()).into());
+            ui.invoke_send(question.into());
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_msg_edit(move |seq: i32| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let rows = ui.get_messages();
+            let Some(vm) = rows.as_any().downcast_ref::<slint::VecModel<Msg>>() else { return };
+            let Some((at, question)) = question_at(vm, seq) else { return };
+            while vm.row_count() as i32 > at {
+                vm.remove((vm.row_count() - 1) as usize);
+            }
+            // The words go back into the field with the cursor's place, and the question is
+            // gone from the transcript: pressing send writes it again, edited. Nothing is
+            // sent until the person presses send.
+            ui.set_draft(question.into());
+            ui.set_copy_note(trf("عدّل كلامك واضغط إرسال.".to_string(),
+                                 "edit the words, then press send.".to_string()).into());
+        });
+    }
+
     let (tx, rx) = mpsc::channel::<(String, String, u32, String, String)>();
     let ui_weak = ui.as_weak();
     // The files waiting for the next message. They live on the UI thread; the dialog
@@ -3937,7 +4132,8 @@ fn main() -> Result<(), slint::PlatformError> {
         // sent and then forgotten: the model received the picture and the transcript drew
         // the words alone, which is why an attached photo looked like it never arrived.
         let pics = pics_of(&going);
-        rows_for_send.push(Msg { mine: true, text: t.clone().into(), model: "".into(), tokens: 0, note: "".into(),
+        let seq = rows_for_send.row_count() as i32;
+        rows_for_send.push(Msg { seq, mine: true, text: t.clone().into(), model: "".into(), tokens: 0, note: "".into(),
                                  image: "".into(), picture: slint::Image::default(),
                                  rows: rows_of(&t),
                                  pics: std::rc::Rc::new(slint::VecModel::from(pics)).into() });
@@ -4094,6 +4290,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     let rows = ui.get_messages();
                     if let Some(vm) = rows.as_any().downcast_ref::<slint::VecModel<Msg>>() {
                         vm.push(Msg {
+                            seq: vm.row_count() as i32,
                             mine: false,
                             text: text.clone().into(),
                             model: model.clone().into(),
@@ -5501,6 +5698,7 @@ fn seed_chat(rows: &std::rc::Rc<slint::VecModel<Msg>>, v: &serde_json::Value) ->
                      p.name, p.kind, p.path, p.thumb.size().width, p.thumb.size().height);
         }
         rows.push(Msg {
+            seq: n as i32,
             mine,
             text: text.into(),
             model: m.get("model").and_then(|x| x.as_str()).unwrap_or("").into(),
