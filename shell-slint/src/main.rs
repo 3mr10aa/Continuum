@@ -418,6 +418,7 @@ slint::slint! {
         callback ui_pick(string);
         callback lang_pick(string);
         in-out property <string> arena-draft;
+        in-out property <string> judge-draft;
         in-out property <string> arena-words: "شغل الموافقة تلقائي";
         callback arena_grant(string);
         callback send(string);
@@ -436,6 +437,8 @@ slint::slint! {
         callback arena_run(string);
         callback arena_run_all(string);
         callback arena_swap();
+        // Put the question to one model: the card that was pressed.
+        callback arena_ask_one(int, string);
         callback arena_approve();
         // The workspace: the files in the projects folder, as the folder itself has them.
         in-out property <[WRow]> workspace-rows;
@@ -1489,15 +1492,23 @@ slint::slint! {
                     TouchArea { clicked => { if (root.arena-can-approve) { root.arena-approve(); } } }
                 }
 
-                // The judge's field, with the microphone inside it.
+                // Asking again: a real field, so another question can be put to the arena
+                // without going back to the capsule. Pressing enter sends it as a new round.
                 Rectangle {
                     x: 12px; y: parent.height - 48px; width: parent.width - 24px; height: 32px;
                     border-radius: 16px; background: #ffffff0d;
                     border-width: 1px; border-color: #ffffff1f;
-                    Text {
+                    if root.judge-draft == "" : Text {
                         x: 34px; y: 8px; width: parent.width - 44px;
-                        text: root.lang == "en" ? "ask the judge…" : "اسأل الحكم…";
+                        text: root.lang == "en" ? "ask again…" : "اسأل تاني…";
                         color: root.dim; font-size: 10px; horizontal-alignment: right;
+                    }
+                    TextInput {
+                        x: 34px; y: 6px; width: parent.width - 44px; height: 20px;
+                        text <=> root.judge-draft;
+                        color: root.ink; font-size: 10px; single-line: true;
+                        horizontal-alignment: right;
+                        accepted => { root.arena-run(root.judge-draft); root.judge-draft = ""; }
                     }
                     Rectangle {
                         x: parent.width - 28px; y: 6px; width: 20px; height: 20px;
@@ -1573,6 +1584,9 @@ slint::slint! {
                         text: card.verdict; color: #ffffff6b; font-size: 9px;
                         horizontal-alignment: right; overflow: elide;
                     }
+                    // A press puts the question in the capsule to this model alone, so the
+                    // judge can single one out rather than only compare all of them.
+                    TouchArea { clicked => { root.arena-ask-one(i, root.arena-draft); } }
                 }
             }
 
@@ -2973,6 +2987,52 @@ fn main() -> Result<(), slint::PlatformError> {
             start_round(ui_weak_all.clone(), run_id_all.clone(), all_all.clone(), page_all.clone(),
                         round_all.clone(), need_all.clone(), question, true);
         });
+        // One model, one question: the card that was pressed answers it.
+        {
+            let ui_weak = ui.as_weak();
+            let all = all_cards.clone();
+            let page = page.clone();
+            ui.on_arena_ask_one(move |index: i32, q: slint::SharedString| {
+                let question = q.to_string();
+                if question.trim().is_empty() {
+                    if let Some(ui) = ui_weak.upgrade() {
+                        ui.set_arena_status(trf("اكتب السؤال في الكبسولة الأول، وبعدها اضغط الكارت.".to_string(),
+                                                "Write the question in the capsule first, then press the card.".to_string()).into());
+                    }
+                    return;
+                }
+                let second = page.load(std::sync::atomic::Ordering::Relaxed);
+                let slot = card_slot(index, second);
+                let name = match all.lock() {
+                    Ok(held) => held.get(slot).map(|c| c.name.to_string()).unwrap_or_default(),
+                    Err(_) => String::new(),
+                };
+                if name.is_empty() {
+                    return;
+                }
+                let all = all.clone();
+                let page = page.clone();
+                off(ui_weak.clone(), move || ask_one(&question, &name), move |ui, res| {
+                    match res {
+                        Ok((output, error)) => {
+                            if let Ok(mut held) = all.lock() {
+                                if let Some(card) = held.get_mut(slot) {
+                                    card.output = output.into();
+                                    card.error = error.into();
+                                    card.meta = tr("سؤال للموديل ده لوحده", "asked on its own").into();
+                                }
+                                let cards = held.clone();
+                                push_page(ui, &cards, page.load(std::sync::atomic::Ordering::Relaxed));
+                            }
+                        }
+                        Err(why) => {
+                            ui.set_arena_status(trf(format!("مش قادر أسأل الموديل ده: {why}"),
+                                                    format!("cannot ask that model: {why}")).into());
+                        }
+                    }
+                });
+            });
+        }
         // The swap: a view over the run that already exists, so nothing given is lost.
         {
             let ui_weak = ui.as_weak();
@@ -3989,7 +4049,7 @@ fn arena_view(run: &serde_json::Value) -> ArenaView {
                 error: error.into(),
                 badge: letter.into(),
                 tone: i as i32,
-                order: digits(&format!("{}", total.saturating_sub(i))).into(),
+                order: digits(&format!("{}", i + 1)).into(),
                 meta: meta.into(),
                 verdict: match avg {
                     Some(v) => format!("{} {:.1}", tr("الحكم:", "verdict:"), v),
@@ -4014,8 +4074,17 @@ fn arena_view(run: &serde_json::Value) -> ArenaView {
     let counts = format!("{} {} · {} {}",
                          digits(&format!("{n}")), tr("إجابات", "answers"),
                          digits(&format!("{rounds}")), tr("جولات", "rounds"));
+    // Where each model sits in this run, as a number the judge and the page both use.
+    let order: Vec<String> = run.get("models").and_then(|x| x.as_array()).cloned().unwrap_or_default()
+        .iter().map(|m| m.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string()).collect();
+    let number_of = |name: &str| -> String {
+        match order.iter().position(|m| m == name) {
+            Some(i) => digits(&format!("{}", i + 1)),
+            None => "—".to_string(),
+        }
+    };
     ArenaView {
-        scores: score_rows(&table),
+        scores: score_rows(&table, &number_of),
         head: counts.clone(),
         judge_state: if reasons.trim().is_empty() { tr("لسه", "nothing yet") } else { tr("موجود", "present") }.to_string(),
         judge_head: format!("{counts}:"),
@@ -4024,7 +4093,7 @@ fn arena_view(run: &serde_json::Value) -> ArenaView {
                "The judge compares the answers and gives its reasons. With no clear reason, it says so and names no winner.").to_string()
         } else { reasons.to_string() },
         judge_winner: if winner.trim().is_empty() { String::new() }
-            else { format!("{}: {}", tr("الأقرب للفوز", "closest to winning"), winner) },
+            else { format!("{}: {}", tr("الأقرب للفوز", "closest to winning"), number_of(winner)) },
         // The verdict is offered only while a run is waiting for it.
         can_approve: n > 0 && status == "awaiting_approval",
         verdict_real: !fell_back,
@@ -4152,13 +4221,15 @@ fn arena_fixture() -> Option<(String, Result<serde_json::Value, String>)> {
 
 /// The judge's table, in the engine's own ranking order: the review average decides,
 /// and a row with no average yet sits after the ones that have one.
-fn score_rows(table: &[serde_json::Value]) -> Vec<ScoreRow> {
+fn score_rows(table: &[serde_json::Value], number_of: &dyn Fn(&str) -> String) -> Vec<ScoreRow> {
     let mut rows: Vec<(f64, ScoreRow)> = table.iter().map(|r| {
-        let name = r.get("model").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let name = r.get("model").and_then(|x| x.as_str()).unwrap_or("");
         let avg = r.get("review_average").and_then(|x| x.as_f64());
         let got = r.get("reviews_received").and_then(|x| x.as_i64()).unwrap_or(0);
         (avg.unwrap_or(-1.0), ScoreRow {
-            name: name.into(),
+            // The number of the answer, not the name of the model: this is the judge's own
+            // view of the run, and the judge never learns which model wrote an answer.
+            name: number_of(name).into(),
             avg: match avg { Some(v) => format!("{v:.1}"), None => tr("—", "—").to_string() }.into(),
             got: digits(&format!("{got}")).into(),
         })
@@ -4561,6 +4632,13 @@ fn push_page(ui: &AppWindow, all: &[Card], second: bool) {
     set_cards(ui, page_slice(all, second));
 }
 
+/// Which card a press landed on: the one in front, or the one behind the swap. The page
+/// shows four at a time, so a press on the first card of the second row is the fifth card
+/// of the run, not the first.
+fn card_slot(index: i32, second: bool) -> usize {
+    index.max(0) as usize + if second { 4 } else { 0 }
+}
+
 /// The four that are in front: the first four, or the ones behind them. Never more than
 /// four on the page, and never a card that was not run.
 fn page_slice(all: &[Card], second: bool) -> Vec<Card> {
@@ -4642,6 +4720,27 @@ fn start_round(ui_weak: slint::Weak<AppWindow>, run_id: std::sync::Arc<std::sync
         round.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         ui.set_arena_status(line.into());
     });
+}
+
+/// One question to one model, for the card that was pressed. Not an arena run: a single
+/// answer, in the card it belongs to, so the judge can single a model out instead of only
+/// comparing the whole set.
+fn ask_one(question: &str, name: &str) -> Result<(String, String), String> {
+    let spec = contestants(8).into_iter()
+        .find(|m| m.get("name").and_then(|x| x.as_str()) == Some(name))
+        .ok_or_else(|| tr("الموديل ده مش في قايمة المحرّك دلوقتي", "that model is not in the engine's list now").to_string())?;
+    let body = serde_json::json!({ "request": question, "models": [spec],
+                                   "messages": [{ "role": "user", "content": question }] });
+    let (code, v) = http("POST", "/v1/runs", Some(&body))?;
+    if code != 200 {
+        let why = v.as_ref().and_then(|x| x.get("error")).and_then(|e| e.get("message"))
+            .and_then(|x| x.as_str()).unwrap_or("").to_string();
+        return Err(if why.is_empty() { format!("({code})") } else { format!("{why} ({code})") });
+    }
+    let m = v.as_ref().and_then(|x| x.get("run")).and_then(|r| r.get("models"))
+        .and_then(|x| x.as_array()).and_then(|a| a.first()).cloned().unwrap_or_default();
+    Ok((m.get("output").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        m.get("error").and_then(|x| x.as_str()).unwrap_or("").to_string()))
 }
 
 fn ask_arena(question: &str, models: Vec<serde_json::Value>) -> Result<(u16, Option<serde_json::Value>, String), String> {
@@ -5282,6 +5381,32 @@ mod arena_round_tests {
         let mut sorted = names(&turn_order(list, 5));
         sorted.sort();
         assert_eq!(sorted, ["m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8"]);
+    }
+
+    #[test]
+    fn a_press_on_a_card_asks_the_model_whose_card_it_is() {
+        assert_eq!(card_slot(0, false), 0);
+        assert_eq!(card_slot(3, false), 3);
+        assert_eq!(card_slot(0, true), 4, "the first card behind the swap is the fifth model");
+        assert_eq!(card_slot(3, true), 7);
+        assert_eq!(card_slot(-1, false), 0, "a press that arrives out of range does not panic");
+    }
+
+    #[test]
+    fn the_judge_view_numbers_the_answers_and_never_names_the_models() {
+        let run = serde_json::json!({
+            "run_id": "run-3", "status": "awaiting_approval",
+            "models": [{"name": "P1/a", "output": "one", "error": ""},
+                       {"name": "P2/b", "output": "two", "error": ""}],
+            "table": [{"model": "P1/a", "review_average": 9.0, "reviews_received": 4},
+                      {"model": "P2/b", "review_average": 6.5, "reviews_received": 4}],
+            "arena": {"calls": 6, "judge": {"winner": "P1/a", "reasons": "واضحة."}}
+        });
+        let v = arena_view(&run);
+        let names: Vec<String> = v.scores.iter().map(|r| r.name.to_string()).collect();
+        assert_eq!(names, ["١", "٢"], "the table is numbers, in the judge's own order");
+        assert!(v.judge_winner.contains("١"), "{}", v.judge_winner);
+        assert!(!v.judge_winner.contains("P1/a"), "{}", v.judge_winner);
     }
 
     #[test]
