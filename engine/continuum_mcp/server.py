@@ -116,7 +116,7 @@ def create_mcp_server():
     from .agent.registry import ToolRegistry, ToolSpec
     from .agent.orchestrator import AgentOrchestrator
     from .agent.local_model import LocalModelAgent
-    from .agent.mutations import APPROVAL_SCOPE, NOT_OFFERED_TO_CLIENTS, require_approval
+    from .agent.mutations import APPROVAL_SCOPE, NOT_OFFERED_TO_CLIENTS, require_approval, claim_once, settle_once
 
     runtime:dict[str,Any]={}
 
@@ -178,6 +178,13 @@ def create_mcp_server():
         if "keys" not in runtime:
             runtime["keys"]=ProviderKeyStore(settings.key_store_dir, allow_plaintext=settings.allow_plaintext_keys)
         return runtime["keys"]
+
+    def idempotency():
+        """The ledger that makes one action once, beside the run log."""
+        if "idem" not in runtime:
+            from .security.idempotency import Ledger
+            runtime["idem"]=Ledger(settings.data_dir/"idempotency.jsonl")
+        return runtime["idem"]
 
     def run_log()->RunLog:
         if "runlog" not in runtime: runtime["runlog"]=RunLog(settings.run_log_dir)
@@ -246,6 +253,11 @@ def create_mcp_server():
     @mcp.tool()
     def model_call(provider:str,base_url:str,model:str,messages:list[dict[str,Any]],purpose:str="",keyless:bool=False, ticket:str="", answers:dict[str,Any]|None=None)->dict[str,Any]:
         """Inputs: provider, OpenAI-compatible base URL, model, messages, keyless flag; output: reply text plus latency and token usage; limit: the key is read from the local store and never returned."""
+        claimed = claim_once("model_call", {"provider": provider, "base_url": base_url,
+                                            "model": model, "messages": messages,
+                                            "purpose": purpose}, ledger=idempotency())
+        if "replay" in claimed:
+            return claimed["replay"]
         blocked = ask_or_continue(
             "model_call",
             {"model": model},
@@ -255,7 +267,13 @@ def create_mcp_server():
         if blocked is not None:
             return blocked
         permissions().require("automation.model_call")
-        return model_caller().call(provider=provider,base_url=base_url,model=model,messages=messages,purpose=purpose,keyless=keyless)
+        try:
+            result = model_caller().call(provider=provider,base_url=base_url,model=model,messages=messages,purpose=purpose,keyless=keyless)
+        except Exception as exc:
+            settle_once(claimed["claim"], error=str(exc), ledger=idempotency())
+            raise
+        settle_once(claimed["claim"], result=result, ledger=idempotency())
+        return result
 
     def _specs(models:list[dict[str,Any]])->list[ModelSpec]:
         return [ModelSpec(m["name"],m["provider"],m["base_url"],m["model"],bool(m.get("keyless",False))) for m in models]
@@ -300,6 +318,11 @@ def create_mcp_server():
     @mcp.tool()
     def arena_run(models:list[dict[str,Any]],messages:list[dict[str,Any]],purpose:str="",blinded:bool=True,batched:bool=True, ticket:str="", answers:dict[str,Any]|None=None)->dict[str,Any]:
         """Inputs: exactly 3 or 5 models, messages, purpose, blinded and batched flags; output: every raw output with start/finish/latency, every review with reviewer, target, score, strengths and weaknesses, the judge's winner and reasons, and one final table - status awaiting_approval; limit: never executes, run_approve is the only path that does."""
+        claimed = claim_once("arena_run", {"models": models, "messages": messages,
+                                           "purpose": purpose, "blinded": blinded,
+                                           "batched": batched}, ledger=idempotency())
+        if "replay" in claimed:
+            return claimed["replay"]
         blocked = ask_or_continue(
             "arena_run",
             {"models": models},
@@ -308,7 +331,13 @@ def create_mcp_server():
             ticket=ticket, answers=answers, gate=permissions())
         if blocked is not None:
             return blocked
-        return Arena(panel()).run(_specs(models),messages,purpose,blinded=blinded,batched=batched)
+        try:
+            result = Arena(panel()).run(_specs(models),messages,purpose,blinded=blinded,batched=batched)
+        except Exception as exc:
+            settle_once(claimed["claim"], error=str(exc), ledger=idempotency())
+            raise
+        settle_once(claimed["claim"], result=result, ledger=idempotency())
+        return result
 
     @mcp.tool()
     def run_approve(run_id:str, ticket:str="", answers:dict[str,Any]|None=None)->dict[str,Any]:

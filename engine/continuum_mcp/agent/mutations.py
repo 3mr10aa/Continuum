@@ -63,3 +63,32 @@ def require_approval(name: str, *, gate, chat_id: str | None = None) -> None:
             gate.runlog.append({"event": "approval_required", "tool": name,
                                 "scope": APPROVAL_SCOPE, "chat_id": chat_id})
         raise
+
+
+# ---- one action, once -------------------------------------------------------------
+
+def claim_once(name: str, args: dict, *, ledger) -> dict:
+    """Take this exact action, or say what is already known about it.
+
+    Returns {"replay": <result to return>} when the action has already finished,
+    {"claim": <the open claim>} when the caller should run it and settle afterwards.
+    Raises InFlight when the same call is running right now: that is the case that charges
+    twice, so it is a refusal with a named cause, not a second run.
+    """
+    from ..security.idempotency import InFlight
+
+    state = ledger.claim(name, args)
+    if state["state"] == "done":
+        return {"replay": {**(state.get("result") or {}),
+                           "repeated": True,
+                           "original_finished_at": state.get("finished_at")}}
+    if state["state"] == "in_flight":
+        raise InFlight(
+            f"this exact {name} call started at {state['started_at']} and has not finished; "
+            "it will not run twice")
+    return {"claim": state}
+
+
+def settle_once(claim: dict, result=None, error: str = "", *, ledger) -> None:
+    """Write down how the action ended, so a later caller gets the same answer."""
+    ledger.settle(claim["key"], result=result, error=error)
