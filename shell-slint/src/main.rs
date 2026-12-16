@@ -4931,6 +4931,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let beat = std::rc::Rc::new(slint::Timer::default());
             let waiting_in = waiting.clone();
             let beat_in = beat.clone();
+            let ui_in = ui_weak.clone();
             ui.on_avatar_tap(move || {
                 // A second press inside 300 ms is a double press, and a double press is the
                 // chooser. One press opens the picture. The timer is the whole state machine:
@@ -4938,10 +4939,14 @@ fn main() -> Result<(), slint::PlatformError> {
                 if waiting_in.replace(true) {
                     beat_in.stop();
                     waiting_in.set(false);
-                    ui.invoke_avatar_pick();
+                    // Through the weak handle: the strong one belongs to the window, and a
+                    // closure that captured it would keep the window alive from inside it.
+                    if let Some(ui) = ui_in.upgrade() {
+                        ui.invoke_avatar_pick();
+                    }
                     return;
                 }
-                let ui_weak = ui.as_weak();
+                let ui_weak = ui_in.clone();
                 let waiting_out = waiting_in.clone();
                 beat_in.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(300), move || {
                     waiting_out.set(false);
