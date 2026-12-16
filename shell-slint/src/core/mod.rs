@@ -1025,4 +1025,47 @@ mod tests {
         assert!(fresh.history[0].a.contains("مفيش قراءات"));
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// A person clicking around writes nothing: the demo is not a read of a file, so it
+    /// puts no line in the journal and does not even create the file.
+    #[test]
+    fn a_demo_writes_no_journal_line() {
+        let mut c = Core::default();
+        c.load_demo().unwrap();
+        let dir = std::env::temp_dir().join(format!("core-journal-demo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("core-history.jsonl");
+        assert!(c.journal_note_to(&file).is_none(), "a demo is not a read");
+        assert!(!file.exists(), "and it does not create the file either");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The cap is on the read, not on the file: every read stays in the journal, and the
+    /// clock tab shows the newest fifty of this model's own, newest first.
+    #[test]
+    fn the_clock_tab_reads_the_newest_fifty_of_sixty() {
+        let dir = std::env::temp_dir().join(format!("core-journal-cap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("core-history.jsonl");
+        let mut text = String::new();
+        for i in 1..=60 {
+            text.push_str(&format!(
+                "{{\"at\":\"2026-12-16T18:{:02}:00Z\",\"name\":\"خطة\",\"path\":\"/tmp/p.dxf\",\"elements\":{}}}\n",
+                i % 60, i
+            ));
+        }
+        std::fs::write(&file, &text).unwrap();
+        let mut c = Core::default();
+        let value: serde_json::Value = serde_json::from_str(DEMO_JSON).unwrap();
+        c.load_value(&value, "خطة", "/tmp/p.dxf", false).unwrap();
+        c.journal_load_from(&file);
+        assert_eq!(c.history.len(), 50, "the newest fifty, no more");
+        assert_eq!(c.history[0].c, "60 عنصر", "newest first");
+        assert_eq!(c.history[49].c, "11 عنصر", "and the fiftieth back is the eleventh read");
+        // The file itself is untouched: the cap is a read cap, not a pruner.
+        let kept = std::fs::read_to_string(&file).unwrap().lines().count();
+        assert_eq!(kept, 60, "every line the journal wrote is still there");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
