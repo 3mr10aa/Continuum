@@ -23,6 +23,13 @@ name: build-windows
 on:
   workflow_dispatch:
     inputs:
+      slim:
+        # On for the trial that has to travel over a phone connection: the same build as the
+        # full one, minus the 574 MB voice model. The app already says in Arabic that voice
+        # needs the model and is not available without it, so a slim build is not silent.
+        description: "Build without the bundled voice model (the same code, a much smaller installer)"
+        type: boolean
+        default: false
       frame:
         # Off by default. When on, the build photographs the Settings screen twice: once from
         # the app in the payload before an installer exists, and once from the app the
@@ -802,12 +809,14 @@ jobs:
           "check 3 and 4: the engine answered /v1/health, and the shell stayed up for 12s with no panic" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: Voice cache - the runner and the 574 MB model, fetched once, not on every run
+        if: ${{ !inputs.slim }}
         uses: actions/cache@v4
         with:
           path: C:\whisper
           key: whisper-b5907-turbo-q5_0-394221709cd5ad1f
 
       - name: Voice goes into the payload - the model, the runner, and the line that names it
+        if: ${{ !inputs.slim }}
         run: |
           $ErrorActionPreference = 'Stop'
           # Amr's instruction, in his words: put it inside the app and let the whole package
@@ -896,6 +905,7 @@ jobs:
           $lines | ForEach-Object { Write-Host $_; $_ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
 
       - name: CHECK 6 - the voice path, driven from a file instead of the microphone
+        if: ${{ !inputs.slim }}
         run: |
           $ErrorActionPreference = 'Stop'
           $app = (Resolve-Path 'package').Path
@@ -965,6 +975,7 @@ jobs:
           $line | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: CHECK 7 - the runner and the model that ship, through the engine, on a real clip
+        if: ${{ !inputs.slim }}
         run: |
           $ErrorActionPreference = 'Stop'
           # This runs the bytes that are about to be packed: package\voice\whisper-cli.exe
@@ -1019,6 +1030,7 @@ jobs:
           Write-Host "payload cleaned: no session, no secrets, no bytecode, and every file the shortcuts need is there"
 
       - name: CHECK 5 - the model that ships is the model the app loads
+        if: ${{ !inputs.slim }}
         run: |
           $ErrorActionPreference = 'Stop'
           # This check used to assert the opposite: that package/models was empty. Amr
@@ -1387,6 +1399,7 @@ jobs:
           }
 
       - name: The installed app answers the microphone with the words in the clip
+        if: ${{ !inputs.slim }}
         run: |
           $ErrorActionPreference = 'Stop'
           # The proof Amr asked for, on the installed tree and nothing else: the engine the
@@ -1397,12 +1410,18 @@ jobs:
           $data = Join-Path $dir 'data'
           $session = Join-Path $data 'session.json'
           Remove-Item $session -Force -ErrorAction SilentlyContinue
-          foreach ($rel in @('voice\whisper-cli.exe','voice\whisper.dll','voice\ggml.dll','voice\ggml-base.dll',
-                             "models\$env:VOICE_MODEL_FILE",'data\voice_models.json','LICENSE','NOTICE','CREDITS.md')) {
+          $want = @('voice\whisper-cli.exe','voice\whisper.dll','voice\ggml.dll','voice\ggml-base.dll',
+                    'data\voice_models.json','LICENSE','NOTICE','CREDITS.md')
+          if ('${{ inputs.slim }}' -ne 'true') { $want += "models\$env:VOICE_MODEL_FILE" }
+          foreach ($rel in $want) {
             if (-not (Test-Path (Join-Path $dir $rel))) { throw "the installed folder is missing $rel" }
           }
-          $installedModel = (Get-Item (Join-Path $dir "models\$env:VOICE_MODEL_FILE")).Length
-          if ($installedModel -ne [int64]$env:VOICE_MODEL_BYTES) { throw "the installed model is $installedModel bytes, not $env:VOICE_MODEL_BYTES" }
+          if ('${{ inputs.slim }}' -ne 'true') {
+            $installedModel = (Get-Item (Join-Path $dir "models\$env:VOICE_MODEL_FILE")).Length
+            if ($installedModel -ne [int64]$env:VOICE_MODEL_BYTES) { throw "the installed model is $installedModel bytes, not $env:VOICE_MODEL_BYTES" }
+          } else {
+            Write-Host "slim build: no voice model in the payload, and none expected in the install"
+          }
           $env:CONTINUUM_DATA_DIR             = $data
           $env:CONTINUUM_API_SESSION_PATH     = $session
           $env:CONTINUUM_KEY_STORE_DIR        = Join-Path $data 'secrets'
