@@ -113,7 +113,9 @@ Source: "..\package\py\*"; DestDir: "{app}\py"; Flags: recursesubdirs createalls
 Source: "..\package\continuum_mcp\*"; DestDir: "{app}\continuum_mcp"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\package\continuum_tokens\*"; DestDir: "{app}\continuum_tokens"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\package\autodesk_mcp\*"; DestDir: "{app}\autodesk_mcp"; Flags: recursesubdirs createallsubdirs ignoreversion
-Source: "..\package\voice\*"; DestDir: "{app}\voice"; Flags: recursesubdirs createallsubdirs ignoreversion
+; The runner and its DLLs. A build made without the voice model ships neither, and says so
+; rather than failing: skipifsourcedoesntexist, the same way the model line below does.
+Source: "..\package\voice\*"; DestDir: "{app}\voice"; Flags: recursesubdirs createallsubdirs ignoreversion skipifsourcedoesntexist
 Source: "..\package\data\*"; DestDir: "{app}\data"; Flags: recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "..\package\workspace\*"; DestDir: "{app}\workspace"; Flags: recursesubdirs createallsubdirs skipifsourcedoesntexist
 ; The speech model. It is already quantised, and quantised weights do not compress: running

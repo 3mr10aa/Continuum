@@ -1421,9 +1421,11 @@ jobs:
           $data = Join-Path $dir 'data'
           $session = Join-Path $data 'session.json'
           Remove-Item $session -Force -ErrorAction SilentlyContinue
-          $want = @('voice\whisper-cli.exe','voice\whisper.dll','voice\ggml.dll','voice\ggml-base.dll',
-                    'data\voice_models.json','LICENSE','NOTICE','CREDITS.md')
-          if ('${{ inputs.slim }}' -ne 'true') { $want += "models\$env:VOICE_MODEL_FILE" }
+          $want = @('data\voice_models.json','LICENSE','NOTICE','CREDITS.md')
+          if ('${{ inputs.slim }}' -ne 'true') {
+            $want += @('voice\whisper-cli.exe','voice\whisper.dll','voice\ggml.dll','voice\ggml-base.dll')
+            $want += "models\$env:VOICE_MODEL_FILE"
+          }
           foreach ($rel in $want) {
             if (-not (Test-Path (Join-Path $dir $rel))) { throw "the installed folder is missing $rel" }
           }
