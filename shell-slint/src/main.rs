@@ -492,6 +492,10 @@ slint::slint! {
         // While a recording runs: the pill's own state, and the level the capture thread
         // measured, 0.0 to 1.0. Both are written from Rust; the markup only draws them.
         in-out property <bool> mic-on: false;
+        // What the meter draws. The capture thread reports a peak from 0 to 1 and a speaking
+        // voice sits near a tenth of that, so the raw number moved the bars by a pixel or two
+        // and the meter looked dead. Five times, clamped, and each bar has its own span below.
+        out property <float> level-now: min(1.0, root.mic-level * 5.0);
         in-out property <float> mic-level: 0.0;
         // Pressing a thumbnail opens the file with the system's own handler.
         callback open_media(string);
@@ -876,7 +880,7 @@ slint::slint! {
             Rectangle {
                 visible: root.mic-on;
                 x: parent.width - 96px; width: 3px; border-radius: 2px;
-                height: 2px + 11px * root.mic-level;
+                height: 3px + 16px * level-now;
                 y: parent.height - 11px - self.height;
                 background: #ff8f8f;
                 animate height { duration: 90ms; }
@@ -884,7 +888,7 @@ slint::slint! {
             Rectangle {
                 visible: root.mic-on;
                 x: parent.width - 89px; width: 3px; border-radius: 2px;
-                height: 2px + 7px * root.mic-level;
+                height: 3px + 10px * level-now;
                 y: parent.height - 11px - self.height;
                 background: #ff8f8f;
                 animate height { duration: 90ms; }
@@ -892,7 +896,7 @@ slint::slint! {
             Rectangle {
                 visible: root.mic-on;
                 x: parent.width - 82px; width: 3px; border-radius: 2px;
-                height: 2px + 13px * root.mic-level;
+                height: 3px + 18px * level-now;
                 y: parent.height - 11px - self.height;
                 background: #ff8f8f;
                 animate height { duration: 90ms; }
@@ -900,7 +904,7 @@ slint::slint! {
             Rectangle {
                 visible: root.mic-on;
                 x: parent.width - 75px; width: 3px; border-radius: 2px;
-                height: 2px + 6px * root.mic-level;
+                height: 3px + 8px * level-now;
                 y: parent.height - 11px - self.height;
                 background: #ff8f8f;
                 animate height { duration: 90ms; }
