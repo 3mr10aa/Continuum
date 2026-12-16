@@ -45,6 +45,10 @@ pub struct Core {
     pub path: String,
     pub synced: String,
     pub status: String,
+    /// A refusal or a failure as the page shows it: the sentence in Arabic, and the
+    /// engine's own words under it, because the engine's reason is the fact.
+    pub note: String,
+    pub note_detail: String,
     pub model: Option<Model>,
     pub scene: Option<geom::Scene>,
     pub plan: Vec<PlanShape>,
@@ -99,6 +103,8 @@ impl Default for Core {
             path: String::new(),
             synced: String::new(),
             status: String::new(),
+            note: String::new(),
+            note_detail: String::new(),
             model: None,
             scene: None,
             plan: Vec::new(),
@@ -780,6 +786,78 @@ fn key_label(k: &str) -> String {
     }
 }
 
+
+/// The page's own journal: one line per model opened, beside the shell's other data.
+/// The demo is not journalled - its events travel inside the demo file - so a real
+/// model's journal is only ever what this page actually did with a real file.
+pub fn journal_path() -> Option<std::path::PathBuf> {
+    std::env::var("PROTO_SESSION")
+        .ok()
+        .and_then(|p| std::path::Path::new(&p).parent().map(|d| d.join("core-history.jsonl")))
+        .or_else(|| {
+            std::env::var("CONTINUUM_DATA_DIR")
+                .ok()
+                .map(|d| std::path::Path::new(&d).join("core-history.jsonl"))
+        })
+}
+
+impl Core {
+    /// Write this read into the journal at `path`. A demo is not a read of a file, so
+    /// it writes nothing and says so by answering None.
+    pub fn journal_note_to(&self, path: &std::path::Path) -> Option<std::path::PathBuf> {
+        if self.demo || self.path.is_empty() {
+            return None;
+        }
+        use std::io::Write;
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).ok()?;
+        let line = serde_json::json!({
+            "at": self.synced,
+            "name": self.name,
+            "path": self.path,
+            "elements": self.model.as_ref().map(|m| m.elements.len()).unwrap_or(0),
+        });
+        writeln!(f, "{}", line).ok()?;
+        Some(path.to_path_buf())
+    }
+
+    /// The journal as the clock tab shows it: this model's own reads, newest first. A
+    /// model with no line yet says so instead of borrowing another model's history.
+    pub fn journal_load_from(&mut self, path: &std::path::Path) {
+        let mut rows: Vec<Row> = Vec::new();
+        if let Ok(text) = std::fs::read_to_string(path) {
+            for line in text.lines().rev() {
+                if rows.len() >= 50 {
+                    break;
+                }
+                let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+                if v.get("path").and_then(|x| x.as_str()).unwrap_or("") != self.path {
+                    continue;
+                }
+                rows.push(Row {
+                    kind: 1,
+                    a: format!("قراءة {}", v.get("name").and_then(|x| x.as_str()).unwrap_or("")),
+                    b: v.get("at").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    c: format!("{} عنصر", v.get("elements").and_then(|x| x.as_u64()).unwrap_or(0)),
+                    tint: 0,
+                });
+            }
+        }
+        if rows.is_empty() {
+            rows.push(Row {
+                kind: 1,
+                a: "مفيش قراءات مسجّلة للنموذج ده".to_string(),
+                b: String::new(),
+                c: String::new(),
+                tint: 0,
+            });
+        }
+        self.history = rows;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -918,5 +996,33 @@ mod tests {
             }
             std::fs::write(format!("/tmp/core-{name}.ppm"), out).unwrap();
         }
+    }
+
+    #[test]
+    fn the_journal_is_the_models_own_reads_and_nothing_else() {
+        let mut c = Core::default();
+        c.load_demo().unwrap();
+        let value: serde_json::Value = serde_json::from_str(DEMO_JSON).unwrap();
+        c.load_value(&value, "خطة", "/tmp/plan-a.dxf", false).unwrap();
+        c.synced = "2026-12-16T18:00:00Z".to_string();
+        let dir = std::env::temp_dir().join(format!("core-journal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("core-history.jsonl");
+        assert!(c.journal_note_to(&file).is_some(), "a real read is written");
+        // A second model's read goes in the same file and stays out of this one's list.
+        let mut other = Core::default();
+        other.load_value(&value, "خطة ب", "/tmp/plan-b.dxf", false).unwrap();
+        other.synced = "2026-12-16T18:05:00Z".to_string();
+        other.journal_note_to(&file).unwrap();
+        c.journal_load_from(&file);
+        assert_eq!(c.history.len(), 1, "only this model's own read");
+        assert!(c.history[0].a.contains("خطة"));
+        // A model that was never read says so rather than showing someone else's reads.
+        let mut fresh = Core::default();
+        fresh.load_value(&value, "خطة ج", "/tmp/plan-c.dxf", false).unwrap();
+        fresh.journal_load_from(&file);
+        assert_eq!(fresh.history.len(), 1);
+        assert!(fresh.history[0].a.contains("مفيش قراءات"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

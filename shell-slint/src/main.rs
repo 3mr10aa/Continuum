@@ -397,6 +397,14 @@ slint::slint! {
         callback core_term_set(string);
         callback core_kind_set(string);
         callback core_def_save();
+        // The loader: a drawing comes in through the dialog or a drop, and the engine
+        // answers with a model, or with a refusal that names its own reason.
+        callback core_open_pick();
+        callback core_open(string);
+        callback core_drop(data-transfer);
+        // The refusal the page is showing, and the engine's own words under it.
+        in property <string> core-note;
+        in property <string> core-note-detail;
         property <string> app-name: root.lang == "en" ? "Continuum" : "كونتينيوم";
 
         in-out property <string> draft;
@@ -1404,6 +1412,16 @@ slint::slint! {
                 TouchArea { x: 3px; y: 3px; width: 42px; height: 26px; clicked => { root.core_mode(true); } }
                 TouchArea { x: 47px; y: 3px; width: 42px; height: 26px; clicked => { root.core_mode(false); } }
             }
+            if !root.core-profile && !root.core-clock : Rectangle {
+                x: root.col-x + (root.col-w - 92px) / 2 - 200px; y: 58px; width: 92px; height: 32px;
+                border-radius: 10px; background: #ffffff0f; border-width: 1px; border-color: #ffffff14;
+                Text {
+                    x: 0; y: 0; width: 92px; height: 32px; vertical-alignment: center;
+                    text: root.lang == "en" ? "open drawing" : "افتح رسمة";
+                    color: #ffffffd0; font-size: 11px; horizontal-alignment: center;
+                }
+                TouchArea { clicked => { root.core_open_pick(); } }
+            }
             if root.core-has-model && !root.core-profile && !root.core-clock : Rectangle {
                 x: root.col-x + (root.col-w - 92px) / 2 - 100px; y: 58px; width: 92px; height: 32px;
                 border-radius: 10px; background: #ffffff0f; border-width: 1px; border-color: #ffffff14;
@@ -1499,6 +1517,25 @@ slint::slint! {
                         root.core_wheel(e.delta-y / 1px, e.modifiers.control);
                         return EventResult.accept;
                     }
+                }
+            }
+
+            // A refusal is drawn as a refusal: the reason in Arabic, and the engine's own
+            // words under it, because the engine's message is the fact and the sentence is
+            // only the reading of it. Never an empty model in place of a reason.
+            if root.core-note != "" : Rectangle {
+                x: root.lang == "en" ? root.col-x : root.col-x + root.col-w - 392px;
+                y: 100px; width: 392px; height: root.core-note-detail == "" ? 56px : 78px;
+                border-radius: 12px; background: #2a1414f2; border-width: 1px; border-color: #ff8a8a55;
+                Text {
+                    x: 12px; y: 8px; width: parent.width - 24px; height: 34px;
+                    text: root.core-note; color: #ffc9c9ff; font-size: 11px; wrap: word-wrap;
+                    horizontal-alignment: root.lang == "en" ? left : right;
+                }
+                if root.core-note-detail != "" : Text {
+                    x: 12px; y: 44px; width: parent.width - 24px; height: 28px;
+                    text: root.core-note-detail; color: #ffffff7a; font-size: 9.5px; wrap: word-wrap;
+                    horizontal-alignment: root.lang == "en" ? left : right;
                 }
             }
 
@@ -1662,6 +1699,13 @@ slint::slint! {
                     Text { x: 0; y: 0; width: 16px; height: 16px; text: "×"; color: #ffffffcc; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
                     TouchArea { clicked => { root.core_flag("clear"); } }
                 }
+            }
+
+            // A drawing dropped on the page is opened by the page: the same road the
+            // dialog takes, so a drop cannot arrive as a message attachment instead.
+            DropArea {
+                x: 0; y: 0; width: parent.width; height: parent.height;
+                dropped(event) => { root.core_drop(event.data); return event.proposed-action; }
             }
 
             // Shift+S: solid and edges, the shortcut the frame asks for.
@@ -3125,6 +3169,8 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     ui.set_core_name(c.name.clone().into());
     ui.set_core_sync(c.synced.clone().into());
     ui.set_core_status(c.status.clone().into());
+    ui.set_core_note(c.note.clone().into());
+    ui.set_core_note_detail(c.note_detail.clone().into());
     ui.set_core_3d(c.mode_3d);
     ui.set_core_solid(c.solid);
     ui.set_core_details(c.details);
@@ -3168,64 +3214,96 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     }
 }
 
-/// The page's own history file: what has been read, beside the shell's other data.
-fn core_history_path() -> Option<std::path::PathBuf> {
-    std::env::var("PROTO_SESSION")
-        .ok()
-        .and_then(|p| std::path::Path::new(&p).parent().map(|d| d.join("core-history.jsonl")))
-        .or_else(|| std::env::var("CONTINUUM_DATA_DIR").ok().map(|d| std::path::Path::new(&d).join("core-history.jsonl")))
-}
-
-fn core_history_note(c: &core::Core) {
-    let Some(path) = core_history_path() else { return };
-    use std::io::Write;
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        let line = serde_json::json!({
-            "at": c.synced,
-            "name": c.name,
-            "path": c.path,
-            "elements": c.model.as_ref().map(|m| m.elements.len()).unwrap_or(0),
-            "demo": c.demo,
-        });
-        let _ = writeln!(f, "{}", line);
-    }
-}
-
-/// The history as the clock tab shows it: the newest reads first, and the demo's own
-/// events only while the demo is the open model.
-fn core_history_load(c: &mut core::Core) {
-    if c.demo {
-        return;
-    }
-    let mut rows: Vec<core::Row> = Vec::new();
-    if let Some(path) = core_history_path() {
-        if let Ok(text) = std::fs::read_to_string(path) {
-            for line in text.lines().rev().take(20) {
-                let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
-                let name = v.get("name").and_then(|x| x.as_str()).unwrap_or("");
-                if !c.path.is_empty() && v.get("path").and_then(|x| x.as_str()).unwrap_or("") != c.path {
-                    continue;
-                }
-                rows.push(core::Row {
-                    kind: 1,
-                    a: format!("قراءة {name}"),
-                    b: v.get("at").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                    c: format!("{} عنصر", v.get("elements").and_then(|x| x.as_u64()).unwrap_or(0)),
-                    tint: 0,
-                });
-            }
+/// A path as the geometry route's query takes it. A Windows path carries spaces,
+/// backslashes and a colon, and a raw one cuts the query at the first space, so the
+/// engine is asked about a path nobody named. Everything but an unreserved byte is
+/// percent-encoded.
+fn query_escape(path: &str) -> String {
+    let mut out = String::with_capacity(path.len() + 8);
+    for b in path.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(*b as char),
+            _ => out.push_str(&format!("%{b:02X}")),
         }
     }
-    if rows.is_empty() {
-        rows.push(core::Row {
-            kind: 1,
-            a: "مفيش قراءات مسجّلة للنموذج ده".to_string(),
-            b: String::new(),
-            c: String::new(),
-            tint: 0,
-        });
+    out
+}
+
+/// The engine's refusal as the page says it: an Arabic sentence for the reason the
+/// engine gave, and the engine's own message kept underneath it. The sentence is a
+/// reading of the code, never a replacement for the message: a DXF with nothing
+/// recognisable carries the layers it saw in that message, and those are the fact.
+fn core_refusal(code: &str, message: &str) -> (String, String) {
+    let line = match code {
+        "dwg_needs_cloud" => "الـDWG مش بيتقرأ على الجهاز ده: مساره Autodesk Design Automation بمفتاح APS وشبكة، أو احفظه DXF وافتحه.",
+        "ifc_needs_cloud" => "الـIFC مالوش قارئ على الجهاز ده: بيتقرأ على السحابة بـAutodesk Model Derivative.",
+        "rvt_needs_product" => "ملف Revit بيتقرأ جوه Revit نفسه، والقارئ ده متسجّل إنه مااتجربش. مش هيفتح هنا.",
+        "no_reader" => "الامتداد ده مالوش قارئ في النسخة دي.",
+        "unsupported_format" => "الصفحة دي بتفتح DXF، والامتداد اللي جالك مش DXF.",
+        "no_path" => "مفيش ملف متحدد.",
+        "not_found" => "مفيش ملف بالمسار ده على الجهاز.",
+        "not_a_file" => "المسار ده مش ملف.",
+        "no_entities" => "الملف اتقرأ ومفيهوش أي عنصر في الموديل سبيس.",
+        "no_elements" => "الملف اتقرأ بس مفيش فيه حوائط ولا أعمدة. الطبقات اللي شافها مكتوبة تحت: قول لي أنهي طبقة فيها الشغل.",
+        "read_failed" => "الـDXF مقروءش. السبب تحت.",
+        _ => "المحرّك رفض الرسمة دي.",
+    };
+    (line.to_string(), message.trim().to_string())
+}
+
+/// Open one drawing through the engine's own route, off the UI thread, and put the
+/// answer on the page: a model through load_file, or a refusal with its reason. The
+/// journal is written only when a real model really opened, so the clock tab is a
+/// record of reads that happened rather than a tab over nothing.
+fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<core::Core>>, path: String) {
+    {
+        let Some(ui) = ui.upgrade() else { return };
+        let mut c = st.lock().unwrap();
+        c.note = tr("بفتح الرسمة…", "Opening the drawing…").to_string();
+        c.note_detail = String::new();
+        core_apply(&ui, &mut c);
     }
-    c.history = rows;
+    std::thread::spawn(move || {
+        let route = format!("/v1/geometry?path={}", query_escape(&path));
+        let answer = http_with_timeout("GET", &route, None, 120);
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = ui.upgrade() else { return };
+            let mut c = st.lock().unwrap();
+            match answer {
+                Ok((200, Some(v))) => match c.load_file(&v) {
+                    Ok(()) => {
+                        c.note.clear();
+                        c.note_detail.clear();
+                        if let Some(file) = core::journal_path() {
+                            c.journal_note_to(&file);
+                        }
+                    }
+                    Err(e) => {
+                        c.note = trf(format!("الرسمة اتقرأت والمحرّك بعتها، بس الصفحة مش قادرة ترسمها: {e}"),
+                                     format!("the drawing was read and the engine sent it, but the page cannot draw it: {e}"));
+                        c.note_detail.clear();
+                    }
+                },
+                Ok((_, Some(v))) => {
+                    let code = v.get("code").and_then(|x| x.as_str()).unwrap_or("");
+                    let message = v.get("message").and_then(|x| x.as_str()).unwrap_or("");
+                    let (line, detail) = core_refusal(code, message);
+                    c.note = line;
+                    c.note_detail = detail;
+                }
+                Ok((code, None)) => {
+                    c.note = trf(format!("المحرّك رد ({code}) من غير سبب مكتوب."),
+                                 format!("the engine answered ({code}) with no reason written."));
+                    c.note_detail.clear();
+                }
+                Err(e) => {
+                    c.note = tr("مش قادر أوصل للمحرّك.", "Cannot reach the engine.").to_string();
+                    c.note_detail = e;
+                }
+            }
+            core_apply(&ui, &mut c);
+        });
+    });
 }
 
 fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>) {
@@ -3242,6 +3320,44 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
                 }
             }
             core_apply(&ui, &mut c);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_open(move |path: slint::SharedString| {
+            core_open(ui_weak.clone(), st.clone(), path.to_string());
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_open_pick(move || {
+            let ui_weak = ui_weak.clone();
+            let st = st.clone();
+            // The native dialog blocks, so it runs on its own thread; the answer comes
+            // back through core_open, which is safe from any thread.
+            std::thread::spawn(move || {
+                let picked = rfd::FileDialog::new()
+                    .set_title(tr("اختار رسمة", "Choose a drawing"))
+                    .add_filter("DXF", &["dxf"])
+                    .pick_file()
+                    .map(|p| p.to_string_lossy().to_string());
+                if let Some(path) = picked {
+                    core_open(ui_weak, st, path);
+                }
+            });
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_drop(move |data: slint::DataTransfer| {
+            if let Ok(paths) = data.file_paths() {
+                if let Some(first) = paths.into_iter().next() {
+                    core_open(ui_weak.clone(), st.clone(), first.to_string_lossy().to_string());
+                }
+            }
         });
     }
     {
@@ -3276,7 +3392,9 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
                     c.clock = !c.clock;
                     if c.clock {
                         c.profile = false;
-                        core_history_load(&mut c);
+                        if let Some(file) = core::journal_path() {
+                            c.journal_load_from(&file);
+                        }
                     }
                 }
                 "clear" => c.picked = None,
@@ -4769,7 +4887,16 @@ fn main() -> Result<(), slint::PlatformError> {
             core_state.lock().unwrap().details = true;
         }
     }
-    // The details layer is off by default, because detail is hidden until it is asked
+    // A frame that has to photograph a real drawing opens one, through the same road a
+    // person's click takes: the engine's route, the page's loader, and nothing faked.
+    #[cfg(feature = "frames")]
+    if let Ok(path) = std::env::var("PROTO_CORE_PATH") {
+        let ui_weak = ui.as_weak();
+        let st = core_state.clone();
+        slint::Timer::single_shot(std::time::Duration::from_millis(400), move || {
+            core_open(ui_weak.clone(), st.clone(), path.clone());
+        });
+    }
     ui.show()?;
     // The acrylic backdrop: Windows only, best effort, and the window is unchanged if it
     // is refused. Retried for a few seconds because the window's handle does not exist
@@ -6460,5 +6587,38 @@ mod arena_tests {
         let why = load_fixture(path.to_str().unwrap()).unwrap_err();
         assert!(why.contains("not JSON"), "{why}");
         let _ = std::fs::remove_file(&path);
+    }
+}
+
+#[cfg(test)]
+mod loader_tests {
+    use super::*;
+
+    /// A Windows path goes into the query whole. A raw one is cut at the first space,
+    /// and the engine is then asked about a path nobody named.
+    #[test]
+    fn a_path_with_spaces_and_backslashes_is_encoded_whole() {
+        let p = r"C:\Users\Amr\My Plans\ground floor.dxf";
+        let e = query_escape(p);
+        assert!(!e.contains(' ') && !e.contains('\\') && !e.contains(':'), "{e}");
+        assert_eq!(e.matches("%20").count(), 2);
+        assert!(e.starts_with("C%3A%5CUsers%5CAmr"), "{e}");
+    }
+
+    /// The refusal keeps the engine's own words. For a DXF with nothing recognisable,
+    /// the layers it saw are the fact, and they are not paraphrased away.
+    #[test]
+    fn a_refusal_keeps_the_engines_own_reason() {
+        let (line, detail) = core_refusal(
+            "no_elements",
+            "no walls and no columns were recognised in notes.dxf; its layers are: A-ANNO-TEXT",
+        );
+        assert!(line.contains("طبقة"), "{line}");
+        assert!(detail.contains("A-ANNO-TEXT"), "{detail}");
+        // A DWG names the route that can read it, so the next question is answerable.
+        let (dwg, _) = core_refusal("dwg_needs_cloud", "x");
+        assert!(dwg.contains("Design Automation"), "{dwg}");
+        let (_, kept) = core_refusal("something_new", "engine said so");
+        assert_eq!(kept, "engine said so");
     }
 }

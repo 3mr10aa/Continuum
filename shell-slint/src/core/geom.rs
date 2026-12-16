@@ -950,11 +950,16 @@ mod tests {
 
     #[test]
     fn full_sample_matches_the_python_reference() {
-        // plan_model.json is the canonical model the Python renderer drew; the
-        // same model must give the same triangle count here.
+        // plan_model.json is the canonical model the Python renderer drew; the same
+        // model must give the same triangle count here, plus the level's own plate:
+        // one quad, two triangles, added after that reference was taken because Amr
+        // chose a blue slab at every level. So the count is the reference's 288 + 2,
+        // and the difference is the plate and nothing else.
         let s = build_scene(&full_sample());
-        assert_eq!(s.triangles(), 288, "triangles");
-        assert_eq!(s.vertices.len(), 288 * 2);
+        assert_eq!(s.triangles(), 290, "the reference's 288 and the level's plate");
+        assert_eq!(s.vertices.len(), 290 * 2);
+        let plate = s.quad_ids.iter().filter(|id| id.is_empty()).count();
+        assert!(plate >= 1, "the plate is a quad of its own, not an element");
     }
 
     #[test]
