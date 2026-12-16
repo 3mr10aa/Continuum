@@ -4450,6 +4450,16 @@ fn main() -> Result<(), slint::PlatformError> {
     if std::env::var("PROTO_CORE_DEMO").is_ok() {
         core_state.borrow_mut().load_demo().ok();
     }
+    // Which of the page's two views the picture is of. Both are otherwise reachable only with a
+    // mouse, and the model has to be loaded before the view is set, so this sits after the demo.
+    // Anything that is not a view this page has says so and leaves the plan in place.
+    if let Ok(view) = std::env::var("PROTO_CORE_VIEW") {
+        match view.trim() {
+            "3d" | "solid" => ui.invoke_core_mode(true),
+            "plan" | "2d" => ui.invoke_core_mode(false),
+            other => eprintln!("core view: '{other}' is neither plan nor 3d; the page stays on the plan"),
+        }
+    }
     ui.show()?;
     // The acrylic backdrop: Windows only, best effort, and the window is unchanged if it
     // is refused. Retried for a few seconds because the window's handle does not exist

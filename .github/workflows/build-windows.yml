@@ -470,6 +470,39 @@ jobs:
           if (-not $shots) { throw "no picture was written" }
           $shots | ForEach-Object { Copy-Item $_.FullName (Join-Path 'out' $_.Name) -Force; "shot: $($_.Name) $($_.Length) bytes" }
 
+      - name: The Core page, its plan and its solid view, photographed with no mouse
+        # The page has two views and both are mouse-only. PROTO_SCREEN=2 opens Core, the demo
+        # opens itself so there is a model, and PROTO_CORE_VIEW picks the view. Two frames,
+        # because the plan and the solid model are what Amr asked to have back.
+        if: ${{ inputs.frame }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app = (Resolve-Path 'package').Path
+          $exe = Join-Path $app 'shell\continuum-ui.exe'
+          if (-not (Test-Path $exe)) { throw "no shell at $exe to photograph" }
+          Add-Type -AssemblyName System.Windows.Forms
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } catch { "Set-DisplayResolution did not run: $($_.Exception.Message)" }
+          Start-Sleep -Seconds 3
+          python -m pip install --quiet pillow
+          if ($LASTEXITCODE -ne 0) { throw "pillow did not install" }
+          # The model, the element names and the demo's own label are Arabic.
+          $env:PYTHONUTF8 = '1'
+          $env:PYTHONIOENCODING = 'utf-8'
+          $started = Get-Date
+          foreach ($view in @('plan','3d')) {
+            Write-Host "photographing the $view view"
+            python .github/scripts/core_shot.py $exe $view
+            if ($LASTEXITCODE -ne 0) { throw "the $view frame was not produced (exit $LASTEXITCODE)" }
+          }
+          $shots = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'core-*.png' | Where-Object { $_.LastWriteTime -gt $started.AddMinutes(-2) } | Sort-Object LastWriteTime)
+          if ($shots.Count -eq 0) { throw 'no Core picture was written' }
+          foreach ($s in $shots) {
+            if ($s.Length -lt 20000) { throw ("{0} is only {1} bytes, which is a blank or near-blank frame rather than a screen" -f $s.Name, $s.Length) }
+            Copy-Item $s.FullName (Join-Path 'out' $s.Name) -Force
+            Write-Host ("shot: {0} {1} bytes" -f $s.Name, $s.Length)
+            "shot: $($s.Name) $($s.Length) bytes" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
+
       - name: CHECK 3 and 4 - the engine answers, and the shell starts and stays up
         run: |
           $ErrorActionPreference = 'Stop'
@@ -1646,5 +1679,6 @@ jobs:
             out/latest.json.sig
             out/settings-*.png
             out/installed-*.png
+            out/core-*.png
           if-no-files-found: warn
           retention-days: 30
