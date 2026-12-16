@@ -3251,6 +3251,16 @@ fn core_refusal(code: &str, message: &str) -> (String, String) {
     (line.to_string(), message.trim().to_string())
 }
 
+/// The page's state, locked.
+///
+/// A poisoned lock is recovered rather than propagated. A panic inside one action poisons the
+/// mutex, and `.lock().unwrap()` everywhere after it would panic too: the window would stay up
+/// and answer nothing, which reads as a broken app rather than as one action that failed. So the
+/// guard is taken out of the poison and the action that follows works normally.
+fn lock_core(st: &std::sync::Mutex<core::Core>) -> std::sync::MutexGuard<'_, core::Core> {
+    st.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// Open one drawing through the engine's own route, off the UI thread, and put the
 /// answer on the page: a model through load_file, or a refusal with its reason. The
 /// journal is written only when a real model really opened, so the clock tab is a
@@ -3258,7 +3268,7 @@ fn core_refusal(code: &str, message: &str) -> (String, String) {
 fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<core::Core>>, path: String) {
     {
         let Some(ui) = ui.upgrade() else { return };
-        let mut c = st.lock().unwrap();
+        let mut c = lock_core(&st);
         c.note = tr("بفتح الرسمة…", "Opening the drawing…").to_string();
         c.note_detail = String::new();
         core_apply(&ui, &mut c);
@@ -3268,7 +3278,7 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
         let answer = http_with_timeout("GET", &route, None, 120);
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = ui.upgrade() else { return };
-            let mut c = st.lock().unwrap();
+            let mut c = lock_core(&st);
             match answer {
                 Ok((200, Some(v))) => match c.load_file(&v) {
                     Ok(()) => {
@@ -3312,7 +3322,7 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
         let st = state.clone();
         ui.on_core_enter(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut c = st.lock().unwrap();
+            let mut c = lock_core(&st);
             if !c.loaded {
                 // The demo opens by itself: something to look at before a real file.
                 if c.load_demo().is_ok() {
@@ -3365,7 +3375,7 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
         let st = state.clone();
         ui.on_core_mode(move |three: bool| {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut c = st.lock().unwrap();
+            let mut c = lock_core(&st);
             c.mode_3d = three;
             c.profile = false;
             c.clock = false;
@@ -3378,7 +3388,7 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
         let st = state.clone();
         ui.on_core_flag(move |flag: slint::SharedString| {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut c = st.lock().unwrap();
+            let mut c = lock_core(&st);
             match flag.as_str() {
                 "solid" => c.solid = !c.solid,
                 "details" => c.details = !c.details,
@@ -3408,7 +3418,7 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
         let st = state.clone();
         ui.on_core_level(move |i: i32| {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut c = st.lock().unwrap();
+            let mut c = lock_core(&st);
             if i >= 0 {
                 c.set_level(i as usize);
             }
@@ -3420,7 +3430,7 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
         let st = state.clone();
         ui.on_core_eye(move |i: i32| {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut c = st.lock().unwrap();
+            let mut c = lock_core(&st);
             if i >= 0 {
                 c.toggle_eye(i as usize);
             }
@@ -3432,7 +3442,7 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
         let st = state.clone();
         ui.on_core_size(move |w: f32, h: f32| {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut c = st.lock().unwrap();
+            let mut c = lock_core(&st);
             let w = w.max(8.0) as u32;
             let h = h.max(8.0) as u32;
             if (w, h) == c.view {
@@ -3447,7 +3457,7 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
         let st = state.clone();
         ui.on_core_row_pick(move |i: i32| {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut c = st.lock().unwrap();
+            let mut c = lock_core(&st);
             if let Some(Some(id)) = c.row_ids.get(i.max(0) as usize).cloned() {
                 if let Some(rest) = id.strip_prefix("unknown#") {
                     // The form opens on the group's own key, and the name starts empty.
@@ -3487,7 +3497,7 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
         let st = state.clone();
         ui.on_core_pointer(move |x: f32, y: f32, kind: i32, button: i32| {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut c = st.lock().unwrap();
+            let mut c = lock_core(&st);
             match kind {
                 1 => {
                     c.press = Some([x, y]);
@@ -3534,7 +3544,7 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
                 return;
             }
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut c = st.lock().unwrap();
+            let mut c = lock_core(&st);
             c.zoom_by(dy / 40.0);
             core_apply(&ui, &mut c);
         });
@@ -3544,7 +3554,7 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
         let st = state.clone();
         ui.on_core_double(move |x: f32, y: f32| {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut c = st.lock().unwrap();
+            let mut c = lock_core(&st);
             c.pick(x, y);
             if c.picked.is_some() {
                 c.profile = true;
@@ -3563,7 +3573,7 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
             let Some(ui) = ui_weak.upgrade() else { return };
             let st = st_inner.clone();
             let (ring, holes, z0) = {
-                let c = st.lock().unwrap();
+                let c = lock_core(&st);
                 let (ring, holes) = c.level_ring();
                 let z0 = c
                     .levels
@@ -3574,7 +3584,7 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
                 (ring, holes, z0)
             };
             if ring.is_empty() {
-                let mut c = st.lock().unwrap();
+                let mut c = lock_core(&st);
                 c.status = tr("مفيش مستوى بحدود تتعمل سوليد", "no level with an outline to extrude").to_string();
                 core_apply(&ui, &mut c);
                 return;
@@ -3591,7 +3601,7 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
                 let answer = http_with_timeout("POST", "/v1/solid", Some(&body), 60);
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(ui) = ui_weak2.upgrade() else { return };
-                    let mut c = st2.lock().unwrap();
+                    let mut c = lock_core(&st2);
                     match answer {
                         Ok((200, Some(v))) => {
                             if let Err(e) = c.load_mesh_json(&v) {
@@ -3629,7 +3639,7 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
     {
         let st = state.clone();
         ui.on_core_term_set(move |t: slint::SharedString| {
-            st.lock().unwrap().def_term = t.to_string();
+            lock_core(&st).def_term = t.to_string();
         });
     }
     {
@@ -3637,7 +3647,7 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
         let st = state.clone();
         ui.on_core_kind_set(move |k: slint::SharedString| {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut c = st.lock().unwrap();
+            let mut c = lock_core(&st);
             c.def_kind = k.to_string();
             core_apply(&ui, &mut c);
         });
@@ -3651,11 +3661,11 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
             let Some(ui) = ui_weak.upgrade() else { return };
             let st = st_inner.clone();
             let (key, term, kind) = {
-                let c = st.lock().unwrap();
+                let c = lock_core(&st);
                 (c.def_key.clone(), c.def_term.clone(), c.def_kind.clone())
             };
             if key.is_empty() || term.trim().is_empty() {
-                let mut c = st.lock().unwrap();
+                let mut c = lock_core(&st);
                 c.status = tr("اكتب الاسم الأول", "type the name first").to_string();
                 core_apply(&ui, &mut c);
                 return;
@@ -3667,7 +3677,7 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
                 let answer = http_with_timeout("POST", "/v1/definitions", Some(&body), 30);
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(ui) = ui_weak2.upgrade() else { return };
-                    let mut c = st2.lock().unwrap();
+                    let mut c = lock_core(&st2);
                     match answer {
                         Ok((200, _)) => {
                             for u in c.unknown.iter_mut() {
@@ -3717,7 +3727,7 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
         let st = state.clone();
         ui.on_core_fit(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut c = st.lock().unwrap();
+            let mut c = lock_core(&st);
             c.zoom = 1.0;
             c.yaw = 0.0;
             c.pitch = 0.0;
@@ -4868,7 +4878,7 @@ fn main() -> Result<(), slint::PlatformError> {
     #[cfg(feature = "frames")]
     {
         if std::env::var("PROTO_CORE_DEMO").is_ok() {
-            core_state.lock().unwrap().load_demo().ok();
+            lock_core(&core_state).load_demo().ok();
         }
         // Which of the page's two views the picture is of. Both are otherwise reachable only with
         // a mouse, and the model has to be loaded before the view is set, so this sits after the
@@ -4884,7 +4894,7 @@ fn main() -> Result<(), slint::PlatformError> {
         // asked for: stairs, beams, the raft, the dimensions table. A frame that has to
         // show the layer opens with it on.
         if std::env::var("PROTO_CORE_DETAILS").is_ok() {
-            core_state.lock().unwrap().details = true;
+            lock_core(&core_state).details = true;
         }
     }
     // A frame that has to photograph a real drawing opens one, through the same road a
@@ -6620,5 +6630,32 @@ mod loader_tests {
         assert!(dwg.contains("Design Automation"), "{dwg}");
         let (_, kept) = core_refusal("something_new", "engine said so");
         assert_eq!(kept, "engine said so");
+    }
+}
+
+#[cfg(test)]
+mod lock_recovery_tests {
+    use super::*;
+
+    /// A panic while the state is locked must not take the page with it. The lock is poisoned
+    /// here the way a real panic under it would poison it, and the next action still gets the
+    /// state and changes it. A recovery path that is only reasoned about is not a recovery path.
+    #[test]
+    fn a_poisoned_lock_still_lets_an_action_through() {
+        let state = std::sync::Arc::new(std::sync::Mutex::new(core::Core::default()));
+        let poisoner = state.clone();
+        let died = std::thread::spawn(move || {
+            let _guard = poisoner.lock().unwrap();
+            panic!("poison the lock on purpose");
+        })
+        .join();
+        assert!(died.is_err(), "the poisoning thread was supposed to panic");
+        assert!(state.is_poisoned(), "the lock was not poisoned, so this proves nothing");
+        {
+            let mut c = lock_core(&state);
+            c.status = "the page still answers".to_string();
+        }
+        let c = lock_core(&state);
+        assert_eq!(c.status, "the page still answers");
     }
 }
