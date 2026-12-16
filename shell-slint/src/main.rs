@@ -492,6 +492,11 @@ slint::slint! {
         // While a recording runs: the pill's own state, and the level the capture thread
         // measured, 0.0 to 1.0. Both are written from Rust; the markup only draws them.
         in-out property <bool> mic-on: false;
+        // His own picture, opened to look at rather than to replace. A press on the avatar
+        // shows it; a second press within the beat opens the chooser instead, because a
+        // person's photograph should feel like theirs and not like a button that replaces it.
+        in-out property <bool> avatar-open: false;
+        callback avatar_tap();
         // What the meter draws. The capture thread reports a peak from 0 to 1 and a speaking
         // voice sits near a tenth of that, so the raw number moved the bars by a pixel or two
         // and the meter looked dead. Five times, clamped, and each bar has its own span below.
@@ -654,9 +659,25 @@ slint::slint! {
                 // gallery or the files, and whatever he picks becomes this avatar.
                 TouchArea {
                     x: parent.width - 40px; y: 0; width: 40px; height: parent.height;
-                    clicked => { root.avatar-pick(); }
+                    clicked => { root.avatar-tap(); }
                 }
             }
+        }
+
+        // The picture, enlarged, on its own dimmed sheet. A press anywhere closes it; the
+        // sheet is inside the window so it needs no second window and no dialog.
+        if root.avatar-open && root.avatar.width > 0 : Rectangle {
+            x: 0; y: 0; width: parent.width; height: parent.height;
+            background: #05070bd9;
+            animate opacity { duration: 160ms; }
+            Image {
+                width: min(parent.width - 160px, 520px);
+                height: self.width;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                source: root.avatar; image-fit: contain;
+            }
+            TouchArea { clicked => { root.avatar-open = false; } }
         }
 
         // ---- the column: centred in what the sidebar leaves ----
@@ -3977,6 +3998,32 @@ fn main() -> Result<(), slint::PlatformError> {
         });
         // The picture beside his name: the system's own picker, the choice copied beside the
         // prefs so it persists, and the pill keeps what it drew before until he chooses.
+        {
+            let ui_weak = ui.as_weak();
+            let waiting = std::rc::Rc::new(std::cell::Cell::new(false));
+            let beat = std::rc::Rc::new(slint::Timer::default());
+            let waiting_in = waiting.clone();
+            let beat_in = beat.clone();
+            ui.on_avatar_tap(move || {
+                // A second press inside 300 ms is a double press, and a double press is the
+                // chooser. One press opens the picture. The timer is the whole state machine:
+                // no dialog, no second window, and a press that always does something.
+                if waiting_in.replace(true) {
+                    beat_in.stop();
+                    waiting_in.set(false);
+                    ui.invoke_avatar_pick();
+                    return;
+                }
+                let ui_weak = ui.as_weak();
+                let waiting_out = waiting_in.clone();
+                beat_in.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(300), move || {
+                    waiting_out.set(false);
+                    if let Some(ui) = ui_weak.upgrade() {
+                        ui.set_avatar_open(true);
+                    }
+                });
+            });
+        }
         {
             let ui_weak = ui.as_weak();
             ui.on_avatar_pick(move || {
