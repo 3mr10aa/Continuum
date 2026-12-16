@@ -4025,6 +4025,12 @@ fn main() -> Result<(), slint::PlatformError> {
                 println!("ARENA FIXTURE {path} cards={cards} verdict={verdict} count={}",
                          ui.get_arena_count_text());
                 ui.set_arena_status(line.into());
+                // A frame of the round after the swap, which is otherwise a press. Same
+                // fixture, same fill, one step further on.
+                if std::env::var("PROTO_ARENA_VIEW").map(|v| v.trim() == "swap").unwrap_or(false) {
+                    ui.invoke_arena_swap();
+                    println!("ARENA VIEW swap");
+                }
             }
             Err(why) => {
                 // A fixture that cannot be read is not a page with nothing on it: it is a
