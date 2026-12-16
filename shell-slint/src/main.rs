@@ -1630,13 +1630,14 @@ fn apply_prefs(ui: &AppWindow) {
         .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok());
     let n = |k: &str| v.as_ref().and_then(|x| x.get(k)).and_then(|x| x.as_i64());
 
-    // The saved size, or the drawn one when nothing was saved. A saved size too
-    // small to hold the layout is ignored rather than obeyed.
-    let (mut w, mut h) = (n("width").unwrap_or(DRAWN_W), n("height").unwrap_or(DRAWN_H));
-    if w < 640 || h < 400 {
-        w = DRAWN_W;
-        h = DRAWN_H;
-    }
+    // The saved size, or the drawn one when the saved one is not a size the person can
+    // have meant. Below the smallest window the layout works in, or larger than the work
+    // area, it returns to the default; it is not pushed up to the minimum and it is not
+    // cut down to the screen. A size exactly at the minimum is a size they can have meant,
+    // and it is left alone - that is the case an off-by-one turns into a wrong fallback.
+    let area_for_size = work_area();
+    let (mut w, mut h) = usable_saved_size((n("width"), n("height")), area_for_size)
+        .unwrap_or((DRAWN_W, DRAWN_H));
     // The client size is not the window size: a 1600x1000 client measured 1616x1039 on a
     // real desktop, so the title bar and borders are 16 wide and 39 tall. Clamping the
     // client to the work area and then letting the system place the window put the bottom
@@ -1785,6 +1786,29 @@ fn resolve_pick(kind: &str, model: &str, rows: &[ModelRow]) -> Option<String> {
 /// The smallest window the layout still works in.
 const MIN_W: u32 = 900;
 const MIN_H: u32 = 600;
+
+/// A saved size, when it is one the window can actually open at. None means the window
+/// opens at the default: the saved value was below the smallest window the layout works
+/// in, or larger than the work area, and neither is a size the person can have meant.
+/// Exactly at the minimum is valid, and so is exactly the largest that fits.
+fn usable_saved_size(saved: (Option<i64>, Option<i64>),
+                     area: Option<(i64, i64, i64, i64)>) -> Option<(i64, i64)> {
+    const FRAME_W: i64 = 16;
+    const FRAME_H: i64 = 39;
+    let (w, h) = match saved {
+        (Some(w), Some(h)) => (w, h),
+        _ => return None,
+    };
+    if w < MIN_W as i64 || h < MIN_H as i64 {
+        return None;
+    }
+    if let Some((_, _, aw, ah)) = area {
+        if w > aw - FRAME_W || h > ah - FRAME_H {
+            return None;
+        }
+    }
+    Some((w, h))
+}
 
 /// Every engine call runs here, on a thread of its own: the window never waits on a
 /// socket. `work` talks to the engine and returns what it got; `apply` runs on the UI
@@ -4648,6 +4672,33 @@ mod arena_tests {
             {"model": "P4/d", "latency_ms": 2000, "tokens": {"total_tokens": 300}, "review_average": 6.75, "reviews_received": 4},
             {"model": "P5/e", "latency_ms": 2000, "tokens": {"total_tokens": 300}, "review_average": 6.0, "reviews_received": 4}
         ])
+    }
+
+    #[test]
+    fn a_saved_size_below_the_minimum_returns_to_the_default() {
+        assert_eq!(usable_saved_size((Some(700), Some(500)), None), None);
+        assert_eq!(usable_saved_size((Some(1200), Some(500)), None), None, "one axis short is short");
+    }
+
+    #[test]
+    fn a_saved_size_exactly_at_the_minimum_is_left_alone() {
+        assert_eq!(usable_saved_size((Some(MIN_W as i64), Some(MIN_H as i64)), None),
+                   Some((MIN_W as i64, MIN_H as i64)));
+    }
+
+    #[test]
+    fn a_saved_size_larger_than_the_work_area_returns_to_the_default() {
+        // A 1366x768 work area: the frame takes 16 wide and 39 tall.
+        let area = Some((0, 0, 1366, 768));
+        assert_eq!(usable_saved_size((Some(1600), Some(1000)), area), None);
+        assert_eq!(usable_saved_size((Some(1350), Some(729)), area), Some((1350, 729)),
+                   "exactly the largest that fits is a size they can have meant");
+    }
+
+    #[test]
+    fn no_saved_size_returns_to_the_default() {
+        assert_eq!(usable_saved_size((None, None), None), None);
+        assert_eq!(usable_saved_size((Some(1200), None), None), None);
     }
 
     #[test]
