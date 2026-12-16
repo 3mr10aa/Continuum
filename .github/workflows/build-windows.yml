@@ -311,7 +311,7 @@ jobs:
           $text = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes((Resolve-Path $exe)))
           $hasFeature = Select-String -Path 'shell-slint/Cargo.toml' -Pattern '(?m)^frames\s*=' -Quiet
           $found = @()
-          foreach ($name in 'PROTO_CHAT_FIXTURE','PROTO_SCREEN') {
+          foreach ($name in 'PROTO_CORE_DEMO','PROTO_CORE_VIEW','PROTO_CHAT_FIXTURE','PROTO_SCREEN') {
             if ($text.Contains($name)) { $found += $name }
           }
           if ($hasFeature) {
