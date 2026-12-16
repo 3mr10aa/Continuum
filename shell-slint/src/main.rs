@@ -3118,13 +3118,13 @@ fn core_history_load(c: &mut core::Core) {
     c.history = rows;
 }
 
-fn core_wire(ui: &AppWindow, state: std::rc::Rc<std::cell::RefCell<core::Core>>) {
+fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>) {
     {
         let ui_weak = ui.as_weak();
         let st = state.clone();
         ui.on_core_enter(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut c = st.borrow_mut();
+            let mut c = st.lock().unwrap();
             if !c.loaded {
                 // The demo opens by itself: something to look at before a real file.
                 if c.load_demo().is_ok() {
@@ -3139,7 +3139,7 @@ fn core_wire(ui: &AppWindow, state: std::rc::Rc<std::cell::RefCell<core::Core>>)
         let st = state.clone();
         ui.on_core_mode(move |three: bool| {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut c = st.borrow_mut();
+            let mut c = st.lock().unwrap();
             c.mode_3d = three;
             c.profile = false;
             c.clock = false;
@@ -3152,7 +3152,7 @@ fn core_wire(ui: &AppWindow, state: std::rc::Rc<std::cell::RefCell<core::Core>>)
         let st = state.clone();
         ui.on_core_flag(move |flag: slint::SharedString| {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut c = st.borrow_mut();
+            let mut c = st.lock().unwrap();
             match flag.as_str() {
                 "solid" => c.solid = !c.solid,
                 "details" => c.details = !c.details,
@@ -3180,7 +3180,7 @@ fn core_wire(ui: &AppWindow, state: std::rc::Rc<std::cell::RefCell<core::Core>>)
         let st = state.clone();
         ui.on_core_level(move |i: i32| {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut c = st.borrow_mut();
+            let mut c = st.lock().unwrap();
             if i >= 0 {
                 c.set_level(i as usize);
             }
@@ -3192,7 +3192,7 @@ fn core_wire(ui: &AppWindow, state: std::rc::Rc<std::cell::RefCell<core::Core>>)
         let st = state.clone();
         ui.on_core_eye(move |i: i32| {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut c = st.borrow_mut();
+            let mut c = st.lock().unwrap();
             if i >= 0 {
                 c.toggle_eye(i as usize);
             }
@@ -3204,7 +3204,7 @@ fn core_wire(ui: &AppWindow, state: std::rc::Rc<std::cell::RefCell<core::Core>>)
         let st = state.clone();
         ui.on_core_size(move |w: f32, h: f32| {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut c = st.borrow_mut();
+            let mut c = st.lock().unwrap();
             let w = w.max(8.0) as u32;
             let h = h.max(8.0) as u32;
             if (w, h) == c.view {
@@ -3219,7 +3219,7 @@ fn core_wire(ui: &AppWindow, state: std::rc::Rc<std::cell::RefCell<core::Core>>)
         let st = state.clone();
         ui.on_core_row_pick(move |i: i32| {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut c = st.borrow_mut();
+            let mut c = st.lock().unwrap();
             if let Some(Some(id)) = c.row_ids.get(i.max(0) as usize).cloned() {
                 c.picked = Some(id);
             }
@@ -3231,7 +3231,7 @@ fn core_wire(ui: &AppWindow, state: std::rc::Rc<std::cell::RefCell<core::Core>>)
         let st = state.clone();
         ui.on_core_pointer(move |x: f32, y: f32, kind: i32, button: i32| {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut c = st.borrow_mut();
+            let mut c = st.lock().unwrap();
             match kind {
                 1 => {
                     c.press = Some([x, y]);
@@ -3278,7 +3278,7 @@ fn core_wire(ui: &AppWindow, state: std::rc::Rc<std::cell::RefCell<core::Core>>)
                 return;
             }
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut c = st.borrow_mut();
+            let mut c = st.lock().unwrap();
             c.zoom_by(dy / 40.0);
             core_apply(&ui, &mut c);
         });
@@ -3288,7 +3288,7 @@ fn core_wire(ui: &AppWindow, state: std::rc::Rc<std::cell::RefCell<core::Core>>)
         let st = state.clone();
         ui.on_core_double(move |x: f32, y: f32| {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut c = st.borrow_mut();
+            let mut c = st.lock().unwrap();
             c.pick(x, y);
             if c.picked.is_some() {
                 c.profile = true;
@@ -3302,7 +3302,7 @@ fn core_wire(ui: &AppWindow, state: std::rc::Rc<std::cell::RefCell<core::Core>>)
         let st = state.clone();
         ui.on_core_fit(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut c = st.borrow_mut();
+            let mut c = st.lock().unwrap();
             c.zoom = 1.0;
             c.yaw = 0.0;
             c.pitch = 0.0;
@@ -4445,7 +4445,7 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     }
     // ---- النواة: the model page's own state, and everything it draws ----
-    let core_state = std::rc::Rc::new(std::cell::RefCell::new(core::Core::default()));
+    let core_state = std::sync::Arc::new(std::sync::Mutex::new(core::Core::default()));
     core_wire(&ui, core_state.clone());
     // Both of these are test entry points: one loads a model from nowhere, the other chooses a
     // view. Behind the `frames` feature, which is off by default, so the app a person installs
@@ -4453,7 +4453,7 @@ fn main() -> Result<(), slint::PlatformError> {
     #[cfg(feature = "frames")]
     {
         if std::env::var("PROTO_CORE_DEMO").is_ok() {
-            core_state.borrow_mut().load_demo().ok();
+            core_state.lock().unwrap().load_demo().ok();
         }
         // Which of the page's two views the picture is of. Both are otherwise reachable only with
         // a mouse, and the model has to be loaded before the view is set, so this sits after the
