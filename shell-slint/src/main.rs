@@ -580,19 +580,28 @@ slint::slint! {
                             if m.pics.length > 0 : HorizontalLayout {
                                 alignment: end;
                                 spacing: 6px;
+                                // Ten files are the engine's limit, and ten tiles of one
+                                // size would run out of the bubble and over the rail. The
+                                // tiles share what the bubble has, and stop shrinking at a
+                                // size where the name is still the point.
                                 for p in m.pics : Rectangle {
-                                    width: 104px; height: 104px;
+                                    property <length> side: min(104px,
+                                        (470px - 6px * (m.pics.length - 1)) / max(1, m.pics.length));
+                                    width: side; height: side;
                                     border-radius: 10px; background: #0c1016cc;
                                     border-width: 1px; border-color: #ffffff26;
                                     if p.thumb.width > 0 : Image {
-                                        x: 4px; y: 4px; width: parent.width - 8px; height: parent.height - 30px;
+                                        x: 4px; y: 4px;
+                                        width: parent.width - 8px; height: parent.height - 8px - min(22px, parent.height / 4);
                                         source: p.thumb;
                                         image-fit: cover;
                                     }
                                     if p.thumb.width <= 0 : Path {
                                         // A page for a document, a wave for a recording:
                                         // drawn, not a font glyph.
-                                        x: parent.width / 2 - 11px; y: 22px; width: 22px; height: 26px;
+                                        x: parent.width / 2 - parent.width * 0.11;
+                                        y: parent.height * 0.22;
+                                        width: parent.width * 0.22; height: parent.width * 0.26;
                                         viewbox-width: 22; viewbox-height: 26;
                                         stroke: root.dim; stroke-width: 1.4px; fill: transparent;
                                         commands: p.kind == "audio"
@@ -600,11 +609,13 @@ slint::slint! {
                                             : "M3 1 H13 L19 7 V25 H3 Z M13 1 V7 H19 M7 12 H15 M7 16 H15 M7 20 H12";
                                     }
                                     Text {
-                                        x: 6px; y: parent.height - 22px; width: parent.width - 12px;
-                                        text: p.name; color: root.dim; font-size: 10px;
+                                        x: 5px; y: parent.height - min(22px, parent.height / 4) - 2px;
+                                        width: parent.width - 10px;
+                                        text: p.name; color: root.dim;
+                                        font-size: min(10px, parent.width / 4.5);
                                         horizontal-alignment: right; overflow: elide;
                                     }
-                                    TouchArea { clicked => { root.open_media(p.path); } }
+                                    TouchArea { clicked => { open_media(p.path); } }
                                 }
                             }
                             HorizontalLayout {
