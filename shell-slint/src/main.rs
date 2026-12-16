@@ -2735,84 +2735,10 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Ok(mut held) = run_id.lock() {
                 *held = id.clone();
             }
-            let mut out = Vec::new();
-            // The engine's table is where the measured facts live: latency, tokens and
-            // the reviews' average. The cards carry them, and nothing on this page is
-            // computed here except the arithmetic of a count the engine already made.
-            let table = run.get("table").and_then(|x| x.as_array()).cloned().unwrap_or_default();
-            let row_for = |name: &str| table.iter().find(|r| {
-                r.get("model").and_then(|x| x.as_str()) == Some(name)
-            });
-            if let Some(models) = run.get("models").and_then(|x| x.as_array()) {
-                let total = models.len();
-                for (i, m) in models.iter().enumerate() {
-                    let name = m.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                    let output = m.get("output").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                    let error = m.get("error").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                    let row = row_for(&name);
-                    let ms = row.and_then(|r| r.get("latency_ms")).and_then(|x| x.as_i64()).unwrap_or(0);
-                    let tok = row.map(tokens_of).unwrap_or(0);
-                    let avg = row.and_then(|r| r.get("review_average")).and_then(|x| x.as_f64());
-                    // The card's height follows its own text: a fixed height cut answers
-                    // off, which is a screen lying about what the engine said.
-                    let chars = output.chars().count().max(error.chars().count());
-                    let lines = (chars / 70) + 1;
-                    let h = 56 + (lines.min(4) as i32 * 17);
-                    let full_h = 56 + (lines as i32 * 17);
-                    let letter = name.chars().next()
-                        .map(|c| c.to_uppercase().to_string())
-                        .unwrap_or_else(|| "—".to_string());
-                    out.push(Card {
-                        name: name.clone().into(),
-                        output: output.into(),
-                        error: error.into(),
-                        badge: letter.into(),
-                        // The colour is the card's place in the row, as the reference has
-                        // it: one tone per card, in the same order every time.
-                        tone: i as i32,
-                        order: digits(&format!("{}", total.saturating_sub(i))).into(),
-                        meta: format!("{} {} · {} {}",
-                                      digits(&format!("{}", ms / 1000)),
-                                      if en() { "s" } else { "ث" },
-                                      digits(&format!("{tok}")),
-                                      if en() { "tokens" } else { "توكن" }).into(),
-                        verdict: match avg {
-                            Some(v) => format!("{} {:.1}", tr("الحكم:", "verdict:"), v),
-                            None => tr("لسه مفيش تقييم", "no review yet").to_string(),
-                        }.into(),
-                        h,
-                        full_h,
-                    });
-                }
-            }
-            let status = run.get("status").and_then(|x| x.as_str()).unwrap_or("");
-            let n = out.len();
-            set_cards(ui, out);
-            set_scores(ui, score_rows(&table));
-            let arena = run.get("arena");
-            let rounds = arena.and_then(|a| a.get("calls")).and_then(|x| x.as_i64()).unwrap_or(0);
-            let reasons = arena.and_then(|a| a.pointer("/judge/reasons"))
-                .and_then(|x| x.as_str()).unwrap_or("");
-            let winner = arena.and_then(|a| a.pointer("/judge/winner"))
-                .and_then(|x| x.as_str()).unwrap_or("");
-            ui.set_arena_head(format!("{} {} · {} {}",
-                                      digits(&format!("{n}")), tr("إجابات", "answers"),
-                                      digits(&format!("{rounds}")), tr("جولات", "rounds")).into());
-            ui.set_judge_state(if reasons.trim().is_empty() { tr("لسه", "nothing yet") } else { tr("موجود", "present") }.into());
-            ui.set_judge_head(format!("{} {} · {} {}:",
-                                      digits(&format!("{n}")), tr("إجابات", "answers"),
-                                      digits(&format!("{rounds}")), tr("جولات", "rounds")).into());
-            ui.set_judge_reasons(if reasons.trim().is_empty() {
-                tr("الحكم بيقارن الإجابات ويقول السبب. لو مفيش سبب واضح، بيقول كده وميدّيش فايز.",
-                   "The judge compares the answers and gives its reasons. With no clear reason, it says so and names no winner.").to_string()
-            } else { reasons.to_string() }.into());
-            ui.set_judge_winner(if winner.trim().is_empty() { String::new() }
-                else { format!("{}: {}", tr("الأقرب للفوز", "closest to winning"), winner) }.into());
-            ui.set_arena_engine(format!("{id} · status={status} · {n}").into());
-            ui.set_arena_status(trf(format!("{n} إجابات من المحرّك · الحالة: {status}"), format!("{n} answers from the engine · state: {status}")).into());
-            // The verdict is offered only while the engine is holding a run that is
-            // waiting for it: a control that cannot act is worse than none.
-            ui.set_arena_can_approve(n > 0 && status == "awaiting_approval");
+            // One function fills the page, whether the run came from the engine or from
+            // a fixture, so the fixture cannot draw a shape the engine never produces.
+            let line = apply_arena(ui, &run);
+            ui.set_arena_status(line.into());
             });
         });
     }
@@ -2873,6 +2799,27 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let ui_weak = ui.as_weak();
         off(ui_weak.clone(), || load_automation().4, |ui, on| { ui.set_arena_granted(on); });
+    }
+    // The screenshot step can point the arena page at a recorded run. Off unless the
+    // variable is set, so a real build cannot be affected, and the run it carries goes
+    // through the same fill the live path uses, so the fixture cannot draw a shape the
+    // engine never produces. One line to stdout says the fixture was used and what it
+    // drew, because a frame of a page that silently failed to load would otherwise look
+    // exactly like a frame of a page with nothing in it.
+    if let Some((path, loaded)) = arena_fixture() {
+        match loaded {
+            Ok(run) => {
+                let line = apply_arena(&ui, &run);
+                let cards = ui.get_cards().row_count();
+                let verdict = if ui.get_arena_can_approve() { "on" } else { "off" };
+                println!("ARENA FIXTURE {path} cards={cards} verdict={verdict}");
+                ui.set_arena_status(line.into());
+            }
+            Err(why) => {
+                eprintln!("{why}");
+                ui.set_arena_status(why.into());
+            }
+        }
     }
     {
         let ui_weak = ui.as_weak();
@@ -3678,6 +3625,147 @@ fn set_cards(ui: &AppWindow, cards: Vec<Card>) {
     if let Some(vm) = ui.get_cards().as_any().downcast_ref::<slint::VecModel<Card>>() {
         vm.set_vec(cards);
     }
+}
+
+/// What one run draws, worked out away from the window so it can be tested on its own:
+/// the cards, the judge's lines, the table, and whether the verdict may act. Nothing here
+/// invents a value: a field the run does not carry draws nothing.
+struct ArenaView {
+    cards: Vec<Card>,
+    scores: Vec<ScoreRow>,
+    head: String,
+    judge_state: String,
+    judge_head: String,
+    judge_reasons: String,
+    judge_winner: String,
+    can_approve: bool,
+    engine: String,
+    status_line: String,
+}
+
+fn arena_view(run: &serde_json::Value) -> ArenaView {
+    let table = run.get("table").and_then(|x| x.as_array()).cloned().unwrap_or_default();
+    let row_for = |name: &str| table.iter().find(|r| {
+        r.get("model").and_then(|x| x.as_str()) == Some(name)
+    });
+    let mut cards = Vec::new();
+    if let Some(models) = run.get("models").and_then(|x| x.as_array()) {
+        let total = models.len();
+        for (i, m) in models.iter().enumerate() {
+            let name = m.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let output = m.get("output").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let error = m.get("error").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let row = row_for(&name);
+            let avg = row.and_then(|r| r.get("review_average")).and_then(|x| x.as_f64());
+            let chars = output.chars().count().max(error.chars().count());
+            let lines = (chars / 70) + 1;
+            let letter = name.chars().next()
+                .map(|c| c.to_uppercase().to_string())
+                .unwrap_or_else(|| "—".to_string());
+            // A card with no row in the table has no measured facts, and it says so by
+            // saying nothing. A zero nobody measured is the same defect as a sentence
+            // naming a cause the shell cannot know.
+            let meta = match row {
+                Some(r) => {
+                    let ms = r.get("latency_ms").and_then(|x| x.as_i64()).unwrap_or(0);
+                    let tok = tokens_of(r);
+                    format!("{} {} · {} {}",
+                            digits(&format!("{}", ms / 1000)), if en() { "s" } else { "ث" },
+                            digits(&format!("{tok}")), if en() { "tokens" } else { "توكن" })
+                }
+                None => String::new(),
+            };
+            cards.push(Card {
+                name: name.into(),
+                output: output.into(),
+                error: error.into(),
+                badge: letter.into(),
+                tone: i as i32,
+                order: digits(&format!("{}", total.saturating_sub(i))).into(),
+                meta: meta.into(),
+                verdict: match avg {
+                    Some(v) => format!("{} {:.1}", tr("الحكم:", "verdict:"), v),
+                    None => tr("لسه مفيش تقييم", "no review yet").to_string(),
+                }.into(),
+                h: 56 + (lines.min(4) as i32 * 17),
+                full_h: 56 + (lines as i32 * 17),
+            });
+        }
+    }
+    let arena = run.get("arena");
+    let rounds = arena.and_then(|a| a.get("calls")).and_then(|x| x.as_i64()).unwrap_or(0);
+    let reasons = arena.and_then(|a| a.pointer("/judge/reasons")).and_then(|x| x.as_str()).unwrap_or("");
+    let winner = arena.and_then(|a| a.pointer("/judge/winner")).and_then(|x| x.as_str()).unwrap_or("");
+    let n = cards.len();
+    let status = run.get("status").and_then(|x| x.as_str()).unwrap_or("");
+    let id = run.get("run_id").and_then(|x| x.as_str()).unwrap_or("");
+    let counts = format!("{} {} · {} {}",
+                         digits(&format!("{n}")), tr("إجابات", "answers"),
+                         digits(&format!("{rounds}")), tr("جولات", "rounds"));
+    ArenaView {
+        scores: score_rows(&table),
+        head: counts.clone(),
+        judge_state: if reasons.trim().is_empty() { tr("لسه", "nothing yet") } else { tr("موجود", "present") }.to_string(),
+        judge_head: format!("{counts}:"),
+        judge_reasons: if reasons.trim().is_empty() {
+            tr("الحكم بيقارن الإجابات ويقول السبب. لو مفيش سبب واضح، بيقول كده وميدّيش فايز.",
+               "The judge compares the answers and gives its reasons. With no clear reason, it says so and names no winner.").to_string()
+        } else { reasons.to_string() },
+        judge_winner: if winner.trim().is_empty() { String::new() }
+            else { format!("{}: {}", tr("الأقرب للفوز", "closest to winning"), winner) },
+        // The verdict is offered only while a run is waiting for it.
+        can_approve: n > 0 && status == "awaiting_approval",
+        engine: format!("{id} · status={status} · {n}"),
+        status_line: trf(format!("{n} إجابات من المحرّك · الحالة: {status}"),
+                         format!("{n} answers from the engine · state: {status}")),
+        cards,
+    }
+}
+
+/// Draw one run on the page and hand back the sentence that goes under it.
+fn apply_arena(ui: &AppWindow, run: &serde_json::Value) -> String {
+    let v = arena_view(run);
+    set_cards(ui, v.cards);
+    set_scores(ui, v.scores);
+    ui.set_arena_head(v.head.into());
+    ui.set_judge_state(v.judge_state.into());
+    ui.set_judge_head(v.judge_head.into());
+    ui.set_judge_reasons(v.judge_reasons.into());
+    ui.set_judge_winner(v.judge_winner.into());
+    ui.set_arena_engine(v.engine.into());
+    ui.set_arena_can_approve(v.can_approve);
+    v.status_line
+}
+
+/// The fixture the screenshot step points at, when it points at one. None means the
+/// variable is not set and the page behaves exactly as it does in a real build; Some(Err)
+/// means it was set and could not be read, and the reason is the page's only content.
+fn load_fixture(path: &str) -> Result<serde_json::Value, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) => return Err(format!("ARENA FIXTURE {path}: cannot read it ({e})")),
+    };
+    let value: serde_json::Value = match serde_json::from_str(&text) {
+        Ok(v) => v,
+        Err(e) => return Err(format!("ARENA FIXTURE {path}: not JSON ({e})")),
+    };
+    run_of(&value)
+}
+
+/// The run object inside a fixture file, or the reason there is none.
+fn run_of(value: &serde_json::Value) -> Result<serde_json::Value, String> {
+    match value.get("run") {
+        Some(run) if run.is_object() => Ok(run.clone()),
+        _ => Err("ARENA FIXTURE: no run object".to_string()),
+    }
+}
+
+fn arena_fixture() -> Option<(String, Result<serde_json::Value, String>)> {
+    let path = std::env::var("PROTO_ARENA_FIXTURE").unwrap_or_default();
+    if path.trim().is_empty() {
+        return None;
+    }
+    Some((path.clone(), load_fixture(&path)))
 }
 
 /// The judge's table, in the engine's own ranking order: the review average decides,
@@ -4525,4 +4613,102 @@ fn local_model() -> (String, String) {
         _ => tr("الموديل هيتحمّل من هنا لما تجهزه", "the model downloads from here when you prepare it").to_string(),
     };
     (line, url)
+}
+
+#[cfg(test)]
+mod arena_tests {
+    use super::*;
+
+    fn run_with(models: serde_json::Value, table: serde_json::Value, status: &str) -> serde_json::Value {
+        serde_json::json!({
+            "run_id": "run-1", "status": status,
+            "models": models, "table": table,
+            "arena": {"calls": 11, "judge": {"winner": "P1/a", "reasons": "أربع إجابات اتفقت."}}
+        })
+    }
+
+    fn five_models() -> serde_json::Value {
+        serde_json::json!([
+            {"name": "P1/a", "output": "answer one", "error": ""},
+            {"name": "P2/b", "output": "answer two", "error": ""},
+            {"name": "P3/c", "output": "answer three", "error": ""},
+            {"name": "P4/d", "output": "answer four", "error": ""},
+            {"name": "P5/e", "output": "answer five", "error": ""}
+        ])
+    }
+
+    fn five_rows() -> serde_json::Value {
+        serde_json::json!([
+            {"model": "P1/a", "latency_ms": 8000, "tokens": {"total_tokens": 300}, "review_average": 9.0, "reviews_received": 4},
+            {"model": "P2/b", "latency_ms": 2000, "tokens": {"total_tokens": 300}, "review_average": 8.25, "reviews_received": 4},
+            {"model": "P3/c", "latency_ms": 2000, "tokens": {"total_tokens": 300}, "review_average": 7.5, "reviews_received": 4},
+            {"model": "P4/d", "latency_ms": 2000, "tokens": {"total_tokens": 300}, "review_average": 6.75, "reviews_received": 4},
+            {"model": "P5/e", "latency_ms": 2000, "tokens": {"total_tokens": 300}, "review_average": 6.0, "reviews_received": 4}
+        ])
+    }
+
+    #[test]
+    fn a_full_run_draws_five_cards_with_their_facts() {
+        let v = arena_view(&run_with(five_models(), five_rows(), "awaiting_approval"));
+        assert_eq!(v.cards.len(), 5);
+        assert!(v.cards.iter().all(|c| !c.meta.is_empty()), "every card has its measured line");
+        assert_eq!(v.cards[0].badge, "P");
+        assert_eq!(v.scores.len(), 5);
+        assert!(v.can_approve, "a run awaiting approval offers the verdict");
+    }
+
+    #[test]
+    fn no_models_draws_no_cards_and_offers_no_verdict() {
+        let v = arena_view(&run_with(serde_json::json!([]), five_rows(), "awaiting_approval"));
+        assert_eq!(v.cards.len(), 0);
+        assert!(!v.can_approve);
+    }
+
+    #[test]
+    fn a_card_with_no_table_row_draws_no_measured_line() {
+        let v = arena_view(&run_with(five_models(), serde_json::json!([]), "awaiting_approval"));
+        assert_eq!(v.cards.len(), 5);
+        assert!(v.cards.iter().all(|c| c.meta.is_empty()), "no row means no numbers, not zeros");
+    }
+
+    #[test]
+    fn a_row_of_real_zeros_still_prints_zeros() {
+        let table = serde_json::json!([
+            {"model": "P1/a", "latency_ms": 0, "tokens": {"total_tokens": 0}, "review_average": 0.0, "reviews_received": 0}
+        ]);
+        let v = arena_view(&run_with(five_models(), table, "awaiting_approval"));
+        assert!(!v.cards[0].meta.is_empty(), "a measured zero is a fact and it is printed");
+        assert!(v.cards[0].meta.contains('0') || v.cards[0].meta.contains('٠'));
+        assert!(v.cards[1].meta.is_empty(), "the cards with no row still print nothing");
+    }
+
+    #[test]
+    fn a_status_that_is_not_awaiting_approval_leaves_the_verdict_dead() {
+        let v = arena_view(&run_with(five_models(), five_rows(), "executed"));
+        assert!(!v.can_approve);
+    }
+
+    #[test]
+    fn a_missing_file_is_an_error_that_names_the_path() {
+        let why = load_fixture("/nonexistent/arena-fixture.json").unwrap_err();
+        assert!(why.contains("/nonexistent/arena-fixture.json"), "{why}");
+    }
+
+    #[test]
+    fn a_file_with_no_run_object_says_so() {
+        let path = std::env::temp_dir().join("arena-fixture-no-run.json");
+        std::fs::write(&path, "{\"cards\": []}").unwrap();
+        let why = load_fixture(path.to_str().unwrap()).unwrap_err();
+        assert!(why.contains("no run object"), "{why}");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_file_that_is_not_json_says_so() {
+        let path = std::env::temp_dir().join("arena-fixture-not-json.json");
+        std::fs::write(&path, "not json at all").unwrap();
+        let why = load_fixture(path.to_str().unwrap()).unwrap_err();
+        assert!(why.contains("not JSON"), "{why}");
+        let _ = std::fs::remove_file(&path);
+    }
 }
