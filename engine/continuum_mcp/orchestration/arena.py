@@ -100,6 +100,29 @@ class Arena:
     def _ask(self, spec, messages, purpose) -> dict:
         return self.panel._call(spec, messages, purpose)
 
+    def _judge(self, spec, messages: list, prompt: str, schema: str, *, attempts: int = 2) -> tuple[dict, int]:
+        """Ask the judge for its JSON verdict, and enforce the contract instead of hoping for it.
+
+        A reasoning model answers the question in prose and ignores "JSON only" often enough
+        that the old code fell back to the review average and stored that as the verdict. The
+        schema is restated in its own message and the judge is asked once more; a judge that
+        still will not comply comes back as a judge failure with no winner, so the record and
+        the surface can say "no verdict" instead of showing a ranking as a decision.
+        """
+        out = {}
+        for n in range(1, attempts + 1):
+            ask = list(messages) + [{"role": "user", "content": prompt}]
+            if n > 1 and out:
+                ask = ask + [{"role": "assistant", "content": str(out.get("output") or "")[:4000]},
+                             {"role": "user", "content":
+                              "That reply was not the JSON object asked for. Reply with JSON only, "
+                              f"no prose and no code fence, exactly this shape: {schema}"}]
+            out = self._ask(spec, ask, f"judge ({spec.name})" if n == 1 else f"judge ({spec.name}) attempt {n}")
+            parsed = self._parse(out.get("output", ""))
+            if parsed and (parsed.get("winner") or parsed.get("ranking")):
+                return {"parsed": parsed, "output": out, "attempts": n}, n
+        return {"parsed": {}, "output": out, "attempts": attempts}, attempts
+
     @staticmethod
     def _parse(text: str) -> dict:
         try:
@@ -218,18 +241,29 @@ class Arena:
                 f"- {reviewer_labels.get(row.get('reviewer_key'), 'Reviewer')} on {reverse.get(row['target'], 'an answer')}: "
                 f"score {row['score']}; strengths: {row['strengths']}; weaknesses: {row['weaknesses']}")
         judge_spec = judge or next((s for s in specs if s.name == strongest["model"]), None)
+        schema = '{"winner": "<label>", "reasons": "...", "ranking": ["<label>", ...]}'
         verdict_prompt = (f"These answers respond to the same request. Decide which one wins and why. "
                           f"The number on each answer is the number of its card in the arena.\n\n"
                           f"{answer_block}\n\n--- end of answers ---\n\nCritiques:\n" + ("\n".join(critique_lines) or "- none") +
-                          f'\n\nReply with JSON only: {{"winner": "<label>", "reasons": "...", "ranking": ["<label>", ...]}}')
-        verdict = self._ask(judge_spec, list(messages) + [{"role": "user", "content": verdict_prompt}],
-                            f"judge ({judge_spec.name})") if judge_spec is not None else {"output": ""}
-        parsed = self._parse(verdict.get("output", ""))
+                          f'\n\nReply with JSON only: {schema}')
+        verdict, judge_attempts = (self._judge(judge_spec, messages, verdict_prompt, schema)
+                                   if judge_spec is not None
+                                   else ({"parsed": {}, "output": {"output": ""}, "attempts": 0}, 0))
+        parsed = verdict["parsed"]
         winner_label = _normalise(parsed.get("winner"), answer_labels)
-        winner = answer_labels.get(winner_label) if winner_label else strongest["model"]
-        reasons = parsed.get("reasons") or "judge reply was not parseable JSON; the review ranking decided it"
         judge_ranking = [answer_labels.get(_normalise(x, answer_labels)) for x in (parsed.get("ranking") or [])]
         judge_ranking = [x for x in judge_ranking if x]
+        # A verdict is a winner the judge named or a ranking it gave. Anything else is a judge
+        # failure that says so: the review average is a ranking, and showing it as the verdict
+        # was a fallback dressed up as a decision.
+        judged_ok = bool(winner_label) or bool(judge_ranking)
+        winner = answer_labels.get(winner_label) if winner_label else (judge_ranking[0] if judge_ranking else None)
+        if judged_ok:
+            reasons = parsed.get("reasons") or ""
+        else:
+            reasons = (f"no verdict: the judge ({judge_spec.name if judge_spec is not None else 'none'}) "
+                       f"did not answer with the required JSON after {judge_attempts} attempt(s). "
+                       f"The review ranking leads with {strongest['model']}, which is a ranking, not a verdict.")
 
         table = []
         for row in base["results"]:
@@ -249,7 +283,7 @@ class Arena:
         record = dict(base)
         record.update({"status": "awaiting_approval",
                        "arena": {"settings": {"blinded": blinded, "batched": batched},
-                                 "calls": len(base["results"]) + (len(specs) if batched else len(reviews)) + 1,
+                                 "calls": len(base["results"]) + (len(specs) if batched else len(reviews)) + judge_attempts,
                                  "reviews": reviews,
                                  "label_maps": {"answers": answer_labels, "reviewers": reviewer_labels,
                                                 "reviews": maps},
@@ -259,12 +293,14 @@ class Arena:
                                            "from_contestants": bool(
                                                judge_spec is not None
                                                and any(s.name == judge_spec.name for s in specs)),
+                                           "verdict": "judged" if judged_ok else "judge_failed",
+                                           "attempts": judge_attempts,
                                            "winner": winner,
                                            "winner_label": winner_label, "reasons": reasons,
                                            "ranking": judge_ranking,
-                                           "started_at": verdict.get("started_at"),
-                                           "finished_at": verdict.get("finished_at"),
-                                           "raw": verdict.get("output", "")},
+                                           "started_at": verdict["output"].get("started_at"),
+                                           "finished_at": verdict["output"].get("finished_at"),
+                                           "raw": verdict["output"].get("output", "")},
                                  "executed": None},
                        "table": table,
                        "table_markdown": _markdown(table, {"winner": winner, "strongest": strongest["model"]}),
@@ -276,6 +312,7 @@ class Arena:
         self.panel.runlog.append({"event": "arena_complete", "run_id": record["run_id"], "purpose": purpose,
                                   "settings": record["arena"]["settings"], "calls": record["arena"]["calls"],
                                   "strongest": record["arena"]["strongest"], "winner": winner,
+                                  "verdict": record["arena"]["judge"]["verdict"],
                                   "status": "awaiting_approval", "file": str(path)})
         self.panel._index(record)
         return record
@@ -300,5 +337,11 @@ def _markdown(table: list, result: dict) -> str:
             r["model"], r.get("started_at", ""), r.get("finished_at", ""), r.get("latency_ms", ""), tokens or "",
             r.get("reviews_received", 0), r.get("review_average", ""),
             "; ".join(r.get("strengths") or [])[:160], "; ".join(r.get("weaknesses") or [])[:160]))
-    tail = f"\n\nWinner: {result['winner']} (strongest by review: {result['strongest']}). Nothing executed: awaiting your approval."
+    if result.get("winner"):
+        tail = f"\n\nWinner: {result['winner']} (strongest by review: {result['strongest']}). Nothing executed: awaiting your approval."
+    else:
+        # No verdict is stated as no verdict. The review average is shown above as a column, not
+        # dressed up as the judge's decision.
+        tail = (f"\n\nNo verdict: the judge did not answer in the required form. "
+                f"The review ranking leads with {result['strongest']}, which is not a verdict. Nothing executed.")
     return "\n".join([head] + rows) + tail

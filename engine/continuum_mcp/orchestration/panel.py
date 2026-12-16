@@ -187,6 +187,11 @@ class Panel:
         if record.get("status") != "awaiting_approval":
             raise RuntimeError(f"Run {run_id} is {record.get('status')!r}, not awaiting approval.")
         best = record["arena"].get("best") or (record["arena"].get("judge") or {}).get("winner")
+        if not best:
+            # An arena with no verdict has nothing to execute. Before this, the lookup below
+            # raised StopIteration, which read as a crash rather than as "there is no winner".
+            raise RuntimeError(f"Run {run_id} has no verdict to approve: the judge did not answer in "
+                               f"the required form, so there is no winner.")
         winner = next(r for r in record["results"] if r["model"] == best)
         record["status"] = "executed"
         record["arena"]["executed"] = {"model": best, "output": winner["output"],

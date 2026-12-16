@@ -15,7 +15,16 @@ class FakeCaller:
     def __init__(self): self.seen = []
     def call(self, *, provider, base_url, model, messages, purpose="", keyless=False, api_key=None):
         self.seen.append({"provider": provider, "model": model, "messages": messages})
-        return {"provider": provider, "model": model, "status": 200, "text": f"answer from {model}",
+        prompt = messages[-1].get("content") if messages else ""
+        text = f"answer from {model}"
+        # The judge's contract is enforced now: a reply that is not the JSON verdict is asked
+        # again and then reported as a judge failure, so a stand-in that only ever answers prose
+        # would leave every run without a verdict. It answers in labels, as the real one must.
+        if isinstance(prompt, str) and "Decide which one wins" in prompt:
+            labels = [line[4:].strip() for line in prompt.splitlines() if line.startswith("### ")]
+            text = json.dumps({"winner": labels[0] if labels else "", "reasons": "stand-in verdict",
+                               "ranking": labels})
+        return {"provider": provider, "model": model, "status": 200, "text": text,
                 "usage": {"prompt_tokens": 3, "completion_tokens": 4, "total_tokens": 7}}
 
 class FakeClarifier:
