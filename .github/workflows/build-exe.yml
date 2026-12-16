@@ -65,8 +65,12 @@ jobs:
           $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path $exe))
           $text = [System.Text.Encoding]::Latin1.GetString($bytes)
           $dlls = [regex]::Matches($text, '[A-Za-z0-9_\-\.]+\.dll') | ForEach-Object { $_.Value.ToLower() } | Sort-Object -Unique
+          # Only the VC++ runtime is ours to ship. The Universal CRT - api-ms-win-crt-*.dll
+          # and ucrtbase.dll - is part of Windows 10 and later, so an exe that imports those
+          # is not asking for anything the machine does not already have. The first version
+          # of this check counted them and failed a perfectly good build.
           $shipped = @('msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll')
-          $crt = @($dlls | Where-Object { $_ -match '^(msvcp|vcruntime|concrt|ucrtbase)' -or $_ -match '^api-ms-win-crt-' })
+          $crt = @($dlls | Where-Object { $_ -match '^(msvcp|vcruntime|concrt)' })
           $extra = @($crt | Where-Object { $shipped -notcontains $_ })
           "CRT DLLs the exe asks for: " + $(if ($crt.Count) { $crt -join ' ' } else { '(none - statically linked)' })
           if ($extra.Count -gt 0) {
