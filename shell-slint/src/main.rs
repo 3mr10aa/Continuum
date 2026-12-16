@@ -201,6 +201,17 @@ slint::slint! {
         label: string,
         state: string,
         callable: bool,
+        // Where a person gets a key for this provider, and what to call that link. Empty
+        // when the catalogue has no page for it: a control that opens nothing is worse than
+        // no control, so the row draws none.
+        site: string,
+        site-label: string,
+        // The first letter of the name, for the mark. There are no brand assets in this
+        // product and inventing a provider's logo would be a claim it did not make, so the
+        // mark is a letter on a colour derived from the id: the same provider is always the
+        // same colour, and nothing pretends to be a trademark.
+        mark: string,
+        tint: color,
     }
 
     export struct ModelRow {
@@ -355,6 +366,13 @@ slint::slint! {
         // the Arabic one in Arabic. It is one property so every place that shows
         // the name shows the same thing.
         in property <string> lang: "ar";
+        // Which way the app draws: "rtl", "ltr", or empty to follow the language - Arabic
+        // reads right to left and English left to right. This is its own setting, not a
+        // consequence of the language, because a person can read English and still want the
+        // rail on the right. Everything that sits at an edge follows this, not the language.
+        in-out property <string> dir: "";
+        property <bool> is-rtl: root.dir == "rtl" || (root.dir != "ltr" && root.lang != "en");
+        callback dir_pick(string);
         // ---- النواة: one model, two views, one toolbar ----
         in-out property <image> core-img;
         in property <bool> core-has-model;
@@ -547,7 +565,10 @@ slint::slint! {
         // at 8,8 with radius 16; header 36; search 26; nine rows of 38 with 2 between,
         // radius 10, icon 15 with an 8 gap; a rule; the account row 32.
         Rectangle {
-            x: parent.width - 8px - 184px; y: 8px;
+            // The rail is on the reading edge: right in a right-to-left layout, left in a
+            // left-to-right one. Everything inside it that sits at an edge follows the same
+            // flag, which is what makes the rows flip instead of only their words.
+            x: root.is-rtl ? parent.width - 8px - 184px : 8px; y: 8px;
             width: 184px; height: 519px;
             border-radius: 16px;
             background: #0c101696;
@@ -559,7 +580,7 @@ slint::slint! {
             Text {
                 x: 10px; y: 0px; height: 36px; width: parent.width - 20px;
                 vertical-alignment: center;
-                text: root.app-name; color: ink; font-size: 13px; horizontal-alignment: right;
+                text: root.app-name; color: ink; font-size: 13px; horizontal-alignment: root.is-rtl ? right : left;
             }
             // The search the old rail carries, and it does something: it filters the nine
             // rows as you type, because a field that searches nothing is decoration.
@@ -570,7 +591,7 @@ slint::slint! {
                 TextInput {
                     x: 8px; y: 0px; width: parent.width - 16px; height: 26px;
                     vertical-alignment: center;
-                    color: ink; font-size: 11.5px; horizontal-alignment: right;
+                    color: ink; font-size: 11.5px; horizontal-alignment: root.is-rtl ? right : left;
                     single-line: true;
                     text <=> root.rail-query;
                     edited => { root.rail_filter(root.rail-query); }
@@ -580,7 +601,7 @@ slint::slint! {
                     x: 8px; y: 0px; width: parent.width - 16px; height: 26px;
                     vertical-alignment: center;
                     text: root.lang == "en" ? "Search" : "بحث…";
-                    color: root.dim; font-size: 11px; horizontal-alignment: right;
+                    color: root.dim; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left;
                 }
             }
             VerticalLayout {
@@ -598,7 +619,7 @@ slint::slint! {
                         text: root.lang == "en" ? tab.en : tab.ar;
                         color: root.screen == tab.screen ? ink : dim;
                         font-size: 12px;
-                        horizontal-alignment: right;
+                        horizontal-alignment: root.is-rtl ? right : left;
                         overflow: elide;
                     }
                     // How many models there are, beside the word, on the far edge of
@@ -612,7 +633,7 @@ slint::slint! {
                     }
                     NavMark {
                         // the icon sits on the reading edge: right in Arabic, left in English
-                        x: root.lang == "en" ? 9px : parent.width - 9px - 15px; y: 11.5px;
+                        x: !root.is-rtl ? 9px : parent.width - 9px - 15px; y: 11.5px;
                         kind: tab.screen;
                         tint: root.screen == tab.screen ? ink : dim;
                     }
@@ -641,12 +662,12 @@ slint::slint! {
                 // word to be translated.
                 Text {
                     x: 10px; y: 0; height: 32px; width: parent.width - 20px; vertical-alignment: center;
-                    text: "amr · local"; color: ink; font-size: 11px; horizontal-alignment: right;
+                    text: "amr · local"; color: ink; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left;
                 }
                 // The picture beside the name, once he has chosen one. Until then the pill
                 // looks exactly as it did, and the press target below still works.
                 if root.avatar.width > 0 : Rectangle {
-                    x: parent.width - 26px - 6px; y: 4px; width: 24px; height: 24px;
+                    x: root.is-rtl ? parent.width - 26px - 6px : 6px; y: 4px; width: 24px; height: 24px;
                     border-radius: 12px;
                     clip: true;
                     Image {
@@ -657,7 +678,7 @@ slint::slint! {
                 // A press anywhere in the row's left end chooses another picture, from the
                 // gallery or the files, and whatever he picks becomes this avatar.
                 TouchArea {
-                    x: parent.width - 40px; y: 0; width: 40px; height: parent.height;
+                    x: root.is-rtl ? parent.width - 40px : 0px; y: 0; width: 40px; height: parent.height;
                     clicked => { root.avatar-tap(); }
                 }
             }
@@ -681,7 +702,7 @@ slint::slint! {
 
         // ---- the column: centred in what the sidebar leaves ----
         // left edge 24, right edge parent.width - 24 - 176 - 24; equal gaps.
-        property <length> col-x: 24px;
+        property <length> col-x: root.is-rtl ? 24px : 200px;
         property <length> col-w: root.width - 176px - 48px;
 
         ScrollView {
@@ -747,7 +768,7 @@ slint::slint! {
                                         width: parent.width - 10px;
                                         text: p.name; color: root.dim;
                                         font-size: min(10px, parent.width / 4.5);
-                                        horizontal-alignment: right; overflow: elide;
+                                        horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                                     }
                                     TouchArea { clicked => { open_media(p.path); } }
                                 }
@@ -770,7 +791,7 @@ slint::slint! {
                             if m.note != "" : Text {
                                 width: 470px;
                                 text: m.note; color: #ffcf8a; font-size: 11px;
-                                wrap: word-wrap; horizontal-alignment: right;
+                                wrap: word-wrap; horizontal-alignment: root.is-rtl ? right : left;
                             }
                         }
                         // right-to-left: the answer reads from the same edge as the
@@ -783,7 +804,7 @@ slint::slint! {
                             for r in m.rows : HorizontalLayout {
                                 for c in r.cells : Text {
                                     text: c.text; color: root.ink; font-size: 13px;
-                                    wrap: word-wrap; horizontal-alignment: right;
+                                    wrap: word-wrap; horizontal-alignment: root.is-rtl ? right : left;
                                     // A column's edge is where the next one starts, so
                                     // the cell is given an equal share of the row rather
                                     // than its own text width plus a share of the rest.
@@ -804,7 +825,7 @@ slint::slint! {
                         if !m.mine && m.model != "" : Text {
                             text: m.model + " · " + m.tokens + (root.lang == "en" ? " tokens" : " توكن");
                             color: root.dim; font-size: 10px;
-                            horizontal-alignment: right;
+                            horizontal-alignment: root.is-rtl ? right : left;
                         }
                     }
                 }
@@ -815,7 +836,7 @@ slint::slint! {
                     Text {
                         x: 0; y: 2px; width: parent.width;
                         text: root.pending; color: root.dim; font-size: 12px;
-                        horizontal-alignment: right; wrap: no-wrap; overflow: elide;
+                        horizontal-alignment: root.is-rtl ? right : left; wrap: no-wrap; overflow: elide;
                     }
                 }
             }
@@ -872,12 +893,12 @@ slint::slint! {
                 text: root.mic-on ? (root.lang == "en" ? "listening…" : "بسمعك…") : (root.lang == "en" ? "Type a message…" : "اكتب رسالة…");
                 color: root.dim;
                 font-size: 12px;
-                horizontal-alignment: right;
+                horizontal-alignment: root.is-rtl ? right : left;
                 overflow: elide;
             }
             // the microphone, inside the pill at its right end
             Rectangle {
-                x: parent.width - 34px; y: parent.height - 33px; width: 24px; height: 24px;
+                x: root.is-rtl ? parent.width - 34px : 10px; y: parent.height - 33px; width: 24px; height: 24px;
                 border-radius: 12px;
                 // A press that shows nothing reads as a press that did not land. The control
                 // lightens under the pointer, darkens while it is held, and the pill's own
@@ -899,7 +920,7 @@ slint::slint! {
             // never looks like a press that did nothing.
             Rectangle {
                 visible: root.mic-on;
-                x: parent.width - 96px; width: 3px; border-radius: 2px;
+                x: root.is-rtl ? parent.width - 96px : 61px; width: 3px; border-radius: 2px;
                 height: 3px + 16px * level-now;
                 y: parent.height - 11px - self.height;
                 background: #ff8f8f;
@@ -907,7 +928,7 @@ slint::slint! {
             }
             Rectangle {
                 visible: root.mic-on;
-                x: parent.width - 89px; width: 3px; border-radius: 2px;
+                x: root.is-rtl ? parent.width - 89px : 54px; width: 3px; border-radius: 2px;
                 height: 3px + 10px * level-now;
                 y: parent.height - 11px - self.height;
                 background: #ff8f8f;
@@ -915,7 +936,7 @@ slint::slint! {
             }
             Rectangle {
                 visible: root.mic-on;
-                x: parent.width - 82px; width: 3px; border-radius: 2px;
+                x: root.is-rtl ? parent.width - 82px : 47px; width: 3px; border-radius: 2px;
                 height: 3px + 18px * level-now;
                 y: parent.height - 11px - self.height;
                 background: #ff8f8f;
@@ -923,7 +944,7 @@ slint::slint! {
             }
             Rectangle {
                 visible: root.mic-on;
-                x: parent.width - 75px; width: 3px; border-radius: 2px;
+                x: root.is-rtl ? parent.width - 75px : 40px; width: 3px; border-radius: 2px;
                 height: 3px + 8px * level-now;
                 y: parent.height - 11px - self.height;
                 background: #ff8f8f;
@@ -940,7 +961,7 @@ slint::slint! {
                 font-size: 12px;
                 wrap: word-wrap;
                 single-line: false;
-                horizontal-alignment: right;
+                horizontal-alignment: root.is-rtl ? right : left;
                 vertical-alignment: top;
                 accepted => { root.send(root.draft); root.draft = ""; }
             }
@@ -983,10 +1004,10 @@ slint::slint! {
                         x: 10px; y: 4px; width: parent.width - 34px;
                         text: c.name + " · " + c.size;
                         color: root.dim; font-size: 10px;
-                        horizontal-alignment: right; overflow: elide;
+                        horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                     }
                     Text {
-                        x: parent.width - 22px; y: 2px; width: 16px;
+                        x: root.is-rtl ? parent.width - 22px : 6px; y: 2px; width: 16px;
                         text: "×"; color: root.dim; font-size: 13px;
                         horizontal-alignment: center;
                     }
@@ -994,7 +1015,7 @@ slint::slint! {
                 }
                 if root.attach-note != "" : Text {
                     text: root.attach-note; color: #ff9e9e; font-size: 10px;
-                    horizontal-alignment: right; overflow: elide;
+                    horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                 }
             }
         }
@@ -1027,7 +1048,7 @@ slint::slint! {
             background: transparent;
             Text {
                 x: root.col-x; y: 28px; width: root.col-w;
-                text: root.lang == "en" ? "Settings" : "الإعدادات"; color: root.ink; font-size: 15px; horizontal-alignment: right;
+                text: root.lang == "en" ? "Settings" : "الإعدادات"; color: root.ink; font-size: 15px; horizontal-alignment: root.is-rtl ? right : left;
             }
             ScrollView {
                 x: root.col-x; y: 58px; width: root.col-w; height: parent.height - 70px;
@@ -1048,19 +1069,19 @@ slint::slint! {
                             spacing: 6px;
                             alignment: start;
                             Text {
-                                text: root.lang == "en" ? "Automation" : "التشغيل التلقائي"; color: root.ink; font-size: 12px; horizontal-alignment: right;
+                                text: root.lang == "en" ? "Automation" : "التشغيل التلقائي"; color: root.ink; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left;
                             }
                             Text {
-                                text: root.auto-state; color: root.dim; font-size: 11px; horizontal-alignment: right; wrap: word-wrap;
+                                text: root.auto-state; color: root.dim; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
                             }
                             Text {
-                                text: root.auto-words; color: root.dim; font-size: 11px; horizontal-alignment: right; wrap: word-wrap;
+                                text: root.auto-words; color: root.dim; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
                             }
                             if root.auto-when != "" : Text {
-                                text: root.auto-when; color: #ffffff7a; font-size: 10px; horizontal-alignment: right; wrap: word-wrap;
+                                text: root.auto-when; color: #ffffff7a; font-size: 10px; horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
                             }
                             if root.auto-note != "" : Text {
-                                text: root.auto-note; color: root.dim; font-size: 11px; horizontal-alignment: right; wrap: word-wrap;
+                                text: root.auto-note; color: root.dim; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
                             }
                             // Taking authority away is the easy direction, so this control
                             // exists and carries his own sentence; nothing here opens the gate.
@@ -1075,7 +1096,7 @@ slint::slint! {
                                 }
                             }
                             if root.auto-revoke-status != "" : Text {
-                                text: root.auto-revoke-status; color: root.dim; font-size: 11px; horizontal-alignment: right; wrap: word-wrap;
+                                text: root.auto-revoke-status; color: root.dim; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
                             }
                         }
                     }
@@ -1091,7 +1112,7 @@ slint::slint! {
                             spacing: 6px;
                             alignment: start;
                             Text {
-                                text: root.lang == "en" ? "Local model" : "الموديل المحلي"; color: root.ink; font-size: 12px; horizontal-alignment: right;
+                                text: root.lang == "en" ? "Local model" : "الموديل المحلي"; color: root.ink; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left;
                             }
                             // The tiers the engine pins, one row each. The name, the size and
                             // the three measured facts are the engine's own numbers; the
@@ -1104,22 +1125,22 @@ slint::slint! {
                                     height: 44px;
                                     background: transparent;
                                     Text {
-                                        x: 0; y: 4px; width: parent.width - 128px;
+                                        x: root.is-rtl ? 0px : 128px; y: 4px; width: parent.width - 128px;
                                         text: t.label; color: root.ink; font-size: 11px;
-                                        horizontal-alignment: right; overflow: elide;
+                                        horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                                     }
                                     Text {
-                                        x: 0; y: 21px; width: parent.width - 128px;
+                                        x: root.is-rtl ? 0px : 128px; y: 21px; width: parent.width - 128px;
                                         text: t.facts; color: root.dim; font-size: 9.5px;
-                                        horizontal-alignment: right; overflow: elide;
+                                        horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                                     }
                                     Text {
-                                        x: parent.width - 122px; y: 11px; width: 66px;
+                                        x: root.is-rtl ? parent.width - 122px : 56px; y: 11px; width: 66px;
                                         text: t.size; color: root.dim; font-size: 10px;
-                                        horizontal-alignment: right;
+                                        horizontal-alignment: root.is-rtl ? right : left;
                                     }
                                     Rectangle {
-                                        x: parent.width - 52px; y: 10px; width: 52px; height: 24px;
+                                        x: root.is-rtl ? parent.width - 52px : 0px; y: 10px; width: 52px; height: 24px;
                                         border-radius: 12px;
                                         background: t.selected ? #ffffff2e : #0c101680;
                                         border-width: 1px; border-color: #ffffff33;
@@ -1136,7 +1157,7 @@ slint::slint! {
                                 spacing: 8px;
                                 Text {
                                     text: root.local-state; color: root.dim; font-size: 11px;
-                                    horizontal-alignment: right; vertical-alignment: center;
+                                    horizontal-alignment: root.is-rtl ? right : left; vertical-alignment: center;
                                     overflow: elide; horizontal-stretch: 1;
                                 }
                                 // The download the person started is the download the person can stop.
@@ -1166,10 +1187,10 @@ slint::slint! {
                             spacing: 6px;
                             alignment: start;
                             Text {
-                                text: root.lang == "en" ? "Vocabulary" : "المصطلحات"; color: root.ink; font-size: 12px; horizontal-alignment: right;
+                                text: root.lang == "en" ? "Vocabulary" : "المصطلحات"; color: root.ink; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left;
                             }
                             Text {
-                                text: root.terms-count; color: root.dim; font-size: 11px; horizontal-alignment: right; wrap: word-wrap;
+                                text: root.terms-count; color: root.dim; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
                             }
                             HorizontalLayout {
                                 spacing: 8px;
@@ -1186,7 +1207,7 @@ slint::slint! {
                                     }
                                     if root.term-draft == "" : Text {
                                         x: 10px; y: 7px; width: parent.width - 20px;
-                                        text: root.lang == "en" ? "New term" : "مصطلح جديد"; color: root.dim; font-size: 11px; horizontal-alignment: right;
+                                        text: root.lang == "en" ? "New term" : "مصطلح جديد"; color: root.dim; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left;
                                     }
                                 }
                                 Rectangle {
@@ -1199,7 +1220,7 @@ slint::slint! {
                             }
                             if root.term-status != "" : Text {
                                 text: root.term-status; color: root.dim; font-size: 10px;
-                                horizontal-alignment: right; wrap: word-wrap;
+                                horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
                             }
                         }
                     }
@@ -1217,7 +1238,7 @@ slint::slint! {
                             spacing: 8px;
                             alignment: start;
                             Text {
-                                text: root.lang == "en" ? "Language" : "اللغة"; color: root.ink; font-size: 12px; horizontal-alignment: right;
+                                text: root.lang == "en" ? "Language" : "اللغة"; color: root.ink; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left;
                             }
                             HorizontalLayout {
                                 spacing: 8px;
@@ -1240,6 +1261,54 @@ slint::slint! {
                         }
                     }
 
+                    // ---- which way the app draws. Its own setting, not a consequence of
+                    // the language: a person can read English and still want the rail on the
+                    // right, and Arabic on the left. Automatic follows the language.
+                    Rectangle {
+                        border-radius: 12px; background: #0c1016a8;
+                        border-width: 1px; border-color: #ffffff1f;
+                        VerticalLayout {
+                            padding-left: 12px; padding-right: 12px;
+                            padding-top: 10px; padding-bottom: 10px;
+                            spacing: 8px;
+                            alignment: start;
+                            Text {
+                                text: root.lang == "en" ? "Direction" : "اتجاه الواجهة"; color: root.ink; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left;
+                            }
+                            Text {
+                                text: root.lang == "en"
+                                    ? "Where the rail and the text sit. Automatic follows the language."
+                                    : "فين القائمة والكلام. «تلقائي» يمشي مع اللغة.";
+                                color: root.dim; font-size: 10.5px; horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                Rectangle {
+                                    width: 96px; height: 24px; border-radius: 12px;
+                                    background: root.dir == "" ? #ffffff1f : transparent;
+                                    border-width: 1px; border-color: #ffffff26;
+                                    Text { x: 0; y: 5px; width: parent.width; text: root.lang == "en" ? "Automatic" : "تلقائي"; color: root.ink; font-size: 10.5px; horizontal-alignment: center; }
+                                    TouchArea { clicked => { root.dir_pick(""); } }
+                                }
+                                Rectangle {
+                                    width: 96px; height: 24px; border-radius: 12px;
+                                    background: root.dir == "rtl" ? #ffffff1f : transparent;
+                                    border-width: 1px; border-color: #ffffff26;
+                                    Text { x: 0; y: 5px; width: parent.width; text: root.lang == "en" ? "Right to left" : "من اليمين"; color: root.ink; font-size: 10.5px; horizontal-alignment: center; }
+                                    TouchArea { clicked => { root.dir_pick("rtl"); } }
+                                }
+                                Rectangle {
+                                    width: 96px; height: 24px; border-radius: 12px;
+                                    background: root.dir == "ltr" ? #ffffff1f : transparent;
+                                    border-width: 1px; border-color: #ffffff26;
+                                    Text { x: 0; y: 5px; width: parent.width; text: root.lang == "en" ? "Left to right" : "من الشمال"; color: root.ink; font-size: 10.5px; horizontal-alignment: center; }
+                                    TouchArea { clicked => { root.dir_pick("ltr"); } }
+                                }
+                            }
+                        }
+                    }
+
                     // The interface switch is gone with the second interface: one window
                     // ships, so there is nothing to choose and a control that offered a
                     // choice would be offering a file that is not in the install.
@@ -1255,11 +1324,11 @@ slint::slint! {
             background: transparent;
             Text {
                 x: root.col-x; y: 28px; width: root.col-w;
-                text: root.lang == "en" ? "Workspace" : "مساحة العمل"; color: root.ink; font-size: 15px; horizontal-alignment: right;
+                text: root.lang == "en" ? "Workspace" : "مساحة العمل"; color: root.ink; font-size: 15px; horizontal-alignment: root.is-rtl ? right : left;
             }
             Text {
                 x: root.col-x; y: 52px; width: root.col-w;
-                text: root.workspace-status; color: root.dim; font-size: 11px; horizontal-alignment: right; overflow: elide;
+                text: root.workspace-status; color: root.dim; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
             }
             ScrollView {
                 x: root.col-x; y: 76px; width: root.col-w; height: parent.height - 116px;
@@ -1274,12 +1343,12 @@ slint::slint! {
                         Text {
                             x: 10px; y: 6px; width: parent.width - 20px;
                             text: row.name + "  " + row.size; color: root.ink; font-size: 12px;
-                            horizontal-alignment: right; overflow: elide;
+                            horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                         }
                         Text {
                             x: 10px; y: 24px; width: parent.width - 20px;
                             text: row.note; color: root.dim; font-size: 10.5px;
-                            horizontal-alignment: right; overflow: elide;
+                            horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                         }
                     }
                 }
@@ -1292,11 +1361,11 @@ slint::slint! {
             background: transparent;
             Text {
                 x: root.col-x; y: 28px; width: root.col-w;
-                text: root.lang == "en" ? "Reports" : "التقارير"; color: root.ink; font-size: 15px; horizontal-alignment: right;
+                text: root.lang == "en" ? "Reports" : "التقارير"; color: root.ink; font-size: 15px; horizontal-alignment: root.is-rtl ? right : left;
             }
             Text {
                 x: root.col-x; y: 52px; width: root.col-w;
-                text: root.report-status; color: root.dim; font-size: 11px; horizontal-alignment: right; overflow: elide;
+                text: root.report-status; color: root.dim; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
             }
             ScrollView {
                 x: root.col-x; y: 76px; width: root.col-w; height: 176px;
@@ -1311,10 +1380,10 @@ slint::slint! {
                         Text {
                             x: 10px; y: 8px; width: parent.width - 130px;
                             text: row.title; color: root.ink; font-size: 11.5px;
-                            horizontal-alignment: right; overflow: elide;
+                            horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                         }
                         Text {
-                            x: parent.width - 124px; y: 8px; width: 114px;
+                            x: root.is-rtl ? parent.width - 124px : 10px; y: 8px; width: 114px;
                             text: row.when; color: root.dim; font-size: 10.5px;
                             horizontal-alignment: left; overflow: elide;
                         }
@@ -1339,17 +1408,17 @@ slint::slint! {
                     Text {
                         width: parent.width;
                         text: root.report-title; color: root.ink; font-size: 12.5px;
-                        horizontal-alignment: right; wrap: word-wrap;
+                        horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
                     }
                     Text {
                         width: parent.width;
                         text: root.report-question; color: root.dim; font-size: 11.5px;
-                        horizontal-alignment: right; wrap: word-wrap;
+                        horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
                     }
                     Text {
                         width: parent.width;
                         text: root.report-answer; color: root.ink; font-size: 12px;
-                        horizontal-alignment: right; wrap: word-wrap;
+                        horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
                     }
                 }
             }
@@ -1522,7 +1591,7 @@ slint::slint! {
 
             // The head: the two icon tabs at the reading end, the sync stamp, the name.
             Rectangle {
-                x: root.lang == "en" ? root.col-x : root.col-x + root.col-w - 26px;
+                x: !root.is-rtl ? root.col-x : root.col-x + root.col-w - 26px;
                 y: 16px; width: 26px; height: 26px; border-radius: 8px;
                 background: root.core-profile ? #ffffff24 : transparent;
                 // profile: three stacked layers, the record's own mark
@@ -1532,7 +1601,7 @@ slint::slint! {
                 TouchArea { clicked => { root.core_flag("profile"); } }
             }
             Rectangle {
-                x: root.lang == "en" ? root.col-x + 30px : root.col-x + root.col-w - 56px;
+                x: !root.is-rtl ? root.col-x + 30px : root.col-x + root.col-w - 56px;
                 y: 16px; width: 26px; height: 26px; border-radius: 8px;
                 background: root.core-clock ? #ffffff24 : transparent;
                 // the clock: a ring and a hand
@@ -1541,15 +1610,15 @@ slint::slint! {
                 TouchArea { clicked => { root.core_flag("clock"); } }
             }
             Text {
-                x: root.lang == "en" ? root.col-x + 62px : root.col-x;
+                x: !root.is-rtl ? root.col-x + 62px : root.col-x;
                 y: 22px; width: 180px;
                 text: (root.lang == "en" ? "last sync  " : "آخر مزامنة  ") + (root.core-sync == "" ? "—" : root.core-sync);
-                color: root.dim; font-size: 10.5px; horizontal-alignment: root.lang == "en" ? left : right; overflow: elide;
+                color: root.dim; font-size: 10.5px; horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
             }
             Text {
                 x: root.col-x; y: 18px; width: root.col-w - 250px;
                 text: root.core-name; color: root.ink; font-size: 13px;
-                horizontal-alignment: root.lang == "en" ? left : right; overflow: elide;
+                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
             }
             Text {
                 x: root.col-x; y: 38px; width: root.col-w;
@@ -1557,7 +1626,7 @@ slint::slint! {
                     ? (root.lang == "en" ? "demo project · demonstration data, not from an engine and not a measurement" : "مشروع تجريبي · بيانات للعرض، مش من محرك ومش قياس")
                     : root.core-status;
                 color: root.core-demo ? #e9c46aff : root.dim; font-size: 10.5px;
-                horizontal-alignment: root.lang == "en" ? left : right; overflow: elide;
+                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
             }
 
             // The capsule: 3D and 2D, and beside it in the plan the one control that
@@ -1594,7 +1663,7 @@ slint::slint! {
 
             // The level strip: outside the plan, one row per level, an eye per row.
             if root.core-has-model && !root.core-profile && !root.core-clock : Rectangle {
-                x: root.lang == "en" ? root.col-x : root.col-x + root.col-w - 168px;
+                x: !root.is-rtl ? root.col-x : root.col-x + root.col-w - 168px;
                 y: 100px; width: 168px; height: Math.min(parent.height - 124px, 6px + root.core-levels.length * 36px + 8px);
                 border-radius: 12px; background: #181818c7; border-width: 1px; border-color: #ffffff10;
                 Rectangle { x: 6px; y: 6px; width: parent.width - 12px; height: 2px; border-radius: 1px; background: #ffffff14; }
@@ -1604,16 +1673,16 @@ slint::slint! {
                     Text {
                         x: 8px; y: 4px; width: parent.width - 40px;
                         text: lv.name; color: lv.active ? #ffffffff : #ffffffb8; font-size: 12px;
-                        horizontal-alignment: root.lang == "en" ? left : right; overflow: elide;
+                        horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                     }
                     Text {
                         x: 8px; y: 18px; width: parent.width - 40px;
                         text: lv.elev; color: #ffffff7d; font-size: 9px;
-                        horizontal-alignment: root.lang == "en" ? left : right;
+                        horizontal-alignment: root.is-rtl ? right : left;
                     }
                     // the eye: a ring with a pupil, filled when the level is on
                     Rectangle {
-                        x: root.lang == "en" ? parent.width - 26px : 12px; y: 12px; width: 12px; height: 8px;
+                        x: !root.is-rtl ? parent.width - 26px : 12px; y: 12px; width: 12px; height: 8px;
                         border-radius: 6px; border-width: 1.2px;
                         border-color: lv.on ? #ffffffcc : #ffffff4d;
                         background: lv.on ? #ffffff2e : transparent;
@@ -1621,7 +1690,7 @@ slint::slint! {
                     }
                     // the accent on the reading edge of the level the plan is on
                     Rectangle {
-                        x: root.lang == "en" ? 0 : parent.width - 2px; y: 8px; width: 2px; height: 18px;
+                        x: !root.is-rtl ? 0 : parent.width - 2px; y: 8px; width: 2px; height: 18px;
                         border-radius: 1px; background: lv.active ? #4f8ef7ff : transparent;
                     }
                     TouchArea { clicked => { root.core_level(i); } }
@@ -1630,7 +1699,7 @@ slint::slint! {
 
             // The drawing: the buffer the rasteriser filled, at the size it was given.
             if root.core-has-model && !root.core-profile && !root.core-clock : Rectangle {
-                x: root.lang == "en" ? root.col-x + 176px : root.col-x;
+                x: !root.is-rtl ? root.col-x + 176px : root.col-x;
                 y: 100px; width: root.col-w - 176px; height: parent.height - 124px;
                 background: transparent;
                 changed width => { root.core_size(self.width / 1px, self.height / 1px); }
@@ -1677,7 +1746,7 @@ slint::slint! {
                             border-radius: 8px;
                             background: row.head ? #ffffff0b : transparent;
                             Rectangle {
-                                x: root.lang == "en" ? 8px : parent.width - 16px; y: 9px;
+                                x: !root.is-rtl ? 8px : parent.width - 16px; y: 9px;
                                 width: 8px; height: 8px; border-radius: 2px;
                                 background: row.color;
                             }
@@ -1685,10 +1754,10 @@ slint::slint! {
                                 x: 22px; y: 0; width: parent.width - 130px; height: parent.height; vertical-alignment: center;
                                 text: row.head ? row.a + "   " + row.b : row.a + "   " + row.b;
                                 color: row.head ? #ffffffff : #ffffffd0; font-size: row.head ? 11.5px : 11px;
-                                horizontal-alignment: root.lang == "en" ? left : right; overflow: elide;
+                                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                             }
                             Text {
-                                x: parent.width - 104px; y: 0; width: 82px; height: parent.height; vertical-alignment: center;
+                                x: root.is-rtl ? parent.width - 104px : 22px; y: 0; width: 82px; height: parent.height; vertical-alignment: center;
                                 text: row.head ? row.c : row.c;
                                 color: #ffffff7d; font-size: 9.5px;
                                 horizontal-alignment: root.lang == "en" ? right : left; overflow: elide;
@@ -1712,12 +1781,12 @@ slint::slint! {
                             Text {
                                 x: 10px; y: 5px; width: parent.width - 20px;
                                 text: row.a; color: #ffffffff; font-size: 11.5px;
-                                horizontal-alignment: root.lang == "en" ? left : right; overflow: elide;
+                                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                             }
                             Text {
                                 x: 10px; y: 21px; width: parent.width - 20px;
                                 text: row.b + (row.c == "" ? "" : "  ·  " + row.c); color: #ffffff7d; font-size: 9.5px;
-                                horizontal-alignment: root.lang == "en" ? left : right; overflow: elide;
+                                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                             }
                         }
                         if root.core-history.length == 0 : Text {
@@ -1730,7 +1799,7 @@ slint::slint! {
 
             // The element a press landed on: its own fields, in the file's own order.
             if root.core-detail-open && !root.core-profile : Rectangle {
-                x: root.lang == "en" ? root.col-x : root.col-x + root.col-w - 320px;
+                x: !root.is-rtl ? root.col-x : root.col-x + root.col-w - 320px;
                 y: parent.height - 190px; width: 320px; height: 166px;
                 border-radius: 12px; background: #101520f2; border-width: 1px; border-color: #ffffff1f;
                 ScrollView {
@@ -1743,14 +1812,14 @@ slint::slint! {
                                 x: 0; y: 0; width: parent.width; height: parent.height; vertical-alignment: center;
                                 text: row.head ? row.a + "   " + row.b : row.a + "   " + row.b;
                                 color: row.head ? #ffffffff : #ffffffb0; font-size: row.head ? 11.5px : 10.5px;
-                                horizontal-alignment: root.lang == "en" ? left : right; overflow: elide;
+                                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                             }
                         }
                     }
                 }
                 // the × closes the panel, and the selection with it
                 Rectangle {
-                    x: root.lang == "en" ? parent.width - 24px : 8px; y: 6px; width: 16px; height: 16px; border-radius: 8px;
+                    x: !root.is-rtl ? parent.width - 24px : 8px; y: 6px; width: 16px; height: 16px; border-radius: 8px;
                     background: #ffffff14;
                     Text { x: 0; y: 0; width: 16px; height: 16px; text: "×"; color: #ffffffcc; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
                     TouchArea { clicked => { root.core_flag("clear"); } }
@@ -1772,11 +1841,11 @@ slint::slint! {
             background: transparent;
             Text {
                 x: root.col-x; y: 28px; width: root.col-w;
-                text: root.lang == "en" ? "Log" : "السجل"; color: root.ink; font-size: 15px; horizontal-alignment: right;
+                text: root.lang == "en" ? "Log" : "السجل"; color: root.ink; font-size: 15px; horizontal-alignment: root.is-rtl ? right : left;
             }
             Text {
                 x: root.col-x; y: 52px; width: root.col-w;
-                text: root.log-status; color: root.dim; font-size: 11px; horizontal-alignment: right;
+                text: root.log-status; color: root.dim; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left;
             }
             // One control for the whole log: the text the page is holding, at once.
             Rectangle {
@@ -1814,7 +1883,7 @@ slint::slint! {
                             text: row.event + "  " + row.detail;
                             color: root.dim; font-size: 11px;
                             font-family: "DejaVu Sans Mono";
-                            horizontal-alignment: right;
+                            horizontal-alignment: root.is-rtl ? right : left;
                             overflow: elide;
                         }
                     }
@@ -1829,12 +1898,12 @@ slint::slint! {
 
             Text {
                 x: root.col-x; y: 28px; width: root.col-w;
-                text: root.lang == "en" ? "Keys" : "المفاتيح"; color: root.ink; font-size: 15px; horizontal-alignment: right;
+                text: root.lang == "en" ? "Keys" : "المفاتيح"; color: root.ink; font-size: 15px; horizontal-alignment: root.is-rtl ? right : left;
             }
             Text {
                 x: root.col-x; y: 52px; width: root.col-w;
                 text: root.lang == "en" ? "The key is stored in the engine and never comes back to this screen. The state is the engine's own." : "المفتاح بيتخزن في المحرّك، ومش بيرجع للشاشة تاني. الحالة من المحرّك نفسه.";
-                color: root.dim; font-size: 11px; horizontal-alignment: right;
+                color: root.dim; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left;
             }
 
             ScrollView {
@@ -1842,21 +1911,60 @@ slint::slint! {
                 VerticalLayout {
                     spacing: 8px;
                     for row in root.keys : Rectangle {
-                        height: 54px;
+                        height: 62px;
                         width: root.col-w - 20px;
                         border-radius: 12px;
                         background: root.key-sel == row.id ? #ffffff1a : #0c1016a8;
                         border-width: 1px; border-color: #ffffff1f;
+                        // The mark: a letter on the provider's own colour, at the start edge.
+                        // There are no brand assets in this product, and a drawn imitation of
+                        // a provider's logo would be a claim it never made.
+                        Rectangle {
+                            x: root.is-rtl ? parent.width - 12px - 30px : 12px; y: 16px;
+                            width: 30px; height: 30px; border-radius: 15px;
+                            background: row.tint.with-alpha(0.18);
+                            border-width: 1px; border-color: row.tint.with-alpha(0.5);
+                            Text {
+                                width: parent.width; height: parent.height;
+                                vertical-alignment: center; horizontal-alignment: center;
+                                text: row.mark; color: row.tint; font-size: 13px; font-weight: 600;
+                            }
+                        }
+                        // The name and the engine's state, beside the mark rather than under it.
                         Text {
-                            x: 12px; y: 8px; width: parent.width - 24px;
-                            text: row.label; color: root.ink; font-size: 12px; horizontal-alignment: right;
+                            x: root.is-rtl ? 120px : 54px; y: 12px;
+                            width: parent.width - 174px;
+                            text: row.label; color: root.ink; font-size: 12px;
+                            horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                         }
                         Text {
-                            x: 12px; y: 28px; width: parent.width - 24px;
+                            x: root.is-rtl ? 120px : 54px; y: 32px;
+                            width: parent.width - 174px;
                             text: row.state; color: row.callable ? #8fd8a2 : root.dim;
-                            font-size: 11px; horizontal-alignment: right;
+                            font-size: 11px; horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                         }
-                        TouchArea { clicked => { root.key-sel = row.id; } }
+                        // Where a key comes from, as a control at the far edge. It opens the
+                        // provider's own page in the browser; it never puts a key anywhere.
+                        if row.site != "" : Rectangle {
+                            x: root.is-rtl ? 12px : parent.width - 12px - 96px; y: 18px;
+                            width: 96px; height: 26px; border-radius: 13px;
+                            background: site-area.pressed ? #ffffff26 : (site-area.has-hover ? #ffffff1a : #ffffff10);
+                            border-width: 1px; border-color: site-area.has-hover ? #ffffff3d : #ffffff26;
+                            animate background { duration: 120ms; }
+                            Text {
+                                width: parent.width; height: parent.height;
+                                vertical-alignment: center; horizontal-alignment: center;
+                                text: row.site-label; color: root.ink; font-size: 10.5px;
+                            }
+                            site-area := TouchArea { clicked => { root.open_link(row.site); } }
+                        }
+                        // The rest of the row selects it. It stops short of the link control so
+                        // a press on "Get a key" opens the page instead of selecting the row.
+                        TouchArea {
+                            x: root.is-rtl ? 108px : 0px; y: 0;
+                            width: parent.width - 108px; height: parent.height;
+                            clicked => { root.key-sel = row.id; }
+                        }
                     }
                 }
             }
@@ -1874,20 +1982,20 @@ slint::slint! {
                 }
             }
             Rectangle {
-                x: root.col-x + root.col-w - 240px; y: parent.height - 150px; width: 110px; height: 40px;
+                x: root.is-rtl ? root.col-x + root.col-w - 240px : root.col-x; y: parent.height - 150px; width: 110px; height: 40px;
                 border-radius: 20px; background: #ffffff1f; border-width: 1px; border-color: #ffffff33;
                 Text { x: 0; y: 11px; width: parent.width; text: root.lang == "en" ? "Save key" : "احفظ المفتاح"; color: root.ink; font-size: 12px; horizontal-alignment: center; }
                 TouchArea { clicked => { root.keys_save(root.key-sel, root.key-draft); } }
             }
             Rectangle {
-                x: root.col-x + root.col-w - 120px; y: parent.height - 150px; width: 120px; height: 40px;
+                x: root.is-rtl ? root.col-x + root.col-w - 120px : root.col-x + 120px; y: parent.height - 150px; width: 120px; height: 40px;
                 border-radius: 20px; background: #ffffff14; border-width: 1px; border-color: #ffffff26;
                 Text { x: 0; y: 11px; width: parent.width; text: root.lang == "en" ? "Check" : "تحقّق"; color: root.ink; font-size: 12px; horizontal-alignment: center; }
                 TouchArea { clicked => { if (root.key-sel != "") { root.keys_check(root.key-sel); } } }
             }
             Text {
                 x: root.col-x; y: parent.height - 100px; width: root.col-w;
-                text: root.key-status; color: root.dim; font-size: 11px; horizontal-alignment: right;
+                text: root.key-status; color: root.dim; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left;
                 wrap: word-wrap;
             }
         }
@@ -1902,13 +2010,13 @@ slint::slint! {
             Text {
                 x: 10px; y: 7px; width: parent.width - 28px;
                 text: root.chosen-label; color: root.ink; font-size: 11px;
-                horizontal-alignment: right; overflow: elide;
+                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
             }
             // The chevron is drawn, not a character: U+25BE and U+25B4 are not in the
             // face this shell carries, so the capsule showed a tofu box beside the word -
             // the same failure the old rail wrote down about U+2715 in its close button.
             Path {
-                x: parent.width - 22px; y: 11px; width: 12px; height: 8px;
+                x: root.is-rtl ? parent.width - 22px : 10px; y: 11px; width: 12px; height: 8px;
                 viewbox-width: 12; viewbox-height: 8;
                 stroke: root.dim; stroke-width: 1.4px; fill: transparent;
                 commands: root.menu-open ? "M1 6 L6 1.5 L11 6" : "M1 2 L6 6.5 L11 2";
@@ -1933,12 +2041,12 @@ slint::slint! {
                                     ? #ffffff1f : transparent;
                         Text {
                             x: 10px; y: 6px; width: parent.width - 20px;
-                            text: row.label; color: root.ink; font-size: 11px; horizontal-alignment: right;
+                            text: row.label; color: root.ink; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left;
                         }
                         Text {
                             x: 10px; y: 22px; width: parent.width - 20px;
                             text: row.sub; color: root.dim; font-size: 10px;
-                            horizontal-alignment: right; overflow: elide;
+                            horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                         }
                         TouchArea {
                             clicked => {
@@ -1964,13 +2072,13 @@ slint::slint! {
             // The title at the right edge, and the engine's own count beside it.
             Text {
                 x: root.col-x; y: 27px; width: root.col-w - 130px;
-                text: root.arena-head; color: root.dim; font-size: 11px; horizontal-alignment: right;
+                text: root.arena-head; color: root.dim; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left;
             }
             Text {
                 x: root.col-x + root.col-w - 160px; y: 24px; width: 160px;
                 text: (root.lang == "en" ? "Arena" : "الساحة")
                     + (root.arena-count-text == "" ? "" : " · " + root.arena-count-text);
-                color: root.ink; font-size: 15px; horizontal-alignment: right;
+                color: root.ink; font-size: 15px; horizontal-alignment: root.is-rtl ? right : left;
             }
 
             // ---- the judge's panel, at the left end of the content ----
@@ -1982,11 +2090,11 @@ slint::slint! {
                 Text {
                     x: 12px; y: 10px; width: parent.width - 24px;
                     text: root.lang == "en" ? "Judge · " + root.judge-state : "الحكم · " + root.judge-state;
-                    color: root.ink; font-size: 12px; horizontal-alignment: right;
+                    color: root.ink; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left;
                 }
                 Text {
                     x: 12px; y: 30px; width: parent.width - 24px;
-                    text: root.judge-head; color: root.dim; font-size: 10px; horizontal-alignment: right;
+                    text: root.judge-head; color: root.dim; font-size: 10px; horizontal-alignment: root.is-rtl ? right : left;
                 }
                 // The judge's own words, or the sentence that says what fills them. It
                 // scrolls inside its frame rather than pushing the table down.
@@ -1995,12 +2103,12 @@ slint::slint! {
                     Text {
                         width: parent.width;
                         text: root.judge-reasons;
-                        color: #ffffffc7; font-size: 10px; wrap: word-wrap; horizontal-alignment: right;
+                        color: #ffffffc7; font-size: 10px; wrap: word-wrap; horizontal-alignment: root.is-rtl ? right : left;
                     }
                 }
                 if root.judge-winner != "" : Text {
                     x: 12px; y: 136px; width: parent.width - 24px;
-                    text: root.judge-winner; color: #8fe3a8; font-size: 10px; horizontal-alignment: right;
+                    text: root.judge-winner; color: #8fe3a8; font-size: 10px; horizontal-alignment: root.is-rtl ? right : left;
                 }
                 // Which kind of answer this is: the judge's own decision, or the review
                 // ranking standing in for one. Never the same colour, never the same words.
@@ -2008,7 +2116,7 @@ slint::slint! {
                     x: 12px; y: 150px; width: parent.width - 24px; height: 24px;
                     text: root.arena-verdict-line;
                     color: root.arena-verdict-real ? #8fe3a8 : #ffcf8a;
-                    font-size: 9px; horizontal-alignment: right; wrap: word-wrap;
+                    font-size: 9px; horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
                 }
                 // The score table: one line per answer, the engine's average and how many
                 // reviews it came from, in the order the judge ranked them.
@@ -2018,21 +2126,21 @@ slint::slint! {
                     Text {
                         x: 0; y: 1px; width: parent.width - 74px;
                         text: row.name; color: #ffffffcc; font-size: 10px;
-                        horizontal-alignment: right; overflow: elide;
+                        horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                     }
                     Text {
-                        x: parent.width - 70px; y: 1px; width: 34px;
+                        x: root.is-rtl ? parent.width - 70px : 36px; y: 1px; width: 34px;
                         text: row.avg; color: root.dim; font-size: 10px; horizontal-alignment: left;
                     }
                     Text {
-                        x: parent.width - 32px; y: 1px; width: 32px;
+                        x: root.is-rtl ? parent.width - 32px : 0px; y: 1px; width: 32px;
                         text: row.got; color: #ffffff59; font-size: 9px; horizontal-alignment: left;
                     }
                 }
                 if root.scores.length == 0 : Text {
                     x: 12px; y: 178px; width: parent.width - 24px;
                     text: root.lang == "en" ? "The table fills after the first run." : "الجدول بيتملا بعد أول جولة.";
-                    color: #ffffff59; font-size: 10px; horizontal-alignment: right;
+                    color: #ffffff59; font-size: 10px; horizontal-alignment: root.is-rtl ? right : left;
                 }
 
                 // The verdict: the only control on this page that executes a model's
@@ -2062,17 +2170,17 @@ slint::slint! {
                     if root.judge-draft == "" : Text {
                         x: 34px; y: 8px; width: parent.width - 44px;
                         text: root.lang == "en" ? "ask again…" : "اسأل تاني…";
-                        color: root.dim; font-size: 10px; horizontal-alignment: right;
+                        color: root.dim; font-size: 10px; horizontal-alignment: root.is-rtl ? right : left;
                     }
                     TextInput {
                         x: 34px; y: 6px; width: parent.width - 44px; height: 20px;
                         text <=> root.judge-draft;
                         color: root.ink; font-size: 10px; single-line: true;
-                        horizontal-alignment: right;
+                        horizontal-alignment: root.is-rtl ? right : left;
                         accepted => { root.arena-run(root.judge-draft); root.judge-draft = ""; }
                     }
                     Rectangle {
-                        x: parent.width - 28px; y: 6px; width: 20px; height: 20px;
+                        x: root.is-rtl ? parent.width - 28px : 8px; y: 6px; width: 20px; height: 20px;
                         border-radius: 10px; background: transparent;
                         Path {
                             x: 4px; y: 3px; width: 12px; height: 14px;
@@ -2100,7 +2208,7 @@ slint::slint! {
 
                     // the letter, in its own colour, at the card's right edge
                     Rectangle {
-                        x: parent.width - 34px; y: 10px; width: 22px; height: 22px;
+                        x: root.is-rtl ? parent.width - 34px : 12px; y: 10px; width: 22px; height: 22px;
                         border-radius: 11px;
                         background: card.tone == 0 ? #f26a4ad9
                             : card.tone == 1 ? #5a8ef0d9
@@ -2114,20 +2222,20 @@ slint::slint! {
                     }
                     // the card's number, beside the letter
                     Text {
-                        x: parent.width - 60px; y: 14px; width: 22px;
-                        text: card.order; color: #ffffff66; font-size: 9px; horizontal-alignment: right;
+                        x: root.is-rtl ? parent.width - 60px : 38px; y: 14px; width: 22px;
+                        text: card.order; color: #ffffff66; font-size: 9px; horizontal-alignment: root.is-rtl ? right : left;
                     }
                     // the model's name, right-aligned toward the letter
                     Text {
                         x: 10px; y: 13px; width: parent.width - 74px;
                         text: card.name; color: root.ink; font-size: 10.5px;
-                        horizontal-alignment: right; overflow: elide;
+                        horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                     }
                     // one line of measured facts: the engine's latency and its tokens
                     Text {
                         x: 10px; y: 34px; width: parent.width - 20px;
                         text: card.meta; color: #ffffff6b; font-size: 9px;
-                        horizontal-alignment: right; overflow: elide;
+                        horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                     }
                     // the answer, scrolling inside the card when it is long
                     ScrollView {
@@ -2136,14 +2244,14 @@ slint::slint! {
                             width: parent.width;
                             text: card.error != "" ? card.error : card.output;
                             color: card.error != "" ? #ff9e9e : #ffffffd6;
-                            font-size: 10px; wrap: word-wrap; horizontal-alignment: right;
+                            font-size: 10px; wrap: word-wrap; horizontal-alignment: root.is-rtl ? right : left;
                         }
                     }
                     // the judge's average for this card, at its foot
                     Text {
                         x: 10px; y: parent.height - 28px; width: parent.width - 20px;
                         text: card.verdict; color: #ffffff6b; font-size: 9px;
-                        horizontal-alignment: right; overflow: elide;
+                        horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                     }
                     // A press puts the question in the capsule to this model alone, so the
                     // judge can single one out rather than only compare all of them.
@@ -2156,7 +2264,7 @@ slint::slint! {
             Text {
                 x: root.col-x + 308px; y: parent.height - 176px; width: root.col-w - 420px;
                 text: root.arena-status; color: root.dim; font-size: 10px;
-                horizontal-alignment: right; overflow: elide;
+                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
             }
             if root.arena-engine != "" : Text {
                 x: root.col-x; y: parent.height - 176px; width: 90px;
@@ -2189,11 +2297,11 @@ slint::slint! {
                     x: 44px; y: 12px; width: parent.width - 96px;
                     text: root.arena-ask;
                     color: root.dim;
-                    font-size: 12px; horizontal-alignment: right; overflow: elide;
+                    font-size: 12px; horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                 }
                 // the microphone, inside the pill at its right end
                 Rectangle {
-                    x: parent.width - 34px; y: 9px; width: 24px; height: 24px;
+                    x: root.is-rtl ? parent.width - 34px : 10px; y: 9px; width: 24px; height: 24px;
                     border-radius: 12px; background: transparent;
                     Path {
                         x: 5px; y: 4px; width: 14px; height: 16px;
@@ -2210,7 +2318,7 @@ slint::slint! {
                     x: 44px; y: 10px; width: parent.width - 96px; height: 22px;
                     text <=> root.arena-draft;
                     color: root.ink; font-size: 12px; single-line: true;
-                    horizontal-alignment: right;
+                    horizontal-alignment: root.is-rtl ? right : left;
                     accepted => { root.arena-run(root.arena-draft); }
                 }
                 // The send: a drawn arrow, and pressing it starts the round with what is
@@ -2412,6 +2520,9 @@ fn apply_prefs(ui: &AppWindow) {
     let lang = ui_lang(&v);
     ui.set_lang(lang.clone().into());
     LANG_EN.store(lang == "en", std::sync::atomic::Ordering::Relaxed);
+    // Which way the app draws. Read here, beside the language, because the two decide
+    // together where every edge is.
+    ui.set_dir(ui_dir(&v).into());
 
     // The pick, restored. Its label is resolved once the rows are known, because the label
     // is what the capsule shows and a row that no longer exists has no label.
@@ -2425,6 +2536,18 @@ fn apply_prefs(ui: &AppWindow) {
 
 /// The language this interface opens in: its own key in the shared prefs, Arabic unless
 /// the person chose English here.
+/// Which way the app draws: "rtl", "ltr", or empty to follow the language. Its own key,
+/// so a person who reads English and wants the rail on the right keeps that after a
+/// restart, and a file that says something else opens on automatic rather than on a
+/// direction nobody chose.
+fn ui_dir(v: &Option<serde_json::Value>) -> String {
+    match v.as_ref().and_then(|x| x.get("ui_dir")).and_then(|x| x.as_str()) {
+        Some("rtl") => "rtl".to_string(),
+        Some("ltr") => "ltr".to_string(),
+        _ => String::new(),
+    }
+}
+
 fn ui_lang(v: &Option<serde_json::Value>) -> String {
     match v.as_ref().and_then(|x| x.get("ui_lang")).and_then(|x| x.as_str()) {
         Some("en") => "en".to_string(),
@@ -2432,9 +2555,9 @@ fn ui_lang(v: &Option<serde_json::Value>) -> String {
     }
 }
 
-/// Write the language choice where this interface reads it, leaving every other key in
-/// the file alone - the same rule the window size follows.
-fn save_ui_lang(lang: &str) {
+/// Write one key of this interface's own settings where it reads them back, leaving every
+/// other key in the file alone - the same rule the window size follows.
+fn save_ui_key(key: &str, value: &str) {
     let path = std::env::var("PROTO_PREFS").unwrap_or_default();
     if path.is_empty() {
         return;
@@ -2444,11 +2567,17 @@ fn save_ui_lang(lang: &str) {
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_else(|| serde_json::json!({}));
     let Some(obj) = v.as_object_mut() else { return };
-    obj.insert("ui_lang".into(), serde_json::json!(lang));
+    obj.insert(key.to_string(), serde_json::json!(value));
     let tmp = format!("{path}.tmp");
     if std::fs::write(&tmp, serde_json::to_string_pretty(&v).unwrap_or_default()).is_ok() {
         let _ = std::fs::rename(&tmp, &path);
     }
+}
+
+/// Write the language choice where this interface reads it, leaving every other key in
+/// the file alone - the same rule the window size follows.
+fn save_ui_lang(lang: &str) {
+    save_ui_key("ui_lang", lang);
 }
 
 /// The model pick, written down so a restart does not forget it.
@@ -4830,8 +4959,23 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // The interface choice: one word in the data folder, read by the launcher when the app
-    // starts. Written here so a person can go back to the older interface from Settings.
+    {
+        // The direction takes effect at once, like the language, and is remembered in its
+        // own key so the two can disagree on purpose.
+        let ui_weak = ui.as_weak();
+        ui.on_dir_pick(move |v: slint::SharedString| {
+            let v = v.to_string();
+            let dir = match v.as_str() {
+                "rtl" => "rtl",
+                "ltr" => "ltr",
+                _ => "",
+            };
+            save_ui_key("ui_dir", dir);
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_dir(dir.into());
+            }
+        });
+    }
     {
         // The language takes effect at once and is remembered in this shell's own key.
         let ui_weak = ui.as_weak();
@@ -6006,7 +6150,42 @@ fn load_providers() -> Vec<KeyRow> {
             .and_then(|x| x.as_str())
             .unwrap_or("");
         let callable = p.get("callable").and_then(|x| x.as_bool()).unwrap_or(false);
-        out.push(KeyRow { id: id.into(), label: label.into(), state: arabic_state(state).into(), callable });
+        // The provider's own page, in the order a person needs it: the page that issues a
+        // key, then its docs, then its home page. Only an http(s) address is used, because a
+        // field holding a word opens nothing.
+        let pick = |k: &str| -> String {
+            p.get(k).and_then(|x| x.as_str()).unwrap_or("").trim().to_string()
+        };
+        let key_url = pick("key_url");
+        let docs = pick("docs");
+        let home = pick("homepage");
+        let ok_url = |u: &str| u.starts_with("http://") || u.starts_with("https://");
+        let (site, site_label) = if ok_url(&key_url) {
+            (key_url, trf("احصل على مفتاح".to_string(), "Get a key".to_string()))
+        } else if ok_url(&docs) {
+            (docs, trf("المستندات".to_string(), "Docs".to_string()))
+        } else if ok_url(&home) {
+            (home, trf("الموقع".to_string(), "Site".to_string()))
+        } else {
+            (String::new(), String::new())
+        };
+        let mark = label.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+        // A colour per provider, from the id, so the same row always looks the same and no
+        // two neighbours are likely to share one. Six values, spread by the id's own hash.
+        let mut h: u32 = 0;
+        for b in id.bytes() { h = h.wrapping_mul(31).wrapping_add(b as u32); }
+        let tint = match h % 6 {
+            0 => slint::Color::from_rgb_u8(0x5b, 0x8d, 0xef),
+            1 => slint::Color::from_rgb_u8(0x8f, 0xd8, 0xa2),
+            2 => slint::Color::from_rgb_u8(0xe0, 0xb3, 0x6a),
+            3 => slint::Color::from_rgb_u8(0xc9, 0x8b, 0xd8),
+            4 => slint::Color::from_rgb_u8(0x6a, 0xc7, 0xd1),
+            _ => slint::Color::from_rgb_u8(0xd8, 0x8b, 0x8b),
+        };
+        out.push(KeyRow {
+            id: id.into(), label: label.into(), state: arabic_state(state).into(), callable,
+            site: site.into(), site_label: site_label.into(), mark: mark.into(), tint,
+        });
     }
     out
 }
