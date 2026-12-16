@@ -155,6 +155,16 @@ slint::slint! {
         en: string,
     }
 
+    // One file the person attached, as the transcript draws it: a thumbnail for an image,
+    // a named chip for a document or a recording. `thumb` is empty when the file is not an
+    // image or cannot be read, and the chip is drawn from the name alone.
+    export struct Pic {
+        name: string,
+        kind: string,
+        path: string,
+        thumb: image,
+    }
+
     export struct Msg {
         mine: bool,
         text: string,
@@ -166,6 +176,9 @@ slint::slint! {
         // What the engine left out of this message and why. Under the bubble, never on it:
         // the bubble is the person's own words, and a mark there would read as theirs.
         note: string,
+        // The files this message carried. The model received them; until now the transcript
+        // did not, which is why a person who attached a picture concluded it never arrived.
+        pics: [Pic],
     }
 
     // One tier of the local model, exactly as the engine lists it. Nothing here is a
@@ -404,6 +417,8 @@ slint::slint! {
         // reads the paths out of it.
         callback drop_files(data-transfer);
         callback mic();
+        // Pressing a thumbnail opens the file with the system's own handler.
+        callback open_media(string);
         callback arena_run(string);
         callback arena_approve();
         // The workspace: the files in the projects folder, as the folder itself has them.
@@ -558,6 +573,40 @@ slint::slint! {
                         if m.mine : VerticalLayout {
                             spacing: 4px;
                             alignment: end;
+                            // What was attached, above the words it came with: a thumbnail
+                            // for a picture, a named chip for a document or a recording.
+                            // Sized here rather than by the file, so a tall photo cannot
+                            // break the row the way a fixed bubble height once did.
+                            if m.pics.length > 0 : HorizontalLayout {
+                                alignment: end;
+                                spacing: 6px;
+                                for p in m.pics : Rectangle {
+                                    width: 104px; height: 104px;
+                                    border-radius: 10px; background: #0c1016cc;
+                                    border-width: 1px; border-color: #ffffff26;
+                                    if p.thumb.width > 0 : Image {
+                                        x: 4px; y: 4px; width: parent.width - 8px; height: parent.height - 30px;
+                                        source: p.thumb;
+                                        image-fit: cover;
+                                    }
+                                    if p.thumb.width <= 0 : Path {
+                                        // A page for a document, a wave for a recording:
+                                        // drawn, not a font glyph.
+                                        x: parent.width / 2 - 11px; y: 22px; width: 22px; height: 26px;
+                                        viewbox-width: 22; viewbox-height: 26;
+                                        stroke: root.dim; stroke-width: 1.4px; fill: transparent;
+                                        commands: p.kind == "audio"
+                                            ? "M1 13 H5 L9 8 V18 L5 13 H1 M13 9 A6 6 0 0 1 13 17 M16 6 A10 10 0 0 1 16 20"
+                                            : "M3 1 H13 L19 7 V25 H3 Z M13 1 V7 H19 M7 12 H15 M7 16 H15 M7 20 H12";
+                                    }
+                                    Text {
+                                        x: 6px; y: parent.height - 22px; width: parent.width - 12px;
+                                        text: p.name; color: root.dim; font-size: 10px;
+                                        horizontal-alignment: right; overflow: elide;
+                                    }
+                                    TouchArea { clicked => { root.open_media(p.path); } }
+                                }
+                            }
                             HorizontalLayout {
                                 alignment: end;
                                 Rectangle {
@@ -2482,6 +2531,19 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     let rows: std::rc::Rc<slint::VecModel<Msg>> = std::rc::Rc::new(slint::VecModel::default());
     ui.set_messages(rows.clone().into());
+    // The screenshot step can put a few real messages in the transcript, through the same
+    // fill the send path uses, so a frame of an attachment is a frame of the row the app
+    // really draws and not of a shape drawn for the picture. One line to stdout says the
+    // fixture was used and what it carried.
+    if let Some((path, loaded)) = chat_fixture() {
+        match loaded {
+            Ok(v) => {
+                let n = seed_chat(&rows, &v);
+                println!("chat fixture: {n} message(s) from {path}");
+            }
+            Err(why) => println!("chat fixture: {path} could not be used: {why}"),
+        }
+    }
 
     // The menu: the two fixed entries, then every model the person's own providers
     // list. Nothing here is invented; an empty provider list leaves the two entries.
@@ -2560,9 +2622,14 @@ fn main() -> Result<(), slint::PlatformError> {
             return;
         }
         let going: Vec<Att> = files_for_send.borrow_mut().drain(..).collect();
+        // The files go into the message as well as to the engine. Before this, they were
+        // sent and then forgotten: the model received the picture and the transcript drew
+        // the words alone, which is why an attached photo looked like it never arrived.
+        let pics = pics_of(&going);
         rows_for_send.push(Msg { mine: true, text: t.clone().into(), model: "".into(), tokens: 0, note: "".into(),
                                  image: "".into(), picture: slint::Image::default(),
-                                 rows: rows_of(&t) });
+                                 rows: rows_of(&t),
+                                 pics: std::rc::Rc::new(slint::VecModel::from(pics)).into() });
         if let Some(ui) = ui_weak.upgrade() {
             // One line, in the answer's own place: the bottom of the screen keeps
             // its room for the other screens' notes.
@@ -2729,6 +2796,7 @@ fn main() -> Result<(), slint::PlatformError> {
                             },
                             rows: rows_of(&text),
                             note: "".into(),
+                            pics: std::rc::Rc::new(slint::VecModel::from(Vec::<Pic>::new())).into(),
                         });
                         // The line belongs under the person's own message: it is their
                         // file that was left out, and it has to stay with the words it
@@ -3060,6 +3128,14 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         ui.on_open_link(move |url: slint::SharedString| {
             open_link(&url.to_string());
+        });
+    }
+    {
+        // Pressing what was attached opens the file itself, with whatever the system
+        // uses for it. The path is the one the file was read from, so a picture opens
+        // at its real size rather than at the size of its thumbnail.
+        ui.on_open_media(move |path: slint::SharedString| {
+            open_link(&path.to_string());
         });
     }
     {
@@ -3695,6 +3771,29 @@ fn set_cards(ui: &AppWindow, cards: Vec<Card>) {
     }
 }
 
+/// The files a message carried, as the transcript draws them. An image is loaded once, here,
+/// so the row is not decoded on every repaint; anything else keeps its name and its kind and
+/// is drawn as a chip. A file that cannot be read still produces its chip: a message whose
+/// picture went missing must not look like a message that had no picture.
+fn pics_of(files: &[Att]) -> Vec<Pic> {
+    files.iter().map(|a| {
+        let is_image = a.kind == "image";
+        let thumb = if is_image {
+            slint::Image::load_from_path(std::path::Path::new(&a.path)).unwrap_or_default()
+        } else {
+            slint::Image::default()
+        };
+        let kind = if a.mime.starts_with("audio/") || matches!(a.kind.as_str(), "mp3" | "wav" | "m4a" | "ogg") {
+            "audio"
+        } else if is_image {
+            "image"
+        } else {
+            "document"
+        };
+        Pic { name: a.name.clone().into(), kind: kind.into(), path: a.path.clone().into(), thumb }
+    }).collect()
+}
+
 /// What one run draws, worked out away from the window so it can be tested on its own:
 /// the cards, the judge's lines, the table, and whether the verdict may act. Nothing here
 /// invents a value: a field the run does not carry draws nothing.
@@ -3814,6 +3913,52 @@ fn apply_arena(ui: &AppWindow, run: &serde_json::Value) -> String {
     let status = run.get("status").and_then(|x| x.as_str()).unwrap_or("");
     trf(format!("{drawn} إجابات من المحرّك · الحالة: {status}"),
         format!("{drawn} answers from the engine · state: {status}"))
+}
+
+/// The transcript the screenshot step points at, when it points at one. Read from the
+/// same kind of file the arena page takes: a JSON object with a `messages` array, each
+/// message a person's own (`mine`) or the app's, with the paths of the files it carried.
+fn chat_fixture() -> Option<(String, Result<serde_json::Value, String>)> {
+    let path = std::env::var("PROTO_CHAT_FIXTURE").ok()?;
+    let read = std::fs::read_to_string(&path)
+        .map_err(|e| format!("cannot read it: {e}"))
+        .and_then(|raw| serde_json::from_str(&raw).map_err(|e| format!("it is not JSON: {e}")));
+    Some((path, read))
+}
+
+/// Puts the fixture's messages into the transcript and answers how many went in. Every
+/// message is filled the way `on_send` fills one, files and all, so a frame of this shows
+/// the row the app really draws.
+fn seed_chat(rows: &std::rc::Rc<slint::VecModel<Msg>>, v: &serde_json::Value) -> usize {
+    let list = v.get("messages").and_then(|x| x.as_array()).cloned().unwrap_or_default();
+    let mut n = 0;
+    for m in list {
+        let text = m.get("text").and_then(|x| x.as_str()).unwrap_or("");
+        let mine = m.get("mine").and_then(|x| x.as_bool()).unwrap_or(false);
+        let files: Vec<Att> = m.get("files").and_then(|x| x.as_array()).cloned().unwrap_or_default()
+            .iter()
+            .filter_map(|f| f.as_str())
+            .filter_map(att_of)
+            .collect();
+        let pics = pics_of(&files);
+        for p in &pics {
+            println!("chat fixture pic: {} kind={} path={} thumb={}x{}",
+                     p.name, p.kind, p.path, p.thumb.size().width, p.thumb.size().height);
+        }
+        rows.push(Msg {
+            mine,
+            text: text.into(),
+            model: m.get("model").and_then(|x| x.as_str()).unwrap_or("").into(),
+            tokens: 0,
+            note: m.get("note").and_then(|x| x.as_str()).unwrap_or("").into(),
+            image: "".into(),
+            picture: slint::Image::default(),
+            rows: rows_of(text),
+            pics: std::rc::Rc::new(slint::VecModel::from(pics)).into(),
+        });
+        n += 1;
+    }
+    n
 }
 
 /// The fixture the screenshot step points at, when it points at one. None means the
@@ -4815,6 +4960,59 @@ fn local_model() -> (String, String) {
         _ => tr("الموديل هيتحمّل من هنا لما تجهزه", "the model downloads from here when you prepare it").to_string(),
     };
     (line, url)
+}
+
+#[cfg(test)]
+mod media_tests {
+    use super::*;
+
+    fn att(name: &str, path: &str, kind: &str, mime: &str) -> Att {
+        Att { path: path.to_string(), name: name.to_string(), size: 1,
+              kind: kind.to_string(), mime: mime.to_string() }
+    }
+
+    fn an_image_on_disk() -> String {
+        format!("{}/../shell/assets/mark.png", env!("CARGO_MANIFEST_DIR"))
+    }
+
+    #[test]
+    fn a_picture_attached_to_a_message_keeps_its_thumbnail_and_its_name() {
+        let path = an_image_on_disk();
+        let pics = pics_of(&[att("mark.png", &path, "image", "image/png")]);
+        assert_eq!(pics.len(), 1);
+        assert_eq!(pics[0].name, "mark.png");
+        assert_eq!(pics[0].kind, "image");
+        assert_eq!(pics[0].path, path);
+        // Loaded here, once, rather than on every repaint of the row.
+        assert!(pics[0].thumb.size().width > 0, "the thumbnail did not load");
+    }
+
+    #[test]
+    fn a_document_and_a_recording_are_named_without_a_thumbnail() {
+        let pics = pics_of(&[
+            att("plan.dxf", "/tmp/plan.dxf", "dxf", ""),
+            att("note.m4a", "/tmp/note.m4a", "m4a", ""),
+        ]);
+        assert_eq!(pics.len(), 2);
+        assert_eq!(pics[0].kind, "document");
+        assert_eq!(pics[1].kind, "audio");
+        assert!(pics[0].thumb.size().width == 0 && pics[1].thumb.size().width == 0);
+        assert_eq!(pics[0].name, "plan.dxf");
+        assert_eq!(pics[1].name, "note.m4a");
+    }
+
+    #[test]
+    fn a_picture_whose_file_cannot_be_read_still_appears_under_its_name() {
+        let pics = pics_of(&[att("gone.png", "/tmp/definitely-not-here-9f3a.png", "image", "image/png")]);
+        assert_eq!(pics.len(), 1, "the message must not lose the file it carried");
+        assert_eq!(pics[0].name, "gone.png");
+        assert!(pics[0].thumb.size().width == 0);
+    }
+
+    #[test]
+    fn a_message_with_no_files_carries_no_pictures() {
+        assert!(pics_of(&[]).is_empty());
+    }
 }
 
 #[cfg(test)]
