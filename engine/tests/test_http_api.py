@@ -133,6 +133,26 @@ class ApiTests(unittest.TestCase):
         code, raw = self.req("GET", "/v1/runs/nope")
         self.assertEqual((code, json.loads(raw)["error"]["code"]), (404, "not_found"))
 
+    def test_eight_models_through_the_http_surface(self):
+        """The count Amr asked for, over the endpoint the shell actually calls.
+
+        Eight models used to be refused before any call was made; the proof here is the
+        response itself - eight result rows, seventeen calls, and a label map with eight
+        answers, which is the number the judge reads.
+        """
+        self.gate.grant("automation.model_call", user_words="automatic")
+        models = [{"name": f"m{i}", "provider": "p", "base_url": "http://x", "model": f"m{i}"}
+                  for i in range(1, 9)]
+        code, raw = self.req("POST", "/v1/runs", {"request": "draw a wall", "models": models, "arena": True})
+        payload = json.loads(raw)
+        self.assertEqual(code, 200, raw[:400])
+        run = payload["run"]
+        self.assertEqual(len(run["models"]), 8)
+        self.assertEqual(run["arena"]["calls"], 17)
+        self.assertEqual(len(run["arena"]["label_maps"]["answers"]), 8)
+        self.assertEqual(len(run["table"]), 8)
+        self.assertEqual(run["status"], "awaiting_approval")
+
     def test_chat_streams_sse_events(self):
         self.gate.grant("automation.model_call", user_words="automatic")
         code, raw = self.req("POST", "/v1/chat", {"session_id": "s1", "message": "hi",

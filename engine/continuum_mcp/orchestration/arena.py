@@ -1,8 +1,9 @@
 """The arena tab, as Amr described it.
 
-Five models on one request with byte-identical input; every model's raw output stored with its
-exact start and finish time and latency; then each model reviews the others; then the strongest
-model judges the collected replies and says which wins and why.
+One to ten models on one request with byte-identical input; every model's raw output stored with
+its exact start and finish time and latency; then each model reviews the others; then the strongest
+model judges the collected replies and says which wins and why. Eight is a full arena: the count
+that used to stop at five is the same count the shell draws.
 
 Anonymity is the rule: what travels to a model is the answer text only - no model name, no
 provider, no timestamp, no run id, and the answers are shuffled so position carries no identity.
@@ -17,7 +18,17 @@ from __future__ import annotations
 import json, random
 from dataclasses import dataclass
 
-LABELS = "ABCDEFGH"
+# The blinded alphabet is the arena's ceiling, not a coincidence: `_block` and the reviewer labels
+# index into it, so a panel longer than this string used to raise IndexError instead of an honest
+# refusal. One constant is read by both size checks, so the bound and the labels cannot disagree.
+LABELS = "ABCDEFGHIJ"
+MIN_ARENA_MODELS = 1
+MAX_ARENA_MODELS = len(LABELS)
+
+
+class PanelSizeError(ValueError):
+    """A panel of a length the arena cannot run. Its own type so the HTTP layer can name it
+    without matching on the message text."""
 
 
 @dataclass
@@ -153,8 +164,8 @@ class Arena:
     # ---- the whole arena -------------------------------------------------
     def run(self, specs: list, messages: list, purpose: str, *, blinded: bool = True, batched: bool = True,
             judge=None) -> dict:
-        if not 1 <= len(specs) <= 10:
-            raise ValueError("The arena takes between one and ten models.")
+        if not MIN_ARENA_MODELS <= len(specs) <= MAX_ARENA_MODELS:
+            raise PanelSizeError(f"The arena takes between {MIN_ARENA_MODELS} and {MAX_ARENA_MODELS} models.")
         settings = ArenaSettings(blinded=blinded, batched=batched)
         base = self.panel.run(specs, messages, purpose)
         answered = [r for r in base["results"] if not r["error"] and r["output"]]

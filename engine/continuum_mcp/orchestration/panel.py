@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..security.redaction import redact_obj
+from .arena import MAX_ARENA_MODELS, MIN_ARENA_MODELS, PanelSizeError
 
 @dataclass
 class ModelSpec:
@@ -137,13 +138,13 @@ class Panel:
         return record
 
     def arena(self, specs: list, messages: list, purpose: str, *, judge: ModelSpec | None = None) -> dict:
-        """Item 8: 3 or 5 models on one request, compared and scored. Nothing is executed here.
+        """Item 8: up to ten models on one request, compared and scored. Nothing is executed here.
 
         Execution is a separate, explicit step (approve) that needs its own permission scope,
         so no code path can run a model's output just because the arena scored it highest.
         """
-        if len(specs) not in (3, 4, 5):
-            raise ValueError("The arena takes between one and ten models.")
+        if not MIN_ARENA_MODELS <= len(specs) <= MAX_ARENA_MODELS:
+            raise PanelSizeError(f"The arena takes between {MIN_ARENA_MODELS} and {MAX_ARENA_MODELS} models.")
         base = self.run(specs, messages, purpose)
         scored = [r for r in base["results"] if not r["error"] and r["output"]]
         if not scored:

@@ -130,6 +130,27 @@ class ArenaTests(unittest.TestCase):
         found = self.log.search(record["run_id"])
         self.assertTrue(found and found[-1]["event"] == "run_approved")
 
+    def test_eight_models_run_and_the_judge_reads_eight_numbered_answers(self):
+        """The panel Amr asked for on 2026-12-16: eight models, one request.
+
+        Nothing here is a new rule - the review and judge steps already took a list - but the
+        numbers are what a five-model assumption would have broken: eight answers, eight
+        reviewers scoring seven others each, and a judge that sees the cards numbered 1 to 8.
+        """
+        eight = [ModelSpec(n, "provider-delta", "http://example.invalid", f"m-{n}") for n in "abcdefgh"]
+        record = self.arena.run(eight, [{"role": "user", "content": "draw a wall"}], "wall")
+        self.assertEqual(record["arena"]["calls"], 17, "8 answers + 8 reviews + 1 judge")
+        self.assertEqual(len(record["arena"]["reviews"]), 56, "8 reviewers x 7 others")
+        self.assertEqual(len(record["table"]), 8)
+        self.assertTrue(all(row["reviews_received"] == 7 for row in record["table"]))
+        numbers = sorted(record["arena"]["label_maps"]["answers"], key=lambda k: int(k.split()[-1]))
+        self.assertEqual(numbers, [f"Answer {i}" for i in range(1, 9)])
+        judge_prompt = [s["messages"][-1]["content"] for s in self.caller.seen if "Decide which one wins" in s["messages"][-1]["content"]][0]
+        for i in range(1, 9):
+            self.assertIn(f"### Answer {i}", judge_prompt)
+        self.assertIn(record["arena"]["judge"]["winner"], {s.name for s in eight})
+        self.assertEqual(record["status"], "awaiting_approval")
+
     def test_identical_inputs_to_every_model(self):
         record = self.arena.run(SPECS, [{"role": "user", "content": "draw"}], "wall")
         self.assertEqual(len({r["messages_hash"] for r in record["results"]}), 1)
