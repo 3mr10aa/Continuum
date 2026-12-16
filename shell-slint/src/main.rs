@@ -405,6 +405,9 @@ slint::slint! {
         // The refusal the page is showing, and the engine's own words under it.
         in property <string> core-note;
         in property <string> core-note-detail;
+        // What one frame costs, where a person can glance at it: milliseconds, the rate
+        // that implies, and the sample factor in use. No console, no debug build.
+        in property <string> core-perf;
         property <string> app-name: root.lang == "en" ? "Continuum" : "كونتينيوم";
 
         in-out property <string> draft;
@@ -1518,6 +1521,17 @@ slint::slint! {
                         return EventResult.accept;
                     }
                 }
+            }
+
+            // What a frame costs, on the page: milliseconds, the rate that implies, and
+            // the sample factor the frame was drawn at. It sits at the bottom edge, out
+            // of the drawing's way, and it stays after the drag so the settled frame's
+            // cost can be read without a console.
+            if root.core-perf != "" && !root.core-profile && !root.core-clock : Text {
+                x: root.lang == "en" ? root.col-x + 8px : root.col-x + root.col-w - 200px;
+                y: parent.height - 26px; width: 192px; height: 14px;
+                text: root.core-perf; color: #ffffff6b; font-size: 9.5px;
+                horizontal-alignment: root.lang == "en" ? left : right;
             }
 
             // A refusal is drawn as a refusal: the reason in Arabic, and the engine's own
@@ -3162,6 +3176,43 @@ fn core_tint(tint: i32) -> slint::Color {
     slint::Color::from_rgb_u8(r, g, b)
 }
 
+/// The cost of the last frame, in nanoseconds, and the drag's running totals. They are
+/// statics because they are a measurement of the page, not part of the model.
+static LAST_FRAME_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DRAG_FRAMES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DRAG_NANOS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// One frame's cost as the page says it: the milliseconds, the rate those imply, and the
+/// sample factor the frame was drawn at. No words, so it reads the same in either
+/// language, and the factor is the honest half of it: a 1x frame is a softer frame.
+fn core_perf_line(ss: usize) -> String {
+    let ns = LAST_FRAME_NS.load(std::sync::atomic::Ordering::Relaxed);
+    if ns == 0 {
+        return String::new();
+    }
+    let ms = ns as f64 / 1e6;
+    let rate = if ms > 0.0 { 1000.0 / ms } else { 0.0 };
+    format!("{ms:.1} ms · {rate:.0}/s · {ss}×")
+}
+
+/// The drag's own numbers, written once when the button comes up: how many frames the
+/// drag drew, what one cost on average, and the rate that is. It goes beside the page's
+/// journal, in the app's own folder, and nowhere else.
+fn core_perf_log(c: &core::Core, frames: u64, nanos: u64) {
+    let Some(dir) = core::journal_path().and_then(|p| p.parent().map(|d| d.to_path_buf())) else { return };
+    let _ = std::fs::create_dir_all(&dir);
+    let avg_ms = nanos as f64 / frames.max(1) as f64 / 1e6;
+    let rate = if avg_ms > 0.0 { 1000.0 / avg_ms } else { 0.0 };
+    let line = format!(
+        "{}  {}x{}  {}x  {} frames  {:.1} ms each  {:.1}/s  {}\n",
+        c.synced, c.view.0, c.view.1, c.ss_used, frames, avg_ms, rate, c.name
+    );
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("core-frame-log.txt")) {
+        let _ = f.write_all(line.as_bytes());
+    }
+}
+
 /// Everything the page shows, set from the one state it has.
 fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     ui.set_core_has_model(c.loaded);
@@ -3201,7 +3252,25 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     if ui.get_core_def_term().as_str() != c.def_term {
         ui.set_core_def_term(c.def_term.clone().into());
     }
+    let started = std::time::Instant::now();
     let frame = c.frame();
+    let frame_ns = started.elapsed().as_nanos() as u64;
+    if frame.is_some() {
+        LAST_FRAME_NS.store(frame_ns, std::sync::atomic::Ordering::Relaxed);
+        if c.dragging {
+            DRAG_FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            DRAG_NANOS.fetch_add(frame_ns, std::sync::atomic::Ordering::Relaxed);
+        } else {
+            // The button is up: one line for the record, in the app's own folder, so the
+            // numbers on his machine can be sent without a console or a debug build.
+            let n = DRAG_FRAMES.swap(0, std::sync::atomic::Ordering::Relaxed);
+            let ns = DRAG_NANOS.swap(0, std::sync::atomic::Ordering::Relaxed);
+            if n > 0 {
+                core_perf_log(c, n, ns);
+            }
+        }
+    }
+    ui.set_core_perf(core_perf_line(c.ss_used).into());
     let labels: Vec<CoreLabel> = c
         .labels
         .iter()

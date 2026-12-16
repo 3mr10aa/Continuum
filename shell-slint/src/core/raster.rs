@@ -15,7 +15,13 @@ use super::geom::{Camera, PlanKind, PlanShape, Scene};
 
 /// Supersampling. Everything is drawn at this multiple and box-filtered down, which
 /// is what keeps a 1 px edge smooth without a line-antialiasing pass.
-const SS: usize = 2;
+/// The quality the frame settles at: two samples per pixel each way, box-filtered
+/// down. Sharp edges, and four times the pixel work.
+pub const QUALITY: usize = 2;
+/// What a frame is drawn at while the model is being dragged. The same picture at one
+/// sample per pixel: the whole frame costs a quarter as much, and it is the frame the
+/// person is not studying because it is moving. The drag settles back to QUALITY.
+pub const DRAG: usize = 1;
 
 pub struct Frame {
     pub width: u32,
@@ -42,6 +48,8 @@ struct Buf {
     px: Vec<[u8; 4]>,
     depth: Vec<f32>,
     use_depth: bool,
+    /// Samples per pixel each way. The buffer is this much wider than the window.
+    ss: usize,
 }
 
 #[inline]
@@ -65,13 +73,14 @@ fn blend(px: &mut [u8; 4], rgb: [f32; 3], a: f32) {
 }
 
 impl Buf {
-    fn new(w: usize, h: usize, use_depth: bool) -> Self {
+    fn new(w: usize, h: usize, use_depth: bool, ss: usize) -> Self {
         Self {
             w,
             h,
             px: vec![[0, 0, 0, 0]; w * h],
             depth: if use_depth { vec![f32::INFINITY; w * h] } else { Vec::new() },
             use_depth,
+            ss: ss.max(1),
         }
     }
 
@@ -172,18 +181,20 @@ impl Buf {
         }
     }
 
-    /// Box-filter down by SS and unpremultiply, which is what Slint's RGBA image wants.
+    /// Box-filter down by the buffer's own factor and unpremultiply, which is what
+    /// Slint's RGBA image wants.
     fn finish(self, width: u32, height: u32) -> Frame {
-        let w = self.w / SS;
-        let h = self.h / SS;
+        let ss = self.ss;
+        let w = self.w / ss;
+        let h = self.h / ss;
         let mut out = vec![0u8; w * h * 4];
-        let n = (SS * SS) as f32;
+        let n = (ss * ss) as f32;
         for y in 0..h {
             for x in 0..w {
                 let mut acc = [0u32; 4];
-                for sy in 0..SS {
-                    for sx in 0..SS {
-                        let p = self.px[(y * SS + sy) * self.w + x * SS + sx];
+                for sy in 0..ss {
+                    for sx in 0..ss {
+                        let p = self.px[(y * ss + sy) * self.w + x * ss + sx];
                         for c in 0..4 {
                             acc[c] += p[c] as u32;
                         }
@@ -207,6 +218,8 @@ impl Buf {
 // ---------------------------------------------------------------- the plan
 
 pub struct PlanArgs<'a> {
+    /// Samples per pixel each way for this frame: QUALITY settled, DRAG while moving.
+    pub ss: usize,
     pub shapes: &'a [PlanShape],
     pub center: [f32; 2],
     pub span: f32,
@@ -249,7 +262,7 @@ impl View2 {
             cx: args.center[0],
             cy: args.center[1],
             s: base * args.zoom,
-            pan: [args.pan[0] * SS as f32, args.pan[1] * SS as f32],
+            pan: [args.pan[0] * args.ss as f32, args.pan[1] * args.ss as f32],
         }
     }
 
@@ -291,12 +304,13 @@ fn point_in(poly: &[[f32; 2]], p: [f32; 2]) -> bool {
 }
 
 pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label>) {
-    let w = (width as usize) * SS;
-    let h = (height as usize) * SS;
-    let mut buf = Buf::new(w, h, false);
+    let ss = args.ss.max(1);
+    let w = (width as usize) * ss;
+    let h = (height as usize) * ss;
+    let mut buf = Buf::new(w, h, false, ss);
     let v = View2::new(args, w as f32, h as f32);
     let mut labels: Vec<Label> = Vec::new();
-    let lw = SS as f32;
+    let lw = ss as f32;
     let d = args.details.clamp(0.0, 1.0);
     let centre = [v.w / 2.0, v.h / 2.0, 0.0];
 
@@ -319,7 +333,7 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
                     let cy = pts.iter().map(|p| p[1]).sum::<f32>() / pts.len() as f32;
                     let text = s.label.clone();
                     let w = text.chars().count() as f32 * 6.0 + 24.0;
-                    labels.push(Label { x: cx / SS as f32, y: cy / SS as f32, text, size: 10.0, w });
+                    labels.push(Label { x: cx / ss as f32, y: cy / ss as f32, text, size: 10.0, w });
                 }
             }
             PlanKind::Door => {
@@ -402,8 +416,8 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
                         C_HIDDEN,
                         lw,
                         0.75 * d,
-                        7.0 * SS as f32,
-                        5.0 * SS as f32,
+                        7.0 * ss as f32,
+                        5.0 * ss as f32,
                     );
                 }
             }
@@ -433,8 +447,8 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
 /// The shape a press landed on, in the model's own millimetres. Columns and walls
 /// first: they are drawn on top, so they are what a press means.
 pub fn pick_plan(args: &PlanArgs, x: f32, y: f32, width: u32, height: u32) -> Option<usize> {
-    let v = View2::new(args, (width as f32) * SS as f32, (height as f32) * SS as f32);
-    let p = v.from(x * SS as f32, y * SS as f32);
+    let v = View2::new(args, (width as f32) * args.ss as f32, (height as f32) * args.ss as f32);
+    let p = v.from(x * args.ss as f32, y * args.ss as f32);
     for kind in [PlanKind::Column, PlanKind::Wall] {
         for (i, s) in args.shapes.iter().enumerate().rev() {
             if s.kind == kind && !s.id.is_empty() && point_in(&s.points, p) {
@@ -456,6 +470,8 @@ pub fn pick_plan(args: &PlanArgs, x: f32, y: f32, width: u32, height: u32) -> Op
 // ---------------------------------------------------------------- the solid
 
 pub struct SolidArgs<'a> {
+    /// Samples per pixel each way for this frame: QUALITY settled, DRAG while moving.
+    pub ss: usize,
     pub scene: &'a Scene,
     pub cam: &'a Camera,
     /// Level elevations, in the order the page lists them.
@@ -562,9 +578,10 @@ fn edge_colour(rgb: [f32; 3]) -> [f32; 3] {
 }
 
 pub fn solid_frame(width: u32, height: u32, args: &SolidArgs) -> Frame {
-    let w = (width as usize) * SS;
-    let h = (height as usize) * SS;
-    let mut buf = Buf::new(w, h, true);
+    let ss = args.ss.max(1);
+    let w = (width as usize) * ss;
+    let h = (height as usize) * ss;
+    let mut buf = Buf::new(w, h, true, ss);
     if args.scene.vertices.is_empty() {
         return buf.finish(width, height);
     }
@@ -649,7 +666,7 @@ pub fn solid_frame(width: u32, height: u32, args: &SolidArgs) -> Frame {
                     }
                 }
             }
-            buf.line(a, b, c, SS as f32, 1.0);
+            buf.line(a, b, c, ss as f32, 1.0);
         }
     }
     buf.finish(width, height)
@@ -673,10 +690,10 @@ pub fn pick_solid(args: &SolidArgs, x: f32, y: f32, width: u32, height: u32) -> 
     let mut cam = args.cam.clone();
     cam.fit(args.scene, width as f32, height as f32);
     let m = cam.view_proj(width as f32, height as f32);
-    let w = (width as f32) * SS as f32;
-    let h = (height as f32) * SS as f32;
-    let px = x * SS as f32;
-    let py = y * SS as f32;
+    let w = (width as f32) * args.ss as f32;
+    let h = (height as f32) * args.ss as f32;
+    let px = x * args.ss as f32;
+    let py = y * args.ss as f32;
     let qs = quads(args, &m, w, h);
     let mut best: Option<(f32, String)> = None;
     for q in qs {

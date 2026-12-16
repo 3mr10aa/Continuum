@@ -45,6 +45,9 @@ pub struct Core {
     pub path: String,
     pub synced: String,
     pub status: String,
+    /// What the last frame was drawn at: QUALITY settled, DRAG while moving. The page
+    /// says which one, so a softer frame is never a mystery.
+    pub ss_used: usize,
     /// A refusal or a failure as the page shows it: the sentence in Arabic, and the
     /// engine's own words under it, because the engine's reason is the fact.
     pub note: String,
@@ -103,6 +106,7 @@ impl Default for Core {
             path: String::new(),
             synced: String::new(),
             status: String::new(),
+            ss_used: raster::QUALITY,
             note: String::new(),
             note_detail: String::new(),
             model: None,
@@ -597,6 +601,7 @@ impl Core {
             let hidden = self.hidden_indexes();
             let Some(scene) = self.scene.as_ref() else { return };
             let args = raster::SolidArgs {
+                ss: self.ss_used,
                 scene,
                 cam: &cam,
                 elevs: &elevs,
@@ -615,6 +620,7 @@ impl Core {
 
     fn plan_args(&self) -> raster::PlanArgs<'_> {
         raster::PlanArgs {
+            ss: self.ss_used,
             shapes: &self.plan,
             center: self.plan_center,
             span: self.plan_span,
@@ -643,12 +649,17 @@ impl Core {
         if !self.loaded || self.profile || self.clock {
             return None;
         }
+        // A frame the person is dragging is drawn at the drag factor and settles back to
+        // full quality the moment the button is released: the same picture, a quarter of
+        // the pixel work, and the sharp one is the one that stays on screen.
+        self.ss_used = if self.dragging { raster::DRAG } else { raster::QUALITY };
         if self.mode_3d {
             let cam = self.live_camera();
             let elevs: Vec<f32> = self.levels.iter().map(|(_, _, e)| *e).collect();
             let hidden = self.hidden_indexes();
             let scene = self.scene.as_ref()?;
             let args = raster::SolidArgs {
+                ss: self.ss_used,
                 scene,
                 cam: &cam,
                 elevs: &elevs,
@@ -1067,5 +1078,29 @@ mod tests {
         let kept = std::fs::read_to_string(&file).unwrap().lines().count();
         assert_eq!(kept, 60, "every line the journal wrote is still there");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A drag frame is the cheaper frame, and it is the same size image: the page swaps
+    /// one bitmap for another, so nothing on screen moves or rescales when the factor
+    /// changes. The settled frame keeps the quality it had.
+    #[test]
+    fn a_drag_frame_is_cheaper_and_the_same_size() {
+        let mut c = Core::default();
+        c.load_demo().unwrap();
+        c.view = (400, 300);
+        let settled = c.frame().expect("a settled frame");
+        assert_eq!(c.ss_used, raster::QUALITY, "settled frames are full quality");
+        c.dragging = true;
+        let moving = c.frame().expect("a drag frame");
+        assert_eq!(c.ss_used, raster::DRAG, "a drag frame is drawn at the drag factor");
+        assert_eq!((moving.width, moving.height), (settled.width, settled.height),
+                   "the image the page shows does not change size");
+        assert_eq!(moving.rgba.len(), settled.rgba.len());
+        assert_ne!(moving.rgba, settled.rgba, "the drag frame is the softer one");
+        // And the release puts the sharp frame back.
+        c.dragging = false;
+        let again = c.frame().expect("a settled frame again");
+        assert_eq!(c.ss_used, raster::QUALITY);
+        assert_eq!(again.rgba, settled.rgba, "the settled frame is exactly what it was");
     }
 }
