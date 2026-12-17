@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "ctc.hpp"
+#include "mel.hpp"
 
 #ifdef METRO_WITH_ONNXRUNTIME
 #include <onnxruntime_c_api.h>
@@ -104,12 +105,27 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "metro: the vocabulary at %s is empty\n", vocab.c_str());
     return 2;
   }
-  // The inference path is filled in with the mel front end: the model takes a log-mel
-  // spectrogram, not samples, and the front end has to match the reference exactly before any
-  // number from this engine means anything.
+  // The front end exists now and is held to the five reference arrays by the CI gate, so what
+  // is missing is only the model session. The features are computed here rather than passed in:
+  // a decoder fed a spectrogram from somewhere else would not be this front end.
+  std::string wav_error;
+  const std::vector<float> samples = metro::read_wav_16k_mono(wav, &wav_error);
+  if (samples.empty()) {
+    std::fprintf(stderr, "metro: %s\n", wav_error.c_str());
+    return 2;
+  }
+  const metro::MelParams params;
+  const std::vector<double> filters = metro::slaney_filters(params);
+  int frames = 0;
+  const std::vector<float> feats = metro::log_mel(samples, params, filters, &frames);
+  if (feats.empty()) {
+    std::fprintf(stderr, "metro: the front end produced no frames from %s\n", wav.c_str());
+    return 2;
+  }
   std::fprintf(stderr,
-               "metro: onnxruntime is linked but the mel front end is not in this build yet; "
-               "nothing is decoded and no accuracy is claimed\n");
+               "metro: the mel front end produced %d frames x %d mels; the model session is "
+               "the part still missing, so nothing is decoded and no accuracy is claimed\n",
+               frames, params.mels);
   (void)json;
   return 4;
 #endif

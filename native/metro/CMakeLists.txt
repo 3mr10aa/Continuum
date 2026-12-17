@@ -4,7 +4,11 @@ project(metro LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-add_executable(metro main.cpp ctc.cpp)
+add_executable(metro main.cpp ctc.cpp mel.cpp)
+
+# The port's own entry point: a wav in, a .npy of features out, so the front end can be
+# checked against the five reference arrays with no model and no microphone.
+add_executable(metro_mel mel_main.cpp mel.cpp)
 
 # onnxruntime is optional on purpose. A build without it produces the decoder only, and the
 # binary says so and exits 3 rather than pretending to run a model: the app falls back to
