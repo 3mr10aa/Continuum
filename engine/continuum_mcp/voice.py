@@ -84,32 +84,109 @@ def _present(entry: dict, base: Path) -> bool:
     return not (isinstance(want, int) and want > 0 and size != want)
 
 
-def pick(entries: list[dict], language: str, settings) -> dict | None:
-    """Which model answers this clip.
+DETECTOR_ROLE = "detector"
 
-    A named language wins over a model that merely lists it: the small Arabic
-    engine is preferred for Arabic and the tiny English one for English. "auto"
-    takes the first installed model that claims Arabic, because that is the
-    language the app is for.
+
+def detector_entry(entries: list[dict], settings) -> dict | None:
+    """The entry that only decides the language, if this machine has one."""
+    base = registry_path(settings).parent
+    for e in entries:
+        if (e.get("role") or "") == DETECTOR_ROLE and _present(e, base):
+            return e
+    return None
+
+
+def _first_seconds_wav(audio: bytes, seconds: float = 5.0) -> bytes:
+    """The head of a WAV, header corrected, so the detector hears five seconds and not ten.
+
+    Five and not two, measured: on two seconds of one of his own clips the detector said
+    Turkish at p = 0.36, and at eight seconds it said Arabic. The first two seconds of a
+    sentence are often not enough of it.
+    """
+    rate = struct.unpack("<I", audio[24:28])[0]
+    channels = struct.unpack("<H", audio[22:24])[0]
+    bits = struct.unpack("<H", audio[34:36])[0]
+    block = max(1, channels) * max(1, bits // 8)
+    keep = int(rate * seconds) * block
+    i = 12
+    while i + 8 <= len(audio):
+        cid = audio[i:i + 4]
+        size = struct.unpack("<I", audio[i + 4:i + 8])[0]
+        if cid == b"data":
+            head = bytearray(audio[: i + 8])
+            body = audio[i + 8: i + 8 + min(size, keep)]
+            head[4:8] = struct.pack("<I", len(head) - 8 + len(body))
+            head[i + 4:i + 8] = struct.pack("<I", len(body))
+            return bytes(head) + body
+        i += 8 + size + (size & 1)
+    return audio
+
+
+def detect_language(audio: bytes, entries: list[dict], settings, seconds: float) -> str:
+    """The language of the clip, from its first two seconds.
+
+    Arabic unless the detector says otherwise. A clip under three seconds, or no detector on
+    the machine, or a detector that cannot answer, is Arabic - that is the language this app
+    is for, and a router that guesses wrong must fail towards the person using it.
+    """
+    det = detector_entry(entries, settings)
+    if det is None or seconds < 3.0:
+        return "ar"
+    base = registry_path(settings).parent
+    model = (base / str(det.get("file") or "")).resolve()
+    binary = binary_path(settings)
+    if not model.exists() or not binary.exists():
+        return "ar"
+    with tempfile.TemporaryDirectory(prefix="continuum-detect-") as tmp:
+        wav = Path(tmp) / "head.wav"
+        wav.write_bytes(_first_seconds_wav(audio))
+        # -dl is whisper.cpp's detect-only mode: it prints "auto-detected language: ar (p = ...)"
+        # and transcribes nothing, which is exactly the question being asked here.
+        cmd = [str(binary), "-m", str(model), "-f", str(wav), "-dl"]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, timeout=120)
+        except subprocess.TimeoutExpired:
+            return "ar"
+        said = (proc.stderr or b"").decode("utf-8", "replace")
+    for line in said.splitlines():
+        if "auto-detected language:" not in line:
+            continue
+        tail = line.split("auto-detected language:")[1].strip()
+        lang = tail.split()[0].strip(".,()") if tail else ""
+        prob = 0.0
+        if "p =" in tail:
+            try:
+                prob = float(tail.split("p =")[1].strip().split(")")[0])
+            except ValueError:
+                prob = 0.0
+        # Under six in ten the detector is guessing, and a guess here costs the person their
+        # language: Arabic is the answer it falls back to, which is the language this app is for.
+        if lang and prob >= 0.60:
+            return lang
+        return "ar"
+    return "ar"
+
+
+def pick(entries: list[dict], language: str, settings, audio: bytes | None = None,
+         seconds: float = 0.0) -> dict | None:
+    """Which model answers this clip, and why.
+
+    One engine per language: Metro for Arabic, the English model for English, and the detector
+    in front deciding which. The detector is never a model that transcribes, so it is never
+    picked as one.
     """
     base = registry_path(settings).parent
-    live = [e for e in entries if _present(e, base)]
-    # Which engine answers is a choice, not a discovery: whisper unless the machine was told
-    # otherwise, because a trial of a new engine must never be able to cost a person the voice
-    # that already works. CONTINUUM_VOICE_BACKEND=metro moves it; nothing else does.
-    prefer = str(getattr(settings, "voice_backend_preference", "")
-                 or os.environ.get("CONTINUUM_VOICE_BACKEND", "") or "whisper").strip().lower()
-    wanted = {"whisper": "whisper-ggml", "metro": "metro-onnx"}.get(prefer)
-    if wanted:
-        live = [e for e in live if (e.get("backend") or "") == wanted]
+    live = [e for e in entries
+            if _present(e, base) and (e.get("role") or "") != DETECTOR_ROLE]
     if not live:
         return None
     lang = (language or "auto").lower()
-    if lang != "auto":
-        for e in live:
-            langs = [str(x).lower() for x in (e.get("languages") or [])]
-            if lang in langs:
-                return e
+    if lang == "auto":
+        lang = detect_language(audio or b"", entries, settings, seconds) if audio else "ar"
+    for e in live:
+        langs = [str(x).lower() for x in (e.get("languages") or [])]
+        if lang in langs:
+            return e
     for e in live:
         langs = [str(x).lower() for x in (e.get("languages") or [])]
         if "ar" in langs:
@@ -153,7 +230,7 @@ def transcribe(audio_b64: str, language: str, settings) -> dict:
     if facts["seconds"] > 600:
         raise VoiceError("too_long", "That recording is longer than ten minutes.")
     entries = registry(settings)
-    entry = pick(entries, language, settings)
+    entry = pick(entries, language, settings, audio, facts["seconds"])
     if entry is None:
         raise VoiceError(
             "no_voice_model",

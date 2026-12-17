@@ -46,6 +46,10 @@ on:
         description: "Prove the update path against the published releases without publishing (used when a release was made another way)"
         type: boolean
         default: false
+      publish_prerelease:
+        description: "Publish the release as a prerelease, prove the update path against its feed, then promote it"
+        type: boolean
+        default: false
       feed:
         # Empty means the real feed. Set it to a prerelease's latest.json to rehearse the
         # update before the release that people receive exists: the prerelease never shows up
@@ -67,9 +71,20 @@ env:
   # That is what makes an update cheap and a change visible. A model that did not change is
   # already on disk under the same name, so the installer leaves it alone (onlyifdoesntexist
   # in the .iss); a model that changed arrives once, under a new name.
-  VOICE_MODEL_FILE: ggml-large-v3-turbo-q5_0-394221709cd5.bin
-  VOICE_MODEL_BYTES: '574041195'
-  VOICE_MODEL_SHA256: 394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2
+  # The English engine, and it is 25 MB where the turbo was 574 MB. The Arabic engine is Metro,
+  # fetched by the step that assembles the payload; the detector in front of both is the
+  # multilingual tiny. The three together are smaller than the one they replace.
+  VOICE_MODEL_FILE: tiny.en-q4_0-3653b98189ab.bin
+  VOICE_MODEL_BYTES: '25335371'
+  VOICE_MODEL_SHA256: 3653b98189ab4dab967110b355a863722213dfac63ca76691b149f79d7b33831
+  DETECTOR_MODEL_FILE: tiny-q4_0-b19643e85a69.bin
+  DETECTOR_MODEL_BYTES: '25321817'
+  DETECTOR_MODEL_SHA256: b19643e85a695ac4bd0576d43ae26641ca6d2f9cf3768ae57f20cfb7ade6fe56
+  METRO_MODEL_FILE: metro_fp16.onnx
+  METRO_MODEL_BYTES: '2766617'
+  METRO_MODEL_SHA256: 956c95f5ae74c03448852e6a492fe14f8f61f7eea5585a029d19955a09bb5c2f
+  METRO_DATA_BYTES: '169554448'
+  METRO_DATA_SHA256: fdeb7845a2c146d3234680ed969abb0b69b97fcbc78695b555a2855c4f8a93cc
 
 jobs:
   # ---------------------------------------------------------------------------------------
@@ -1132,37 +1147,22 @@ jobs:
         uses: actions/cache@v4
         with:
           path: C:\whisper
-          key: whisper-b5907-turbo-q5_0-394221709cd5ad1f
+          key: whisper-b5907-tiny-en-tiny-metro-0.4.2
 
-      - name: Voice goes into the payload - the model, the runner, and the line that names it
+      - name: Voice goes into the payload - the English model, the detector and the runner
         run: |
           $ErrorActionPreference = 'Stop'
           # Amr's instruction, in his words: put it inside the app and let the whole package
-          # come down in one go. So the 574 MB model, the whisper.cpp runner that reads it and
-          # the registry line that points at it are assembled here, and every byte is pinned
-          # by hash: a model that arrives different is a failed build, not a warning.
+          # come down in one go. Three engines travel now and every byte is pinned by hash:
+          # whisper.cpp and its tiny.en for English, the multilingual tiny as the detector, and
+          # Metro for Arabic in the step after this one. The turbo model is gone; the three
+          # together are smaller than it was.
           $root = 'C:\whisper'
           New-Item -ItemType Directory -Force -Path $root | Out-Null
           $zip = Join-Path $root 'whisper-bin-x64.zip'
           if (-not (Test-Path $zip)) {
             Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip' -OutFile $zip
           }
-          $model = Join-Path $root 'ggml-large-v3-turbo-q5_0.bin'
-          if (-not (Test-Path $model)) {
-            Write-Host 'fetching the 574 MB model (once per cache key)'
-            Invoke-WebRequest -UseBasicParsing -Uri 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin' -OutFile $model
-          }
-          $modelBytes  = [int64]$env:VOICE_MODEL_BYTES
-          $modelSha256 = $env:VOICE_MODEL_SHA256
-          $modelFile   = $env:VOICE_MODEL_FILE
-          $stem = [System.IO.Path]::GetFileNameWithoutExtension($modelFile)
-          if ($stem.Split('-')[-1] -ne $modelSha256.Substring(0,12)) {
-            throw "the shipped model's filename does not carry the first 12 hex of its sha256: $modelFile vs $modelSha256"
-          }
-          $got = (Get-Item $model).Length
-          if ($got -ne $modelBytes) { throw "the model is $got bytes, the pinned size is $modelBytes" }
-          $h = (Get-FileHash $model -Algorithm SHA256).Hash.ToLower()
-          if ($h -ne $modelSha256) { throw "the model's sha256 is $h, the pinned one is $modelSha256" }
 
           # The runner: whisper-cli.exe and exactly the libraries it loads. Every ggml CPU
           # variant travels, because which one loads is decided on the machine it lands on,
@@ -1184,73 +1184,73 @@ jobs:
             throw "whisper-cli.exe is $cliSha, not the pinned b5907 build"
           }
 
-          # The model, where the installer already puts models and the updater already leaves
-          # alone.
+          # The two whisper models come from the voice bundle release by hash: the English one
+          # that transcribes, and the multilingual tiny that only decides the language.
           New-Item -ItemType Directory -Force -Path 'package/models' | Out-Null
-          Copy-Item $model (Join-Path 'package/models' $modelFile) -Force
-
-          # The registry line the engine reads. A relative file is resolved beside the
-          # registry file, so ../models is {app}\models seen from {app}\data, and the pair
-          # moves together however the app is installed.
-          $registry = [ordered]@{
-            models = @(
-              [ordered]@{
-                id        = 'whisper-large-v3-turbo-q5_0'
-                label     = 'Whisper large-v3-turbo q5_0'
-                backend   = 'whisper-ggml'
-                file      = "../models/$modelFile"
-                bytes     = $modelBytes
-                sha256    = $modelSha256
-                languages = @('ar','en')
-                note      = 'Ships inside the installer: multilingual speech to text, quantised q5_0.'
-              }
-            )
+          $hdr = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          # By tag through the list, not through /releases/tags/: that endpoint answers 404 for
+          # a draft, and this bundle is a draft so it is not offered to anyone.
+          $rels = Invoke-RestMethod -Headers $hdr -Uri 'https://api.github.com/repos/3mr10aa/Continuum/releases?per_page=100'
+          $rel = $rels | Where-Object { $_.tag_name -eq 'voice-bundle-0.4.2' } | Select-Object -First 1
+          if (-not $rel) { throw 'the voice bundle release voice-bundle-0.4.2 is not visible to this token' }
+          foreach ($m in @(
+            @{ src = 'tiny.en-q4_0.bin'; file = $env:VOICE_MODEL_FILE;    bytes = [int64]$env:VOICE_MODEL_BYTES;    sha = $env:VOICE_MODEL_SHA256 },
+            @{ src = 'tiny-q4_0.bin';    file = $env:DETECTOR_MODEL_FILE; bytes = [int64]$env:DETECTOR_MODEL_BYTES; sha = $env:DETECTOR_MODEL_SHA256 }
+          )) {
+            $asset = $rel.assets | Where-Object { $_.name -eq $m.src } | Select-Object -First 1
+            if (-not $asset) { throw "the voice bundle release has no $($m.src)" }
+            $dst = Join-Path 'package/models' $m.file
+            Invoke-WebRequest -Uri $asset.url -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' } -OutFile $dst -UseBasicParsing
+            $got = (Get-Item $dst).Length
+            if ($got -ne $m.bytes) { throw "$($m.src) is $got bytes, pinned $($m.bytes)" }
+            $h = (Get-FileHash $dst -Algorithm SHA256).Hash.ToLower()
+            if ($h -ne $m.sha) { throw "$($m.src) is sha256 $h, pinned $($m.sha)" }
+            if ($m.file.Split('-')[-1].Split('.')[0] -ne $m.sha.Substring(0,12)) {
+              throw "the shipped name of $($m.src) does not carry the first 12 hex of its sha256"
+            }
+            Write-Host ("{0}: {1} bytes sha256 {2}" -f $m.file, $got, $h)
           }
-          New-Item -ItemType Directory -Force -Path 'package/data' | Out-Null
-          ($registry | ConvertTo-Json -Depth 6) | Set-Content -Path 'package/data/voice_models.json' -Encoding utf8
 
-          # The clip the checks use: eleven seconds of JFK, the one whisper.cpp ships.
+          # The clip the English check uses: eleven seconds of JFK, the one whisper.cpp ships.
           $clip = Join-Path $env:RUNNER_TEMP 'jfk.wav'
           if (-not (Test-Path $clip)) {
             Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/ggml-org/whisper.cpp/master/samples/jfk.wav' -OutFile $clip
           }
           $vsize = [math]::Round((Get-ChildItem $voice -File | Measure-Object Length -Sum).Sum / 1MB, 1)
+          $msize = [math]::Round((Get-ChildItem 'package/models' -File | Measure-Object Length -Sum).Sum / 1MB, 1)
           $lines = @(
             "voice runner: $($want.Count) files, $vsize MB, whisper-cli.exe sha256 $cliSha",
-            "voice model: package/models/$modelFile, $([math]::Round($modelBytes/1MB,1)) MB, sha256 $modelSha256",
-            "registry: package/data/voice_models.json names ../models/$modelFile at $modelBytes bytes"
+            "english model: $env:VOICE_MODEL_FILE, detector: $env:DETECTOR_MODEL_FILE, $msize MB together"
           )
           $lines | ForEach-Object { Write-Host $_; $_ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
 
-      - name: Metro goes into the payload - the binary, the runtime, the model and the vocab
+      - name: Metro goes into the payload - the Arabic engine, its runtime, its model and the vocab
         run: |
           $ErrorActionPreference = 'Stop'
-          # Metro ships beside whisper, not in place of it. Whisper stays the backend the app
-          # takes unless the machine is told otherwise (CONTINUUM_VOICE_BACKEND=metro), so a
-          # trial of this engine cannot cost anyone the voice that already works. The weights are
-          # 172 MB and are not in the repository: they come from the voice bundle release by
-          # hash, and a byte that differs is a failed build rather than a warning.
-          $want = [ordered]@{
-            'metro_fp16.onnx' = @{ bytes = 2766617;   sha256 = '956c95f5ae74c03448852e6a492fe14f8f61f7eea5585a029d19955a09bb5c2f' }
-            'metro_fp16.data' = @{ bytes = 169554448; sha256 = 'fdeb7845a2c146d3234680ed969abb0b69b97fcbc78695b555a2855c4f8a93cc' }
-          }
+          # The Arabic engine. Its weights are 172 MB and are not in the repository: they come
+          # from the voice bundle release by hash, and a byte that differs is a failed build.
           $metro = 'package/voice/metro'
           New-Item -ItemType Directory -Force -Path $metro | Out-Null
           $hdr = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
-          $rel = Invoke-RestMethod -Headers $hdr -Uri 'https://api.github.com/repos/3mr10aa/Continuum/releases/tags/voice-bundle-0.4.2'
-          foreach ($name in $want.Keys) {
-            $asset = $rel.assets | Where-Object { $_.name -eq $name } | Select-Object -First 1
-            if (-not $asset) { throw "the voice bundle release has no $name" }
-            $dst = Join-Path $metro $name
-            $dl = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' }
-            Invoke-WebRequest -Uri $asset.url -Headers $dl -OutFile $dst -UseBasicParsing
+          # By tag through the list, not through /releases/tags/: that endpoint answers 404 for
+          # a draft, and this bundle is a draft so it is not offered to anyone.
+          $rels = Invoke-RestMethod -Headers $hdr -Uri 'https://api.github.com/repos/3mr10aa/Continuum/releases?per_page=100'
+          $rel = $rels | Where-Object { $_.tag_name -eq 'voice-bundle-0.4.2' } | Select-Object -First 1
+          if (-not $rel) { throw 'the voice bundle release voice-bundle-0.4.2 is not visible to this token' }
+          foreach ($m in @(
+            @{ src = $env:METRO_MODEL_FILE; file = $env:METRO_MODEL_FILE; bytes = [int64]$env:METRO_MODEL_BYTES; sha = $env:METRO_MODEL_SHA256 },
+            @{ src = 'metro_fp16.data';     file = 'metro_fp16.data';     bytes = [int64]$env:METRO_DATA_BYTES;  sha = $env:METRO_DATA_SHA256 }
+          )) {
+            $asset = $rel.assets | Where-Object { $_.name -eq $m.src } | Select-Object -First 1
+            if (-not $asset) { throw "the voice bundle release has no $($m.src)" }
+            $dst = Join-Path $metro $m.file
+            Invoke-WebRequest -Uri $asset.url -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' } -OutFile $dst -UseBasicParsing
             $got = (Get-Item $dst).Length
-            if ($got -ne $want[$name].bytes) { throw "$name is $got bytes, pinned $($want[$name].bytes)" }
+            if ($got -ne $m.bytes) { throw "$($m.src) is $got bytes, pinned $($m.bytes)" }
             $h = (Get-FileHash $dst -Algorithm SHA256).Hash.ToLower()
-            if ($h -ne $want[$name].sha256) { throw "$name is sha256 $h, pinned $($want[$name].sha256)" }
-            Write-Host ("{0}: {1} bytes sha256 {2}" -f $name, $got, $h)
+            if ($h -ne $m.sha) { throw "$($m.src) is sha256 $h, pinned $($m.sha)" }
+            Write-Host ("{0}: {1} bytes sha256 {2}" -f $m.file, $got, $h)
           }
-          # The binary built and self-tested by the decoder step, and the runtime it loads.
           $exe = Get-ChildItem -Recurse build-metro -Filter 'metro.exe' | Select-Object -First 1
           if (-not $exe) { throw 'the decoder step produced no metro.exe' }
           Copy-Item $exe.FullName (Join-Path $metro 'metro.exe') -Force
@@ -1260,26 +1260,37 @@ jobs:
           Copy-Item 'native/metro/vocab_id_to_piece.tsv' (Join-Path $metro 'vocab_id_to_piece.tsv') -Force
           Copy-Item 'native/metro/bpe.vocab' (Join-Path $metro 'bpe.vocab') -Force
 
-          # The registry gains a second entry and keeps whisper first, because the ladder reads
-          # top to bottom and whisper is what the app uses.
-          $regPath = 'package/data/voice_models.json'
-          $reg = Get-Content $regPath -Raw | ConvertFrom-Json
-          $models = @($reg.models)
-          $models += [pscustomobject][ordered]@{
-            id        = 'metro-fp16'
-            label     = 'Metro ASR small fp16'
-            backend   = 'metro-onnx'
-            file      = '../voice/metro/metro_fp16.onnx'
-            bytes     = $want['metro_fp16.onnx'].bytes
-            sha256    = $want['metro_fp16.onnx'].sha256
-            languages = @('ar','en')
-            note      = 'Local engine, greedy CTC, no language model. Behind CONTINUUM_VOICE_BACKEND=metro while it is being tried.'
+          # The registry: three entries and one rule. Metro answers Arabic, tiny.en answers
+          # English, and the detector is named as a detector so nothing ever picks it to
+          # transcribe. The engine routes by language; there is no flag to set.
+          $registry = [ordered]@{
+            models = @(
+              [ordered]@{
+                id = 'metro-fp16'; label = 'Metro ASR small fp16'; backend = 'metro-onnx'
+                file = '../voice/metro/metro_fp16.onnx'; bytes = [int64]$env:METRO_MODEL_BYTES
+                sha256 = $env:METRO_MODEL_SHA256; languages = @('ar')
+                note = 'Arabic. Local engine, greedy CTC, no language model.'
+              },
+              [ordered]@{
+                id = 'whisper-tiny-en-q4_0'; label = 'Whisper tiny.en q4_0'; backend = 'whisper-ggml'
+                file = "../models/$env:VOICE_MODEL_FILE"; bytes = [int64]$env:VOICE_MODEL_BYTES
+                sha256 = $env:VOICE_MODEL_SHA256; languages = @('en')
+                note = 'English. Whisper.cpp, quantised q4_0.'
+              },
+              [ordered]@{
+                id = 'whisper-tiny-q4_0'; label = 'Language detector'; backend = 'whisper-ggml'
+                role = 'detector'; file = "../models/$env:DETECTOR_MODEL_FILE"
+                bytes = [int64]$env:DETECTOR_MODEL_BYTES; sha256 = $env:DETECTOR_MODEL_SHA256
+                languages = @()
+                note = 'Multilingual tiny, detect-only: the first two seconds decide which engine answers.'
+              }
+            )
           }
-          ([ordered]@{ models = $models } | ConvertTo-Json -Depth 6) | Set-Content -Path $regPath -Encoding utf8
+          New-Item -ItemType Directory -Force -Path 'package/data' | Out-Null
+          ($registry | ConvertTo-Json -Depth 6) | Set-Content -Path 'package/data/voice_models.json' -Encoding utf8
 
-          # The binary has to run here, and print text here, or the trial is a file rather than
-          # an engine. This is the same five clips the decoder's own gate uses, through the
-          # payload's copy, with the payload's model.
+          # The binary has to run here, and print text here, or the package is a folder rather
+          # than an engine. Same clip the decoder gate uses, through the payload's copy.
           $clip = Get-ChildItem native/metro/references -Filter 'audio-6e3f509d-84330a93.wav' | Select-Object -First 1
           $said = (& (Join-Path $metro 'metro.exe') --model (Join-Path $metro 'metro_fp16.onnx') `
                    --vocab (Join-Path $metro 'bpe.vocab') --pieces (Join-Path $metro 'vocab_id_to_piece.tsv') `
@@ -1289,7 +1300,7 @@ jobs:
           if ($said -notmatch 'شيج') { throw "metro decoded, but not the text the reference holds: $said" }
           $msize = [math]::Round((Get-ChildItem $metro -File | Measure-Object Length -Sum).Sum / 1MB, 1)
           $lines = @(
-            "metro: $msize MB in the payload, whisper still the default backend",
+            "metro: $msize MB in the payload, the Arabic engine",
             "metro decoded the reference clip in the payload: $said"
           )
           $lines | ForEach-Object { Write-Host $_; $_ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
@@ -1404,6 +1415,30 @@ jobs:
             throw "the packaged runner and model did not transcribe the clip: $out"
           }
           "CHECK 7: the packaged whisper-cli.exe and the packaged model transcribed a real clip through the engine" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Each voice route is proved separately, on the payload that is about to be packed
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Three engines, three routes, and one green line over all of them would be the mel
+          # gate again. This asserts the routing and then makes each engine transcribe: Arabic
+          # to Metro against the reference text character for character, English to tiny.en
+          # against the sentence in the clip, and the detector's two decisions - English on a
+          # real English clip, and never English on an Arabic one.
+          $app = (Resolve-Path 'package').Path
+          $env:CONTINUUM_PY = Join-Path $app 'py\python.exe'
+          New-Item -ItemType Directory -Force -Path (Join-Path $app 'engine\scripts') | Out-Null
+          Copy-Item 'engine\scripts\voice_routes.py' (Join-Path $app 'engine\scripts') -Force
+          Push-Location (Join-Path $app 'engine')
+          try {
+            $out = (& python 'scripts\voice_routes.py' $app (Join-Path $app '..\native\metro\references') (Join-Path $env:RUNNER_TEMP 'jfk.wav') 2>&1 | Out-String)
+            $code = $LASTEXITCODE
+          } finally { Pop-Location }
+          Write-Host $out
+          if ($code -ne 0 -or $out -notmatch 'ROUTES OK') { throw "a voice route did not hold: $out" }
+          ($out -split "`n" | Where-Object { $_ -match '^route ' }) | ForEach-Object {
+            Write-Host $_; $_ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
+          "routes: arabic to Metro, english to tiny.en, the detector on both sides - each proved on its own line" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: Clean the payload - nothing of this build machine travels
         run: |
@@ -2142,9 +2177,19 @@ jobs:
             $notes = $notes + "`n`n" + $env:EXTRA_NOTES
           }
           $notes | Set-Content -Path out/notes.md -Encoding utf8NoBOM
-          gh release create $tag --target $env:GITHUB_SHA --title "Continuum $env:CONTINUUM_VERSION - Windows setup" --notes-file out/notes.md `
+          # A prerelease exists for one reason: the update path can be proved against its feed
+          # before any installed copy is offered it. The updater reads stable releases, so a
+          # prerelease is invisible to everyone until the step after the proof promotes it.
+          $extra = @()
+          if ('${{ inputs.publish_prerelease }}' -eq 'true') { $extra = @('--prerelease') }
+          gh release create $tag --target $env:GITHUB_SHA --title "Continuum $env:CONTINUUM_VERSION - Windows setup" --notes-file out/notes.md @extra `
             "out/Continuum-Setup-$env:CONTINUUM_VERSION.exe" "out/latest.json" "out/latest.json.sig"
           if ($LASTEXITCODE -ne 0) { throw "gh release create failed with $LASTEXITCODE" }
+          if ('${{ inputs.publish_prerelease }}' -eq 'true') {
+            $feed = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/latest.json"
+            "PROOF_FEED_DEFAULT=$feed" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            Write-Host "prerelease $tag carries the feed at $feed; the update proof will read that, not the stable one"
+          }
           $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/Continuum-Setup-$env:CONTINUUM_VERSION.exe"
           Write-Host "published $url"
           "installer: $url" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
@@ -2297,6 +2342,10 @@ jobs:
           Write-Host "the previous version is open: engine pid $($oldEng.Id), shell pid $($oldShell.Id), and it stays open while the update runs"
 
           $feedArgs = @()
+          if (-not $env:PROOF_FEED -and $env:PROOF_FEED_DEFAULT) {
+            $env:PROOF_FEED = $env:PROOF_FEED_DEFAULT
+            Write-Host 'update proof: no feed given, so the prerelease feed this run published is the one it proves'
+          }
           if ($env:PROOF_FEED) {
             $feedArgs = @('-Feed', $env:PROOF_FEED)
             Write-Host "update proof: asking $($env:PROOF_FEED) instead of the default feed"
@@ -2440,6 +2489,25 @@ jobs:
             "update path proven: $prevVersion installed -> update check saw $($env:CONTINUUM_VERSION) -> downloaded, signature verified, installer applied -> the machine reports $after, and the updated shell opens and reports $ver"
           ) | ForEach-Object { $_ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
           exit 0
+
+      - name: Promote the release - only now is it offered to every installed copy
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && inputs.publish_prerelease }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # This step is the reason the release was published as a prerelease: the update path
+          # above has now been proved against its own feed, on a real install of the previous
+          # release. Only here does it become the release people are offered.
+          $tag = "v$env:CONTINUUM_VERSION"
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $rel = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/tags/$tag"
+          if (-not $rel.prerelease) { throw "release $tag is already promoted" }
+          $body = @{ prerelease = $false } | ConvertTo-Json
+          Invoke-RestMethod -Method Patch -Headers $headers -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/$($rel.id)" -Body $body -ContentType 'application/json' | Out-Null
+          $after = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/tags/$tag"
+          if ($after.prerelease) { throw "release $tag is still a prerelease after the patch" }
+          $line = "promoted: $tag is now a stable release, after the update path was proved against its own feed"
+          Write-Host $line
+          $line | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: Uninstall it, the way Settings > Apps does
         run: |
