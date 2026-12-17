@@ -10,6 +10,14 @@ class Settings(BaseSettings):
     data_dir: Path = Path("./data")
     workspace_roots: str = "./workspace"
     max_tool_steps: int = Field(default=12, ge=1, le=100)
+    # Code mode's budget, and it is a setting rather than a number in the source for a reason:
+    # a program the model writes has to be stoppable, and a budget a person cannot raise is the
+    # kind of ceiling the owner has banned. When one of these trips, the answer says which one
+    # it was, what it was set to, and that it can be raised here.
+    code_mode_timeout_seconds: float = Field(default=10.0, gt=0, le=600)
+    code_mode_memory_mb: int = Field(default=256, ge=64, le=8192)
+    code_mode_max_calls: int = Field(default=60, ge=1, le=10000)
+    code_mode_max_output: int = Field(default=24000, ge=1000, le=1_000_000)
     agent_model: str = ""
     # The knowledge hub, by public link. It lives here and nowhere else: not in a client bundle,
     # not in a log line, not in an error message. `hub.redact()` strips it before anything is

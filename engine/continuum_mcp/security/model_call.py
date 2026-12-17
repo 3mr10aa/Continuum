@@ -73,6 +73,49 @@ def unanswered_status(result: dict):
         return None
     return status if status >= 400 else None
 
+def _absorb_tool_deltas(store: list, deltas: list) -> None:
+    """Keep tool-call fragments in one slot per index, in arrival order.
+
+    A streamed tool call arrives in pieces: the id and the name in one chunk, the arguments a few
+    characters at a time. Appending the fragments would produce a dozen half-calls; a slot per
+    index is what makes one call out of them. `store` is a list indexed by the provider's own
+    index, which is the shape every provider here uses.
+    """
+    for delta in deltas or []:
+        if not isinstance(delta, dict):
+            continue
+        try:
+            index = int(delta.get("index") or 0)
+        except (TypeError, ValueError):
+            index = 0
+        while len(store) <= index:
+            store.append({"index": len(store), "id": "", "type": "function",
+                          "function": {"name": "", "arguments": ""}})
+        slot = store[index]
+        if delta.get("id"):
+            slot["id"] = str(delta["id"])
+        if delta.get("type"):
+            slot["type"] = str(delta["type"])
+        function = delta.get("function") or {}
+        if function.get("name"):
+            slot["function"]["name"] = (slot["function"]["name"] + str(function["name"]))[:120]
+        if function.get("arguments") is not None:
+            slot["function"]["arguments"] += str(function["arguments"])
+
+
+def _assemble_tool_calls(store: list) -> list:
+    """The assembled calls, in index order, with the fragments joined into one argument string."""
+    out = []
+    for slot in store:
+        name = (slot.get("function") or {}).get("name") or ""
+        if not name:
+            continue
+        out.append({"id": slot.get("id") or "", "type": slot.get("type") or "function",
+                    "function": {"name": name,
+                                 "arguments": (slot.get("function") or {}).get("arguments") or ""}})
+    return out
+
+
 class ModelCaller:
     def __init__(self, keystore, runlog, *, timeout: float = 60.0):
         self.keystore, self.runlog, self.timeout = keystore, runlog, timeout
@@ -173,12 +216,19 @@ class ModelCaller:
 
     def stream(self, *, provider: str, base_url: str, model: str, messages: list,
                api_key: str | None = None, path: str = "/chat/completions",
-               extra_headers: dict | None = None, purpose: str = "", keyless: bool = False):
+               extra_headers: dict | None = None, purpose: str = "", keyless: bool = False,
+               tools: list | None = None):
         """Yield ("delta", text) as each piece arrives, then ("finish", outcome).
 
         A real stream, not a reply cut into pieces afterwards: the person sees the first words
         while the model is still generating. The finish payload carries the same fields the
         non-streaming path returns, so the caller judges "answered" the same way in both.
+
+        `tools` is the same array `call()` takes, and the tool calls a streamed reply makes are
+        assembled here from their fragments: a stream sends a call in pieces - the id and name in
+        one chunk, the arguments a few characters at a time - so they are accumulated by index and
+        only the assembled call is handed back. Without this the tool loop could never start on
+        the path the chat actually uses.
         """
         import httpx
         headers = {"Content-Type": "application/json"}
@@ -191,6 +241,9 @@ class ModelCaller:
         started = time.time()
         status, pieces, finish_reason, usage, tool_calls = None, [], "", {}, []
         payload = {"model": model, "messages": messages, "stream": True, **sampling_for(messages)}
+        if tools:
+            payload["tools"] = tools
+            payload["tool_choice"] = "auto"
         if provider == STREAM_USAGE_PROVIDER:
             # The token counts travel in the last chunk only when the request asks for
             # them. Sent to the engine's own server, which supports it; a hosted gateway
@@ -258,7 +311,7 @@ class ModelCaller:
                             pieces.append(piece)
                             yield ("delta", piece)
                         if delta.get("tool_calls"):
-                            tool_calls.extend(delta["tool_calls"])
+                            _absorb_tool_deltas(tool_calls, delta["tool_calls"])
                         if choice.get("finish_reason"):
                             finish_reason = choice["finish_reason"]
         except ModelCallError:
@@ -271,9 +324,14 @@ class ModelCaller:
                                  status=status, provider=provider, model=model) from exc
         text = "".join(pieces)
         latency_ms = round((time.time() - started) * 1000)
+        assembled = _assemble_tool_calls(tool_calls)
         outcome = {"provider": provider, "model": model, "latency_ms": latency_ms, "usage": usage,
-                   "text": text, "status": status, "choices": 1 if (text or tool_calls) else 0,
-                   "tool_calls": tool_calls, "finish_reason": finish_reason}
+                   "text": text, "status": status, "choices": 1 if (text or assembled) else 0,
+                   "tool_calls": assembled, "finish_reason": finish_reason}
+        if finish_reason == "tool_calls" and not assembled:
+            # The provider said it was sending tool calls and sent none. Saying so is the only
+            # honest answer: a caller that retries this silently loops for ever.
+            outcome["empty_reason"] = "tool_calls_announced_but_none_arrived"
         outcome["answered"] = answered_call(outcome)
         self.runlog.append({"event": "model_call", "answered": outcome["answered"],
                             "provider": provider, "model": model, "purpose": purpose,
