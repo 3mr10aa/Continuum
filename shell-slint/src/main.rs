@@ -5799,22 +5799,29 @@ fn main() -> Result<(), slint::PlatformError> {
         slint::Timer::single_shot(std::time::Duration::from_millis(400), move || {
             core_open(ui_weak.clone(), st.clone(), path.clone());
         });
-        // The details layer, turned on after the open has landed. Before the open is too
-        // early: Core::load_value sets details = false on every load, so the flag would be
-        // cleared by the very thing it is meant to show. The delay is the engine's read plus
-        // the page's own apply; if it is early the frame simply has no details layer, which
-        // is what the frame step then reports.
-        let ui_weak = ui.as_weak();
-        let st = core_state.clone();
-        slint::Timer::single_shot(std::time::Duration::from_millis(3000), move || {
-            if let Some(ui) = ui_weak.upgrade() {
-                {
+        // The details layer, turned on when the load has actually landed rather than after a
+        // guessed delay. Core::load_value sets details = false on every load, so a flag set
+        // before the read is cleared by it, and a fixed delay fails whenever the engine is
+        // slower than the guess. This waits for the page to say it is loaded, then sets the
+        // flag once, through the same apply a person's click goes through.
+        if std::env::var("PROTO_CORE_DETAILS").is_ok() {
+            let ui_weak = ui.as_weak();
+            let st = core_state.clone();
+            let details_timer = std::rc::Rc::new(slint::Timer::default());
+            let details_timer_in = details_timer.clone();
+            details_timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(250), move || {
+                let loaded = { lock_core(&st).loaded };
+                if !loaded {
+                    return;
+                }
+                details_timer_in.stop();
+                if let Some(ui) = ui_weak.upgrade() {
                     let mut c = lock_core(&st);
                     c.details = true;
                     core_apply(&ui, &mut c);
                 }
-            }
-        });
+            });
+        }
     }
     ui.show()?;
     // The acrylic backdrop: Windows only, best effort, and the window is unchanged if it

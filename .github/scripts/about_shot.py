@@ -176,19 +176,46 @@ def find_card(image):
     # own width, and the same card is a different number of pixels on a different screen.
     rows = spikes(row_edges, max(60, w // 10))
     cols = spikes(col_edges, max(20, h // 20))
-    print("border rows:", rows[:6], "... total", len(rows))
-    print("border columns:", cols[:6], "... total", len(cols))
-    if len(rows) < 2 or len(cols) < 2:
-        raise Failure("no card border was found in the lower half of the page: the frame has "
-                      "no rectangle of edges where the card should be")
-    card_top, card_bottom = rows[0], rows[-1]
-    card_left, card_right = cols[0], cols[-1]
-    print("card box: (%d, %d, %d, %d)" % (card_left, card_top,
-                                          card_right - card_left, card_bottom - card_top))
+    # Collapse adjacent spikes into single lines: a 1px border lights up two neighbouring
+    # rows or columns, and that pair is one border, not two.
+    def lines(spikes_here):
+        out = []
+        for value in spikes_here:
+            if out and value - out[-1][-1] <= 1:
+                out[-1].append(value)
+            else:
+                out.append([value])
+        return [group[0] for group in out]
+    row_lines = lines(rows)
+    col_lines = lines(cols)
+    print("border lines: rows", row_lines, "columns", col_lines)
+    # Pair by the card's own size, not by outermost position: the rail's border and the
+    # window's own bottom edge are border lines too, and taking rows[0] with rows[-1] made
+    # the box the whole page.
+    def pair(lines_here, low, high):
+        for i in range(len(lines_here)):
+            for j in range(i + 1, len(lines_here)):
+                span = lines_here[j] - lines_here[i]
+                if low <= span <= high:
+                    return lines_here[i], lines_here[j]
+        return None
+    vertical = pair(row_lines, 120, 420)
+    horizontal = pair(col_lines, 200, 520)
+    if not vertical or not horizontal:
+        raise Failure(f"no rectangle of the card's size was found: border lines rows {row_lines}, "
+                      f"columns {col_lines}")
+    card_top, card_bottom = vertical
+    card_left, card_right = horizontal
+    # And the inside must differ from the outside: a rectangle drawn around the page's own
+    # backdrop is not a card.
+    box = (card_left, card_top, card_right - card_left, card_bottom - card_top)
+    inside = ink(image, (card_left + 4, card_top + 4, card_right - 4, card_bottom - 4))
+    print("card box: (%d, %d, %d, %d)  ink inside: %.3f"
+          % (card_left, card_top, card_right - card_left, card_bottom - card_top, inside))
     if card_right - card_left < 200 or card_bottom - card_top < 120:
         raise Failure(f"the rectangle found is {card_right - card_left}x{card_bottom - card_top}, "
                       "which is not a card")
-    return (card_left, card_top, card_right - card_left, card_bottom - card_top)
+    return box
 
 
 def control_runs(image, box):
@@ -283,7 +310,17 @@ def self_test():
         print(f"self-test FAILED: the card is centred at (400, 275) and was found at "
               f"({found[0] + found[2] / 2}, {found[1] + found[3] / 2})", file=sys.stderr)
         return 1
-    print("self-test passed: the check tells three controls from one, ink from nothing, and finds a translucent card")
+    # The case that broke the pairing: a second border line to the right of the card, the way
+    # the rail's edge sits beside it on the real page. The box must still be the card.
+    draw = ImageDraw.Draw(grad, "RGBA")
+    draw.rectangle([700, 40, 702, 470], outline=(255, 255, 255, 31), fill=(20, 22, 26, 40))
+    found = find_card(grad)
+    print("self-test: with a rail-like border beside it, the card is found at", found)
+    if abs(found[0] - 220) > 4 or abs(found[2] - 361) > 6:
+        print(f"self-test FAILED: the card is at x 220 width 361 and was found at "
+              f"x {found[0]} width {found[2]}", file=sys.stderr)
+        return 1
+    print("self-test passed: the check tells three controls from one, ink from nothing, and finds the card beside a rail")
     return 0
 
 
