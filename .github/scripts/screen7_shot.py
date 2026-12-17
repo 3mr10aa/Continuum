@@ -101,7 +101,10 @@ def main() -> int:
         "ui", "slint", "target", "release", "continuum-ui.exe")
     outdir = tempfile.mkdtemp(dir=os.environ.get("RUNNER_TEMP") or None)
     env = dict(os.environ)
-    env["PROTO_SCREEN"] = "7"
+    # Which screen to open, so one script photographs more than one page. Settings is 7 and
+    # the keys page is 4; the picture's name follows the screen so a step can collect its own.
+    screen = sys.argv[2].strip() if len(sys.argv) > 2 else "7"
+    env["PROTO_SCREEN"] = screen
     env["PROTO_OPAQUE"] = "1"
     session_path = env.get("PROTO_SESSION", "")
     endpoint, token = "", ""
@@ -128,8 +131,9 @@ def main() -> int:
     x, y, w, h = rect_of(hwnd)
     print("window rect:", x, y, w, h)
     print("screen:", user32.GetSystemMetrics(0), user32.GetSystemMetrics(1))
-    print_window(hwnd, w, h).save(os.path.join(outdir, "settings-window.png"))
-    ImageGrab.grab().save(os.path.join(outdir, "settings-desktop.png"))
+    stem = "settings" if screen == "7" else f"screen{screen}"
+    print_window(hwnd, w, h).save(os.path.join(outdir, f"{stem}-window.png"))
+    ImageGrab.grab().save(os.path.join(outdir, f"{stem}-desktop.png"))
     proc.terminate()
     log.close()
     print("pictures in:", outdir)

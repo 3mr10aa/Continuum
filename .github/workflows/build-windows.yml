@@ -564,6 +564,53 @@ jobs:
           if (-not $shots) { throw "no picture was written" }
           $shots | ForEach-Object { Copy-Item $_.FullName (Join-Path 'out' $_.Name) -Force; "shot: $($_.Name) $($_.Length) bytes" }
 
+      - name: The keys page, photographed with no mouse
+        # A baseline of the page as it is today, before it is redesigned: the same script and
+        # the same road as the Settings frame, with PROTO_SCREEN=4 and the picture named for
+        # the screen. It is the only way a page that is otherwise mouse-only can be looked at.
+        if: ${{ inputs.frame }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app = (Resolve-Path 'package').Path
+          $exe = Join-Path $app 'shell\continuum-ui.exe'
+          if (-not (Test-Path $exe)) { throw "no shell at $exe to photograph" }
+          $data = Join-Path $env:RUNNER_TEMP 'keys-frame'
+          New-Item -ItemType Directory -Force -Path $data | Out-Null
+          $env:CONTINUUM_DATA_DIR            = $data
+          $env:CONTINUUM_KEY_STORE_DIR        = Join-Path $data 'secrets'
+          $env:CONTINUUM_ALLOW_PLAINTEXT_KEYS = '1'
+          $session = Join-Path $data 'session.json'
+          Remove-Item $session -Force -ErrorAction SilentlyContinue
+          $p = Start-Process -FilePath (Join-Path $app 'py\python.exe') -ArgumentList '-m','continuum_mcp','--api-only' -WorkingDirectory $app `
+            -PassThru -WindowStyle Hidden `
+            -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP 'keys-engine.out') `
+            -RedirectStandardError (Join-Path $env:RUNNER_TEMP 'keys-engine.err')
+          $deadline = (Get-Date).AddSeconds(120)
+          while (-not (Test-Path $session) -and (Get-Date) -lt $deadline -and -not $p.HasExited) { Start-Sleep -Seconds 2 }
+          if (-not (Test-Path $session)) { throw "the engine published no session.json for the keys frame" }
+          Add-Type -AssemblyName System.Windows.Forms
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } catch { "Set-DisplayResolution did not run: $($_.Exception.Message)" }
+          Start-Sleep -Seconds 4
+          python -m pip install pillow
+          $env:PROTO_SESSION = $session
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          try {
+            python .github/scripts/screen7_shot.py (Join-Path $app 'shell\continuum-ui.exe') 4
+            if ($LASTEXITCODE -ne 0) { throw "no window was found for the keys page (exit $LASTEXITCODE)" }
+          } finally {
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+            Remove-Item $session -Force -ErrorAction SilentlyContinue
+          }
+          $shots = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'screen4-*.png' | Sort-Object LastWriteTime)
+          if ($shots.Count -eq 0) { throw 'no picture of the keys page was written' }
+          foreach ($s in $shots) {
+            if ($s.Length -lt 20000) { throw ("{0} is only {1} bytes, which is a blank frame rather than a page" -f $s.Name, $s.Length) }
+            $name = 'keys-' + $s.Name
+            Copy-Item $s.FullName (Join-Path 'out' $name) -Force
+            Write-Host ("shot: {0} {1} bytes" -f $name, $s.Length)
+            "shot: $name $($s.Length) bytes" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
+
       - name: The Core page, its plan and its solid view, photographed with no mouse
         # The page has two views and both are mouse-only. PROTO_SCREEN=2 opens Core, the demo
         # opens itself so there is a model, and PROTO_CORE_VIEW picks the view. Two frames,
@@ -1930,6 +1977,7 @@ jobs:
         with:
           name: continuum-setup
           path: |
+            out/keys-*.png
             out/Continuum-Setup-*.exe
             out/latest.json
             out/latest.json.sig
