@@ -2561,93 +2561,80 @@ slint::slint! {
             keys-list := ScrollView {
                 x: root.col-x + 20px; y: 146px; width: root.col-w - 40px;
                 height: parent.height - 166px;
-                lay := VerticalLayout {
-                    alignment: start;
+                // The cards are placed by arithmetic, not by a grid. A grid in this toolkit
+                // collapses the columns it has no children for, so a row that is not full has
+                // nothing to hang off and the card lands at the box's left whatever the
+                // direction - which is what a saved tab holding one provider showed. A plain
+                // container with a computed x and y puts the first card on the reading edge and
+                // keeps every row the same height.
+                cards := Rectangle {
                     width: root.col-w - 40px;
                     // How many cards fit: the card is 200 and the gap 10, so the count follows
-                    // the window rather than a number chosen for one screenshot. The count is
-                    // read off the list's width, not this layout's: with fixed-width cards the
-                    // layout shrinks to what it holds, so a single saved card would count as a
-                    // one-column grid and sit on the wrong edge of a wide page.
-                    property <int> ncols: max(1, floor((root.col-w - 40px + 10px) / 210px));
-                    GridLayout {
-                        spacing: 10px;
-                        // The grid is exactly as wide as the cards it holds, and in Arabic it is
-                        // placed against the reading edge of the list. Leaving it to fill the list
-                        // and trusting the layout to pack from the right does not work: the
-                        // layout packs from the left in every language, and a grid that fills the
-                        // width spreads the slack between the cards instead of hanging them off
-                        // one edge.
-                        width: lay.ncols * 210px - 10px;
-                        // The list's own width is not what the column is: a scroll view reports
-                        // the width of what it holds, so the grid was placed against a 268px
-                        // content box inside a 1130px column. The column width is the number.
-                        x: root.is-rtl ? (root.col-w - 40px) - (lay.ncols * 210px - 10px) : 0px;
-                        for row[i] in root.keys : Rectangle {
-                            // The card keeps its own width instead of taking the whole column:
-                            // with one saved provider the single card stretched the full page
-                            // for a mark and a name. The width is the one ncols counts in.
-                            width: 200px; height: 64px;
-                            border-radius: 10px;
-                            background: card-area.has-hover ? #ffffff12 : #0c1016a8;
-                            border-width: 1px; border-color: #ffffff14;
-                            // Slint has no % operator: the column is Math.mod, and the row
-                            // is the integer division that goes with it.
-                            row: i / lay.ncols;
-                            // In Arabic the grid fills from the right: the first provider sits on
-                            // the reading edge, and a row that is not full hangs there too. The
-                            // layout packs from the left whatever the direction, so the column is
-                            // mirrored for RTL rather than the order being reversed.
-                            col: root.is-rtl ? lay.ncols - 1 - Math.mod(i, lay.ncols)
-                                             : Math.mod(i, lay.ncols);
+                    // the window rather than a number chosen for one screenshot.
+                    property <int> ncols: max(1, floor((self.width + 10px) / 210px));
+                    property <int> nrows: (root.keys.length + self.ncols - 1) / self.ncols;
+                    height: self.nrows * 74px;
+                    for row[i] in root.keys : Rectangle {
+                        // The card keeps its own width instead of taking the whole column:
+                        // with one saved provider the single card stretched the full page
+                        // for a mark and a name. The width is the one ncols counts in.
+                        width: 200px; height: 64px;
+                        // In Arabic the first card is on the reading edge and a row that is not
+                        // full hangs off the same edge: the slot is counted from the right.
+                        x: root.is-rtl
+                           ? self.width - (Math.mod(i, self.ncols) + 1) * 210px + 10px
+                           : Math.mod(i, self.ncols) * 210px;
+                        y: (i / self.ncols) * 74px;
+                        border-radius: 10px;
+                        background: card-area.has-hover ? #ffffff12 : #0c1016a8;
+                        border-width: 1px; border-color: #ffffff14;
 
-                            if row.has-mark : Image {
-                                x: root.is-rtl ? parent.width - 44px : 12px; y: 16px;
-                                width: 32px; height: 32px;
-                                source: row.mark-image;
-                                image-fit: contain;
-                            }
-                            if !row.has-mark : Rectangle {
-                                x: root.is-rtl ? parent.width - 44px : 12px; y: 16px;
-                                width: 32px; height: 32px; border-radius: 16px;
-                                background: row.tint.with-alpha(0.18);
-                                border-width: 1px; border-color: row.tint.with-alpha(0.5);
-                                Text {
-                                    width: parent.width; height: parent.height;
-                                    vertical-alignment: center; horizontal-alignment: center;
-                                    text: row.mark; color: row.tint; font-size: 13px; font-weight: 600;
-                                }
-                            }
+                        if row.has-mark : Image {
+                            x: root.is-rtl ? parent.width - 44px : 12px; y: 16px;
+                            width: 32px; height: 32px;
+                            source: row.mark-image;
+                            image-fit: contain;
+                        }
+                        if !row.has-mark : Rectangle {
+                            x: root.is-rtl ? parent.width - 44px : 12px; y: 16px;
+                            width: 32px; height: 32px; border-radius: 16px;
+                            background: row.tint.with-alpha(0.18);
+                            border-width: 1px; border-color: row.tint.with-alpha(0.5);
                             Text {
-                                x: root.is-rtl ? 12px : 52px;
-                                y: root.keys-saved-only && row.fingerprint != "" ? 18px : 24px;
-                                width: parent.width - 66px;
-                                text: row.label; color: root.ink; font-size: 12px;
-                                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                                width: parent.width; height: parent.height;
+                                vertical-alignment: center; horizontal-alignment: center;
+                                text: row.mark; color: row.tint; font-size: 13px; font-weight: 600;
                             }
-                            // The saved view is the one place the card carries a second line: the
-                            // masked fingerprint, so the provider, its mark and the key it holds
-                            // are on one card without opening anything. The mask is the store's
-                            // own: it never shows the key, only the short hash the store keeps.
-                            if root.keys-saved-only && row.fingerprint != "" : Text {
-                                x: root.is-rtl ? 12px : 52px; y: 38px;
-                                width: parent.width - 66px;
-                                text: row.fingerprint; color: root.dim; font-size: 10px;
-                                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
-                            }
-                            // One marker for a stored key, at full strength: at 7px and half
-                            // opacity the dot was there and did not read, so a person still had
-                            // to open providers one by one to find where their keys are.
-                            if row.has-key : Rectangle {
-                                x: root.is-rtl ? 10px : parent.width - 18px; y: 10px;
-                                width: 8px; height: 8px; border-radius: 4px;
-                                background: row.light == 1 ? #8fd8a2 : (row.light == 2 ? #e08b8b : #d8dee8);
-                            }
-                            card-area := TouchArea {
-                                clicked => {
-                                    root.keys_pop(row.id);
-                                    root.keys_models_load(row.id);
-                                }
+                        }
+                        Text {
+                            x: root.is-rtl ? 12px : 52px;
+                            y: root.keys-saved-only && row.fingerprint != "" ? 18px : 24px;
+                            width: parent.width - 66px;
+                            text: row.label; color: root.ink; font-size: 12px;
+                            horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                        }
+                        // The saved view is the one place the card carries a second line: the
+                        // masked fingerprint, so the provider, its mark and the key it holds
+                        // are on one card without opening anything. The mask is the store's
+                        // own: it never shows the key, only the short hash the store keeps.
+                        if root.keys-saved-only && row.fingerprint != "" : Text {
+                            x: root.is-rtl ? 12px : 52px; y: 38px;
+                            width: parent.width - 66px;
+                            text: row.fingerprint; color: root.dim; font-size: 10px;
+                            horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                        }
+                        // One marker for a stored key, at full strength: at 7px and half
+                        // opacity the dot was there and did not read, so a person still had
+                        // to open providers one by one to find where their keys are.
+                        if row.has-key : Rectangle {
+                            x: root.is-rtl ? 10px : parent.width - 18px; y: 10px;
+                            width: 8px; height: 8px; border-radius: 4px;
+                            background: row.light == 1 ? #8fd8a2 : (row.light == 2 ? #e08b8b : #d8dee8);
+                        }
+                        card-area := TouchArea {
+                            clicked => {
+                                root.keys_pop(row.id);
+                                root.keys_models_load(row.id);
                             }
                         }
                     }
