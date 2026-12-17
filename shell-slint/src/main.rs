@@ -552,6 +552,9 @@ slint::slint! {
         callback keys_save(string, string);
         callback keys_check(string);
         callback keys_delete(string);
+        // Replace: the row asks, the engine side selects it and puts the paste field in reach.
+        // The markup cannot assign key-status itself - it is an in property from Rust.
+        callback keys_replace(string);
         callback logs_load();
         in property <string> auto-state;
         in property <string> auto-words;
@@ -2579,13 +2582,7 @@ slint::slint! {
                                 color: root.ink; font-size: 10.5px;
                             }
                             swap-area := TouchArea {
-                                clicked => {
-                                    root.key-sel = row.id;
-                                    root.key-draft = "";
-                                    root.key-status = root.lang == "en"
-                                        ? "Paste the new key below and save it. The stored one stays until you save."
-                                        : "الصق المفتاح الجديد تحت واحفظه. القديم بيفضل مكانه لحد ما تحفظ.";
-                                }
+                                clicked => { root.keys_replace(row.id); }
                             }
                         }
                         if row.has-key : Rectangle {
@@ -3459,6 +3456,8 @@ fn filter_keys(needle: &str) -> Vec<KeyRow> {
             callable: r.callable, detail: r.detail.clone(), light: r.light,
             site: r.site.clone(), site_label: r.site_label.clone(),
             mark: r.mark.clone(), tint: r.tint,
+            fingerprint: r.fingerprint.clone(), has_key: r.has_key,
+            models_count: r.models_count, models_listed: r.models_listed,
         })
         .collect();
     to_key_rows(picked)
@@ -5820,6 +5819,21 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let ui_weak = ui.as_weak();
+        // Replace: select the row, clear the draft, and say what saving will do. The old key
+        // stays in the store until the new one is saved, so a person who changes their mind
+        // has changed nothing.
+        ui.on_keys_replace({
+            let ui_weak = ui.as_weak();
+            move |id: slint::SharedString| {
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_key_sel(id);
+                    ui.set_key_draft("".into());
+                    ui.set_key_status(trf(
+                        "الصق المفتاح الجديد تحت واحفظه. القديم بيفضل مكانه لحد ما تحفظ.".to_string(),
+                        "Paste the new key below and save it. The stored one stays until you save.".to_string()).into());
+                }
+            }
+        });
         // Delete: the store's own delete, through the engine, and the row says what happened.
         // It is not a soft hide - a key that is deleted is gone from the store, and the row
         // then offers to add one instead of pretending a key is still there.
