@@ -13,9 +13,18 @@ PROVIDERS = Path(__file__).resolve().parents[1] / "continuum_mcp" / "data" / "pr
 
 class FakeCaller:
     def __init__(self): self.seen = []
-    def call(self, *, provider, base_url, model, messages, purpose="", keyless=False, api_key=None):
+    def call(self, *, provider, base_url, model, messages, purpose="", keyless=False, api_key=None, max_tokens=None):
         self.seen.append({"provider": provider, "model": model, "messages": messages})
-        return {"provider": provider, "model": model, "status": 200, "text": f"answer from {model}",
+        prompt = messages[-1].get("content") if messages else ""
+        text = f"answer from {model}"
+        # The judge's contract is enforced now: a reply that is not the JSON verdict is asked
+        # again and then reported as a judge failure, so a stand-in that only ever answers prose
+        # would leave every run without a verdict. It answers in labels, as the real one must.
+        if isinstance(prompt, str) and "Decide which one wins" in prompt:
+            labels = [line[4:].strip() for line in prompt.splitlines() if line.startswith("### ")]
+            text = json.dumps({"winner": labels[0] if labels else "", "reasons": "stand-in verdict",
+                               "ranking": labels})
+        return {"provider": provider, "model": model, "status": 200, "text": text,
                 "usage": {"prompt_tokens": 3, "completion_tokens": 4, "total_tokens": 7}}
 
 class FakeClarifier:
@@ -132,6 +141,26 @@ class ApiTests(unittest.TestCase):
         self.assertEqual((code, json.loads(raw)["error"]["code"]), (400, "bad_panel_size"))
         code, raw = self.req("GET", "/v1/runs/nope")
         self.assertEqual((code, json.loads(raw)["error"]["code"]), (404, "not_found"))
+
+    def test_eight_models_through_the_http_surface(self):
+        """The count Amr asked for, over the endpoint the shell actually calls.
+
+        Eight models used to be refused before any call was made; the proof here is the
+        response itself - eight result rows, seventeen calls, and a label map with eight
+        answers, which is the number the judge reads.
+        """
+        self.gate.grant("automation.model_call", user_words="automatic")
+        models = [{"name": f"m{i}", "provider": "p", "base_url": "http://x", "model": f"m{i}"}
+                  for i in range(1, 9)]
+        code, raw = self.req("POST", "/v1/runs", {"request": "draw a wall", "models": models, "arena": True})
+        payload = json.loads(raw)
+        self.assertEqual(code, 200, raw[:400])
+        run = payload["run"]
+        self.assertEqual(len(run["models"]), 8)
+        self.assertEqual(run["arena"]["calls"], 17)
+        self.assertEqual(len(run["arena"]["label_maps"]["answers"]), 8)
+        self.assertEqual(len(run["table"]), 8)
+        self.assertEqual(run["status"], "awaiting_approval")
 
     def test_chat_streams_sse_events(self):
         self.gate.grant("automation.model_call", user_words="automatic")

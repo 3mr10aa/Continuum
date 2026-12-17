@@ -58,7 +58,7 @@ from .security.keystate import KeyStateRegistry
 from .security.model_call import ModelCallError, answered_call, unanswered_status
 from .collector import Collector
 from .orchestration.panel import ModelSpec
-from .orchestration.arena import Arena
+from .orchestration.arena import Arena, PanelSizeError
 from . import voice
 from . import keyless
 from .local_runtime import LOCAL_PROVIDER_ID, LOCAL_PROVIDER_NAME, LOCAL_SYSTEM_PROMPT
@@ -845,11 +845,14 @@ class ApiServer:
                 if isinstance(exc, RequestTooLarge):
                     self._fail(413, "request_too_large", str(exc))
                     return
+                if isinstance(exc, PanelSizeError):
+                    # Its own type, not a phrase inside the message: the code used to be picked by
+                    # searching the text for "between one and ten models", so any honest rewording
+                    # of the refusal silently became a generic bad_request.
+                    self._fail(400, "bad_panel_size", str(exc))
+                    return
                 if isinstance(exc, ValueError):
-                    # The arena takes one to ten models since e450536; the size refusal is the only
-                    # ValueError that carries its own code.
-                    code = "bad_panel_size" if "between one and ten models" in str(exc) else "bad_request"
-                    self._fail(400, code, str(exc))
+                    self._fail(400, "bad_request", str(exc))
                     return
                 if isinstance(exc, RuntimeError) and "awaiting approval" in str(exc):
                     self._fail(409, "run_not_awaiting_approval", str(exc))

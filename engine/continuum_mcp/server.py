@@ -317,7 +317,7 @@ def create_mcp_server():
 
     @mcp.tool()
     def arena_run(models:list[dict[str,Any]],messages:list[dict[str,Any]],purpose:str="",blinded:bool=True,batched:bool=True, ticket:str="", answers:dict[str,Any]|None=None)->dict[str,Any]:
-        """Inputs: exactly 3 or 5 models, messages, purpose, blinded and batched flags; output: every raw output with start/finish/latency, every review with reviewer, target, score, strengths and weaknesses, the judge's winner and reasons, and one final table - status awaiting_approval; limit: never executes, run_approve is the only path that does."""
+        """Inputs: 1 to 10 models (eight is a full arena), messages, purpose, blinded and batched flags; output: every raw output with start/finish/latency, every review with reviewer, target, score, strengths and weaknesses, the judge's winner and reasons, and one final table - status awaiting_approval; limit: never executes, run_approve is the only path that does."""
         claimed = claim_once("arena_run", {"models": models, "messages": messages,
                                            "purpose": purpose, "blinded": blinded,
                                            "batched": batched}, ledger=idempotency())

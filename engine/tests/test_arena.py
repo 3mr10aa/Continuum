@@ -14,7 +14,7 @@ class ReviewingCaller:
     """Answers like a provider: prose for the request, JSON for reviews and judging."""
     def __init__(self):
         self.seen = []
-    def call(self, *, provider, base_url, model, messages, purpose="", keyless=False):
+    def call(self, *, provider, base_url, model, messages, purpose="", keyless=False, max_tokens=None):
         self.seen.append({"model": model, "messages": messages, "purpose": purpose})
         prompt = messages[-1]["content"] if messages else ""
         if "Score every answer 0-10" in prompt:
@@ -130,6 +130,27 @@ class ArenaTests(unittest.TestCase):
         found = self.log.search(record["run_id"])
         self.assertTrue(found and found[-1]["event"] == "run_approved")
 
+    def test_eight_models_run_and_the_judge_reads_eight_numbered_answers(self):
+        """The panel Amr asked for on 2026-12-16: eight models, one request.
+
+        Nothing here is a new rule - the review and judge steps already took a list - but the
+        numbers are what a five-model assumption would have broken: eight answers, eight
+        reviewers scoring seven others each, and a judge that sees the cards numbered 1 to 8.
+        """
+        eight = [ModelSpec(n, "provider-delta", "http://example.invalid", f"m-{n}") for n in "abcdefgh"]
+        record = self.arena.run(eight, [{"role": "user", "content": "draw a wall"}], "wall")
+        self.assertEqual(record["arena"]["calls"], 17, "8 answers + 8 reviews + 1 judge")
+        self.assertEqual(len(record["arena"]["reviews"]), 56, "8 reviewers x 7 others")
+        self.assertEqual(len(record["table"]), 8)
+        self.assertTrue(all(row["reviews_received"] == 7 for row in record["table"]))
+        numbers = sorted(record["arena"]["label_maps"]["answers"], key=lambda k: int(k.split()[-1]))
+        self.assertEqual(numbers, [f"Answer {i}" for i in range(1, 9)])
+        judge_prompt = [s["messages"][-1]["content"] for s in self.caller.seen if "Decide which one wins" in s["messages"][-1]["content"]][0]
+        for i in range(1, 9):
+            self.assertIn(f"### Answer {i}", judge_prompt)
+        self.assertIn(record["arena"]["judge"]["winner"], {s.name for s in eight})
+        self.assertEqual(record["status"], "awaiting_approval")
+
     def test_identical_inputs_to_every_model(self):
         record = self.arena.run(SPECS, [{"role": "user", "content": "draw"}], "wall")
         self.assertEqual(len({r["messages_hash"] for r in record["results"]}), 1)
@@ -162,6 +183,95 @@ class RunIdTests(unittest.TestCase):
         self.assertTrue((self.runs / f"{one['run_id']}.json").exists())
         self.assertTrue((self.runs / f"{two['run_id']}.json").exists())
         self.assertEqual(one["input_hash"], two["input_hash"], "the input really is identical")
+
+
+class JudgeContractTests(unittest.TestCase):
+    """The judge's JSON is enforced, not hoped for.
+
+    A reasoning model answered the verdict prompt in prose and the old code fell back to the
+    review average and stored that as the verdict. A retry with the schema restated fixes the
+    common case; a judge that still will not comply is a stated judge failure, not a winner.
+    """
+
+    class ProseFirstCaller(ReviewingCaller):
+        """Prose the first time it is asked for a verdict, JSON when the schema is restated."""
+        def __init__(self):
+            super().__init__()
+            self.verdict_asks = 0
+
+        def call(self, *, provider, base_url, model, messages, purpose="", keyless=False, max_tokens=None):
+            joined = " ".join(str(m.get("content") or "") for m in messages)
+            if "Decide which one wins" in joined:
+                self.verdict_asks += 1
+                self.seen.append({"model": model, "messages": messages, "purpose": purpose})
+                if "not the JSON object" in joined:
+                    labels = [line[4:].strip() for line in joined.splitlines() if line.startswith("### ")]
+                    return {"provider": provider, "model": model, "status": 200,
+                            "text": json.dumps({"winner": labels[0], "reasons": "asked again",
+                                                "ranking": labels}), "usage": {}}
+                return {"provider": provider, "model": model, "status": 200,
+                        "text": "Answer 1 looks best to me. It is clearer.", "usage": {}}
+            return ReviewingCaller.call(self, provider=provider, base_url=base_url, model=model,
+                                        messages=messages, purpose=purpose, keyless=keyless)
+
+    class ProseOnlyCaller(ProseFirstCaller):
+        """Never complies, however the schema is restated."""
+        def call(self, *, provider, base_url, model, messages, purpose="", keyless=False, max_tokens=None):
+            joined = " ".join(str(m.get("content") or "") for m in messages)
+            if "Decide which one wins" in joined:
+                self.verdict_asks += 1
+                self.seen.append({"model": model, "messages": messages, "purpose": purpose})
+                return {"provider": provider, "model": model, "status": 200,
+                        "text": "I would rather explain in prose which answer I prefer.", "usage": {}}
+            return ReviewingCaller.call(self, provider=provider, base_url=base_url, model=model,
+                                        messages=messages, purpose=purpose, keyless=keyless)
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.log = RunLog(root / "runlog")
+        self.gate = PermissionGate(root / "grants.json", runlog=self.log)
+        self.gate.grant("automation.model_call", user_words="automatic")
+        self.root = root
+
+    def tearDown(self): self.tmp.cleanup()
+
+    def _arena(self, caller):
+        panel = Panel(caller, self.log, self.root / "runs", self.gate)
+        return Arena(panel), panel
+
+    def test_a_prose_verdict_is_asked_again_and_then_judged(self):
+        caller = self.ProseFirstCaller()
+        arena, _ = self._arena(caller)
+        record = arena.run(SPECS, [{"role": "user", "content": "draw"}], "wall")
+        judge = record["arena"]["judge"]
+        self.assertEqual(judge["verdict"], "judged")
+        self.assertEqual(judge["attempts"], 2)
+        self.assertTrue(judge["winner"])
+        self.assertEqual(record["arena"]["calls"], 12, "5 answers + 5 reviews + 2 judge attempts")
+        self.assertEqual(caller.verdict_asks, 2)
+
+    def test_a_judge_that_never_complies_is_a_stated_failure_not_a_winner(self):
+        caller = self.ProseOnlyCaller()
+        arena, panel = self._arena(caller)
+        record = arena.run(SPECS, [{"role": "user", "content": "draw"}], "wall")
+        judge = record["arena"]["judge"]
+        self.assertEqual(judge["verdict"], "judge_failed")
+        self.assertIsNone(judge["winner"])
+        self.assertIsNone(judge["winner_label"])
+        self.assertIn("no verdict", judge["reasons"])
+        self.assertIsNone(record["decision"])
+        self.assertIn("No verdict", record["table_markdown"])
+        self.assertNotIn("Winner:", record["table_markdown"])
+        # The review average is still a column and the leader is still named - as a ranking,
+        # not as the decision.
+        self.assertIn(record["arena"]["strongest"], {s.name for s in SPECS})
+        self.gate.set_automation(automatic=True, surface="settings")
+        with self.assertRaises(RuntimeError) as caught:
+            panel.approve(record["run_id"])
+        self.assertIn("no verdict to approve", str(caught.exception))
+        completed = [r for r in self.log.read() if r.get("event") == "arena_complete"]
+        self.assertEqual(completed[-1]["verdict"], "judge_failed")
 
 
 class EmptyAnswerTests(unittest.TestCase):

@@ -79,7 +79,8 @@ class ModelCaller:
 
     def call(self, *, provider: str, base_url: str, model: str, messages: list,
              api_key: str | None = None, path: str = "/chat/completions",
-             extra_headers: dict | None = None, purpose: str = "", keyless: bool = False) -> dict:
+             extra_headers: dict | None = None, purpose: str = "", keyless: bool = False,
+             max_tokens: int | None = None) -> dict:
         import httpx
         headers = {"Content-Type": "application/json"}
         if not keyless:
@@ -92,7 +93,13 @@ class ModelCaller:
         status, body, error = None, {}, None
         try:
             with httpx.Client(timeout=self.timeout) as client:
-                response = client.post(url, headers=headers, json={"model": model, "messages": messages, **sampling_for(messages)})
+                body = {"model": model, "messages": messages, **sampling_for(messages)}
+                # One call can need more room than the chat default: a reviewer scoring seven
+                # answers, or a judge ranking eight, writes more than a chat turn and was being
+                # cut off mid-reply, which then read as a model that would not answer.
+                if max_tokens is not None:
+                    body["max_tokens"] = int(max_tokens)
+                response = client.post(url, headers=headers, json=body)
                 status = response.status_code
                 try: body = response.json()
                 except Exception: body = {"raw": response.text[:400]}
@@ -101,7 +108,10 @@ class ModelCaller:
         except Exception as exc:
             error = f"{type(exc).__name__}"
         latency_ms = round((time.time() - started) * 1000)
-        usage = (body or {}).get("usage") or {}
+        # A body that is not an object is not a reply. Some gateways answer a refusal with a JSON
+        # *list* (Gemini's free-tier 403 is one), and `(body or {}).get` raised AttributeError, so
+        # a provider saying no arrived as an engine crash instead of a recorded error.
+        usage = body.get("usage") or {} if isinstance(body, dict) else {}
         text = ""
         try:
             text = body["choices"][0]["message"]["content"] or ""

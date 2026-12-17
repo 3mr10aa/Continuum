@@ -5,14 +5,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from continuum_mcp.security import RunLog, PermissionGate, PermissionDenied
-from continuum_mcp.orchestration import ModelSpec, Panel, Rotation, Chain, HistoryIndex
+from continuum_mcp.orchestration import (ModelSpec, Panel, Rotation, Chain, HistoryIndex,
+                                       PanelSizeError, MAX_ARENA_MODELS)
 from continuum_mcp.orchestration.models_refresh import ModelCatalog
 
 class FakeCaller:
     """Stands in for a provider: records every payload it was given."""
     def __init__(self, fail=()):
         self.seen, self.fail = [], set(fail)
-    def call(self, *, provider, base_url, model, messages, purpose="", keyless=False):
+    def call(self, *, provider, base_url, model, messages, purpose="", keyless=False, max_tokens=None):
         self.seen.append({"provider": provider, "model": model, "messages": messages, "purpose": purpose})
         if model in self.fail:
             raise RuntimeError("provider said no")
@@ -98,10 +99,19 @@ class PanelTests(unittest.TestCase):
         self.assertTrue(approved["arena"]["executed"]["output"])
         self.assertTrue(any(r.get("event") == "run_approved" for r in self.log.read()))
 
-    def test_arena_rejects_a_panel_that_is_not_3_or_5(self):
+    def test_arena_takes_eight_models_and_still_refuses_a_panel_outside_the_range(self):
+        # Amr asked for eight on 2026-12-16. The gate here used to be the literal (3, 4, 5),
+        # so the same list the Arena accepts was refused on this path.
         self.gate.grant("automation.model_call", user_words="automatic")
-        with self.assertRaises(ValueError):
-            self.panel.arena(SPECS[:2], [{"role": "user", "content": "x"}], "wall")
+        eight = [ModelSpec(n, "provider-delta", "http://example.invalid", f"m-{n}") for n in "abcdefgh"]
+        record = self.panel.arena(eight, [{"role": "user", "content": "draw"}], "wall")
+        self.assertEqual(len(record["arena"]["scores"]), 8)
+        self.assertEqual(len(record["arena"]["candidates"]), 8)
+        self.assertEqual(record["status"], "awaiting_approval")
+        for count in (0, MAX_ARENA_MODELS + 1):
+            bad = [ModelSpec(f"n{i}", "provider-delta", "http://example.invalid", f"m{i}") for i in range(count)]
+            with self.assertRaises(PanelSizeError):
+                self.panel.arena(bad, [{"role": "user", "content": "x"}], "wall")
 
 class HistoryTests(unittest.TestCase):
     def test_history_is_retrievable(self):

@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..security.redaction import redact_obj
+from .arena import MAX_ARENA_MODELS, MIN_ARENA_MODELS, PanelSizeError
 
 @dataclass
 class ModelSpec:
@@ -27,12 +28,13 @@ class Panel:
     def input_hash(messages: list) -> str:
         return hashlib.sha256(json.dumps(messages, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
 
-    def _call(self, spec: ModelSpec, messages: list, purpose: str) -> dict:
+    def _call(self, spec: ModelSpec, messages: list, purpose: str, *, max_tokens: int | None = None) -> dict:
         started = time.strftime("%Y-%m-%dT%H:%M:%S%z")
         t0 = time.time()
+        room = {} if max_tokens is None else {"max_tokens": max_tokens}
         try:
             out = self.caller.call(provider=spec.provider, base_url=spec.base_url, model=spec.model,
-                                   messages=messages, purpose=purpose, keyless=spec.keyless)
+                                   messages=messages, purpose=purpose, keyless=spec.keyless, **room)
             error = None
         except Exception as exc:
             out, error = {}, f"{type(exc).__name__}: {exc}"
@@ -137,13 +139,13 @@ class Panel:
         return record
 
     def arena(self, specs: list, messages: list, purpose: str, *, judge: ModelSpec | None = None) -> dict:
-        """Item 8: 3 or 5 models on one request, compared and scored. Nothing is executed here.
+        """Item 8: up to ten models on one request, compared and scored. Nothing is executed here.
 
         Execution is a separate, explicit step (approve) that needs its own permission scope,
         so no code path can run a model's output just because the arena scored it highest.
         """
-        if len(specs) not in (3, 4, 5):
-            raise ValueError("The arena takes between one and ten models.")
+        if not MIN_ARENA_MODELS <= len(specs) <= MAX_ARENA_MODELS:
+            raise PanelSizeError(f"The arena takes between {MIN_ARENA_MODELS} and {MAX_ARENA_MODELS} models.")
         base = self.run(specs, messages, purpose)
         scored = [r for r in base["results"] if not r["error"] and r["output"]]
         if not scored:
@@ -186,6 +188,11 @@ class Panel:
         if record.get("status") != "awaiting_approval":
             raise RuntimeError(f"Run {run_id} is {record.get('status')!r}, not awaiting approval.")
         best = record["arena"].get("best") or (record["arena"].get("judge") or {}).get("winner")
+        if not best:
+            # An arena with no verdict has nothing to execute. Before this, the lookup below
+            # raised StopIteration, which read as a crash rather than as "there is no winner".
+            raise RuntimeError(f"Run {run_id} has no verdict to approve: the judge did not answer in "
+                               f"the required form, so there is no winner.")
         winner = next(r for r in record["results"] if r["model"] == best)
         record["status"] = "executed"
         record["arena"]["executed"] = {"model": best, "output": winner["output"],
