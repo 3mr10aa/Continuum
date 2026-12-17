@@ -140,37 +140,55 @@ def ink(image, box, threshold=18):
 
 
 def find_card(image):
-    """The developer card's box, found in the picture rather than assumed.
+    """The developer card's box, found by its border rather than by its fill.
 
-    The first version took the whole window's most common colour as the page background and
-    looked for the largest block that was not it; on a real frame that block was the page's
-    own gradient, and the card box came back as almost the whole window (0, 360, 1616, 672),
-    which put every region in the wrong place. The card is the largest solid block in the
-    lower half, so its own colour is the modal colour *of that half*, and the box is the
-    extent of the pixels that match it.
+    The card is drawn with a translucent fill (#0c1016a8), so every card pixel takes a
+    slightly different colour over the page's gradient and no card colour ever accumulates.
+    The first version looked for the modal colour of the lower half and always won by the
+    flat backdrop: it reported (7, 10, 16) at 17.2% and a box covering the whole lower half,
+    which made every region meaningless. The card's border is a 1px line that is brighter
+    than what it crosses, so the card is found as a rectangle of edges: rows and columns in
+    the lower half whose edge count spikes, paired by the card's own size.
     """
-    lower_top = int(image.height * 0.45)
-    lower = image.crop((0, lower_top, image.width, image.height))
-    small = lower.resize((lower.width // 4, lower.height // 4))
-    colours = small.getcolors(maxcolors=1 << 20) or []
-    if not colours:
-        raise Failure("the lower half of the page has no colours at all")
-    count, card_colour = max(colours, key=lambda c: c[0])
-    coverage = count / (small.width * small.height)
-    print("card colour:", card_colour, "covers %.1f%% of the lower half" % (coverage * 100))
-    if coverage < 0.10:
-        raise Failure(f"no solid block in the lower half of the page (its commonest colour covers "
-                      f"{coverage:.1%}); there is no card to read")
-    xs_min, xs_max, ys_min, ys_max = small.width, 0, small.height, 0
-    for y in range(small.height):
-        for x in range(small.width):
-            pixel = small.getpixel((x, y))
-            if sum(abs(a - b) for a, b in zip(pixel, card_colour)) <= 14:
-                xs_min = min(xs_min, x); xs_max = max(xs_max, x)
-                ys_min = min(ys_min, y); ys_max = max(ys_max, y)
-    if xs_max <= xs_min or ys_max <= ys_min:
-        raise Failure("the card's own colour was found but its extent was not")
-    return (xs_min * 4, lower_top + ys_min * 4, (xs_max - xs_min + 1) * 4, (ys_max - ys_min + 1) * 4)
+    grey = image.convert("L")
+    w, h = grey.size
+    px = grey.load()
+    top = int(h * 0.15)
+    # Horizontal edges: a row is a border row when many of its pixels differ from the row
+    # above. A gradient does not produce that; a 1px line does.
+    row_edges = []
+    for y in range(top + 1, h):
+        count = 0
+        for x in range(0, w, 2):
+            if abs(px[x, y] - px[x, y - 1]) > 6:
+                count += 1
+        row_edges.append((y, count))
+    col_edges = []
+    for x in range(1, w):
+        count = 0
+        for y in range(top, h, 2):
+            if abs(px[x, y] - px[x - 1, y]) > 6:
+                count += 1
+        col_edges.append((x, count))
+    def spikes(pairs, floor):
+        return [p for p, c in pairs if c >= floor]
+    # Floors proportional to the picture, not fixed pixels: a card's border spans the card's
+    # own width, and the same card is a different number of pixels on a different screen.
+    rows = spikes(row_edges, max(60, w // 10))
+    cols = spikes(col_edges, max(20, h // 20))
+    print("border rows:", rows[:6], "... total", len(rows))
+    print("border columns:", cols[:6], "... total", len(cols))
+    if len(rows) < 2 or len(cols) < 2:
+        raise Failure("no card border was found in the lower half of the page: the frame has "
+                      "no rectangle of edges where the card should be")
+    card_top, card_bottom = rows[0], rows[-1]
+    card_left, card_right = cols[0], cols[-1]
+    print("card box: (%d, %d, %d, %d)" % (card_left, card_top,
+                                          card_right - card_left, card_bottom - card_top))
+    if card_right - card_left < 200 or card_bottom - card_top < 120:
+        raise Failure(f"the rectangle found is {card_right - card_left}x{card_bottom - card_top}, "
+                      "which is not a card")
+    return (card_left, card_top, card_right - card_left, card_bottom - card_top)
 
 
 def control_runs(image, box):
@@ -247,7 +265,25 @@ def self_test():
     if ink(with_ink, (20, 24, 100, 56)) < 0.01:
         print("self-test FAILED: a region with a label in it read as empty", file=sys.stderr)
         return 1
-    print("self-test passed: the check tells three controls from one, and ink from nothing")
+    # And the detector itself, on a translucent card over a gradient - the case that broke
+    # the first version: a card that shares its colour with nothing, on a background that
+    # changes from pixel to pixel.
+    grad = Image.new("RGB", (800, 500))
+    for y in range(500):
+        for x in range(0, 800, 4):
+            shade = 8 + (x * 20) // 800
+            for dx in range(4):
+                grad.putpixel((x + dx, y), (shade, shade + 2, shade + 6))
+    draw = ImageDraw.Draw(grad, "RGBA")
+    draw.rounded_rectangle([220, 150, 580, 400], radius=16, fill=(12, 16, 22, 168),
+                           outline=(255, 255, 255, 31))
+    found = find_card(grad)
+    print("self-test: a translucent card on a gradient found at", found)
+    if abs((found[0] + found[2] / 2) - 400) > 6 or abs((found[1] + found[3] / 2) - 275) > 6:
+        print(f"self-test FAILED: the card is centred at (400, 275) and was found at "
+              f"({found[0] + found[2] / 2}, {found[1] + found[3] / 2})", file=sys.stderr)
+        return 1
+    print("self-test passed: the check tells three controls from one, ink from nothing, and finds a translucent card")
     return 0
 
 
@@ -290,6 +326,16 @@ def main():
         card = find_card(window)
         print("card box:", card)
         cx, cy, cw, ch = card
+        # The number main asked for: the card's centre against the column's. The column is
+        # the page minus the rail (184px plus its 8px inset) and its own 24px insets, which
+        # is the layout's own arithmetic, so this compares the picture with what the page
+        # declares rather than with a guess.
+        column_left = 24 if w < 1500 else 24
+        column_width = w - 176 - 48
+        card_centre = cx + cw / 2
+        column_centre = column_left + column_width / 2
+        print("card centre x: %.1f   content column centre x: %.1f   difference: %.1f px"
+              % (card_centre, column_centre, abs(card_centre - column_centre)))
         regions = {
             "the avatar":   (cx + cw // 2 - 34, cy + int(ch * 0.06), cx + cw // 2 + 34, cy + int(ch * 0.30)),
             "the name":     (cx + int(cw * 0.18), cy + int(ch * 0.33), cx + int(cw * 0.82), cy + int(ch * 0.42)),

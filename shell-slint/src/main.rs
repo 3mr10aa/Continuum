@@ -1583,7 +1583,14 @@ slint::slint! {
                     text: root.about-version;
                     color: root.dim; font-size: 12px; horizontal-alignment: center;
                 }
+                // The layout's own alignment does not centre a fixed-width child here: the
+                // frame step measured the control flush to the left edge while this said
+                // centre. So the wrapper takes the width and the control is placed by
+                // arithmetic, which is a thing a picture can prove.
                 Rectangle {
+                    width: parent.width; height: 32px;
+                    Rectangle {
+                    x: (parent.width - 170px) / 2;
                     width: 170px; height: 32px; border-radius: 10px;
                     background: touch.pressed ? #ffffff24 : (touch.has-hover ? #ffffff1a : #ffffff12);
                     border-width: 1px; border-color: touch.has-hover ? #ffffff3d : #ffffff1f;
@@ -1594,6 +1601,7 @@ slint::slint! {
                         color: root.ink; font-size: 11.5px; horizontal-alignment: center;
                     }
                     touch := TouchArea { clicked => { root.about_update(); } }
+                    }
                 }
                 if root.about-note != "" : Text {
                     width: parent.width;
@@ -1609,9 +1617,10 @@ slint::slint! {
                 // The holder takes the layout's height; the card inside it is free to move,
                 // which is what lets the entrance animate a position rather than a fade alone.
                 Rectangle {
-                    width: 360px; height: 250px;
+                    width: parent.width; height: 250px;
                     Rectangle {
-                    width: parent.width; height: parent.height;
+                    x: (parent.width - 360px) / 2;
+                    width: 360px; height: 250px;
                     border-radius: 16px;
                     background: #0c1016a8;
                     border-width: 1px; border-color: #ffffff1f;
