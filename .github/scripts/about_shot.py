@@ -219,33 +219,27 @@ def find_card(image):
 
 
 def control_runs(image, box):
-    """How many separate controls the row carries, told apart by the card showing between them.
+    """How many separate controls the row carries, counted by the gaps between them.
 
-    Counting runs of ink does not work: a label inside one wide button produces three or four
-    runs and passes a check for three controls. What a row of three controls has, and one wide
-    control does not, is background between them. So the row is split at columns that match
-    the card's own colour, and the pieces that are not background are counted.
+    Counting runs of ink does not work: a label inside one wide button produces several runs,
+    and counting columns that differ from the modal colour does not work either, because the
+    buttons are translucent over the page's gradient - every column in the band differs from
+    the modal colour somewhere, so the row reads as one run. What a row of controls actually
+    has is columns that are uniform from top to bottom: the card showing between the buttons.
+    So the count is the number of runs of non-uniform columns.
     """
     region = image.crop(box)
     if region.mode != "RGB":
         region = region.convert("RGB")
-    colours = region.getcolors(maxcolors=1 << 20) or []
-    if not colours:
-        return 0
-    card_colour = max(colours, key=lambda c: c[0])[1]
     filled = []
     for x in range(region.width):
-        column_has_ink = False
-        for y in range(region.height):
-            pixel = region.getpixel((x, y))
-            if sum(abs(a - b) for a, b in zip(pixel, card_colour)) > 10:
-                column_has_ink = True
-                break
-        filled.append(column_has_ink)
+        column = [region.getpixel((x, y)) for y in range(region.height)]
+        uniform = all(abs(sum(a) - sum(b)) <= 3 for a, b in zip(column, column[1:]))
+        filled.append(not uniform)
     runs = 0
     gap = 0
-    for filled_here in filled:
-        if filled_here:
+    for has_stuff in filled:
+        if has_stuff:
             if gap >= 2 or runs == 0:
                 runs += 1
             gap = 0

@@ -1638,7 +1638,15 @@ slint::slint! {
                         // His own picture, the one the avatar in the corner shows, in a circle.
                         // With no picture there is a placeholder rather than an empty ring: a
                         // ring reads as a picture that failed to load.
+                        // The avatar is placed by arithmetic, like the card and the update
+                        // control: a fixed-width child is not centred by the layout's own
+                        // alignment here, and the frame step measured it 18px in from the
+                        // card's left edge above a centred name - neither centred nor
+                        // symmetric, which is what he asked for.
                         Rectangle {
+                            width: parent.width; height: 64px;
+                            Rectangle {
+                            x: (parent.width - 64px) / 2;
                             width: 64px; height: 64px; border-radius: 32px;
                             background: #ffffff14;
                             border-width: 1px; border-color: #ffffff26;
@@ -1651,6 +1659,7 @@ slint::slint! {
                                 width: parent.width; height: parent.height;
                                 vertical-alignment: center; horizontal-alignment: center;
                                 text: "AA"; color: root.dim; font-size: 20px; font-weight: 600;
+                            }
                             }
                         }
 
