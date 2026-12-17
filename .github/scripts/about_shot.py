@@ -367,12 +367,12 @@ def main():
         column_centre = column_left + column_width / 2
         print("card centre x: %.1f   content column centre x: %.1f   difference: %.1f px"
               % (card_centre, column_centre, abs(card_centre - column_centre)))
+        # The page is composed now: the mark, the name and the family line are the block above
+        # the card, and the card carries the motto and the four destinations. The regions moved
+        # with the page, and the card's own box is still what proves the centring.
         regions = {
-            "the avatar":   (cx + cw // 2 - 34, cy + int(ch * 0.06), cx + cw // 2 + 34, cy + int(ch * 0.30)),
-            "the name":     (cx + int(cw * 0.18), cy + int(ch * 0.33), cx + int(cw * 0.82), cy + int(ch * 0.42)),
-            "the school":   (cx + int(cw * 0.18), cy + int(ch * 0.43), cx + int(cw * 0.82), cy + int(ch * 0.50)),
-            "the motto":    (cx + int(cw * 0.10), cy + int(ch * 0.51), cx + int(cw * 0.90), cy + int(ch * 0.74)),
-            "the controls": (cx + int(cw * 0.06), cy + int(ch * 0.78), cx + int(cw * 0.94), cy + int(ch * 0.95)),
+            "the motto":    (cx + int(cw * 0.10), cy + int(ch * 0.12), cx + int(cw * 0.90), cy + int(ch * 0.42)),
+            "the controls": (cx + int(cw * 0.04), cy + int(ch * 0.55), cx + int(cw * 0.96), cy + int(ch * 0.92)),
         }
         found = {}
         for name, box in regions.items():
@@ -383,10 +383,25 @@ def main():
         if empty:
             raise Failure("the About page is blank where it must not be: " + ", ".join(empty)
                           + " - the page was drawn, but not the part he said was missing")
+        # The block above the card, found from the card rather than from the window: the mark,
+        # the name and the family line sit there, and a page that lost them is a page that lost
+        # its identity.
+        above = {
+            "the mark":  (cx + cw // 2 - 40, cy - 210, cx + cw // 2 + 40, cy - 130),
+            "the name":  (cx + int(cw * 0.18), cy - 118, cx + int(cw * 0.82), cy - 92),
+            "the family line": (cx + int(cw * 0.18), cy - 88, cx + int(cw * 0.82), cy - 64),
+        }
+        for name, box in above.items():
+            value = ink(window, box)
+            found[name] = value
+            print(f"ink in {name}: {value:.3f}")
+            if value < 0.01:
+                raise Failure(f"the About page has nothing where {name} must be")
+
         runs = control_runs(window, regions["the controls"])
         print("separate controls across the row:", runs)
-        if runs < 3:
-            raise Failure(f"the control row carries {runs} separate control(s); the page must carry three. "
+        if runs < 4:
+            raise Failure(f"the control row carries {runs} separate control(s); the page must carry four. "
                           "Runs of ink from a label inside one wide button do not count: the "
                           "controls are told apart by the card showing between them.")
     except Failure as error:
