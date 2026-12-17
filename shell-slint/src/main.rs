@@ -5801,7 +5801,9 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     // A frame that has to photograph a real drawing opens one, through the same road a
     // person's click takes: the engine's route, the page's loader, and nothing faked.
-    #[cfg(feature = "frames")]
+    // Declared for every build, not only a frame build: the block below that uses it is not
+    // gated, so gating the declaration reds the ordinary build with a name that does not
+    // exist. The timer costs nothing until it is started, and only a frame starts it.
     let details_timer = std::rc::Rc::new(slint::Timer::default());
     if let Ok(path) = std::env::var("PROTO_CORE_PATH") {
         let ui_weak = ui.as_weak();
