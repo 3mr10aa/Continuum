@@ -2558,18 +2558,21 @@ slint::slint! {
             // him nothing - the first a band between a name and its controls, the second a strip
             // of names down one edge with the other half of the page empty. A grid uses the
             // width and keeps the card minimal.
-            ScrollView {
+            keys-list := ScrollView {
                 x: root.col-x + 20px; y: 146px; width: root.col-w - 40px;
                 height: parent.height - 166px;
                 lay := VerticalLayout {
                     alignment: start;
-                    width: parent.width;
+                    width: keys-list.width;
                     // How many cards fit: the card is 200 and the gap 10, so the count follows
-                    // the window rather than a number chosen for one screenshot.
-                    property <int> ncols: max(1, floor((self.width + 10px) / 210px));
+                    // the window rather than a number chosen for one screenshot. The count is
+                    // read off the list's width, not this layout's: with fixed-width cards the
+                    // layout shrinks to what it holds, so a single saved card would count as a
+                    // one-column grid and sit on the wrong edge of a wide page.
+                    property <int> ncols: max(1, floor((keys-list.width + 10px) / 210px));
                     GridLayout {
                         spacing: 10px;
-                        width: parent.width;
+                        width: keys-list.width;
                         for row[i] in root.keys : Rectangle {
                             // The card keeps its own width instead of taking the whole column:
                             // with one saved provider the single card stretched the full page
