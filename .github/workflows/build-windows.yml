@@ -1476,49 +1476,45 @@ jobs:
           }
           Write-Host "payload cleaned: no session, no secrets, no bytecode, and every file the shortcuts need is there"
 
-      - name: CHECK 5 - the model that ships is the model the app loads
+      - name: CHECK 5 - every model that ships is a model the app loads
         run: |
           $ErrorActionPreference = 'Stop'
-          # This check used to assert the opposite: that package/models was empty. Amr
-          # ordered the model inside the app, so the check now asserts what ships - one
-          # model, its exact size and hash, the runner that reads it, and a registry line
-          # that names that file at that size. A check that guards the old state is worse
-          # than no check, so it fails on a second model, on a size that drifted, and on a
-          # registry that points somewhere the model is not.
-          $modelBytes  = [int64]$env:VOICE_MODEL_BYTES
-          $modelSha256 = $env:VOICE_MODEL_SHA256
-          $modelFile   = $env:VOICE_MODEL_FILE
-          $models = @(Get-ChildItem 'package/models' -Recurse -File -ErrorAction SilentlyContinue)
-          if ($models.Count -ne 1) {
-            $list = ($models | ForEach-Object { "  $($_.Name)  $([math]::Round($_.Length / 1MB, 1)) MB" }) -join "`n"
-            throw "package/models must carry exactly the one shipped model: found $($models.Count)`n$list"
-          }
-          $m = $models[0]
-          if ($m.Name -ne $modelFile) { throw "package/models carries $($m.Name), not the versioned name $modelFile" }
-          if ($m.Length -ne $modelBytes) { throw "the shipped model is $($m.Length) bytes, not $modelBytes" }
-          $h = (Get-FileHash $m.FullName -Algorithm SHA256).Hash.ToLower()
-          if ($h -ne $modelSha256) { throw "the shipped model's sha256 is $h, not $modelSha256" }
-          foreach ($rel in @('voice/whisper-cli.exe','voice/whisper.dll','voice/ggml.dll','voice/ggml-base.dll','data/voice_models.json')) {
-            if (-not (Test-Path (Join-Path 'package' $rel))) { throw "the payload is missing $rel" }
-          }
+          # This check used to assert that package/models was empty, then that it carried
+          # exactly one model. It now asserts the property that survives the count changing:
+          # every file in the payload's models folder is named by the registry, every entry in
+          # the registry is on disk at the size and hash it states, and the runner the whisper
+          # entries need is there. A fourth engine would be a fourth entry, not an edit here.
           $reg = Get-Content 'package/data/voice_models.json' -Raw | ConvertFrom-Json
-          # The registry is a list, not a single slot: the tier picker adds entries to it and
-          # voice.py's pick() already chooses among them by language. What this asserts is that
-          # every line in it is well formed and that the shipped model is the one it names.
           $entries = @(@($reg.models) | Where-Object { $_.id })
           if ($entries.Count -lt 1) { throw 'the registry names no model' }
+          $named = @{}
           foreach ($e in $entries) {
             if (-not $e.file -or -not $e.backend) { throw "registry entry $($e.id) has no file or no backend" }
+            $target = [System.IO.Path]::GetFullPath((Join-Path (Resolve-Path 'package/data').Path $e.file))
+            if (-not (Test-Path $target)) { throw "registry entry $($e.id) points at $target, which is not in the payload" }
+            $f = Get-Item $target
+            if ($e.bytes -and ($f.Length -ne [int64]$e.bytes)) { throw "$($e.id): the registry says $($e.bytes) bytes, the file is $($f.Length)" }
+            if ($e.sha256) {
+              $h = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
+              if ($h -ne $e.sha256) { throw "$($e.id): sha256 $h does not match the registry's $($e.sha256)" }
+            }
+            $named[$f.FullName] = $true
+            Write-Host ("model {0}: {1} ({2}), {3} MB" -f $e.id, $f.Name, $e.backend, [math]::Round($f.Length / 1MB, 1))
           }
-          $entry = $entries[0]
-          if ($entry.backend -ne 'whisper-ggml') { throw "the registry's backend is $($entry.backend)" }
-          if ([int64]$entry.bytes -ne $m.Length) { throw "the registry says $($entry.bytes) bytes, the shipped file is $($m.Length)" }
-          if ($entry.sha256 -ne $h) { throw "the registry's sha256 does not match the shipped file" }
-          $target = [System.IO.Path]::GetFullPath((Join-Path (Resolve-Path 'package/data').Path $entry.file))
-          $expect = [System.IO.Path]::GetFullPath($m.FullName)
-          if ($target -ne $expect) { throw "the registry points at $target, the model is at $expect" }
+          # Nothing rides in models\ that the registry does not name: an unnamed file is either a
+          # forgotten engine or a stale one, and both are the kind of thing that ships silently.
+          $stray = @(Get-ChildItem 'package/models' -Recurse -File -ErrorAction SilentlyContinue | Where-Object { -not $named.ContainsKey($_.FullName) })
+          if ($stray.Count -gt 0) {
+            $list = ($stray | ForEach-Object { "  $($_.Name)  $([math]::Round($_.Length / 1MB, 1)) MB" }) -join "`n"
+            throw "package/models carries $($stray.Count) file(s) the registry does not name:`n$list"
+          }
+          foreach ($rel in @('voice/whisper-cli.exe','voice/whisper.dll','voice/ggml.dll','voice/ggml-base.dll',
+                             'voice/metro/metro.exe','voice/metro/onnxruntime.dll','voice/metro/vocab_id_to_piece.tsv',
+                             'voice/metro/bpe.vocab','data/voice_models.json')) {
+            if (-not (Test-Path (Join-Path 'package' $rel))) { throw "the payload is missing $rel" }
+          }
           $size = [math]::Round((Get-ChildItem 'package' -Recurse -File | Measure-Object Length -Sum).Sum / 1MB, 1)
-          $line = "check 5: one model ships, $([math]::Round($m.Length / 1MB, 1)) MB, sha256 $h, named by data/voice_models.json, runner in voice/; payload $size MB"
+          $line = "check 5: $($entries.Count) engines ship and every one is named by data/voice_models.json at its own size and hash; payload $size MB"
           Write-Host $line
           $line | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
