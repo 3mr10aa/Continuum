@@ -7603,6 +7603,31 @@ fn ask_engine_with(message: &str, chosen: Option<&serde_json::Value>, files: &[A
                 let (line, path) = ask_image(&prompt, status);
                 return (line, String::new(), 0, path, String::new());
             }
+            "status" => {
+                // A turn that answers by running a tool has no words in it yet. The engine
+                // says so in the stream - which tool, and that this is work rather than an
+                // answer - and the screen repeats it while the wait lasts. An empty bubble
+                // that fills seconds later reads as a hang, which is the one thing this
+                // program cannot afford to look like.
+                if frame.get("tool_turn").and_then(|x| x.as_bool()).unwrap_or(false) {
+                    let names: Vec<String> = frame
+                        .get("tools")
+                        .and_then(|x| x.as_array())
+                        .map(|a| a.iter().filter_map(|t| t.as_str()).map(str::to_string).collect())
+                        .unwrap_or_default();
+                    let joined = names.join(", ");
+                    let line = if joined.is_empty() {
+                        tr("الموديل بيستخدم أداة بدل ما يجاوب لسه…",
+                           "The model is using a tool rather than answering yet…").to_string()
+                    } else {
+                        trf(format!("الموديل بيستخدم {joined} بدل ما يجاوب لسه…"),
+                            format!("The model is using {joined} rather than answering yet…"))
+                    };
+                    if let Some(say) = status {
+                        say(&line);
+                    }
+                }
+            }
             "error" => {
                 let m = frame.get("message").and_then(|x| x.as_str()).unwrap_or("خطأ");
                 // A provider that answers 401 to a request with no key is not a broken
