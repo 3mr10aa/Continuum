@@ -1602,11 +1602,28 @@ slint::slint! {
                 // card - sit on the middle line rather than at the reading edge.
                 alignment: center;
 
+                // The identity block, at the top of the column: the product's own mark, its
+                // name, the family under it, then the version. The mark is the same file the
+                // title bar carries, so there is one mark on this page and nothing imitates it.
+                Rectangle {
+                    width: parent.width; height: 72px;
+                    Image {
+                        x: (parent.width - 72px) / 2;
+                        width: 72px; height: 72px;
+                        source: @image-url("../icon-c.png");
+                        image-fit: contain;
+                    }
+                }
                 Text {
                     width: parent.width;
                     text: root.lang == "en" ? "Continuum" : "كونتينيوم";
-                    color: root.ink; font-size: 17px; font-weight: 600;
+                    color: root.ink; font-size: 22px; font-weight: 600;
                     horizontal-alignment: center;
+                }
+                Text {
+                    width: parent.width;
+                    text: "Continuum Family";
+                    color: root.dim; font-size: 12.5px; horizontal-alignment: center;
                 }
                 Text {
                     width: parent.width;
@@ -1643,14 +1660,14 @@ slint::slint! {
                 // so the developer block sits at the bottom of the page however tall it is.
                 Rectangle { vertical-stretch: 1; }
 
-                // ---- the developer block ----
-                // The holder takes the layout's height; the card inside it is free to move,
-                // which is what lets the entrance animate a position rather than a fade alone.
+                // ---- the card ----
+                // The motto and the four destinations, and nothing else: the mark and the name
+                // belong to the block above, so the page says each of them once.
                 Rectangle {
-                    width: parent.width; height: 300px;
+                    width: parent.width; height: 210px;
                     Rectangle {
-                    x: (parent.width - 420px) / 2;
-                    width: 420px; height: 300px;
+                    x: (parent.width - 470px) / 2;
+                    width: 470px; height: 210px;
                     border-radius: 16px;
                     background: #0c1016a8;
                     border-width: 1px; border-color: #ffffff1f;
@@ -1661,63 +1678,9 @@ slint::slint! {
                     animate opacity { duration: 300ms; easing: ease-out; }
 
                     VerticalLayout {
-                        padding: 18px;
-                        spacing: 8px;
+                        padding: 22px;
+                        spacing: 10px;
                         alignment: center;
-
-                        // His own picture, the one the avatar in the corner shows, in a circle.
-                        // With no picture there is a placeholder rather than an empty ring: a
-                        // ring reads as a picture that failed to load.
-                        // The avatar is placed by arithmetic, like the card and the update
-                        // control: a fixed-width child is not centred by the layout's own
-                        // alignment here, and the frame step measured it 18px in from the
-                        // card's left edge above a centred name - neither centred nor
-                        // symmetric, which is what he asked for.
-                        Rectangle {
-                            width: parent.width; height: 84px;
-                            Rectangle {
-                            x: (parent.width - 84px) / 2;
-                            width: 84px; height: 84px; border-radius: 42px;
-                            background: #ffffff14;
-                            border-width: 1px; border-color: #ffffff26;
-                            clip: true;
-                            if root.avatar.width > 0 : Image {
-                                width: parent.width; height: parent.height;
-                                source: root.avatar; image-fit: cover;
-                            }
-                            if root.avatar.width == 0 : Text {
-                                width: parent.width; height: parent.height;
-                                vertical-alignment: center; horizontal-alignment: center;
-                                text: "AA"; color: root.dim; font-size: 20px; font-weight: 600;
-                            }
-                            }
-                        }
-
-                        Text {
-                            width: parent.width;
-                            // The card is the product's identity: the name, then the family
-                            // under it, and no university name anywhere on the page.
-                            text: root.lang == "en" ? "Continuum" : "كونتينيوم";
-                            color: root.ink; font-size: 18px; font-weight: 600;
-                            horizontal-alignment: center;
-                        }
-                        Text {
-                            width: parent.width;
-                            text: "Continuum Family";
-                            color: root.dim; font-size: 11.5px; horizontal-alignment: center;
-                        }
-                        // The image where the university line was: the application's own mark,
-                        // the same one the title bar and the taskbar carry. It is the product's
-                        // picture rather than a second portrait, and nothing is drawn for it.
-                        Rectangle {
-                            width: parent.width; height: 48px;
-                            Image {
-                                x: (parent.width - 48px) / 2;
-                                width: 48px; height: 48px;
-                                source: @image-url("../icon-c.png");
-                                image-fit: contain;
-                            }
-                        }
 
                         // The motto, in his words and then in the English that carries them.
                         // Both are shown in both languages: the Arabic line is his sentence,
@@ -1725,27 +1688,25 @@ slint::slint! {
                         Text {
                             width: parent.width;
                             text: "«سر حلاوتها في بساطتها»";
-                            color: root.ink; font-size: 12.5px;
+                            color: root.ink; font-size: 13px;
                             horizontal-alignment: center; wrap: word-wrap;
                         }
                         Text {
                             width: parent.width;
                             text: "The secret of its sweetness is its simplicity.";
-                            color: root.dim; font-size: 11px;
+                            color: root.dim; font-size: 11.5px;
                             horizontal-alignment: center; wrap: word-wrap;
                         }
 
-                        Rectangle { height: 2px; }
+                        Rectangle { height: 6px; }
 
-                        // The three links, as controls: a shape, a border, a hover and a
-                        // press. Three across, so each is narrower than two were.
+                        // The four destinations, inside the card's inner width with space under
+                        // them: four at 100px and three 8px gaps is 424 in a 426 inner width.
                         HorizontalLayout {
-                            spacing: 6px;
+                            spacing: 8px;
                             alignment: center;
-                            // Infinity and Tool Pro are his own projects, and the destinations are
-                            // the repositories that exist in his org rather than guessed names.
                             Rectangle {
-                                width: 90px; height: 30px; border-radius: 9px;
+                                width: 100px; height: 30px; border-radius: 9px;
                                 background: inf.pressed ? #ffffff26 : (inf.has-hover ? #ffffff1a : #ffffff10);
                                 border-width: 1px; border-color: inf.has-hover ? #ffffff3d : #ffffff1f;
                                 animate background { duration: 120ms; }
@@ -1756,7 +1717,7 @@ slint::slint! {
                                 inf := TouchArea { clicked => { root.open_link("https://github.com/3mr10aa/Infinity_Share"); } }
                             }
                             Rectangle {
-                                width: 90px; height: 30px; border-radius: 9px;
+                                width: 100px; height: 30px; border-radius: 9px;
                                 background: tp.pressed ? #ffffff26 : (tp.has-hover ? #ffffff1a : #ffffff10);
                                 border-width: 1px; border-color: tp.has-hover ? #ffffff3d : #ffffff1f;
                                 animate background { duration: 120ms; }
@@ -1767,7 +1728,7 @@ slint::slint! {
                                 tp := TouchArea { clicked => { root.open_link("https://github.com/3mr10aa/Tool-Pro"); } }
                             }
                             Rectangle {
-                                width: 90px; height: 30px; border-radius: 9px;
+                                width: 100px; height: 30px; border-radius: 9px;
                                 background: gh.pressed ? #ffffff26 : (gh.has-hover ? #ffffff1a : #ffffff10);
                                 border-width: 1px; border-color: gh.has-hover ? #ffffff3d : #ffffff1f;
                                 animate background { duration: 120ms; }
@@ -1777,11 +1738,8 @@ slint::slint! {
                                 }
                                 gh := TouchArea { clicked => { root.open_link("https://github.com/3mr10aa"); } }
                             }
-                            // The address he gave, as the third of the three. It opens a
-                            // compose window rather than copying the words: a person who
-                            // presses it wants to write, not to paste.
                             Rectangle {
-                                width: 90px; height: 30px; border-radius: 9px;
+                                width: 100px; height: 30px; border-radius: 9px;
                                 background: em.pressed ? #ffffff26 : (em.has-hover ? #ffffff1a : #ffffff10);
                                 border-width: 1px; border-color: em.has-hover ? #ffffff3d : #ffffff1f;
                                 animate background { duration: 120ms; }
@@ -1794,6 +1752,16 @@ slint::slint! {
                         }
                     }
                     }
+                }
+                // The other half of the room, so the card sits in the middle of what the
+                // header leaves rather than being pushed to the bottom of the page.
+                Rectangle { vertical-stretch: 1; }
+
+                // The page ends with a rule rather than with the card, so the column has a
+                // bottom the way it has a top.
+                Rectangle {
+                    width: parent.width; height: 1px;
+                    background: #ffffff14;
                 }
             }
         }
