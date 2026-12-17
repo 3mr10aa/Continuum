@@ -3292,51 +3292,47 @@ fn save_window_size(w: u32, h: u32, x: i32, y: i32) {
     }
 }
 
-/// The keys page reads the engine's own table, off the UI thread, and again after
-/// anything that changes it.
-///
-/// The whole list is kept beside the filtered one the page draws: the search box narrows what
-/// is on screen without asking the engine again, so typing cannot queue up a request per
-/// keystroke, and the filter is applied to the engine's own rows rather than to a copy this
-/// window keeps.
-fn reload_keys(ui_weak: slint::Weak<AppWindow>, all: std::rc::Rc<std::cell::RefCell<Vec<KeyRow>>>) {
-    let keep = all.clone();
-    off(ui_weak, load_providers, move |ui, rows| {
-        // Every provider's own mark, read here because this is the UI thread and an image
-        // belongs to it. A provider with no shipped file keeps the letter mark.
-        let rows: Vec<KeyRow> = rows.into_iter().map(|mut row| {
-            if let Some(image) = provider_mark(&row.id) {
-                row.has_mark = true;
-                row.mark_image = image;
-            }
-            row
-        }).collect();
+/// The keys page reads the engine's own table, off the UI thread, and again after anything
+/// that changes it. The rows cross the thread as plain data; the marks are attached on the
+/// event loop, and the whole table is kept where the search box can narrow it without asking
+/// the engine once per keystroke.
+fn reload_keys(ui_weak: slint::Weak<AppWindow>) {
+    off(ui_weak, load_providers, move |ui, rows: Vec<KeyData>| {
         let first = rows.first().map(|r| r.id.clone());
-        *keep.borrow_mut() = rows.clone();
-        let needle = ui.get_key_filter().to_lowercase();
-        let shown = filter_keys(&rows, &needle);
+        if let Ok(mut store) = key_store().lock() {
+            *store = rows;
+        }
+        let shown = filter_keys(&ui.get_key_filter().to_lowercase());
         ui.set_keys(std::rc::Rc::new(slint::VecModel::from(shown)).into());
         if ui.get_key_sel().is_empty() {
             if let Some(id) = first {
-                ui.set_key_sel(id);
-                ui.invoke_keys_models_load(slint::SharedString::from(
-                    ui.get_key_sel().to_string()));
+                ui.set_key_sel(id.clone().into());
+                ui.invoke_keys_models_load(id.into());
             }
         }
     });
 }
 
-/// The rows whose id or name carries the search text. An empty needle shows everything, in
-/// the engine's order, because the order is the catalogue's and not this window's.
-fn filter_keys(rows: &[KeyRow], needle: &str) -> Vec<KeyRow> {
-    if needle.trim().is_empty() {
-        return rows.to_vec();
-    }
+/// The rows whose id or name carries the search text, as the window draws them. An empty
+/// needle shows everything, in the engine's order, because that order is the catalogue's.
+fn filter_keys(needle: &str) -> Vec<KeyRow> {
+    let store = match key_store().lock() {
+        Ok(store) => store,
+        Err(_) => return Vec::new(),
+    };
     let needle = needle.trim().to_lowercase();
-    rows.iter()
-        .filter(|r| r.id.to_lowercase().contains(&needle) || r.label.to_lowercase().contains(&needle))
-        .cloned()
-        .collect()
+    let picked: Vec<KeyData> = store.iter()
+        .filter(|r| needle.is_empty()
+                    || r.id.to_lowercase().contains(&needle)
+                    || r.label.to_lowercase().contains(&needle))
+        .map(|r| KeyData {
+            id: r.id.clone(), label: r.label.clone(), state: r.state.clone(),
+            callable: r.callable, detail: r.detail.clone(), light: r.light,
+            site: r.site.clone(), site_label: r.site_label.clone(),
+            mark: r.mark.clone(), tint: r.tint,
+        })
+        .collect();
+    to_key_rows(picked)
 }
 
 // The clipboard has no API in Slint 1.19, so it goes through the Windows clipboard
@@ -5501,15 +5497,11 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     // ---- the keys: states read from the engine, never guessed here ----
-    // The engine's whole table is kept beside the filtered rows the page draws, so the search
-    // box can narrow the list without asking the engine once per keystroke.
-    let all_keys: std::rc::Rc<std::cell::RefCell<Vec<KeyRow>>> =
-        std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let key_rows: std::rc::Rc<slint::VecModel<KeyRow>> = std::rc::Rc::new(slint::VecModel::default());
     ui.set_keys(key_rows.clone().into());
     let key_rows: std::rc::Rc<slint::VecModel<KeyRow>> = std::rc::Rc::new(slint::VecModel::default());
     ui.set_keys(key_rows.clone().into());
-    reload_keys(ui.as_weak(), all_keys.clone());
+    reload_keys(ui.as_weak());
     // The arena's permission row follows the engine's record, not the shell's memory:
     // an approval the engine already holds must not be asked for again on a page that
     // has it, and one it does not hold must not be assumed.
@@ -5571,10 +5563,9 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let ui_weak = ui.as_weak();
-        let all_keys = all_keys.clone();
         ui.on_keys_filter(move |needle: slint::SharedString| {
             if let Some(ui) = ui_weak.upgrade() {
-                let shown = filter_keys(&all_keys.borrow(), &needle.to_lowercase());
+                let shown = filter_keys(&needle.to_lowercase());
                 ui.set_keys(std::rc::Rc::new(slint::VecModel::from(shown)).into());
             }
         });
@@ -5646,14 +5637,12 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let ui_weak = ui.as_weak();
-        let all_keys = all_keys.clone();
         ui.on_keys_save(move |id: slint::SharedString, key: slint::SharedString| {
             let (id, key) = (id.to_string(), key.to_string());
             if id.is_empty() || key.trim().is_empty() {
                 return;
             }
             let ui_for_reload = ui_weak.clone();
-            let all_for_reload = all_keys.clone();
             off(ui_weak.clone(), move || {
                 match http("POST", &format!("/v1/providers/{id}/key"), Some(&serde_json::json!({ "key": key }))) {
                     Ok((200, v)) => {
@@ -5669,7 +5658,7 @@ fn main() -> Result<(), slint::PlatformError> {
             }, move |ui, msg| {
                 ui.set_key_status(msg.into());
                 ui.set_key_draft("".into());
-                reload_keys(ui_for_reload, all_for_reload);
+                reload_keys(ui_for_reload);
             });
         });
     }
@@ -5678,7 +5667,6 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_keys_check(move |id: slint::SharedString| {
             let id = id.to_string();
             let ui_for_reload = ui_weak.clone();
-            let all_for_reload = all_keys.clone();
             off(ui_weak.clone(), move || {
                 match http("POST", &format!("/v1/providers/{id}/check"), None) {
                     Ok((200, v)) => {
@@ -5701,7 +5689,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
             }, move |ui, msg| {
                 ui.set_key_status(msg.into());
-                reload_keys(ui_for_reload, all_for_reload);
+                reload_keys(ui_for_reload);
             });
         });
     }
@@ -7464,6 +7452,47 @@ fn arabic_state(state: &str) -> String {
     }
 }
 
+/// What the worker thread reads for one provider: plain data, all of it Send.
+///
+/// The window's own row type cannot cross a thread boundary - it carries a Slint image, and an
+/// image is not Send - so the engine's answer travels as this and becomes a KeyRow on the event
+/// loop, where the mark is loaded and attached.
+struct KeyData {
+    id: String,
+    label: String,
+    state: String,
+    callable: bool,
+    detail: String,
+    light: i32,
+    site: String,
+    site_label: String,
+    mark: String,
+    tint: slint::Color,
+}
+
+/// The engine's provider table, kept where the search box can reach it without asking the
+/// engine again for every keystroke. A Mutex is what lets the closures that must be Send use
+/// it; the rows themselves never carry an image.
+fn key_store() -> &'static std::sync::Mutex<Vec<KeyData>> {
+    static STORE: std::sync::OnceLock<std::sync::Mutex<Vec<KeyData>>> = std::sync::OnceLock::new();
+    STORE.get_or_init(|| std::sync::Mutex::new(Vec::new()))
+}
+
+/// Plain rows -> the window's rows, each provider's own mark attached here, on the event loop.
+fn to_key_rows(data: Vec<KeyData>) -> Vec<KeyRow> {
+    data.into_iter().map(|row| {
+        let image = provider_mark(&row.id);
+        KeyRow {
+            id: row.id.into(), label: row.label.into(), state: row.state.into(),
+            callable: row.callable, detail: row.detail.into(), light: row.light,
+            has_mark: image.is_some(),
+            mark_image: image.unwrap_or_default(),
+            site: row.site.into(), site_label: row.site_label.into(),
+            mark: row.mark.into(), tint: row.tint,
+        }
+    }).collect()
+}
+
 /// One provider's own mark, from the files this payload ships beside the shell.
 ///
 /// The files come from each provider's own site and are recorded in
@@ -7486,7 +7515,7 @@ fn provider_mark(id: &str) -> Option<slint::Image> {
     None
 }
 
-fn load_providers() -> Vec<KeyRow> {
+fn load_providers() -> Vec<KeyData> {
     let mut out = Vec::new();
     let Ok((code, v)) = http("GET", "/v1/providers", None) else { return out };
     if code != 200 {
@@ -7560,12 +7589,9 @@ fn load_providers() -> Vec<KeyRow> {
         // the providers that have no usable mark and why.
         // The mark is attached on the UI thread, not here: this runs on a worker, and a
         // Slint image is not Send. What crosses the thread boundary is the row's data.
-        out.push(KeyRow {
-            id: id.into(), label: label.into(), state: arabic_state(state).into(), callable,
-            detail: detail.into(), light,
-            has_mark: false,
-            mark_image: Default::default(),
-            site: site.into(), site_label: site_label.into(), mark: mark.into(), tint,
+        out.push(KeyData {
+            id, label, state: arabic_state(state), callable,
+            detail, light, site, site_label, mark, tint,
         });
     }
     out
