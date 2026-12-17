@@ -2573,7 +2573,10 @@ slint::slint! {
                     // the window rather than a number chosen for one screenshot.
                     property <int> ncols: max(1, floor((self.width + 10px) / 210px));
                     property <int> nrows: (root.keys.length + self.ncols - 1) / self.ncols;
-                    height: self.nrows * 74px;
+                    // The container is at least as tall as the list: a scroll view centres what
+                    // it holds when that is shorter than the window, which put a single saved
+                    // card in the middle of the page instead of the first row.
+                    height: max(self.nrows * 74px, root.height - 166px);
                     for row[i] in root.keys : Rectangle {
                         // The card keeps its own width instead of taking the whole column:
                         // with one saved provider the single card stretched the full page
