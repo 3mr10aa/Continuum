@@ -543,6 +543,14 @@ slint::slint! {
         // provider's own catalogue read through the engine.
         in-out property <string> key-filter;
         in property <[ModelRow]> key-models;
+        // The popup's own state. One provider at a time: pressing a row fills these and opens
+        // it, pressing outside closes it and the row is a row again.
+        in-out property <bool> key-pop;
+        in property <string> key-pop-name;
+        in property <string> key-pop-site;
+        in property <string> key-pop-fingerprint;
+        in property <bool> key-pop-has-key;
+        callback keys_pop(string);
         in-out property <string> key-models-status;
         callback keys_filter(string);
         callback keys_models_load(string);
@@ -2393,409 +2401,270 @@ slint::slint! {
         }
 
         // ---- the keys: every state here is the engine's own record ----
+        // ---- the keys: a list of providers, and a popup that holds everything about one ----
+        //
+        // He rejected this page twice. The second time was about space: a row that held a name,
+        // a state sentence, a reserved slot for a fingerprint that was usually empty, and three
+        // buttons, over a panel below that duplicated the popup we should have had. Now a row is
+        // the provider's own mark and its name, and pressing either opens the popup. The popup
+        // holds the site link, the key field, the actions, the fingerprint and the models.
         if root.screen == 4 : Rectangle {
             x: 0; y: 0; width: parent.width; height: parent.height;
             background: transparent;
 
             Text {
-                x: root.col-x; y: 24px; width: root.col-w;
+                x: root.col-x; y: 20px; width: root.col-w;
                 text: root.lang == "en" ? "Keys" : "المفاتيح"; color: root.ink; font-size: 15px;
                 horizontal-alignment: root.is-rtl ? right : left;
             }
             Text {
-                x: root.col-x; y: 48px; width: root.col-w;
+                x: root.col-x; y: 42px; width: root.col-w;
                 text: root.lang == "en"
-                    ? "A key is stored in the engine and never comes back to this screen. The light is the provider's own answer."
-                    : "المفتاح بيتخزن في المحرّك ومش بيرجع للشاشة تاني. النور اللي جنب المزوّد هو رد المزوّد نفسه.";
+                    ? "Press a provider to put a key in it. The key is stored in the engine and never comes back to this screen."
+                    : "دوس على المزوّد عشان تحط مفتاحه. المفتاح بيتخزن في المحرّك ومش بيرجع للشاشة تاني.";
                 color: root.dim; font-size: 11px;
                 horizontal-alignment: root.is-rtl ? right : left;
             }
 
-            // The search box: the engine lists hundreds of providers, and a person arrives
-            // knowing the one they have a key for. Typing narrows the list instead of asking
-            // them to scroll it.
+            // The search: hundreds of providers, and a person arrives knowing the one they have.
             Rectangle {
                 x: root.is-rtl ? root.col-x + (root.col-w + 880px) / 2 - 300px
                                : root.col-x + (root.col-w - 880px) / 2;
-                y: 76px;
-                width: 300px; height: 34px; border-radius: 17px;
+                y: 66px;
+                width: 300px; height: 32px; border-radius: 16px;
                 background: #0c1016a8; border-width: 1px; border-color: #ffffff26;
-                // This Slint has no placeholder on TextInput, so the hint is a Text drawn
-                // under the field and taken away the moment there is something to read.
                 if root.key-filter == "" : Text {
-                    x: 14px; y: 9px; width: parent.width - 28px;
+                    x: 14px; y: 8px; width: parent.width - 28px;
                     text: root.lang == "en" ? "Search the providers" : "دوّر على مزوّد";
                     color: #ffffff59; font-size: 12px;
                     horizontal-alignment: root.is-rtl ? right : left;
                 }
                 TextInput {
-                    x: 14px; y: 8px; width: parent.width - 28px; height: 18px;
+                    x: 14px; y: 7px; width: parent.width - 28px; height: 18px;
                     text <=> root.key-filter;
                     color: root.ink; font-size: 12px; single-line: true;
                     edited => { root.keys_filter(root.key-filter); }
                 }
             }
 
-            // The list: one row per provider the engine lists, in the engine's order. The mark
-            // is the provider's own file, the light is what the provider said, and the two
-            // controls at the far edge are the two things a person does here - test it, or go
-            // and get a key.
-            // The list and the panel under it are one column of 880, centred: a row the full
-            // width of the window leaves half a metre of nothing between a provider's name and
-            // the two controls that belong to it, and the eye reads the gap instead of the row.
+            // The list. A row is a mark and a name, 34px high: the height of a name plus
+            // padding, so the list reads as a list and more than twenty providers fit at once.
             ScrollView {
-                x: root.col-x + (root.col-w - 880px) / 2; y: 122px; width: 880px;
-                height: parent.height - 122px - 292px;
+                x: root.col-x + (root.col-w - 880px) / 2; y: 108px; width: 880px;
+                height: parent.height - 128px;
                 VerticalLayout {
-                    spacing: 6px;
+                    spacing: 2px;
                     for row in root.keys : Rectangle {
-                        // One row per provider, one key per row, and nothing on the row that
-                        // does not answer a press. Height comes from the row's own content,
-                        // and every row is the same width, so the list reads as a column.
-                        height: 60px;
+                        height: 34px;
                         width: 862px;
-                        border-radius: 12px;
-                        background: root.key-sel == row.id ? #ffffff17 : #0c1016a8;
-                        border-width: 1px;
-                        border-color: root.key-sel == row.id ? #ffffff33 : #ffffff1a;
+                        border-radius: 8px;
+                        background: pop-area.has-hover ? #ffffff12 : transparent;
 
-                        // The cluster: mark, name, the masked fingerprint, then the controls,
-                        // all against the reading edge. Arithmetic rather than a layout - this
-                        // Slint's layouts neither centre fixed-width children nor hang a cluster
-                        // from an edge - and the numbers here are the row's whole design: the
-                        // name block is one width, the fingerprint one width, the controls one
-                        // width, and the only thing that varies is the name itself.
-                        property <length> name-w: 286px;
-                        property <length> fp-w: 138px;
-                        property <length> btn-w: 74px;
-                        property <length> swap-w: 104px;
-                        property <length> del-w: 62px;
-                        // The controls span: three buttons and two gaps, or one button when the
-                        // store holds no key for this provider.
-                        property <length> ctrl-w: row.has-key ? (btn-w + swap-w + del-w + 16px) : swap-w;
-                        // The cluster hangs from the reading edge, not from the row's far end:
-                        // mark, name, value and controls sit together and the rest of the row is
-                        // empty. Anchoring the controls to the row's trailing edge is what put
-                        // a band of nothing between a provider and the things you can do to it.
-                        // mark, name and state, then the value if there is one, then the
-                        // controls - contiguous, with the empty space at the far end of the row.
-                        // The gap that made him call the page rotten was the value's slot being
-                        // reserved even when no key was stored, which pushed the controls 150px
-                        // away from a name that had nothing between it and them.
-                        property <length> ctrl-a: 52px + name-w + 14px + (row.has-key ? fp-w + 14px : 0px);
-                        property <length> ctrl-x: ctrl-a;
-
-                        // The provider's own mark, from the files this payload ships. A provider
-                        // with no usable file keeps its letter on its own colour.
+                        // The mark: the provider's own file where this payload has one, its
+                        // letter on its own colour where it does not. It is the control - the
+                        // thing you press to open this provider's popup.
                         if row.has-mark : Image {
-                            x: root.is-rtl ? parent.width - 44px : 12px; y: 14px;
-                            width: 32px; height: 32px;
+                            x: root.is-rtl ? parent.width - 40px : 8px; y: 4px;
+                            width: 26px; height: 26px;
                             source: row.mark-image;
                             image-fit: contain;
                         }
                         if !row.has-mark : Rectangle {
-                            x: root.is-rtl ? parent.width - 44px : 12px; y: 14px;
-                            width: 32px; height: 32px; border-radius: 16px;
+                            x: root.is-rtl ? parent.width - 40px : 8px; y: 4px;
+                            width: 26px; height: 26px; border-radius: 13px;
                             background: row.tint.with-alpha(0.18);
                             border-width: 1px; border-color: row.tint.with-alpha(0.5);
                             Text {
                                 width: parent.width; height: parent.height;
                                 vertical-alignment: center; horizontal-alignment: center;
-                                text: row.mark; color: row.tint; font-size: 13px; font-weight: 600;
+                                text: row.mark; color: row.tint; font-size: 11px; font-weight: 600;
                             }
                         }
-                        // The name, then the state under it. The state is the engine's record,
-                        // in the person's language, and the light beside it is the provider's
-                        // own answer rather than a decoration.
                         Text {
-                            x: root.is-rtl ? parent.width - 52px - name-w : 52px; y: 11px;
-                            width: name-w;
+                            x: root.is-rtl ? 12px : 44px; y: 8px;
+                            width: parent.width - 90px;
                             text: row.label; color: root.ink; font-size: 12.5px;
                             horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                         }
-                        Rectangle {
-                            x: root.is-rtl ? parent.width - 52px - name-w : 52px; y: 32px;
+                        // A stored key is a dot beside the name and nothing more. Which key it
+                        // is, is the popup's job.
+                        if row.has-key : Rectangle {
+                            x: root.is-rtl ? 44px : parent.width - 52px; y: 13px;
                             width: 7px; height: 7px; border-radius: 4px;
-                            background: row.light == 1 ? #8fd8a2 : (row.light == 2 ? #e08b8b : #ffffff33);
+                            background: row.light == 1 ? #8fd8a2 : (row.light == 2 ? #e08b8b : #ffffff66);
                         }
-                        Text {
-                            x: root.is-rtl ? parent.width - 52px - name-w + 13px : 52px + 13px; y: 29px;
-                            width: name-w - 13px;
-                            text: row.detail != "" ? row.detail : row.state;
-                            color: row.light == 1 ? #8fd8a2 : (row.light == 2 ? #e08b8b : root.dim);
-                            font-size: 10px;
-                            horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
-                        }
-                        // The masked fingerprint: a key glyph and the store's own eight
-                        // characters. There is no copy control on it because there is nothing
-                        // on the row to copy - the key itself never comes back to this screen.
-                        if row.has-key : Rectangle {
-                            x: root.is-rtl ? parent.width - 52px - name-w - 14px - fp-w : 52px + name-w + 14px;
-                            y: 18px; width: fp-w; height: 24px; border-radius: 12px;
-                            background: #ffffff0a; border-width: 1px; border-color: #ffffff1f;
-                            // The glyph: a ring and a stem, drawn, so no font has to have a key
-                            // character in it.
-                            Rectangle {
-                                x: root.is-rtl ? parent.width - 18px : 10px; y: 11px;
-                                width: 8px; height: 8px; border-radius: 4px;
-                                border-width: 1.5px; border-color: #ffffff73; background: transparent;
+                        // The whole row is the press, mark and name together: the mark is the
+                        // thing that looks pressable, so it opens the same popup the row does.
+                        pop-area := TouchArea {
+                            clicked => {
+                                root.keys_pop(row.id);
+                                root.keys_models_load(row.id);
                             }
-                            Rectangle {
-                                x: root.is-rtl ? parent.width - 28px : 17px; y: 11px;
-                                width: 7px; height: 1.5px; background: #ffffff73;
-                            }
-                            Text {
-                                x: root.is-rtl ? 8px : 28px; y: 5px;
-                                width: parent.width - 36px;
-                                text: row.fingerprint;
-                                color: #ffffffa6; font-size: 10.5px; letter-spacing: 0.6px;
-                                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
-                            }
-                        }
-                        // No placeholder where the fingerprint would be: the state line under
-                        // the name already says there is no key, and a second copy of the same
-                        // sentence floating mid-row is what he saw as a duplicate.
-                        // The three controls, at the reading edge of the row: check it, replace
-                        // it, delete it. A row with no key offers one control instead, because
-                        // "replace" and "delete" on an empty row are two controls that can only
-                        // answer that there is nothing there.
-                        if row.has-key : Rectangle {
-                            x: root.is-rtl ? parent.width - ctrl-a - btn-w : ctrl-x;
-                            y: 17px; width: btn-w; height: 26px; border-radius: 13px;
-                            background: test-area.pressed ? #ffffff26 : (test-area.has-hover ? #ffffff1a : #ffffff10);
-                            border-width: 1px; border-color: test-area.has-hover ? #ffffff3d : #ffffff26;
-                            animate background { duration: 120ms; }
-                            Text {
-                                width: parent.width; height: parent.height;
-                                vertical-alignment: center; horizontal-alignment: center;
-                                text: root.lang == "en" ? "Check" : "تحقق"; color: root.ink; font-size: 10.5px;
-                            }
-                            test-area := TouchArea {
-                                clicked => { root.key-sel = row.id; root.keys_check(row.id); }
-                            }
-                        }
-                        // Replace: it selects the row and puts the paste field in reach, which is
-                        // the one thing a person needs before a new key can go in.
-                        Rectangle {
-                            // With a key: the middle of three, at one button's distance from
-                            // the trailing edge. Without: the only control, so it sits on the
-                            // trailing edge itself - the earlier version kept the middle-button
-                            // offset and pushed it half outside the row.
-                            x: root.is-rtl
-                                ? (row.has-key ? parent.width - ctrl-a - btn-w - 8px - swap-w
-                                               : parent.width - ctrl-a - swap-w)
-                                : (row.has-key ? ctrl-x + btn-w + 8px : ctrl-x);
-                            y: 17px; width: swap-w; height: 26px; border-radius: 13px;
-                            background: swap-area.pressed ? #ffffff26 : (swap-area.has-hover ? #ffffff1a : #ffffff10);
-                            border-width: 1px; border-color: swap-area.has-hover ? #ffffff3d : #ffffff26;
-                            animate background { duration: 120ms; }
-                            Text {
-                                width: parent.width; height: parent.height;
-                                vertical-alignment: center; horizontal-alignment: center;
-                                text: row.has-key
-                                    ? (root.lang == "en" ? "Replace key" : "استبدل المفتاح")
-                                    : (root.lang == "en" ? "Add key" : "أضف مفتاح");
-                                color: root.ink; font-size: 10.5px;
-                            }
-                            swap-area := TouchArea {
-                                clicked => { root.keys_replace(row.id); }
-                            }
-                        }
-                        if row.has-key : Rectangle {
-                            // The far end of the cluster from the check button. In RTL the
-                            // cluster runs right to left, so the far end is the left edge; the
-                            // earlier expression put delete on top of check.
-                            x: root.is-rtl ? parent.width - ctrl-a - ctrl-w : ctrl-x + btn-w + swap-w + 16px;
-                            y: 17px; width: del-w; height: 26px; border-radius: 13px;
-                            background: del-area.pressed ? #e08b8b2e : (del-area.has-hover ? #e08b8b1f : #ffffff08);
-                            border-width: 1px; border-color: del-area.has-hover ? #e08b8b80 : #ffffff1f;
-                            animate background { duration: 120ms; }
-                            Text {
-                                width: parent.width; height: parent.height;
-                                vertical-alignment: center; horizontal-alignment: center;
-                                text: root.lang == "en" ? "Delete" : "احذف"; color: #e0a0a0; font-size: 10.5px;
-                            }
-                            del-area := TouchArea {
-                                clicked => { root.key-sel = row.id; root.keys_delete(row.id); }
-                            }
-                        }
-                        // Selecting the row (for the models panel below) is the name block, not
-                        // the whole row: the controls sit above this area's edge.
-                        TouchArea {
-                            x: root.is-rtl ? ctrl-x + ctrl-w : 0px; y: 0;
-                            width: root.is-rtl ? parent.width - ctrl-x - ctrl-w : ctrl-x; height: parent.height;
-                            clicked => { root.key-sel = row.id; root.keys_models_load(row.id); }
                         }
                     }
                 }
             }
 
-            // ---- the selected provider: its key, and the models it lists ----
-            Rectangle {
-                x: root.col-x + (root.col-w - 880px) / 2; y: parent.height - 282px;
-                width: 880px; height: 260px;
-                border-radius: 14px; background: #0c1016a8;
-                border-width: 1px; border-color: #ffffff1f;
-
-                // Left half: the key itself.
-                Text {
-                    x: 18px; y: 14px; width: parent.width / 2 - 36px;
-                    text: root.lang == "en" ? "KEY" : "المفتاح"; color: root.dim; font-size: 9.5px; letter-spacing: 1.4px;
-                    horizontal-alignment: root.is-rtl ? right : left;
-                }
+            // ---- the popup: everything about one provider, over the list, not beside it ----
+            if root.key-pop : Rectangle {
+                x: 0; y: 0; width: parent.width; height: parent.height;
+                background: #05070bd9;
+                // The card. Narrow, because it holds one provider: a name, a link, a field and
+                // three actions. Pressing the dimmed area outside it closes it.
                 Rectangle {
-                    x: 16px; y: 32px; width: parent.width / 2 - 32px; height: 36px;
-                    border-radius: 18px; background: #0b0f15f2;
+                    x: (parent.width - 460px) / 2; y: (parent.height - 420px) / 2;
+                    width: 460px; height: min(420px, parent.height - 40px);
+                    border-radius: 14px;
+                    background: #0e131b;
                     border-width: 1px; border-color: #ffffff26;
-                    if root.key-draft == "" : Text {
-                        x: 14px; y: 10px; width: parent.width - 28px;
-                        text: root.lang == "en" ? "paste the provider's key here" : "حط مفتاح المزوّد هنا";
-                        color: #ffffff59; font-size: 12px;
-                        horizontal-alignment: root.is-rtl ? right : left;
-                    }
-                    TextInput {
-                        x: 14px; y: 9px; width: parent.width - 28px; height: 18px;
-                        text <=> root.key-draft;
-                        input-type: password;
-                        color: root.ink; font-size: 12px; single-line: true;
-                        accepted => { root.keys_save(root.key-sel, root.key-draft); }
-                    }
-                }
-                Rectangle {
-                    x: 16px; y: 78px; width: 110px; height: 34px;
-                    border-radius: 17px; background: #ffffff1f; border-width: 1px; border-color: #ffffff33;
-                    Text {
-                        width: parent.width; height: parent.height; vertical-alignment: center;
-                        text: root.lang == "en" ? "Save key" : "احفظ المفتاح"; color: root.ink; font-size: 11.5px;
-                        horizontal-alignment: center;
-                    }
-                    TouchArea { clicked => { root.keys_save(root.key-sel, root.key-draft); } }
-                }
-                Rectangle {
-                    x: 136px; y: 78px; width: 110px; height: 34px;
-                    border-radius: 17px; background: #ffffff14; border-width: 1px; border-color: #ffffff26;
-                    Text {
-                        width: parent.width; height: parent.height; vertical-alignment: center;
-                        text: root.lang == "en" ? "Test it" : "اختبره"; color: root.ink; font-size: 11.5px;
-                        horizontal-alignment: center;
-                    }
-                    TouchArea { clicked => { if (root.key-sel != "") { root.keys_check(root.key-sel); } } }
-                }
-                Text {
-                    x: 16px; y: 122px; width: parent.width / 2 - 32px; height: 120px;
-                    text: root.key-status; color: root.dim; font-size: 10.5px;
-                    horizontal-alignment: root.is-rtl ? right : left;
-                    vertical-alignment: top;
-                    wrap: word-wrap;
-                }
 
-                // Right half: the models this provider lists, as the engine read them. A model
-                // row is a control: pressing it is what makes the app use that model.
-                Text {
-                    x: parent.width / 2 + 16px; y: 14px; width: parent.width / 2 - 34px;
-                    text: root.lang == "en" ? "MODELS" : "الموديلات"; color: root.dim; font-size: 9.5px; letter-spacing: 1.4px;
-                    horizontal-alignment: root.is-rtl ? right : left;
-                }
-                Text {
-                    x: parent.width / 2 + 16px; y: 32px; width: parent.width / 2 - 34px;
-                    text: root.key-models-status; color: root.dim; font-size: 10.5px;
-                    horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
-                }
-                ScrollView {
-                    x: parent.width / 2 + 12px; y: 52px; width: parent.width / 2 - 26px; height: 190px;
-                    VerticalLayout {
-                        spacing: 3px;
-                        for m in root.key-models : Rectangle {
-                            // A width taken from the layout inside the flickable is a binding
-                            // loop, and the compiler refuses it by name. The column's own width
-                            // is a constant of the page, so the row takes its width from there.
-                            height: 30px; width: 400px;
-                            border-radius: 8px;
-                            background: (root.chosen-model != "" && root.chosen-model == m.model) ? #ffffff1f : transparent;
-                            Text {
-                                x: 10px; y: 7px; width: parent.width - 20px;
-                                text: m.label; color: root.ink; font-size: 11px;
-                                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
-                            }
-                            TouchArea {
-                                clicked => {
-                                    root.key_pick_model(m.label, m.provider, m.model, m.base);
-                                    root.key-models-status = root.lang == "en"
-                                        ? "the app now asks for this model"
-                                        : "التطبيق بيطلب الموديل ده دلوقتي";
+                    property <string> pid: root.key-sel;
+                    property <bool> has-key: false;
+
+                    Text {
+                        x: 20px; y: 18px; width: parent.width - 40px;
+                        text: root.key-pop-name; color: root.ink; font-size: 15px; font-weight: 600;
+                        horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                    }
+                    // The provider's own site, in the popup, as a control with a shape.
+                    if root.key-pop-site != "" : Rectangle {
+                        x: 20px; y: 44px; width: min(240px, parent.width - 40px); height: 26px;
+                        border-radius: 13px;
+                        background: site-area.pressed ? #ffffff26 : (site-area.has-hover ? #ffffff1a : #ffffff0a);
+                        border-width: 1px; border-color: site-area.has-hover ? #ffffff3d : #ffffff1f;
+                        Text {
+                            width: parent.width; height: parent.height;
+                            vertical-alignment: center; horizontal-alignment: center;
+                            text: root.lang == "en" ? "Open the provider's site" : "افتح موقع المزوّد";
+                            color: root.ink; font-size: 10.5px;
+                        }
+                        site-area := TouchArea { clicked => { root.open_link(root.key-pop-site); } }
+                    }
+                    // The masked fingerprint of the stored key. No copy control: there is
+                    // nothing here to copy, and the key itself never comes back.
+                    if root.key-pop-fingerprint != "" : Rectangle {
+                        x: 20px; y: 80px; width: parent.width - 40px; height: 28px;
+                        border-radius: 8px; background: #ffffff08;
+                        border-width: 1px; border-color: #ffffff1f;
+                        Rectangle {
+                            x: root.is-rtl ? parent.width - 18px : 10px; y: 13px;
+                            width: 8px; height: 8px; border-radius: 4px;
+                            border-width: 1.5px; border-color: #ffffff73; background: transparent;
+                        }
+                        Rectangle {
+                            x: root.is-rtl ? parent.width - 28px : 17px; y: 13px;
+                            width: 7px; height: 1.5px; background: #ffffff73;
+                        }
+                        Text {
+                            x: root.is-rtl ? 10px : 28px; y: 7px; width: parent.width - 38px;
+                            text: root.key-pop-fingerprint; color: #ffffffa6; font-size: 11px;
+                            letter-spacing: 0.6px;
+                            horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                        }
+                    }
+                    // The key field.
+                    Rectangle {
+                        x: 20px; y: root.key-pop-fingerprint != "" ? 118px : 80px;
+                        width: parent.width - 40px; height: 34px;
+                        border-radius: 10px; background: #0b0f15f2;
+                        border-width: 1px; border-color: #ffffff26;
+                        if root.key-draft == "" : Text {
+                            x: 12px; y: 9px; width: parent.width - 24px;
+                            text: root.lang == "en" ? "paste the provider's key here" : "حط مفتاح المزوّد هنا";
+                            color: #ffffff59; font-size: 11.5px;
+                            horizontal-alignment: root.is-rtl ? right : left;
+                        }
+                        TextInput {
+                            x: 12px; y: 8px; width: parent.width - 24px; height: 18px;
+                            text <=> root.key-draft;
+                            input-type: password;
+                            color: root.ink; font-size: 12px; single-line: true;
+                            accepted => { root.keys_save(root.key-sel, root.key-draft); }
+                        }
+                    }
+                    // The actions: check, save, delete. Delete only where there is something to
+                    // delete.
+                    Rectangle {
+                        x: 20px; y: root.key-pop-fingerprint != "" ? 162px : 124px;
+                        width: 82px; height: 28px; border-radius: 14px;
+                        background: chk-area.pressed ? #ffffff26 : (chk-area.has-hover ? #ffffff1a : #ffffff10);
+                        border-width: 1px; border-color: chk-area.has-hover ? #ffffff3d : #ffffff26;
+                        Text {
+                            width: parent.width; height: parent.height;
+                            vertical-alignment: center; horizontal-alignment: center;
+                            text: root.lang == "en" ? "Check" : "تحقق"; color: root.ink; font-size: 10.5px;
+                        }
+                        chk-area := TouchArea { clicked => { root.keys_check(root.key-sel); } }
+                    }
+                    Rectangle {
+                        x: 110px; y: root.key-pop-fingerprint != "" ? 162px : 124px;
+                        width: 82px; height: 28px; border-radius: 14px;
+                        background: sav-area.pressed ? #ffffff26 : (sav-area.has-hover ? #ffffff1a : #ffffff1f);
+                        border-width: 1px; border-color: sav-area.has-hover ? #ffffff3d : #ffffff33;
+                        Text {
+                            width: parent.width; height: parent.height;
+                            vertical-alignment: center; horizontal-alignment: center;
+                            text: root.lang == "en" ? "Save" : "احفظ"; color: root.ink; font-size: 10.5px;
+                        }
+                        sav-area := TouchArea { clicked => { root.keys_save(root.key-sel, root.key-draft); } }
+                    }
+                    if root.key-pop-has-key : Rectangle {
+                        x: 200px; y: root.key-pop-fingerprint != "" ? 162px : 124px;
+                        width: 82px; height: 28px; border-radius: 14px;
+                        background: dls-area.pressed ? #e08b8b2e : (dls-area.has-hover ? #e08b8b1f : #ffffff08);
+                        border-width: 1px; border-color: dls-area.has-hover ? #e08b8b80 : #ffffff1f;
+                        Text {
+                            width: parent.width; height: parent.height;
+                            vertical-alignment: center; horizontal-alignment: center;
+                            text: root.lang == "en" ? "Delete" : "احذف"; color: #e0a0a0; font-size: 10.5px;
+                        }
+                        dls-area := TouchArea { clicked => { root.keys_delete(root.key-sel); } }
+                    }
+                    // What the engine said, in its own words.
+                    Text {
+                        x: 20px; y: root.key-pop-fingerprint != "" ? 198px : 160px;
+                        width: parent.width - 40px; height: 34px;
+                        text: root.key-status; color: root.dim; font-size: 10.5px;
+                        horizontal-alignment: root.is-rtl ? right : left;
+                        vertical-alignment: top; wrap: word-wrap;
+                    }
+                    // The models this provider lists, where a list exists. A provider with a
+                    // count and no list says so rather than opening onto nothing.
+                    Text {
+                        x: 20px; y: root.key-pop-fingerprint != "" ? 236px : 198px;
+                        width: parent.width - 40px;
+                        text: root.key-models-status; color: root.dim; font-size: 10.5px;
+                        horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                    }
+                    ScrollView {
+                        x: 20px; y: root.key-pop-fingerprint != "" ? 258px : 220px;
+                        width: parent.width - 40px; height: parent.height - (root.key-pop-fingerprint != "" ? 292px : 254px);
+                        VerticalLayout {
+                            spacing: 2px;
+                            width: parent.width;
+                            for m in root.key-models : Rectangle {
+                                height: 26px; width: parent.width;
+                                border-radius: 6px;
+                                background: mrow.has-hover ? #ffffff12 : transparent;
+                                Text {
+                                    x: 6px; y: 5px; width: parent.width - 12px;
+                                    text: m.label; color: root.ink; font-size: 11px;
+                                    horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                                }
+                                mrow := TouchArea {
+                                    clicked => { root.key-pick-model(m.label, m.provider, m.model, m.base); }
                                 }
                             }
                         }
                     }
                 }
-            }
-        }
-
-        // ---- the model capsule, on the chat screen only ----
-        if root.screen == 0 : Rectangle {
-            // The person's choice (14 December 2026, via main): top-left, on the
-            // header line, flush with the start of the conversation column.
-            x: root.col-x; y: 16px; width: 150px; height: 30px;
-            border-radius: 15px; background: #0c1016a8;
-            border-width: 1px; border-color: #ffffff26;
-            Text {
-                x: 10px; y: 7px; width: parent.width - 28px;
-                text: root.chosen-label; color: root.ink; font-size: 11px;
-                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
-            }
-            // The chevron is drawn, not a character: U+25BE and U+25B4 are not in the
-            // face this shell carries, so the capsule showed a tofu box beside the word -
-            // the same failure the old rail wrote down about U+2715 in its close button.
-            Path {
-                x: root.is-rtl ? parent.width - 22px : 10px; y: 11px; width: 12px; height: 8px;
-                viewbox-width: 12; viewbox-height: 8;
-                stroke: root.dim; stroke-width: 1.4px; fill: transparent;
-                commands: root.menu-open ? "M1 6 L6 1.5 L11 6" : "M1 2 L6 6.5 L11 2";
-            }
-            TouchArea { clicked => { root.menu-open = !root.menu-open; } }
-        }
-        if root.screen == 0 && root.menu-open : Rectangle {
-            x: root.col-x; y: 54px; width: 360px;
-            height: min(320px, 24px + root.model-rows.length * 44px);
-            border-radius: 14px; background: #0b0f15f2;
-            border-width: 1px; border-color: #ffffff26;
-            ScrollView {
-                x: 8px; y: 12px; width: parent.width - 16px; height: parent.height - 20px;
-                VerticalLayout {
-                    spacing: 4px;
-                    for row in root.model-rows : Rectangle {
-                        height: 40px;
-                        width: 340px;
-                        border-radius: 8px;
-                        background: (root.chosen-label == row.label
-                                     || (row.model != "" && root.chosen-model == row.model))
-                                    ? #ffffff1f : transparent;
-                        Text {
-                            x: 10px; y: 6px; width: parent.width - 20px;
-                            text: row.label; color: root.ink; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left;
-                        }
-                        Text {
-                            x: 10px; y: 22px; width: parent.width - 20px;
-                            text: row.sub; color: root.dim; font-size: 10px;
-                            horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
-                        }
-                        TouchArea {
-                            clicked => {
-                                root.pick_model(row.label, row.provider, row.model, row.base, row.kind);
-                                root.menu-open = false;
-                            }
-                        }
-                    }
+                // Outside the card: closes it. Declared before the card so the card sits on top.
+                TouchArea {
+                    clicked => { root.key-pop = false; }
                 }
             }
         }
 
-        // ---- the arena: the engine's own run, one card per contestant ----
-        // Ported from the build Amr approved on 14 December, not redrawn: the judge's
-        // panel at the left end of the content, one card per model running to its
-        // right, and the ask-the-models capsule at the foot. The frames are drawn
-        // before a run and after one, so the page has its shape either way; only what
-        // is inside them changes, and everything inside comes from the engine.
         if root.screen == 5 : Rectangle {
             x: 0; y: 0; width: parent.width; height: parent.height;
             background: transparent;
@@ -5838,6 +5707,32 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let ui_weak = ui.as_weak();
+        // Pressing a row opens its popup. Everything the popup shows comes from the store the
+        // engine filled, so the page never invents a provider's state or a fingerprint.
+        ui.on_keys_pop({
+            let ui_weak = ui.as_weak();
+            move |id: slint::SharedString| {
+                let id = id.to_string();
+                let (name, site, fingerprint, has_key) = match key_store().lock() {
+                    Ok(store) => match store.iter().find(|r| r.id == id) {
+                        Some(row) => (row.label.clone(), row.site.clone(),
+                                      row.fingerprint.clone(), row.has_key),
+                        None => (id.clone(), String::new(), String::new(), false),
+                    },
+                    Err(_) => (id.clone(), String::new(), String::new(), false),
+                };
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_key_sel(id.into());
+                    ui.set_key_draft("".into());
+                    ui.set_key_pop_name(name.into());
+                    ui.set_key_pop_site(site.into());
+                    ui.set_key_pop_fingerprint(fingerprint.into());
+                    ui.set_key_pop_has_key(has_key);
+                    ui.set_key_status("".into());
+                    ui.set_key_pop(true);
+                }
+            }
+        });
         // Replace: select the row, clear the draft, and say what saving will do. The old key
         // stays in the store until the new one is saved, so a person who changes their mind
         // has changed nothing.
