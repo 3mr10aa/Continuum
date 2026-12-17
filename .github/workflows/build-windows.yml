@@ -201,6 +201,12 @@ jobs:
             shell-slint/target
           key: check-${{ runner.os }}-${{ hashFiles('shell-slint/Cargo.lock') }}
 
+      - name: The libraries Slint's build script asks for
+        # cargo check does not link, but Slint's font stack still resolves fontconfig through
+        # pkg-config at build-script time, and a bare ubuntu runner has no fontconfig.pc. This
+        # was found by running the check rather than by guessing what Linux could give.
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libfontconfig-dev
+
       - name: The shell compiles
         working-directory: shell-slint
         run: |
