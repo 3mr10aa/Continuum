@@ -2429,5 +2429,8 @@ jobs:
             out/core-*.png
             out/chat-*.png
             out/arena-*.png
-          if-no-files-found: warn
+          # error, not warn: this step is the deliverable. A missing picture is a named gap
+          # and must not fail the run, but zero files means the installer was never built,
+          # and a step that reports success while uploading nothing reads as done.
+          if-no-files-found: error
           retention-days: 30
