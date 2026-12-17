@@ -91,15 +91,18 @@ class ModelCaller:
         url = base_url.rstrip("/") + path
         started = time.time()
         status, body, error = None, {}, None
+        request_body = {"model": model, "messages": messages, **sampling_for(messages)}
+        # One call can need more room than the chat default: a reviewer scoring seven answers, or a
+        # judge ranking eight, writes more than a chat turn and was being cut off mid-reply, which
+        # then read as a model that would not answer.
+        if max_tokens is not None:
+            request_body["max_tokens"] = int(max_tokens)
+        # The budget actually sent, recorded with the call. A run log that omits it cannot show
+        # that a truncated reply was a budget and not a model refusing to answer.
+        sent_max_tokens = request_body.get("max_tokens")
         try:
             with httpx.Client(timeout=self.timeout) as client:
-                body = {"model": model, "messages": messages, **sampling_for(messages)}
-                # One call can need more room than the chat default: a reviewer scoring seven
-                # answers, or a judge ranking eight, writes more than a chat turn and was being
-                # cut off mid-reply, which then read as a model that would not answer.
-                if max_tokens is not None:
-                    body["max_tokens"] = int(max_tokens)
-                response = client.post(url, headers=headers, json=body)
+                response = client.post(url, headers=headers, json=request_body)
                 status = response.status_code
                 try: body = response.json()
                 except Exception: body = {"raw": response.text[:400]}
@@ -152,6 +155,7 @@ class ModelCaller:
             "total_tokens": usage.get("total_tokens"),
             "error": error,
             "reply_chars": len(text or ""),
+            "max_tokens": sent_max_tokens,
         }
         self.runlog.append(record)
         if error:
