@@ -289,12 +289,23 @@ function Resolve-FeedUrl {
     Write-Note ("update: could not read the release list ({0}); falling back to the latest stable feed" -f $_.Exception.Message)
     return 'https://github.com/3mr10aa/Continuum/releases/latest/download/latest.json'
   }
+  # Which channel this copy is on. A stable build is offered stable releases only: a
+  # prerelease exists to be proved before anyone is offered it, and the moment a stable copy
+  # could see a prerelease feed that promise is worth nothing. A build whose own version
+  # carries a prerelease marker is on the other channel and sees them.
+  $running = ''
+  try {
+    $vt = Join-Path $AppDir 'version.txt'
+    if (Test-Path $vt) { $running = (Get-Content $vt -Raw).Trim() }
+  } catch { $running = '' }
+  $allowPrerelease = ($running -match '-')
   $best = $null
   $bestVersion = $null
   $newest = $null
   $newestVersion = $null
   foreach ($rel in @($rels)) {
     if ($rel.draft) { continue }
+    if ($rel.prerelease -and -not $allowPrerelease) { continue }
     if ($rel.tag_name -notmatch '^v(\d+)\.(\d+)\.(\d+)$') { continue }
     $v = [version]$rel.tag_name.Substring(1)
     if ($null -eq $newestVersion -or $v -gt $newestVersion) { $newestVersion = $v; $newest = $rel }

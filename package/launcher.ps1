@@ -362,83 +362,28 @@ New-Item -ItemType Directory -Force -Path $modelDir | Out-Null
 # launcher that disagrees with the registry the engine reads, and it would offer to download
 # 574 MB that is already there.
 $registryFile = Join-Path $data 'voice_models.json'
-$modelName = 'ggml-large-v3-turbo-q5_0-394221709cd5.bin'
-$modelFile = Join-Path $modelDir $modelName
-$modelUrl = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin'
-$modelSha = '394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2'
-$modelBytes = 574041195
+# The models ship inside the installer - Metro for Arabic, whisper tiny.en for English and the
+# multilingual tiny that decides between them - and data\voice_models.json names all three. This
+# used to download one 574 MB turbo model and overwrite the registry with a single entry naming
+# it, which on a machine missing one file would have replaced three engines with one and left the
+# routing looking healthy. It no longer writes the registry at all: if the files are not there,
+# the repair is the installer, and the app says so instead of quietly becoming a different app.
 function Test-VoiceReady {
   if (-not (Test-Path $registryFile)) { return $false }
   try { $reg = Get-Content $registryFile -Raw | ConvertFrom-Json } catch { return $false }
   foreach ($e in @($reg.models)) {
     if (-not $e -or -not $e.file) { continue }
     $p = Join-Path $data ([string]$e.file)
-    if (-not (Test-Path $p)) { continue }
-    if ($e.bytes -and ((Get-Item $p).Length -ne [int64]$e.bytes)) { continue }
-    return $true
+    if (-not (Test-Path $p)) { return $false }
+    if ($e.bytes -and ((Get-Item $p).Length -ne [int64]$e.bytes)) { return $false }
   }
-  return $false
+  return $true
 }
-if ((-not (Test-VoiceReady)) -and (-not (Test-Path $modelFile)) -and ($env:CONTINUUM_NO_MODEL -ne '1')) {
+if (-not (Test-VoiceReady)) {
   Write-Host ''
-  Write-Host 'Voice needs its speech model on this machine, and it is not here yet.' -ForegroundColor Yellow
-  Write-Host '  q5_0, 574 MB, one time, from Hugging Face (ggerganov/whisper.cpp).'
-  Write-Host '  It downloads with a progress line and is hash-checked before it is used.'
-  Write-Host '  Say no and the app still opens; Transcribe stays off until the file is there.'
-  # Default is N: nothing is downloaded unless a person presses Y here. A silent or
-  # absent answer after 10 seconds means skip, and the app opens with voice off.
-  # CONTINUUM_MODEL_DOWNLOAD=1 is the explicit switch for a scripted install.
-  #
-  # A launch from the shortcut has no console at all (Continuum.vbs starts this hidden), so
-  # there is nobody to answer a question and nothing to wait for: asking would only add ten
-  # seconds to every start until the model exists. The question is asked only where someone
-  # can actually see it - a launcher run from a terminal by hand.
-  $canAsk = $true
-  try { $null = [Console]::KeyAvailable } catch { $canAsk = $false }
-  $doDownload = ($env:CONTINUUM_MODEL_DOWNLOAD -eq '1')
-  if ((-not $doDownload) -and (-not $canAsk)) {
-    Write-Host 'No console to ask in, so the voice model is left for later. Transcribe stays off until it is there.'
-  }
-  if ((-not $doDownload) -and $canAsk) {
-    Write-Host 'Press Y to download now, N to skip. Nothing pressed for 10 seconds means skip.' -ForegroundColor Yellow
-    $countdown = 10
-    try {
-      while ($countdown -gt 0) {
-        Write-Host ("`r  {0,2}s   Y = download    N = skip   " -f $countdown) -NoNewline
-        if ([Console]::KeyAvailable) {
-          $k = [Console]::ReadKey($true)
-          if ($k.Key -eq [ConsoleKey]::Y) { $doDownload = $true; break }
-          if ($k.Key -eq [ConsoleKey]::N) { $doDownload = $false; break }
-        }
-        Start-Sleep -Milliseconds 1000
-        $countdown--
-      }
-    } catch { $doDownload = $false }
-    Write-Host ''
-  }
-  if ($doDownload) {
-    try {
-      Get-RemoteFile $modelUrl $modelFile $modelSha $modelBytes
-      Write-Host "Voice model in place: $modelFile"
-      # The same registry line the build writes, so a machine that downloaded it and a machine
-      # that was installed with it end up identical.
-      $line = [ordered]@{
-        models = @([ordered]@{
-          id = 'whisper-large-v3-turbo-q5_0'; label = 'Whisper large-v3-turbo q5_0'
-          backend = 'whisper-ggml'; file = ('../models/' + $modelName)
-          bytes = $modelBytes; sha256 = $modelSha; languages = @('ar', 'en')
-          note = 'Downloaded on this machine by the launcher.'
-        })
-      }
-      ($line | ConvertTo-Json -Depth 6) | Set-Content -Path $registryFile -Encoding utf8
-    } catch {
-      Write-Host ''
-      Write-Host "The voice model did not download: $($_.Exception.Message)" -ForegroundColor Red
-      Write-Host 'The app still opens. Transcribe stays off until the file is in place.' -ForegroundColor Yellow
-    }
-  } else {
-    Write-Host ("Skipped. Transcribe stays off until models\" + $modelName + ' is there.')
-  }
+  Write-Host 'The speech models are not where the registry says they are.' -ForegroundColor Yellow
+  Write-Host 'They ship inside the installer, so reinstalling Continuum puts them back.' -ForegroundColor Yellow
+  Write-Host 'The app still opens; Transcribe stays off until they are there.' -ForegroundColor Yellow
 }
 
 CloseSplash
