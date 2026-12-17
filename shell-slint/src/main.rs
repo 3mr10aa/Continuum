@@ -2581,7 +2581,12 @@ slint::slint! {
                             // Slint has no % operator: the column is Math.mod, and the row
                             // is the integer division that goes with it.
                             row: i / lay.ncols;
-                            col: Math.mod(i, lay.ncols);
+                            // In Arabic the grid fills from the right: the first provider sits on
+                            // the reading edge, and a row that is not full hangs there too. The
+                            // layout packs from the left whatever the direction, so the column is
+                            // mirrored for RTL rather than the order being reversed.
+                            col: root.is-rtl ? lay.ncols - 1 - Math.mod(i, lay.ncols)
+                                             : Math.mod(i, lay.ncols);
 
                             if row.has-mark : Image {
                                 x: root.is-rtl ? parent.width - 44px : 12px; y: 16px;
