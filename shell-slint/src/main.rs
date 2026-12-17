@@ -2357,13 +2357,19 @@ slint::slint! {
                 x: root.is-rtl ? root.col-x + root.col-w - 300px : root.col-x; y: 76px;
                 width: 300px; height: 34px; border-radius: 17px;
                 background: #0c1016a8; border-width: 1px; border-color: #ffffff26;
+                // This Slint has no placeholder on TextInput, so the hint is a Text drawn
+                // under the field and taken away the moment there is something to read.
+                if root.key-filter == "" : Text {
+                    x: 14px; y: 9px; width: parent.width - 28px;
+                    text: root.lang == "en" ? "Search the providers" : "دوّر على مزوّد";
+                    color: #ffffff59; font-size: 12px;
+                    horizontal-alignment: root.is-rtl ? right : left;
+                }
                 TextInput {
                     x: 14px; y: 8px; width: parent.width - 28px; height: 18px;
                     text <=> root.key-filter;
                     color: root.ink; font-size: 12px; single-line: true;
                     edited => { root.keys_filter(root.key-filter); }
-                    placeholder-text: root.lang == "en" ? "Search the providers" : "دوّر على مزوّد";
-                    placeholder-color: #ffffff59;
                 }
             }
 
@@ -2487,14 +2493,18 @@ slint::slint! {
                     x: 16px; y: 32px; width: parent.width / 2 - 32px; height: 36px;
                     border-radius: 18px; background: #0b0f15f2;
                     border-width: 1px; border-color: #ffffff26;
+                    if root.key-draft == "" : Text {
+                        x: 14px; y: 10px; width: parent.width - 28px;
+                        text: root.lang == "en" ? "paste the provider's key here" : "حط مفتاح المزوّد هنا";
+                        color: #ffffff59; font-size: 12px;
+                        horizontal-alignment: root.is-rtl ? right : left;
+                    }
                     TextInput {
                         x: 14px; y: 9px; width: parent.width - 28px; height: 18px;
                         text <=> root.key-draft;
                         input-type: password;
                         color: root.ink; font-size: 12px; single-line: true;
                         accepted => { root.keys_save(root.key-sel, root.key-draft); }
-                        placeholder-text: root.lang == "en" ? "paste the provider's key here" : "حط مفتاح المزوّد هنا";
-                        placeholder-color: #ffffff59;
                     }
                 }
                 Rectangle {
