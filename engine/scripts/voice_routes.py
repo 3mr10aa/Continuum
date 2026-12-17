@@ -22,6 +22,15 @@ import re
 import sys
 from pathlib import Path
 
+# Windows gives a process the ANSI code page on stdout, and this script prints Arabic: the
+# transcript it asserts is his own speech. Without this, every route passes and the report dies
+# on the print - cp1252 cannot encode a single letter of it.
+for stream in (sys.stdout, sys.stderr):
+    try:
+        stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
+
 APP = Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
 CLIPS = Path(sys.argv[2] if len(sys.argv) > 2 else "native/metro/references").resolve()
 sys.path.insert(0, str(APP))

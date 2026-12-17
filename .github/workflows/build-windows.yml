@@ -1426,6 +1426,9 @@ jobs:
           # real English clip, and never English on an Arabic one.
           $app = (Resolve-Path 'package').Path
           $env:CONTINUUM_PY = Join-Path $app 'py\python.exe'
+          # The script prints the Arabic transcript it asserts, and Windows hands a process the
+          # ANSI code page on stdout by default.
+          $env:PYTHONIOENCODING = 'utf-8'
           New-Item -ItemType Directory -Force -Path (Join-Path $app 'engine\scripts') | Out-Null
           Copy-Item 'engine\scripts\voice_routes.py' (Join-Path $app 'engine\scripts') -Force
           Push-Location (Join-Path $app 'engine')
