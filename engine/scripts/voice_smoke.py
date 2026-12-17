@@ -20,7 +20,10 @@ def main() -> int:
         if not p.exists():
             print(f"MISSING {p}")
             return 1
-    if model.stat().st_size < 100_000_000:
+    # A floor for "this is not a stub", not for "this is the model we shipped": the shipped
+    # identity is the sha256 the build pins, and a size floor of 100 MB silently said the
+    # 25 MB English model was too small to be a model. It is not; it is the model.
+    if model.stat().st_size < 1_000_000:
         print(f"MODEL TOO SMALL: {model} is {model.stat().st_size} bytes")
         return 1
     data = Path(tempfile.mkdtemp(prefix="voice-smoke-"))
