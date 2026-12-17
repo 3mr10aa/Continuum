@@ -94,6 +94,14 @@ def pick(entries: list[dict], language: str, settings) -> dict | None:
     """
     base = registry_path(settings).parent
     live = [e for e in entries if _present(e, base)]
+    # Which engine answers is a choice, not a discovery: whisper unless the machine was told
+    # otherwise, because a trial of a new engine must never be able to cost a person the voice
+    # that already works. CONTINUUM_VOICE_BACKEND=metro moves it; nothing else does.
+    prefer = str(getattr(settings, "voice_backend_preference", "")
+                 or os.environ.get("CONTINUUM_VOICE_BACKEND", "") or "whisper").strip().lower()
+    wanted = {"whisper": "whisper-ggml", "metro": "metro-onnx"}.get(prefer)
+    if wanted:
+        live = [e for e in live if (e.get("backend") or "") == wanted]
     if not live:
         return None
     lang = (language or "auto").lower()
@@ -154,12 +162,15 @@ def transcribe(audio_b64: str, language: str, settings) -> dict:
     # The backend is chosen by the entry, not by this module: the ladder is a
     # registry, and adding a model is adding a line to it.
     backend = entry.get("backend") or ""
-    if backend != "whisper-ggml":
+    if backend == "whisper-ggml":
+        text = _whisper_ggml(audio, entry, language, settings)
+    elif backend == "metro-onnx":
+        text = _metro_onnx(audio, entry, language, settings)
+    else:
         raise VoiceError(
             "no_backend",
             f"The installed model {entry.get('id')!r} uses a backend this engine does not have ({backend!r}).",
             status=503)
-    text = _whisper_ggml(audio, entry, language, settings)
     return {"text": text, "model": entry.get("id"), "backend": backend,
             "seconds": facts["seconds"], "language": language}
 
@@ -206,6 +217,55 @@ def _whisper_ggml(audio: bytes, entry: dict, language: str, settings) -> str:
         text = text_path.read_text(encoding="utf-8", errors="replace")
     # whisper.cpp pads its lines with spaces and drops a blank first line.
     return " ".join(line.strip() for line in text.splitlines() if line.strip()).strip()
+
+
+def _metro_onnx(audio: bytes, entry: dict, language: str, settings) -> str:
+    """Run the model through metro.exe and hand back its text.
+
+    metro is the local engine: one binary, the exported model beside it, and the piece
+    vocabulary it decodes with. It prints the transcript on stdout and everything else on
+    stderr, so a caller that gets an exit code of 0 and no text is told exactly that.
+    """
+    base = registry_path(settings).parent
+    model = (base / str(entry.get("file") or "")).resolve()
+    if not model.exists():
+        raise VoiceError("model_missing",
+                         f"The voice model file is not where the registry says it is: expected {model}.",
+                         status=503)
+    root = Path(getattr(settings, "voice_metro_path", Path("./voice/metro")))
+    if not root.is_absolute():
+        root = Path(getattr(settings, "data_dir", Path("./data"))).parent / root
+    binary = root / "metro.exe"
+    if not binary.exists():
+        raise VoiceError(
+            "backend_not_built",
+            f"The Metro binary is not in this build: expected {binary}.",
+            status=503)
+    pieces = root / "vocab_id_to_piece.tsv"
+    vocab = root / "bpe.vocab"
+    for need in (pieces, vocab):
+        if not need.exists():
+            raise VoiceError("backend_not_built",
+                             f"The Metro vocabulary is not in this build: expected {need}.",
+                             status=503)
+    with tempfile.TemporaryDirectory(prefix="continuum-metro-") as tmp:
+        wav = Path(tmp) / "in.wav"
+        wav.write_bytes(audio)
+        cmd = [str(binary), "--model", str(model), "--vocab", str(vocab),
+               "--pieces", str(pieces), "--audio", str(wav), "--text"]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, timeout=300)
+        except subprocess.TimeoutExpired:
+            raise VoiceError("backend_timeout", "The voice model did not finish in five minutes.", status=504)
+        if proc.returncode != 0:
+            tail = (proc.stderr or b"").decode("utf-8", "replace").strip().splitlines()[-3:]
+            raise VoiceError("backend_failed",
+                             "The voice model failed: " + (" / ".join(tail) or f"exit {proc.returncode}"),
+                             status=503)
+        text = (proc.stdout or b"").decode("utf-8", "replace").strip()
+    if not text:
+        raise VoiceError("backend_failed", "The voice model wrote no text.", status=503)
+    return text
 
 
 def describe(settings) -> dict:

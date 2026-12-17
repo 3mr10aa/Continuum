@@ -48,6 +48,9 @@ class Settings(BaseSettings):
     # Where the whisper.cpp executable sits. The installer puts it beside the app; a
     # build without it refuses voice with backend_not_built rather than failing silently.
     voice_binary_path: Path = Path("./voice/whisper-cli.exe")
+    # Where the Metro engine lives: metro.exe, onnxruntime.dll, the exported model and the
+    # piece vocabulary, all in one folder beside the app.
+    voice_metro_path: Path = Path("./voice/metro")
     # Empty means <data>/voice_models.json. Set it to put the list somewhere else.
     voice_registry_path: Path | None = None
     local_start_timeout_seconds: float = Field(default=180.0, gt=0, le=600)

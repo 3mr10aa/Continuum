@@ -1218,6 +1218,78 @@ jobs:
           )
           $lines | ForEach-Object { Write-Host $_; $_ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
 
+      - name: Metro goes into the payload - the binary, the runtime, the model and the vocab
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Metro ships beside whisper, not in place of it. Whisper stays the backend the app
+          # takes unless the machine is told otherwise (CONTINUUM_VOICE_BACKEND=metro), so a
+          # trial of this engine cannot cost anyone the voice that already works. The weights are
+          # 172 MB and are not in the repository: they come from the voice bundle release by
+          # hash, and a byte that differs is a failed build rather than a warning.
+          $want = [ordered]@{
+            'metro_fp16.onnx' = @{ bytes = 2766617;   sha256 = '956c95f5ae74c03448852e6a492fe14f8f61f7eea5585a029d19955a09bb5c2f' }
+            'metro_fp16.data' = @{ bytes = 169554448; sha256 = 'fdeb7845a2c146d3234680ed969abb0b69b97fcbc78695b555a2855c4f8a93cc' }
+          }
+          $metro = 'package/voice/metro'
+          New-Item -ItemType Directory -Force -Path $metro | Out-Null
+          $hdr = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $rel = Invoke-RestMethod -Headers $hdr -Uri 'https://api.github.com/repos/3mr10aa/Continuum/releases/tags/voice-bundle-0.4.2'
+          foreach ($name in $want.Keys) {
+            $asset = $rel.assets | Where-Object { $_.name -eq $name } | Select-Object -First 1
+            if (-not $asset) { throw "the voice bundle release has no $name" }
+            $dst = Join-Path $metro $name
+            $dl = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' }
+            Invoke-WebRequest -Uri $asset.url -Headers $dl -OutFile $dst -UseBasicParsing
+            $got = (Get-Item $dst).Length
+            if ($got -ne $want[$name].bytes) { throw "$name is $got bytes, pinned $($want[$name].bytes)" }
+            $h = (Get-FileHash $dst -Algorithm SHA256).Hash.ToLower()
+            if ($h -ne $want[$name].sha256) { throw "$name is sha256 $h, pinned $($want[$name].sha256)" }
+            Write-Host ("{0}: {1} bytes sha256 {2}" -f $name, $got, $h)
+          }
+          # The binary built and self-tested by the decoder step, and the runtime it loads.
+          $exe = Get-ChildItem -Recurse build-metro -Filter 'metro.exe' | Select-Object -First 1
+          if (-not $exe) { throw 'the decoder step produced no metro.exe' }
+          Copy-Item $exe.FullName (Join-Path $metro 'metro.exe') -Force
+          $ort = Join-Path $env:RUNNER_TEMP 'ort\runtimes\win-x64\native\onnxruntime.dll'
+          if (-not (Test-Path $ort)) { throw 'onnxruntime.dll is not where the decoder step unpacked it' }
+          Copy-Item $ort (Join-Path $metro 'onnxruntime.dll') -Force
+          Copy-Item 'native/metro/vocab_id_to_piece.tsv' (Join-Path $metro 'vocab_id_to_piece.tsv') -Force
+          Copy-Item 'native/metro/bpe.vocab' (Join-Path $metro 'bpe.vocab') -Force
+
+          # The registry gains a second entry and keeps whisper first, because the ladder reads
+          # top to bottom and whisper is what the app uses.
+          $regPath = 'package/data/voice_models.json'
+          $reg = Get-Content $regPath -Raw | ConvertFrom-Json
+          $models = @($reg.models)
+          $models += [pscustomobject][ordered]@{
+            id        = 'metro-fp16'
+            label     = 'Metro ASR small fp16'
+            backend   = 'metro-onnx'
+            file      = '../voice/metro/metro_fp16.onnx'
+            bytes     = $want['metro_fp16.onnx'].bytes
+            sha256    = $want['metro_fp16.onnx'].sha256
+            languages = @('ar','en')
+            note      = 'Local engine, greedy CTC, no language model. Behind CONTINUUM_VOICE_BACKEND=metro while it is being tried.'
+          }
+          ([ordered]@{ models = $models } | ConvertTo-Json -Depth 6) | Set-Content -Path $regPath -Encoding utf8
+
+          # The binary has to run here, and print text here, or the trial is a file rather than
+          # an engine. This is the same five clips the decoder's own gate uses, through the
+          # payload's copy, with the payload's model.
+          $clip = Get-ChildItem native/metro/references -Filter 'audio-6e3f509d-84330a93.wav' | Select-Object -First 1
+          $said = (& (Join-Path $metro 'metro.exe') --model (Join-Path $metro 'metro_fp16.onnx') `
+                   --vocab (Join-Path $metro 'bpe.vocab') --pieces (Join-Path $metro 'vocab_id_to_piece.tsv') `
+                   --audio $clip.FullName --text) 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) { throw "metro did not decode in the payload: $($said.Trim())" }
+          $said = $said.Trim()
+          if ($said -notmatch 'شيج') { throw "metro decoded, but not the text the reference holds: $said" }
+          $msize = [math]::Round((Get-ChildItem $metro -File | Measure-Object Length -Sum).Sum / 1MB, 1)
+          $lines = @(
+            "metro: $msize MB in the payload, whisper still the default backend",
+            "metro decoded the reference clip in the payload: $said"
+          )
+          $lines | ForEach-Object { Write-Host $_; $_ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+
       - name: CHECK 6 - the voice path, driven from a file instead of the microphone
         run: |
           $ErrorActionPreference = 'Stop'
