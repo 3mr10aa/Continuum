@@ -105,6 +105,15 @@ found, in summary, so this file does not read as if the shipped side were empty:
 The full table, package by package with version and copyright line, is attached to the installer
 lane's report and lands here next.
 
+## F1. Provider marks on the keys page
+
+The keys page draws each provider's own mark. The files came from **models.dev**, sent as a package
+of 349 SVGs on 17 December 2026, and they are the providers' own marks: trademarks of their owners,
+not licensed assets. No licence is claimed for them and they are not described as open or free to
+reuse. Where a provider has no usable mark - 104 of them - the page draws the provider's initial on a
+colour derived from its id, and `shell-slint/assets/providers/SOURCES.json` names every one of them
+and every file that was rejected with the reason.
+
 ## F2. The geometry kernel shipped in the payload
 
 Sculta, the pure-Rust polyhedral modeller behind «اعمل سوليد», is a separate program rather than a
