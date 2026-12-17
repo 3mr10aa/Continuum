@@ -1602,14 +1602,22 @@ slint::slint! {
                 // card - sit on the middle line rather than at the reading edge.
                 alignment: center;
 
-                // The identity block, at the top of the column: the product's own mark, its
-                // name, the family under it, then the version. The mark is the same file the
-                // title bar carries, so there is one mark on this page and nothing imitates it.
+                // The page is composed in four bands down the column, and the spaces between
+                // them are equal, so the page has a rhythm instead of a card parked in the
+                // middle of an empty window. There is no bordered card anywhere on it.
+                Rectangle { vertical-stretch: 1; }
+
+                // The identity: the product's own mark at size, its name, the family under it,
+                // and the version as the quiet line that says which build this is.
                 Rectangle {
-                    width: parent.width; height: 72px;
+                    width: parent.width; height: 104px;
+                    y: root.about-in ? 0px : 12px;
+                    opacity: root.about-in ? 1.0 : 0.0;
+                    animate y { duration: 320ms; easing: ease-out; }
+                    animate opacity { duration: 320ms; easing: ease-out; }
                     Image {
-                        x: (parent.width - 72px) / 2;
-                        width: 72px; height: 72px;
+                        x: (parent.width - 104px) / 2;
+                        width: 104px; height: 104px;
                         source: @image-url("../icon-c.png");
                         image-fit: contain;
                     }
@@ -1617,28 +1625,29 @@ slint::slint! {
                 Text {
                     width: parent.width;
                     text: root.lang == "en" ? "Continuum" : "كونتينيوم";
-                    color: root.ink; font-size: 22px; font-weight: 600;
+                    color: root.ink; font-size: 30px; font-weight: 600;
                     horizontal-alignment: center;
                 }
                 Text {
                     width: parent.width;
                     text: "Continuum Family";
-                    color: root.dim; font-size: 12.5px; horizontal-alignment: center;
+                    color: root.ink; font-size: 14px;
+                    horizontal-alignment: center;
                 }
+                Rectangle { height: 6px; }
                 Text {
                     width: parent.width;
                     text: root.about-version;
                     color: root.dim; font-size: 12px; horizontal-alignment: center;
                 }
-                // The layout's own alignment does not centre a fixed-width child here: the
-                // frame step measured the control flush to the left edge while this said
-                // centre. So the wrapper takes the width and the control is placed by
-                // arithmetic, which is a thing a picture can prove.
+                Rectangle { height: 10px; }
+                // The update control, placed by arithmetic: a fixed-width child is not centred
+                // by this layout's own alignment, and the frame measured that once.
                 Rectangle {
-                    width: parent.width; height: 32px;
+                    width: parent.width; height: 34px;
                     Rectangle {
-                    x: (parent.width - 170px) / 2;
-                    width: 170px; height: 32px; border-radius: 10px;
+                    x: (parent.width - 180px) / 2;
+                    width: 180px; height: 34px; border-radius: 10px;
                     background: touch.pressed ? #ffffff24 : (touch.has-hover ? #ffffff1a : #ffffff12);
                     border-width: 1px; border-color: touch.has-hover ? #ffffff3d : #ffffff1f;
                     animate background { duration: 120ms; }
@@ -1656,113 +1665,78 @@ slint::slint! {
                     horizontal-alignment: center; wrap: word-wrap;
                 }
 
-                // The room between the app and the person is a spacer that takes what is left,
-                // so the developer block sits at the bottom of the page however tall it is.
                 Rectangle { vertical-stretch: 1; }
 
-                // ---- the card ----
-                // The motto and the four destinations, and nothing else: the mark and the name
-                // belong to the block above, so the page says each of them once.
-                Rectangle {
-                    width: parent.width; height: 210px;
+                // The motto, as the page's own statement rather than a line inside a box: his
+                // sentence at size, and the English that carries it underneath.
+                Text {
+                    width: parent.width;
+                    text: "«سر حلاوتها في بساطتها»";
+                    color: root.ink; font-size: 20px;
+                    horizontal-alignment: center; wrap: word-wrap;
+                }
+                Rectangle { height: 8px; }
+                Text {
+                    width: parent.width;
+                    text: "The secret of its sweetness is its simplicity.";
+                    color: root.dim; font-size: 12.5px;
+                    horizontal-alignment: center; wrap: word-wrap;
+                }
+
+                Rectangle { vertical-stretch: 1; }
+
+                // The four destinations, on the page rather than in a container, at the width
+                // of the motto above them.
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: center;
                     Rectangle {
-                    x: (parent.width - 470px) / 2;
-                    width: 470px; height: 210px;
-                    border-radius: 16px;
-                    background: #0c1016a8;
-                    border-width: 1px; border-color: #ffffff1f;
-                    // It arrives: clear and 14px low, then rises and settles.
-                    y: root.about-in ? 0px : 14px;
-                    opacity: root.about-in ? 1.0 : 0.0;
-                    animate y { duration: 300ms; easing: ease-out; }
-                    animate opacity { duration: 300ms; easing: ease-out; }
-
-                    VerticalLayout {
-                        padding: 22px;
-                        spacing: 10px;
-                        alignment: center;
-
-                        // The motto, in his words and then in the English that carries them.
-                        // Both are shown in both languages: the Arabic line is his sentence,
-                        // not a translation of it.
+                        width: 112px; height: 34px; border-radius: 10px;
+                        background: inf.pressed ? #ffffff26 : (inf.has-hover ? #ffffff1a : #ffffff0d);
+                        border-width: 1px; border-color: inf.has-hover ? #ffffff3d : #ffffff1f;
+                        animate background { duration: 120ms; }
                         Text {
-                            width: parent.width;
-                            text: "«سر حلاوتها في بساطتها»";
-                            color: root.ink; font-size: 13px;
-                            horizontal-alignment: center; wrap: word-wrap;
+                            width: parent.width; height: parent.height; vertical-alignment: center;
+                            text: "Infinity"; color: root.ink; font-size: 12px; horizontal-alignment: center;
                         }
-                        Text {
-                            width: parent.width;
-                            text: "The secret of its sweetness is its simplicity.";
-                            color: root.dim; font-size: 11.5px;
-                            horizontal-alignment: center; wrap: word-wrap;
-                        }
-
-                        Rectangle { height: 6px; }
-
-                        // The four destinations, inside the card's inner width with space under
-                        // them: four at 100px and three 8px gaps is 424 in a 426 inner width.
-                        HorizontalLayout {
-                            spacing: 8px;
-                            alignment: center;
-                            Rectangle {
-                                width: 100px; height: 30px; border-radius: 9px;
-                                background: inf.pressed ? #ffffff26 : (inf.has-hover ? #ffffff1a : #ffffff10);
-                                border-width: 1px; border-color: inf.has-hover ? #ffffff3d : #ffffff1f;
-                                animate background { duration: 120ms; }
-                                Text {
-                                    width: parent.width; height: parent.height; vertical-alignment: center;
-                                    text: "Infinity"; color: root.ink; font-size: 11.5px; horizontal-alignment: center;
-                                }
-                                inf := TouchArea { clicked => { root.open_link("https://github.com/3mr10aa/Infinity_Share"); } }
-                            }
-                            Rectangle {
-                                width: 100px; height: 30px; border-radius: 9px;
-                                background: tp.pressed ? #ffffff26 : (tp.has-hover ? #ffffff1a : #ffffff10);
-                                border-width: 1px; border-color: tp.has-hover ? #ffffff3d : #ffffff1f;
-                                animate background { duration: 120ms; }
-                                Text {
-                                    width: parent.width; height: parent.height; vertical-alignment: center;
-                                    text: "Tool Pro"; color: root.ink; font-size: 11.5px; horizontal-alignment: center;
-                                }
-                                tp := TouchArea { clicked => { root.open_link("https://github.com/3mr10aa/Tool-Pro"); } }
-                            }
-                            Rectangle {
-                                width: 100px; height: 30px; border-radius: 9px;
-                                background: gh.pressed ? #ffffff26 : (gh.has-hover ? #ffffff1a : #ffffff10);
-                                border-width: 1px; border-color: gh.has-hover ? #ffffff3d : #ffffff1f;
-                                animate background { duration: 120ms; }
-                                Text {
-                                    width: parent.width; height: parent.height; vertical-alignment: center;
-                                    text: "GitHub"; color: root.ink; font-size: 11.5px; horizontal-alignment: center;
-                                }
-                                gh := TouchArea { clicked => { root.open_link("https://github.com/3mr10aa"); } }
-                            }
-                            Rectangle {
-                                width: 100px; height: 30px; border-radius: 9px;
-                                background: em.pressed ? #ffffff26 : (em.has-hover ? #ffffff1a : #ffffff10);
-                                border-width: 1px; border-color: em.has-hover ? #ffffff3d : #ffffff1f;
-                                animate background { duration: 120ms; }
-                                Text {
-                                    width: parent.width; height: parent.height; vertical-alignment: center;
-                                    text: root.lang == "en" ? "Email" : "إيميل"; color: root.ink; font-size: 11.5px; horizontal-alignment: center;
-                                }
-                                em := TouchArea { clicked => { root.open_link("mailto:3mr10aa@gmail.com"); } }
-                            }
-                        }
+                        inf := TouchArea { clicked => { root.open_link("https://github.com/3mr10aa/Infinity_Share"); } }
                     }
+                    Rectangle {
+                        width: 112px; height: 34px; border-radius: 10px;
+                        background: tp.pressed ? #ffffff26 : (tp.has-hover ? #ffffff1a : #ffffff0d);
+                        border-width: 1px; border-color: tp.has-hover ? #ffffff3d : #ffffff1f;
+                        animate background { duration: 120ms; }
+                        Text {
+                            width: parent.width; height: parent.height; vertical-alignment: center;
+                            text: "Tool Pro"; color: root.ink; font-size: 12px; horizontal-alignment: center;
+                        }
+                        tp := TouchArea { clicked => { root.open_link("https://github.com/3mr10aa/Tool-Pro"); } }
+                    }
+                    Rectangle {
+                        width: 112px; height: 34px; border-radius: 10px;
+                        background: gh.pressed ? #ffffff26 : (gh.has-hover ? #ffffff1a : #ffffff0d);
+                        border-width: 1px; border-color: gh.has-hover ? #ffffff3d : #ffffff1f;
+                        animate background { duration: 120ms; }
+                        Text {
+                            width: parent.width; height: parent.height; vertical-alignment: center;
+                            text: "GitHub"; color: root.ink; font-size: 12px; horizontal-alignment: center;
+                        }
+                        gh := TouchArea { clicked => { root.open_link("https://github.com/3mr10aa"); } }
+                    }
+                    Rectangle {
+                        width: 112px; height: 34px; border-radius: 10px;
+                        background: em.pressed ? #ffffff26 : (em.has-hover ? #ffffff1a : #ffffff0d);
+                        border-width: 1px; border-color: em.has-hover ? #ffffff3d : #ffffff1f;
+                        animate background { duration: 120ms; }
+                        Text {
+                            width: parent.width; height: parent.height; vertical-alignment: center;
+                            text: root.lang == "en" ? "Email" : "إيميل"; color: root.ink; font-size: 12px; horizontal-alignment: center;
+                        }
+                        em := TouchArea { clicked => { root.open_link("mailto:3mr10aa@gmail.com"); } }
                     }
                 }
-                // The other half of the room, so the card sits in the middle of what the
-                // header leaves rather than being pushed to the bottom of the page.
+
                 Rectangle { vertical-stretch: 1; }
-
-                // The page ends with a rule rather than with the card, so the column has a
-                // bottom the way it has a top.
-                Rectangle {
-                    width: parent.width; height: 1px;
-                    background: #ffffff14;
-                }
             }
         }
 
