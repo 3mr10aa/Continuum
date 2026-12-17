@@ -2622,7 +2622,18 @@ slint::slint! {
                 // three actions. Pressing the dimmed area outside it closes it.
                 Rectangle {
                     x: (parent.width - 460px) / 2; y: (parent.height - 420px) / 2;
-                    width: 460px; height: min(420px, parent.height - 40px);
+                    width: 460px;
+                    // The bands are computed from what is actually there, not reserved for a
+                    // value that may be absent: a fixed 420 with absolute rows left a band of
+                    // nothing between the key field and the list whenever a line was missing.
+                    property <length> y-fp: 76px;
+                    property <length> y-field: root.key-pop-fingerprint != "" ? 116px : 76px;
+                    property <length> y-act: y-field + 42px;
+                    property <length> y-note: y-act + 36px;
+                    property <length> y-count: root.key-status != "" ? y-note + 34px : y-act + 34px;
+                    property <length> y-search: y-count + 24px;
+                    property <length> y-list: y-search + 36px;
+                    height: min(parent.height - 40px, y-list + 176px);
                     border-radius: 14px;
                     background: #0e131b;
                     border-width: 1px; border-color: #ffffff26;
@@ -2649,7 +2660,7 @@ slint::slint! {
                     // The masked fingerprint of the stored key. No copy control: there is
                     // nothing here to copy, and the key itself never comes back.
                     if root.key-pop-fingerprint != "" : Rectangle {
-                        x: 20px; y: 80px; width: parent.width - 40px; height: 28px;
+                        x: 20px; y: y-fp; width: parent.width - 40px; height: 28px;
                         border-radius: 8px; background: #ffffff08;
                         border-width: 1px; border-color: #ffffff1f;
                         Rectangle {
@@ -2670,8 +2681,7 @@ slint::slint! {
                     }
                     // The key field.
                     Rectangle {
-                        x: 20px; y: root.key-pop-fingerprint != "" ? 118px : 80px;
-                        width: parent.width - 40px; height: 34px;
+                        x: 20px; y: y-field; width: parent.width - 40px; height: 34px;
                         border-radius: 10px; background: #0b0f15f2;
                         border-width: 1px; border-color: #ffffff26;
                         if root.key-draft == "" : Text {
@@ -2700,8 +2710,7 @@ slint::slint! {
                     // is. Two equal buttons made the person choose a verb before they had a key.
                     Rectangle {
                         x: root.is-rtl ? parent.width - 102px : 20px;
-                        y: root.key-pop-fingerprint != "" ? 148px : 110px;
-                        width: 82px; height: 28px; border-radius: 14px;
+                        y: y-act; width: 82px; height: 28px; border-radius: 14px;
                         background: pri-area.pressed ? #ffffff26 : (pri-area.has-hover ? #ffffff1a : #ffffff1f);
                         border-width: 1px; border-color: pri-area.has-hover ? #ffffff3d : #ffffff33;
                         Text {
@@ -2724,8 +2733,7 @@ slint::slint! {
                     }
                     if root.key-pop-has-key : Rectangle {
                         x: root.is-rtl ? parent.width - 182px : 110px;
-                        y: root.key-pop-fingerprint != "" ? 148px : 110px;
-                        width: 72px; height: 28px; border-radius: 14px;
+                        y: y-act; width: 72px; height: 28px; border-radius: 14px;
                         background: dls-area.pressed ? #e08b8b2e : (dls-area.has-hover ? #e08b8b1f : #ffffff08);
                         border-width: 1px; border-color: dls-area.has-hover ? #e08b8b80 : #ffffff1f;
                         Text {
@@ -2739,8 +2747,7 @@ slint::slint! {
                     // key that has never been checked is shown by its fingerprint, not by a
                     // sentence underneath it.
                     if root.key-status != "" : Text {
-                        x: 20px; y: root.key-pop-fingerprint != "" ? 200px : 162px;
-                        width: parent.width - 40px; height: 30px;
+                        x: 20px; y: y-note; width: parent.width - 40px; height: 30px;
                         text: root.key-status; color: root.dim; font-size: 10.5px;
                         horizontal-alignment: root.is-rtl ? right : left;
                         vertical-alignment: top; wrap: word-wrap;
@@ -2748,8 +2755,7 @@ slint::slint! {
                     // Deleting asks once, here, naming the provider and saying it is permanent -
                     // not a dialog on top of a dialog.
                     if root.key-pop-confirm-del : Rectangle {
-                        x: 20px; y: root.key-pop-fingerprint != "" ? 236px : 198px;
-                        width: parent.width - 40px; height: 34px; border-radius: 10px;
+                        x: 20px; y: y-note; width: parent.width - 40px; height: 34px; border-radius: 10px;
                         background: #e08b8b1f; border-width: 1px; border-color: #e08b8b80;
                         Text {
                             x: 10px; y: 9px; width: parent.width - 140px;
@@ -2788,15 +2794,13 @@ slint::slint! {
                     // The count and the master tick, in one line: the count is doing work here
                     // rather than sitting in a row of its own.
                     if root.key-models-status != "" : Text {
-                        x: 20px; y: root.key-pop-fingerprint != "" ? 220px : 182px;
-                        width: parent.width - 40px;
+                        x: 20px; y: y-count; width: parent.width - 40px;
                         text: root.key-models-status; color: root.dim; font-size: 10.5px;
                         horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                     }
                     // A search over the models, because 1,463 rows with no way in is a wall.
                     Rectangle {
-                        x: 20px; y: root.key-pop-fingerprint != "" ? 238px : 200px;
-                        width: parent.width - 40px; height: 28px; border-radius: 8px;
+                        x: 20px; y: y-search; width: parent.width - 40px; height: 28px; border-radius: 8px;
                         background: #0b0f15f2; border-width: 1px; border-color: #ffffff26;
                         if root.key-model-filter == "" : Text {
                             x: 10px; y: 6px; width: parent.width - 20px;
@@ -2812,8 +2816,7 @@ slint::slint! {
                         }
                     }
                     ScrollView {
-                        x: 20px; y: root.key-pop-fingerprint != "" ? 272px : 234px;
-                        width: parent.width - 40px; height: parent.height - (root.key-pop-fingerprint != "" ? 304px : 266px);
+                        x: 20px; y: y-list; width: parent.width - 40px; height: parent.height - y-list - 16px;
                         VerticalLayout {
                             spacing: 2px;
                             width: parent.width;

@@ -701,13 +701,17 @@ class ApiApp:
                 seen_ids = set()
                 for item in rows or []:
                     name = item.get("id") if isinstance(item, dict) else item
-                    if isinstance(name, str) and name and name not in seen_ids:
+                    # Compared on the trimmed, case-folded id: a provider that lists
+                    # "aimlapi/x" and "aimlapi/X " is listing the same model twice, and a
+                    # picker that shows it twice is noise however the bytes differ.
+                    seen_key = name.strip().casefold() if isinstance(name, str) else ""
+                    if isinstance(name, str) and name.strip() and seen_key not in seen_ids:
                         # A provider may list the same id more than once - aimlapi does, three
                         # times for one deepseek entry. A picker that shows the same model three
                         # times is noise, so the list is deduplicated here, keeping the first
                         # occurrence. The count then matches what the list holds.
-                        seen_ids.add(name)
-                        models.append({"id": name})
+                        seen_ids.add(seen_key)
+                        models.append({"id": name.strip()})
                 models.sort(key=lambda m: m["id"])
                 out["models"] = models
                 if not models:
