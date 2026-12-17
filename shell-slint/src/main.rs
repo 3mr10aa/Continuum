@@ -2469,7 +2469,12 @@ slint::slint! {
                         // The controls span: three buttons and two gaps, or one button when the
                         // store holds no key for this provider.
                         property <length> ctrl-w: row.has-key ? (btn-w + swap-w + del-w + 16px) : swap-w;
-                        property <length> ctrl-x: parent.width - 12px - ctrl-w;
+                        // The cluster hangs from the reading edge, not from the row's far end:
+                        // mark, name, value and controls sit together and the rest of the row is
+                        // empty. Anchoring the controls to the row's trailing edge is what put
+                        // a band of nothing between a provider and the things you can do to it.
+                        property <length> ctrl-a: 52px + name-w + 14px + fp-w + 14px;
+                        property <length> ctrl-x: ctrl-a;
 
                         // The provider's own mark, from the files this payload ships. A provider
                         // with no usable file keeps its letter on its own colour.
@@ -2550,7 +2555,7 @@ slint::slint! {
                         // "replace" and "delete" on an empty row are two controls that can only
                         // answer that there is nothing there.
                         if row.has-key : Rectangle {
-                            x: root.is-rtl ? parent.width - 12px - btn-w : ctrl-x;
+                            x: root.is-rtl ? parent.width - ctrl-a - btn-w : ctrl-x;
                             y: 17px; width: btn-w; height: 26px; border-radius: 13px;
                             background: test-area.pressed ? #ffffff26 : (test-area.has-hover ? #ffffff1a : #ffffff10);
                             border-width: 1px; border-color: test-area.has-hover ? #ffffff3d : #ffffff26;
@@ -2567,8 +2572,14 @@ slint::slint! {
                         // Replace: it selects the row and puts the paste field in reach, which is
                         // the one thing a person needs before a new key can go in.
                         Rectangle {
-                            x: root.is-rtl ? parent.width - 12px - ctrl-w + btn-w + 8px
-                                           : ctrl-x + (row.has-key ? btn-w + 8px : 0px);
+                            // With a key: the middle of three, at one button's distance from
+                            // the trailing edge. Without: the only control, so it sits on the
+                            // trailing edge itself - the earlier version kept the middle-button
+                            // offset and pushed it half outside the row.
+                            x: root.is-rtl
+                                ? (row.has-key ? parent.width - ctrl-a - btn-w - 8px - swap-w
+                                               : parent.width - ctrl-a - swap-w)
+                                : (row.has-key ? ctrl-x + btn-w + 8px : ctrl-x);
                             y: 17px; width: swap-w; height: 26px; border-radius: 13px;
                             background: swap-area.pressed ? #ffffff26 : (swap-area.has-hover ? #ffffff1a : #ffffff10);
                             border-width: 1px; border-color: swap-area.has-hover ? #ffffff3d : #ffffff26;
@@ -2586,7 +2597,10 @@ slint::slint! {
                             }
                         }
                         if row.has-key : Rectangle {
-                            x: root.is-rtl ? parent.width - 12px - del-w : ctrl-x + btn-w + swap-w + 16px;
+                            // The far end of the cluster from the check button. In RTL the
+                            // cluster runs right to left, so the far end is the left edge; the
+                            // earlier expression put delete on top of check.
+                            x: root.is-rtl ? parent.width - ctrl-a - ctrl-w : ctrl-x + btn-w + swap-w + 16px;
                             y: 17px; width: del-w; height: 26px; border-radius: 13px;
                             background: del-area.pressed ? #e08b8b2e : (del-area.has-hover ? #e08b8b1f : #ffffff08);
                             border-width: 1px; border-color: del-area.has-hover ? #e08b8b80 : #ffffff1f;
@@ -2603,8 +2617,8 @@ slint::slint! {
                         // Selecting the row (for the models panel below) is the name block, not
                         // the whole row: the controls sit above this area's edge.
                         TouchArea {
-                            x: root.is-rtl ? ctrl-x : 0px; y: 0;
-                            width: ctrl-x; height: parent.height;
+                            x: root.is-rtl ? ctrl-x + ctrl-w : 0px; y: 0;
+                            width: root.is-rtl ? parent.width - ctrl-x - ctrl-w : ctrl-x; height: parent.height;
                             clicked => { root.key-sel = row.id; root.keys_models_load(row.id); }
                         }
                     }
