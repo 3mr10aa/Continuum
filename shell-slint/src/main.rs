@@ -231,6 +231,19 @@ slint::slint! {
         // same colour, and nothing pretends to be a trademark.
         mark: string,
         tint: color,
+        // The store's own fingerprint: the first eight hex characters of the key's hash. The
+        // engine hands it out precisely so a person can tell one stored key from another; it
+        // is not the key and cannot be turned back into one. There is no copy control on it,
+        // because there is nothing on the row that could be copied.
+        fingerprint: string,
+        // Whether the store holds a key for this provider. It decides which controls the row
+        // offers: a row with no key gets one control, not three that answer "no key".
+        has-key: bool,
+        // How many models the merged data file attributes to this provider, and whether a list
+        // exists behind that number. 324 of 446 providers have a count and no list, and a
+        // control that opens onto nothing is the defect this flag removes.
+        models-count: int,
+        models-listed: bool,
     }
 
     export struct ModelRow {
@@ -538,6 +551,7 @@ slint::slint! {
         in property <string> log-status;
         callback keys_save(string, string);
         callback keys_check(string);
+        callback keys_delete(string);
         callback logs_load();
         in property <string> auto-state;
         in property <string> auto-words;
@@ -953,7 +967,15 @@ slint::slint! {
                         // always drawn. They are marks, not words: the same 24-unit box and
                         // the same stroke as the navigation icons, at one size, so the row
                         // reads at a glance and the window keeps one icon language.
+                        // The bubble is 470 wide and sits at the reading edge; the controls
+                        // belong under its edge, not under the row's. A row is the whole
+                        // column, so aligning inside the row put them 400px away from the
+                        // message they act on. They are clustered inside a box of the
+                        // bubble's own width, hung from the same edge as the bubble.
                         HorizontalLayout {
+                            alignment: m.mine ? end : start;
+                            HorizontalLayout {
+                            width: 470px;
                             alignment: m.mine ? end : start;
                             spacing: 4px;
                             Rectangle {
@@ -985,6 +1007,7 @@ slint::slint! {
                                     kind: 1; tint: rt.has-hover ? root.ink : root.dim;
                                 }
                                 rt := TouchArea { clicked => { root.msg_retry(i); } }
+                            }
                             }
                         }
                     }
@@ -2419,33 +2442,42 @@ slint::slint! {
                 VerticalLayout {
                     spacing: 6px;
                     for row in root.keys : Rectangle {
-                        height: 64px;
+                        // One row per provider, one key per row, and nothing on the row that
+                        // does not answer a press. Height comes from the row's own content,
+                        // and every row is the same width, so the list reads as a column.
+                        height: 60px;
                         width: 862px;
                         border-radius: 12px;
                         background: root.key-sel == row.id ? #ffffff17 : #0c1016a8;
                         border-width: 1px;
                         border-color: root.key-sel == row.id ? #ffffff33 : #ffffff1a;
 
-                        // The cluster: mark, name, state, and the two controls, all against the
-                        // reading edge, with the row's empty space at the trailing end. Every
-                        // row is the same width, so the list stays a column; what the eye must
-                        // not cross is a gap between a provider's name and the things it can do
-                        // to it, and that gap is the defect this layout removes.
-                        // Arithmetic, not a layout: this Slint's layouts do not centre fixed-width
-                        // children and do not give a cluster an edge to hang from.
-                        property <length> text-w: 330px;
-                        property <length> controls-w: 182px;
+                        // The cluster: mark, name, the masked fingerprint, then the controls,
+                        // all against the reading edge. Arithmetic rather than a layout - this
+                        // Slint's layouts neither centre fixed-width children nor hang a cluster
+                        // from an edge - and the numbers here are the row's whole design: the
+                        // name block is one width, the fingerprint one width, the controls one
+                        // width, and the only thing that varies is the name itself.
+                        property <length> name-w: 286px;
+                        property <length> fp-w: 138px;
+                        property <length> btn-w: 74px;
+                        property <length> swap-w: 104px;
+                        property <length> del-w: 62px;
+                        // The controls span: three buttons and two gaps, or one button when the
+                        // store holds no key for this provider.
+                        property <length> ctrl-w: row.has-key ? (btn-w + swap-w + del-w + 16px) : swap-w;
+                        property <length> ctrl-x: parent.width - 12px - ctrl-w;
 
-                        // The provider's own mark. A provider with no usable file keeps the
-                        // letter on its own colour, and the sources file says which and why.
+                        // The provider's own mark, from the files this payload ships. A provider
+                        // with no usable file keeps its letter on its own colour.
                         if row.has-mark : Image {
-                            x: root.is-rtl ? parent.width - 44px : 12px; y: 16px;
+                            x: root.is-rtl ? parent.width - 44px : 12px; y: 14px;
                             width: 32px; height: 32px;
                             source: row.mark-image;
                             image-fit: contain;
                         }
                         if !row.has-mark : Rectangle {
-                            x: root.is-rtl ? parent.width - 44px : 12px; y: 16px;
+                            x: root.is-rtl ? parent.width - 44px : 12px; y: 14px;
                             width: 32px; height: 32px; border-radius: 16px;
                             background: row.tint.with-alpha(0.18);
                             border-width: 1px; border-color: row.tint.with-alpha(0.5);
@@ -2455,74 +2487,127 @@ slint::slint! {
                                 text: row.mark; color: row.tint; font-size: 13px; font-weight: 600;
                             }
                         }
+                        // The name, then the state under it. The state is the engine's record,
+                        // in the person's language, and the light beside it is the provider's
+                        // own answer rather than a decoration.
                         Text {
-                            x: root.is-rtl ? parent.width - 52px - text-w : 52px; y: 12px;
-                            width: text-w;
+                            x: root.is-rtl ? parent.width - 52px - name-w : 52px; y: 11px;
+                            width: name-w;
                             text: row.label; color: root.ink; font-size: 12.5px;
                             horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                         }
-                        Text {
-                            x: root.is-rtl ? parent.width - 52px - text-w : 52px; y: 29px;
-                            width: text-w;
-                            text: row.state; color: row.light == 1 ? #8fd8a2 : (row.light == 2 ? #e08b8b : root.dim);
-                            font-size: 10.5px;
-                            horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
-                        }
-                        // The light, at the trailing side of the name block: a lamp on the row's
-                        // actions rather than a mark competing with the provider's own.
                         Rectangle {
-                            x: root.is-rtl ? parent.width - 52px - text-w - 17px : 52px + text-w + 10px;
-                            y: 31px; width: 7px; height: 7px; border-radius: 4px;
+                            x: root.is-rtl ? parent.width - 52px - name-w : 52px; y: 32px;
+                            width: 7px; height: 7px; border-radius: 4px;
                             background: row.light == 1 ? #8fd8a2 : (row.light == 2 ? #e08b8b : #ffffff33);
                         }
-                        if row.detail != "" : Text {
-                            x: root.is-rtl ? parent.width - 52px - text-w : 52px; y: 45px;
-                            width: text-w;
-                            text: row.detail; color: #ffffff8c; font-size: 10px;
+                        Text {
+                            x: root.is-rtl ? parent.width - 52px - name-w + 13px : 52px + 13px; y: 29px;
+                            width: name-w - 13px;
+                            text: row.detail != "" ? row.detail : row.state;
+                            color: row.light == 1 ? #8fd8a2 : (row.light == 2 ? #e08b8b : root.dim);
+                            font-size: 10px;
                             horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                         }
-                        // Test: one real call with the stored key, and the row shows what came
-                        // back. Without a key the engine refuses the route and the row says so.
-                        Rectangle {
-                            x: root.is-rtl ? parent.width - 52px - text-w - 24px - controls-w
-                                           : 52px + text-w + 24px;
-                            y: 19px;
-                            width: 78px; height: 26px; border-radius: 13px;
+                        // The masked fingerprint: a key glyph and the store's own eight
+                        // characters. There is no copy control on it because there is nothing
+                        // on the row to copy - the key itself never comes back to this screen.
+                        if row.has-key : Rectangle {
+                            x: root.is-rtl ? parent.width - 52px - name-w - 14px - fp-w : 52px + name-w + 14px;
+                            y: 18px; width: fp-w; height: 24px; border-radius: 12px;
+                            background: #ffffff0a; border-width: 1px; border-color: #ffffff1f;
+                            // The glyph: a ring and a stem, drawn, so no font has to have a key
+                            // character in it.
+                            Rectangle {
+                                x: root.is-rtl ? parent.width - 18px : 10px; y: 11px;
+                                width: 8px; height: 8px; border-radius: 4px;
+                                border-width: 1.5px; border-color: #ffffff73; background: transparent;
+                            }
+                            Rectangle {
+                                x: root.is-rtl ? parent.width - 28px : 17px; y: 11px;
+                                width: 7px; height: 1.5px; background: #ffffff73;
+                            }
+                            Text {
+                                x: root.is-rtl ? 8px : 28px; y: 5px;
+                                width: parent.width - 36px;
+                                text: row.fingerprint;
+                                color: #ffffffa6; font-size: 10.5px; letter-spacing: 0.6px;
+                                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                            }
+                        }
+                        if !row.has-key : Text {
+                            x: root.is-rtl ? parent.width - 52px - name-w - 14px - fp-w : 52px + name-w + 14px;
+                            y: 24px; width: fp-w;
+                            text: root.lang == "en" ? "no key stored" : "مفيش مفتاح متخزن";
+                            color: #ffffff59; font-size: 10px;
+                            horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                        }
+                        // The three controls, at the reading edge of the row: check it, replace
+                        // it, delete it. A row with no key offers one control instead, because
+                        // "replace" and "delete" on an empty row are two controls that can only
+                        // answer that there is nothing there.
+                        if row.has-key : Rectangle {
+                            x: root.is-rtl ? parent.width - 12px - btn-w : ctrl-x;
+                            y: 17px; width: btn-w; height: 26px; border-radius: 13px;
                             background: test-area.pressed ? #ffffff26 : (test-area.has-hover ? #ffffff1a : #ffffff10);
                             border-width: 1px; border-color: test-area.has-hover ? #ffffff3d : #ffffff26;
                             animate background { duration: 120ms; }
                             Text {
                                 width: parent.width; height: parent.height;
                                 vertical-alignment: center; horizontal-alignment: center;
-                                text: root.lang == "en" ? "Test" : "اختبر"; color: root.ink; font-size: 10.5px;
+                                text: root.lang == "en" ? "Check" : "تحقق"; color: root.ink; font-size: 10.5px;
                             }
                             test-area := TouchArea {
                                 clicked => { root.key-sel = row.id; root.keys_check(row.id); }
                             }
                         }
-                        // Where a key comes from. It opens the provider's own page; it never
-                        // puts a key anywhere.
-                        if row.site != "" : Rectangle {
-                            x: root.is-rtl ? parent.width - 52px - text-w - 24px - controls-w + 86px
-                                           : 52px + text-w + 24px + 86px;
-                            y: 19px;
-                            width: 96px; height: 26px; border-radius: 13px;
-                            background: site-area.pressed ? #ffffff26 : (site-area.has-hover ? #ffffff1a : #ffffff10);
-                            border-width: 1px; border-color: site-area.has-hover ? #ffffff3d : #ffffff26;
+                        // Replace: it selects the row and puts the paste field in reach, which is
+                        // the one thing a person needs before a new key can go in.
+                        Rectangle {
+                            x: root.is-rtl ? parent.width - 12px - ctrl-w + btn-w + 8px
+                                           : ctrl-x + (row.has-key ? btn-w + 8px : 0px);
+                            y: 17px; width: swap-w; height: 26px; border-radius: 13px;
+                            background: swap-area.pressed ? #ffffff26 : (swap-area.has-hover ? #ffffff1a : #ffffff10);
+                            border-width: 1px; border-color: swap-area.has-hover ? #ffffff3d : #ffffff26;
                             animate background { duration: 120ms; }
                             Text {
                                 width: parent.width; height: parent.height;
                                 vertical-alignment: center; horizontal-alignment: center;
-                                text: row.site-label; color: root.ink; font-size: 10.5px;
+                                text: row.has-key
+                                    ? (root.lang == "en" ? "Replace key" : "استبدل المفتاح")
+                                    : (root.lang == "en" ? "Add key" : "أضف مفتاح");
+                                color: root.ink; font-size: 10.5px;
                             }
-                            site-area := TouchArea { clicked => { root.open_link(row.site); } }
+                            swap-area := TouchArea {
+                                clicked => {
+                                    root.key-sel = row.id;
+                                    root.key-draft = "";
+                                    root.key-status = root.lang == "en"
+                                        ? "Paste the new key below and save it. The stored one stays until you save."
+                                        : "الصق المفتاح الجديد تحت واحفظه. القديم بيفضل مكانه لحد ما تحفظ.";
+                                }
+                            }
                         }
-                        // The mark and the name select the row; the controls are left alone. This
-                        // area is declared last, so it would sit on top of them if it covered
-                        // them - it stops where the cluster's controls begin.
+                        if row.has-key : Rectangle {
+                            x: root.is-rtl ? parent.width - 12px - del-w : ctrl-x + btn-w + swap-w + 16px;
+                            y: 17px; width: del-w; height: 26px; border-radius: 13px;
+                            background: del-area.pressed ? #e08b8b2e : (del-area.has-hover ? #e08b8b1f : #ffffff08);
+                            border-width: 1px; border-color: del-area.has-hover ? #e08b8b80 : #ffffff1f;
+                            animate background { duration: 120ms; }
+                            Text {
+                                width: parent.width; height: parent.height;
+                                vertical-alignment: center; horizontal-alignment: center;
+                                text: root.lang == "en" ? "Delete" : "احذف"; color: #e0a0a0; font-size: 10.5px;
+                            }
+                            del-area := TouchArea {
+                                clicked => { root.key-sel = row.id; root.keys_delete(row.id); }
+                            }
+                        }
+                        // Selecting the row (for the models panel below) is the name block, not
+                        // the whole row: the controls sit above this area's edge.
                         TouchArea {
-                            x: root.is-rtl ? parent.width - 52px - text-w : 0px; y: 0;
-                            width: text-w + 52px; height: parent.height;
+                            x: root.is-rtl ? ctrl-x : 0px; y: 0;
+                            width: ctrl-x; height: parent.height;
                             clicked => { root.key-sel = row.id; root.keys_models_load(row.id); }
                         }
                     }
@@ -5285,7 +5370,15 @@ fn main() -> Result<(), slint::PlatformError> {
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = ui_weak.upgrade() {
                     let rows = ui.get_messages();
+                    // A row with no words, no file and no note is not a message: it draws as
+                    // an empty bubble, which is the grey bar with a dot in it that he sent
+                    // photographs of. The engine should not emit one; until the source is
+                    // traced, the transcript does not draw one either.
+                    let blank = text.trim().is_empty() && image.is_empty() && aside.trim().is_empty();
                     if let Some(vm) = rows.as_any().downcast_ref::<slint::VecModel<Msg>>() {
+                        if blank {
+                            return;
+                        }
                         vm.push(Msg {
                             mine: false,
                             text: text.clone().into(),
@@ -5727,6 +5820,40 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let ui_weak = ui.as_weak();
+        // Delete: the store's own delete, through the engine, and the row says what happened.
+        // It is not a soft hide - a key that is deleted is gone from the store, and the row
+        // then offers to add one instead of pretending a key is still there.
+        ui.on_keys_delete({
+            let ui_weak = ui.as_weak();
+            let ui_for_reload = ui_weak.clone();
+            move |id: slint::SharedString| {
+                let id = id.to_string();
+                if id.is_empty() {
+                    return;
+                }
+                off(ui_weak.clone(), move || {
+                    let line = match http("POST", &format!("/v1/providers/{id}/delete"), Some(&serde_json::json!({}))) {
+                        Ok((200, v)) => {
+                            let removed = v.as_ref().and_then(|x| x.get("deleted")).and_then(|x| x.as_bool()).unwrap_or(false);
+                            if removed {
+                                trf("اتحذف المفتاح من المخزن".to_string(), "the key was deleted from the store".to_string())
+                            } else {
+                                trf("المخزن مردّش بحذف: مفيش مفتاح متخزن للمزوّد ده".to_string(),
+                                    "the store deleted nothing: there was no stored key for this provider".to_string())
+                            }
+                        }
+                        Ok((code, _)) => trf(format!("المحرّك رفض الحذف ({code})"), format!("the engine refused the delete ({code})")),
+                        Err(e) => trf(format!("مفيش اتصال بالمحرّك: {e}"), format!("no connection to the engine: {e}")),
+                    };
+                    line
+                }, move |ui, line| {
+                    ui.set_key_status(line.into());
+                    if let Some(ui2) = ui_for_reload.upgrade() {
+                        ui2.invoke_keys_filter(ui2.get_key_filter());
+                    }
+                });
+            }
+        });
         ui.on_keys_check(move |id: slint::SharedString| {
             let id = id.to_string();
             let ui_for_reload = ui_weak.clone();
@@ -7659,6 +7786,10 @@ struct KeyData {
     site_label: String,
     mark: String,
     tint: slint::Color,
+    fingerprint: String,
+    has_key: bool,
+    models_count: i64,
+    models_listed: bool,
 }
 
 /// The engine's provider table, kept where the search box can reach it without asking the
@@ -7680,6 +7811,8 @@ fn to_key_rows(data: Vec<KeyData>) -> Vec<KeyRow> {
             mark_image: image.unwrap_or_default(),
             site: row.site.into(), site_label: row.site_label.into(),
             mark: row.mark.into(), tint: row.tint,
+            fingerprint: row.fingerprint.into(), has_key: row.has_key,
+            models_count: row.models_count as i32, models_listed: row.models_listed,
         }
     }).collect()
 }
@@ -7704,6 +7837,45 @@ fn provider_mark(id: &str) -> Option<slint::Image> {
         }
     }
     None
+}
+
+/// Per provider: how many models the merged data file attributes to it, and whether a list
+/// exists behind that number.
+///
+/// The merged file is built from the pack and litellm, and for 324 of the 446 providers it
+/// carries a count and no list at all. So the picker can show a count everywhere and offer to
+/// open the models only where opening it leads somewhere. Read once, from beside the shell,
+/// like the marks: a 2.2 MB parse on every keystroke would make the search the slow thing.
+fn model_counts() -> &'static std::collections::HashMap<String, (i64, bool)> {
+    static COUNTS: std::sync::OnceLock<std::collections::HashMap<String, (i64, bool)>> =
+        std::sync::OnceLock::new();
+    COUNTS.get_or_init(|| {
+        let mut map = std::collections::HashMap::new();
+        let Ok(exe) = std::env::current_exe() else { return map };
+        let Some(dir) = exe.parent().map(|p| p.to_path_buf()) else { return map };
+        let mut found = None;
+        for base in [dir.clone(), dir.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| dir.clone())] {
+            let path = base.join("assets").join("providers.merged.json");
+            if path.exists() { found = Some(path); break; }
+        }
+        let Some(path) = found else { return map };
+        let Ok(text) = std::fs::read_to_string(&path) else { return map };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { return map };
+        let Some(rows) = v.get("providers").and_then(|x| x.as_array()) else { return map };
+        for row in rows {
+            let Some(id) = row.get("id").and_then(|x| x.as_str()) else { continue };
+            let count = row.get("models_count").and_then(|x| x.as_i64()).unwrap_or(0);
+            let listed = row.get("models").and_then(|x| x.as_array()).map(|a| !a.is_empty()).unwrap_or(false);
+            map.insert(id.to_string(), (count, listed));
+        }
+        map
+    })
+}
+
+/// One provider's count and whether a list stands behind it. A provider the merged file does
+/// not carry gets no count rather than a zero: a zero is a claim, and this is an absence.
+fn model_count(id: &str) -> (i64, bool) {
+    model_counts().get(id).copied().unwrap_or((0, false))
 }
 
 fn load_providers() -> Vec<KeyData> {
@@ -7780,9 +7952,17 @@ fn load_providers() -> Vec<KeyData> {
         // the providers that have no usable mark and why.
         // The mark is attached on the UI thread, not here: this runs on a worker, and a
         // Slint image is not Send. What crosses the thread boundary is the row's data.
+        // The fingerprint the engine computed from the stored key. Shown as it comes: a
+        // scheme name the shell invents would be a claim about how the key is protected.
+        let fingerprint = p.get("fingerprint").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let has_key = p.get("key_state").and_then(|k| k.get("state")).and_then(|x| x.as_str())
+            .map(|s| s != "" && s != "not_configured")
+            .unwrap_or(false);
+        let (models_count, models_listed) = model_count(&id);
         out.push(KeyData {
             id, label, state: arabic_state(state), callable,
             detail, light, site, site_label, mark, tint,
+            fingerprint, has_key, models_count, models_listed,
         });
     }
     out

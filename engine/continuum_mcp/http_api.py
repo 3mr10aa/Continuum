@@ -226,6 +226,24 @@ def routed_model(app, body: dict) -> dict:
 
 
 
+def carries_image(body: dict) -> bool:
+    """Whether this request carries a picture at all.
+
+    The local model is text-only. It is the default when nothing else is ready, which is
+    right for a question and wrong for a screenshot: it answers as though no picture were
+    there, and the person reads that as the app ignoring what they sent. So a request with an
+    image never defaults to it.
+    """
+    for m in body.get("messages") or []:
+        content = m.get("content") if isinstance(m, dict) else None
+        if not isinstance(content, list):
+            continue
+        for part in content:
+            if isinstance(part, dict) and part.get("type") == "image_url":
+                return True
+    return False
+
+
 def fallback_chain(app, body: dict, already: set) -> list[dict]:
     """The models to try after one fails, in order, each once.
 
@@ -1481,13 +1499,17 @@ class ApiServer:
                     # still means a call really happened.
                     local = app.local_runtime
                     model = {}
-                    if local is not None and local.artifacts_ready():
+                    # A picture never goes to the text-only local model. Not as a default and
+                    # not as a fallback: an answer that cannot have seen the image is worse
+                    # than a refusal that says why.
+                    picture = carries_image(body)
+                    if local is not None and local.artifacts_ready() and not picture:
                         model = {"provider": LOCAL_PROVIDER_ID, "model": local.model_id,
                                  "keyless": True, "why": "the local model on this machine"}
                         app.run_log.append({"event": "local_model_defaulted", "model": local.model_id})
                     if not model:
                         model = routed_model(app, body) or auto_model(app)
-                    if not model and local is not None:
+                    if not model and local is not None and not picture:
                         # The promise is that the app answers with no key at all, so on a
                         # machine where no key has answered the local model is the choice -
                         # not "nothing". It used to fall through to no_verified_key unless
@@ -1501,6 +1523,14 @@ class ApiServer:
                         app.run_log.append({"event": "local_model_selected",
                                             "model": local.model_id,
                                             "why": "no verified key"})
+                    if not model and picture:
+                        return self._fail(
+                            503, "no_vision_model",
+                            "الصورة محتاجة مزوّد بيشوف، والموديل المحلي بيقرا كلام بس. "
+                            "حط مفتاح لمزوّد بيشوف الصور على صفحة المفاتيح، وبعدها ابعت تاني. "
+                            "/ A picture needs a provider that can see it, and the local model "
+                            "reads text only. Store a key for a provider with vision on the Keys "
+                            "screen, then send again.")
                     if not model:
                         configured = [{"id": row["id"], "name": row["name"],
                                        "api_base": row.get("api_base"),
