@@ -95,6 +95,57 @@ pub fn rows(text: &str) -> Vec<Vec<String>> {
     out
 }
 
+/// One block of a reply: a line of prose, or a table with all of its rows together.
+///
+/// The bubble needs the distinction because a table has to be laid out as one grid: only then
+/// does a column take the width its own content needs, and only then do the columns of
+/// different rows share one edge. Prose is not part of that grid, so it stays a block of its
+/// own and keeps the full width of the bubble.
+pub enum Block {
+    Prose(String),
+    Table(Vec<Vec<String>>),
+}
+
+/// A reply as blocks, in the order the model wrote them. Consecutive table lines are one
+/// table; everything else is a line of prose, stripped of its syntax by the same rules
+/// `rows` uses. Every table is padded to a rectangle, so a short row cannot leave a hole in
+/// the grid.
+pub fn blocks(text: &str) -> Vec<Block> {
+    let mut out: Vec<Block> = Vec::new();
+    for raw in text.lines() {
+        let trimmed = raw.trim_end().trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let is_table_line = trimmed.starts_with('|') && trimmed.matches('|').count() >= 2;
+        if is_table_line {
+            if is_separator(trimmed) {
+                continue;
+            }
+            let cells = cells_of(trimmed);
+            match out.last_mut() {
+                Some(Block::Table(rows)) => rows.push(cells),
+                _ => out.push(Block::Table(vec![cells])),
+            }
+            continue;
+        }
+        for row in rows(trimmed) {
+            out.push(Block::Prose(row.into_iter().next().unwrap_or_default()));
+        }
+    }
+    for block in out.iter_mut() {
+        if let Block::Table(rows) = block {
+            let cols = rows.iter().map(|r| r.len()).max().unwrap_or(0);
+            for row in rows.iter_mut() {
+                while row.len() < cols {
+                    row.push(String::new());
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The bubble lays a row's cells out left to right - Slint's layouts run in one
 /// direction and this interface reads right to left. So a row's first cell belongs on the
 /// right edge, and the row is handed to the layout reversed. One cell is its own reverse,
@@ -154,6 +205,20 @@ mod tests {
                 vec!["تُصب في القوالب.".to_string()],
             ]
         );
+    }
+
+    #[test]
+    fn a_table_is_one_block_and_its_rows_are_a_rectangle() {
+        let blocks = blocks("before\n| a | b |\n|---|---|\n| 1 |\n| 2 | 3 | 4 |\nafter");
+        assert_eq!(blocks.len(), 3, "prose, one table, prose");
+        match &blocks[1] {
+            Block::Table(rows) => {
+                assert_eq!(rows.len(), 3, "the separator is not a row");
+                assert!(rows.iter().all(|r| r.len() == 4), "every row is padded to the widest");
+                assert_eq!(rows[0][0], "a");
+            }
+            _ => panic!("the middle block is the table"),
+        }
     }
 
     #[test]

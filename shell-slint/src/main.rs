@@ -118,12 +118,21 @@ slint::slint! {
 
     // A reply is drawn as rows of cells: a line of prose is one cell, a table row is one
     // cell per column. Nothing here is styled beyond the bubble's own font and colour.
+    // One cell of a reply: its words, and where it sits in its table. A table is drawn as
+    // one grid, so a cell has to say its own row and column; prose is a block with no cells.
     export struct Cell {
         text: string,
+        row: int,
+        col: int,
     }
 
-    export struct Row {
+    // A line of prose (kind 0) or a whole table (kind 1). One grid per table is what lets a
+    // column take the width its content needs and lets the rows share one set of edges.
+    export struct Block {
+        kind: int,
+        text: string,
         cells: [Cell],
+        cols: int,
     }
 
     // One file waiting to be sent with the next message. The name and the size are the
@@ -173,7 +182,7 @@ slint::slint! {
         tokens: int,
         image: string,
         picture: image,
-        rows: [Row],
+        blocks: [Block],
         // What the engine left out of this message and why. Under the bubble, never on it:
         // the bubble is the person's own words, and a mark there would read as theirs.
         note: string,
@@ -901,21 +910,28 @@ slint::slint! {
                         if !m.mine : VerticalLayout {
                             spacing: 2px;
                             alignment: start;
-                            // A row of a table is a grid of its own: a grid row takes the
-                            // height of its tallest cell, which is the rule a table needs and
-                            // which a horizontal layout does not give - there the row kept the
-                            // height of its first cell and a long cell's text ran over the row
-                            // below it. The cells keep an equal share of the row's width, so a
-                            // column's edge still falls where the next one starts and the
-                            // columns line up between rows.
-                            for r in m.rows : GridLayout {
-                                columns: r.cells.length;
-                                spacing: 4px;
-                                for c in r.cells : Text {
-                                    text: c.text; color: root.ink; font-size: 13px;
+                            // A reply is blocks in the order it was written. Prose keeps the
+                            // bubble's width. A table is one grid: a grid row takes the height
+                            // of its tallest cell - which a horizontal layout does not give,
+                            // and a long cell's text used to run over the row below it - and a
+                            // column takes the width its own content needs, with every row
+                            // sharing those edges.
+                            for b in m.blocks : VerticalLayout {
+                                spacing: 2px;
+                                if b.kind == 0 : Text {
+                                    text: b.text; color: root.ink; font-size: 13px;
                                     wrap: word-wrap; vertical-alignment: top;
                                     horizontal-alignment: root.is-rtl ? right : left;
-                                    width: (root.width - 244px - 4px * (r.cells.length - 1)) / r.cells.length;
+                                }
+                                if b.kind == 1 : GridLayout {
+                                    columns: b.cols;
+                                    spacing: 8px;
+                                    for c in b.cells : Text {
+                                        row: c.row; col: c.col;
+                                        text: c.text; color: root.ink; font-size: 13px;
+                                        wrap: word-wrap; vertical-alignment: top;
+                                        horizontal-alignment: root.is-rtl ? right : left;
+                                    }
                                 }
                             }
                         }
@@ -5099,7 +5115,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let pics = pics_of(&going);
         rows_for_send.push(Msg { mine: true, text: t.clone().into(), model: "".into(), tokens: 0, note: "".into(),
                                  image: "".into(), picture: slint::Image::default(),
-                                 rows: rows_of(&t),
+                                 blocks: rows_of(&t),
                                  pics: std::rc::Rc::new(slint::VecModel::from(pics)).into() });
         if let Some(ui) = ui_weak.upgrade() {
             // One line, in the answer's own place: the bottom of the screen keeps
@@ -5265,7 +5281,7 @@ fn main() -> Result<(), slint::PlatformError> {
                                 slint::Image::load_from_path(std::path::Path::new(&image))
                                     .unwrap_or_default()
                             },
-                            rows: rows_of(&text),
+                            blocks: rows_of(&text),
                             note: "".into(),
                             pics: std::rc::Rc::new(slint::VecModel::from(Vec::<Pic>::new())).into(),
                         });
@@ -6826,7 +6842,7 @@ fn seed_chat(rows: &std::rc::Rc<slint::VecModel<Msg>>, v: &serde_json::Value) ->
             note: m.get("note").and_then(|x| x.as_str()).unwrap_or("").into(),
             image: "".into(),
             picture: slint::Image::default(),
-            rows: rows_of(text),
+            blocks: rows_of(text),
             pics: std::rc::Rc::new(slint::VecModel::from(pics)).into(),
         });
         n += 1;
@@ -6921,21 +6937,40 @@ fn digits(s: &str) -> String {
     }).collect()
 }
 
-fn rows_of(text: &str) -> slint::ModelRc<Row> {
-    let rows: Vec<Row> = md::rows(text)
-        .into_iter()
-        // Right to left: the bubble's HorizontalLayout draws its cells left to right,
-        // and an Arabic table starts at the right edge. md.rs reverses the row so the
-        // first column written is the rightmost drawn. A one-cell row is unchanged.
-        .map(md::right_to_left)
-        .map(|cells| Row {
-            cells: std::rc::Rc::new(slint::VecModel::from(
-                cells.into_iter().map(|cell| Cell { text: cell.into() }).collect::<Vec<Cell>>(),
-            ))
-            .into(),
-        })
-        .collect();
-    std::rc::Rc::new(slint::VecModel::from(rows)).into()
+/// A reply as the bubble draws it: prose blocks and, for each table, one grid of cells.
+///
+/// Right to left: the grid counts columns from the left, and an Arabic table starts at the
+/// right edge, so a cell's column is mirrored - the first column written is the rightmost
+/// drawn. A cell carries its own row and column because a table is one grid, not a row of
+/// layouts: only then does a column take the width of its widest cell and the rows share
+/// their edges.
+fn rows_of(text: &str) -> slint::ModelRc<Block> {
+    let mut blocks: Vec<Block> = Vec::new();
+    for block in md::blocks(text) {
+        match block {
+            md::Block::Prose(line) => blocks.push(Block {
+                kind: 0, text: line.into(), cols: 1, cells: Default::default(),
+            }),
+            md::Block::Table(rows) => {
+                let cols = rows.first().map(|r| r.len()).unwrap_or(0);
+                let mut cells: Vec<Cell> = Vec::new();
+                for (r, row) in rows.iter().enumerate() {
+                    for (c, text) in row.iter().enumerate() {
+                        cells.push(Cell {
+                            text: text.clone().into(),
+                            row: r as i32,
+                            col: (cols - 1 - c) as i32,
+                        });
+                    }
+                }
+                blocks.push(Block {
+                    kind: 1, text: "".into(), cols: cols as i32,
+                    cells: std::rc::Rc::new(slint::VecModel::from(cells)).into(),
+                });
+            }
+        }
+    }
+    std::rc::Rc::new(slint::VecModel::from(blocks)).into()
 }
 
 fn ask_engine_with(message: &str, chosen: Option<&serde_json::Value>, files: &[Att],
