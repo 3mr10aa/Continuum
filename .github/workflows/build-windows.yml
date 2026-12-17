@@ -349,9 +349,13 @@ jobs:
           # what the first gated run did.
           $features = @()
           if (Select-String -Path 'Cargo.toml' -Pattern '(?m)^frames\s*=' -Quiet) {
-            Write-Host 'this tree declares a frames feature'
-            if ('${{ inputs.frame }}' -eq 'true') { $features = @('--features','frames'); Write-Host 'building with --features frames for the photographs' }
-            else { Write-Host 'not photographing, so the hooks stay compiled out' }
+            # Always, not only when photographing. The hooks are not just for pictures: CHECK 6
+            # drives the voice path through PROTO_VOICE_TEST, and a build with the hooks compiled
+            # out opens a window and waits for a person instead - which is a 300-second hang, not
+            # a failure, and it is exactly what a frame=false run did. A check that needs a hook
+            # cannot depend on whether this run is taking photographs.
+            $features = @('--features','frames')
+            Write-Host 'this tree declares a frames feature: building with it, so every hook the checks use exists'
           } else {
             Write-Host 'this tree has no frames feature: the hooks are unconditional here'
           }
