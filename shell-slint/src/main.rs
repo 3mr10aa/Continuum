@@ -2118,6 +2118,39 @@ slint::slint! {
                 TouchArea { clicked => { root.core_flag("details"); } }
             }
 
+            // Solid or edges, where a person can see it and press it. The state is the
+            // one Shift+S already flips, so the shortcut and the control cannot disagree:
+            // both call the same flag. It sits at the reading edge under the model's name,
+            // and it is only shown in the solid view, because in the plan it would change
+            // nothing and a control that does nothing is worse than no control.
+            if root.core-3d && root.core-has-model && !root.core-profile && !root.core-clock : Rectangle {
+                // The reading edge, which is the right in English and the right in
+                // Arabic too: the model's name sits there, and the level strip below it.
+                x: root.lang == "en" ? root.col-x : root.col-x + root.col-w - 96px;
+                y: 58px; width: 96px; height: 32px;
+                border-radius: 10px; background: #ffffff0b; border-width: 1px; border-color: #ffffff12;
+                // Which half is which follows the reading direction: solid is the left
+                // segment in English and the right one in Arabic, so the word a person
+                // reads first is the state the page is in.
+                Rectangle {
+                    x: root.core-solid == (root.lang == "en") ? 3px : 49px;
+                    y: 3px; width: 44px; height: 26px;
+                    border-radius: 8px; background: #ffffff24;
+                }
+                Text {
+                    x: root.lang == "en" ? 3px : 49px; y: 3px; width: 44px; height: 26px; vertical-alignment: center;
+                    text: root.lang == "en" ? "Solid" : "سوليد";
+                    color: root.core-solid ? #ffffffff : #ffffff9e; font-size: 11px; horizontal-alignment: center;
+                }
+                Text {
+                    x: root.lang == "en" ? 49px : 3px; y: 3px; width: 44px; height: 26px; vertical-alignment: center;
+                    text: root.lang == "en" ? "Edges" : "حواف";
+                    color: root.core-solid ? #ffffff9e : #ffffffff; font-size: 11px; horizontal-alignment: center;
+                }
+                TouchArea { x: root.lang == "en" ? 3px : 49px; y: 3px; width: 44px; height: 26px; clicked => { if !root.core-solid { root.core_flag("solid"); } } }
+                TouchArea { x: root.lang == "en" ? 49px : 3px; y: 3px; width: 44px; height: 26px; clicked => { if root.core-solid { root.core_flag("solid"); } } }
+            }
+
             // The level strip: outside the plan, one row per level, an eye per row.
             if root.core-has-model && !root.core-profile && !root.core-clock : Rectangle {
                 x: !root.is-rtl ? root.col-x : root.col-x + root.col-w - 168px;
