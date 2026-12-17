@@ -7415,8 +7415,11 @@ fn start_round(ui_weak: slint::Weak<AppWindow>, run_id: std::sync::Arc<std::sync
             Err(e) => (Round { code: 0, run: None, why: e, code_name: String::new(), failed: Vec::new() }, false, total),
         }
     }, move |ui, res| {
-        let (round, refused, total) = res;
-        let Round { code, run, why, code_name, failed } = round;
+        let (answer, refused, total) = res;
+        // `answer`, not `round`: the counter that turns the order is also called round, and
+        // shadowing it here is what made this file fail to compile with a struct that has no
+        // fetch_add.
+        let Round { code, run, why, code_name, failed } = answer;
         ui.set_arena_need_permission(code == 403 && !refused);
         // The number beside الساحة is how many models the engine lists, not how many
         // answered: a round of four on an install of eight still says eight.
