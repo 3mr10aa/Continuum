@@ -1635,6 +1635,14 @@ jobs:
           if (-not $j.part.watertight) { throw "the kernel says the solid is not watertight" }
           if ($j.part.genus -ne 0) { throw "the kernel says genus $($j.part.genus) for a box" }
           if (-not $j.features.wall_min) { throw "the kernel reported no wall measurement, so its checks did not run" }
+          # The measurement has to be a measurement, not a box that was filled in. A 300 mm
+          # wall on a ring of this size is a thickness in the hundreds of millimetres: a value
+          # outside that band is a check that ran and reported nonsense, which reads exactly
+          # like a check that passed.
+          $wall = [double]$j.features.wall_min
+          if ($wall -lt 50 -or $wall -gt 1200) {
+            throw "the kernel reported wall_min $wall mm for a 300 mm ring, which is not a wall thickness this part can have"
+          }
           "the shipped kernel built a watertight 6000x4000x300 solid through the installed build, with no sculta on PATH: CONTINUUM_SCULTA from the launcher resolved it" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: CHECK - a key saved on the installed build reaches the store and reads back
