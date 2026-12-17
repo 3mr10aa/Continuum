@@ -1,33 +1,34 @@
-# Metro front end: state of the mel check
+# Metro front end: the mel check passes
 
-Reference package: melcheck (MEL_CHECK.md, SETTINGS.md, five clips, mel_ref/*.npy).
+Reference package: melcheck (MEL_CHECK.md, SETTINGS.md, five clips, mel_ref/*.npy) and the
+metro_asr package source, which contains the class that generated the references:
+`metro_asr/data/features.py`, `LogMelFeatureExtractor`.
 
-## What matches
+## Result
 
-Frame counts, exactly, on all five clips: 150, 1610, 1468, 710, 1018.
-MEL_CHECK.md sets the gate at "if your frame counts differ by more than 1, the
-front end is wrong (window, hop or padding)". They do not differ at all, so the
-framing is right: 16 kHz, win 400, hop 160, n_fft 512, center=true with 256
-samples of reflect padding, frames = 1 + samples // 160. Nothing downstream of
-the STFT is off by a frame.
+All five clips pass at the check's 1e-3 bar (`mel_compare.py`, float32, per clip):
 
-## What does not match
+| clip | frames | max_abs_diff | mean_abs_diff | p99 |
+| --- | --- | --- | --- | --- |
+| audio-6e3f509d | 150 | 0.000111 | 0.000032 | 0.000098 |
+| audio-77c36208 | 1610 | 0.000130 | 0.000003 | 0.000010 |
+| audio-08315570 | 1468 | 0.000074 | 0.000004 | 0.000011 |
+| audio-874e8f97 | 1018 | 0.000077 | 0.000005 | 0.000015 |
+| audio-7ee809aa | 710 | 0.000089 | 0.000007 | 0.000020 |
 
-The feature values. Max absolute difference 0.76 to 1.28 per clip, mean 0.07 to
-0.09, p99 about 0.40, against the 0.001 bar. Both sides are normalised (mean 0,
-std 1.0) and the values are the same shape and scale, so this is not a units or
-normalisation error. It is a difference inside the spectrogram.
+Stage-by-stage on audio-08315570, against the package's own intermediates: power 5.3e-5,
+log-mel 3.6e-4, normalised 7.8e-5. The bank matches the fingerprint: 257x80, element sum
+2.5582608, DC row all zeros.
 
-Ruled out: the window. Periodic Hann and symmetric Hann, each centred in the 512
-frame, and left-aligned, all leave the same order of difference.
+## What the difference was
 
-## What this blocks
+Not the filterbank, not the normalisation, not power-vs-magnitude. The window was applied to
+the wrong 400 samples. torch takes the frame as 512 samples from the reflect-padded signal and
+pads the 400-sample window to 512 in the middle, so the window covers offsets 56..456 of the
+frame and the data it weights is `padded[start+56 : start+456]`. The earlier version took
+`padded[start : start+400]` and put the window over those, which shifts the analysed data 56
+samples (3.5 ms) early. On frame 0 of audio-08315570, which is near-silence, that alone changes
+the first mel bin by 41%; across a clip it shows up as mean 0.09 and max 1.0 after normalisation.
 
-No accuracy number, and no whisper removal, until the five clips pass at 1e-3.
-The reference generator (mel_reference.py) imports `MetroASREngine` and calls
-`eng.feature_extractor(x)`; the class is not in the archive, so the mel bank and
-input scaling it builds cannot be read from the package. The next pass needs
-that source rather than a fitted constant.
-
-Independent of this and already green: the CTC decoder self-test in
-native/metro and the pinned onnxruntime fetch in the Windows build.
+`native/metro/mel.py` is the passing implementation, numpy only, and is the spec the C++ port
+follows. Rebuild the references with `mel_compare.py` from the package to re-verify.
