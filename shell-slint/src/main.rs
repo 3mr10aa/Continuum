@@ -597,10 +597,17 @@ slint::slint! {
         in property <string> report-answer;
         // About: the version the app is, the updater's own answer, and the developer block.
         in property <string> about-version;
-        // The build's own facts, for the panel that carries them: the day this copy was
-        // installed, read from the executable's own timestamp, and the channel it was built
-        // for. Neither is a number typed by hand.
+        // The build's own facts, for the panel that carries them. The date is the payload's
+        // own build.txt, written by the same step that writes version.txt, and it is labelled
+        // as the publication date it is. When the payload carries no stamp the row is not
+        // drawn at all: a file's timestamp under the word "published" is a wrong date with a
+        // right name, which is worse than no row.
         in property <string> about-built: "";
+        in property <bool> about-has-built: false;
+        // The geometry kernel this payload ships, read from its own version file beside the
+        // binary rather than typed here, and its licence, which travels with the source offer.
+        in property <string> about-kernel: "";
+        in property <bool> about-has-kernel: false;
         // The running stack, read at start rather than typed here, and the day this copy was
         // written to disk, which is the only date a payload can answer for.
         in property <string> about-env: "";
@@ -1687,61 +1694,58 @@ slint::slint! {
                             color: root.dim; font-size: 9.5px; letter-spacing: 1.5px;
                             horizontal-alignment: root.is-rtl ? right : left;
                         }
-                        link_row := Rectangle {
-                            x: 16px; y: 34px; width: parent.width - 32px; height: 34px;
+                        // Four controls of one width in one row. The name is on the control
+                        // and the address is behind it: a label over a printed URL reads as text
+                        // to copy, and four ragged rows left the panel looking like a directory
+                        // dump rather than a product.
+                        property <length> link-w: (self.width - 32px - 24px) / 4;
+                        Rectangle {
+                            x: 16px; y: 74px; width: link-w; height: 44px; border-radius: 11px;
+                            background: infinity-area.pressed ? #ffffff26 : (infinity-area.has-hover ? #ffffff1a : #ffffff10);
+                            border-width: 1px; border-color: infinity-area.has-hover ? #ffffff3d : #ffffff26;
+                            animate background { duration: 120ms; }
                             Text {
-                                x: 0; y: 0; width: parent.width;
-                                text: "Infinity"; color: root.dim; font-size: 9.5px;
-                                horizontal-alignment: root.is-rtl ? right : left;
+                                width: parent.width; height: parent.height;
+                                vertical-alignment: center; horizontal-alignment: center;
+                                text: "Infinity"; color: root.ink; font-size: 11px; overflow: elide;
                             }
-                            Text {
-                                x: 0; y: 13px; width: parent.width;
-                                text: "github.com/3mr10aa/Infinity_Share"; color: root.ink; font-size: 12px;
-                                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
-                            }
-                            TouchArea { clicked => { root.open_link("https://github.com/3mr10aa/Infinity_Share"); } }
+                            infinity-area := TouchArea { clicked => { root.open_link("https://github.com/3mr10aa/Infinity_Share"); } }
                         }
                         Rectangle {
-                            x: 16px; y: 68px; width: parent.width - 32px; height: 34px;
+                            x: 16px + link-w + 8px; y: 74px; width: link-w; height: 44px; border-radius: 11px;
+                            background: toolpro-area.pressed ? #ffffff26 : (toolpro-area.has-hover ? #ffffff1a : #ffffff10);
+                            border-width: 1px; border-color: toolpro-area.has-hover ? #ffffff3d : #ffffff26;
+                            animate background { duration: 120ms; }
                             Text {
-                                x: 0; y: 0; width: parent.width;
-                                text: "Tool Pro"; color: root.dim; font-size: 9.5px;
-                                horizontal-alignment: root.is-rtl ? right : left;
+                                width: parent.width; height: parent.height;
+                                vertical-alignment: center; horizontal-alignment: center;
+                                text: "Tool Pro"; color: root.ink; font-size: 11px; overflow: elide;
                             }
-                            Text {
-                                x: 0; y: 13px; width: parent.width;
-                                text: "github.com/3mr10aa/Tool-Pro"; color: root.ink; font-size: 12px;
-                                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
-                            }
-                            TouchArea { clicked => { root.open_link("https://github.com/3mr10aa/Tool-Pro"); } }
+                            toolpro-area := TouchArea { clicked => { root.open_link("https://github.com/3mr10aa/Tool-Pro"); } }
                         }
                         Rectangle {
-                            x: 16px; y: 102px; width: parent.width - 32px; height: 34px;
+                            x: 16px + 2 * (link-w + 8px); y: 74px; width: link-w; height: 44px; border-radius: 11px;
+                            background: github-area.pressed ? #ffffff26 : (github-area.has-hover ? #ffffff1a : #ffffff10);
+                            border-width: 1px; border-color: github-area.has-hover ? #ffffff3d : #ffffff26;
+                            animate background { duration: 120ms; }
                             Text {
-                                x: 0; y: 0; width: parent.width;
-                                text: "GitHub"; color: root.dim; font-size: 9.5px;
-                                horizontal-alignment: root.is-rtl ? right : left;
+                                width: parent.width; height: parent.height;
+                                vertical-alignment: center; horizontal-alignment: center;
+                                text: "GitHub"; color: root.ink; font-size: 11px; overflow: elide;
                             }
-                            Text {
-                                x: 0; y: 13px; width: parent.width;
-                                text: "github.com/3mr10aa"; color: root.ink; font-size: 12px;
-                                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
-                            }
-                            TouchArea { clicked => { root.open_link("https://github.com/3mr10aa"); } }
+                            github-area := TouchArea { clicked => { root.open_link("https://github.com/3mr10aa"); } }
                         }
                         Rectangle {
-                            x: 16px; y: 136px; width: parent.width - 32px; height: 34px;
+                            x: 16px + 3 * (link-w + 8px); y: 74px; width: link-w; height: 44px; border-radius: 11px;
+                            background: mail-area.pressed ? #ffffff26 : (mail-area.has-hover ? #ffffff1a : #ffffff10);
+                            border-width: 1px; border-color: mail-area.has-hover ? #ffffff3d : #ffffff26;
+                            animate background { duration: 120ms; }
                             Text {
-                                x: 0; y: 0; width: parent.width;
-                                text: root.lang == "en" ? "Email" : "إيميل"; color: root.dim; font-size: 9.5px;
-                                horizontal-alignment: root.is-rtl ? right : left;
+                                width: parent.width; height: parent.height;
+                                vertical-alignment: center; horizontal-alignment: center;
+                                text: root.lang == "en" ? "Email" : "إيميل"; color: root.ink; font-size: 11px; overflow: elide;
                             }
-                            Text {
-                                x: 0; y: 13px; width: parent.width;
-                                text: "3mr10aa@gmail.com"; color: root.ink; font-size: 12px;
-                                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
-                            }
-                            TouchArea { clicked => { root.open_link("mailto:3mr10aa@gmail.com"); } }
+                            mail-area := TouchArea { clicked => { root.open_link("mailto:3mr10aa@gmail.com"); } }
                         }
                     }
                     // Right: the build's own facts, label over value, the same shape.
@@ -1759,8 +1763,47 @@ slint::slint! {
                         Text { x: 16px; y: 47px; width: parent.width - 32px; text: root.about-version; color: root.ink; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left; }
                         Text { x: 16px; y: 68px; width: parent.width - 32px; text: root.lang == "en" ? "Environment" : "البيئة"; color: root.dim; font-size: 9.5px; horizontal-alignment: root.is-rtl ? right : left; }
                         Text { x: 16px; y: 81px; width: parent.width - 32px; text: root.about-env; color: root.ink; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left; overflow: elide; }
-                        Text { x: 16px; y: 102px; width: parent.width - 32px; text: root.lang == "en" ? "Installed" : "تاريخ التثبيت"; color: root.dim; font-size: 9.5px; horizontal-alignment: root.is-rtl ? right : left; }
-                        Text { x: 16px; y: 115px; width: parent.width - 32px; text: root.about-built; color: root.ink; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left; }
+                        // The publication date, and only when the payload carries one. The
+                        // label says what the value is: this is the day the build was published,
+                        // stamped by the build, not the timestamp of the file a copy left behind.
+                        if root.about-has-built : Text {
+                            x: 16px; y: 102px; width: parent.width - 32px;
+                            text: root.lang == "en" ? "Published" : "تاريخ النشر";
+                            color: root.dim; font-size: 9.5px;
+                            horizontal-alignment: root.is-rtl ? right : left;
+                        }
+                        if root.about-has-built : Text {
+                            x: 16px; y: 115px; width: parent.width - 32px; text: root.about-built;
+                            color: root.ink; font-size: 12px;
+                            horizontal-alignment: root.is-rtl ? right : left;
+                        }
+                        // The geometry kernel the payload ships, its version and its licence, with
+                        // the source offer beside it: GPL-3.0-or-later wants the corresponding
+                        // source reachable from the thing that ships, not only in a commit message.
+                        if root.about-has-kernel : Text {
+                            x: 16px; y: 132px; width: parent.width - 100px;
+                            text: root.lang == "en" ? "Geometry kernel" : "المحرّك الهندسي";
+                            color: root.dim; font-size: 9.5px;
+                            horizontal-alignment: root.is-rtl ? right : left;
+                        }
+                        if root.about-has-kernel : Text {
+                            x: 16px; y: 145px; width: parent.width - 100px; text: root.about-kernel;
+                            color: root.ink; font-size: 12px;
+                            horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                        }
+                        if root.about-has-kernel : Rectangle {
+                            x: root.is-rtl ? 16px : parent.width - 16px - 78px; y: 139px;
+                            width: 78px; height: 24px; border-radius: 12px;
+                            background: kernel-area.pressed ? #ffffff26 : (kernel-area.has-hover ? #ffffff1a : #ffffff10);
+                            border-width: 1px; border-color: kernel-area.has-hover ? #ffffff3d : #ffffff26;
+                            animate background { duration: 120ms; }
+                            Text {
+                                width: parent.width; height: parent.height;
+                                vertical-alignment: center; horizontal-alignment: center;
+                                text: root.lang == "en" ? "Source" : "المصدر"; color: root.ink; font-size: 10px;
+                            }
+                            kernel-area := TouchArea { clicked => { root.open_link("https://github.com/wrong-nebula/sculta"); } }
+                        }
                     }
                 }
 
@@ -3677,6 +3720,50 @@ fn workspace_rows() -> (Vec<(String, String, String)>, String) {
     (rows, status)
 }
 
+/// One small file the payload carries, read from beside the exe or one folder up.
+///
+/// The installed layout puts the exe in `{app}\shell`, so a payload file is either beside it
+/// or one folder above it. An empty answer means the file is not there, and every caller
+/// treats that as "no row" rather than as an empty value to print.
+fn payload_file(name: &str) -> String {
+    let exe = std::env::current_exe().ok();
+    let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+    if let Some(d) = exe.as_ref().and_then(|p| p.parent()) {
+        dirs.push(d.to_path_buf());
+        if let Some(up) = d.parent() {
+            dirs.push(up.to_path_buf());
+        }
+    }
+    for d in dirs {
+        if let Ok(t) = std::fs::read_to_string(d.join(name)) {
+            let t = t.trim().to_string();
+            if !t.is_empty() {
+                return t;
+            }
+        }
+    }
+    String::new()
+}
+
+/// The day this build was published, from the payload's own build.txt.
+///
+/// It is written by the same step that writes version.txt, so the number and the date cannot
+/// disagree. Empty when the payload carries no stamp: the page then draws no date row at all,
+/// because a file's own timestamp under the word "published" is a wrong date with a right name.
+fn about_published() -> String {
+    payload_file("build.txt")
+}
+
+/// The geometry kernel this payload ships: its own version file, and its licence beside it.
+/// Nothing here is typed into the shell, so the row cannot drift away from the binary.
+fn about_kernel() -> String {
+    let version = payload_file("sculta/version.txt");
+    if version.is_empty() {
+        return String::new();
+    }
+    format!("Sculta {version} · GPL-3.0-or-later")
+}
+
 /// The version this app is: the payload's own version.txt, read from beside the exe.
 fn about_version() -> String {
     let exe = std::env::current_exe().ok();
@@ -5434,25 +5521,11 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_weak = ui.as_weak();
         ui.on_about_load(move || {
             let v = about_version();
-            let built = std::env::current_exe().ok()
-                .and_then(|p| std::fs::metadata(&p).ok())
-                .and_then(|m| m.modified().ok())
-                .map(|t| {
-                    let d = t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-                    let days = (d / 86_400) as i64;
-                    let z = days + 719_468;
-                    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-                    let doe = z - era * 146_097;
-                    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-                    let y = yoe + era * 400;
-                    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-                    let mp = (5 * doy + 2) / 153;
-                    let dd = doy - (153 * mp + 2) / 5 + 1;
-                    let mm = if mp < 10 { mp + 3 } else { mp - 9 };
-                    let yy = if mm <= 2 { y + 1 } else { y };
-                    format!("{:04}-{:02}-{:02}", yy, mm, dd)
-                })
-                .unwrap_or_default();
+            // The publication date is the build's own, not the timestamp of the file that was
+            // copied here: after an install those two are different days, and the row says
+            // "تاريخ النشر". No stamp in the payload means no row.
+            let built = about_published();
+            let kernel = about_kernel();
             // Windows is a name, so it is capitalised where the stack is named.
             let os_name = match std::env::consts::OS {
                 "windows" => "Windows",
@@ -5463,7 +5536,10 @@ fn main() -> Result<(), slint::PlatformError> {
             let env_line = format!("{} {} · Slint · Python engine",
                                    os_name, std::env::consts::ARCH);
             if let Some(ui) = ui_weak.upgrade() {
+                ui.set_about_has_built(!built.is_empty());
                 ui.set_about_built(built.into());
+                ui.set_about_has_kernel(!kernel.is_empty());
+                ui.set_about_kernel(kernel.into());
                 ui.set_about_env(env_line.into());
             }
             if let Some(ui) = ui_weak.upgrade() {

@@ -55,7 +55,8 @@ class KeyStateRegistry:
 
     # -- writing -----------------------------------------------------------
     def record(self, provider: str, *, state: str, status=None, error_code: str = "",
-               latency_ms=None, generation=None, evidence: dict | None = None) -> dict:
+               latency_ms=None, generation=None, evidence: dict | None = None,
+               message: str = "") -> dict:
         if state not in STATES:
             raise ValueError(f"unknown key state {state!r}")
         if state == "verified" and not (evidence or {}).get("answered"):
@@ -64,13 +65,16 @@ class KeyStateRegistry:
             raise ValueError("verified is recorded only from a call that came back answered")
         row = {"state": state, "last_checked_at": self._clock(), "last_status": status,
                "last_error_code": error_code or "", "latency_ms": latency_ms,
-               "generation": generation}
+               "generation": generation,
+               # The provider's own line, already redacted by the caller. Empty when the
+               # provider said nothing, which is a fact too: an empty line is not a message.
+               "last_message": str(message or "")[:240]}
         self._rows[provider] = row
         self._save()
         return row
 
     def record_check(self, provider: str, *, status=None, error_code: str = "",
-                     latency_ms=None) -> dict:
+                     latency_ms=None, message: str = "") -> dict:
         """A check proves the key authenticates. It does not prove a completion was produced.
 
         The two facts are different, so a check that answers records `key_authenticated` - which
@@ -89,7 +93,8 @@ class KeyStateRegistry:
             if state == "verified":
                 state = "unreachable"
         return self.record(provider, state=state, status=status, error_code=error_code,
-                           latency_ms=latency_ms, evidence={"answered": state == "verified"})
+                           latency_ms=latency_ms, message=message,
+                           evidence={"answered": state == "verified"})
 
     def record_call(self, provider: str, *, answered: bool = False, status=None,
                     error_code: str = "", latency_ms=None, generation=None) -> dict:
@@ -119,11 +124,13 @@ class KeyStateRegistry:
     def state(self, provider: str, *, has_key: bool) -> dict:
         if not has_key:
             return {"state": "not_configured", "last_checked_at": None, "last_status": None,
-                    "last_error_code": "", "latency_ms": None, "generation": None}
+                    "last_error_code": "", "latency_ms": None, "generation": None,
+                    "last_message": ""}
         row = self._rows.get(provider)
         if row is None:
             return {"state": "stored_unverified", "last_checked_at": None, "last_status": None,
-                    "last_error_code": "", "latency_ms": None, "generation": None}
+                    "last_error_code": "", "latency_ms": None, "generation": None,
+                    "last_message": ""}
         return dict(row)
 
     def is_verified(self, provider: str) -> bool:

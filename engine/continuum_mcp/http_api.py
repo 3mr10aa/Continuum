@@ -69,6 +69,23 @@ CODES = {PermissionDenied: (403, "permission_denied"), KeyError: (404, "not_foun
          KeyStoreError: (503, "keystore_unavailable")}
 
 
+def _redact(text: str, secret: str = "", limit: int = 240) -> str:
+    """One line of a provider's own words with no credential in it, ever.
+
+    Two ways a key could leak through this door: the provider echoing the key back in its
+    error body, and a body that quotes an Authorization header. The stored key is removed by
+    value, and anything shaped like a bearer token is removed by pattern, so a key this engine
+    never stored cannot ride out either.
+    """
+    import re as _re
+    line = " ".join(str(text or "").split())
+    if secret and len(secret) >= 6:
+        line = line.replace(secret, "***")
+    line = _re.sub(r"(?i)\b(bearer\s+)[A-Za-z0-9._\-]{8,}", r"\1***", line)
+    line = _re.sub(r"\b(sk|pk|rk|api|key)[-_][A-Za-z0-9_\-]{12,}", r"\1-***", line)
+    return line[:limit]
+
+
 def default_providers_path() -> Path:
     """The packaged catalogue ships with the app; a user copy at data/providers.json wins if present."""
     return Path(__file__).resolve().parent / "data" / "providers.json"
@@ -566,11 +583,23 @@ class ApiApp:
         result = self.prober(row) or {}
         # A probe answers "does this key authenticate?", which is not "did a completion come back".
         # It is recorded as its own fact and cannot downgrade a key that has an answered call.
+        # The provider's own words travel with the state so the page can show what the provider
+        # said rather than a translation of it. They are redacted at the source.
+        # Redacted against the key actually stored, not just against a token-shaped pattern: a
+        # prober is a seam, and a provider that echoes the key in its error body would otherwise
+        # carry it straight to the page. The key is read here and goes nowhere else.
+        try:
+            stored = self.key_store.load(provider)
+        except Exception:
+            stored = ""
+        words = _redact(result.get("message") or "", stored)
         state = self.key_states.record_check(provider, status=result.get("status"),
                                              error_code=result.get("error_code", ""),
-                                             latency_ms=result.get("latency_ms"))
+                                             latency_ms=result.get("latency_ms"),
+                                             message=words)
         self.run_log.append({"event": "key_check", "provider": provider,
-                             "status": result.get("status"), "state": state["state"]})
+                             "status": result.get("status"), "state": state["state"],
+                             "message": words})
         self.collector.record("key_check", {"provider": provider, "state": state["state"],
                                             "status": result.get("status")})
         return state
@@ -626,6 +655,38 @@ class ApiApp:
             cache[provider] = (time.time(), out)
         return out
 
+    def _provider_words(response, secret: str = "") -> str:
+        """What the provider itself said, in its own words, with the key taken out.
+
+        The page shows this line to the person instead of a paraphrase: "Incorrect API key
+        provided" is the provider naming the problem, and our wording would be a guess about
+        whose problem it is. A key must never appear in it, so the stored key is removed if
+        the provider echoed it and anything shaped like a bearer token goes too. The text is
+        capped: a provider's stack trace is not a status line.
+        """
+        text = ""
+        try:
+            body = response.json()
+        except Exception:
+            body = None
+        if isinstance(body, dict):
+            err = body.get("error")
+            if isinstance(err, dict):
+                text = str(err.get("message") or err.get("code") or "")
+            elif isinstance(err, str):
+                text = err
+            if not text:
+                for field in ("message", "detail", "error_description", "msg", "error_message"):
+                    if isinstance(body.get(field), str) and body[field].strip():
+                        text = body[field]
+                        break
+        if not text:
+            try:
+                text = str(response.text or "")
+            except Exception:
+                text = ""
+        return _redact(text, secret)
+
     def _probe_with_httpx(self, row: dict) -> dict:
         import time
         import httpx
@@ -633,14 +694,31 @@ class ApiApp:
         if not base:
             return {"status": None, "error_code": "no_api_base"}
         started = time.time()
+        key = ""
         try:
             key = self.key_store.load(row["id"])
             with httpx.Client(timeout=20.0) as client:
                 response = client.get(base + "/models",
                                       headers={"Authorization": f"Bearer {key}", "Accept": "application/json"})
-            return {"status": response.status_code, "latency_ms": round((time.time() - started) * 1000)}
+            status = response.status_code
+            words = self._provider_words(response, key)
+            if 200 <= status < 300:
+                # A pass is not a sentence the provider wrote, so the line carries the measured
+                # fact instead: how many models came back on this key. An empty list is stated
+                # as zero rather than dressed up as success.
+                try:
+                    counted = len(response.json().get("data") or [])
+                except Exception:
+                    counted = 0
+                words = f"{counted} models"
+            return {"status": status, "latency_ms": round((time.time() - started) * 1000),
+                    "message": words}
         except Exception as exc:
+            # The exception's own words, not just its type: "Connection refused" and "Name or
+            # service not known" are different problems for the person reading the page. It is
+            # redacted like any other provider text, because a URL can carry a query string.
             return {"status": None, "error_code": type(exc).__name__,
+                    "message": _redact(f"{type(exc).__name__}: {exc}", key),
                     "latency_ms": round((time.time() - started) * 1000)}
 
 

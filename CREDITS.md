@@ -105,6 +105,23 @@ found, in summary, so this file does not read as if the shipped side were empty:
 The full table, package by package with version and copyright line, is attached to the installer
 lane's report and lands here next.
 
+## F2. The geometry kernel shipped in the payload
+
+Sculta, the pure-Rust polyhedral modeller behind «اعمل سوليد», is a separate program rather than a
+library, so no kernel code is linked into this tree. The build ships upstream's own release artifact,
+unmodified:
+
+- **Sculta v0.4.7**, GPL-3.0-or-later. Upstream: https://github.com/wrong-nebula/sculta
+- Commit `72f85d57e766fcaab7cf7d23e638c77cd653566a`, asset `sculta-windows-x86_64.zip`,
+  sha256 `e3219806d314595138a8cba5ab9cbee6c8dc3f2d212ceaa5bbff75808eb30eea`.
+- Installed at `{app}\sculta\sculta.exe`, with upstream's `LICENSE` beside it and `SOURCE.md` naming
+  the version, the commit, the asset and its digest.
+- The corresponding source is the upstream repository at that tag. Because the binary is upstream's
+  artifact with no modification, there is no diff to publish; if that ever changes, the diff ships
+  with this file and `native/sculta/SOURCE.md` says where.
+- The About page names the kernel, its version and its licence, and carries a control that opens the
+  upstream repository.
+
 ## G. Corrections this file has made to itself
 
 1. cad2data was recorded as MIT. Its LICENSE headline says MIT and its scope excludes the converters, which are

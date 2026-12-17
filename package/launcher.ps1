@@ -18,6 +18,17 @@ $env:CONTINUUM_API_SESSION_PATH = $session
 $env:CONTINUUM_KEY_STORE_DIR = Join-Path $data 'secrets'
 $env:CONTINUUM_WORKSPACE_ROOTS = Join-Path $app 'workspace'
 $env:CONTINUUM_ALLOW_FILE_WRITES = '1'
+# The geometry kernel ships in this folder, so اعمل سوليد works on an install where nothing
+# was added to PATH. Pointing the variable at the payload's own binary is the whole wiring:
+# with no file there the engine refuses by name ("sculta_missing") instead of answering with
+# an empty solid, and this line is what makes the difference between the two.
+$sculta = Join-Path $app 'sculta\sculta.exe'
+if (Test-Path $sculta) {
+  $env:CONTINUUM_SCULTA = $sculta
+} else {
+  Remove-Item Env:CONTINUUM_SCULTA -ErrorAction SilentlyContinue
+  Write-Host 'The geometry kernel is not in this folder, so اعمل سوليد will refuse by name.' -ForegroundColor DarkYellow
+}
 
 # The version this folder was installed as. version.txt is written by the build, shipped by
 # the installer and replaced by the next update, so it is the one number the window, the

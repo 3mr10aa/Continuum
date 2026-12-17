@@ -398,12 +398,23 @@ def main():
             if value < 0.01:
                 raise Failure(f"the About page has nothing where {name} must be")
 
-        runs = control_runs(window, regions["the controls"])
-        print("separate controls across the row:", runs)
-        if runs < 4:
-            raise Failure(f"the control row carries {runs} separate control(s); the page must carry four. "
-                          "Runs of ink from a label inside one wide button do not count: the "
-                          "controls are told apart by the card showing between them.")
+        # The four destinations are controls in a row inside the left panel now, not a row under
+        # the card, so the check looks for the band of the page that carries the most separate
+        # controls instead of assuming where that row sits. The assertion is still four: three
+        # means the row lost a destination, and a band of label text does not produce four runs
+        # of its own because the gaps between controls are what the count is made of.
+        best_runs, best_band = 0, None
+        for top in range(int(h * 0.20), int(h * 0.95) - 40, 6):
+            band = (int(w * 0.18), top, int(w * 0.86), top + 40)
+            here = control_runs(window, band)
+            if here > best_runs:
+                best_runs, best_band = here, band
+        print("separate controls in the busiest band:", best_runs, "at", best_band)
+        if best_runs < 4:
+            raise Failure(f"the busiest band on the page carries {best_runs} separate control(s); "
+                          "the page must carry four destinations as controls. Runs of ink from a "
+                          "label inside one wide button do not count: the controls are told apart "
+                          "by the page showing between them.")
     except Failure as error:
         proc.terminate()
         log.close()
