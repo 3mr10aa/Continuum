@@ -2575,8 +2575,10 @@ slint::slint! {
                             border-radius: 10px;
                             background: card-area.has-hover ? #ffffff12 : #0c1016a8;
                             border-width: 1px; border-color: #ffffff14;
-                            row: floor(i / lay.ncols);
-                            col: i % lay.ncols;
+                            // Slint has no % operator: the column is Math.mod, and the row
+                            // is the integer division that goes with it.
+                            row: i / lay.ncols;
+                            col: Math.mod(i, lay.ncols);
 
                             if row.has-mark : Image {
                                 x: root.is-rtl ? parent.width - 44px : 12px; y: 16px;
