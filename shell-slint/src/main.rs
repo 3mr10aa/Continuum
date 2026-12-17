@@ -2552,7 +2552,10 @@ slint::slint! {
                     VerticalLayout {
                         spacing: 3px;
                         for m in root.key-models : Rectangle {
-                            height: 30px; width: parent.width - 8px;
+                            // A width taken from the layout inside the flickable is a binding
+                            // loop, and the compiler refuses it by name. The column's own width
+                            // is a constant of the page, so the row takes its width from there.
+                            height: 30px; width: root.col-w / 2 - 40px;
                             border-radius: 8px;
                             background: (root.chosen-model != "" && root.chosen-model == m.model) ? #ffffff1f : transparent;
                             Text {
