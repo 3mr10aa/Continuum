@@ -4056,6 +4056,165 @@ enum VoiceOutcome {
 }
 
 /// The prefs file the launcher and both interfaces share.
+/// Where the conversation is kept: one JSON object per line, beside the preferences.
+fn chat_log_path() -> std::path::PathBuf {
+    prefs_path().with_file_name("chat.jsonl")
+}
+
+/// The file the log is rotated to when it grows past its cap. Rotation is a rename, never a
+/// rewrite: a rewrite that fails takes the whole conversation with it.
+fn chat_log_rotated() -> std::path::PathBuf {
+    prefs_path().with_file_name("chat.1.jsonl")
+}
+
+/// About two megabytes, which is months of conversation and still a file a person could open.
+const CHAT_LOG_CAP: u64 = 2 * 1024 * 1024;
+
+/// Everything that could be a secret, taken out before it is written rather than after it is
+/// read. The chat is the person's own words, and people paste keys into chat boxes.
+fn redact(text: &str) -> String {
+    let session_token = std::env::var("PROTO_SESSION").ok()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .and_then(|v| v.get("token").and_then(|x| x.as_str()).map(|t| t.to_string()))
+        .unwrap_or_default();
+    redact_with(text, &session_token)
+}
+
+/// The same, with the engine's own token given rather than looked up, so it can be tested.
+fn redact_with(text: &str, session_token: &str) -> String {
+    let mut out = Vec::new();
+    for word in text.split_inclusive(char::is_whitespace) {
+        let bare = word.trim_end();
+        let tail = &word[bare.len()..];
+        out.push(format!("{}{}", mask_word(bare, &session_token), tail));
+    }
+    out.concat()
+}
+
+/// One word, masked if it looks like a credential: a known prefix, the engine's own session
+/// token, or a long run of characters with both letters and digits in it.
+fn mask_word(word: &str, session_token: &str) -> String {
+    const MASK: &str = "•••";
+    if word.is_empty() {
+        return String::new();
+    }
+    if !session_token.is_empty() && word.contains(session_token) {
+        return word.replace(session_token, MASK);
+    }
+    let prefixed = ["sk-", "ghp_", "gho_", "xoxb-", "AKIA", "AIza", "Bearer"];
+    if prefixed.iter().any(|p| word.starts_with(p)) {
+        return format!("{MASK}{}", "");
+    }
+    let core = word.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-');
+    let long_enough = core.len() >= 32;
+    let has_digit = core.chars().any(|c| c.is_ascii_digit());
+    let has_upper = core.chars().any(|c| c.is_ascii_uppercase());
+    let token_shaped = core.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '=' || c == '+');
+    if long_enough && has_digit && has_upper && token_shaped {
+        return word.replace(core, MASK);
+    }
+    word.to_string()
+}
+
+/// One line appended. The file is opened for append and closed each time, so two windows
+/// both add to it without a lock and without either losing what it wrote.
+fn append_chat(entry: &serde_json::Value) {
+    let path = chat_log_path();
+    if path.as_os_str().is_empty() {
+        return;
+    }
+    append_chat_at(&path, entry);
+}
+
+/// The append itself, on the path it is given, so a test can use its own file.
+fn append_chat_at(path: &std::path::Path, entry: &serde_json::Value) {
+    if let Ok(meta) = std::fs::metadata(path) {
+        if meta.len() > CHAT_LOG_CAP {
+            // Rotate, do not rewrite: the old file keeps everything it had, and a failed
+            // rename leaves the log exactly where it was.
+            let _ = std::fs::rename(path, path.with_file_name("chat.1.jsonl"));
+        }
+    }
+    let mut line = serde_json::to_string(entry).unwrap_or_default();
+    line.push('\n');
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        use std::io::Write as _;
+        let _ = f.write_all(line.as_bytes());
+    }
+}
+
+/// The conversation as it was left, oldest first, with the set-aside note merged onto the
+/// message it belongs to. A line that will not parse is skipped and counted: the file is
+/// never rewritten, so nothing is lost by starting again from what does parse.
+fn load_chat() -> (Vec<serde_json::Value>, usize) {
+    load_chat_at(&chat_log_path())
+}
+
+/// The read itself, on the path it is given.
+fn load_chat_at(path: &std::path::Path) -> (Vec<serde_json::Value>, usize) {
+    let raw = match std::fs::read_to_string(path) {
+        Ok(r) => r,
+        Err(_) => return (Vec::new(), 0),
+    };
+    let mut out: Vec<serde_json::Value> = Vec::new();
+    let mut bad = 0usize;
+    for line in raw.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let v: serde_json::Value = match serde_json::from_str(line) {
+            Ok(v) => v,
+            Err(_) => { bad += 1; continue; }
+        };
+        let note = v.get("note").and_then(|x| x.as_str());
+        let id = v.get("id").and_then(|x| x.as_u64());
+        if let (Some(note), Some(id), None) = (note, id, v.get("text")) {
+            if let Some(existing) = out.iter_mut().rev().find(|m| m.get("id").and_then(|x| x.as_u64()) == Some(id)) {
+                if let Some(obj) = existing.as_object_mut() {
+                    obj.insert("note".into(), serde_json::json!(note));
+                }
+                continue;
+            }
+        }
+        out.push(v);
+    }
+    (out, bad)
+}
+
+/// The next message number: one past the highest already in the file.
+fn next_message_id() -> u64 {
+    let (saved, _) = load_chat();
+    saved.iter().filter_map(|m| m.get("id").and_then(|x| x.as_u64())).max().unwrap_or(0) + 1
+}
+
+/// A saved message, as the transcript draws it. A picture whose file is gone keeps its name
+/// and its chip rather than vanishing from the history.
+fn msg_from_saved(v: &serde_json::Value) -> Msg {
+    let text = v.get("text").and_then(|x| x.as_str()).unwrap_or("");
+    let files: Vec<Att> = v.get("files").and_then(|x| x.as_array()).cloned().unwrap_or_default()
+        .iter()
+        .map(|f| Att {
+            path: f.get("path").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+            name: f.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+            size: 0,
+            kind: f.get("kind").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+            mime: String::new(),
+        })
+        .collect();
+    Msg {
+        mine: v.get("mine").and_then(|x| x.as_bool()).unwrap_or(false),
+        text: text.into(),
+        model: v.get("model").and_then(|x| x.as_str()).unwrap_or("").into(),
+        tokens: v.get("tokens").and_then(|x| x.as_i64()).unwrap_or(0) as i32,
+        note: v.get("note").and_then(|x| x.as_str()).unwrap_or("").into(),
+        image: "".into(),
+        picture: slint::Image::default(),
+        blocks: rows_of(text),
+        pics: std::rc::Rc::new(slint::VecModel::from(pics_of(&files))).into(),
+    }
+}
+
 /// The picture he chose for the account row, or nothing when he has not chosen one. The
 /// file is copied beside the prefs when it is picked, so the avatar survives the original
 /// being moved or deleted; a saved path that no longer resolves draws nothing rather than
@@ -5173,6 +5332,25 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     let rows: std::rc::Rc<slint::VecModel<Msg>> = std::rc::Rc::new(slint::VecModel::default());
     ui.set_messages(rows.clone().into());
+    // The conversation as it was left. A chat that vanishes when the window closes is broken,
+    // and every application he compares us against keeps its history. The file is read, never
+    // rewritten: a line that will not parse is skipped and reported in the log, not the chat.
+    let msg_id = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    {
+        let (saved, bad) = load_chat();
+        for v in &saved {
+            rows.push(msg_from_saved(v));
+        }
+        if !saved.is_empty() {
+            println!("chat: {} message(s) restored from {}", saved.len(), chat_log_path().display());
+        }
+        if bad > 0 {
+            eprintln!("chat: {bad} line(s) in {} could not be read and were skipped; the file is untouched",
+                      chat_log_path().display());
+        }
+        let next = saved.iter().filter_map(|m| m.get("id").and_then(|x| x.as_u64())).max().unwrap_or(0) + 1;
+        msg_id.store(next, std::sync::atomic::Ordering::Relaxed);
+    }
     // The screenshot step can put a few real messages in the transcript, through the same
     // fill the send path uses, so a frame of an attachment is a frame of the row the app
     // really draws and not of a shape drawn for the picture. One line to stdout says the
@@ -5376,6 +5554,9 @@ fn main() -> Result<(), slint::PlatformError> {
         std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let files_for_send = files.clone();
     let rows_for_send = rows.clone();
+    let msg_id_send = msg_id.clone();
+    let last_sent = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let last_sent_for_reply = last_sent.clone();
     ui.on_send(move |text: slint::SharedString| {
         let t = text.to_string();
         if t.trim().is_empty() {
@@ -5386,6 +5567,14 @@ fn main() -> Result<(), slint::PlatformError> {
         // sent and then forgotten: the model received the picture and the transcript drew
         // the words alone, which is why an attached photo looked like it never arrived.
         let pics = pics_of(&going);
+        let id = msg_id_send.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        last_sent.store(id, std::sync::atomic::Ordering::Relaxed);
+        append_chat(&serde_json::json!({
+            "id": id, "mine": true, "text": redact(&t),
+            "files": going.iter().map(|a| serde_json::json!({
+                "name": redact(&a.name), "kind": a.kind, "path": redact(&a.path),
+            })).collect::<Vec<_>>(),
+        }));
         rows_for_send.push(Msg { mine: true, text: t.clone().into(), model: "".into(), tokens: 0, note: "".into(),
                                  image: "".into(), picture: slint::Image::default(),
                                  blocks: rows_of(&t),
@@ -5535,9 +5724,13 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // the worker's answer lands on the UI thread; nothing touches the model off it
     let ui_weak = ui.as_weak();
+    let msg_id_reply = msg_id.clone();
+    let last_sent_reply = last_sent_for_reply.clone();
     std::thread::spawn(move || {
         while let Ok((text, model, tokens, image, aside)) = rx.recv() {
             let ui_weak = ui_weak.clone();
+            let msg_id_reply = msg_id_reply.clone();
+            let last_sent_reply = last_sent_reply.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = ui_weak.upgrade() {
                     let rows = ui.get_messages();
@@ -5550,6 +5743,11 @@ fn main() -> Result<(), slint::PlatformError> {
                         if blank {
                             return;
                         }
+                        let reply_id = msg_id_reply.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        append_chat(&serde_json::json!({
+                            "id": reply_id, "mine": false, "text": redact(&text),
+                            "model": model, "tokens": tokens,
+                        }));
                         vm.push(Msg {
                             mine: false,
                             text: text.clone().into(),
@@ -5570,6 +5768,13 @@ fn main() -> Result<(), slint::PlatformError> {
                         // file that was left out, and it has to stay with the words it
                         // came with rather than with the answer.
                         if !aside.is_empty() {
+                            // The set-aside line rides on the message it belongs to, in the
+                            // file as it does in memory, so scrolling back tomorrow still
+                            // shows which file was refused and why.
+                            append_chat(&serde_json::json!({
+                                "id": last_sent_reply.load(std::sync::atomic::Ordering::Relaxed),
+                                "note": redact(&aside),
+                            }));
                             let count = vm.row_count();
                             for i in (0..count).rev() {
                                 if let Some(mut row) = vm.row_data(i) {
@@ -8786,6 +8991,92 @@ fn local_model() -> (String, String) {
         _ => tr("الموديل هيتحمّل من هنا لما تجهزه", "the model downloads from here when you prepare it").to_string(),
     };
     (line, url)
+}
+
+#[cfg(test)]
+mod chat_log_tests {
+    use super::*;
+
+    fn temp(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("continuum-chat-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("chat.jsonl")
+    }
+
+    #[test]
+    fn a_conversation_survives_the_window_closing() {
+        let path = temp("roundtrip");
+        append_chat_at(&path, &serde_json::json!({"id": 1, "mine": true, "text": "سؤال",
+            "files": [{"name": "خطة.pdf", "kind": "pdf", "path": "/tmp/خطة.pdf"}]}));
+        append_chat_at(&path, &serde_json::json!({"id": 2, "mine": false, "text": "رد", "model": "P1/a", "tokens": 12}));
+        let (saved, bad) = load_chat_at(&path);
+        assert_eq!(bad, 0);
+        assert_eq!(saved.len(), 2);
+        assert_eq!(saved[0]["text"], "سؤال");
+        assert_eq!(saved[0]["files"][0]["name"], "خطة.pdf");
+        assert_eq!(saved[1]["model"], "P1/a");
+    }
+
+    #[test]
+    fn the_set_aside_line_rides_on_the_message_it_belongs_to() {
+        let path = temp("aside");
+        append_chat_at(&path, &serde_json::json!({"id": 7, "mine": true, "text": "شوف الملف"}));
+        append_chat_at(&path, &serde_json::json!({"id": 7, "note": "plan.dxf: المشروع مش قادر يقرا dxf"}));
+        let (saved, _) = load_chat_at(&path);
+        assert_eq!(saved.len(), 1, "a note is not a message of its own");
+        assert!(saved[0]["note"].as_str().unwrap_or("").contains("plan.dxf"));
+    }
+
+    #[test]
+    fn a_line_that_will_not_parse_is_skipped_and_the_rest_is_kept() {
+        let path = temp("corrupt");
+        std::fs::write(&path, "{\"id\":1,\"text\":\"one\"}\nnot json at all\n{\"id\":2,\"text\":\"two\"}\n").unwrap();
+        let (saved, bad) = load_chat_at(&path);
+        assert_eq!(bad, 1);
+        assert_eq!(saved.len(), 2);
+        assert_eq!(saved[1]["text"], "two");
+        // and the file is left exactly as it was found
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(raw.contains("not json at all"), "the file must not be rewritten");
+    }
+
+    #[test]
+    fn an_old_log_is_rotated_not_rewritten() {
+        let path = temp("rotate");
+        let filler = "x".repeat(CHAT_LOG_CAP as usize + 10);
+        std::fs::write(&path, format!("{{\"id\":1,\"text\":\"{filler}\"}}\n")).unwrap();
+        append_chat_at(&path, &serde_json::json!({"id": 2, "text": "new"}));
+        let rotated = path.with_file_name("chat.1.jsonl");
+        assert!(rotated.exists(), "the old log must still exist");
+        let kept = std::fs::read_to_string(&rotated).unwrap();
+        assert!(kept.contains(&filler), "nothing of the old conversation may be lost");
+        let (saved, _) = load_chat_at(&path);
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0]["text"], "new");
+    }
+
+    #[test]
+    fn a_key_in_a_message_is_masked_before_it_is_written() {
+        let text = "المفتاح هو sk-abc123DEF456ghi789 وبعده كلام عادي";
+        let out = redact_with(text, "");
+        assert!(!out.contains("sk-abc123DEF456ghi789"), "{out}");
+        assert!(out.contains("وبعده كلام عادي"), "{out}");
+    }
+
+    #[test]
+    fn the_engines_own_token_never_reaches_the_file() {
+        let token = "9f3a1c2b7d4e5f60";
+        let out = redact_with("الجلسة شغالة والتوكن 9f3a1c2b7d4e5f60 خلاص", token);
+        assert!(!out.contains(token), "{out}");
+        assert!(out.contains("الجلسة شغالة"), "{out}");
+    }
+
+    #[test]
+    fn ordinary_words_are_left_exactly_as_they_were() {
+        let text = "الفاتورة رقم 2026 والتاريخ 17 ديسمبر، والملف plan-draft-final.pdf";
+        assert_eq!(redact_with(text, ""), text);
+    }
 }
 
 #[cfg(test)]
