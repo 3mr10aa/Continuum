@@ -2179,7 +2179,16 @@ jobs:
           $env:PROTO_OPAQUE = '1'
           $oldOut = Join-Path $env:RUNNER_TEMP 'old-shell.out'
           $oldErr = Join-Path $env:RUNNER_TEMP 'old-shell.err'
-          $oldShell = Start-Process -FilePath (Join-Path $dir 'shell\continuum-ui.exe') -WorkingDirectory $dir -PassThru -RedirectStandardOutput $oldOut -RedirectStandardError $oldErr
+          # Say which file is missing and which ones are there. A previous release with a
+          # different layout - v0.2.7 ships shell\continuum.exe - made Start-Process fail with
+          # "The system cannot find the file specified" and cost a reader the reasoning to work
+          # out that the proof cannot drive that release at all.
+          $oldShellPath = Join-Path $dir 'shell\continuum-ui.exe'
+          if (-not (Test-Path -LiteralPath $oldShellPath)) {
+            $shipped = @(Get-ChildItem -LiteralPath (Join-Path $dir 'shell') -Filter '*.exe' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name)
+            throw ("the installed release ships no shell\continuum-ui.exe; its shell folder holds: {0}. This proof launches the previous release's shell by this build's name, so a previous release with a different layout cannot be driven by it - the update path can only be proved from a 0.4.x release." -f $(if ($shipped.Count) { $shipped -join ', ' } else { 'no exe at all' }))
+          }
+          $oldShell = Start-Process -FilePath $oldShellPath -WorkingDirectory $dir -PassThru -RedirectStandardOutput $oldOut -RedirectStandardError $oldErr
           Start-Sleep -Seconds 8
           if ($oldShell.HasExited) {
             Stop-Process -Id $oldEng.Id -Force -ErrorAction SilentlyContinue
