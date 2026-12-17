@@ -869,7 +869,7 @@ jobs:
           $env:PYTHONUTF8 = '1'
           $env:PYTHONIOENCODING = 'utf-8'
           $started = Get-Date
-          foreach ($view in @('plan','3d')) {
+          foreach ($view in @('plan','3d','clock')) {
             Write-Host "photographing the $view view"
             python .github/scripts/core_shot.py $exe $view
             if ($LASTEXITCODE -ne 0) { throw "the $view frame was not produced (exit $LASTEXITCODE)" }

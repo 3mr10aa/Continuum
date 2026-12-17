@@ -139,8 +139,8 @@ def main() -> int:
         return 2
     exe = os.path.abspath(sys.argv[1])
     view = sys.argv[2].strip().lower()
-    if view not in ("plan", "3d"):
-        print(f"error: '{view}' is neither plan nor 3d", file=sys.stderr)
+    if view not in ("plan", "3d", "clock"):
+        print(f"error: '{view}' is none of plan, 3d or clock", file=sys.stderr)
         return 2
     if not os.path.exists(exe):
         print(f"error: no exe at {exe}", file=sys.stderr)
@@ -155,7 +155,11 @@ def main() -> int:
     outdir = tempfile.mkdtemp(dir=os.environ.get("RUNNER_TEMP") or None)
     env = dict(os.environ)
     env["PROTO_SCREEN"] = "2"       # the Core page, which is otherwise a mouse-only screen
-    env["PROTO_CORE_VIEW"] = view
+    # The clock tab is a tab on the same page rather than a third view: it is opened by its own
+    # hook, and the view underneath it does not matter, so it opens on the solid one.
+    env["PROTO_CORE_VIEW"] = "3d" if view == "clock" else view
+    if view == "clock":
+        env["PROTO_CORE_TAB"] = "clock"
     env["PROTO_OPAQUE"] = "1"
     if drawing:
         # PROTO_CORE_PATH calls core_open(), the function the Open button ends in: the same
