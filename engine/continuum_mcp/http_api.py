@@ -74,30 +74,12 @@ def default_providers_path() -> Path:
     return Path(__file__).resolve().parent / "data" / "providers.json"
 
 
-def load_providers(path: Path | None = None) -> list:
-    """The catalogue, from the file that should win.
-
-    The app keeps a copy at <data>/providers.json and the engine ships its own. A copy that an
-    install left behind must not shadow a newer shipped catalogue, and a copy a person has
-    edited since that install must still win, so the rule is by time and not by name: the newer
-    file wins, and on a tie the packaged one does. Nothing is deleted, and nothing is written.
-    """
-    path = Path(path) if path else default_providers_path()
-    packaged = default_providers_path()
-    if not path.exists():
-        path = packaged
-    elif packaged.exists() and packaged.resolve() != Path(path).resolve():
-        try:
-            if Path(path).stat().st_mtime <= packaged.stat().st_mtime:
-                path = packaged
-        except OSError:
-            # A file that cannot be stat'ed is not evidence of being newer.
-            path = packaged
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
-    # Two catalogue schemas ship in this product: rev 3 in the platform's own file, rev 10 in the
-    # builder pack, and the shell embeds rev 7 which we do not control. They name their states
-    # differently and one of them has a fourth state, so each bucket maps to its own name. Nothing
-    # is collapsed: "one step short of a key link" and "no link at all" are different facts.
+def _read_catalogue(path: Path) -> list:
+    """One catalogue file, in the shapes the product ships. An unreadable file is not a list."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
     buckets = (("key_route_verified", "verified"), ("verified_key_link", "verified"),
                ("key_route_gated_login", "gated_login"),
                ("key_route_one_step_short", "one_step_short"),
@@ -117,6 +99,37 @@ def load_providers(path: Path | None = None) -> list:
                          "openai_compatible": facts.get("openai_compatible") or row.get("openai_compatible") or "unknown",
                          "docs": row.get("docs") or row.get("doc_url"),
                          "category": row.get("category")})
+    return rows
+
+
+def load_providers(path: Path | None = None) -> list:
+    """The catalogue: the shipped list, with the person's own copy laid over it.
+
+    The app keeps a copy at <data>/providers.json and the engine ships its own. Neither may
+    shadow the other: a provider the person added stays, a provider the build ships is always
+    there, and where both name the same id the person's row wins because it is theirs. Nothing
+    is deleted and nothing is written, so a stale copy can no longer hide a shipped provider.
+    """
+    packaged = default_providers_path()
+    rows = _read_catalogue(packaged)
+    given = Path(path) if path else None
+    if given is None or not given.exists():
+        return rows
+    try:
+        if given.resolve() == packaged.resolve():
+            return rows
+    except OSError:
+        return rows
+    theirs = _read_catalogue(given)
+    if not theirs:
+        return rows
+    by_id = {r.get("id"): i for i, r in enumerate(rows)}
+    for row in theirs:
+        i = by_id.get(row.get("id"))
+        if i is None:
+            rows.append(row)
+        else:
+            rows[i] = row
     return rows
 
 

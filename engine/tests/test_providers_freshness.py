@@ -1,9 +1,8 @@
-"""Which providers.json wins: the shipped catalogue, or a copy an install left behind.
+"""What the provider list is made of: the shipped catalogue with the person's own copy over it.
 
-The rule the app needs is by time, not by name. A copy at <data>/providers.json that predates
-the catalogue packaged in this build must lose, so a stale file cannot shadow a shipped list;
-a copy a person edited after the install must win, because it is theirs. Nothing is deleted and
-nothing is written, so both cases are proved by mtime alone.
+Neither may shadow the other. A provider the build ships is always listed, so a stale copy an
+install left behind cannot hide it; a provider the person added stays; and where both name the
+same id the person's row wins, because it is theirs. Nothing is deleted and nothing is written.
 """
 
 from __future__ import annotations
@@ -28,25 +27,37 @@ def _write(path: Path, ids, mtime: float):
     os.utime(path, (mtime, mtime))
 
 
-def test_an_older_user_copy_loses_to_the_packaged_catalogue(tmp_path):
+def _ids(rows):
+    return [r["id"] for r in rows]
+
+
+def test_an_old_copy_cannot_hide_a_shipped_provider(tmp_path):
     packaged = default_providers_path()
+    shipped = set(_ids(load_providers(packaged)))
+    assert shipped, "the packaged catalogue is empty"
     user = tmp_path / "providers.json"
     _write(user, ["only-in-the-old-copy"], packaged.stat().st_mtime - 86400)
-    rows = load_providers(user)
-    ids = {r["id"] for r in rows}
-    assert "only-in-the-old-copy" not in ids, "a stale copy shadowed the shipped catalogue"
-    assert ids == {r["id"] for r in load_providers(packaged)}
+    ids = set(_ids(load_providers(user)))
+    assert shipped <= ids, "a stale copy hid providers the build ships"
+    assert "only-in-the-old-copy" in ids, "a provider the person has stays listed"
 
 
-def test_a_newer_user_copy_wins(tmp_path):
+def test_the_persons_row_wins_for_the_same_id(tmp_path):
     packaged = default_providers_path()
+    first = _ids(load_providers(packaged))[0]
     user = tmp_path / "providers.json"
-    _write(user, ["edited-by-the-person"], packaged.stat().st_mtime + 86400)
-    ids = {r["id"] for r in load_providers(user)}
-    assert ids == {"edited-by-the-person"}, "a copy the person edited was overruled"
+    user.write_text(json.dumps({"verified_key_link": [
+        {"id": first, "display_name": "renamed by the person"}]}), encoding="utf-8")
+    rows = load_providers(user)
+    hit = [r for r in rows if r["id"] == first]
+    assert len(hit) == 1, "the same provider was listed twice"
+    assert hit[0]["name"] == "renamed by the person", "the person's own row was overruled"
 
 
-def test_the_same_file_is_not_compared_with_itself(tmp_path):
+def test_a_missing_or_broken_copy_leaves_the_shipped_list_whole(tmp_path):
     packaged = default_providers_path()
-    ids = {r["id"] for r in load_providers(packaged)}
-    assert ids and ids == {r["id"] for r in load_providers()}
+    shipped = _ids(load_providers(packaged))
+    assert _ids(load_providers(tmp_path / "absent.json")) == shipped
+    broken = tmp_path / "providers.json"
+    broken.write_text("{not json", encoding="utf-8")
+    assert _ids(load_providers(broken)) == shipped
