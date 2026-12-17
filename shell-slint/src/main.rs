@@ -919,11 +919,17 @@ slint::slint! {
                             }
                             HorizontalLayout {
                                 alignment: end;
+                                // The bubble takes the width of what was written, up to 470,
+                                // and wraps beyond it. A fixed 470 made a five-word message a
+                                // wide empty box: the empty space sat inside the bubble instead
+                                // of outside it. preferred-width is the single-line width of
+                                // the text, which does not depend on the width it is given.
                                 Rectangle {
-                                    width: 470px; height: 40px;
+                                    width: min(470px, body.preferred-width + 28px);
+                                    height: max(40px, body.preferred-height + 20px);
                                     border-radius: 12px; background: #ffffff1f;
-                                    Text {
-                                        x: 14px; y: 11px; width: parent.width - 28px;
+                                    body := Text {
+                                        x: 14px; y: 10px; width: min(470px - 28px, self.preferred-width);
                                         text: m.text; color: root.ink; font-size: 13px; wrap: word-wrap;
                                     }
                                 }
@@ -942,7 +948,15 @@ slint::slint! {
                         // question, one row at a time. The syntax the model writes -
                         // pipes, asterisks, dashes - never reaches this point; md.rs
                         // took it out and left rows of cells.
-                        if !m.mine : VerticalLayout {
+                        // Every answer sits in one column of 720, whatever the model and
+                        // whatever the length: a short answer and a long one start at the same
+                        // edge and end at the same edge, so a conversation scrolls as a column
+                        // rather than a ragged staircase. The label and the controls hang from
+                        // that column, not from the text's own end.
+                        if !m.mine : HorizontalLayout {
+                            alignment: root.is-rtl ? end : start;
+                            VerticalLayout {
+                            width: 720px;
                             spacing: 2px;
                             alignment: start;
                             // A reply is blocks in the order it was written. Prose keeps the
@@ -971,6 +985,7 @@ slint::slint! {
                                     }
                                 }
                             }
+                            }
                         }
                         if !m.mine && m.image != "" : HorizontalLayout {
                             alignment: end;
@@ -979,10 +994,14 @@ slint::slint! {
                                 source: m.picture; image-fit: contain;
                             }
                         }
-                        if !m.mine && m.model != "" : Text {
-                            text: m.model + " · " + m.tokens + (root.lang == "en" ? " tokens" : " توكن");
-                            color: root.dim; font-size: 10px;
-                            horizontal-alignment: root.is-rtl ? right : left;
+                        if !m.mine && m.model != "" : HorizontalLayout {
+                            alignment: root.is-rtl ? end : start;
+                            Text {
+                                width: 720px;
+                                text: m.model + " · " + m.tokens + (root.lang == "en" ? " tokens" : " توكن");
+                                color: root.dim; font-size: 10px;
+                                horizontal-alignment: root.is-rtl ? right : left;
+                            }
                         }
                         // The controls under the message, on the side the message is on and
                         // always drawn. They are marks, not words: the same 24-unit box and
@@ -1000,7 +1019,7 @@ slint::slint! {
                         HorizontalLayout {
                             alignment: (m.mine || root.is-rtl) ? end : start;
                             HorizontalLayout {
-                            width: m.mine ? 470px : parent.width;
+                            width: m.mine ? 470px : 720px;
                             alignment: (m.mine || root.is-rtl) ? end : start;
                             spacing: 4px;
                             Rectangle {
