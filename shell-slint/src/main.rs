@@ -2041,7 +2041,12 @@ slint::slint! {
 
             // The capsule: 3D and 2D, and beside it in the plan the one control that
             // opens the extra layers. Detail is hidden until it is asked for.
-            Rectangle {
+            //
+            // It is hidden on the clock and the profile, which replace the drawing rather
+            // than sit beside it: a toggle that switches a view that is not on screen is a
+            // control that does nothing, and on those two tabs it sat alone in the middle
+            // of the header as an orphan. The header reserves nothing for it there.
+            if !root.core-profile && !root.core-clock : Rectangle {
                 x: root.col-x + (root.col-w - 92px) / 2; y: 58px; width: 92px; height: 32px;
                 border-radius: 16px; background: #ffffff0b; border-width: 1px; border-color: #ffffff12;
                 Rectangle {
