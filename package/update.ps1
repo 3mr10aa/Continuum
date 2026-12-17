@@ -291,21 +291,30 @@ function Resolve-FeedUrl {
   }
   $best = $null
   $bestVersion = $null
+  $newest = $null
+  $newestVersion = $null
   foreach ($rel in @($rels)) {
     if ($rel.draft) { continue }
     if ($rel.tag_name -notmatch '^v(\d+)\.(\d+)\.(\d+)$') { continue }
     $v = [version]$rel.tag_name.Substring(1)
+    if ($null -eq $newestVersion -or $v -gt $newestVersion) { $newestVersion = $v; $newest = $rel }
+    # A release is only usable if it carries the signed feed: the exe alone cannot be found or
+    # verified by an updater that starts from the feed.
+    if (-not (@($rel.assets) | Where-Object { $_.name -eq 'latest.json' })) { continue }
     if ($null -eq $bestVersion -or $v -gt $bestVersion) { $bestVersion = $v; $best = $rel }
   }
   if (-not $best) {
-    Write-Note 'update: the release list carries no versioned release; falling back to the latest stable feed'
+    Write-Note 'update: no release carries a signed feed; falling back to the latest stable feed'
     return 'https://github.com/3mr10aa/Continuum/releases/latest/download/latest.json'
   }
-  $asset = @($best.assets) | Where-Object { $_.name -eq 'latest.json' } | Select-Object -First 1
-  if (-not $asset) {
-    throw ("the newest release {0} carries no latest.json, so there is no feed to read" -f $best.tag_name)
+  if ($newest -and $newestVersion -gt $bestVersion) {
+    # Said out loud rather than swallowed: a newer build exists and cannot be installed from
+    # here because its release carries no feed. Reporting "up to date" in that case is the one
+    # thing this check must never do.
+    Write-Note ("update: a newer release exists, {0}, but it carries no latest.json, so it cannot be installed automatically" -f $newest.tag_name)
   }
-  Write-Note ("update: newest release is {0}{1}" -f $best.tag_name, $(if ($best.prerelease) { ' (prerelease)' } else { '' }))
+  $asset = @($best.assets) | Where-Object { $_.name -eq 'latest.json' } | Select-Object -First 1
+  Write-Note ("update: newest release with a feed is {0}{1}" -f $best.tag_name, $(if ($best.prerelease) { ' (prerelease)' } else { '' }))
   return $asset.browser_download_url
 }
 
