@@ -513,3 +513,32 @@ class StreamingToolTests(unittest.TestCase):
         self.assertIn("there are ", raw)
         self.assertIn("tools", raw)
         self.assertIn('"tool_mode": "code"', raw)
+
+
+class MalformedArgumentsTests(unittest.TestCase):
+    """A call whose arguments are not valid JSON comes back to the model, not out as a crash.
+
+    Found by accident: a program's text was split where its JSON should have been, and the
+    engine answered `malformed_arguments` and carried on. It will happen again with a real
+    provider, so it is a test rather than an anecdote.
+    """
+
+    def test_a_broken_call_is_reported_and_the_turn_still_ends(self):
+        registry = ToolRegistry()
+        registry.register(ToolSpec("add", lambda **k: {"ok": True}, "read",
+                                   input_schema={"type": "object", "properties": {}}))
+        seen = []
+
+        def call_model(messages, tools):
+            seen.append([m.get("role") for m in messages])
+            if len(seen) == 1:
+                return {"text": "", "status": "ok", "tool_calls": [
+                    {"id": "c1", "function": {"name": "tools.run",
+                                              "arguments": '{"code": "result = 1"'}}]}
+            return {"text": "I could not run that", "status": "ok", "tool_calls": []}
+
+        out = run_with_tools(call_model, registry, [{"role": "user", "content": "go"}])
+        self.assertEqual(out["status"], "completed")
+        self.assertEqual(out["text"], "I could not run that")
+        self.assertFalse(out["tool_calls"][0]["ok"])
+        self.assertIn("malformed_arguments", out["tool_calls"][0]["result"])
