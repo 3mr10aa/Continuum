@@ -487,6 +487,7 @@ class ApiApp:
         # wiring the chat never had: without it the answer to "draw me that" was a model
         # saying it could not draw, whatever its size.
         self._chat_tools = None
+        self._chat_catalogue = None
         self.key_store, self.run_log, self.permissions = key_store, run_log, permissions
         self.panel, self.model_caller, self.catalog, self.clarifier = panel, model_caller, catalog, clarifier
         self.key_states = key_states or KeyStateRegistry()
@@ -522,8 +523,19 @@ class ApiApp:
         """The registry a chat request offers. None means no tools are wired at all."""
         if self._chat_tools is None:
             from .agent.chat_tools import chat_registry
-            self._chat_tools = chat_registry()
+            self._chat_tools = chat_registry(full=self.chat_catalogue())
         return self._chat_tools
+
+    def chat_catalogue(self):
+        """Every tool a chat turn may reach, which is what code mode searches and dispatches into.
+
+        Built once and shared with `chat_tools`, so the five fixed tools and the two code-mode
+        tools are views of one registry rather than two lists that can drift apart.
+        """
+        if self._chat_catalogue is None:
+            from .agent.chat_tools import chat_catalogue
+            self._chat_catalogue = chat_catalogue()
+        return self._chat_catalogue
 
     def solid(self, body: dict) -> dict:
         """A plan ring -> a closed solid, with the geometry kernel's own checks."""
@@ -1768,12 +1780,20 @@ class ApiServer:
                         # work, and the words arrive at the end of the turn rather than during
                         # it.
                         tools_now = app.chat_tools() if hasattr(app, "chat_tools") else None
+                        surface = None
                         if tools_now is not None:
                             # One line, not a panel: if he asks why the model did not do
                             # something, the answer is in the transcript rather than in a log.
-                            from .agent.chat_tools import describe_tools
-                            emit("notice", {"tools": tools_now.names(),
-                                            "said": describe_tools(tools_now)})
+                            # The shape is decided per model - two tools and a program for a
+                            # model that can write one, five fixed tools for a model that
+                            # cannot - and the reason travels with it, because "the model did
+                            # not draw" has two very different answers depending on which.
+                            from .agent.chat_tools import chat_surface
+                            surface = chat_surface(tools_now, app.chat_catalogue(),
+                                                   model.get("model", ""))
+                            emit("notice", {"tools": surface.names(), "said": surface.said(),
+                                            "tool_mode": surface.mode,
+                                            "tool_mode_why": surface.why})
                         if hasattr(app.model_caller, "stream"):
                             # This branch is dead today and would be the next hole the moment a stream
                             # method exists: an error payload does not raise out of the loop, so the
@@ -1838,7 +1858,8 @@ class ApiServer:
                                             "tool_calls": got.get("tool_calls") or [],
                                             "status": got.get("status")}
 
-                                looped = run_with_tools(_one_call, tools_now, messages)
+                                looped = run_with_tools(_one_call, surface.registry, messages,
+                                                        specs=surface.specs)
                                 for step in looped.get("tool_calls") or []:
                                     # Each call is announced as it happens: a turn that runs a
                                     # tool in silence looks like a slow model, and the person
@@ -1875,8 +1896,8 @@ class ApiServer:
                         # comes from what the program actually did rather than from what the
                         # model remembers about what it can do. The streamed turn stays
                         # streamed; only the follow-up rounds are whole replies.
-                        if tools_now is not None and outcome.get("tool_calls"):
-                            from .agent.chat_tools import execute_call, tool_specs
+                        if surface is not None and outcome.get("tool_calls"):
+                            from .agent.chat_tools import execute_call
                             convo = [dict(m) for m in messages]
                             seen: set = set()
                             audit: list = []
@@ -1885,7 +1906,7 @@ class ApiServer:
                                 convo.append({"role": "assistant", "content": text or None,
                                               "tool_calls": pending})
                                 for call in pending:
-                                    got = execute_call(tools_now, call, seen)
+                                    got = execute_call(surface.registry, call, seen)
                                     audit.append({"tool": got["tool"], "ok": got["ok"],
                                                   "result": got["content"][:300]})
                                     # Each call is named as it happens: a turn that runs a
@@ -1896,7 +1917,7 @@ class ApiServer:
                                     convo.append({"role": "tool",
                                                   "tool_call_id": call.get("id") or "",
                                                   "name": got["tool"], "content": got["content"]})
-                                extra = ({"tools": tool_specs(tools_now)}
+                                extra = ({"tools": surface.specs}
                                          if _caller_takes_tools(app.model_caller) else {})
                                 nxt = app.model_caller.call(provider=model.get("provider", ""),
                                                             base_url=model.get("base_url", ""),
@@ -1942,6 +1963,12 @@ class ApiServer:
                                       "set_aside": set_aside,
                                       "model": model.get("model"), "usage": usage,
                                       "provider": model.get("provider"),
+                                      # Which tool shape answered this turn, and why: the same
+                                      # kind of fact as the model's own name, for the same
+                                      # reason - a person should be able to tell a model that
+                                      # could not write code from a program that could not run it.
+                                      "tool_mode": surface.mode if surface is not None else None,
+                                      "tool_mode_why": surface.why if surface is not None else "",
                                       "auto_chosen": bool(model.get("auto")),
                                       "why": model.get("why", ""),
                                       "why_code": model.get("why_code", ""),
