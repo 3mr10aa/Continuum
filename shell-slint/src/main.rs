@@ -7012,6 +7012,12 @@ fn main() -> Result<(), slint::PlatformError> {
         // before the read is cleared by it, and a fixed delay fails whenever the engine is
         // slower than the guess. This waits for the page to say it is loaded, then sets the
         // flag once, through the same apply a person's click goes through.
+        // Behind the frames feature like the other five hooks. This one was not, and the
+        // release binary carried the name: the search of the shipped exe found it where
+        // PROTO_CORE_VIEW, PROTO_CORE_TAB, PROTO_CHAT_FIXTURE, PROTO_SCREEN and
+        // PROTO_VOICE_TEST were all absent. A test entry point in the product is a feature a
+        // person can find and mistake for one.
+        #[cfg(feature = "frames")]
         if std::env::var("PROTO_CORE_DETAILS").is_ok() {
             let ui_weak = ui.as_weak();
             let st = core_state.clone();
