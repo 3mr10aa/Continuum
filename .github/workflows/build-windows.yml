@@ -577,6 +577,10 @@ jobs:
           $data = Join-Path $env:RUNNER_TEMP 'keys-frame'
           New-Item -ItemType Directory -Force -Path $data | Out-Null
           $env:CONTINUUM_DATA_DIR            = $data
+          # The engine writes its session where this says, not where the data folder is: the
+          # Settings step sets it, and a frame that leaves it out waits for a file that is
+          # written somewhere else and then says the engine never started.
+          $env:CONTINUUM_API_SESSION_PATH     = Join-Path $data 'session.json'
           $env:CONTINUUM_KEY_STORE_DIR        = Join-Path $data 'secrets'
           $env:CONTINUUM_ALLOW_PLAINTEXT_KEYS = '1'
           $session = Join-Path $data 'session.json'
