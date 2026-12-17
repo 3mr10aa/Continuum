@@ -1430,7 +1430,11 @@ jobs:
           Copy-Item 'engine\scripts\voice_routes.py' (Join-Path $app 'engine\scripts') -Force
           Push-Location (Join-Path $app 'engine')
           try {
-            $out = (& python 'scripts\voice_routes.py' $app (Join-Path $app '..\native\metro\references') (Join-Path $env:RUNNER_TEMP 'jfk.wav') 2>&1 | Out-String)
+            # The payload's own interpreter, not the runner's: this imports the engine, and the
+            # engine's dependencies are in package\py. The runner's python has no pydantic, and
+            # that is a one-second failure that looks like a broken route.
+            if (-not (Test-Path $env:CONTINUUM_PY)) { throw "the payload has no interpreter at $env:CONTINUUM_PY" }
+            $out = (& $env:CONTINUUM_PY 'scripts\voice_routes.py' $app (Join-Path $app '..\native\metro\references') (Join-Path $env:RUNNER_TEMP 'jfk.wav') 2>&1 | Out-String)
             $code = $LASTEXITCODE
           } finally { Pop-Location }
           Write-Host $out
