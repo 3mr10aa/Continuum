@@ -13,7 +13,7 @@ class FakeCaller:
     """Stands in for a provider: records every payload it was given."""
     def __init__(self, fail=()):
         self.seen, self.fail = [], set(fail)
-    def call(self, *, provider, base_url, model, messages, purpose="", keyless=False):
+    def call(self, *, provider, base_url, model, messages, purpose="", keyless=False, max_tokens=None):
         self.seen.append({"provider": provider, "model": model, "messages": messages, "purpose": purpose})
         if model in self.fail:
             raise RuntimeError("provider said no")

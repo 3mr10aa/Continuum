@@ -28,12 +28,13 @@ class Panel:
     def input_hash(messages: list) -> str:
         return hashlib.sha256(json.dumps(messages, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
 
-    def _call(self, spec: ModelSpec, messages: list, purpose: str) -> dict:
+    def _call(self, spec: ModelSpec, messages: list, purpose: str, *, max_tokens: int | None = None) -> dict:
         started = time.strftime("%Y-%m-%dT%H:%M:%S%z")
         t0 = time.time()
+        room = {} if max_tokens is None else {"max_tokens": max_tokens}
         try:
             out = self.caller.call(provider=spec.provider, base_url=spec.base_url, model=spec.model,
-                                   messages=messages, purpose=purpose, keyless=spec.keyless)
+                                   messages=messages, purpose=purpose, keyless=spec.keyless, **room)
             error = None
         except Exception as exc:
             out, error = {}, f"{type(exc).__name__}: {exc}"

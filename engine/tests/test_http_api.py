@@ -13,7 +13,7 @@ PROVIDERS = Path(__file__).resolve().parents[1] / "continuum_mcp" / "data" / "pr
 
 class FakeCaller:
     def __init__(self): self.seen = []
-    def call(self, *, provider, base_url, model, messages, purpose="", keyless=False, api_key=None):
+    def call(self, *, provider, base_url, model, messages, purpose="", keyless=False, api_key=None, max_tokens=None):
         self.seen.append({"provider": provider, "model": model, "messages": messages})
         prompt = messages[-1].get("content") if messages else ""
         text = f"answer from {model}"

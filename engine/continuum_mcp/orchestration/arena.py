@@ -25,6 +25,13 @@ LABELS = "ABCDEFGHIJ"
 MIN_ARENA_MODELS = 1
 MAX_ARENA_MODELS = len(LABELS)
 
+# Room for the two steps that are not a chat turn. A reviewer scores seven answers at once and a
+# judge ranks eight; with the chat default (512 completion tokens) both were cut off mid-reply, and
+# a truncated reply was then read as a model that would not answer. The cap grows with the panel,
+# which is exactly the number a five-model panel never needed.
+REVIEW_MAX_TOKENS = 2000
+JUDGE_MAX_TOKENS = 2400
+
 
 class PanelSizeError(ValueError):
     """A panel of a length the arena cannot run. Its own type so the HTTP layer can name it
@@ -97,8 +104,8 @@ class Arena:
             parts.append(f"### {label}\n{row['output']}")
         return "\n\n".join(parts), labels
 
-    def _ask(self, spec, messages, purpose) -> dict:
-        return self.panel._call(spec, messages, purpose)
+    def _ask(self, spec, messages, purpose, *, max_tokens: int | None = None) -> dict:
+        return self.panel._call(spec, messages, purpose, max_tokens=max_tokens)
 
     def _judge(self, spec, messages: list, prompt: str, schema: str, *, attempts: int = 2) -> tuple[dict, int]:
         """Ask the judge for its JSON verdict, and enforce the contract instead of hoping for it.
@@ -109,7 +116,7 @@ class Arena:
         still will not comply comes back as a judge failure with no winner, so the record and
         the surface can say "no verdict" instead of showing a ranking as a decision.
         """
-        out = {}
+        out, first_text, call_error = {}, "", ""
         for n in range(1, attempts + 1):
             ask = list(messages) + [{"role": "user", "content": prompt}]
             if n > 1 and out:
@@ -117,18 +124,56 @@ class Arena:
                              {"role": "user", "content":
                               "That reply was not the JSON object asked for. Reply with JSON only, "
                               f"no prose and no code fence, exactly this shape: {schema}"}]
-            out = self._ask(spec, ask, f"judge ({spec.name})" if n == 1 else f"judge ({spec.name}) attempt {n}")
-            parsed = self._parse(out.get("output", ""))
+            out = self._ask(spec, ask, f"judge ({spec.name})" if n == 1 else f"judge ({spec.name}) attempt {n}",
+                            max_tokens=JUDGE_MAX_TOKENS)
+            text = str(out.get("output") or "")
+            # A call that failed is not a judge that ignored the schema: a rate limit on the retry
+            # would otherwise be reported as the judge refusing to comply.
+            if out.get("error") and not text:
+                call_error = str(out.get("error"))
+            if text and not first_text:
+                first_text = text
+            parsed = self._parse(text)
             if parsed and (parsed.get("winner") or parsed.get("ranking")):
-                return {"parsed": parsed, "output": out, "attempts": n}, n
-        return {"parsed": {}, "output": out, "attempts": attempts}, attempts
+                return {"parsed": parsed, "output": out, "attempts": n, "call_error": ""}, n
+        kept = dict(out)
+        # The record keeps the reply that actually said something, not the empty one a failed
+        # retry left behind: a judge failure has to be readable afterwards.
+        if first_text and not kept.get("output"):
+            kept["output"] = first_text
+        return {"parsed": {}, "output": kept, "attempts": attempts, "call_error": call_error}, attempts
 
     @staticmethod
     def _parse(text: str) -> dict:
-        try:
-            return json.loads(text[text.find("{"):text.rfind("}") + 1])
-        except Exception:
-            return {}
+        """The JSON object in a reply, found even when the model wraps it in prose.
+
+        Slicing from the first "{" to the last "}" takes in every brace in between, so a reply
+        that did contain the object came back unparseable as soon as the model wrote a sentence
+        around it. Balanced spans are tried in order, and one carrying the keys that were asked
+        for wins over one that merely parses.
+        """
+        spans, depth, start = [], 0, None
+        for i, ch in enumerate(str(text or "")):
+            if ch == "{":
+                if depth == 0:
+                    start = i
+                depth += 1
+            elif ch == "}" and depth:
+                depth -= 1
+                if depth == 0 and start is not None:
+                    spans.append(str(text)[start:i + 1])
+        first = None
+        for chunk in spans:
+            try:
+                parsed = json.loads(chunk)
+            except Exception:
+                continue
+            if not isinstance(parsed, dict):
+                continue
+            if any(k in parsed for k in ("reviews", "winner", "ranking", "score", "scores", "best")):
+                return parsed
+            first = first or parsed
+        return first or {}
 
     # ---- the review step -------------------------------------------------
     def _review(self, spec, answered: list, messages: list, settings: ArenaSettings) -> tuple[list, dict]:
@@ -141,7 +186,8 @@ class Arena:
                       f"Answers:\n{block}\n\n--- end of answers ---\n\n"
                       f"Score every answer 0-10 for correctness and usefulness. Reply with JSON only:\n"
                       f'{{"reviews": [{{"answer": "<label>", "score": <int>, "strengths": "...", "weaknesses": "..."}}]}}')
-            out = self._ask(spec, list(messages) + [{"role": "user", "content": prompt}], f"review by {spec.name}")
+            out = self._ask(spec, list(messages) + [{"role": "user", "content": prompt}],
+                            f"review by {spec.name}", max_tokens=REVIEW_MAX_TOKENS)
             parsed = self._parse(out.get("output", ""))
             reviews = []
             for row in parsed.get("reviews") or []:
@@ -171,7 +217,7 @@ class Arena:
                       f"Answer:\n{block}\n\n--- end of answer ---\n\n"
                       f'Reply with JSON only: {{"score": <int>, "strengths": "...", "weaknesses": "..."}}')
             out = self._ask(spec, list(messages) + [{"role": "user", "content": prompt}],
-                            f"review {target_row['model']} by {spec.name}")
+                            f"review {target_row['model']} by {spec.name}", max_tokens=REVIEW_MAX_TOKENS)
             parsed = self._parse(out.get("output", ""))
             reviews.append({"reviewer": spec.name, "reviewer_key": f"{spec.provider}/{spec.model}",
                             "target": target_row["model"], "label": list(labels)[0],
@@ -245,7 +291,8 @@ class Arena:
         verdict_prompt = (f"These answers respond to the same request. Decide which one wins and why. "
                           f"The number on each answer is the number of its card in the arena.\n\n"
                           f"{answer_block}\n\n--- end of answers ---\n\nCritiques:\n" + ("\n".join(critique_lines) or "- none") +
-                          f'\n\nReply with JSON only: {schema}')
+                          f'\n\nReply with JSON only, and write the JSON object first: no preamble, '
+                          f'no explanation before it, exactly this shape: {schema}')
         verdict, judge_attempts = (self._judge(judge_spec, messages, verdict_prompt, schema)
                                    if judge_spec is not None
                                    else ({"parsed": {}, "output": {"output": ""}, "attempts": 0}, 0))
@@ -261,9 +308,11 @@ class Arena:
         if judged_ok:
             reasons = parsed.get("reasons") or ""
         else:
+            failed_call = verdict.get("call_error") or ""
             reasons = (f"no verdict: the judge ({judge_spec.name if judge_spec is not None else 'none'}) "
-                       f"did not answer with the required JSON after {judge_attempts} attempt(s). "
-                       f"The review ranking leads with {strongest['model']}, which is a ranking, not a verdict.")
+                       f"did not answer with the required JSON after {judge_attempts} attempt(s)"
+                       + (f"; the last call itself failed ({failed_call})" if failed_call else "") +
+                       f". The review ranking leads with {strongest['model']}, which is a ranking, not a verdict.")
 
         table = []
         for row in base["results"]:

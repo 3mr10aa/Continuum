@@ -14,7 +14,7 @@ class ReviewingCaller:
     """Answers like a provider: prose for the request, JSON for reviews and judging."""
     def __init__(self):
         self.seen = []
-    def call(self, *, provider, base_url, model, messages, purpose="", keyless=False):
+    def call(self, *, provider, base_url, model, messages, purpose="", keyless=False, max_tokens=None):
         self.seen.append({"model": model, "messages": messages, "purpose": purpose})
         prompt = messages[-1]["content"] if messages else ""
         if "Score every answer 0-10" in prompt:
@@ -199,7 +199,7 @@ class JudgeContractTests(unittest.TestCase):
             super().__init__()
             self.verdict_asks = 0
 
-        def call(self, *, provider, base_url, model, messages, purpose="", keyless=False):
+        def call(self, *, provider, base_url, model, messages, purpose="", keyless=False, max_tokens=None):
             joined = " ".join(str(m.get("content") or "") for m in messages)
             if "Decide which one wins" in joined:
                 self.verdict_asks += 1
@@ -216,7 +216,7 @@ class JudgeContractTests(unittest.TestCase):
 
     class ProseOnlyCaller(ProseFirstCaller):
         """Never complies, however the schema is restated."""
-        def call(self, *, provider, base_url, model, messages, purpose="", keyless=False):
+        def call(self, *, provider, base_url, model, messages, purpose="", keyless=False, max_tokens=None):
             joined = " ".join(str(m.get("content") or "") for m in messages)
             if "Decide which one wins" in joined:
                 self.verdict_asks += 1

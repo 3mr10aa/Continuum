@@ -79,7 +79,8 @@ class ModelCaller:
 
     def call(self, *, provider: str, base_url: str, model: str, messages: list,
              api_key: str | None = None, path: str = "/chat/completions",
-             extra_headers: dict | None = None, purpose: str = "", keyless: bool = False) -> dict:
+             extra_headers: dict | None = None, purpose: str = "", keyless: bool = False,
+             max_tokens: int | None = None) -> dict:
         import httpx
         headers = {"Content-Type": "application/json"}
         if not keyless:
@@ -92,7 +93,13 @@ class ModelCaller:
         status, body, error = None, {}, None
         try:
             with httpx.Client(timeout=self.timeout) as client:
-                response = client.post(url, headers=headers, json={"model": model, "messages": messages, **sampling_for(messages)})
+                body = {"model": model, "messages": messages, **sampling_for(messages)}
+                # One call can need more room than the chat default: a reviewer scoring seven
+                # answers, or a judge ranking eight, writes more than a chat turn and was being
+                # cut off mid-reply, which then read as a model that would not answer.
+                if max_tokens is not None:
+                    body["max_tokens"] = int(max_tokens)
+                response = client.post(url, headers=headers, json=body)
                 status = response.status_code
                 try: body = response.json()
                 except Exception: body = {"raw": response.text[:400]}
