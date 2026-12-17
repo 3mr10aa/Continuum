@@ -922,6 +922,23 @@ jobs:
             "shot: $($s.Name) $($s.Length) bytes" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           }
 
+      # The pictures exist on the runner the moment the frame steps finish, but the artifact
+      # that carries them was only uploaded at step 50, after the installer, the silent
+      # install and the checks - so a frame that was green at minute four was unreachable for
+      # another twenty. This uploads them as soon as they exist, so a picture can be looked at
+      # while the rest of the run is still going. The late upload stays: it carries the
+      # installer and the feed, which do not exist yet at this point.
+      - name: The frames, uploaded as soon as they exist
+        if: ${{ inputs.frame }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: frames
+          path: |
+            out/*.png
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: CHECK 3 and 4 - the engine answers, and the shell starts and stays up
         run: |
           $ErrorActionPreference = 'Stop'
