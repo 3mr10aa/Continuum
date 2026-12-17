@@ -165,6 +165,26 @@ class ArenaTests(unittest.TestCase):
         self.assertEqual(two["arena"]["calls"], 5, "2 answers + 2 reviews + 1 judge")
         self.assertEqual(len(two["arena"]["label_maps"]["answers"]), 2)
 
+    def test_two_cards_with_the_same_model_each_get_a_reviewer_label(self):
+        """Two cards can carry the same provider and model - the run on 2026-12-17 did.
+
+        Keyed by provider/model, the second card overwrote the first: seven labels for eight
+        reviewers, and every critique written by the survivor was attributed to it. The card's
+        position in the panel is the identity that cannot collide.
+        """
+        twin = [ModelSpec("same-a", "provider-delta", "http://example.invalid", "m-same"),
+                ModelSpec("same-b", "provider-delta", "http://example.invalid", "m-same")]
+        record = self.arena.run(twin, [{"role": "user", "content": "draw"}], "wall")
+        labels = record["arena"]["label_maps"]["reviewers"]
+        self.assertEqual(len(labels), 2, "one label per card, not one per provider/model")
+        self.assertEqual(len(set(labels.values())), 2, "two reviewers must not share a label")
+        self.assertEqual(record["arena"]["calls"], 5, "2 answers + 2 reviews + 1 judge")
+        self.assertEqual(len(record["arena"]["reviews"]), 2, "each card reviews the other")
+        self.assertEqual({r["reviewer_card"] for r in record["arena"]["reviews"]}, {1, 2})
+        self.assertEqual({r["target_card"] for r in record["arena"]["reviews"]}, {1, 2})
+        # Each card keeps its own score, even though both rows carry the same model name.
+        self.assertEqual([row["reviews_received"] for row in record["table"]], [1, 1])
+
     def test_identical_inputs_to_every_model(self):
         record = self.arena.run(SPECS, [{"role": "user", "content": "draw"}], "wall")
         self.assertEqual(len({r["messages_hash"] for r in record["results"]}), 1)

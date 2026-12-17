@@ -178,8 +178,9 @@ class Arena:
         return first or {}
 
     # ---- the review step -------------------------------------------------
-    def _review(self, spec, answered: list, messages: list, settings: ArenaSettings) -> tuple[list, dict]:
-        others = [r for r in answered if not _same_spec(r, spec)]
+    def _review(self, spec, answered: list, messages: list, settings: ArenaSettings,
+                card: int = 0) -> tuple[list, dict]:
+        others = [r for r in answered if r.get("_card") != card]
         if not others:
             return [], {}
         if settings.batched:
@@ -196,16 +197,17 @@ class Arena:
                 key = _normalise(row.get("answer"), labels)
                 if key is None:
                     continue
-                reviews.append({"reviewer": spec.name, "reviewer_key": f"{spec.provider}/{spec.model}",
+                reviews.append({"reviewer": spec.name, "reviewer_key": str(card), "reviewer_card": card,
                                 "target": labels[key], "label": key,
+                                "target_card": _card_of_label(key, others, labels),
                                 "score": row.get("score"), "strengths": row.get("strengths", ""),
                                 "weaknesses": row.get("weaknesses", ""), "mode": "batched",
                                 "blinded": settings.blinded, "started_at": out.get("started_at"),
                                 "finished_at": out.get("finished_at"), "latency_ms": out.get("latency_ms"),
                                 "raw": out.get("output", ""), "error": out.get("error")})
             if not reviews:
-                reviews.append({"reviewer": spec.name, "reviewer_key": f"{spec.provider}/{spec.model}",
-                            "target": None, "label": None, "score": None,
+                reviews.append({"reviewer": spec.name, "reviewer_key": str(card), "reviewer_card": card,
+                            "target": None, "label": None, "target_card": None, "score": None,
                                 "strengths": "", "weaknesses": "", "mode": "batched",
                                 "blinded": settings.blinded, "started_at": out.get("started_at"),
                                 "finished_at": out.get("finished_at"), "latency_ms": out.get("latency_ms"),
@@ -221,8 +223,9 @@ class Arena:
             out = self._ask(spec, list(messages) + [{"role": "user", "content": prompt}],
                             f"review {target_row['model']} by {spec.name}", max_tokens=REVIEW_MAX_TOKENS)
             parsed = self._parse(out.get("output", ""))
-            reviews.append({"reviewer": spec.name, "reviewer_key": f"{spec.provider}/{spec.model}",
-                            "target": target_row["model"], "label": list(labels)[0],
+            reviews.append({"reviewer": spec.name, "reviewer_key": str(card), "reviewer_card": card,
+                            "target": target_row["model"], "target_card": target_row.get("_card"),
+                            "label": list(labels)[0],
                             "score": parsed.get("score"), "strengths": parsed.get("strengths", ""),
                             "weaknesses": parsed.get("weaknesses", ""), "mode": "pairwise",
                             "blinded": settings.blinded, "started_at": out.get("started_at"),
@@ -239,54 +242,59 @@ class Arena:
             raise PanelSizeError(f"The arena takes between {MIN_ARENA_MODELS} and {MAX_ARENA_MODELS} models.")
         settings = ArenaSettings(blinded=blinded, batched=batched)
         base = self.panel.run(specs, messages, purpose)
+        # The card's own number: the order the person drew, not the order a block happened to be
+        # built in. Assigned by position, never by looking the row up again - two cards can hold
+        # byte-identical answers, and `index()` would then hand both the first card's number.
+        for i, r in enumerate(base["results"], start=1):
+            r["_card"] = i
         answered = [r for r in base["results"] if not r["error"] and r["output"]]
-        # The card's own number: the order the person drew, not the order a block
-        # happened to be built in.
-        for r in answered:
-            r["_card"] = base["results"].index(r) + 1
         if len(answered) < 2:
             raise RuntimeError("Fewer than two models answered; nothing to review.")
 
         reviews, maps = [], []
-        for spec in specs:
+        for card, spec in enumerate(specs, start=1):
             # The row carries the model id; the spec's name is what the provider is
             # called, and the two are different strings. Comparing the row against
             # the name skipped every review whenever a caller passed a display name,
             # which is exactly what the app sends - so the judge was reading
             # "Critiques: none" in a run that had four reviews to read.
-            if any(_same_spec(r, spec) and not r["error"] for r in answered):
-                got, label_map = self._review(spec, answered, messages, settings)
+            if any(r.get("_card") == card for r in answered):
+                got, label_map = self._review(spec, answered, messages, settings, card=card)
                 reviews.extend(got)
                 if label_map:
                     maps.append(label_map)
 
-        totals = {r["model"]: [] for r in answered}
+        # Keyed by card, not by display name: two cards can carry the same name and their scores
+        # would then be merged into one average that belongs to neither.
+        totals = {r["_card"]: [] for r in answered}
         for row in reviews:
-            if row["target"] in totals and isinstance(row["score"], (int, float)):
-                totals[row["target"]].append(float(row["score"]))
-        ranking = sorted(answered, key=lambda r: (sum(totals[r["model"]]) / len(totals[r["model"]]) if totals[r["model"]] else -1),
+            if row.get("target_card") in totals and isinstance(row["score"], (int, float)):
+                totals[row["target_card"]].append(float(row["score"]))
+        ranking = sorted(answered, key=lambda r: (sum(totals[r["_card"]]) / len(totals[r["_card"]]) if totals[r["_card"]] else -1),
                          reverse=True)
         strongest = ranking[0]
 
         # the judge sees answers and critiques anonymised too, and answers in labels
         answer_block, answer_labels = self._block(answered, settings.blinded, numbered=True)
-        reverse = {v: k for k, v in answer_labels.items()}
-        # Keyed by the reviewer's identity, not its display name: two cards from
-        # different providers can carry the same name, and keyed by name the second
-        # one silently overwrote the first, so every critique named the same
-        # reviewer.
-        keys = [f"{s.provider}/{s.model}" for s in specs]
+        reverse = _label_by_card(answer_labels, answered)
+        # Keyed by the card's position in the panel, not by provider/model. Two cards can legally
+        # carry the same provider and model - the run on 2026-12-17 had exactly that - and keyed by
+        # provider/model the second overwrote the first: seven keys for eight reviewers, one label
+        # missing and one reviewer unattributable in every critique it wrote.
+        answering_cards = sorted({r["_card"] for r in answered})
+        order = list(answering_cards)
         if settings.blinded:
-            self.rng.shuffle(keys)
-            reviewer_labels = {k: f"Reviewer {LABELS[i]}" for i, k in enumerate(keys)}
+            self.rng.shuffle(order)
+            reviewer_labels = {str(card): f"Reviewer {LABELS[i]}" for i, card in enumerate(order)}
         else:
-            reviewer_labels = {k: k for k in keys}
+            by_card = {r["_card"]: r["model"] for r in answered}
+            reviewer_labels = {str(card): f"{by_card.get(card, '')} · card {card}" for card in order}
         critique_lines = []
         for row in reviews:
             if row["target"] is None:
                 continue
             critique_lines.append(
-                f"- {reviewer_labels.get(row.get('reviewer_key'), 'Reviewer')} on {reverse.get(row['target'], 'an answer')}: "
+                f"- {reviewer_labels.get(str(row.get('reviewer_card')), 'Reviewer')} on {reverse.get(row['target'], 'an answer')}: "
                 f"score {row['score']}; strengths: {row['strengths']}; weaknesses: {row['weaknesses']}")
         judge_spec = judge or next((s for s in specs if s.name == strongest["model"]), None)
         schema = '{"winner": "<label>", "reasons": "...", "ranking": ["<label>", ...]}'
@@ -318,7 +326,7 @@ class Arena:
 
         table = []
         for row in base["results"]:
-            mine = totals.get(row["model"], [])
+            mine = totals.get(row["_card"], [])
             table.append({"model": row["model"], "status": row.get("status"), "started_at": row.get("started_at"),
                           "finished_at": row.get("finished_at"), "latency_ms": row.get("latency_ms"),
                           "tokens": row.get("tokens"), "artifact_path": row.get("artifact_path") or "",
@@ -326,9 +334,9 @@ class Arena:
                           "review_average": round(sum(mine) / len(mine), 2) if mine else None,
                           "critiques": [{"reviewer": r["reviewer"], "score": r["score"],
                                          "strengths": r["strengths"], "weaknesses": r["weaknesses"]}
-                                        for r in reviews if r["target"] == row["model"]],
-                          "strengths": _unique([r["strengths"] for r in reviews if r["target"] == row["model"] and r["strengths"]]),
-                          "weaknesses": _unique([r["weaknesses"] for r in reviews if r["target"] == row["model"] and r["weaknesses"]]),
+                                        for r in reviews if r.get("target_card") == row["_card"]],
+                          "strengths": _unique([r["strengths"] for r in reviews if r.get("target_card") == row["_card"] and r["strengths"]]),
+                          "weaknesses": _unique([r["weaknesses"] for r in reviews if r.get("target_card") == row["_card"] and r["weaknesses"]]),
                           "error": row.get("error")})
 
         record = dict(base)
@@ -367,6 +375,29 @@ class Arena:
                                   "status": "awaiting_approval", "file": str(path)})
         self.panel._index(record)
         return record
+
+
+def _card_of_label(label: str, rows: list, labels: dict):
+    """Which card a label stands for.
+
+    A numbered label carries the card number, which is exact even when two cards hold the same
+    model. A lettered label does not, so it falls back to the row the label maps to.
+    """
+    tail = str(label or "").split(" ")[-1]
+    if tail.isdigit():
+        return int(tail)
+    name = labels.get(label)
+    return next((r.get("_card") for r in rows if r["model"] == name), None)
+
+
+def _label_by_card(answer_labels: dict, rows: list) -> dict:
+    """card -> the label the judge used for it, so a critique can name the answer by its card."""
+    by_card = {}
+    for label, name in answer_labels.items():
+        card = _card_of_label(label, rows, answer_labels)
+        if card is not None:
+            by_card[card] = label
+    return by_card
 
 
 def _unique(items: list) -> list:
