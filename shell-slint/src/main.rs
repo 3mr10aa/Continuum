@@ -2563,13 +2563,13 @@ slint::slint! {
                 height: parent.height - 166px;
                 lay := VerticalLayout {
                     alignment: start;
-                    width: keys-list.width;
+                    width: root.col-w - 40px;
                     // How many cards fit: the card is 200 and the gap 10, so the count follows
                     // the window rather than a number chosen for one screenshot. The count is
                     // read off the list's width, not this layout's: with fixed-width cards the
                     // layout shrinks to what it holds, so a single saved card would count as a
                     // one-column grid and sit on the wrong edge of a wide page.
-                    property <int> ncols: max(1, floor((keys-list.width + 10px) / 210px));
+                    property <int> ncols: max(1, floor((root.col-w - 40px + 10px) / 210px));
                     GridLayout {
                         spacing: 10px;
                         // The grid is exactly as wide as the cards it holds, and in Arabic it is
@@ -2579,7 +2579,10 @@ slint::slint! {
                         // width spreads the slack between the cards instead of hanging them off
                         // one edge.
                         width: lay.ncols * 210px - 10px;
-                        x: root.is-rtl ? keys-list.width - (lay.ncols * 210px - 10px) : 0px;
+                        // The list's own width is not what the column is: a scroll view reports
+                        // the width of what it holds, so the grid was placed against a 268px
+                        // content box inside a 1130px column. The column width is the number.
+                        x: root.is-rtl ? (root.col-w - 40px) - (lay.ncols * 210px - 10px) : 0px;
                         for row[i] in root.keys : Rectangle {
                             // The card keeps its own width instead of taking the whole column:
                             // with one saved provider the single card stretched the full page
