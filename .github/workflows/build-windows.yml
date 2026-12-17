@@ -1859,7 +1859,18 @@ jobs:
           foreach ($pass in 1, 2) {
             $label = if ($pass -eq 1) { 'cold' } else { 'warm' }
             $sw = [System.Diagnostics.Stopwatch]::StartNew()
-            $out = (& (Join-Path $dir 'shell\continuum-ui.exe') 2>&1 | Out-String)
+            # The same ceiling CHECK 6 has, for the same reason: this call waited on the
+            # window with no limit, hung nine minutes on a run that had already built its
+            # installer, and only the upload step's if: always() saved the artifact.
+            $outFile = Join-Path $env:RUNNER_TEMP "installed-voice-$pass.out"
+            $errFile = Join-Path $env:RUNNER_TEMP "installed-voice-$pass.err"
+            $installed = Start-Process -FilePath (Join-Path $dir 'shell\continuum-ui.exe') -PassThru -NoNewWindow `
+              -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+            if (-not $installed.WaitForExit(300000)) {
+              Stop-Process -Id $installed.Id -Force -ErrorAction SilentlyContinue
+              throw "the installed window did not finish the voice path within 300s on pass $pass - a hang, not a slow decode"
+            }
+            $out = ((Get-Content $outFile -Raw -ErrorAction SilentlyContinue) + "`n" + (Get-Content $errFile -Raw -ErrorAction SilentlyContinue))
             $sw.Stop()
             Write-Host ("--- pass {0} ({1}) ---" -f $pass, $label)
             Write-Host $out
