@@ -1911,6 +1911,7 @@ jobs:
             out/latest.json.sig
             out/settings-*.png
             out/installed-*.png
+            out/about-*.png
             out/core-*.png
             out/chat-*.png
             out/arena-*.png
