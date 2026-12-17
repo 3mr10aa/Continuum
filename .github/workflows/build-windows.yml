@@ -1900,6 +1900,21 @@ jobs:
           Write-Host "uninstalled: the shell, the uninstaller, the shortcuts and the Start Menu folder are gone"
           "uninstall: clean - no shell, no uninstaller, no shortcuts left" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
+      - name: The pictures the artifact must carry are there
+        # if-no-files-found on the upload is a warning, so a frame step that produced nothing
+        # leaves an artifact that looks complete. The two pictures that matter are named here
+        # and their absence is a red: the About card is a page he called cheap, and the Core
+        # drawing is the check that would have caught tonight's two generous claims.
+        if: ${{ inputs.frame }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $need = @('about-*.png','core-*.png')
+          foreach ($pattern in $need) {
+            $found = @(Get-ChildItem -Path 'out' -Filter $pattern -ErrorAction SilentlyContinue)
+            if ($found.Count -eq 0) { throw "no $pattern in out/; the artifact would carry a frame that was never taken" }
+            Write-Host ("{0}: {1} file(s), {2} bytes" -f $pattern, $found.Count, (($found | Measure-Object Length -Sum).Sum))
+          }
+
       - name: Upload the installer and the feed
         if: always()
         uses: actions/upload-artifact@v4
