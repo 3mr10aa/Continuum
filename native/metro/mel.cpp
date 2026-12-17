@@ -1,15 +1,22 @@
 #include "mel.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <utility>
 #include <vector>
 
 namespace metro {
 namespace {
+
+// MSVC's <cmath> does not define M_PI unless _USE_MATH_DEFINES is set before it is included,
+// and glibc does, which is exactly how a port that builds here can fail on the runner. One
+// constant, spelled out, in both places it is used.
+constexpr double kPi = 3.14159265358979323846264338327950288;
 
 // In-place iterative radix-2 FFT. 512 points, so the simple version is the right one: no
 // library, no build dependency, and the same numbers every time.
@@ -22,7 +29,7 @@ void fft(std::vector<std::complex<double>>& a) {
     if (i < j) std::swap(a[i], a[j]);
   }
   for (std::size_t len = 2; len <= n; len <<= 1) {
-    const double ang = -2.0 * M_PI / static_cast<double>(len);
+    const double ang = -2.0 * kPi / static_cast<double>(len);
     const std::complex<double> wl(std::cos(ang), std::sin(ang));
     for (std::size_t i = 0; i < n; i += len) {
       std::complex<double> w(1.0, 0.0);
@@ -159,7 +166,7 @@ std::vector<float> log_mel(const std::vector<float>& samples, const MelParams& p
   // periodic Hann over `win`, placed at offset (n_fft - win)/2 inside the frame.
   std::vector<double> window(p.win);
   for (int i = 0; i < p.win; ++i) {
-    window[i] = 0.5 - 0.5 * std::cos(2.0 * M_PI * static_cast<double>(i) / p.win);
+    window[i] = 0.5 - 0.5 * std::cos(2.0 * kPi * static_cast<double>(i) / p.win);
   }
   const int offset = (p.n_fft - p.win) / 2;
   const int bins = p.n_fft / 2 + 1;
