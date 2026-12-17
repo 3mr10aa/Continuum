@@ -44,7 +44,10 @@ REQUEST = ("In three sentences, explain the difference between a load-bearing wa
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--key-file", required=True, help="file holding one provider API key")
+    ap.add_argument("--key-file", default="", help="file holding one provider API key")
+    ap.add_argument("--specs", default="",
+                    help='JSON list of {"name","provider","base_url","model","key_file"} for a panel '
+                         "across several providers; each key_file is read here and never printed")
     ap.add_argument("--provider", default="openrouter")
     ap.add_argument("--base", default="https://openrouter.ai/api/v1")
     ap.add_argument("--models", default="", help="name=model-id,name=model-id,...")
@@ -53,12 +56,22 @@ def main() -> int:
     ap.add_argument("--attempts", type=int, default=3, help="whole-run attempts when a provider rate-limits")
     args = ap.parse_args()
 
-    models = ([tuple(p.split("=", 1)) for p in args.models.split(",") if p] or DEFAULT_MODELS)
     root = Path(tempfile.mkdtemp(prefix="arena-eight-", dir="/tmp"))
     log = RunLog(root / "runlog")
     gate = PermissionGate(root / "grants.json", runlog=log)
     keys = ProviderKeyStore(root / "keys", allow_plaintext=True)
-    keys.save(args.provider, Path(args.key_file).read_text().strip())
+    if args.specs:
+        specs_in = json.loads(Path(args.specs).read_text())
+        for provider in {s["provider"] for s in specs_in}:
+            key_file = next(s["key_file"] for s in specs_in if s["provider"] == provider)
+            keys.save(provider, Path(key_file).read_text().strip())
+        specs = [{"name": s["name"], "provider": s["provider"],
+                  "base_url": s["base_url"], "model": s["model"]} for s in specs_in]
+        models = [(s["name"], s["model"]) for s in specs]
+    else:
+        models = ([tuple(p.split("=", 1)) for p in args.models.split(",") if p] or DEFAULT_MODELS)
+        keys.save(args.provider, Path(args.key_file).read_text().strip())
+        specs = [{"name": n, "provider": args.provider, "base_url": args.base, "model": m} for n, m in models]
     caller = ModelCaller(keys, log, timeout=90.0)
     panel = Panel(caller, log, root / "runs", gate)
     app = ApiApp(providers_path=PROVIDERS, key_store=keys, run_log=log, permissions=gate,
@@ -66,9 +79,8 @@ def main() -> int:
     server = ApiServer(app, session_path=root / "session.json")
     info = server.start()
     gate.grant("automation.model_call", user_words="automatic")
-    specs = [{"name": n, "provider": args.provider, "base_url": args.base, "model": m} for n, m in models]
 
-    result = {"asked": len(specs), "models": [m for _, m in models], "attempts": []}
+    result = {"asked": len(specs), "models": [s["model"] for s in specs], "attempts": []}
     try:
         for attempt in range(1, args.attempts + 1):
             conn = http.client.HTTPConnection("127.0.0.1", info["port"], timeout=2400)
