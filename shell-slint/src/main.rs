@@ -601,7 +601,9 @@ slint::slint! {
         // installed, read from the executable's own timestamp, and the channel it was built
         // for. Neither is a number typed by hand.
         in property <string> about-built: "";
-        in property <string> about-edition: "";
+        // The running stack, read at start rather than typed here, and the day this copy was
+        // written to disk, which is the only date a payload can answer for.
+        in property <string> about-env: "";
         in property <string> about-note;
         // The developer block arrives rather than being there already: it starts a little low
         // and clear, and rises into place when the page is opened. Driven from Rust so it
@@ -1631,19 +1633,23 @@ slint::slint! {
                         }
                     }
                     // The title, and the mark beside it rather than above it: one line, centred.
+                    // The mark leads the word in both directions: on the left in English, on the
+                    // right in Arabic, which is the edge the reading starts from.
                     Image {
-                        x: (parent.width - 232px) / 2; y: 34px;
+                        x: root.is-rtl ? (parent.width - 232px) / 2 + 180px : (parent.width - 232px) / 2;
+                        y: 34px;
                         width: 52px; height: 52px;
                         source: @image-url("../icon-c.png");
                         image-fit: contain;
                     }
                     Text {
-                        x: (parent.width - 232px) / 2 + 62px; y: 34px;
+                        x: root.is-rtl ? (parent.width - 232px) / 2 : (parent.width - 232px) / 2 + 62px;
+                        y: 34px;
                         width: 170px; height: 52px;
                         vertical-alignment: center;
                         text: root.lang == "en" ? "Continuum" : "كونتينيوم";
                         color: root.ink; font-size: 30px; font-weight: 600;
-                        horizontal-alignment: left;
+                        horizontal-alignment: root.is-rtl ? right : left;
                     }
                     // The tagline: his sentence, and the English that carries it under it.
                     Text {
@@ -1752,11 +1758,9 @@ slint::slint! {
                         Text { x: 16px; y: 34px; width: parent.width - 32px; text: root.lang == "en" ? "Version" : "النسخة"; color: root.dim; font-size: 9.5px; horizontal-alignment: root.is-rtl ? right : left; }
                         Text { x: 16px; y: 47px; width: parent.width - 32px; text: root.about-version; color: root.ink; font-size: 10.5px; horizontal-alignment: root.is-rtl ? right : left; }
                         Text { x: 16px; y: 68px; width: parent.width - 32px; text: root.lang == "en" ? "Environment" : "البيئة"; color: root.dim; font-size: 9.5px; horizontal-alignment: root.is-rtl ? right : left; }
-                        Text { x: 16px; y: 81px; width: parent.width - 32px; text: "Windows x64 · Slint · Python engine"; color: root.ink; font-size: 10.5px; horizontal-alignment: root.is-rtl ? right : left; overflow: elide; }
-                        Text { x: 16px; y: 102px; width: parent.width - 32px; text: root.lang == "en" ? "Last updated" : "آخر تحديث"; color: root.dim; font-size: 9.5px; horizontal-alignment: root.is-rtl ? right : left; }
+                        Text { x: 16px; y: 81px; width: parent.width - 32px; text: root.about-env; color: root.ink; font-size: 10.5px; horizontal-alignment: root.is-rtl ? right : left; overflow: elide; }
+                        Text { x: 16px; y: 102px; width: parent.width - 32px; text: root.lang == "en" ? "Installed" : "تاريخ التثبيت"; color: root.dim; font-size: 9.5px; horizontal-alignment: root.is-rtl ? right : left; }
                         Text { x: 16px; y: 115px; width: parent.width - 32px; text: root.about-built; color: root.ink; font-size: 10.5px; horizontal-alignment: root.is-rtl ? right : left; }
-                        Text { x: 16px; y: 136px; width: parent.width - 32px; text: root.lang == "en" ? "Edition" : "الإصدار"; color: root.dim; font-size: 9.5px; horizontal-alignment: root.is-rtl ? right : left; }
-                        Text { x: 16px; y: 149px; width: parent.width - 32px; text: root.about-edition; color: root.ink; font-size: 10.5px; horizontal-alignment: root.is-rtl ? right : left; }
                     }
                 }
 
@@ -1764,7 +1768,7 @@ slint::slint! {
 
                 // ---- the foot: one full-width strip, one centred line ----
                 Rectangle {
-                    width: parent.width - 40px; height: 40px;
+                    width: parent.width; height: 40px;
                     border-radius: 12px;
                     background: #0c1016a8; border-width: 1px; border-color: #ffffff1f;
                     Text {
@@ -5449,9 +5453,11 @@ fn main() -> Result<(), slint::PlatformError> {
                     format!("{:04}-{:02}-{:02}", yy, mm, dd)
                 })
                 .unwrap_or_default();
+            let env_line = format!("{} {} · Slint · Python engine",
+                                   std::env::consts::OS, std::env::consts::ARCH);
             if let Some(ui) = ui_weak.upgrade() {
                 ui.set_about_built(built.into());
-                ui.set_about_edition("Trial build".into());
+                ui.set_about_env(env_line.into());
             }
             if let Some(ui) = ui_weak.upgrade() {
                 ui.set_about_version(v.into());
