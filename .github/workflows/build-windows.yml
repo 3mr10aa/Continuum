@@ -725,7 +725,17 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "no window was found for the keys popup (exit $LASTEXITCODE)" }
             $open = Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'screen4-window.png' | Sort-Object LastWriteTime | Select-Object -Last 1
             if ($open) { Copy-Item $open.FullName (Join-Path $env:RUNNER_TEMP 'keys-popup-empty.png') -Force }
-            $env:PROTO_KEYS_KEY = 'fixture-not-a-real-key-0000'
+            # The key is stored through the engine's own route with the session's token, before
+            # the shell starts, so the row it loads already knows the provider has one. Doing it
+            # from the app at startup raced the session file and stored nothing.
+            $sessionJson = Get-Content $session -Raw | ConvertFrom-Json
+            $token = $sessionJson.token
+            if (-not $token) { $token = $sessionJson.api_token }
+            $endpoint = "http://127.0.0.1:$($sessionJson.port)"
+            $body = @{ key = 'fixture-not-a-real-key-0000' } | ConvertTo-Json
+            Invoke-RestMethod -Uri "$endpoint/v1/providers/aimlapi/key" -Method Post -Body $body `
+              -ContentType 'application/json' -Headers @{ Authorization = "Bearer $token" } | Out-Null
+            Write-Host "keys fixture: a key was stored for aimlapi through the engine"
             python .github/scripts/screen7_shot.py (Join-Path $app 'shell\continuum-ui.exe') 4
             if ($LASTEXITCODE -ne 0) { throw "no window was found for the keys popup with a key (exit $LASTEXITCODE)" }
             $withkey = Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'screen4-window.png' | Sort-Object LastWriteTime | Select-Object -Last 1
