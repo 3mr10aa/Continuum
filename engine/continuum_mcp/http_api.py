@@ -226,6 +226,23 @@ def routed_model(app, body: dict) -> dict:
 
 
 
+def _caller_takes_tools(caller) -> bool:
+    """Whether this caller can be handed a tools array at all.
+
+    A caller that cannot take one gets none, rather than a TypeError at the moment a person
+    sends a message. The shipped caller takes them; a test double or an older one does not,
+    and in that case the model simply has no tools - which is the truth about that caller.
+    """
+    import inspect
+    try:
+        params = inspect.signature(caller.call).parameters
+    except (TypeError, ValueError):
+        return False
+    if "tools" in params:
+        return True
+    return any(p.kind == p.VAR_KEYWORD for p in params.values())
+
+
 def carries_image(body: dict) -> bool:
     """Whether this request carries a picture at all.
 
@@ -466,6 +483,10 @@ class ApiApp:
         # this engine. Absent when the engine was built without it, and then nothing below
         # behaves any differently than before it existed.
         self.local_runtime = local_runtime
+        # The program's own tools, built once, offered on every chat request. This is the
+        # wiring the chat never had: without it the answer to "draw me that" was a model
+        # saying it could not draw, whatever its size.
+        self._chat_tools = None
         self.key_store, self.run_log, self.permissions = key_store, run_log, permissions
         self.panel, self.model_caller, self.catalog, self.clarifier = panel, model_caller, catalog, clarifier
         self.key_states = key_states or KeyStateRegistry()
@@ -496,6 +517,13 @@ class ApiApp:
         entry = definitions.define(body.get("key", ""), body.get("term", ""),
                                    body.get("kind", "other"), body.get("note", ""))
         return {"ok": True, "definition": entry}
+
+    def chat_tools(self):
+        """The registry a chat request offers. None means no tools are wired at all."""
+        if self._chat_tools is None:
+            from .agent.chat_tools import registry_with_drawing
+            self._chat_tools = registry_with_drawing()
+        return self._chat_tools
 
     def solid(self, body: dict) -> dict:
         """A plan ring -> a closed solid, with the geometry kernel's own checks."""
@@ -1727,6 +1755,13 @@ class ApiServer:
                 fallbacks = pre_chain or fallback_chain(app, body, already={model.get("model", "")})
                 for _attempt in range(4):   # first try, then down the chain
                     try:
+                        # A turn that may call a tool is not streamed yet: the reply arrives
+                        # whole, the tools run, and the answer is emitted after. Streaming a
+                        # tool turn means carrying tool-call deltas through the stream, which
+                        # is a separate change; until then this is the honest order - tools
+                        # work, and the words arrive at the end of the turn rather than during
+                        # it.
+                        tools_now = app.chat_tools() if hasattr(app, "chat_tools") else None
                         if hasattr(app.model_caller, "stream"):
                             # This branch is dead today and would be the next hole the moment a stream
                             # method exists: an error payload does not raise out of the loop, so the
@@ -1775,12 +1810,42 @@ class ApiServer:
                                                     "text": "", "choices": 0})
                                     emit("error", payload)
                         else:
-                            out = app.model_caller.call(provider=model.get("provider", ""),
-                                                        base_url=model.get("base_url", ""),
-                                                        model=model.get("model", ""), messages=messages,
-                                                        purpose=body.get("purpose", "chat"),
-                                                        keyless=bool(model.get("keyless")),
-                                                        api_key=own_key or None)
+                            if tools_now is not None:
+                                from .agent.chat_tools import run_with_tools
+
+                                def _one_call(msgs, tools):
+                                    extra = {"tools": tools} if _caller_takes_tools(app.model_caller) else {}
+                                    got = app.model_caller.call(
+                                        provider=model.get("provider", ""),
+                                        base_url=model.get("base_url", ""),
+                                        model=model.get("model", ""), messages=msgs,
+                                        purpose=body.get("purpose", "chat"),
+                                        keyless=bool(model.get("keyless")),
+                                        api_key=own_key or None, **extra)
+                                    return {"text": got.get("text") or "",
+                                            "tool_calls": got.get("tool_calls") or [],
+                                            "status": got.get("status")}
+
+                                looped = run_with_tools(_one_call, tools_now, messages)
+                                for step in looped.get("tool_calls") or []:
+                                    # Each call is announced as it happens: a turn that runs a
+                                    # tool in silence looks like a slow model, and the person
+                                    # should see which of the program's own tools answered.
+                                    emit("log", {"event": "tool_call", "tool": step.get("tool"),
+                                                 "ok": step.get("ok"),
+                                                 "result": step.get("result", "")})
+                                out = {"text": looped.get("text") or "",
+                                       "tool_calls": looped.get("tool_calls") or []}
+                                if looped.get("status") == "step_limit_reached":
+                                    emit("log", {"event": "tool_step_limit",
+                                                 "steps": len(looped.get("tool_calls") or [])})
+                            else:
+                                out = app.model_caller.call(provider=model.get("provider", ""),
+                                                            base_url=model.get("base_url", ""),
+                                                            model=model.get("model", ""), messages=messages,
+                                                            purpose=body.get("purpose", "chat"),
+                                                            keyless=bool(model.get("keyless")),
+                                                            api_key=own_key or None)
                             text = out.get("text") or ""
                             finish_reason = out.get("finish_reason", "")
                             usage = out.get("usage") or {}
@@ -1793,6 +1858,50 @@ class ApiServer:
                             if out.get("empty_reason"):
                                 emit("log", {"event": "empty_reply", "reason": out["empty_reason"],
                                              "finish_reason": finish_reason, "model": model.get("model")})
+                        # A reply that asked for a tool has not answered yet. The tools run
+                        # here and the model is asked again with their results, so the answer
+                        # comes from what the program actually did rather than from what the
+                        # model remembers about what it can do. The streamed turn stays
+                        # streamed; only the follow-up rounds are whole replies.
+                        if tools_now is not None and outcome.get("tool_calls"):
+                            from .agent.chat_tools import execute_call, tool_specs
+                            convo = [dict(m) for m in messages]
+                            seen: set = set()
+                            audit: list = []
+                            pending = list(outcome.get("tool_calls") or [])
+                            for _round in range(6):
+                                convo.append({"role": "assistant", "content": text or None,
+                                              "tool_calls": pending})
+                                for call in pending:
+                                    got = execute_call(tools_now, call, seen)
+                                    audit.append({"tool": got["tool"], "ok": got["ok"],
+                                                  "result": got["content"][:300]})
+                                    # Each call is named as it happens: a turn that runs a
+                                    # tool in silence looks like a slow model, and the person
+                                    # is owed the name of the tool that answered.
+                                    emit("log", {"event": "tool_call", "tool": got["tool"],
+                                                 "ok": got["ok"], "result": got["content"][:300]})
+                                    convo.append({"role": "tool",
+                                                  "tool_call_id": call.get("id") or "",
+                                                  "name": got["tool"], "content": got["content"]})
+                                extra = ({"tools": tool_specs(tools_now)}
+                                         if _caller_takes_tools(app.model_caller) else {})
+                                nxt = app.model_caller.call(provider=model.get("provider", ""),
+                                                            base_url=model.get("base_url", ""),
+                                                            model=model.get("model", ""), messages=convo,
+                                                            purpose=body.get("purpose", "chat"),
+                                                            keyless=bool(model.get("keyless")),
+                                                            api_key=own_key or None, **extra)
+                                text = nxt.get("text") or ""
+                                usage = nxt.get("usage") or usage
+                                pending = list(nxt.get("tool_calls") or [])
+                                if not pending:
+                                    break
+                            else:
+                                emit("log", {"event": "tool_step_limit", "steps": len(audit)})
+                            outcome["tool_calls"] = audit
+                            for i in range(0, len(text), 120):
+                                emit("delta", {"text": text[i:i + 120]})
                         if finish_reason in ("length", "max_tokens"):
                             emit("log", {"event": "reply_cut_short", "finish_reason": finish_reason,
                                          "chars_delivered": len(text)})

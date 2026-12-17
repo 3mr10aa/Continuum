@@ -1,11 +1,18 @@
 # The mel check, as a command anyone can run
 
-    python3 native/metro/references/mel_compare.py native/metro/mel.py
+    python3 native/metro/references/check_mel.py
 
-`mel_compare.py` runs `mel.py` over the five clips below and prints, per clip, the frame
-count and the maximum, mean and p99 absolute difference against the reference arrays in this
-directory. It prints PASS when every one of them is under 1e-3, and FAIL otherwise. It needs
-numpy and nothing else - no torch, no torchaudio.
+`check_mel.py` runs `mel.py` over the five clips below and prints, per clip, the frame count
+and the maximum, mean and p99 absolute difference against the reference arrays in this
+directory. It prints PASS when every one of them is under 1e-3, and exits non-zero when any
+clip is over. It needs numpy and nothing else - no torch, no torchaudio. build-windows runs it
+as a step before the metro build, so a regression in the front end fails a run instead of
+being noticed later.
+
+`mel_compare.py` is the ASR lane's own script from the package and is kept only as a record of
+where the check came from. **It is not the command to run**: it takes two arguments, reads a
+`mel_ref/` directory that is not in this tree, and dies with an IndexError if called the way
+the first version of this file said. Use `check_mel.py`.
 
 `mel.py` is the numpy specification. **It is not the port.** The C++ front end in
 `native/metro` is not in a build yet: `native/metro/main.cpp` still says so, and this check has
