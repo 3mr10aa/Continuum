@@ -3302,6 +3302,15 @@ fn save_window_size(w: u32, h: u32, x: i32, y: i32) {
 fn reload_keys(ui_weak: slint::Weak<AppWindow>, all: std::rc::Rc<std::cell::RefCell<Vec<KeyRow>>>) {
     let keep = all.clone();
     off(ui_weak, load_providers, move |ui, rows| {
+        // Every provider's own mark, read here because this is the UI thread and an image
+        // belongs to it. A provider with no shipped file keeps the letter mark.
+        let rows: Vec<KeyRow> = rows.into_iter().map(|mut row| {
+            if let Some(image) = provider_mark(&row.id) {
+                row.has_mark = true;
+                row.mark_image = image;
+            }
+            row
+        }).collect();
         let first = rows.first().map(|r| r.id.clone());
         *keep.borrow_mut() = rows.clone();
         let needle = ui.get_key_filter().to_lowercase();
@@ -7549,13 +7558,13 @@ fn load_providers() -> Vec<KeyRow> {
         // The provider's own icon file, shipped beside the shell in the payload. A missing
         // file is not an error: the letter mark is drawn instead, and the sources file names
         // the providers that have no usable mark and why.
-        let mark_image = provider_mark(&id);
-        let has_mark = mark_image.is_some();
+        // The mark is attached on the UI thread, not here: this runs on a worker, and a
+        // Slint image is not Send. What crosses the thread boundary is the row's data.
         out.push(KeyRow {
             id: id.into(), label: label.into(), state: arabic_state(state).into(), callable,
             detail: detail.into(), light,
-            has_mark,
-            mark_image: mark_image.unwrap_or_default(),
+            has_mark: false,
+            mark_image: Default::default(),
             site: site.into(), site_label: site_label.into(), mark: mark.into(), tint,
         });
     }
