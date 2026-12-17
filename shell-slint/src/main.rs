@@ -2426,16 +2426,26 @@ slint::slint! {
                         border-width: 1px;
                         border-color: root.key-sel == row.id ? #ffffff33 : #ffffff1a;
 
+                        // The cluster: mark, name, state, and the two controls, all against the
+                        // reading edge, with the row's empty space at the trailing end. Every
+                        // row is the same width, so the list stays a column; what the eye must
+                        // not cross is a gap between a provider's name and the things it can do
+                        // to it, and that gap is the defect this layout removes.
+                        // Arithmetic, not a layout: this Slint's layouts do not centre fixed-width
+                        // children and do not give a cluster an edge to hang from.
+                        property <length> text-w: 330px;
+                        property <length> controls-w: 182px;
+
                         // The provider's own mark. A provider with no usable file keeps the
                         // letter on its own colour, and the sources file says which and why.
                         if row.has-mark : Image {
-                            x: root.is-rtl ? parent.width - 12px - 32px : 12px; y: 16px;
+                            x: root.is-rtl ? parent.width - 44px : 12px; y: 16px;
                             width: 32px; height: 32px;
                             source: row.mark-image;
                             image-fit: contain;
                         }
                         if !row.has-mark : Rectangle {
-                            x: root.is-rtl ? parent.width - 12px - 32px : 12px; y: 16px;
+                            x: root.is-rtl ? parent.width - 44px : 12px; y: 16px;
                             width: 32px; height: 32px; border-radius: 16px;
                             background: row.tint.with-alpha(0.18);
                             border-width: 1px; border-color: row.tint.with-alpha(0.5);
@@ -2445,37 +2455,38 @@ slint::slint! {
                                 text: row.mark; color: row.tint; font-size: 13px; font-weight: 600;
                             }
                         }
-                        // The name, then the engine's state word with the light before it.
                         Text {
-                            x: root.is-rtl ? 196px : 56px; y: 12px;
-                            width: parent.width - 258px;
+                            x: root.is-rtl ? parent.width - 52px - text-w : 52px; y: 12px;
+                            width: text-w;
                             text: row.label; color: root.ink; font-size: 12.5px;
                             horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                         }
-                        Rectangle {
-                            x: root.is-rtl ? parent.width - 56px - 104px - 12px : 56px; y: 33px;
-                            width: 7px; height: 7px; border-radius: 4px;
-                            background: row.light == 1 ? #8fd8a2 : (row.light == 2 ? #e08b8b : #ffffff33);
-                        }
                         Text {
-                            x: root.is-rtl ? 196px : 68px; y: 29px;
-                            width: parent.width - 270px;
+                            x: root.is-rtl ? parent.width - 52px - text-w : 52px; y: 29px;
+                            width: text-w;
                             text: row.state; color: row.light == 1 ? #8fd8a2 : (row.light == 2 ? #e08b8b : root.dim);
                             font-size: 10.5px;
                             horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                         }
-                        // The provider's own line, under its name. Empty when it has said
-                        // nothing yet, and then nothing is drawn rather than a blank promise.
+                        // The light, at the trailing side of the name block: a lamp on the row's
+                        // actions rather than a mark competing with the provider's own.
+                        Rectangle {
+                            x: root.is-rtl ? parent.width - 52px - text-w - 17px : 52px + text-w + 10px;
+                            y: 31px; width: 7px; height: 7px; border-radius: 4px;
+                            background: row.light == 1 ? #8fd8a2 : (row.light == 2 ? #e08b8b : #ffffff33);
+                        }
                         if row.detail != "" : Text {
-                            x: root.is-rtl ? 196px : 56px; y: 45px;
-                            width: parent.width - 258px;
+                            x: root.is-rtl ? parent.width - 52px - text-w : 52px; y: 45px;
+                            width: text-w;
                             text: row.detail; color: #ffffff8c; font-size: 10px;
                             horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                         }
                         // Test: one real call with the stored key, and the row shows what came
                         // back. Without a key the engine refuses the route and the row says so.
                         Rectangle {
-                            x: root.is-rtl ? 104px : parent.width - 12px - 78px - 8px - 96px; y: 19px;
+                            x: root.is-rtl ? parent.width - 52px - text-w - 24px - controls-w
+                                           : 52px + text-w + 24px;
+                            y: 19px;
                             width: 78px; height: 26px; border-radius: 13px;
                             background: test-area.pressed ? #ffffff26 : (test-area.has-hover ? #ffffff1a : #ffffff10);
                             border-width: 1px; border-color: test-area.has-hover ? #ffffff3d : #ffffff26;
@@ -2492,7 +2503,9 @@ slint::slint! {
                         // Where a key comes from. It opens the provider's own page; it never
                         // puts a key anywhere.
                         if row.site != "" : Rectangle {
-                            x: root.is-rtl ? 12px : parent.width - 12px - 96px; y: 19px;
+                            x: root.is-rtl ? parent.width - 52px - text-w - 24px - controls-w + 86px
+                                           : 52px + text-w + 24px + 86px;
+                            y: 19px;
                             width: 96px; height: 26px; border-radius: 13px;
                             background: site-area.pressed ? #ffffff26 : (site-area.has-hover ? #ffffff1a : #ffffff10);
                             border-width: 1px; border-color: site-area.has-hover ? #ffffff3d : #ffffff26;
@@ -2504,10 +2517,12 @@ slint::slint! {
                             }
                             site-area := TouchArea { clicked => { root.open_link(row.site); } }
                         }
-                        // The rest of the row selects it, and selecting it loads its models.
+                        // The mark and the name select the row; the controls are left alone. This
+                        // area is declared last, so it would sit on top of them if it covered
+                        // them - it stops where the cluster's controls begin.
                         TouchArea {
-                            x: root.is-rtl ? 190px : 0px; y: 0;
-                            width: parent.width - 190px; height: parent.height;
+                            x: root.is-rtl ? parent.width - 52px - text-w : 0px; y: 0;
+                            width: text-w + 52px; height: parent.height;
                             clicked => { root.key-sel = row.id; root.keys_models_load(row.id); }
                         }
                     }
