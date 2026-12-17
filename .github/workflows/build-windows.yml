@@ -714,9 +714,31 @@ jobs:
           try {
             python .github/scripts/screen7_shot.py (Join-Path $app 'shell\continuum-ui.exe') 4
             if ($LASTEXITCODE -ne 0) { throw "no window was found for the keys page (exit $LASTEXITCODE)" }
+            # The popup, which is where a key actually goes, twice: once with no stored key and
+            # once with one, so the fingerprint and the delete control have something to draw.
+            # The fixture key is a made-up value and it goes into this step's own temporary
+            # store, which is deleted with the runner - nothing of the build machine ships.
+            $pop = Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'screen4-window.png' | Sort-Object LastWriteTime | Select-Object -Last 1
+            if ($pop) { Copy-Item $pop.FullName (Join-Path $env:RUNNER_TEMP 'keys-closed.png') -Force }
+            $env:PROTO_KEYS_POPUP = 'aimlapi'
+            python .github/scripts/screen7_shot.py (Join-Path $app 'shell\continuum-ui.exe') 4
+            if ($LASTEXITCODE -ne 0) { throw "no window was found for the keys popup (exit $LASTEXITCODE)" }
+            $open = Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'screen4-window.png' | Sort-Object LastWriteTime | Select-Object -Last 1
+            if ($open) { Copy-Item $open.FullName (Join-Path $env:RUNNER_TEMP 'keys-popup-empty.png') -Force }
+            $env:PROTO_KEYS_KEY = 'fixture-not-a-real-key-0000'
+            python .github/scripts/screen7_shot.py (Join-Path $app 'shell\continuum-ui.exe') 4
+            if ($LASTEXITCODE -ne 0) { throw "no window was found for the keys popup with a key (exit $LASTEXITCODE)" }
+            $withkey = Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'screen4-window.png' | Sort-Object LastWriteTime | Select-Object -Last 1
+            if ($withkey) { Copy-Item $withkey.FullName (Join-Path $env:RUNNER_TEMP 'keys-popup-key.png') -Force }
+            Remove-Item Env:PROTO_KEYS_POPUP -ErrorAction SilentlyContinue
+            Remove-Item Env:PROTO_KEYS_KEY -ErrorAction SilentlyContinue
           } finally {
             if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
             Remove-Item $session -Force -ErrorAction SilentlyContinue
+          }
+          foreach ($extra in 'keys-closed','keys-popup-empty','keys-popup-key') {
+            $f = Join-Path $env:RUNNER_TEMP ($extra + '.png')
+            if (Test-Path $f) { Copy-Item $f (Join-Path 'out' ($extra + '.png')) -Force; "shot: $extra $((Get-Item $f).Length) bytes" }
           }
           $shots = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'screen4-*.png' | Sort-Object LastWriteTime)
           if ($shots.Count -eq 0) { throw 'no picture of the keys page was written' }

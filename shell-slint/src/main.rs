@@ -5526,6 +5526,37 @@ fn main() -> Result<(), slint::PlatformError> {
     let key_rows: std::rc::Rc<slint::VecModel<KeyRow>> = std::rc::Rc::new(slint::VecModel::default());
     ui.set_keys(key_rows.clone().into());
     reload_keys(ui.as_weak());
+    // A frame of the popup, which is where a key actually goes. The harness names a provider
+    // and, optionally, a key to store first so the fingerprint and the delete control have
+    // something to draw. The store it writes to is the harness's own: the workflow points
+    // CONTINUUM_KEY_STORE_DIR at a temporary folder, so nothing of the build machine ships and
+    // the fixture key is obviously not a real one.
+    #[cfg(feature = "frames")]
+    if let Ok(named) = std::env::var("PROTO_KEYS_POPUP") {
+        let named = named.trim().to_string();
+        if !named.is_empty() {
+            if let Ok(key) = std::env::var("PROTO_KEYS_KEY") {
+                let key = key.trim().to_string();
+                if !key.is_empty() {
+                    match http("POST", &format!("/v1/providers/{named}/key"),
+                               Some(&serde_json::json!({ "key": key }))) {
+                        Ok((200, _)) => println!("KEYS FIXTURE a key was stored for {named}"),
+                        Ok((code, _)) => println!("KEYS FIXTURE the engine refused the fixture key ({code})"),
+                        Err(e) => println!("KEYS FIXTURE no engine: {e}"),
+                    }
+                }
+            }
+            let ui_weak = ui.as_weak();
+            // After the reload lands: the popup reads the store, so it has to open second.
+            slint::Timer::single_shot(std::time::Duration::from_millis(2500), move || {
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.invoke_keys_pop(named.clone().into());
+                    ui.invoke_keys_models_load(named.clone().into());
+                    println!("KEYS POPUP {named}");
+                }
+            });
+        }
+    }
     // The arena's permission row follows the engine's record, not the shell's memory:
     // an approval the engine already holds must not be asked for again on a page that
     // has it, and one it does not hold must not be assumed.
