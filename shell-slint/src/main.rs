@@ -201,6 +201,16 @@ slint::slint! {
         label: string,
         state: string,
         callable: bool,
+        // What the provider itself said on the last check, already redacted by the engine.
+        // The row shows this line rather than a paraphrase of it.
+        detail: string,
+        // 0 nothing measured, 1 the provider answered, 2 the provider refused.
+        light: int,
+        // The provider's own icon file, shipped in the payload beside the shell, and whether
+        // this build has one. A provider with no usable mark keeps the letter mark, which is
+        // said out loud in the sources file rather than replaced with a drawn imitation.
+        has-mark: bool,
+        mark-image: image,
         // Where a person gets a key for this provider, and what to call that link. Empty
         // when the catalogue has no page for it: a control that opens nothing is worse than
         // no control, so the row draws none.
@@ -506,6 +516,15 @@ slint::slint! {
         in-out property <string> key-draft;
         in property <string> key-status;
         in-out property <string> key-sel;
+        // The search box, and the models the selected provider lists. Both are the engine's
+        // answers: the filter is applied to the engine's own table, and the model list is the
+        // provider's own catalogue read through the engine.
+        in-out property <string> key-filter;
+        in property <[ModelRow]> key-models;
+        in-out property <string> key-models-status;
+        callback keys_filter(string);
+        callback keys_models_load(string);
+        callback key_pick_model(string, string, string, string);
         in property <[LogRow]> logs;
         in property <string> log-status;
         callback keys_save(string, string);
@@ -2318,31 +2337,63 @@ slint::slint! {
             background: transparent;
 
             Text {
-                x: root.col-x; y: 28px; width: root.col-w;
-                text: root.lang == "en" ? "Keys" : "المفاتيح"; color: root.ink; font-size: 15px; horizontal-alignment: root.is-rtl ? right : left;
+                x: root.col-x; y: 24px; width: root.col-w;
+                text: root.lang == "en" ? "Keys" : "المفاتيح"; color: root.ink; font-size: 15px;
+                horizontal-alignment: root.is-rtl ? right : left;
             }
             Text {
-                x: root.col-x; y: 52px; width: root.col-w;
-                text: root.lang == "en" ? "The key is stored in the engine and never comes back to this screen. The state is the engine's own." : "المفتاح بيتخزن في المحرّك، ومش بيرجع للشاشة تاني. الحالة من المحرّك نفسه.";
-                color: root.dim; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left;
+                x: root.col-x; y: 48px; width: root.col-w;
+                text: root.lang == "en"
+                    ? "A key is stored in the engine and never comes back to this screen. The light is the provider's own answer."
+                    : "المفتاح بيتخزن في المحرّك ومش بيرجع للشاشة تاني. النور اللي جنب المزوّد هو رد المزوّد نفسه.";
+                color: root.dim; font-size: 11px;
+                horizontal-alignment: root.is-rtl ? right : left;
             }
 
+            // The search box: the engine lists hundreds of providers, and a person arrives
+            // knowing the one they have a key for. Typing narrows the list instead of asking
+            // them to scroll it.
+            Rectangle {
+                x: root.is-rtl ? root.col-x + root.col-w - 300px : root.col-x; y: 76px;
+                width: 300px; height: 34px; border-radius: 17px;
+                background: #0c1016a8; border-width: 1px; border-color: #ffffff26;
+                TextInput {
+                    x: 14px; y: 8px; width: parent.width - 28px; height: 18px;
+                    text <=> root.key-filter;
+                    color: root.ink; font-size: 12px; single-line: true;
+                    edited => { root.keys_filter(root.key-filter); }
+                    placeholder-text: root.lang == "en" ? "Search the providers" : "دوّر على مزوّد";
+                    placeholder-color: #ffffff59;
+                }
+            }
+
+            // The list: one row per provider the engine lists, in the engine's order. The mark
+            // is the provider's own file, the light is what the provider said, and the two
+            // controls at the far edge are the two things a person does here - test it, or go
+            // and get a key.
             ScrollView {
-                x: root.col-x; y: 84px; width: root.col-w; height: parent.height - 260px;
+                x: root.col-x; y: 122px; width: root.col-w; height: parent.height - 122px - 292px;
                 VerticalLayout {
-                    spacing: 8px;
+                    spacing: 6px;
                     for row in root.keys : Rectangle {
-                        height: 62px;
-                        width: root.col-w - 20px;
+                        height: 64px;
+                        width: root.col-w - 18px;
                         border-radius: 12px;
-                        background: root.key-sel == row.id ? #ffffff1a : #0c1016a8;
-                        border-width: 1px; border-color: #ffffff1f;
-                        // The mark: a letter on the provider's own colour, at the start edge.
-                        // There are no brand assets in this product, and a drawn imitation of
-                        // a provider's logo would be a claim it never made.
-                        Rectangle {
-                            x: root.is-rtl ? parent.width - 12px - 30px : 12px; y: 16px;
-                            width: 30px; height: 30px; border-radius: 15px;
+                        background: root.key-sel == row.id ? #ffffff17 : #0c1016a8;
+                        border-width: 1px;
+                        border-color: root.key-sel == row.id ? #ffffff33 : #ffffff1a;
+
+                        // The provider's own mark. A provider with no usable file keeps the
+                        // letter on its own colour, and the sources file says which and why.
+                        if row.has-mark : Image {
+                            x: root.is-rtl ? parent.width - 12px - 32px : 12px; y: 16px;
+                            width: 32px; height: 32px;
+                            source: row.mark-image;
+                            image-fit: contain;
+                        }
+                        if !row.has-mark : Rectangle {
+                            x: root.is-rtl ? parent.width - 12px - 32px : 12px; y: 16px;
+                            width: 32px; height: 32px; border-radius: 16px;
                             background: row.tint.with-alpha(0.18);
                             border-width: 1px; border-color: row.tint.with-alpha(0.5);
                             Text {
@@ -2351,23 +2402,54 @@ slint::slint! {
                                 text: row.mark; color: row.tint; font-size: 13px; font-weight: 600;
                             }
                         }
-                        // The name and the engine's state, beside the mark rather than under it.
+                        // The name, then the engine's state word with the light before it.
                         Text {
-                            x: root.is-rtl ? 120px : 54px; y: 12px;
-                            width: parent.width - 174px;
-                            text: row.label; color: root.ink; font-size: 12px;
+                            x: root.is-rtl ? 196px : 56px; y: 12px;
+                            width: parent.width - 258px;
+                            text: row.label; color: root.ink; font-size: 12.5px;
                             horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                         }
-                        Text {
-                            x: root.is-rtl ? 120px : 54px; y: 32px;
-                            width: parent.width - 174px;
-                            text: row.state; color: row.callable ? #8fd8a2 : root.dim;
-                            font-size: 11px; horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                        Rectangle {
+                            x: root.is-rtl ? parent.width - 56px - 104px - 12px : 56px; y: 33px;
+                            width: 7px; height: 7px; border-radius: 4px;
+                            background: row.light == 1 ? #8fd8a2 : (row.light == 2 ? #e08b8b : #ffffff33);
                         }
-                        // Where a key comes from, as a control at the far edge. It opens the
-                        // provider's own page in the browser; it never puts a key anywhere.
+                        Text {
+                            x: root.is-rtl ? 196px : 68px; y: 29px;
+                            width: parent.width - 270px;
+                            text: row.state; color: row.light == 1 ? #8fd8a2 : (row.light == 2 ? #e08b8b : root.dim);
+                            font-size: 10.5px;
+                            horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                        }
+                        // The provider's own line, under its name. Empty when it has said
+                        // nothing yet, and then nothing is drawn rather than a blank promise.
+                        if row.detail != "" : Text {
+                            x: root.is-rtl ? 196px : 56px; y: 45px;
+                            width: parent.width - 258px;
+                            text: row.detail; color: #ffffff8c; font-size: 10px;
+                            horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                        }
+                        // Test: one real call with the stored key, and the row shows what came
+                        // back. Without a key the engine refuses the route and the row says so.
+                        Rectangle {
+                            x: root.is-rtl ? 104px : parent.width - 12px - 78px - 8px - 96px; y: 19px;
+                            width: 78px; height: 26px; border-radius: 13px;
+                            background: test-area.pressed ? #ffffff26 : (test-area.has-hover ? #ffffff1a : #ffffff10);
+                            border-width: 1px; border-color: test-area.has-hover ? #ffffff3d : #ffffff26;
+                            animate background { duration: 120ms; }
+                            Text {
+                                width: parent.width; height: parent.height;
+                                vertical-alignment: center; horizontal-alignment: center;
+                                text: root.lang == "en" ? "Test" : "اختبر"; color: root.ink; font-size: 10.5px;
+                            }
+                            test-area := TouchArea {
+                                clicked => { root.key-sel = row.id; root.keys_check(row.id); }
+                            }
+                        }
+                        // Where a key comes from. It opens the provider's own page; it never
+                        // puts a key anywhere.
                         if row.site != "" : Rectangle {
-                            x: root.is-rtl ? 12px : parent.width - 12px - 96px; y: 18px;
+                            x: root.is-rtl ? 12px : parent.width - 12px - 96px; y: 19px;
                             width: 96px; height: 26px; border-radius: 13px;
                             background: site-area.pressed ? #ffffff26 : (site-area.has-hover ? #ffffff1a : #ffffff10);
                             border-width: 1px; border-color: site-area.has-hover ? #ffffff3d : #ffffff26;
@@ -2379,45 +2461,106 @@ slint::slint! {
                             }
                             site-area := TouchArea { clicked => { root.open_link(row.site); } }
                         }
-                        // The rest of the row selects it. It stops short of the link control so
-                        // a press on "Get a key" opens the page instead of selecting the row.
+                        // The rest of the row selects it, and selecting it loads its models.
                         TouchArea {
-                            x: root.is-rtl ? 108px : 0px; y: 0;
-                            width: parent.width - 108px; height: parent.height;
-                            clicked => { root.key-sel = row.id; }
+                            x: root.is-rtl ? 190px : 0px; y: 0;
+                            width: parent.width - 190px; height: parent.height;
+                            clicked => { root.key-sel = row.id; root.keys_models_load(row.id); }
                         }
                     }
                 }
             }
 
+            // ---- the selected provider: its key, and the models it lists ----
             Rectangle {
-                x: root.col-x; y: parent.height - 150px; width: root.col-w - 250px; height: 40px;
-                border-radius: 20px; background: #0c1016a8;
-                border-width: 1px; border-color: #ffffff26;
-                TextInput {
-                    x: 14px; y: 10px; width: parent.width - 28px; height: 20px;
-                    text <=> root.key-draft;
-                    input-type: password;
-                    color: root.ink; font-size: 12px; single-line: true;
-                    accepted => { root.keys_save(root.key-sel, root.key-draft); }
+                x: root.col-x; y: parent.height - 282px; width: root.col-w; height: 260px;
+                border-radius: 14px; background: #0c1016a8;
+                border-width: 1px; border-color: #ffffff1f;
+
+                // Left half: the key itself.
+                Text {
+                    x: 18px; y: 14px; width: parent.width / 2 - 36px;
+                    text: root.lang == "en" ? "KEY" : "المفتاح"; color: root.dim; font-size: 9.5px; letter-spacing: 1.4px;
+                    horizontal-alignment: root.is-rtl ? right : left;
                 }
-            }
-            Rectangle {
-                x: root.is-rtl ? root.col-x + root.col-w - 240px : root.col-x; y: parent.height - 150px; width: 110px; height: 40px;
-                border-radius: 20px; background: #ffffff1f; border-width: 1px; border-color: #ffffff33;
-                Text { x: 0; y: 11px; width: parent.width; text: root.lang == "en" ? "Save key" : "احفظ المفتاح"; color: root.ink; font-size: 12px; horizontal-alignment: center; }
-                TouchArea { clicked => { root.keys_save(root.key-sel, root.key-draft); } }
-            }
-            Rectangle {
-                x: root.is-rtl ? root.col-x + root.col-w - 120px : root.col-x + 120px; y: parent.height - 150px; width: 120px; height: 40px;
-                border-radius: 20px; background: #ffffff14; border-width: 1px; border-color: #ffffff26;
-                Text { x: 0; y: 11px; width: parent.width; text: root.lang == "en" ? "Check" : "تحقّق"; color: root.ink; font-size: 12px; horizontal-alignment: center; }
-                TouchArea { clicked => { if (root.key-sel != "") { root.keys_check(root.key-sel); } } }
-            }
-            Text {
-                x: root.col-x; y: parent.height - 100px; width: root.col-w;
-                text: root.key-status; color: root.dim; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left;
-                wrap: word-wrap;
+                Rectangle {
+                    x: 16px; y: 32px; width: parent.width / 2 - 32px; height: 36px;
+                    border-radius: 18px; background: #0b0f15f2;
+                    border-width: 1px; border-color: #ffffff26;
+                    TextInput {
+                        x: 14px; y: 9px; width: parent.width - 28px; height: 18px;
+                        text <=> root.key-draft;
+                        input-type: password;
+                        color: root.ink; font-size: 12px; single-line: true;
+                        accepted => { root.keys_save(root.key-sel, root.key-draft); }
+                        placeholder-text: root.lang == "en" ? "paste the provider's key here" : "حط مفتاح المزوّد هنا";
+                        placeholder-color: #ffffff59;
+                    }
+                }
+                Rectangle {
+                    x: 16px; y: 78px; width: 110px; height: 34px;
+                    border-radius: 17px; background: #ffffff1f; border-width: 1px; border-color: #ffffff33;
+                    Text {
+                        width: parent.width; height: parent.height; vertical-alignment: center;
+                        text: root.lang == "en" ? "Save key" : "احفظ المفتاح"; color: root.ink; font-size: 11.5px;
+                        horizontal-alignment: center;
+                    }
+                    TouchArea { clicked => { root.keys_save(root.key-sel, root.key-draft); } }
+                }
+                Rectangle {
+                    x: 136px; y: 78px; width: 110px; height: 34px;
+                    border-radius: 17px; background: #ffffff14; border-width: 1px; border-color: #ffffff26;
+                    Text {
+                        width: parent.width; height: parent.height; vertical-alignment: center;
+                        text: root.lang == "en" ? "Test it" : "اختبره"; color: root.ink; font-size: 11.5px;
+                        horizontal-alignment: center;
+                    }
+                    TouchArea { clicked => { if (root.key-sel != "") { root.keys_check(root.key-sel); } } }
+                }
+                Text {
+                    x: 16px; y: 122px; width: parent.width / 2 - 32px; height: 120px;
+                    text: root.key-status; color: root.dim; font-size: 10.5px;
+                    horizontal-alignment: root.is-rtl ? right : left;
+                    vertical-alignment: top;
+                    wrap: word-wrap;
+                }
+
+                // Right half: the models this provider lists, as the engine read them. A model
+                // row is a control: pressing it is what makes the app use that model.
+                Text {
+                    x: parent.width / 2 + 16px; y: 14px; width: parent.width / 2 - 34px;
+                    text: root.lang == "en" ? "MODELS" : "الموديلات"; color: root.dim; font-size: 9.5px; letter-spacing: 1.4px;
+                    horizontal-alignment: root.is-rtl ? right : left;
+                }
+                Text {
+                    x: parent.width / 2 + 16px; y: 32px; width: parent.width / 2 - 34px;
+                    text: root.key-models-status; color: root.dim; font-size: 10.5px;
+                    horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                }
+                ScrollView {
+                    x: parent.width / 2 + 12px; y: 52px; width: parent.width / 2 - 26px; height: 190px;
+                    VerticalLayout {
+                        spacing: 3px;
+                        for m in root.key-models : Rectangle {
+                            height: 30px; width: parent.width - 8px;
+                            border-radius: 8px;
+                            background: (root.chosen-model != "" && root.chosen-model == m.model) ? #ffffff1f : transparent;
+                            Text {
+                                x: 10px; y: 7px; width: parent.width - 20px;
+                                text: m.label; color: root.ink; font-size: 11px;
+                                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                            }
+                            TouchArea {
+                                clicked => {
+                                    root.key_pick_model(m.label, m.provider, m.model, m.base);
+                                    root.key-models-status = root.lang == "en"
+                                        ? "the app now asks for this model"
+                                        : "التطبيق بيطلب الموديل ده دلوقتي";
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -3129,16 +3272,40 @@ fn save_window_size(w: u32, h: u32, x: i32, y: i32) {
 
 /// The keys page reads the engine's own table, off the UI thread, and again after
 /// anything that changes it.
-fn reload_keys(ui_weak: slint::Weak<AppWindow>) {
-    off(ui_weak, load_providers, |ui, rows| {
+///
+/// The whole list is kept beside the filtered one the page draws: the search box narrows what
+/// is on screen without asking the engine again, so typing cannot queue up a request per
+/// keystroke, and the filter is applied to the engine's own rows rather than to a copy this
+/// window keeps.
+fn reload_keys(ui_weak: slint::Weak<AppWindow>, all: std::rc::Rc<std::cell::RefCell<Vec<KeyRow>>>) {
+    let keep = all.clone();
+    off(ui_weak, load_providers, move |ui, rows| {
         let first = rows.first().map(|r| r.id.clone());
-        ui.set_keys(std::rc::Rc::new(slint::VecModel::from(rows)).into());
+        *keep.borrow_mut() = rows.clone();
+        let needle = ui.get_key_filter().to_lowercase();
+        let shown = filter_keys(&rows, &needle);
+        ui.set_keys(std::rc::Rc::new(slint::VecModel::from(shown)).into());
         if ui.get_key_sel().is_empty() {
             if let Some(id) = first {
                 ui.set_key_sel(id);
+                ui.invoke_keys_models_load(slint::SharedString::from(
+                    ui.get_key_sel().to_string()));
             }
         }
     });
+}
+
+/// The rows whose id or name carries the search text. An empty needle shows everything, in
+/// the engine's order, because the order is the catalogue's and not this window's.
+fn filter_keys(rows: &[KeyRow], needle: &str) -> Vec<KeyRow> {
+    if needle.trim().is_empty() {
+        return rows.to_vec();
+    }
+    let needle = needle.trim().to_lowercase();
+    rows.iter()
+        .filter(|r| r.id.to_lowercase().contains(&needle) || r.label.to_lowercase().contains(&needle))
+        .cloned()
+        .collect()
 }
 
 // The clipboard has no API in Slint 1.19, so it goes through the Windows clipboard
@@ -5303,11 +5470,15 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     // ---- the keys: states read from the engine, never guessed here ----
+    // The engine's whole table is kept beside the filtered rows the page draws, so the search
+    // box can narrow the list without asking the engine once per keystroke.
+    let all_keys: std::rc::Rc<std::cell::RefCell<Vec<KeyRow>>> =
+        std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let key_rows: std::rc::Rc<slint::VecModel<KeyRow>> = std::rc::Rc::new(slint::VecModel::default());
     ui.set_keys(key_rows.clone().into());
     let key_rows: std::rc::Rc<slint::VecModel<KeyRow>> = std::rc::Rc::new(slint::VecModel::default());
     ui.set_keys(key_rows.clone().into());
-    reload_keys(ui.as_weak());
+    reload_keys(ui.as_weak(), all_keys.clone());
     // The arena's permission row follows the engine's record, not the shell's memory:
     // an approval the engine already holds must not be asked for again on a page that
     // has it, and one it does not hold must not be assumed.
@@ -5369,12 +5540,89 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let ui_weak = ui.as_weak();
+        let all_keys = all_keys.clone();
+        ui.on_keys_filter(move |needle: slint::SharedString| {
+            if let Some(ui) = ui_weak.upgrade() {
+                let shown = filter_keys(&all_keys.borrow(), &needle.to_lowercase());
+                ui.set_keys(std::rc::Rc::new(slint::VecModel::from(shown)).into());
+            }
+        });
+    }
+    {
+        // The models a provider lists, read through the engine with the stored key. The
+        // engine answers a failure as a failure: an empty list plus the reason, and the page
+        // prints the reason rather than "there are no models".
+        let ui_weak = ui.as_weak();
+        ui.on_keys_models_load(move |id: slint::SharedString| {
+            let id = id.to_string();
+            if id.is_empty() {
+                return;
+            }
+            off(ui_weak.clone(), move || {
+                match http("GET", &format!("/v1/providers/{id}/models"), None) {
+                    Ok((200, v)) => {
+                        let models: Vec<ModelRow> = v.as_ref()
+                            .and_then(|x| x.get("models")).and_then(|m| m.as_array())
+                            .map(|rows| rows.iter().filter_map(|m| {
+                                let name = m.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                                if name.is_empty() { return None; }
+                                Some(ModelRow { label: name.clone().into(), sub: "".into(),
+                                                provider: id.clone().into(), model: name.into(),
+                                                base: "".into(), kind: "provider".into() })
+                            }).collect())
+                            .unwrap_or_default();
+                        let error = v.as_ref().and_then(|x| x.get("error"))
+                            .and_then(|x| x.as_str()).unwrap_or("").to_string();
+                        let status = if !models.is_empty() {
+                            trf(format!("{} موديل من المزوّد", models.len()),
+                                format!("{} models from the provider", models.len()))
+                        } else if error == "no_api_base" {
+                            trf("المزوّد مالوش عنوان نداء في الكتالوج".to_string(),
+                                "this provider has no call address in the catalogue".to_string())
+                        } else if error.is_empty() {
+                            trf("المزوّد رد بقايمة فاضية".to_string(),
+                                "the provider answered with an empty list".to_string())
+                        } else {
+                            trf(format!("المزوّد مردّش: {error}"), format!("the provider did not answer: {error}"))
+                        };
+                        (models, status)
+                    }
+                    Ok((code, _)) => (Vec::new(),
+                        trf(format!("قايمة الموديلات مردّتش ({code})"), format!("the model list did not answer ({code})"))),
+                    Err(e) => (Vec::new(), no_connection(&e)),
+                }
+            }, |ui, (models, status)| {
+                ui.set_key_models(std::rc::Rc::new(slint::VecModel::from(models)).into());
+                ui.set_key_models_status(status.into());
+            });
+        });
+    }
+    {
+        // Pressing a model row is what makes the app ask for that model: the same stored pick
+        // the chat capsule writes, so the two places cannot disagree about what is chosen.
+        let ui_weak = ui.as_weak();
+        ui.on_key_pick_model(move |label: slint::SharedString, provider: slint::SharedString,
+                             model: slint::SharedString, base: slint::SharedString| {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_chosen_label(label);
+                save_pick(&provider, &model, &base, "provider");
+                ui.set_chosen_provider(provider);
+                ui.set_chosen_model(model);
+                ui.set_chosen_base(base);
+                ui.set_chosen_kind(slint::SharedString::from("provider"));
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let all_keys = all_keys.clone();
         ui.on_keys_save(move |id: slint::SharedString, key: slint::SharedString| {
             let (id, key) = (id.to_string(), key.to_string());
             if id.is_empty() || key.trim().is_empty() {
                 return;
             }
             let ui_for_reload = ui_weak.clone();
+            let all_for_reload = all_keys.clone();
             off(ui_weak.clone(), move || {
                 match http("POST", &format!("/v1/providers/{id}/key"), Some(&serde_json::json!({ "key": key }))) {
                     Ok((200, v)) => {
@@ -5390,7 +5638,7 @@ fn main() -> Result<(), slint::PlatformError> {
             }, move |ui, msg| {
                 ui.set_key_status(msg.into());
                 ui.set_key_draft("".into());
-                reload_keys(ui_for_reload);
+                reload_keys(ui_for_reload, all_for_reload);
             });
         });
     }
@@ -5399,19 +5647,30 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_keys_check(move |id: slint::SharedString| {
             let id = id.to_string();
             let ui_for_reload = ui_weak.clone();
+            let all_for_reload = all_keys.clone();
             off(ui_weak.clone(), move || {
                 match http("POST", &format!("/v1/providers/{id}/check"), None) {
                     Ok((200, v)) => {
-                        let st = v.as_ref().and_then(|x| x.get("key_state")).and_then(|x| x.get("state"))
-                            .and_then(|x| x.as_str()).unwrap_or("");
-                        trf(format!("نتيجة التحقق من المحرّك: {}", arabic_state(st)), format!("the engine's check result: {}", arabic_state(st)))
+                        let ks = v.as_ref().and_then(|x| x.get("key_state"));
+                        let st = ks.and_then(|x| x.get("state")).and_then(|x| x.as_str()).unwrap_or("");
+                        // The provider's own words, when it wrote any, after the engine's state:
+                        // "the provider said: Incorrect API key provided" is the line that
+                        // tells a person what to fix, and it is not this window's sentence.
+                        let words = ks.and_then(|x| x.get("last_message")).and_then(|x| x.as_str()).unwrap_or("");
+                        if words.is_empty() {
+                            trf(format!("نتيجة التحقق من المحرّك: {}", arabic_state(st)),
+                                format!("the engine's check result: {}", arabic_state(st)))
+                        } else {
+                            trf(format!("{} — المزوّد قال: {}", arabic_state(st), words),
+                                format!("{} — the provider said: {}", arabic_state(st), words))
+                        }
                     }
                     Ok((code, _)) => trf(format!("التحقق مردّش ({code})"), format!("the check did not answer ({code})")),
                     Err(e) => no_connection(&e),
                 }
             }, move |ui, msg| {
                 ui.set_key_status(msg.into());
-                reload_keys(ui_for_reload);
+                reload_keys(ui_for_reload, all_for_reload);
             });
         });
     }
@@ -7174,6 +7433,28 @@ fn arabic_state(state: &str) -> String {
     }
 }
 
+/// One provider's own mark, from the files this payload ships beside the shell.
+///
+/// The files come from each provider's own site and are recorded in
+/// shell-slint/assets/providers/SOURCES.json with the URL they were taken from. Nothing here
+/// draws a logo: a provider with no usable file gets the letter mark and is named in that file.
+fn provider_mark(id: &str) -> Option<slint::Image> {
+    if id.is_empty() || id.contains('/') || id.contains('\\') || id.contains("..") {
+        return None;
+    }
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?.to_path_buf();
+    for base in [dir.clone(), dir.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| dir.clone())] {
+        let path = base.join("assets").join("providers").join(format!("{id}.png"));
+        if path.exists() {
+            if let Ok(img) = slint::Image::load_from_path(&path) {
+                return Some(img);
+            }
+        }
+    }
+    None
+}
+
 fn load_providers() -> Vec<KeyRow> {
     let mut out = Vec::new();
     let Ok((code, v)) = http("GET", "/v1/providers", None) else { return out };
@@ -7231,8 +7512,28 @@ fn load_providers() -> Vec<KeyRow> {
             4 => slint::Color::from_rgb_u8(0x6a, 0xc7, 0xd1),
             _ => slint::Color::from_rgb_u8(0xd8, 0x8b, 0x8b),
         };
+        // What the provider itself said on the last check. The engine redacted it against
+        // the stored key before it left, so this is a line that is safe to draw and is the
+        // provider's own words rather than a translation of them.
+        let detail = p.get("key_state").and_then(|k| k.get("last_message"))
+            .and_then(|x| x.as_str()).unwrap_or("").to_string();
+        // The light is the measurement, not a decoration: green when the provider answered,
+        // red when it refused, nothing when nothing has been asked yet.
+        let light = match state {
+            "verified" | "key_authenticated" => 1,
+            "auth_failed" | "forbidden" | "rate_limited" | "unreachable" => 2,
+            _ => 0,
+        };
+        // The provider's own icon file, shipped beside the shell in the payload. A missing
+        // file is not an error: the letter mark is drawn instead, and the sources file names
+        // the providers that have no usable mark and why.
+        let mark_image = provider_mark(&id);
+        let has_mark = mark_image.is_some();
         out.push(KeyRow {
             id: id.into(), label: label.into(), state: arabic_state(state).into(), callable,
+            detail: detail.into(), light,
+            has_mark,
+            mark_image: mark_image.unwrap_or_default(),
             site: site.into(), site_label: site_label.into(), mark: mark.into(), tint,
         });
     }

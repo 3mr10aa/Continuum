@@ -454,6 +454,10 @@ jobs:
           $app = 'package'
           New-Item -ItemType Directory -Force -Path "$app/shell","$app/py","$app/data","$app/workspace","$app/models" | Out-Null
           Copy-Item "shell-slint/target/release/$env:CONTINUUM_SLINT_BIN.exe" "$app/shell/continuum-ui.exe" -Force
+          # Each provider's own mark, shipped beside the shell and recorded in SOURCES.json with
+          # the URL it was taken from. The page draws the file; a provider with no usable file
+          # keeps the letter mark and is named in that file.
+          Copy-Item 'shell-slint/assets' "$app/shell/assets" -Recurse -Force
           foreach ($pkg in ($env:CONTINUUM_PKGS -split ',')) {
             Copy-Item (Join-Path 'engine' $pkg) "$app/" -Recurse -Force
           }

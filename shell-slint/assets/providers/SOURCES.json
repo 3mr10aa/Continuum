@@ -1,0 +1,458 @@
+{
+ "what_this_is": "one row per provider mark: where the file came from and what it is",
+ "rule": "the provider's own icon file from the provider's own page; nothing drawn",
+ "marks": {
+  "openai": {
+   "provider": "openai",
+   "page": "https://openai.com/",
+   "fetched_at": "2026-12-17",
+   "asset": "providers/openai.png",
+   "source_url": "https://openai.com/apple-icon.png?apple-icon.3o0tf8iy4mx7y.png",
+   "ok": true,
+   "note": "the provider's own icon file, square-cropped and scaled to 64px",
+   "page_status": 200,
+   "candidates": [
+    "https://openai.com/apple-icon.png?apple-icon.3o0tf8iy4mx7y.png",
+    "https://openai.com/favicon.ico?favicon.1ui9v3a-0dgo4.ico",
+    "https://openai.com/favicon.svg"
+   ],
+   "original_size": [
+    180,
+    180
+   ],
+   "original_sha256": "20e104394082ee2d501a2bd118ec36b8ae8bcf75c8ab5dee51c3a361e34f6837",
+   "stored_sha256": "5f73f5068a2adc0a27340769801bb650eb7f3844870bb6409f052c7ffef5780a",
+   "stored_bytes": 3459
+  },
+  "anthropic": {
+   "provider": "anthropic",
+   "page": "https://www.anthropic.com/",
+   "fetched_at": "2026-12-17",
+   "asset": "providers/anthropic.png",
+   "source_url": "https://www.anthropic.com/images/icons/apple-touch-icon.png",
+   "ok": true,
+   "note": "the provider's own icon file, square-cropped and scaled to 64px",
+   "page_status": 200,
+   "candidates": [
+    "https://www.anthropic.com/images/icons/apple-touch-icon.png",
+    "https://www.anthropic.com/images/icons/favicon-32x32.png",
+    "https://www.anthropic.com/favicon.ico",
+    "https://www.anthropic.com/images/icons/safari-pinned-tab.svg"
+   ],
+   "original_size": [
+    180,
+    180
+   ],
+   "original_sha256": "40e3900fcb3ad237af6869dbd40e77efc8eb23549c478125b40e563ac74423cb",
+   "stored_sha256": "567b1310b2903641be17b18718317078659ea676ed269ca8734259d3cc749819",
+   "stored_bytes": 2562
+  },
+  "google": {
+   "provider": "google",
+   "page": "https://gemini.google.com/",
+   "fetched_at": "2026-12-17",
+   "asset": "providers/google.png",
+   "source_url": "https://www.gstatic.com/lamda/images/gemini_sparkle_4g_512_lt_f94943af3be039176192d.png",
+   "ok": true,
+   "note": "the provider's own icon file, square-cropped and scaled to 64px",
+   "page_status": 200,
+   "candidates": [
+    "https://www.gstatic.com/lamda/images/gemini_sparkle_4g_512_lt_f94943af3be039176192d.png"
+   ],
+   "original_size": [
+    512,
+    512
+   ],
+   "original_sha256": "5e7cfecaa53f4f65a313fe89b0f389548126544a78fad8489510c70ae641a4a1",
+   "stored_sha256": "e7dd1d5c323840ab17eaa1999c5be753ce870f5f25b03c83ca1c6b6c7b3bf1c2",
+   "stored_bytes": 4197
+  },
+  "mistral": {
+   "provider": "mistral",
+   "page": "https://mistral.ai/",
+   "fetched_at": "2026-12-17",
+   "asset": "providers/mistral.png",
+   "source_url": "https://mistral.ai/favicon.ico",
+   "ok": true,
+   "note": "the provider's own icon file, square-cropped and scaled to 64px",
+   "page_status": 200,
+   "candidates": [],
+   "original_size": [
+    256,
+    256
+   ],
+   "original_sha256": "320ccbbf53158067d4c84637dbfe52de7616d3c181c91198fae75eb1bc5f0c71",
+   "stored_sha256": "3ca9d22d204f183cbff73ed4063abaa96231af23bfbc79e189be388873413b8e",
+   "stored_bytes": 1862
+  },
+  "groq": {
+   "provider": "groq",
+   "page": "https://groq.com/",
+   "fetched_at": "2026-12-17",
+   "asset": "providers/groq.png",
+   "source_url": "https://groq.com/apple-touch-icon.png",
+   "ok": true,
+   "note": "the provider's own icon file, square-cropped and scaled to 64px",
+   "page_status": 200,
+   "candidates": [
+    "https://groq.com/apple-touch-icon.png",
+    "https://groq.com/favicon.ico",
+    "https://groq.com/favicon.svg"
+   ],
+   "original_size": [
+    180,
+    180
+   ],
+   "original_sha256": "cbc980164383f914a3ed9b6e11124ae8350232245720bfa115f34890aaaebaa3",
+   "stored_sha256": "d3358220f24806398db6dbfb421212de63c4010a1f8b7e67a3067445b175a909",
+   "stored_bytes": 1776
+  },
+  "deepseek": {
+   "provider": "deepseek",
+   "page": "https://www.deepseek.com/",
+   "fetched_at": "2026-12-17",
+   "asset": "providers/deepseek.png",
+   "source_url": "https://www.deepseek.com/favicon.ico",
+   "ok": true,
+   "note": "the provider's own icon file, square-cropped and scaled to 64px",
+   "page_status": 200,
+   "candidates": [
+    "https://www.deepseek.com/favicon.ico"
+   ],
+   "original_size": [
+    225,
+    225
+   ],
+   "original_sha256": "30a4420e6e4dcb17fd7de560c5004346c2bc8cd971d2d5f5ee15326603e51321",
+   "stored_sha256": "557ba63b4e69360f08909c850fcd35789b0e577807b543051abd8900070a99de",
+   "stored_bytes": 5077
+  },
+  "openrouter": {
+   "provider": "openrouter",
+   "page": "https://openrouter.ai/",
+   "fetched_at": "2026-12-17",
+   "asset": "providers/openrouter.png",
+   "source_url": "https://openrouter.ai/apple-touch-icon.png",
+   "ok": true,
+   "note": "the provider's own icon file, square-cropped and scaled to 64px",
+   "page_status": 200,
+   "candidates": [
+    "https://openrouter.ai/apple-touch-icon.png",
+    "https://openrouter.ai/favicon/glyph.png"
+   ],
+   "original_size": [
+    180,
+    180
+   ],
+   "original_sha256": "ec915bd303e5d8501f02a37029fa01ede150b507357ef4c9739efb720d0df445",
+   "stored_sha256": "5cea0c99e1c5ee1aa11b2476f9d237bff0058706ae0377ebcb61eff26a695ae6",
+   "stored_bytes": 2337
+  },
+  "xai": {
+   "provider": "xai",
+   "page": "https://x.ai/",
+   "fetched_at": "2026-12-17",
+   "asset": "providers/xai.png",
+   "source_url": "https://x.ai/favicon.ico",
+   "ok": true,
+   "note": "the provider's own icon file, square-cropped and scaled to 64px",
+   "page_status": 403,
+   "original_size": [
+    48,
+    48
+   ],
+   "original_sha256": "bfcfb41f7054f16afb5e12ecd2c91c28bc84247ab419b4041d53afe973bfa475",
+   "stored_sha256": "6f182fd7f000131803f1e1510208c2fb6e2efc43cf7e5d6ca269c381a59229d5",
+   "stored_bytes": 2157
+  },
+  "cerebras": {
+   "provider": "cerebras",
+   "page": "https://www.cerebras.ai/",
+   "fetched_at": "2026-12-17",
+   "asset": "",
+   "source_url": "https://cdn.sanity.io/images/e4qjo92p/production/e7a55ae5ab7e2c4fdfd4e66a51f628d1f2f44207-967x967.png?w=512&amp;h=512&amp;fit=max&amp;auto=format",
+   "ok": false,
+   "note": "dropped: the icon its own page declares is a Microsoft logo, so nothing was taken and the letter mark is drawn instead",
+   "page_status": 200,
+   "candidates": [
+    "https://cdn.sanity.io/images/e4qjo92p/production/e7a55ae5ab7e2c4fdfd4e66a51f628d1f2f44207-967x967.png?w=512&amp;h=512&amp;fit=max&amp;auto=format"
+   ],
+   "original_size": [
+    512,
+    512
+   ],
+   "original_sha256": "820ee5e5acfbb89fc3ca5044c59acc417fea89cf19dd74ae9a289c11e2f05e4c",
+   "stored_sha256": "ff16765989d179cefe7c41237dd491e7a568e8fab7758efdc7f6c2694f9057e5",
+   "stored_bytes": 6404
+  },
+  "fireworks-ai": {
+   "provider": "fireworks-ai",
+   "page": "https://fireworks.ai/",
+   "fetched_at": "2026-12-17",
+   "asset": "providers/fireworks-ai.png",
+   "source_url": "https://fireworks.ai/apple-icon.png?7a21affc7a2d4744",
+   "ok": true,
+   "note": "the provider's own icon file, square-cropped and scaled to 64px",
+   "page_status": 200,
+   "candidates": [
+    "https://fireworks.ai/apple-icon.png?7a21affc7a2d4744",
+    "https://fireworks.ai/icon1.png?b09f78588ed6cb1d",
+    "https://fireworks.ai/icon0.svg?26fd47f5c5eddcac",
+    "https://fireworks.ai/icon.svg?26fd47f5c5eddcac",
+    "https://fireworks.ai/favicon.ico"
+   ],
+   "original_size": [
+    180,
+    180
+   ],
+   "original_sha256": "2dd00389bc12ba945b9035b710aa8af137b53f13053df74c010b3b39c9aa79b7",
+   "stored_sha256": "f7649286f07169595cd836cdfcc9e6965cbb454c244ca7614a696850cf67f284",
+   "stored_bytes": 2422
+  },
+  "huggingface": {
+   "provider": "huggingface",
+   "page": "https://huggingface.co/",
+   "fetched_at": "2026-12-17",
+   "asset": "providers/huggingface.png",
+   "source_url": "https://huggingface.co/favicon.ico",
+   "ok": true,
+   "note": "the provider's own icon file, square-cropped and scaled to 64px",
+   "page_status": 200,
+   "candidates": [],
+   "original_size": [
+    256,
+    256
+   ],
+   "original_sha256": "7266292a5073388702cfca169d26766460cb90ba978bacc95c914ad7a5c611cb",
+   "stored_sha256": "4ed28d9593935b572a2ae1972bab6f21b98039b8a2568412b3e2de4726033ef5",
+   "stored_bytes": 6726
+  },
+  "nvidia": {
+   "provider": "nvidia",
+   "page": "https://www.nvidia.com/",
+   "fetched_at": "2026-12-17",
+   "asset": "providers/nvidia.png",
+   "source_url": "https://www.nvidia.com/favicon.ico",
+   "ok": true,
+   "note": "the provider's own icon file, square-cropped and scaled to 64px",
+   "page_status": 200,
+   "candidates": [],
+   "original_size": [
+    48,
+    48
+   ],
+   "original_sha256": "bedcb14e0470ff8abe26405a630e9604ac4fa581b385a7cfb00420c22f541b6e",
+   "stored_sha256": "aa1d28d2b120ef2b998e133c9c9247b4808127fef70927971c9c1be079883898",
+   "stored_bytes": 7550
+  },
+  "moonshotai": {
+   "provider": "moonshotai",
+   "page": "https://www.moonshot.ai/",
+   "fetched_at": "2026-12-17",
+   "asset": "providers/moonshotai.png",
+   "source_url": "https://statics.kimi.ai/moonshot-ai/favicon.ico",
+   "ok": true,
+   "note": "the provider's own icon file, square-cropped and scaled to 64px",
+   "page_status": 200,
+   "candidates": [
+    "https://statics.kimi.ai/moonshot-ai/favicon.ico"
+   ],
+   "original_size": [
+    28,
+    28
+   ],
+   "original_sha256": "b963e8d74a9a4f6986fee2662e333ae4b4379f0553c8bf9eee50d40a3077014f",
+   "stored_sha256": "0b0a532f975e882d9d0a0364244fbfeba99f8bcc0e41627944a7c41f60c7eaa1",
+   "stored_bytes": 7472
+  },
+  "zhipu": {
+   "provider": "zhipu",
+   "page": "https://z.ai/",
+   "fetched_at": "2026-12-17",
+   "asset": "",
+   "source_url": "https://z.ai/favicon.png",
+   "ok": false,
+   "note": "dropped: its own icon is a dark glyph on transparency and does not read on this page's background, so the letter mark is drawn instead",
+   "page_status": 200,
+   "candidates": [
+    "https://z-cdn.chatglm.cn/z-ai/static/logo.svg"
+   ],
+   "original_size": [
+    320,
+    262
+   ],
+   "original_sha256": "cfebec233e86d12d1927571c9f71d7e02c95d03ac8aa871dcf30cb53cda9e84a",
+   "stored_sha256": "77b11d226d99a2a58272733f2e86e8f8da4c766b0bc852724d55e29947520833",
+   "stored_bytes": 3226
+  },
+  "perplexity": {
+   "provider": "perplexity",
+   "page": "https://www.perplexity.ai/",
+   "fetched_at": "2026-12-17",
+   "asset": "providers/perplexity.png",
+   "source_url": "https://www.perplexity.ai/apple-touch-icon.png",
+   "ok": true,
+   "note": "the provider's own icon file, square-cropped and scaled to 64px",
+   "page_status": 200,
+   "candidates": [
+    "https://www.perplexity.ai/apple-touch-icon.png",
+    "https://www.perplexity.ai/favicon.png",
+    "https://www.perplexity.ai/favicon.ico",
+    "https://www.perplexity.ai/favicon.svg"
+   ],
+   "original_size": [
+    180,
+    180
+   ],
+   "original_sha256": "52ec4e92be76dca926f4b3a08babf537f9130edbf58d142fc16aebd3d7fbe6f3",
+   "stored_sha256": "f356b0979ed2556306f38464c9eab754934932c51f4d8a9da73dedb1905193ee",
+   "stored_bytes": 3684
+  },
+  "cohere": {
+   "provider": "cohere",
+   "page": "https://cohere.com/",
+   "fetched_at": "2026-12-17",
+   "asset": "providers/cohere.png",
+   "source_url": "https://cohere.com/apple-touch-icon.png",
+   "ok": true,
+   "note": "the provider's own icon file, square-cropped and scaled to 64px",
+   "page_status": 200,
+   "candidates": [
+    "https://cohere.com/apple-touch-icon.png",
+    "https://cohere.com/favicon-32x32.png",
+    "https://cohere.com/favicon-16x16.png"
+   ],
+   "original_size": [
+    180,
+    180
+   ],
+   "original_sha256": "3403a04361a061b7e765e85e746b961a601a73015d4569baef9e781ec89a0286",
+   "stored_sha256": "9975e075b13ed0e2c33e521e714398b372b582d76dfd1b7bd83aed9cd020e3fc",
+   "stored_bytes": 3972
+  },
+  "sambanova": {
+   "provider": "sambanova",
+   "page": "https://sambanova.ai/",
+   "fetched_at": "2026-12-17",
+   "asset": "providers/sambanova.png",
+   "source_url": "https://sambanova.ai/hubfs/sambanova-favicon.png",
+   "ok": true,
+   "note": "the provider's own icon file, square-cropped and scaled to 64px",
+   "page_status": 200,
+   "candidates": [
+    "https://sambanova.ai/hubfs/sambanova-favicon.png"
+   ],
+   "original_size": [
+    579,
+    523
+   ],
+   "original_sha256": "2621eabab0945bc71c1cb51ba034e2350ed19ac6fee2beaae88bdcf1cd1c4c84",
+   "stored_sha256": "cd614bc17406720e206799743c48555f66a6e6bc93a6e37f7cd7093454a89d76",
+   "stored_bytes": 6999
+  },
+  "lambda_ai": {
+   "provider": "lambda_ai",
+   "page": "https://lambda.ai/",
+   "fetched_at": "2026-12-17",
+   "asset": "providers/lambda_ai.png",
+   "source_url": "https://lambda.com/hubfs/raw_assets/33/public/@projects/Lambda%20Marketing%20Website/lambda-theme/assets/static/img/apple-touch-icon-180x180.png",
+   "ok": true,
+   "note": "the provider's own icon file, square-cropped and scaled to 64px",
+   "page_status": 200,
+   "candidates": [
+    "https://lambda.com/hubfs/raw_assets/33/public/@projects/Lambda%20Marketing%20Website/lambda-theme/assets/static/img/apple-touch-icon-180x180.png",
+    "https://lambda.com/hubfs/favicon-48x48-1.svg"
+   ],
+   "original_size": [
+    180,
+    180
+   ],
+   "original_sha256": "dfe6ae597f8b22c984e66c70447fa6685cd1feb53b0300e9c1b2bdf03348482f",
+   "stored_sha256": "40633f2b7b9af90de2548016cab27df2ab2d77cd32334df183969f5c981387ef",
+   "stored_bytes": 1442
+  },
+  "stability": {
+   "provider": "stability",
+   "page": "https://stability.ai/",
+   "fetched_at": "2026-12-17",
+   "asset": "providers/stability.png",
+   "source_url": "https://images.squarespace-cdn.com/content/v1/6213c340453c3f502425776e/804f0e8b-0028-4262-a8b0-b9f1c5de72c0/favicon.ico?format=100w",
+   "ok": true,
+   "note": "the provider's own icon file, square-cropped and scaled to 64px",
+   "page_status": 200,
+   "candidates": [
+    "https://images.squarespace-cdn.com/content/v1/6213c340453c3f502425776e/804f0e8b-0028-4262-a8b0-b9f1c5de72c0/favicon.ico?format=100w"
+   ],
+   "original_size": [
+    100,
+    100
+   ],
+   "original_sha256": "3ad1fd122c6db232b8628a48be8f194ecf975b89949b144a46a0c3bd540922fa",
+   "stored_sha256": "04a69fd572f2bf718698e9df74a6b925c0499e134cfac578b2403b9c47376c99",
+   "stored_bytes": 7405
+  },
+  "voyage": {
+   "provider": "voyage",
+   "page": "https://www.voyageai.com/",
+   "fetched_at": "2026-12-17",
+   "asset": "providers/voyage.png",
+   "source_url": "https://www.voyageai.com/favicon.ico",
+   "ok": true,
+   "note": "the provider's own icon file, square-cropped and scaled to 64px",
+   "page_status": 200,
+   "candidates": [
+    "https://www.voyageai.com/icon.svg",
+    "https://www.voyageai.com/favicon.ico"
+   ],
+   "original_size": [
+    64,
+    64
+   ],
+   "original_sha256": "1143ff8a5619ad9d016e3d94462f44ae9047ab4ac4c39722d265c88961591a1a",
+   "stored_sha256": "b071e6dfd405a928ef3a1f4a474f3ab82a923e3bf1b82a6b531a312d432134c3",
+   "stored_bytes": 3138
+  },
+  "azure": {
+   "provider": "azure",
+   "page": "https://azure.microsoft.com/",
+   "fetched_at": "2026-12-17",
+   "asset": "providers/azure.png",
+   "source_url": "https://azure.microsoft.com/favicon.ico?v2",
+   "ok": true,
+   "note": "the provider's own icon file, square-cropped and scaled to 64px",
+   "page_status": 200,
+   "candidates": [
+    "https://azure.microsoft.com/favicon.ico?v2"
+   ],
+   "original_size": [
+    128,
+    128
+   ],
+   "original_sha256": "90cdaf487716184e4034000935c605d1633926d348116d198f355a98b8c6cd21",
+   "stored_sha256": "c8d29fbb77d234bdb0c5960cb8e0cb45697934d7311cb95bacfe0175f5bf9203",
+   "stored_bytes": 412
+  },
+  "bedrock": {
+   "provider": "bedrock",
+   "page": "https://aws.amazon.com/bedrock/",
+   "fetched_at": "2026-12-17",
+   "asset": "providers/bedrock.png",
+   "source_url": "https://a0.awsstatic.com/libra-css/images/site/touch-icon-ipad-144-smile.png",
+   "ok": true,
+   "note": "the provider's own icon file, square-cropped and scaled to 64px",
+   "page_status": 200,
+   "candidates": [
+    "https://a0.awsstatic.com/libra-css/images/site/touch-icon-ipad-144-smile.png",
+    "https://a0.awsstatic.com/libra-css/images/site/touch-icon-iphone-114-smile.png",
+    "https://a0.awsstatic.com/libra-css/images/site/fav/favicon.ico"
+   ],
+   "original_size": [
+    144,
+    144
+   ],
+   "original_sha256": "f80d3ec6c5b2adee55267ecfcf2fc4131aa8551a546b7a1971b5e465c05c2403",
+   "stored_sha256": "cd35f68ecbdfdc5dbbe339a25ddd21dc536ecd2d4f78bb66189f9abbe939b9c7",
+   "stored_bytes": 3318
+  }
+ }
+}
