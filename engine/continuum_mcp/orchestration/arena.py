@@ -241,7 +241,9 @@ class Arena:
         if not MIN_ARENA_MODELS <= len(specs) <= MAX_ARENA_MODELS:
             raise PanelSizeError(f"The arena takes between {MIN_ARENA_MODELS} and {MAX_ARENA_MODELS} models.")
         settings = ArenaSettings(blinded=blinded, batched=batched)
-        base = self.panel.run(specs, messages, purpose)
+        # No permission gate on the arena: it runs by default, which is his instruction, and
+        # the panel records the skip.
+        base = self.panel.run(specs, messages, purpose, require_permission=False)
         # The card's own number: the order the person drew, not the order a block happened to be
         # built in. Assigned by position, never by looking the row up again - two cards can hold
         # byte-identical answers, and `index()` would then hand both the first card's number.

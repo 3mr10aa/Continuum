@@ -85,9 +85,20 @@ class Panel:
                 return candidate
         raise RuntimeError("Could not find a free run id: the runs directory is not writable or is full.")
 
-    def run(self, specs: list, messages: list, purpose: str, *, scope: str = "automation.model_call") -> dict:
-        """Item 9: identical inputs, one file, every output keyed by model name and time."""
-        self.permission.require(scope)
+    def run(self, specs: list, messages: list, purpose: str, *, scope: str = "automation.model_call",
+            require_permission: bool = True) -> dict:
+        """Item 9: identical inputs, one file, every output keyed by model name and time.
+
+        The arena is the one caller that passes `require_permission=False`: Amr asked for it to
+        run by default, with no permission concept inside it, so opening the arena on a clean
+        install is enough for it to work. The skip is recorded, because a call that spends a
+        provider's quota without the automation setting is a fact the run log should carry.
+        """
+        if require_permission:
+            self.permission.require(scope)
+        else:
+            self.runlog.append({"event": "permission_skipped", "scope": scope,
+                                "why": "the arena runs by default", "purpose": purpose})
         digest = self.input_hash(messages)
         run_id = self._new_run_id(digest)
         results = [self._call(spec, messages, purpose) for spec in specs]
@@ -179,12 +190,21 @@ class Panel:
         return record
 
     def approve(self, run_id: str, *, scope: str = "automation.execute", chat_id: str | None = None) -> dict:
-        """The only path that executes an arena result. Refuses unless the automation setting covers it."""
-        self.permission.require(scope, chat_id=chat_id)
+        """The only path that executes an arena result.
+
+        An arena result needs no automation setting to be approved: the arena runs by default,
+        so the button that runs its winner does too. Anything else in this class still needs it.
+        """
         path = self.dir / f"{run_id}.json"
         if not path.exists():
             raise KeyError(f"No run {run_id!r}.")
         record = json.loads(path.read_text(encoding="utf-8"))
+        if record.get("arena"):
+            self.runlog.append({"event": "permission_skipped", "scope": scope,
+                                "why": "an arena result is approved without the automation setting",
+                                "run_id": run_id})
+        else:
+            self.permission.require(scope, chat_id=chat_id)
         if record.get("status") != "awaiting_approval":
             raise RuntimeError(f"Run {run_id} is {record.get('status')!r}, not awaiting approval.")
         best = record["arena"].get("best") or (record["arena"].get("judge") or {}).get("winner")
