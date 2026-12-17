@@ -20,6 +20,19 @@ from .policy import PolicyEngine
 from .registry import ToolRegistry, ToolSpec
 from .validation import validate_arguments
 
+# The refusals a person is most likely to meet, in words they can act on. The drawing tools
+# need a live run, and "NO_RUN: no run to read elements from" is not something anyone should
+# have to translate while looking at a chat window.
+PLAIN_REFUSALS = {
+    "NO_RUN": "no drawing is open yet, so there is nothing to read - open or start one, then ask again",
+    "NO_MANIFEST": "that drawing run has no manifest to read, so its result cannot be shown",
+    "DWG_NOT_FOUND": "there is no drawing at that path",
+    "RUN_FAILED": "the drawing run failed before it produced a result",
+    "RUN_TIMEOUT": "the drawing run took longer than its time limit and was stopped",
+    "LAUNCH_FAILED": "the drawing program could not be started",
+    "HOST_EXIT": "the drawing program exited before it finished",
+}
+
 # How many tool rounds one chat turn may take. Six is enough for "look, then draw, then read
 # the result back" and short enough that a looping model cannot run up a bill unnoticed.
 MAX_STEPS = 6
@@ -111,6 +124,15 @@ def execute_call(registry: ToolRegistry, call: dict, seen: set | None = None) ->
         status = str(result.get("status") or "").lower()
         if status in ("failed", "error", "refused", "denied") or result.get("error"):
             ok = False
+            # The drawing bridge answers with a code and a machine sentence - NO_RUN, "no run
+            # to read elements from". A person reading the chat should not get a code, so the
+            # result handed to the model carries the plain sentence too, and the model has
+            # something a human can act on.
+            said = PLAIN_REFUSALS.get(str(result.get("code") or ""))
+            if said and isinstance(result, dict):
+                result = dict(result)
+                result["said"] = said
+                serialized = json.dumps(result, ensure_ascii=False, default=str)
     return {"tool": name, "ok": ok, "content": serialized[:8000]}
 
 
