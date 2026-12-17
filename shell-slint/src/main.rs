@@ -3522,18 +3522,24 @@ fn model_store() -> &'static std::sync::Mutex<Vec<ModelRow>> {
 
 /// The models whose name carries the search text, as the popup draws them.
 fn filter_models(needle: &str) -> Vec<ModelRow> {
-    let store = match model_store().lock() {
-        Ok(store) => store,
-        Err(_) => return Vec::new(),
-    };
+    // let-else rather than a match: the match's arms let the compiler infer the guard as `!`,
+    // which is how a working filter became a hard error the moment it was touched.
+    let Ok(store) = model_store().lock() else { return Vec::new() };
     let needle = needle.trim().to_lowercase();
-    // The generated struct is not Clone, so each row is rebuilt from its own fields rather
-    // than cloned out of the store.
-    let keep = |m: &ModelRow| needle.is_empty() || m.label.to_lowercase().contains(&needle);
-    store.iter().filter(|m| keep(m)).map(|m| ModelRow {
-        label: m.label.clone(), sub: m.sub.clone(), provider: m.provider.clone(),
-        model: m.model.clone(), base: m.base.clone(), kind: m.kind.clone(),
-    }).collect()
+    // The generated struct is not Clone, so each row is rebuilt from its own fields. Written as
+    // a loop rather than a chain: the chain's types were inferred through the guard and the
+    // compiler settled on `!`, which turned a working filter into a hard error the moment it
+    // was touched.
+    let mut out: Vec<ModelRow> = Vec::new();
+    for m in store.iter() {
+        if needle.is_empty() || m.label.to_lowercase().contains(&needle) {
+            out.push(ModelRow {
+                label: m.label.clone(), sub: m.sub.clone(), provider: m.provider.clone(),
+                model: m.model.clone(), base: m.base.clone(), kind: m.kind.clone(),
+            });
+        }
+    }
+    out
 }
 
 fn filter_keys(needle: &str, saved_only: bool) -> Vec<KeyRow> {
