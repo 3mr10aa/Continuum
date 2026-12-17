@@ -1984,7 +1984,12 @@ class ApiServer:
                                     break
                             else:
                                 emit("log", {"event": "tool_step_limit", "steps": len(audit)})
-                            outcome["tool_calls"] = audit
+                            # The audit is kept apart from the model's own calls. Overwriting
+                            # them made `answered_call` read the audit's {tool, ok, result}
+                            # entries, find no function name in them, and record a turn that
+                            # answered by calling a tool as a turn that answered nothing - which
+                            # downgraded a working key to unreachable after a successful call.
+                            outcome["tool_audit"] = audit
                             if not streamed_followup:
                                 # Only when the answer did not already arrive in pieces: sending
                                 # it twice would double every word on screen.
