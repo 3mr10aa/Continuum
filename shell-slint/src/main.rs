@@ -2489,7 +2489,7 @@ slint::slint! {
             // page - the rows and the popup are unchanged by it.
             Rectangle {
                 x: root.is-rtl ? root.col-x + root.col-w - 380px : root.col-x;
-                y: 62px; width: 380px; height: 30px; border-radius: 15px;
+                y: 68px; width: 380px; height: 30px; border-radius: 15px;
                 background: #0c1016a8; border-width: 1px; border-color: #ffffff1f;
 
                 Rectangle {
@@ -2508,12 +2508,22 @@ slint::slint! {
                     x: root.is-rtl ? 0px : parent.width - 190px; y: 0;
                     width: 190px; height: parent.height; border-radius: 15px;
                     background: root.keys-saved-only ? #ffffff1f : transparent;
-                    Text {
-                        width: parent.width; height: parent.height;
-                        vertical-alignment: center; horizontal-alignment: center;
-                        text: (root.lang == "en" ? "Saved keys" : "المفاتيح المحفوظة")
-                              + " · " + root.keys-saved-count;
-                        color: root.keys-saved-only ? root.ink : root.dim; font-size: 11px;
+                    // The label and the count are two elements laid out in sequence with a real
+                    // gap, not one string and not two anchored to the same rect. The count sits
+                    // on the leading side of the label, which in RTL is to its left.
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 6px;
+                        Text {
+                            vertical-alignment: center;
+                            text: root.lang == "en" ? "Saved keys" : "المفاتيح المحفوظة";
+                            color: root.keys-saved-only ? root.ink : root.dim; font-size: 11px;
+                        }
+                        Text {
+                            vertical-alignment: center;
+                            text: root.keys-saved-count;
+                            color: root.keys-saved-only ? root.ink : root.dim; font-size: 10px;
+                        }
                     }
                     TouchArea { clicked => { root.keys-saved-only = true; root.keys_filter(root.key-filter); } }
                 }
@@ -2523,7 +2533,10 @@ slint::slint! {
             Rectangle {
                 x: root.is-rtl ? root.col-x + (root.col-w + 880px) / 2 - 300px
                                : root.col-x + (root.col-w - 880px) / 2;
-                y: 62px;
+                // 62px was the switch's own y, so the hint drew straight over the segment's
+                // label: three layers of text in one rect. The header is a sequence now -
+                // title, hint, switch, search, list - with the gaps between them.
+                y: 104px;
                 width: 300px; height: 30px; border-radius: 15px;
                 background: #0c1016a8; border-width: 1px; border-color: #ffffff26;
                 if root.key-filter == "" : Text {
@@ -2543,8 +2556,8 @@ slint::slint! {
             // The list. A row is a mark and a name, 34px high: the height of a name plus
             // padding, so the list reads as a list and more than twenty providers fit at once.
             ScrollView {
-                x: root.col-x + (root.col-w - 880px) / 2; y: 104px; width: 880px;
-                height: parent.height - 124px;
+                x: root.col-x + (root.col-w - 880px) / 2; y: 146px; width: 880px;
+                height: parent.height - 166px;
                 VerticalLayout {
                     spacing: 2px;
                     for row in root.keys : Rectangle {
