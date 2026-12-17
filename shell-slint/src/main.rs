@@ -1695,16 +1695,28 @@ slint::slint! {
 
                         Text {
                             width: parent.width;
-                            // The card is the product's, not his: he asked for it to read as
-                            // Continuum's identity. The words are his own suggestion.
-                            text: "Continuum Family";
-                            color: root.ink; font-size: 16px; font-weight: 600;
+                            // The card is the product's identity: the name, then the family
+                            // under it, and no university name anywhere on the page.
+                            text: root.lang == "en" ? "Continuum" : "كونتينيوم";
+                            color: root.ink; font-size: 18px; font-weight: 600;
                             horizontal-alignment: center;
                         }
                         Text {
                             width: parent.width;
-                            text: "MET";
-                            color: root.dim; font-size: 11px; horizontal-alignment: center;
+                            text: "Continuum Family";
+                            color: root.dim; font-size: 11.5px; horizontal-alignment: center;
+                        }
+                        // The image where the university line was: the application's own mark,
+                        // the same one the title bar and the taskbar carry. It is the product's
+                        // picture rather than a second portrait, and nothing is drawn for it.
+                        Rectangle {
+                            width: parent.width; height: 48px;
+                            Image {
+                                x: (parent.width - 48px) / 2;
+                                width: 48px; height: 48px;
+                                source: @image-url("../icon-c.png");
+                                image-fit: contain;
+                            }
                         }
 
                         // The motto, in his words and then in the English that carries them.
@@ -1728,10 +1740,34 @@ slint::slint! {
                         // The three links, as controls: a shape, a border, a hover and a
                         // press. Three across, so each is narrower than two were.
                         HorizontalLayout {
-                            spacing: 8px;
+                            spacing: 6px;
                             alignment: center;
+                            // Infinity and Tool Pro are his own projects, and the destinations are
+                            // the repositories that exist in his org rather than guessed names.
                             Rectangle {
-                                width: 100px; height: 30px; border-radius: 9px;
+                                width: 90px; height: 30px; border-radius: 9px;
+                                background: inf.pressed ? #ffffff26 : (inf.has-hover ? #ffffff1a : #ffffff10);
+                                border-width: 1px; border-color: inf.has-hover ? #ffffff3d : #ffffff1f;
+                                animate background { duration: 120ms; }
+                                Text {
+                                    width: parent.width; height: parent.height; vertical-alignment: center;
+                                    text: "Infinity"; color: root.ink; font-size: 11.5px; horizontal-alignment: center;
+                                }
+                                inf := TouchArea { clicked => { root.open_link("https://github.com/3mr10aa/Infinity_Share"); } }
+                            }
+                            Rectangle {
+                                width: 90px; height: 30px; border-radius: 9px;
+                                background: tp.pressed ? #ffffff26 : (tp.has-hover ? #ffffff1a : #ffffff10);
+                                border-width: 1px; border-color: tp.has-hover ? #ffffff3d : #ffffff1f;
+                                animate background { duration: 120ms; }
+                                Text {
+                                    width: parent.width; height: parent.height; vertical-alignment: center;
+                                    text: "Tool Pro"; color: root.ink; font-size: 11.5px; horizontal-alignment: center;
+                                }
+                                tp := TouchArea { clicked => { root.open_link("https://github.com/3mr10aa/Tool-Pro"); } }
+                            }
+                            Rectangle {
+                                width: 90px; height: 30px; border-radius: 9px;
                                 background: gh.pressed ? #ffffff26 : (gh.has-hover ? #ffffff1a : #ffffff10);
                                 border-width: 1px; border-color: gh.has-hover ? #ffffff3d : #ffffff1f;
                                 animate background { duration: 120ms; }
@@ -1741,22 +1777,11 @@ slint::slint! {
                                 }
                                 gh := TouchArea { clicked => { root.open_link("https://github.com/3mr10aa"); } }
                             }
-                            Rectangle {
-                                width: 100px; height: 30px; border-radius: 9px;
-                                background: li.pressed ? #ffffff26 : (li.has-hover ? #ffffff1a : #ffffff10);
-                                border-width: 1px; border-color: li.has-hover ? #ffffff3d : #ffffff1f;
-                                animate background { duration: 120ms; }
-                                Text {
-                                    width: parent.width; height: parent.height; vertical-alignment: center;
-                                    text: "LinkedIn"; color: root.ink; font-size: 11.5px; horizontal-alignment: center;
-                                }
-                                li := TouchArea { clicked => { root.open_link("https://linkedin.com/in/amr-eg"); } }
-                            }
                             // The address he gave, as the third of the three. It opens a
                             // compose window rather than copying the words: a person who
                             // presses it wants to write, not to paste.
                             Rectangle {
-                                width: 100px; height: 30px; border-radius: 9px;
+                                width: 90px; height: 30px; border-radius: 9px;
                                 background: em.pressed ? #ffffff26 : (em.has-hover ? #ffffff1a : #ffffff10);
                                 border-width: 1px; border-color: em.has-hover ? #ffffff3d : #ffffff1f;
                                 animate background { duration: 120ms; }
