@@ -597,6 +597,11 @@ slint::slint! {
         in property <string> report-answer;
         // About: the version the app is, the updater's own answer, and the developer block.
         in property <string> about-version;
+        // The build's own facts, for the panel that carries them: the day this copy was
+        // installed, read from the executable's own timestamp, and the channel it was built
+        // for. Neither is a number typed by hand.
+        in property <string> about-built: "";
+        in property <string> about-edition: "";
         in property <string> about-note;
         // The developer block arrives rather than being there already: it starts a little low
         // and clear, and rises into place when the page is opened. Driven from Rust so it
@@ -1602,52 +1607,180 @@ slint::slint! {
                 // card - sit on the middle line rather than at the reading edge.
                 alignment: center;
 
-                // The page is composed in four bands down the column, and the spaces between
-                // them are equal, so the page has a rhythm instead of a card parked in the
-                // middle of an empty window. There is no bordered card anywhere on it.
+                // The page is composed the way his own utility composes its About: a hero band
+                // that fills the column, two equal panels under it, and a full-width strip at
+                // the foot. Nothing floats, and every band spans the column.
                 Rectangle { vertical-stretch: 1; }
 
-                // The identity: the product's own mark at size, its name, the family under it,
-                // and the version as the quiet line that says which build this is.
+                // ---- the hero ----
                 Rectangle {
-                    width: parent.width; height: 104px;
-                    y: root.about-in ? 0px : 12px;
+                    width: parent.width; height: 178px;
+                    y: root.about-in ? 0px : 14px;
                     opacity: root.about-in ? 1.0 : 0.0;
                     animate y { duration: 320ms; easing: ease-out; }
                     animate opacity { duration: 320ms; easing: ease-out; }
+                    // The badge: the product's name in small caps, in a pill.
+                    Rectangle {
+                        x: (parent.width - 128px) / 2; y: 0;
+                        width: 128px; height: 24px; border-radius: 12px;
+                        background: #ffffff12; border-width: 1px; border-color: #ffffff26;
+                        Text {
+                            width: parent.width; height: parent.height;
+                            vertical-alignment: center; horizontal-alignment: center;
+                            text: "CONTINUUM"; color: root.dim; font-size: 9.5px; letter-spacing: 2px;
+                        }
+                    }
+                    // The title, and the mark beside it rather than above it: one line, centred.
                     Image {
-                        x: (parent.width - 104px) / 2;
-                        width: 104px; height: 104px;
+                        x: (parent.width - 232px) / 2; y: 34px;
+                        width: 52px; height: 52px;
                         source: @image-url("../icon-c.png");
                         image-fit: contain;
                     }
+                    Text {
+                        x: (parent.width - 232px) / 2 + 62px; y: 34px;
+                        width: 170px; height: 52px;
+                        vertical-alignment: center;
+                        text: root.lang == "en" ? "Continuum" : "كونتينيوم";
+                        color: root.ink; font-size: 30px; font-weight: 600;
+                        horizontal-alignment: left;
+                    }
+                    // The tagline: his sentence, and the English that carries it under it.
+                    Text {
+                        x: 0; y: 96px; width: parent.width;
+                        text: "«سر حلاوتها في بساطتها»";
+                        color: root.ink; font-size: 15px; horizontal-alignment: center;
+                    }
+                    Text {
+                        x: 0; y: 120px; width: parent.width;
+                        text: "The secret of its sweetness is its simplicity.";
+                        color: root.dim; font-size: 12px; horizontal-alignment: center;
+                    }
+                    Text {
+                        x: 0; y: 146px; width: parent.width;
+                        text: "Continuum Family";
+                        color: root.dim; font-size: 11.5px; horizontal-alignment: center;
+                    }
                 }
-                Text {
-                    width: parent.width;
-                    text: root.lang == "en" ? "Continuum" : "كونتينيوم";
-                    color: root.ink; font-size: 30px; font-weight: 600;
-                    horizontal-alignment: center;
+
+                Rectangle { vertical-stretch: 1; }
+
+                // ---- the two panels, equal width, side by side ----
+                HorizontalLayout {
+                    spacing: 16px;
+                    alignment: center;
+                    // Left: where the product lives. Each row is a label over its own address,
+                    // and the row itself is the control.
+                    Rectangle {
+                        width: 300px; height: 178px;
+                        border-radius: 14px;
+                        background: #0c1016a8; border-width: 1px; border-color: #ffffff1f;
+                        Text {
+                            x: 16px; y: 14px; width: parent.width - 32px;
+                            text: root.lang == "en" ? "DESTINATIONS" : "الوجهات";
+                            color: root.dim; font-size: 9.5px; letter-spacing: 1.5px;
+                            horizontal-alignment: root.is-rtl ? right : left;
+                        }
+                        link_row := Rectangle {
+                            x: 16px; y: 34px; width: parent.width - 32px; height: 34px;
+                            Text {
+                                x: 0; y: 0; width: parent.width;
+                                text: "Infinity"; color: root.dim; font-size: 9.5px;
+                                horizontal-alignment: root.is-rtl ? right : left;
+                            }
+                            Text {
+                                x: 0; y: 13px; width: parent.width;
+                                text: "github.com/3mr10aa/Infinity_Share"; color: root.ink; font-size: 10.5px;
+                                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                            }
+                            TouchArea { clicked => { root.open_link("https://github.com/3mr10aa/Infinity_Share"); } }
+                        }
+                        Rectangle {
+                            x: 16px; y: 68px; width: parent.width - 32px; height: 34px;
+                            Text {
+                                x: 0; y: 0; width: parent.width;
+                                text: "Tool Pro"; color: root.dim; font-size: 9.5px;
+                                horizontal-alignment: root.is-rtl ? right : left;
+                            }
+                            Text {
+                                x: 0; y: 13px; width: parent.width;
+                                text: "github.com/3mr10aa/Tool-Pro"; color: root.ink; font-size: 10.5px;
+                                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                            }
+                            TouchArea { clicked => { root.open_link("https://github.com/3mr10aa/Tool-Pro"); } }
+                        }
+                        Rectangle {
+                            x: 16px; y: 102px; width: parent.width - 32px; height: 34px;
+                            Text {
+                                x: 0; y: 0; width: parent.width;
+                                text: "GitHub"; color: root.dim; font-size: 9.5px;
+                                horizontal-alignment: root.is-rtl ? right : left;
+                            }
+                            Text {
+                                x: 0; y: 13px; width: parent.width;
+                                text: "github.com/3mr10aa"; color: root.ink; font-size: 10.5px;
+                                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                            }
+                            TouchArea { clicked => { root.open_link("https://github.com/3mr10aa"); } }
+                        }
+                        Rectangle {
+                            x: 16px; y: 136px; width: parent.width - 32px; height: 34px;
+                            Text {
+                                x: 0; y: 0; width: parent.width;
+                                text: root.lang == "en" ? "Email" : "إيميل"; color: root.dim; font-size: 9.5px;
+                                horizontal-alignment: root.is-rtl ? right : left;
+                            }
+                            Text {
+                                x: 0; y: 13px; width: parent.width;
+                                text: "3mr10aa@gmail.com"; color: root.ink; font-size: 10.5px;
+                                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                            }
+                            TouchArea { clicked => { root.open_link("mailto:3mr10aa@gmail.com"); } }
+                        }
+                    }
+                    // Right: the build's own facts, label over value, the same shape.
+                    Rectangle {
+                        width: 300px; height: 178px;
+                        border-radius: 14px;
+                        background: #0c1016a8; border-width: 1px; border-color: #ffffff1f;
+                        Text {
+                            x: 16px; y: 14px; width: parent.width - 32px;
+                            text: root.lang == "en" ? "SYSTEM AND BUILD" : "البناء والنظام";
+                            color: root.dim; font-size: 9.5px; letter-spacing: 1.5px;
+                            horizontal-alignment: root.is-rtl ? right : left;
+                        }
+                        Text { x: 16px; y: 34px; width: parent.width - 32px; text: root.lang == "en" ? "Version" : "النسخة"; color: root.dim; font-size: 9.5px; horizontal-alignment: root.is-rtl ? right : left; }
+                        Text { x: 16px; y: 47px; width: parent.width - 32px; text: root.about-version; color: root.ink; font-size: 10.5px; horizontal-alignment: root.is-rtl ? right : left; }
+                        Text { x: 16px; y: 68px; width: parent.width - 32px; text: root.lang == "en" ? "Environment" : "البيئة"; color: root.dim; font-size: 9.5px; horizontal-alignment: root.is-rtl ? right : left; }
+                        Text { x: 16px; y: 81px; width: parent.width - 32px; text: "Windows x64 · Slint · Python engine"; color: root.ink; font-size: 10.5px; horizontal-alignment: root.is-rtl ? right : left; overflow: elide; }
+                        Text { x: 16px; y: 102px; width: parent.width - 32px; text: root.lang == "en" ? "Last updated" : "آخر تحديث"; color: root.dim; font-size: 9.5px; horizontal-alignment: root.is-rtl ? right : left; }
+                        Text { x: 16px; y: 115px; width: parent.width - 32px; text: root.about-built; color: root.ink; font-size: 10.5px; horizontal-alignment: root.is-rtl ? right : left; }
+                        Text { x: 16px; y: 136px; width: parent.width - 32px; text: root.lang == "en" ? "Edition" : "الإصدار"; color: root.dim; font-size: 9.5px; horizontal-alignment: root.is-rtl ? right : left; }
+                        Text { x: 16px; y: 149px; width: parent.width - 32px; text: root.about-edition; color: root.ink; font-size: 10.5px; horizontal-alignment: root.is-rtl ? right : left; }
+                    }
                 }
-                Text {
-                    width: parent.width;
-                    text: "Continuum Family";
-                    color: root.ink; font-size: 14px;
-                    horizontal-alignment: center;
-                }
-                Rectangle { height: 6px; }
-                Text {
-                    width: parent.width;
-                    text: root.about-version;
-                    color: root.dim; font-size: 12px; horizontal-alignment: center;
-                }
-                Rectangle { height: 10px; }
-                // The update control, placed by arithmetic: a fixed-width child is not centred
-                // by this layout's own alignment, and the frame measured that once.
+
+                Rectangle { vertical-stretch: 1; }
+
+                // ---- the foot: one full-width strip, one centred line ----
                 Rectangle {
-                    width: parent.width; height: 34px;
+                    width: parent.width - 40px; height: 40px;
+                    border-radius: 12px;
+                    background: #0c1016a8; border-width: 1px; border-color: #ffffff1f;
+                    Text {
+                        width: parent.width; height: parent.height;
+                        vertical-alignment: center; horizontal-alignment: center;
+                        text: root.lang == "en" ? "One window. One workspace." : "شباك واحد، ومساحة عمل واحدة.";
+                        color: root.dim; font-size: 11px;
+                    }
+                }
+                Rectangle { height: 8px; }
+                // The update control sits under the foot, quiet, where a person looks last.
+                Rectangle {
+                    width: parent.width; height: 30px;
                     Rectangle {
                     x: (parent.width - 180px) / 2;
-                    width: 180px; height: 34px; border-radius: 10px;
+                    width: 180px; height: 30px; border-radius: 10px;
                     background: touch.pressed ? #ffffff24 : (touch.has-hover ? #ffffff1a : #ffffff12);
                     border-width: 1px; border-color: touch.has-hover ? #ffffff3d : #ffffff1f;
                     animate background { duration: 120ms; }
@@ -1664,79 +1797,6 @@ slint::slint! {
                     text: root.about-note; color: root.dim; font-size: 11px;
                     horizontal-alignment: center; wrap: word-wrap;
                 }
-
-                Rectangle { vertical-stretch: 1; }
-
-                // The motto, as the page's own statement rather than a line inside a box: his
-                // sentence at size, and the English that carries it underneath.
-                Text {
-                    width: parent.width;
-                    text: "«سر حلاوتها في بساطتها»";
-                    color: root.ink; font-size: 20px;
-                    horizontal-alignment: center; wrap: word-wrap;
-                }
-                Rectangle { height: 8px; }
-                Text {
-                    width: parent.width;
-                    text: "The secret of its sweetness is its simplicity.";
-                    color: root.dim; font-size: 12.5px;
-                    horizontal-alignment: center; wrap: word-wrap;
-                }
-
-                Rectangle { vertical-stretch: 1; }
-
-                // The four destinations, on the page rather than in a container, at the width
-                // of the motto above them.
-                HorizontalLayout {
-                    spacing: 10px;
-                    alignment: center;
-                    Rectangle {
-                        width: 112px; height: 34px; border-radius: 10px;
-                        background: inf.pressed ? #ffffff26 : (inf.has-hover ? #ffffff1a : #ffffff0d);
-                        border-width: 1px; border-color: inf.has-hover ? #ffffff3d : #ffffff1f;
-                        animate background { duration: 120ms; }
-                        Text {
-                            width: parent.width; height: parent.height; vertical-alignment: center;
-                            text: "Infinity"; color: root.ink; font-size: 12px; horizontal-alignment: center;
-                        }
-                        inf := TouchArea { clicked => { root.open_link("https://github.com/3mr10aa/Infinity_Share"); } }
-                    }
-                    Rectangle {
-                        width: 112px; height: 34px; border-radius: 10px;
-                        background: tp.pressed ? #ffffff26 : (tp.has-hover ? #ffffff1a : #ffffff0d);
-                        border-width: 1px; border-color: tp.has-hover ? #ffffff3d : #ffffff1f;
-                        animate background { duration: 120ms; }
-                        Text {
-                            width: parent.width; height: parent.height; vertical-alignment: center;
-                            text: "Tool Pro"; color: root.ink; font-size: 12px; horizontal-alignment: center;
-                        }
-                        tp := TouchArea { clicked => { root.open_link("https://github.com/3mr10aa/Tool-Pro"); } }
-                    }
-                    Rectangle {
-                        width: 112px; height: 34px; border-radius: 10px;
-                        background: gh.pressed ? #ffffff26 : (gh.has-hover ? #ffffff1a : #ffffff0d);
-                        border-width: 1px; border-color: gh.has-hover ? #ffffff3d : #ffffff1f;
-                        animate background { duration: 120ms; }
-                        Text {
-                            width: parent.width; height: parent.height; vertical-alignment: center;
-                            text: "GitHub"; color: root.ink; font-size: 12px; horizontal-alignment: center;
-                        }
-                        gh := TouchArea { clicked => { root.open_link("https://github.com/3mr10aa"); } }
-                    }
-                    Rectangle {
-                        width: 112px; height: 34px; border-radius: 10px;
-                        background: em.pressed ? #ffffff26 : (em.has-hover ? #ffffff1a : #ffffff0d);
-                        border-width: 1px; border-color: em.has-hover ? #ffffff3d : #ffffff1f;
-                        animate background { duration: 120ms; }
-                        Text {
-                            width: parent.width; height: parent.height; vertical-alignment: center;
-                            text: root.lang == "en" ? "Email" : "إيميل"; color: root.ink; font-size: 12px; horizontal-alignment: center;
-                        }
-                        em := TouchArea { clicked => { root.open_link("mailto:3mr10aa@gmail.com"); } }
-                    }
-                }
-
-                Rectangle { vertical-stretch: 1; }
             }
         }
 
@@ -5370,6 +5430,29 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_weak = ui.as_weak();
         ui.on_about_load(move || {
             let v = about_version();
+            let built = std::env::current_exe().ok()
+                .and_then(|p| std::fs::metadata(&p).ok())
+                .and_then(|m| m.modified().ok())
+                .map(|t| {
+                    let d = t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                    let days = (d / 86_400) as i64;
+                    let z = days + 719_468;
+                    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+                    let doe = z - era * 146_097;
+                    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+                    let y = yoe + era * 400;
+                    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+                    let mp = (5 * doy + 2) / 153;
+                    let dd = doy - (153 * mp + 2) / 5 + 1;
+                    let mm = if mp < 10 { mp + 3 } else { mp - 9 };
+                    let yy = if mm <= 2 { y + 1 } else { y };
+                    format!("{:04}-{:02}-{:02}", yy, mm, dd)
+                })
+                .unwrap_or_default();
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_about_built(built.into());
+                ui.set_about_edition("Trial build".into());
+            }
             if let Some(ui) = ui_weak.upgrade() {
                 ui.set_about_version(v.into());
                 ui.set_about_note("".into());
