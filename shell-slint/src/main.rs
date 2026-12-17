@@ -1615,9 +1615,9 @@ slint::slint! {
                 // ---- the hero ----
                 Rectangle {
                     width: parent.width; height: 178px;
-                    y: root.about-in ? 0px : 14px;
+                    // The layout owns y inside a column, so the entrance is the fade: a
+                    // property the layout does not set is the only one an animation may own.
                     opacity: root.about-in ? 1.0 : 0.0;
-                    animate y { duration: 320ms; easing: ease-out; }
                     animate opacity { duration: 320ms; easing: ease-out; }
                     // The badge: the product's name in small caps, in a pill.
                     Rectangle {
