@@ -5802,6 +5802,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // A frame that has to photograph a real drawing opens one, through the same road a
     // person's click takes: the engine's route, the page's loader, and nothing faked.
     #[cfg(feature = "frames")]
+    let details_timer = std::rc::Rc::new(slint::Timer::default());
     if let Ok(path) = std::env::var("PROTO_CORE_PATH") {
         let ui_weak = ui.as_weak();
         let st = core_state.clone();
@@ -5816,7 +5817,10 @@ fn main() -> Result<(), slint::PlatformError> {
         if std::env::var("PROTO_CORE_DETAILS").is_ok() {
             let ui_weak = ui.as_weak();
             let st = core_state.clone();
-            let details_timer = std::rc::Rc::new(slint::Timer::default());
+            // Held outside the closure that starts it: a Timer is stopped by its own drop, and
+            // this one was created inside the single-shot closure, so it died when that
+            // closure returned and the details layer never came on. The picture from the
+            // green run is what showed it - the plan drawn, no dimensions table, no counter.
             let details_timer_in = details_timer.clone();
             details_timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(250), move || {
                 let loaded = { lock_core(&st).loaded };
