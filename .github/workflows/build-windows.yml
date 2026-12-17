@@ -785,11 +785,19 @@ jobs:
             if ($withkey) { Copy-Item $withkey.FullName (Join-Path $env:RUNNER_TEMP 'keys-popup-key.png') -Force }
             Remove-Item Env:PROTO_KEYS_POPUP -ErrorAction SilentlyContinue
             Remove-Item Env:PROTO_KEYS_KEY -ErrorAction SilentlyContinue
+            # The saved tab, with the key that is now stored: the view a person reaches from the
+            # switch, on the page itself rather than in the popup.
+            $env:PROTO_KEYS_SAVED = '1'
+            python .github/scripts/screen7_shot.py (Join-Path $app 'shell\continuum-ui.exe') 4
+            if ($LASTEXITCODE -ne 0) { throw "no window was found for the saved keys view (exit $LASTEXITCODE)" }
+            $savedShot = Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'screen4-window.png' | Sort-Object LastWriteTime | Select-Object -Last 1
+            if ($savedShot) { Copy-Item $savedShot.FullName (Join-Path $env:RUNNER_TEMP 'keys-saved.png') -Force }
+            Remove-Item Env:PROTO_KEYS_SAVED -ErrorAction SilentlyContinue
           } finally {
             if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
             Remove-Item $session -Force -ErrorAction SilentlyContinue
           }
-          foreach ($extra in 'keys-closed','keys-popup-empty','keys-popup-key') {
+          foreach ($extra in 'keys-closed','keys-popup-empty','keys-popup-key','keys-saved') {
             $f = Join-Path $env:RUNNER_TEMP ($extra + '.png')
             if (Test-Path $f) { Copy-Item $f (Join-Path 'out' ($extra + '.png')) -Force; "shot: $extra $((Get-Item $f).Length) bytes" }
           }

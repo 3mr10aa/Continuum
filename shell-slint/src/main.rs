@@ -2598,15 +2598,29 @@ slint::slint! {
                                 }
                             }
                             Text {
-                                x: root.is-rtl ? 12px : 52px; y: 24px;
+                                x: root.is-rtl ? 12px : 52px;
+                                y: root.keys-saved-only && row.fingerprint != "" ? 18px : 24px;
                                 width: parent.width - 66px;
                                 text: row.label; color: root.ink; font-size: 12px;
                                 horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                             }
+                            // The saved view is the one place the card carries a second line: the
+                            // masked fingerprint, so the provider, its mark and the key it holds
+                            // are on one card without opening anything. The mask is the store's
+                            // own: it never shows the key, only the short hash the store keeps.
+                            if root.keys-saved-only && row.fingerprint != "" : Text {
+                                x: root.is-rtl ? 12px : 52px; y: 38px;
+                                width: parent.width - 66px;
+                                text: row.fingerprint; color: root.dim; font-size: 10px;
+                                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                            }
+                            // One marker for a stored key, at full strength: at 7px and half
+                            // opacity the dot was there and did not read, so a person still had
+                            // to open providers one by one to find where their keys are.
                             if row.has-key : Rectangle {
-                                x: root.is-rtl ? 12px : parent.width - 20px; y: 12px;
-                                width: 7px; height: 7px; border-radius: 4px;
-                                background: row.light == 1 ? #8fd8a2 : (row.light == 2 ? #e08b8b : #ffffff66);
+                                x: root.is-rtl ? 10px : parent.width - 18px; y: 10px;
+                                width: 8px; height: 8px; border-radius: 4px;
+                                background: row.light == 1 ? #8fd8a2 : (row.light == 2 ? #e08b8b : #d8dee8);
                             }
                             card-area := TouchArea {
                                 clicked => {
@@ -5744,6 +5758,13 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_keys(key_rows.clone().into());
     let key_rows: std::rc::Rc<slint::VecModel<KeyRow>> = std::rc::Rc::new(slint::VecModel::default());
     ui.set_keys(key_rows.clone().into());
+    // A test entry point, behind the `frames` feature: open the keys page on the saved tab, so
+    // the view a person reaches with one click can be photographed without a mouse. Set before
+    // the first load, because that load is what the tab filters.
+    #[cfg(feature = "frames")]
+    if std::env::var("PROTO_KEYS_SAVED").is_ok() {
+        ui.set_keys_saved_only(true);
+    }
     reload_keys(ui.as_weak());
     // A frame of the popup, which is where a key actually goes. The harness names a provider
     // and, optionally, a key to store first so the fingerprint and the delete control have
