@@ -7291,6 +7291,16 @@ fn contestants(limit: usize) -> Vec<serde_json::Value> {
         if id.is_empty() {
             continue;
         }
+        // Only a provider this engine can actually call goes on the panel. Offering a model
+        // whose provider has no key builds a round that cannot run: every call fails, fewer
+        // than two answer, and the person gets a refusal after waiting instead of being told
+        // before it starts. A keyless provider (the local model, the free chains) is callable
+        // by definition and stays.
+        let has_key = p.get("has_key").and_then(|x| x.as_bool()).unwrap_or(false);
+        let keyless = p.get("keyless").and_then(|x| x.as_bool()).unwrap_or(false);
+        if !has_key && !keyless {
+            continue;
+        }
         let Ok((c, models)) = http("GET", &format!("/v1/providers/{id}/models"), None) else { continue };
         if c != 200 {
             continue;
@@ -7399,11 +7409,12 @@ fn start_round(ui_weak: slint::Weak<AppWindow>, run_id: std::sync::Arc<std::sync
             }
         }
         match ask_arena(&question, ask) {
-            Ok((code, run, why)) => (code, run, why, false, total),
-            Err(e) => (0, None, e, false, total),
+            Ok(round) => (round, false, total),
+            Err(e) => (Round { code: 0, run: None, why: e, code_name: String::new(), failed: Vec::new() }, false, total),
         }
     }, move |ui, res| {
-        let (code, run, why, refused, total) = res;
+        let (round, refused, total) = res;
+        let Round { code, run, why, code_name, failed } = round;
         ui.set_arena_need_permission(code == 403 && !refused);
         // The number beside الساحة is how many models the engine lists, not how many
         // answered: a round of four on an install of eight still says eight.
@@ -7422,6 +7433,35 @@ fn start_round(ui_weak: slint::Weak<AppWindow>, run_id: std::sync::Arc<std::sync
             return;
         }
         let Some(run) = run else {
+            if code_name == "no_models" {
+                // Nothing to compete, and the reason is the person's next step rather than a
+                // status code: the arena needs two providers that have a key.
+                ui.set_arena_status(trf(
+                    "الساحة محتاجة مزوّدين اتنين على الأقل عندهم مفاتيح، ومفيش ولا واحد دلوقتي. حط مفتاح من صفحة المفاتيح، وبعدها ارجع هنا.".to_string(),
+                    "The arena needs at least two providers with keys, and none has one yet. Set a key on the keys page, then come back here.".to_string()).into());
+                ui.set_arena_engine("".into());
+                ui.set_arena_can_approve(false);
+                return;
+            }
+            if code_name == "not_enough_answers" {
+                // The refusal an install with no keys reaches every time. The page says what
+                // happened and which models it happened to, rather than printing the engine's
+                // English sentence with a status code after it.
+                let head = tr("مفيش إجابتين من الموديلات، فمفيش حاجة أقيّمها.",
+                              "Fewer than two models answered, so there is nothing to review.").to_string();
+                let who = if failed.is_empty() {
+                    String::new()
+                } else {
+                    let named: Vec<String> = failed.iter().take(6)
+                        .map(|(m, w)| format!("{m} — {w}")).collect();
+                    trf(format!(" اللي مردّش: {}", named.join(" · ")),
+                        format!(" Not answered: {}", named.join(" · "))).to_string()
+                };
+                ui.set_arena_status(format!("{head}{who}").into());
+                ui.set_arena_engine(trf(format!("كلام المحرّك: {why}"), format!("the engine says: {why}")).into());
+                ui.set_arena_can_approve(false);
+                return;
+            }
             let line = if code == 403 {
                 tr("المحرّك محتاج إذنك مرة واحدة، وبتديهاله في المحادثة: اكتب «شغل الموافقة تلقائي» وابعتها، وبعدها ارجع هنا وابعت تاني.",
                    "The engine needs your permission once, and you give it in the chat: write \"run the approval automatically\" and send it, then come back here and send again.").to_string()
@@ -7479,20 +7519,84 @@ fn ask_one(question: &str, name: &str) -> Result<(String, String), String> {
         m.get("error").and_then(|x| x.as_str()).unwrap_or("").to_string()))
 }
 
-fn ask_arena(question: &str, models: Vec<serde_json::Value>) -> Result<(u16, Option<serde_json::Value>, String), String> {
+/// What the round came back as: the status, the run if there is one, the engine's own words,
+/// the error code, and one line per model that did not answer.
+struct Round {
+    code: u16,
+    run: Option<serde_json::Value>,
+    why: String,
+    code_name: String,
+    failed: Vec<(String, String)>,
+}
+
+/// One model's failure in the page's own words. The engine's text is a class name and a
+/// sentence in English; what a person needs is which condition they are in.
+fn reason_in_words(error: &str, status: Option<i64>) -> String {
+    let low = error.to_lowercase();
+    if low.contains("no key") || low.contains("keystore") || low.contains("no_key") {
+        return tr("مفيش مفتاح للمزوّد ده", "this provider has no key").to_string();
+    }
+    if low.contains("auth") || status == Some(401) {
+        return tr("المفتاح مرفوض", "the key was refused").to_string();
+    }
+    if status == Some(403) {
+        return tr("المزوّد رفض الطلب", "the provider refused the request").to_string();
+    }
+    if status == Some(429) {
+        return tr("المزوّد بيحدّد عدد الطلبات", "the provider is rate limiting").to_string();
+    }
+    if low.contains("timeout") || low.contains("timed out") {
+        return tr("المزوّد ماردّش في الوقت", "the provider did not answer in time").to_string();
+    }
+    if low.contains("connect") || low.contains("resolve") || low.contains("network") {
+        return tr("مفيش اتصال بالمزوّد", "the provider could not be reached").to_string();
+    }
+    match status {
+        Some(code) => trf(format!("المزوّد رد {}", code), format!("the provider answered {}", code)),
+        None => tr("مردّش", "no answer").to_string(),
+    }
+}
+
+fn ask_arena(question: &str, models: Vec<serde_json::Value>) -> Result<Round, String> {
     if models.is_empty() {
-        return Ok((0, None, tr("مفيش مزوّد متأكد على المحرّك، فمفيش متسابقين", "no provider is confirmed on the engine, so there is nothing to compete").into()));
+        return Ok(Round {
+            code: 0, run: None, code_name: "no_models".into(),
+            why: tr("مفيش مزوّد متأكد على المحرّك، فمفيش متسابقين",
+                    "no provider is confirmed on the engine, so there is nothing to compete").into(),
+            failed: Vec::new(),
+        });
     }
     let body = serde_json::json!({ "request": question, "models": models, "arena": true });
     let (code, v) = http("POST", "/v1/runs", Some(&body))?;
-    let why = v
-        .as_ref()
+    let why = v.as_ref()
         .and_then(|x| x.get("error"))
         .and_then(|e| e.get("message"))
         .and_then(|x| x.as_str())
         .unwrap_or("")
         .to_string();
-    Ok((code, v.and_then(|x| x.get("run").cloned()), why))
+    let code_name = v.as_ref()
+        .and_then(|x| x.get("error"))
+        .and_then(|e| e.get("code"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    // The engine names each model's own failure on a refusal. That list is what turns
+    // "fewer than two answered" into "these three have no key".
+    let failed: Vec<(String, String)> = v.as_ref()
+        .and_then(|x| x.get("models"))
+        .and_then(|m| m.as_array())
+        .map(|rows| rows.iter().filter_map(|r| {
+            let name = r.get("model").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let error = r.get("error").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let status = r.get("status").and_then(|x| x.as_i64());
+            let answered = r.get("output_len").and_then(|x| x.as_i64()).unwrap_or(0) > 0;
+            if name.is_empty() || (answered && error.is_empty()) {
+                return None;
+            }
+            Some((name, reason_in_words(&error, status)))
+        }).collect())
+        .unwrap_or_default();
+    Ok(Round { code, run: v.and_then(|x| x.get("run").cloned()), why, code_name, failed })
 }
 
 /// The gate: the engine decides, and its answer is what the line says.

@@ -41,6 +41,21 @@ class PanelSizeError(ValueError):
 
 
 @dataclass
+class NotEnoughAnswers(RuntimeError):
+    """Fewer than two models answered, so there is nothing to review.
+
+    The per-model rows travel with the refusal - status, error and how much text came back -
+    so the page can say which model failed and why instead of restating the count.
+    """
+
+    def __init__(self, results):
+        self.rows = [{"model": r.get("model"), "provider": r.get("provider"),
+                      "status": r.get("status"), "error": r.get("error") or "",
+                      "output_len": len(r.get("output") or "")} for r in (results or [])]
+        answered = sum(1 for r in self.rows if not r["error"] and r["output_len"] > 0)
+        super().__init__(f"{answered} of {len(self.rows)} models answered")
+
+
 class ArenaSettings:
     blinded: bool = True      # a reviewer or judge never learns which model wrote an answer
     batched: bool = True      # one review call per model scoring all the others at once
@@ -251,7 +266,10 @@ class Arena:
             r["_card"] = i
         answered = [r for r in base["results"] if not r["error"] and r["output"]]
         if len(answered) < 2:
-            raise RuntimeError("Fewer than two models answered; nothing to review.")
+            # A typed refusal, not a bare RuntimeError: the page needs to name which models
+            # failed and why. An English sentence with a 500 beside it told a person nothing,
+            # and this refusal is the one an install with no keys reaches every time.
+            raise NotEnoughAnswers(base["results"])
 
         reviews, maps = [], []
         for card, spec in enumerate(specs, start=1):

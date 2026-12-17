@@ -58,7 +58,7 @@ from .security.keystate import KeyStateRegistry
 from .security.model_call import ModelCallError, answered_call, unanswered_status
 from .collector import Collector
 from .orchestration.panel import ModelSpec
-from .orchestration.arena import Arena, PanelSizeError
+from .orchestration.arena import Arena, NotEnoughAnswers, PanelSizeError
 from . import voice
 from . import keyless
 from .local_runtime import LOCAL_PROVIDER_ID, LOCAL_PROVIDER_NAME, LOCAL_SYSTEM_PROMPT
@@ -1347,10 +1347,20 @@ class ApiServer:
                                 judge_spec = ModelSpec(f"{row['provider']}/{row['model']}",
                                                        row["provider"], row.get("base_url") or "",
                                                        row["model"], False)
-                        record = Arena(app.panel).run(specs, messages, purpose,
-                                                      blinded=body.get("blinded", True),
-                                                      batched=body.get("batched", True),
-                                                      judge=judge_spec)
+                        try:
+                            record = Arena(app.panel).run(specs, messages, purpose,
+                                                          blinded=body.get("blinded", True),
+                                                          batched=body.get("batched", True),
+                                                          judge=judge_spec)
+                        except NotEnoughAnswers as short:
+                            # A refusal a person can act on, not a 500 with an English sentence:
+                            # the code names the condition and the rows name each model's own
+                            # failure, so the page can say which ones had no key.
+                            return self._send(409, {
+                                "ok": False,
+                                "error": {"code": "not_enough_answers",
+                                          "message": str(short)},
+                                "models": short.rows})
                     else:
                         record = app.panel.run(specs, messages, purpose)
                     return self._send(200, {"ok": True, "run": _run_view(record)})
