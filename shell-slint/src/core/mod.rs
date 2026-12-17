@@ -834,18 +834,92 @@ fn tint_of(kind_en: &str) -> i32 {
 /// The demo's own events, which the clock tab shows while the demo is open and only
 /// then: they are part of the demo file, and labelled as demonstration data.
 fn demo_history(value: &serde_json::Value) -> Vec<Row> {
-    let mut out = Vec::new();
+    let mut lines: Vec<(String, Row)> = Vec::new();
     if let Some(events) = value.get("events").and_then(|v| v.as_array()) {
         for ev in events {
-            out.push(Row {
+            let at = ev.get("at").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            lines.push((at.clone(), Row {
                 kind: 1,
                 a: ev.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                b: ev.get("at").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                b: history_time(&at),
                 c: ev.get("model").and_then(|v| v.as_str()).unwrap_or("").to_string(),
                 tint: 0,
-            });
+            }));
         }
     }
+    group_by_day(lines)
+}
+
+
+/// The day a history line belongs to, from the time it carries: the date part of an ISO
+/// stamp, or nothing when the stamp is not one. Grouping by a date we can read is what
+/// makes the clock tab a history rather than a list.
+fn history_day(at: &str) -> Option<(i32, u32, u32)> {
+    let date = at.get(0..10)?;
+    let mut parts = date.split('-');
+    let y = parts.next()?.parse::<i32>().ok()?;
+    let m = parts.next()?.parse::<u32>().ok()?;
+    let d = parts.next()?.parse::<u32>().ok()?;
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    Some((y, m, d))
+}
+
+/// The clock time of a line, since the day is already in the heading above it. An ISO
+/// stamp gives its hours and minutes; anything else is left as it came.
+fn history_time(at: &str) -> String {
+    match at.get(11..16) {
+        Some(t) if t.as_bytes().get(2) == Some(&b':') => t.to_string(),
+        _ => at.to_string(),
+    }
+}
+
+/// A day as a person reads it: the number, the month by its Arabic name, the year.
+fn history_day_label(day: (i32, u32, u32)) -> String {
+    const MONTHS: [&str; 12] = [
+        "يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو",
+        "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر",
+    ];
+    let (y, m, d) = day;
+    format!("{d} {} {y}", MONTHS[(m as usize - 1).min(11)])
+}
+
+/// Lines in the order they arrive, newest first, gathered under the day they happened on:
+/// one heading per day with the count of what happened in it, and that day's lines under
+/// it. A line whose time cannot be read is kept, at the end, under no heading at all,
+/// rather than dropped.
+fn group_by_day(lines: Vec<(String, Row)>) -> Vec<Row> {
+    let mut out: Vec<Row> = Vec::new();
+    let mut current: Option<(i32, u32, u32)> = None;
+    let mut pending: Vec<(String, Row)> = Vec::new();
+    let mut dated: Vec<((i32, u32, u32), Vec<Row>)> = Vec::new();
+    for (at, row) in lines {
+        match history_day(&at) {
+            Some(day) => {
+                if dated.last().map(|(d, _)| *d) != Some(day) {
+                    dated.push((day, Vec::new()));
+                }
+                dated.last_mut().unwrap().1.push(row);
+            }
+            None => pending.push((at, row)),
+        }
+    }
+    for (day, rows) in dated {
+        let n = rows.len();
+        out.push(Row {
+            kind: 0,
+            a: history_day_label(day),
+            b: if n == 1 { "قراءة واحدة".to_string() } else { format!("{n} قراءات") },
+            c: String::new(),
+            tint: 0,
+        });
+        out.extend(rows);
+    }
+    for (_, row) in pending {
+        out.push(row);
+    }
+    let _ = &mut current;
     out
 }
 
@@ -928,25 +1002,27 @@ impl Core {
     /// The journal as the clock tab shows it: this model's own reads, newest first. A
     /// model with no line yet says so instead of borrowing another model's history.
     pub fn journal_load_from(&mut self, path: &std::path::Path) {
-        let mut rows: Vec<Row> = Vec::new();
+        let mut lines: Vec<(String, Row)> = Vec::new();
         if let Ok(text) = std::fs::read_to_string(path) {
             for line in text.lines().rev() {
-                if rows.len() >= 50 {
+                if lines.len() >= 50 {
                     break;
                 }
                 let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
                 if v.get("path").and_then(|x| x.as_str()).unwrap_or("") != self.path {
                     continue;
                 }
-                rows.push(Row {
+                let at = v.get("at").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                lines.push((at.clone(), Row {
                     kind: 1,
                     a: format!("قراءة {}", v.get("name").and_then(|x| x.as_str()).unwrap_or("")),
-                    b: v.get("at").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    b: history_time(&at),
                     c: format!("{} عنصر", v.get("elements").and_then(|x| x.as_u64()).unwrap_or(0)),
                     tint: 0,
-                });
+                }));
             }
         }
+        let mut rows = group_by_day(lines);
         if rows.is_empty() {
             rows.push(Row {
                 kind: 1,
@@ -1119,8 +1195,9 @@ mod tests {
         other.synced = "2026-12-16T18:05:00Z".to_string();
         other.journal_note_to(&file).unwrap();
         c.journal_load_from(&file);
-        assert_eq!(c.history.len(), 1, "only this model's own read");
-        assert!(c.history[0].a.contains("خطة"));
+        let reads: Vec<&Row> = c.history.iter().filter(|r| r.kind == 1).collect();
+        assert_eq!(reads.len(), 1, "only this model's own read");
+        assert!(reads[0].a.contains("خطة"));
         // A model that was never read says so rather than showing someone else's reads.
         let mut fresh = Core::default();
         fresh.load_value(&value, "خطة ج", "/tmp/plan-c.dxf", false).unwrap();
@@ -1164,9 +1241,10 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(DEMO_JSON).unwrap();
         c.load_value(&value, "خطة", "/tmp/p.dxf", false).unwrap();
         c.journal_load_from(&file);
-        assert_eq!(c.history.len(), 50, "the newest fifty, no more");
-        assert_eq!(c.history[0].c, "60 عنصر", "newest first");
-        assert_eq!(c.history[49].c, "11 عنصر", "and the fiftieth back is the eleventh read");
+        let reads: Vec<&Row> = c.history.iter().filter(|r| r.kind == 1).collect();
+        assert_eq!(reads.len(), 50, "the newest fifty, no more");
+        assert_eq!(reads[0].c, "60 عنصر", "newest first");
+        assert_eq!(reads[49].c, "11 عنصر", "and the fiftieth back is the eleventh read");
         // The file itself is untouched: the cap is a read cap, not a pruner.
         let kept = std::fs::read_to_string(&file).unwrap().lines().count();
         assert_eq!(kept, 60, "every line the journal wrote is still there");
@@ -1263,5 +1341,43 @@ mod tests {
         }
         let far = c.frame().expect("a frame zoomed out");
         assert_ne!(near.rgba, far.rgba, "the solid frame is drawn at the zoom the page has");
+    }
+
+    /// The clock tab is a history, not a list: the reads gather under the day they
+    /// happened on, newest day first, each day carrying how many reads it holds.
+    #[test]
+    fn the_history_gathers_under_the_day_it_happened() {
+        let dir = std::env::temp_dir().join(format!("core-journal-days-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("core-history.jsonl");
+        let mut text = String::new();
+        for (at, name) in [
+            ("2026-12-14T09:00:00Z", "خطة"),
+            ("2026-12-15T09:00:00Z", "خطة"),
+            ("2026-12-15T17:00:00Z", "خطة"),
+            ("2026-12-16T08:00:00Z", "خطة"),
+        ] {
+            text.push_str(&format!(
+                "{{\"at\":\"{at}\",\"name\":\"{name}\",\"path\":\"/tmp/p.jsonl.dxf\",\"elements\":9}}\n"
+            ));
+        }
+        std::fs::write(&file, &text).unwrap();
+        let mut c = Core::default();
+        let value: serde_json::Value = serde_json::from_str(DEMO_JSON).unwrap();
+        c.load_value(&value, "خطة", "/tmp/p.jsonl.dxf", false).unwrap();
+        c.journal_load_from(&file);
+        let heads: Vec<&Row> = c.history.iter().filter(|r| r.kind == 0).collect();
+        assert_eq!(heads.len(), 3, "one heading per day");
+        assert_eq!(heads[0].a, "16 ديسمبر 2026", "the newest day first");
+        assert_eq!(heads[1].a, "15 ديسمبر 2026");
+        assert_eq!(heads[1].b, "2 قراءات", "and each day says how many reads it holds");
+        assert_eq!(heads[2].a, "14 ديسمبر 2026");
+        // every read sits under its own day: three reads on the 15th, one each side
+        let order: Vec<String> = c.history.iter().map(|r| r.a.clone()).collect();
+        let fifteen = order.iter().position(|t| t == "15 ديسمبر 2026").unwrap();
+        assert_eq!(order[fifteen + 1], "قراءة خطة", "the day's reads follow its heading");
+        assert_eq!(order.len(), 3 + 4, "three headings and four reads");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

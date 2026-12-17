@@ -6768,6 +6768,16 @@ fn main() -> Result<(), slint::PlatformError> {
                 other => eprintln!("core view: '{other}' is neither plan nor 3d; the page stays on the plan"),
             }
         }
+        // Which of the page's two icon tabs the picture is of: the clock's history or the
+        // profile's record. Both are otherwise reachable only with a mouse, and both are
+        // inside the page rather than beside it.
+        if let Ok(tab) = std::env::var("PROTO_CORE_TAB") {
+            match tab.trim() {
+                "clock" => ui.invoke_core_flag(slint::SharedString::from("clock")),
+                "profile" => ui.invoke_core_flag(slint::SharedString::from("profile")),
+                other => eprintln!("core tab: '{other}' is neither clock nor profile; the page stays as it is"),
+            }
+        }
         // The details layer is off by default, because detail is hidden until it is
         // asked for: stairs, beams, the raft, the dimensions table. A frame that has to
         // show the layer opens with it on.
