@@ -46,8 +46,12 @@ on:
         description: "Prove the update path against the published releases without publishing (used when a release was made another way)"
         type: boolean
         default: false
-      publish_prerelease:
-        description: "Publish the release as a prerelease, prove the update path against its feed, then promote it"
+      promote:
+        # Promotion is a separate act with its own word behind it. A green proof says the
+        # artifact works; it says nothing about whether this release should be offered to every
+        # installed copy. The publish step always creates a prerelease now, and only this flag -
+        # set by whoever is allowed to say so - makes it the release people receive.
+        description: "Promote the published prerelease to a stable release (after the proof). Off by default."
         type: boolean
         default: false
       feed:
@@ -2187,16 +2191,16 @@ jobs:
           # not a cmdlet, and a night that has already lost time to one-line assumptions does not
           # need another.
           $assets = @("out/Continuum-Setup-$env:CONTINUUM_VERSION.exe", 'out/latest.json', 'out/latest.json.sig')
-          if ('${{ inputs.publish_prerelease }}' -eq 'true') {
-            gh release create $tag --prerelease --target $env:GITHUB_SHA --title "Continuum $env:CONTINUUM_VERSION - Windows setup" --notes-file out/notes.md @assets
-          } else {
-            gh release create $tag --target $env:GITHUB_SHA --title "Continuum $env:CONTINUUM_VERSION - Windows setup" --notes-file out/notes.md @assets
-          }
+          # Always a prerelease. There is no path from this workflow to a stable release that
+          # skips the proof and skips the word: the promote step below is the only door, and it
+          # is shut unless it was asked for by name.
+          gh release create $tag --prerelease --target $env:GITHUB_SHA --title "Continuum $env:CONTINUUM_VERSION - Windows setup" --notes-file out/notes.md @assets
           if ($LASTEXITCODE -ne 0) { throw "gh release create failed with $LASTEXITCODE" }
-          if ('${{ inputs.publish_prerelease }}' -eq 'true') {
-            $feed = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/latest.json"
-            "PROOF_FEED_DEFAULT=$feed" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-            Write-Host "prerelease $tag carries the feed at $feed; the update proof will read that, not the stable one"
+          $feed = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/latest.json"
+          "PROOF_FEED_DEFAULT=$feed" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "prerelease $tag carries the feed at $feed; the update proof will read that, not the stable one"
+          if ('${{ inputs.promote }}' -ne 'true') {
+            "release: $tag is a PRERELEASE and stays one - nothing is offered to an installed copy until a run is dispatched with promote=true" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           }
           $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/Continuum-Setup-$env:CONTINUUM_VERSION.exe"
           Write-Host "published $url"
@@ -2521,8 +2525,8 @@ jobs:
           ) | ForEach-Object { $_ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
           exit 0
 
-      - name: Promote the release - only now is it offered to every installed copy
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && inputs.publish_prerelease }}
+      - name: Promote the release - only on an explicit word, and only after the proof
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && inputs.promote }}
         run: |
           $ErrorActionPreference = 'Stop'
           # This step is the reason the release was published as a prerelease: the update path
