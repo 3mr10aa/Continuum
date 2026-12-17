@@ -2363,7 +2363,9 @@ slint::slint! {
             // knowing the one they have a key for. Typing narrows the list instead of asking
             // them to scroll it.
             Rectangle {
-                x: root.is-rtl ? root.col-x + root.col-w - 300px : root.col-x; y: 76px;
+                x: root.is-rtl ? root.col-x + (root.col-w + 880px) / 2 - 300px
+                               : root.col-x + (root.col-w - 880px) / 2;
+                y: 76px;
                 width: 300px; height: 34px; border-radius: 17px;
                 background: #0c1016a8; border-width: 1px; border-color: #ffffff26;
                 // This Slint has no placeholder on TextInput, so the hint is a Text drawn
@@ -2386,13 +2388,17 @@ slint::slint! {
             // is the provider's own file, the light is what the provider said, and the two
             // controls at the far edge are the two things a person does here - test it, or go
             // and get a key.
+            // The list and the panel under it are one column of 880, centred: a row the full
+            // width of the window leaves half a metre of nothing between a provider's name and
+            // the two controls that belong to it, and the eye reads the gap instead of the row.
             ScrollView {
-                x: root.col-x; y: 122px; width: root.col-w; height: parent.height - 122px - 292px;
+                x: root.col-x + (root.col-w - 880px) / 2; y: 122px; width: 880px;
+                height: parent.height - 122px - 292px;
                 VerticalLayout {
                     spacing: 6px;
                     for row in root.keys : Rectangle {
                         height: 64px;
-                        width: root.col-w - 18px;
+                        width: 862px;
                         border-radius: 12px;
                         background: root.key-sel == row.id ? #ffffff17 : #0c1016a8;
                         border-width: 1px;
@@ -2488,7 +2494,8 @@ slint::slint! {
 
             // ---- the selected provider: its key, and the models it lists ----
             Rectangle {
-                x: root.col-x; y: parent.height - 282px; width: root.col-w; height: 260px;
+                x: root.col-x + (root.col-w - 880px) / 2; y: parent.height - 282px;
+                width: 880px; height: 260px;
                 border-radius: 14px; background: #0c1016a8;
                 border-width: 1px; border-color: #ffffff1f;
 
@@ -2564,7 +2571,7 @@ slint::slint! {
                             // A width taken from the layout inside the flickable is a binding
                             // loop, and the compiler refuses it by name. The column's own width
                             // is a constant of the page, so the row takes its width from there.
-                            height: 30px; width: root.col-w / 2 - 40px;
+                            height: 30px; width: 400px;
                             border-radius: 8px;
                             background: (root.chosen-model != "" && root.chosen-model == m.model) ? #ffffff1f : transparent;
                             Text {
@@ -5598,6 +5605,9 @@ fn main() -> Result<(), slint::PlatformError> {
                         let status = if !models.is_empty() {
                             trf(format!("{} موديل من المزوّد", models.len()),
                                 format!("{} models from the provider", models.len()))
+                        } else if error == "no_key" {
+                            trf("محتاج مفتاح للمزوّد ده الأول، وبعدها القايمة تتحمّل".to_string(),
+                                "this provider needs a key first, and then its list loads".to_string())
                         } else if error == "no_api_base" {
                             trf("المزوّد مالوش عنوان نداء في الكتالوج".to_string(),
                                 "this provider has no call address in the catalogue".to_string())

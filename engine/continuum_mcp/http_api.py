@@ -625,6 +625,15 @@ class ApiApp:
         if not base:
             out["error"] = "no_api_base"
             return out
+        # No key stored is not a failure of the provider: it is the first step not taken yet,
+        # and the page says that instead of printing the name of an exception class.
+        try:
+            stored = set(self.key_store.describe().get("providers", []))
+        except Exception:
+            stored = set()
+        if provider not in stored:
+            out["error"] = "no_key"
+            return out
         try:
             import httpx
 
