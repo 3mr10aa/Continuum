@@ -5686,7 +5686,23 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_weak = ui.as_weak();
         ui.on_keys_save(move |id: slint::SharedString, key: slint::SharedString| {
             let (id, key) = (id.to_string(), key.to_string());
-            if id.is_empty() || key.trim().is_empty() {
+            // A press that does nothing is worse than a refusal: he pressed Save on his install
+            // and nothing happened, and there was no way to tell whether the key went anywhere.
+            // Each of these says what is missing instead of returning in silence.
+            if id.is_empty() {
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_key_status(trf(
+                        "اختار مزوّد من القايمة الأول، وبعدها احفظ المفتاح.".to_string(),
+                        "Choose a provider from the list first, then save the key.".to_string()).into());
+                }
+                return;
+            }
+            if key.trim().is_empty() {
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_key_status(trf(
+                        "المفتاح فاضي. الصقه في الخانة وبعدها احفظ.".to_string(),
+                        "The key is empty. Paste it into the field, then save.".to_string()).into());
+                }
                 return;
             }
             let ui_for_reload = ui_weak.clone();
