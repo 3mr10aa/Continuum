@@ -75,9 +75,24 @@ def default_providers_path() -> Path:
 
 
 def load_providers(path: Path | None = None) -> list:
+    """The catalogue, from the file that should win.
+
+    The app keeps a copy at <data>/providers.json and the engine ships its own. A copy that an
+    install left behind must not shadow a newer shipped catalogue, and a copy a person has
+    edited since that install must still win, so the rule is by time and not by name: the newer
+    file wins, and on a tie the packaged one does. Nothing is deleted, and nothing is written.
+    """
     path = Path(path) if path else default_providers_path()
+    packaged = default_providers_path()
     if not path.exists():
-        path = default_providers_path()
+        path = packaged
+    elif packaged.exists() and packaged.resolve() != Path(path).resolve():
+        try:
+            if Path(path).stat().st_mtime <= packaged.stat().st_mtime:
+                path = packaged
+        except OSError:
+            # A file that cannot be stat'ed is not evidence of being newer.
+            path = packaged
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     # Two catalogue schemas ship in this product: rev 3 in the platform's own file, rev 10 in the
     # builder pack, and the shell embeds rev 7 which we do not control. They name their states
