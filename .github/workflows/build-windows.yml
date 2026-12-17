@@ -1237,10 +1237,25 @@ jobs:
           $env:PROTO_SESSION = $session
           $env:PROTO_VOICE_TEST = $wav
           $sw = [System.Diagnostics.Stopwatch]::StartNew()
+          # A window that never exits used to hang this step for as long as the run's ceiling:
+          # the call waited on the process with no limit of its own, and the same tree took 76
+          # seconds in one run and sat for twelve minutes in the next. It is given 300 seconds -
+          # more than three times the slowest measured pass - and then killed and failed with
+          # what it printed, so a hang is a red step with evidence instead of a dead run.
+          $outFile = Join-Path $env:RUNNER_TEMP 'voice6.out'
+          $errFile = Join-Path $env:RUNNER_TEMP 'voice6.err'
+          $voice = Start-Process -FilePath (Join-Path $app 'shell\continuum-ui.exe') -PassThru -NoNewWindow `
+            -RedirectStandardOutput $outFile -RedirectStandardError $errFile
           try {
-            $out = (& (Join-Path $app 'shell\continuum-ui.exe') 2>&1 | Out-String)
+            if (-not $voice.WaitForExit(300000)) {
+              Stop-Process -Id $voice.Id -Force -ErrorAction SilentlyContinue
+              $partial = ((Get-Content $outFile -Raw -ErrorAction SilentlyContinue) + "`n" + (Get-Content $errFile -Raw -ErrorAction SilentlyContinue))
+              throw "the window did not finish the voice path within 300s - a hang, not a slow decode - and printed: $partial"
+            }
+            $out = ((Get-Content $outFile -Raw -ErrorAction SilentlyContinue) + "`n" + (Get-Content $errFile -Raw -ErrorAction SilentlyContinue))
           } finally {
             $sw.Stop()
+            if (-not $voice.HasExited) { Stop-Process -Id $voice.Id -Force -ErrorAction SilentlyContinue }
             if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
           }
           Write-Host $out
