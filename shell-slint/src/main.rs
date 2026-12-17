@@ -2572,7 +2572,14 @@ slint::slint! {
                     property <int> ncols: max(1, floor((keys-list.width + 10px) / 210px));
                     GridLayout {
                         spacing: 10px;
-                        width: keys-list.width;
+                        // The grid is exactly as wide as the cards it holds, and in Arabic it is
+                        // placed against the reading edge of the list. Leaving it to fill the list
+                        // and trusting the layout to pack from the right does not work: the
+                        // layout packs from the left in every language, and a grid that fills the
+                        // width spreads the slack between the cards instead of hanging them off
+                        // one edge.
+                        width: lay.ncols * 210px - 10px;
+                        x: root.is-rtl ? keys-list.width - (lay.ncols * 210px - 10px) : 0px;
                         for row[i] in root.keys : Rectangle {
                             // The card keeps its own width instead of taking the whole column:
                             // with one saved provider the single card stretched the full page
