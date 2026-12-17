@@ -2553,61 +2553,64 @@ slint::slint! {
                 }
             }
 
-            // The list. A row is a mark and a name, 34px high: the height of a name plus
-            // padding, so the list reads as a list and more than twenty providers fit at once.
+            // The list: a grid of cards across the page width, each card the provider's mark
+            // and its name and nothing else. Two rejections in a row were about space that told
+            // him nothing - the first a band between a name and its controls, the second a strip
+            // of names down one edge with the other half of the page empty. A grid uses the
+            // width and keeps the card minimal.
             ScrollView {
-                x: root.col-x + (root.col-w - 880px) / 2; y: 146px; width: 880px;
+                x: root.col-x + 20px; y: 146px; width: root.col-w - 40px;
                 height: parent.height - 166px;
-                VerticalLayout {
-                    spacing: 2px;
-                    for row in root.keys : Rectangle {
-                        height: 34px;
-                        width: 862px;
-                        border-radius: 8px;
-                        background: pop-area.has-hover ? #ffffff12 : transparent;
+                lay := VerticalLayout {
+                    alignment: start;
+                    width: parent.width;
+                    // How many cards fit: the card is 200 and the gap 10, so the count follows
+                    // the window rather than a number chosen for one screenshot.
+                    property <int> ncols: max(1, floor((self.width + 10px) / 210px));
+                    GridLayout {
+                        spacing: 10px;
+                        width: parent.width;
+                        for row[i] in root.keys : Rectangle {
+                            height: 64px;
+                            border-radius: 10px;
+                            background: card-area.has-hover ? #ffffff12 : #0c1016a8;
+                            border-width: 1px; border-color: #ffffff14;
+                            row: floor(i / lay.ncols);
+                            col: i % lay.ncols;
 
-                        // The mark: the provider's own file where this payload has one, its
-                        // letter on its own colour where it does not. It is the control - the
-                        // thing you press to open this provider's popup.
-                        if row.has-mark : Image {
-                            x: root.is-rtl ? parent.width - 40px : 8px; y: 4px;
-                            width: 26px; height: 26px;
-                            source: row.mark-image;
-                            image-fit: contain;
-                        }
-                        if !row.has-mark : Rectangle {
-                            x: root.is-rtl ? parent.width - 40px : 8px; y: 4px;
-                            width: 26px; height: 26px; border-radius: 13px;
-                            background: row.tint.with-alpha(0.18);
-                            border-width: 1px; border-color: row.tint.with-alpha(0.5);
-                            Text {
-                                width: parent.width; height: parent.height;
-                                vertical-alignment: center; horizontal-alignment: center;
-                                text: row.mark; color: row.tint; font-size: 11px; font-weight: 600;
+                            if row.has-mark : Image {
+                                x: root.is-rtl ? parent.width - 44px : 12px; y: 16px;
+                                width: 32px; height: 32px;
+                                source: row.mark-image;
+                                image-fit: contain;
                             }
-                        }
-                        Text {
-                            x: root.is-rtl ? 12px : 44px; y: 8px;
-                            width: parent.width - 90px;
-                            text: row.label; color: root.ink; font-size: 12.5px;
-                            horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
-                        }
-                        // A stored key is a dot beside the name and nothing more. Which key it
-                        // is, is the popup's job.
-                        if row.has-key : Rectangle {
-                            // Beside the name, on the side the name ends: at the right in RTL,
-                            // where the name ends before the mark. 44px put it at the window's
-                            // far edge, 800px from the provider it belongs to.
-                            x: root.is-rtl ? parent.width - 90px : parent.width - 52px; y: 13px;
-                            width: 7px; height: 7px; border-radius: 4px;
-                            background: row.light == 1 ? #8fd8a2 : (row.light == 2 ? #e08b8b : #ffffff66);
-                        }
-                        // The whole row is the press, mark and name together: the mark is the
-                        // thing that looks pressable, so it opens the same popup the row does.
-                        pop-area := TouchArea {
-                            clicked => {
-                                root.keys_pop(row.id);
-                                root.keys_models_load(row.id);
+                            if !row.has-mark : Rectangle {
+                                x: root.is-rtl ? parent.width - 44px : 12px; y: 16px;
+                                width: 32px; height: 32px; border-radius: 16px;
+                                background: row.tint.with-alpha(0.18);
+                                border-width: 1px; border-color: row.tint.with-alpha(0.5);
+                                Text {
+                                    width: parent.width; height: parent.height;
+                                    vertical-alignment: center; horizontal-alignment: center;
+                                    text: row.mark; color: row.tint; font-size: 13px; font-weight: 600;
+                                }
+                            }
+                            Text {
+                                x: root.is-rtl ? 12px : 52px; y: 24px;
+                                width: parent.width - 66px;
+                                text: row.label; color: root.ink; font-size: 12px;
+                                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                            }
+                            if row.has-key : Rectangle {
+                                x: root.is-rtl ? 12px : parent.width - 20px; y: 12px;
+                                width: 7px; height: 7px; border-radius: 4px;
+                                background: row.light == 1 ? #8fd8a2 : (row.light == 2 ? #e08b8b : #ffffff66);
+                            }
+                            card-area := TouchArea {
+                                clicked => {
+                                    root.keys_pop(row.id);
+                                    root.keys_models_load(row.id);
+                                }
                             }
                         }
                     }
