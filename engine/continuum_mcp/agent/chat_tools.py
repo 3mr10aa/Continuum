@@ -108,9 +108,14 @@ def execute_call(registry: ToolRegistry, call: dict, seen: set | None = None) ->
         else:
             result = spec.handler(**args)
     except Exception as exc:
+        # The message goes through, truncated: these are the program's own person-facing
+        # sentences - "Set APS_ACCESS_TOKEN or APS_CLIENT_ID/APS_CLIENT_SECRET" - and hiding
+        # them behind "details are in the engine log" leaves a person with nothing to do and a
+        # model with nothing to say. A failure that says nothing is the defect this file is
+        # trying not to repeat.
+        said = str(exc).strip().replace("\n", " ")[:300]
         return {"tool": name, "ok": False,
-                "content": json.dumps({"error": type(exc).__name__,
-                                       "message": "the tool failed; details are in the engine log"},
+                "content": json.dumps({"error": type(exc).__name__, "message": said},
                                       ensure_ascii=False)}
     try:
         serialized = json.dumps(result, ensure_ascii=False, default=str)
@@ -180,12 +185,23 @@ CHAT_TOOL_ALLOW = (
     "model.build",      # the real operation: native elements built from the drawing's curves
     "drawing.export",   # something the person can look at afterwards
     "run.status",       # whether the operation worked, in the run's own words
+    # One Autodesk read tool, and the reason is a five-day-old gate: until one of the program's
+    # forty is reachable from a chat request, "the app can call Autodesk" is a claim nobody has
+    # tested. products is 234 characters and answers what the program can talk to, with no
+    # credentials needed - aps_status asks Autodesk who you are, so on a machine with no APS
+    # token it raises rather than answering, which is a fine thing for a person to see and a bad
+    # thing to be the only Autodesk tool a model is offered.
+    "products",
 )
 
 
 def chat_registry(base: ToolRegistry | None = None) -> ToolRegistry:
-    """The registry a chat request actually gets: the allow-list, and nothing else."""
-    full = registry_with_drawing(base)
+    """The registry a chat request actually gets: the allow-list, and nothing else.
+
+    The full registry it selects from is the drawing server's twenty plus the Autodesk
+    program's forty; the allow-list decides what a model is told about.
+    """
+    full = registry_with_autodesk(registry_with_drawing(base))
     picked = ToolRegistry()
     for name in CHAT_TOOL_ALLOW:
         try:
@@ -241,4 +257,38 @@ def registry_with_drawing(base: ToolRegistry | None = None) -> ToolRegistry:
                                    requires_approval=writes,
                                    description=str(spec.get("description") or name)[:400],
                                    input_schema=schema))
+    return registry
+
+def registry_with_autodesk(base: ToolRegistry | None = None) -> ToolRegistry:
+    """The Autodesk program's forty tools, on the same registry the chat already uses.
+
+    Until this existed, nothing in the application could call the Autodesk program: the module
+    carried a typed surface of forty functions, a dispatch and a confirmation gate, and no
+    registry anywhere contained one of them. The only consumer was the Core page, which imports
+    two of the program's modules directly.
+
+    The classification is the program's own, not a guess from the tool's name: gate.AUTODESK_TOOLS
+    maps every tool to "mutate" or "read", built from the program's own audit table, and a test
+    there fails if a tool is added without it. A mutating tool is approval-gated here, which
+    means it refuses in words on the chat surface until the chat has a way to answer a question -
+    the same behaviour the drawing write tools already have.
+    """
+    from ..programs.autodesk import gate
+
+    registry = base or ToolRegistry()
+    have = set(registry.names())
+    kinds = gate.AUTODESK_TOOLS
+    for spec in gate.tool_table():
+        name = str(spec.get("name") or "")
+        if not name or name in have:
+            continue
+        mutates = kinds.get(name, "mutate") == "mutate"
+        registry.register(ToolSpec(
+            name=name,
+            handler=(lambda n: lambda **kw: gate.dispatch(n, kw))(name),
+            permission="write" if mutates else "read",
+            requires_approval=mutates,
+            description=str(spec.get("description") or name)[:400],
+            input_schema=spec.get("inputSchema") or {"type": "object", "properties": {}},
+        ))
     return registry

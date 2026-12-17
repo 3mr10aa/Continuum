@@ -86,3 +86,41 @@ def test_a_tool_that_refuses_is_not_logged_as_a_success():
                           input_schema={"type": "object", "properties": {}}))
     out = execute_call(reg, {"function": {"name": "refuses", "arguments": "{}"}})
     assert out["ok"] is False and "NO_RUN" in out["content"]
+
+
+def test_the_autodesk_program_is_in_the_registry_and_its_own_classes_decide_gating():
+    from continuum_mcp.agent.chat_tools import registry_with_autodesk
+    from continuum_mcp.programs.autodesk import gate
+
+    reg = registry_with_autodesk()
+    assert len(reg.names()) == len(gate.tool_table()) == 40
+    # The classification is the program's, not a guess from the tool's name.
+    for name, kind in gate.AUTODESK_TOOLS.items():
+        spec = reg.get(name)
+        assert spec.requires_approval is (kind == "mutate"), name
+        assert spec.permission == ("write" if kind == "mutate" else "read"), name
+
+
+def test_an_autodesk_read_tool_answers_from_a_chat_request():
+    """The 12 December gate: one read tool, from a chat request, through to the program."""
+    from continuum_mcp.agent.chat_tools import chat_registry, run_with_tools
+
+    seen = []
+
+    def call_model(messages, tools):
+        seen.append(tools)
+        if len(seen) == 1:
+            return {"text": "", "tool_calls": [{"id": "c1", "function": {
+                "name": "products", "arguments": "{}"}}]}
+        assert messages[-1]["role"] == "tool"
+        return {"text": "answered", "tool_calls": []}
+
+    out = run_with_tools(call_model, chat_registry(), [{"role": "user", "content": "is Autodesk set up?"}])
+    assert out["status"] == "completed"
+    assert out["tool_calls"] and out["tool_calls"][0]["tool"] == "products"
+    # A real answer from the program, not a refusal and not an empty object.
+    assert out["tool_calls"][0]["ok"] is True
+    assert len(out["tool_calls"][0]["result"]) > 20
+    # And what the model was told about is the allow-list, not forty tools.
+    names = [t["function"]["name"] for t in seen[0]]
+    assert len(names) == 5 and "products" in names
