@@ -1695,16 +1695,23 @@ slint::slint! {
                     }
                 }
 
-                Rectangle { vertical-stretch: 1; }
+                // The hero and the panels are one block: the space between them is a fixed
+                // gap, not a share of the height. A stretch spacer here pushed the panels to
+                // the middle of the window and left the top reading as its own island, which
+                // is what made the page three bands with holes between them.
+                Rectangle { height: 34px; }
 
-                // ---- the two panels, equal width, side by side ----
-                HorizontalLayout {
-                    spacing: 16px;
-                    alignment: center;
+                // ---- the two panels, sized to what is in them, side by side ----
+                // Two boxes of 460 inside a 1168 column leave the leftover width in the
+                // margins rather than inside the panels: a 671-wide panel holding four short
+                // rows reads as an empty frame, and the eye looks at the frame.
+                Rectangle {
+                    width: parent.width; height: 176px;
                     // Left: where the product lives. Each row is a label over its own address,
                     // and the row itself is the control.
                     Rectangle {
-                        width: (parent.width - 16px) / 2; height: 190px;
+                        x: (parent.width - 936px) / 2; y: 0;
+                        width: 460px; height: 176px;
                         border-radius: 14px;
                         background: #0c1016a8; border-width: 1px; border-color: #ffffff1f;
                         Text {
@@ -1718,8 +1725,9 @@ slint::slint! {
                         // to copy, and four ragged rows left the panel looking like a directory
                         // dump rather than a product.
                         property <length> link-w: (self.width - 32px - 24px) / 4;
+                        property <length> link-y: (self.height - 44px) / 2 + 8px;
                         Rectangle {
-                            x: 16px; y: 74px; width: link-w; height: 44px; border-radius: 11px;
+                            x: 16px; y: link-y; width: link-w; height: 44px; border-radius: 11px;
                             background: infinity-area.pressed ? #ffffff26 : (infinity-area.has-hover ? #ffffff1a : #ffffff10);
                             border-width: 1px; border-color: infinity-area.has-hover ? #ffffff3d : #ffffff26;
                             animate background { duration: 120ms; }
@@ -1731,7 +1739,7 @@ slint::slint! {
                             infinity-area := TouchArea { clicked => { root.open_link("https://github.com/3mr10aa/Infinity_Share"); } }
                         }
                         Rectangle {
-                            x: 16px + link-w + 8px; y: 74px; width: link-w; height: 44px; border-radius: 11px;
+                            x: 16px + link-w + 8px; y: link-y; width: link-w; height: 44px; border-radius: 11px;
                             background: toolpro-area.pressed ? #ffffff26 : (toolpro-area.has-hover ? #ffffff1a : #ffffff10);
                             border-width: 1px; border-color: toolpro-area.has-hover ? #ffffff3d : #ffffff26;
                             animate background { duration: 120ms; }
@@ -1743,7 +1751,7 @@ slint::slint! {
                             toolpro-area := TouchArea { clicked => { root.open_link("https://github.com/3mr10aa/Tool-Pro"); } }
                         }
                         Rectangle {
-                            x: 16px + 2 * (link-w + 8px); y: 74px; width: link-w; height: 44px; border-radius: 11px;
+                            x: 16px + 2 * (link-w + 8px); y: link-y; width: link-w; height: 44px; border-radius: 11px;
                             background: github-area.pressed ? #ffffff26 : (github-area.has-hover ? #ffffff1a : #ffffff10);
                             border-width: 1px; border-color: github-area.has-hover ? #ffffff3d : #ffffff26;
                             animate background { duration: 120ms; }
@@ -1755,7 +1763,7 @@ slint::slint! {
                             github-area := TouchArea { clicked => { root.open_link("https://github.com/3mr10aa"); } }
                         }
                         Rectangle {
-                            x: 16px + 3 * (link-w + 8px); y: 74px; width: link-w; height: 44px; border-radius: 11px;
+                            x: 16px + 3 * (link-w + 8px); y: link-y; width: link-w; height: 44px; border-radius: 11px;
                             background: mail-area.pressed ? #ffffff26 : (mail-area.has-hover ? #ffffff1a : #ffffff10);
                             border-width: 1px; border-color: mail-area.has-hover ? #ffffff3d : #ffffff26;
                             animate background { duration: 120ms; }
@@ -1769,7 +1777,8 @@ slint::slint! {
                     }
                     // Right: the build's own facts, label over value, the same shape.
                     Rectangle {
-                        width: (parent.width - 16px) / 2; height: 190px;
+                        x: (parent.width - 936px) / 2 + 476px; y: 0;
+                        width: 460px; height: 176px;
                         border-radius: 14px;
                         background: #0c1016a8; border-width: 1px; border-color: #ffffff1f;
                         Text {
@@ -1778,21 +1787,21 @@ slint::slint! {
                             color: root.dim; font-size: 9.5px; letter-spacing: 1.5px;
                             horizontal-alignment: root.is-rtl ? right : left;
                         }
-                        Text { x: 16px; y: 34px; width: parent.width - 32px; text: root.lang == "en" ? "Version" : "النسخة"; color: root.dim; font-size: 9.5px; horizontal-alignment: root.is-rtl ? right : left; }
-                        Text { x: 16px; y: 47px; width: parent.width - 32px; text: root.about-version; color: root.ink; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left; }
-                        Text { x: 16px; y: 68px; width: parent.width - 32px; text: root.lang == "en" ? "Environment" : "البيئة"; color: root.dim; font-size: 9.5px; horizontal-alignment: root.is-rtl ? right : left; }
-                        Text { x: 16px; y: 81px; width: parent.width - 32px; text: root.about-env; color: root.ink; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left; overflow: elide; }
+                        Text { x: 18px; y: 34px; width: parent.width - 36px; text: root.lang == "en" ? "Version" : "النسخة"; color: root.dim; font-size: 9.5px; horizontal-alignment: root.is-rtl ? right : left; }
+                        Text { x: 18px; y: 47px; width: parent.width - 36px; text: root.about-version; color: root.ink; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left; }
+                        Text { x: 18px; y: 70px; width: parent.width - 36px; text: root.lang == "en" ? "Environment" : "البيئة"; color: root.dim; font-size: 9.5px; horizontal-alignment: root.is-rtl ? right : left; }
+                        Text { x: 18px; y: 83px; width: parent.width - 36px; text: root.about-env; color: root.ink; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left; overflow: elide; }
                         // The publication date, and only when the payload carries one. The
                         // label says what the value is: this is the day the build was published,
                         // stamped by the build, not the timestamp of the file a copy left behind.
                         if root.about-has-built : Text {
-                            x: 16px; y: 102px; width: parent.width - 32px;
+                            x: 18px; y: 106px; width: parent.width - 36px;
                             text: root.lang == "en" ? "Published" : "تاريخ النشر";
                             color: root.dim; font-size: 9.5px;
                             horizontal-alignment: root.is-rtl ? right : left;
                         }
                         if root.about-has-built : Text {
-                            x: 16px; y: 115px; width: parent.width - 32px; text: root.about-built;
+                            x: 18px; y: 119px; width: parent.width - 36px; text: root.about-built;
                             color: root.ink; font-size: 12px;
                             horizontal-alignment: root.is-rtl ? right : left;
                         }
@@ -1800,18 +1809,18 @@ slint::slint! {
                         // the source offer beside it: GPL-3.0-or-later wants the corresponding
                         // source reachable from the thing that ships, not only in a commit message.
                         if root.about-has-kernel : Text {
-                            x: 16px; y: 132px; width: parent.width - 100px;
+                            x: 18px; y: 140px; width: parent.width - 116px;
                             text: root.lang == "en" ? "Geometry kernel" : "المحرّك الهندسي";
                             color: root.dim; font-size: 9.5px;
                             horizontal-alignment: root.is-rtl ? right : left;
                         }
                         if root.about-has-kernel : Text {
-                            x: 16px; y: 145px; width: parent.width - 100px; text: root.about-kernel;
+                            x: 18px; y: 153px; width: parent.width - 116px; text: root.about-kernel;
                             color: root.ink; font-size: 12px;
                             horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                         }
                         if root.about-has-kernel : Rectangle {
-                            x: root.is-rtl ? 16px : parent.width - 16px - 78px; y: 139px;
+                            x: root.is-rtl ? 18px : parent.width - 18px - 78px; y: 145px;
                             width: 78px; height: 24px; border-radius: 12px;
                             background: kernel-area.pressed ? #ffffff26 : (kernel-area.has-hover ? #ffffff1a : #ffffff10);
                             border-width: 1px; border-color: kernel-area.has-hover ? #ffffff3d : #ffffff26;
