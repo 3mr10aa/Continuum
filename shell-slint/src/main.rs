@@ -975,11 +975,15 @@ slint::slint! {
                         // column, so aligning inside the row put them 400px away from the
                         // message they act on. They are clustered inside a box of the
                         // bubble's own width, hung from the same edge as the bubble.
+                        // In RTL both kinds hang from the right: the person's bubble and the
+                        // answer's text block both start there, and `start` is the window's left
+                        // edge whatever the direction - which is how an answer's controls ended
+                        // up 800px from the answer.
                         HorizontalLayout {
-                            alignment: m.mine ? end : start;
+                            alignment: (m.mine || root.is-rtl) ? end : start;
                             HorizontalLayout {
-                            width: 470px;
-                            alignment: m.mine ? end : start;
+                            width: m.mine ? 470px : parent.width;
+                            alignment: (m.mine || root.is-rtl) ? end : start;
                             spacing: 4px;
                             Rectangle {
                                 width: 28px; height: 28px; border-radius: 14px;
@@ -2473,7 +2477,12 @@ slint::slint! {
                         // mark, name, value and controls sit together and the rest of the row is
                         // empty. Anchoring the controls to the row's trailing edge is what put
                         // a band of nothing between a provider and the things you can do to it.
-                        property <length> ctrl-a: 52px + name-w + 14px + fp-w + 14px;
+                        // mark, name and state, then the value if there is one, then the
+                        // controls - contiguous, with the empty space at the far end of the row.
+                        // The gap that made him call the page rotten was the value's slot being
+                        // reserved even when no key was stored, which pushed the controls 150px
+                        // away from a name that had nothing between it and them.
+                        property <length> ctrl-a: 52px + name-w + 14px + (row.has-key ? fp-w + 14px : 0px);
                         property <length> ctrl-x: ctrl-a;
 
                         // The provider's own mark, from the files this payload ships. A provider
@@ -2543,13 +2552,9 @@ slint::slint! {
                                 horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                             }
                         }
-                        if !row.has-key : Text {
-                            x: root.is-rtl ? parent.width - 52px - name-w - 14px - fp-w : 52px + name-w + 14px;
-                            y: 24px; width: fp-w;
-                            text: root.lang == "en" ? "no key stored" : "مفيش مفتاح متخزن";
-                            color: #ffffff59; font-size: 10px;
-                            horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
-                        }
+                        // No placeholder where the fingerprint would be: the state line under
+                        // the name already says there is no key, and a second copy of the same
+                        // sentence floating mid-row is what he saw as a duplicate.
                         // The three controls, at the reading edge of the row: check it, replace
                         // it, delete it. A row with no key offers one control instead, because
                         // "replace" and "delete" on an empty row are two controls that can only
