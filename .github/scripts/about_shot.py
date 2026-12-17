@@ -142,26 +142,35 @@ def ink(image, box, threshold=18):
 def find_card(image):
     """The developer card's box, found in the picture rather than assumed.
 
-    The page's background is the most common colour of the window. The card is the largest
-    block in the lower half of the page that is not that colour, so the regions the checks
-    read are derived from where the card actually is.
+    The first version took the whole window's most common colour as the page background and
+    looked for the largest block that was not it; on a real frame that block was the page's
+    own gradient, and the card box came back as almost the whole window (0, 360, 1616, 672),
+    which put every region in the wrong place. The card is the largest solid block in the
+    lower half, so its own colour is the modal colour *of that half*, and the box is the
+    extent of the pixels that match it.
     """
-    small = image.convert("RGB").resize((image.width // 4, image.height // 4))
+    lower_top = int(image.height * 0.45)
+    lower = image.crop((0, lower_top, image.width, image.height))
+    small = lower.resize((lower.width // 4, lower.height // 4))
     colours = small.getcolors(maxcolors=1 << 20) or []
-    background = max(colours, key=lambda c: c[0])[1]
-    w, h = small.size
-    ys = range(int(h * 0.35), h)
-    xs_min, xs_max, ys_min, ys_max = w, 0, h, 0
-    for y in ys:
-        for x in range(w):
+    if not colours:
+        raise Failure("the lower half of the page has no colours at all")
+    count, card_colour = max(colours, key=lambda c: c[0])
+    coverage = count / (small.width * small.height)
+    print("card colour:", card_colour, "covers %.1f%% of the lower half" % (coverage * 100))
+    if coverage < 0.10:
+        raise Failure(f"no solid block in the lower half of the page (its commonest colour covers "
+                      f"{coverage:.1%}); there is no card to read")
+    xs_min, xs_max, ys_min, ys_max = small.width, 0, small.height, 0
+    for y in range(small.height):
+        for x in range(small.width):
             pixel = small.getpixel((x, y))
-            if sum(abs(a - b) for a, b in zip(pixel, background)) > 12:
+            if sum(abs(a - b) for a, b in zip(pixel, card_colour)) <= 14:
                 xs_min = min(xs_min, x); xs_max = max(xs_max, x)
                 ys_min = min(ys_min, y); ys_max = max(ys_max, y)
     if xs_max <= xs_min or ys_max <= ys_min:
-        raise Failure("no card was found in the lower half of the page")
-    # back to full pixels
-    return (xs_min * 4, ys_min * 4, (xs_max - xs_min + 1) * 4, (ys_max - ys_min + 1) * 4)
+        raise Failure("the card's own colour was found but its extent was not")
+    return (xs_min * 4, lower_top + ys_min * 4, (xs_max - xs_min + 1) * 4, (ys_max - ys_min + 1) * 4)
 
 
 def control_runs(image, box):
@@ -307,6 +316,7 @@ def main():
         proc.terminate()
         log.close()
         print(f"error: {error}", file=sys.stderr)
+        print("the picture that failed is kept in:", outdir, file=sys.stderr)
         print("pictures were not kept; the app's own log follows", file=sys.stderr)
         with open(os.path.join(outdir, "app.log"), "r", encoding="utf-8", errors="replace") as handle:
             for line in handle:

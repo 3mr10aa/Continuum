@@ -660,15 +660,24 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "the About check's own self-test failed, so its tick would mean nothing (exit $LASTEXITCODE)" }
           "about: the control check tells three controls from one, proved on two drawn pictures" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           $started = Get-Date
-          python .github/scripts/about_shot.py $exe
-          if ($LASTEXITCODE -ne 0) { throw "the About frame was not produced, or a region that must carry ink did not (exit $LASTEXITCODE)" }
-          $shots = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'about-*.png' | Where-Object { $_.LastWriteTime -gt $started.AddMinutes(-2) } | Sort-Object LastWriteTime)
-          if ($shots.Count -eq 0) { throw 'no About picture was written' }
-          foreach ($s in $shots) {
-            Copy-Item $s.FullName (Join-Path 'out' $s.Name) -Force
-            Write-Host ("shot: {0} {1} bytes" -f $s.Name, $s.Length)
-            "shot: $($s.Name) $($s.Length) bytes" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          $code = 0
+          try {
+            python .github/scripts/about_shot.py $exe
+            $code = $LASTEXITCODE
+          } finally {
+            # The picture is copied out before the assertion is allowed to fail the step. A
+            # frame that fails its own check is the one most worth looking at, and the first
+            # time this step ran red there was no picture to look at because the copy came
+            # after the throw.
+            $shots = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'about-*.png' | Where-Object { $_.LastWriteTime -gt $started.AddMinutes(-2) } | Sort-Object LastWriteTime)
+            foreach ($s in $shots) {
+              Copy-Item $s.FullName (Join-Path 'out' $s.Name) -Force
+              Write-Host ("shot: {0} {1} bytes" -f $s.Name, $s.Length)
+              "shot: $($s.Name) $($s.Length) bytes" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            }
           }
+          if ($code -ne 0) { throw "the About frame was not produced, or a region that must carry ink did not (exit $code)" }
+          if ($shots.Count -eq 0) { throw 'no About picture was written' }
 
       - name: The chat transcript, photographed with no mouse
         # The chat draws what a person attached: a real file name under a real thumbnail, and the
