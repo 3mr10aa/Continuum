@@ -1818,12 +1818,18 @@ class ApiServer:
                                         pass
                                 if os.environ.get("CONTINUUM_DEBUG_CHAT"):
                                     eprintln(line)
+                            # The tools travel with the streamed request: a model that is never
+                            # offered a tool can never call one, and until this line existed the
+                            # loop below could only start on a reply that already carried a call.
+                            streamed_chars = 0
                             for kind, payload in app.model_caller.stream(
                                     provider=model.get("provider", ""), base_url=model.get("base_url", ""),
                                     model=model.get("model", ""), messages=messages,
                                     purpose=body.get("purpose", "chat"), keyless=bool(model.get("keyless")),
-                                    api_key=own_key or None):
+                                    api_key=own_key or None,
+                                    tools=surface.specs if surface is not None else None):
                                 if kind == "delta":
+                                    streamed_chars += len(payload)
                                     emit("delta", {"text": payload})
                                 elif kind == "finish":
                                     text = payload.get("text") or ""
@@ -1891,6 +1897,15 @@ class ApiServer:
                             if out.get("empty_reason"):
                                 emit("log", {"event": "empty_reply", "reason": out["empty_reason"],
                                              "finish_reason": finish_reason, "model": model.get("model")})
+                        if surface is not None and outcome.get("tool_calls") and not streamed_chars:
+                            # A tool turn that produces no words is not a hang, and an empty
+                            # bubble reads as one. Say which tool is being run, in the stream,
+                            # before the wait.
+                            emit("status", {
+                                "tool_turn": True,
+                                "tools": [(call.get("function") or {}).get("name")
+                                          for call in outcome.get("tool_calls") or []],
+                                "said": "the model is using a tool rather than answering yet"})
                         # A reply that asked for a tool has not answered yet. The tools run
                         # here and the model is asked again with their results, so the answer
                         # comes from what the program actually did rather than from what the
@@ -1902,6 +1917,7 @@ class ApiServer:
                             seen: set = set()
                             audit: list = []
                             pending = list(outcome.get("tool_calls") or [])
+                            streamed_followup = False
                             for _round in range(6):
                                 convo.append({"role": "assistant", "content": text or None,
                                               "tool_calls": pending})
@@ -1917,24 +1933,54 @@ class ApiServer:
                                     convo.append({"role": "tool",
                                                   "tool_call_id": call.get("id") or "",
                                                   "name": got["tool"], "content": got["content"]})
-                                extra = ({"tools": surface.specs}
-                                         if _caller_takes_tools(app.model_caller) else {})
-                                nxt = app.model_caller.call(provider=model.get("provider", ""),
-                                                            base_url=model.get("base_url", ""),
-                                                            model=model.get("model", ""), messages=convo,
-                                                            purpose=body.get("purpose", "chat"),
-                                                            keyless=bool(model.get("keyless")),
-                                                            api_key=own_key or None, **extra)
+                                # The follow-up streams as well, so a turn that acted still
+                                # shows its words as they are written rather than after a pause.
+                                follow_streamed = 0
+                                if hasattr(app.model_caller, "stream") and surface is not None:
+                                    nxt = {"text": "", "tool_calls": [], "usage": {}}
+                                    for kind, payload in app.model_caller.stream(
+                                            provider=model.get("provider", ""),
+                                            base_url=model.get("base_url", ""),
+                                            model=model.get("model", ""), messages=convo,
+                                            purpose=body.get("purpose", "chat"),
+                                            keyless=bool(model.get("keyless")),
+                                            api_key=own_key or None, tools=surface.specs):
+                                        if kind == "delta":
+                                            follow_streamed += len(payload)
+                                            emit("delta", {"text": payload})
+                                        elif kind == "finish":
+                                            nxt = {"text": payload.get("text") or "",
+                                                   "tool_calls": payload.get("tool_calls") or [],
+                                                   "usage": payload.get("usage") or {}}
+                                            if payload.get("empty_reason"):
+                                                emit("log", {"event": "empty_reply",
+                                                             "reason": payload["empty_reason"],
+                                                             "finish_reason": payload.get("finish_reason"),
+                                                             "model": model.get("model")})
+                                else:
+                                    extra = ({"tools": surface.specs}
+                                             if _caller_takes_tools(app.model_caller) else {})
+                                    nxt = app.model_caller.call(provider=model.get("provider", ""),
+                                                                base_url=model.get("base_url", ""),
+                                                                model=model.get("model", ""), messages=convo,
+                                                                purpose=body.get("purpose", "chat"),
+                                                                keyless=bool(model.get("keyless")),
+                                                                api_key=own_key or None, **extra)
                                 text = nxt.get("text") or ""
                                 usage = nxt.get("usage") or usage
                                 pending = list(nxt.get("tool_calls") or [])
+                                if follow_streamed:
+                                    streamed_followup = True
                                 if not pending:
                                     break
                             else:
                                 emit("log", {"event": "tool_step_limit", "steps": len(audit)})
                             outcome["tool_calls"] = audit
-                            for i in range(0, len(text), 120):
-                                emit("delta", {"text": text[i:i + 120]})
+                            if not streamed_followup:
+                                # Only when the answer did not already arrive in pieces: sending
+                                # it twice would double every word on screen.
+                                for i in range(0, len(text), 120):
+                                    emit("delta", {"text": text[i:i + 120]})
                         if finish_reason in ("length", "max_tokens"):
                             emit("log", {"event": "reply_cut_short", "finish_reason": finish_reason,
                                          "chars_delivered": len(text)})

@@ -376,3 +376,140 @@ class RouteTests(unittest.TestCase):
         self.assertIn('"tool": "tools.run"', raw)
         self.assertIn('"ok": true', raw)
         self.assertIn("the catalogue has tools", raw)
+
+
+class StreamingToolTests(unittest.TestCase):
+    """The shipped path: a streamed reply that makes a tool call, assembled from split deltas.
+
+    Every provider sends a tool call in pieces, so the accumulation by index is the part that
+    has to be proved. A single complete delta would pass whether or not it works.
+    """
+
+    PROVIDER = "groq"
+
+    def setUp(self):
+        import tempfile
+        import threading
+        import urllib.error
+        import urllib.request
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        root = Path(self.temp.name)
+        from continuum_mcp.config import settings
+        self._saved = {name: getattr(settings, name)
+                       for name in ("data_dir", "key_store_dir", "run_log_dir", "grants_path",
+                                    "runs_dir", "providers_path", "api_session_path",
+                                    "allow_plaintext_keys")}
+        for name in ("data_dir", "key_store_dir", "run_log_dir", "runs_dir"):
+            setattr(settings, name, root / name)
+            Path(getattr(settings, name)).mkdir(parents=True, exist_ok=True)
+        settings.grants_path = root / "grants.json"
+        settings.api_session_path = root / "session.json"
+        settings.allow_plaintext_keys = True
+
+        outer = self
+        self.seen = []
+        self.scripts = []   # one list of SSE frames per request
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                outer.seen.append(json.loads(self.rfile.read(length) or b"{}"))
+                frames = outer.scripts[min(len(outer.seen), len(outer.scripts)) - 1]
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                for frame in frames:
+                    self.wfile.write(("data: " + json.dumps(frame) + "\n\n").encode())
+                    self.wfile.flush()
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.addCleanup(self.httpd.server_close)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+        from continuum_mcp.server import build_api_server
+        self.server = build_api_server()
+        info = self.server.start()
+        self.base, self.token = info["endpoint"], info["token"]
+        self.addCleanup(self.stop)
+        self.call("POST", f"/v1/providers/{self.PROVIDER}/key", {"key": "fixture_key_not_issued"})
+
+    def stop(self):
+        try:
+            self.server.stop()
+        except Exception:
+            pass
+        from continuum_mcp.config import settings
+        for name, value in self._saved.items():
+            try:
+                setattr(settings, name, value)
+            except Exception:
+                pass
+
+    def call(self, method, path, body=None):
+        import urllib.error
+        import urllib.request
+        headers = {"Authorization": "Bearer " + self.token}
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode()
+            headers["Content-Type"] = "application/json"
+        request = urllib.request.Request(self.base + path, data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                return response.status, response.read().decode()
+        except urllib.error.HTTPError as error:
+            return error.code, error.read().decode()
+
+    @staticmethod
+    def _delta(payload, finish=None):
+        choice = {"index": 0, "delta": payload}
+        if finish:
+            choice["finish_reason"] = finish
+        return {"choices": [choice]}
+
+    def test_split_tool_call_deltas_are_assembled_and_the_loop_closes(self):
+        program = "hits = search('export')\nresult = hits['total']"
+        arguments = json.dumps({"code": program})
+        # The arguments arrive in three pieces, which is what a real provider does.
+        cut = len(arguments) // 3
+        first, middle, last = arguments[:cut], arguments[cut:2 * cut], arguments[2 * cut:]
+        self.scripts = [
+            [self._delta({"role": "assistant", "content": ""}),
+             self._delta({"tool_calls": [{"index": 0, "id": "call_a", "type": "function",
+                                          "function": {"name": "tools.run", "arguments": ""}}]}),
+             self._delta({"tool_calls": [{"index": 0, "function": {"arguments": first}}]}),
+             self._delta({"tool_calls": [{"index": 0, "function": {"arguments": middle}}]}),
+             self._delta({"tool_calls": [{"index": 0, "function": {"arguments": last}}]}),
+             self._delta({}, finish="tool_calls"),
+             {"choices": [], "usage": {"total_tokens": 9}}],
+            [self._delta({"content": "there are "}),
+             self._delta({"content": "tools"}),
+             self._delta({}, finish="stop")],
+        ]
+        status, raw = self.call("POST", "/v1/chat", {
+            "model": {"provider": self.PROVIDER,
+                      "base_url": f"http://127.0.0.1:{self.httpd.server_address[1]}/v1",
+                      "model": "some-large-model"},
+            "message": "how many tools are there"})
+
+        self.assertEqual(status, 200, raw)
+        # The first request already carries the two tools: this is the line that did not exist.
+        offered = [spec["function"]["name"] for spec in (self.seen[0].get("tools") or [])]
+        self.assertEqual(offered, ["tools.run", "tools.search"],
+                         f"the first streamed request offered {offered}")
+        # The program was reassembled from its fragments and actually ran.
+        self.assertIn('"event": "tool_call"', raw)
+        self.assertIn('"tool": "tools.run"', raw)
+        self.assertIn('"ok": true', raw)
+        # A tool turn says what it is doing instead of leaving an empty bubble.
+        self.assertIn('"tool_turn": true', raw)
+        # The follow-up streamed its words, and the answer arrived.
+        self.assertIn("there are ", raw)
+        self.assertIn("tools", raw)
+        self.assertIn('"tool_mode": "code"', raw)
