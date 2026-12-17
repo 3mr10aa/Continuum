@@ -704,7 +704,12 @@ class ApiApp:
                     # Compared on the trimmed, case-folded id: a provider that lists
                     # "aimlapi/x" and "aimlapi/X " is listing the same model twice, and a
                     # picker that shows it twice is noise however the bytes differ.
-                    seen_key = name.strip().casefold() if isinstance(name, str) else ""
+                    # Normalised past the bytes: lower case, and everything that is not a
+                    # letter or a digit dropped, so an invisible character or a different
+                    # hyphen in a provider's own list cannot produce two rows a person reads as
+                    # the same model.
+                    seen_key = ("".join(ch for ch in name.casefold() if ch.isalnum())
+                                if isinstance(name, str) else "")
                     if isinstance(name, str) and name.strip() and seen_key not in seen_ids:
                         # A provider may list the same id more than once - aimlapi does, three
                         # times for one deepseek entry. A picker that shows the same model three

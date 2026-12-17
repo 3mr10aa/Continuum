@@ -5843,9 +5843,16 @@ fn main() -> Result<(), slint::PlatformError> {
             off(ui_weak.clone(), move || {
                 match http("GET", &format!("/v1/providers/{id}/models"), None) {
                     Ok((200, v)) => {
+                        // Two rows whose rendered label is identical are one row to the person
+                        // reading them, whatever the provider's bytes say. The engine dedupes
+                        // too; this is the guard at the edge where the text is drawn.
+                        let mut seen_labels: std::collections::HashSet<String> = std::collections::HashSet::new();
                         let models: Vec<ModelRow> = v.as_ref()
                             .and_then(|x| x.get("models")).and_then(|m| m.as_array())
-                            .map(|rows| rows.iter().filter_map(|m| {
+                            .map(|rows| rows.iter().filter(|m| {
+                                let label = m.get("id").and_then(|x| x.as_str()).unwrap_or("").trim().to_lowercase();
+                                label.is_empty() || seen_labels.insert(label)
+                            }).filter_map(|m| {
                                 let name = m.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
                                 if name.is_empty() { return None; }
                                 Some(ModelRow { label: name.clone().into(), sub: "".into(),
