@@ -2626,8 +2626,11 @@ slint::slint! {
                 // The card. Narrow, because it holds one provider: a name, a link, a field and
                 // three actions. Pressing the dimmed area outside it closes it.
                 Rectangle {
-                    x: (parent.width - 460px) / 2; y: (parent.height - 420px) / 2;
-                    width: 460px;
+                    x: (parent.width - 560px) / 2; y: (parent.height - 420px) / 2;
+                    // 460 elided long model ids at the same point, so two different models read
+                    // as one row twice. The card is wide enough for the ids a provider actually
+                    // uses.
+                    width: 560px;
                     // The bands are computed from what is actually there, not reserved for a
                     // value that may be absent: a fixed 420 with absolute rows left a band of
                     // nothing between the key field and the list whenever a line was missing.
