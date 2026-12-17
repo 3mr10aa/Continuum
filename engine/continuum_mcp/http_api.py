@@ -952,7 +952,11 @@ class ApiServer:
 
             # helpers
             def _send(self, code: int, payload: dict, ctype: str = "application/json"):
-                body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                # Every line that leaves the engine goes through the one filter that knows the
+                # secret shapes, not only the failures: the success path was the way out that
+                # nobody was watching. The cost is that a reply quoting something that looks
+                # like a credential comes back redacted, which is the side to err on.
+                body = json.dumps(redact_obj(payload), ensure_ascii=False).encode("utf-8")
                 try:
                     self.send_response(code)
                     self.send_header("Content-Type", ctype)
