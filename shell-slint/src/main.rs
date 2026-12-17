@@ -2580,7 +2580,10 @@ slint::slint! {
                         // A stored key is a dot beside the name and nothing more. Which key it
                         // is, is the popup's job.
                         if row.has-key : Rectangle {
-                            x: root.is-rtl ? 44px : parent.width - 52px; y: 13px;
+                            // Beside the name, on the side the name ends: at the right in RTL,
+                            // where the name ends before the mark. 44px put it at the window's
+                            // far edge, 800px from the provider it belongs to.
+                            x: root.is-rtl ? parent.width - 90px : parent.width - 52px; y: 13px;
                             width: 7px; height: 7px; border-radius: 4px;
                             background: row.light == 1 ? #8fd8a2 : (row.light == 2 ? #e08b8b : #ffffff66);
                         }
