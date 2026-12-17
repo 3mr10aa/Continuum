@@ -545,11 +545,21 @@ slint::slint! {
         in property <[ModelRow]> key-models;
         // The popup's own state. One provider at a time: pressing a row fills these and opens
         // it, pressing outside closes it and the row is a row again.
+        // Which half of the list is showing: every provider, or the ones with a stored key.
+        // A filter over the same rows, not a second page - same marks, same press.
+        in-out property <bool> keys-saved-only;
+        in property <int> keys-saved-count;
         in-out property <bool> key-pop;
         in property <string> key-pop-name;
         in property <string> key-pop-site;
         in property <string> key-pop-fingerprint;
         in property <bool> key-pop-has-key;
+        // What the engine last said about this provider's key, in the popup: a key that has
+        // never been verified is a fact a person needs before they debug a model.
+        in property <string> key-pop-state;
+        in property <string> key-pop-detail;
+        in-out property <bool> key-pop-confirm-del;
+        callback keys_saved_only_set(bool);
         callback keys_pop(string);
         in-out property <string> key-models-status;
         callback keys_filter(string);
@@ -2426,12 +2436,47 @@ slint::slint! {
                 horizontal-alignment: root.is-rtl ? right : left;
             }
 
+            // The switch: every provider, or the ones with a stored key, with the count on the
+            // second so the number is visible without pressing it. The only new control on the
+            // page - the rows and the popup are unchanged by it.
+            Rectangle {
+                x: root.is-rtl ? root.col-x + root.col-w - 380px : root.col-x;
+                y: 62px; width: 380px; height: 30px; border-radius: 15px;
+                background: #0c1016a8; border-width: 1px; border-color: #ffffff1f;
+
+                Rectangle {
+                    x: root.is-rtl ? parent.width - 190px : 0px; y: 0;
+                    width: 190px; height: parent.height; border-radius: 15px;
+                    background: root.keys-saved-only ? transparent : #ffffff1f;
+                    Text {
+                        width: parent.width; height: parent.height;
+                        vertical-alignment: center; horizontal-alignment: center;
+                        text: root.lang == "en" ? "All providers" : "كل المزوّدين";
+                        color: root.keys-saved-only ? root.dim : root.ink; font-size: 11px;
+                    }
+                    TouchArea { clicked => { root.keys-saved-only = false; root.keys_filter(root.key-filter); } }
+                }
+                Rectangle {
+                    x: root.is-rtl ? 0px : parent.width - 190px; y: 0;
+                    width: 190px; height: parent.height; border-radius: 15px;
+                    background: root.keys-saved-only ? #ffffff1f : transparent;
+                    Text {
+                        width: parent.width; height: parent.height;
+                        vertical-alignment: center; horizontal-alignment: center;
+                        text: (root.lang == "en" ? "Saved keys" : "المفاتيح المحفوظة")
+                              + " · " + root.keys-saved-count;
+                        color: root.keys-saved-only ? root.ink : root.dim; font-size: 11px;
+                    }
+                    TouchArea { clicked => { root.keys-saved-only = true; root.keys_filter(root.key-filter); } }
+                }
+            }
+
             // The search: hundreds of providers, and a person arrives knowing the one they have.
             Rectangle {
                 x: root.is-rtl ? root.col-x + (root.col-w + 880px) / 2 - 300px
                                : root.col-x + (root.col-w - 880px) / 2;
-                y: 66px;
-                width: 300px; height: 32px; border-radius: 16px;
+                y: 62px;
+                width: 300px; height: 30px; border-radius: 15px;
                 background: #0c1016a8; border-width: 1px; border-color: #ffffff26;
                 if root.key-filter == "" : Text {
                     x: 14px; y: 8px; width: parent.width - 28px;
@@ -2450,8 +2495,8 @@ slint::slint! {
             // The list. A row is a mark and a name, 34px high: the height of a name plus
             // padding, so the list reads as a list and more than twenty providers fit at once.
             ScrollView {
-                x: root.col-x + (root.col-w - 880px) / 2; y: 108px; width: 880px;
-                height: parent.height - 128px;
+                x: root.col-x + (root.col-w - 880px) / 2; y: 104px; width: 880px;
+                height: parent.height - 124px;
                 VerticalLayout {
                     spacing: 2px;
                     for row in root.keys : Rectangle {
@@ -2618,15 +2663,63 @@ slint::slint! {
                             vertical-alignment: center; horizontal-alignment: center;
                             text: root.lang == "en" ? "Delete" : "احذف"; color: #e0a0a0; font-size: 10.5px;
                         }
-                        dls-area := TouchArea { clicked => { root.keys_delete(root.key-sel); } }
+                        dls-area := TouchArea { clicked => { root.key-pop-confirm-del = true; } }
                     }
-                    // What the engine said, in its own words.
-                    Text {
+                    // What the engine recorded about this key, then what it said last. A key
+                    // that has never been verified is a fact a person needs before they debug
+                    // why a model is not answering.
+                    if root.key-pop-state != "" : Text {
                         x: 20px; y: root.key-pop-fingerprint != "" ? 198px : 160px;
-                        width: parent.width - 40px; height: 34px;
-                        text: root.key-status; color: root.dim; font-size: 10.5px;
+                        width: parent.width - 40px;
+                        text: (root.lang == "en" ? "state: " : "الحالة: ") + root.key-pop-state;
+                        color: root.dim; font-size: 10px;
+                        horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                    }
+                    Text {
+                        x: 20px; y: root.key-pop-fingerprint != "" ? 214px : 176px;
+                        width: parent.width - 40px; height: 32px;
+                        text: root.key-pop-detail != "" ? root.key-pop-detail : root.key-status;
+                        color: root.dim; font-size: 10.5px;
                         horizontal-alignment: root.is-rtl ? right : left;
                         vertical-alignment: top; wrap: word-wrap;
+                    }
+                    // Deleting asks once, here, naming the provider and saying it is permanent -
+                    // not a dialog on top of a dialog.
+                    if root.key-pop-confirm-del : Rectangle {
+                        x: 20px; y: root.key-pop-fingerprint != "" ? 248px : 210px;
+                        width: parent.width - 40px; height: 34px; border-radius: 10px;
+                        background: #e08b8b1f; border-width: 1px; border-color: #e08b8b80;
+                        Text {
+                            x: 10px; y: 9px; width: parent.width - 140px;
+                            text: (root.lang == "en" ? "Delete the key for " : "حذف مفتاح ")
+                                  + root.key-pop-name + (root.lang == "en" ? " for good?" : " نهائي؟");
+                            color: #e0a0a0; font-size: 10.5px;
+                            horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                        }
+                        Rectangle {
+                            x: root.is-rtl ? 10px : parent.width - 126px; y: 4px;
+                            width: 56px; height: 26px; border-radius: 13px;
+                            background: #e08b8b33;
+                            Text {
+                                width: parent.width; height: parent.height;
+                                vertical-alignment: center; horizontal-alignment: center;
+                                text: root.lang == "en" ? "Delete" : "امسح"; color: #ffb3b3; font-size: 10.5px;
+                            }
+                            yes-area := TouchArea {
+                                clicked => { root.key-pop-confirm-del = false; root.keys_delete(root.key-sel); }
+                            }
+                        }
+                        Rectangle {
+                            x: root.is-rtl ? 74px : parent.width - 62px; y: 4px;
+                            width: 56px; height: 26px; border-radius: 13px;
+                            background: #ffffff10;
+                            Text {
+                                width: parent.width; height: parent.height;
+                                vertical-alignment: center; horizontal-alignment: center;
+                                text: root.lang == "en" ? "Keep" : "سيب"; color: root.ink; font-size: 10.5px;
+                            }
+                            no-area := TouchArea { clicked => { root.key-pop-confirm-del = false; } }
+                        }
                     }
                     // The models this provider lists, where a list exists. A provider with a
                     // count and no list says so rather than opening onto nothing.
@@ -3316,7 +3409,9 @@ fn reload_keys(ui_weak: slint::Weak<AppWindow>) {
         if let Ok(mut store) = key_store().lock() {
             *store = rows;
         }
-        let shown = filter_keys(&ui.get_key_filter().to_lowercase());
+        let saved = key_store().lock().map(|s| s.iter().filter(|r| r.has_key).count()).unwrap_or(0);
+        ui.set_keys_saved_count(saved as i32);
+        let shown = filter_keys(&ui.get_key_filter().to_lowercase(), ui.get_keys_saved_only());
         ui.set_keys(std::rc::Rc::new(slint::VecModel::from(shown)).into());
         if ui.get_key_sel().is_empty() {
             if let Some(id) = first {
@@ -3329,13 +3424,14 @@ fn reload_keys(ui_weak: slint::Weak<AppWindow>) {
 
 /// The rows whose id or name carries the search text, as the window draws them. An empty
 /// needle shows everything, in the engine's order, because that order is the catalogue's.
-fn filter_keys(needle: &str) -> Vec<KeyRow> {
+fn filter_keys(needle: &str, saved_only: bool) -> Vec<KeyRow> {
     let store = match key_store().lock() {
         Ok(store) => store,
         Err(_) => return Vec::new(),
     };
     let needle = needle.trim().to_lowercase();
     let picked: Vec<KeyData> = store.iter()
+        .filter(|r| !saved_only || r.has_key)
         .filter(|r| needle.is_empty()
                     || r.id.to_lowercase().contains(&needle)
                     || r.label.to_lowercase().contains(&needle))
@@ -5620,7 +5716,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_weak = ui.as_weak();
         ui.on_keys_filter(move |needle: slint::SharedString| {
             if let Some(ui) = ui_weak.upgrade() {
-                let shown = filter_keys(&needle.to_lowercase());
+                let shown = filter_keys(&needle.to_lowercase(), ui.get_keys_saved_only());
                 ui.set_keys(std::rc::Rc::new(slint::VecModel::from(shown)).into());
             }
         });
@@ -5744,13 +5840,13 @@ fn main() -> Result<(), slint::PlatformError> {
             let ui_weak = ui.as_weak();
             move |id: slint::SharedString| {
                 let id = id.to_string();
-                let (name, site, fingerprint, has_key) = match key_store().lock() {
+                let (name, site, fingerprint, has_key, state, detail) = match key_store().lock() {
                     Ok(store) => match store.iter().find(|r| r.id == id) {
-                        Some(row) => (row.label.clone(), row.site.clone(),
-                                      row.fingerprint.clone(), row.has_key),
-                        None => (id.clone(), String::new(), String::new(), false),
+                        Some(row) => (row.label.clone(), row.site.clone(), row.fingerprint.clone(),
+                                      row.has_key, row.state.clone(), row.detail.clone()),
+                        None => (id.clone(), String::new(), String::new(), false, String::new(), String::new()),
                     },
-                    Err(_) => (id.clone(), String::new(), String::new(), false),
+                    Err(_) => (id.clone(), String::new(), String::new(), false, String::new(), String::new()),
                 };
                 if let Some(ui) = ui_weak.upgrade() {
                     ui.set_key_sel(id.into());
@@ -5759,6 +5855,9 @@ fn main() -> Result<(), slint::PlatformError> {
                     ui.set_key_pop_site(site.into());
                     ui.set_key_pop_fingerprint(fingerprint.into());
                     ui.set_key_pop_has_key(has_key);
+                    ui.set_key_pop_state(state.into());
+                    ui.set_key_pop_detail(detail.into());
+                    ui.set_key_pop_confirm_del(false);
                     ui.set_key_status("".into());
                     ui.set_key_pop(true);
                 }
