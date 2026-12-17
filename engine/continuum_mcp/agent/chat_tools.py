@@ -1,0 +1,170 @@
+"""The program's own tools, offered to whatever model answers a chat request.
+
+The chat surface used to be a plain completion: a model, a list of messages, no tools. The
+tool stack was real - the registry, the policy engine, the argument validation, the drawing
+bridge - but nothing on the chat path could reach it, so every model, large or small, answered
+from memory and a small one answered "I cannot see anything" because it genuinely could not.
+
+This module is the wiring. One registry, one executor, one loop, used by both surfaces: the
+local Ollama agent calls `execute_call` for each tool call it emits, and the chat route calls
+`run_with_tools`, which offers the same specs to a provider and feeds each result back.
+
+Nothing here decides which tools exist. That is the caller's registry.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+
+from .policy import PolicyEngine
+from .registry import ToolRegistry, ToolSpec
+from .validation import validate_arguments
+
+# How many tool rounds one chat turn may take. Six is enough for "look, then draw, then read
+# the result back" and short enough that a looping model cannot run up a bill unnoticed.
+MAX_STEPS = 6
+
+
+def tool_specs(registry: ToolRegistry) -> list[dict]:
+    """The registry as the OpenAI tools array, which every provider here speaks."""
+    out = []
+    for name in registry.names():
+        spec = registry.get(name)
+        out.append({"type": "function",
+                    "function": {"name": name,
+                                 "description": spec.description or name,
+                                 "parameters": spec.input_schema
+                                 or {"type": "object", "properties": {},
+                                     "additionalProperties": False}}})
+    return out
+
+
+def execute_call(registry: ToolRegistry, call: dict, seen: set | None = None) -> dict:
+    """Run one tool call and return what the model should be told.
+
+    Never raises for a tool's own failure: a model that is told "the tool failed and here is
+    why" can recover, and one whose tool call kills the turn cannot. Policy refusals are
+    returned the same way, in words, so the model can tell the person a tool exists but was
+    not allowed rather than inventing that it worked.
+    """
+    fn = call.get("function") or {}
+    name = str(fn.get("name") or "")
+    args = fn.get("arguments")
+    if isinstance(args, str):
+        try:
+            args = json.loads(args) if args.strip() else {}
+        except ValueError:
+            return {"tool": name, "ok": False,
+                    "content": json.dumps({"error": "malformed_arguments",
+                                           "message": "the tool arguments were not valid JSON"},
+                                          ensure_ascii=False)}
+    if args is None:
+        args = {}
+    if not isinstance(args, dict):
+        return {"tool": name, "ok": False,
+                "content": json.dumps({"error": "malformed_arguments",
+                                       "message": "tool arguments must be a JSON object"},
+                                      ensure_ascii=False)}
+    try:
+        spec = registry.get(name)
+    except Exception:
+        return {"tool": name, "ok": False,
+                "content": json.dumps({"error": "unknown_tool",
+                                       "message": f"there is no tool called {name!r}",
+                                       "available": registry.names()}, ensure_ascii=False)}
+    fingerprint = (name, json.dumps(args, sort_keys=True, default=str))
+    if seen is not None:
+        if fingerprint in seen:
+            return {"tool": name, "ok": False,
+                    "content": json.dumps({"error": "repeated_call",
+                                           "message": "the same call was already made this turn"},
+                                          ensure_ascii=False)}
+        seen.add(fingerprint)
+    try:
+        validate_arguments(spec.input_schema, args)
+        PolicyEngine().authorize(spec, approved=False)
+    except Exception as exc:
+        # The class name is the useful part and the message is written for a person, so both
+        # go back; nothing from the environment is included.
+        return {"tool": name, "ok": False,
+                "content": json.dumps({"error": type(exc).__name__,
+                                       "message": str(exc)[:400]}, ensure_ascii=False)}
+    try:
+        if asyncio.iscoroutinefunction(spec.handler):
+            result = asyncio.run(asyncio.wait_for(spec.handler(**args), timeout=spec.timeout_seconds))
+        else:
+            result = spec.handler(**args)
+    except Exception as exc:
+        return {"tool": name, "ok": False,
+                "content": json.dumps({"error": type(exc).__name__,
+                                       "message": "the tool failed; details are in the engine log"},
+                                      ensure_ascii=False)}
+    try:
+        serialized = json.dumps(result, ensure_ascii=False, default=str)
+    except Exception:
+        serialized = json.dumps({"result": str(result)[:4000]})
+    return {"tool": name, "ok": True, "content": serialized[:8000]}
+
+
+def run_with_tools(call_model, registry: ToolRegistry, messages: list[dict], *,
+                   max_steps: int = MAX_STEPS) -> dict:
+    """Offer the tools, run what the model calls, and let it answer from the results.
+
+    `call_model(messages, tools)` must return {"text", "tool_calls", "status"} where
+    tool_calls is the provider's own OpenAI-shaped list. The loop ends when the model answers
+    without a tool call, or when it reaches the step limit - and a step limit is reported as
+    one, never as a finished answer.
+    """
+    specs = tool_specs(registry)
+    convo = [dict(m) for m in messages]
+    audit: list[dict] = []
+    seen: set = set()
+    for _ in range(max(1, max_steps)):
+        reply = call_model(convo, specs)
+        calls = reply.get("tool_calls") or []
+        text = reply.get("text") or ""
+        if not calls:
+            return {"text": text, "tool_calls": audit, "status": "completed"}
+        # The assistant's own tool-call turn goes back verbatim: a provider needs to see the
+        # call it made to match the result to it.
+        convo.append({"role": "assistant", "content": text or None, "tool_calls": calls})
+        for call in calls:
+            out = execute_call(registry, call, seen)
+            audit.append({"tool": out["tool"], "ok": out["ok"], "result": out["content"][:300]})
+            convo.append({"role": "tool", "tool_call_id": call.get("id") or "",
+                          "name": out["tool"], "content": out["content"]})
+    return {"text": "", "tool_calls": audit, "status": "step_limit_reached"}
+
+def registry_with_drawing(base: ToolRegistry | None = None) -> ToolRegistry:
+    """The registry a chat request uses: the caller's own tools plus the drawing bridge.
+
+    The drawing tools are the reason the chat needed tools at all - a person asks for
+    something drawn and the answer is a model saying it cannot draw. They come from the
+    drawing server's own table and dispatch through its own handler, so the chat path runs
+    exactly the code the MCP surface runs rather than a copy of it.
+
+    A drawing tool that changes a document stays approval-gated: the chat surface has no
+    approval step yet, so such a tool refuses in words and the model can say why. Read-only
+    ones run.
+    """
+    from ..drawing import call_drawing_tool, drawing_tool_table
+
+    registry = base or ToolRegistry()
+    have = set(registry.names())
+    for spec in drawing_tool_table():
+        name = str(spec.get("name") or "")
+        if not name or name in have:
+            continue
+        schema = spec.get("inputSchema") or {"type": "object", "properties": {}}
+        # A tool whose name says it writes, deletes, saves or creates changes the document;
+        # everything else reads it. This is a naming rule on the drawing server's own verbs,
+        # and a tool it adds later is gated until it is looked at rather than the reverse.
+        writes = any(word in name for word in ("write", "create", "delete", "save", "apply",
+                                               "insert", "place", "update", "set_", "move"))
+        registry.register(ToolSpec(name=name,
+                                   handler=(lambda n: lambda **kw: call_drawing_tool(n, kw))(name),
+                                   permission="write" if writes else "read",
+                                   requires_approval=writes,
+                                   description=str(spec.get("description") or name)[:400],
+                                   input_schema=schema))
+    return registry

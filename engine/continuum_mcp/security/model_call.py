@@ -80,7 +80,7 @@ class ModelCaller:
     def call(self, *, provider: str, base_url: str, model: str, messages: list,
              api_key: str | None = None, path: str = "/chat/completions",
              extra_headers: dict | None = None, purpose: str = "", keyless: bool = False,
-             max_tokens: int | None = None) -> dict:
+             max_tokens: int | None = None, tools: list | None = None) -> dict:
         import httpx
         headers = {"Content-Type": "application/json"}
         if not keyless:
@@ -92,6 +92,13 @@ class ModelCaller:
         started = time.time()
         status, body, error = None, {}, None
         request_body = {"model": model, "messages": messages, **sampling_for(messages)}
+        # The program's own tools, when the caller has a registry to offer. Omitted entirely
+        # rather than sent empty: a provider that sees "tools": [] may answer as though tools
+        # were available and it chose none, and the tool_calls read below already exists for
+        # the reply that carries one.
+        if tools:
+            request_body["tools"] = tools
+            request_body["tool_choice"] = "auto"
         # One call can need more room than the chat default: a reviewer scoring seven answers, or a
         # judge ranking eight, writes more than a chat turn and was being cut off mid-reply, which
         # then read as a model that would not answer.
