@@ -2388,7 +2388,7 @@ slint::slint! {
                             }
                         }
                         if root.core-history.length == 0 : Text {
-                            text: root.lang == "en" ? "nothing has happened to this model yet" : "مفيش أحداث على النموذج لسه";
+                            text: root.lang == "en" ? "nothing has happened to this model yet" : "مفيش أحداث على الموديل لسه";
                             color: #ffffff7d; font-size: 11px; horizontal-alignment: center;
                         }
                     }

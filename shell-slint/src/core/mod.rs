@@ -1026,7 +1026,7 @@ impl Core {
         if rows.is_empty() {
             rows.push(Row {
                 kind: 1,
-                a: "مفيش قراءات مسجّلة للنموذج ده".to_string(),
+                a: "مفيش قراءات مسجّلة للموديل ده".to_string(),
                 b: String::new(),
                 c: String::new(),
                 tint: 0,
