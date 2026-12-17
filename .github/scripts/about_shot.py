@@ -25,9 +25,16 @@ import time
 
 from PIL import Image, ImageGrab
 
-user32 = ctypes.windll.user32
-gdi32 = ctypes.windll.gdi32
-user32.SetProcessDPIAware()
+# The window calls are Windows-only. They are bound lazily so the self-test - the part that
+# proves this checker fails when it should - can run anywhere, including a machine that is
+# not the runner.
+if hasattr(ctypes, "windll"):
+    user32 = ctypes.windll.user32
+    gdi32 = ctypes.windll.gdi32
+    user32.SetProcessDPIAware()
+else:  # pragma: no cover - the frame itself only ever runs on Windows
+    user32 = None
+    gdi32 = None
 
 PW_RENDERFULLCONTENT = 0x00000002
 
@@ -122,7 +129,7 @@ def ink(image, box, threshold=18):
     colours = region.getcolors(maxcolors=1 << 20) or []
     if not colours:
         return 0.0
-    common = max(colours, key=lambda c: c[0])[0]
+    common = max(colours, key=lambda c: c[0])[1]
     total = region.width * region.height
     different = 0
     for count, colour in colours:
@@ -131,9 +138,115 @@ def ink(image, box, threshold=18):
     return different / total if total else 0.0
 
 
+
+def find_card(image):
+    """The developer card's box, found in the picture rather than assumed.
+
+    The page's background is the most common colour of the window. The card is the largest
+    block in the lower half of the page that is not that colour, so the regions the checks
+    read are derived from where the card actually is.
+    """
+    small = image.convert("RGB").resize((image.width // 4, image.height // 4))
+    colours = small.getcolors(maxcolors=1 << 20) or []
+    background = max(colours, key=lambda c: c[0])[1]
+    w, h = small.size
+    ys = range(int(h * 0.35), h)
+    xs_min, xs_max, ys_min, ys_max = w, 0, h, 0
+    for y in ys:
+        for x in range(w):
+            pixel = small.getpixel((x, y))
+            if sum(abs(a - b) for a, b in zip(pixel, background)) > 12:
+                xs_min = min(xs_min, x); xs_max = max(xs_max, x)
+                ys_min = min(ys_min, y); ys_max = max(ys_max, y)
+    if xs_max <= xs_min or ys_max <= ys_min:
+        raise Failure("no card was found in the lower half of the page")
+    # back to full pixels
+    return (xs_min * 4, ys_min * 4, (xs_max - xs_min + 1) * 4, (ys_max - ys_min + 1) * 4)
+
+
+def control_runs(image, box):
+    """How many separate controls the row carries, told apart by the card showing between them.
+
+    Counting runs of ink does not work: a label inside one wide button produces three or four
+    runs and passes a check for three controls. What a row of three controls has, and one wide
+    control does not, is background between them. So the row is split at columns that match
+    the card's own colour, and the pieces that are not background are counted.
+    """
+    region = image.crop(box)
+    if region.mode != "RGB":
+        region = region.convert("RGB")
+    colours = region.getcolors(maxcolors=1 << 20) or []
+    if not colours:
+        return 0
+    card_colour = max(colours, key=lambda c: c[0])[1]
+    filled = []
+    for x in range(region.width):
+        column_has_ink = False
+        for y in range(region.height):
+            pixel = region.getpixel((x, y))
+            if sum(abs(a - b) for a, b in zip(pixel, card_colour)) > 10:
+                column_has_ink = True
+                break
+        filled.append(column_has_ink)
+    runs = 0
+    gap = 0
+    for filled_here in filled:
+        if filled_here:
+            if gap >= 2 or runs == 0:
+                runs += 1
+            gap = 0
+        else:
+            gap += 1
+    return runs
+
+
+def self_test():
+    """Prove the control check fails when it should, and passes when it should not.
+
+    Two pictures are drawn here and read by the same code the frame uses: three chips with
+    the card showing between them must count as three, and one wide chip carrying a label
+    that would produce several runs of ink must count as one.
+    """
+    from PIL import ImageDraw
+    card = (12, 16, 18)
+    chip = (40, 44, 50)
+    def picture(chips):
+        img = Image.new("RGB", (400, 80), card)
+        draw = ImageDraw.Draw(img)
+        for x0, x1 in chips:
+            draw.rounded_rectangle([x0, 24, x1, 56], radius=8, fill=chip)
+            # a label inside, which is what made the old check count runs of ink
+            for i in range(3):
+                draw.line([x0 + 10 + i * 6, 34, x0 + 10 + i * 6, 46], fill=(230, 235, 245))
+        return img
+    three = control_runs(picture([(20, 100), (110, 190), (200, 280)]), (0, 0, 400, 80))
+    one = control_runs(picture([(20, 280)]), (0, 0, 400, 80))
+    print(f"self-test: three chips count {three}, one wide chip counts {one}")
+    if three != 3:
+        print(f"self-test FAILED: three chips counted {three}", file=sys.stderr)
+        return 1
+    if one >= 3:
+        print(f"self-test FAILED: one wide chip counted {one}, so the check cannot tell them apart", file=sys.stderr)
+        return 1
+    # And the blank check: an empty region must read as empty, or "the page is blank where it
+    # must not be" would never fire.
+    blank = Image.new("RGB", (200, 40), card)
+    if ink(blank, (0, 0, 200, 40)) > 0.0:
+        print("self-test FAILED: an empty region read as ink, so a blank page would pass", file=sys.stderr)
+        return 1
+    with_ink = picture([(20, 100)])
+    if ink(with_ink, (20, 24, 100, 56)) < 0.01:
+        print("self-test FAILED: a region with a label in it read as empty", file=sys.stderr)
+        return 1
+    print("self-test passed: the check tells three controls from one, and ink from nothing")
+    return 0
+
+
 def main():
+    if len(sys.argv) >= 2 and sys.argv[1] == "--self-test":
+        return self_test()
     if len(sys.argv) < 2:
-        print("usage: about_shot.py <exe>", file=sys.stderr)
+        print("usage: about_shot.py <exe> | --self-test", file=sys.stderr)
         return 2
     exe = os.path.abspath(sys.argv[1])
     if not os.path.exists(exe):
@@ -161,19 +274,19 @@ def main():
         window.save(os.path.join(outdir, "about-window.png"))
         ImageGrab.grab().save(os.path.join(outdir, "about-desktop.png"))
 
-        # The card is 360x250, centred, at the bottom of the page; the avatar sits at its
-        # top. The regions are fractions of the window so they hold at any size the page is
-        # drawn at, and each one is where the thing it checks must be.
-        card_w = 360
-        card_h = 250
-        cx = (w - card_w) // 2
-        cy = h - 26 - card_h
+        # The card is found in the picture rather than assumed: the page's own background is
+        # the most common colour of the window, and the largest block in the lower half that
+        # is not that colour is the card. Hard-coded geometry would let a card that moved put
+        # "the name" over the motto and still pass, which is the failure this check exists for.
+        card = find_card(window)
+        print("card box:", card)
+        cx, cy, cw, ch = card
         regions = {
-            "the avatar":   (cx + card_w // 2 - 34, cy + 16, cx + card_w // 2 + 34, cy + 82),
-            "the name":     (cx + 60, cy + 88, cx + card_w - 60, cy + 110),
-            "the school":   (cx + 60, cy + 112, cx + card_w - 60, cy + 128),
-            "the motto":    (cx + 30, cy + 132, cx + card_w - 30, cy + 186),
-            "the controls": (cx + 20, cy + 206, cx + card_w - 20, cy + 238),
+            "the avatar":   (cx + cw // 2 - 34, cy + int(ch * 0.06), cx + cw // 2 + 34, cy + int(ch * 0.30)),
+            "the name":     (cx + int(cw * 0.18), cy + int(ch * 0.33), cx + int(cw * 0.82), cy + int(ch * 0.42)),
+            "the school":   (cx + int(cw * 0.18), cy + int(ch * 0.43), cx + int(cw * 0.82), cy + int(ch * 0.50)),
+            "the motto":    (cx + int(cw * 0.10), cy + int(ch * 0.51), cx + int(cw * 0.90), cy + int(ch * 0.74)),
+            "the controls": (cx + int(cw * 0.06), cy + int(ch * 0.78), cx + int(cw * 0.94), cy + int(ch * 0.95)),
         }
         found = {}
         for name, box in regions.items():
@@ -184,19 +297,12 @@ def main():
         if empty:
             raise Failure("the About page is blank where it must not be: " + ", ".join(empty)
                           + " - the page was drawn, but not the part he said was missing")
-        # The three controls are three separate shapes, so the row must be more than one
-        # run of ink: a single button where three should be is the failure this catches.
-        row = window.crop(regions["the controls"]).convert("L")
-        columns = [any(row.getpixel((x, y)) > 60 for y in range(row.height)) for x in range(row.width)]
-        runs = 0
-        previous = False
-        for filled in columns:
-            if filled and not previous:
-                runs += 1
-            previous = filled
-        print("runs of ink across the control row:", runs)
+        runs = control_runs(window, regions["the controls"])
+        print("separate controls across the row:", runs)
         if runs < 3:
-            raise Failure(f"the control row has {runs} run(s) of ink; the page must carry three controls")
+            raise Failure(f"the control row carries {runs} separate control(s); the page must carry three. "
+                          "Runs of ink from a label inside one wide button do not count: the "
+                          "controls are told apart by the card showing between them.")
     except Failure as error:
         proc.terminate()
         log.close()

@@ -197,13 +197,33 @@ def main() -> int:
             # here rather than assumed from the picture.
             data = env.get("CONTINUUM_DATA_DIR") or os.path.dirname(env.get("PROTO_SESSION", ""))
             journal = os.path.join(data, "core-history.jsonl") if data else ""
-            rows = 0
+            rows = []
             if journal and os.path.exists(journal):
                 with open(journal, "r", encoding="utf-8", errors="replace") as handle:
-                    rows = sum(1 for line in handle if line.strip())
-            print("journal:", journal, "rows:", rows)
-            if rows < 1:
+                    rows = [json.loads(line) for line in handle if line.strip()]
+            print("journal:", journal, "rows:", len(rows))
+            if not rows:
                 raise Failure(f"the page opened {os.path.basename(drawing)} and wrote no row to its journal ({journal}); a journal that draws empty is the failure this frame exists to catch")
+            # A row is not enough: it has to be a row about this drawing, with elements in it.
+            # A journal that records some other file, or a read that found nothing, is the same
+            # defect wearing a green tick.
+            last = rows[-1]
+            named = str(last.get("path") or "")
+            elements = int(last.get("elements") or 0)
+            print("journal row:", named, "elements:", elements)
+            if os.path.basename(drawing) not in named:
+                raise Failure(f"the journal's newest row is about '{named}', not about {os.path.basename(drawing)}")
+            if elements < 1:
+                raise Failure(f"the journal's row for {os.path.basename(drawing)} records {elements} elements")
+            # And the picture: the plan is drawn in the column the rail leaves, and a page that
+            # wrote a journal row while drawing nothing would pass every check above.
+            page = window.crop((0, 0, int(w * 0.72), h)).convert("L")
+            colours = page.getcolors(maxcolors=1 << 20) or []
+            common = max(colours, key=lambda c: c[0])[0]
+            ink = sum(count for count, value in colours if abs(value - common) > 10) / (page.width * page.height)
+            print("ink in the drawing area: %.3f" % ink)
+            if ink < 0.005:
+                raise Failure(f"the drawing area carries {ink:.3%} ink, which is an empty page rather than {os.path.basename(drawing)}")
     except Failure as error:
         proc.terminate()
         log.close()

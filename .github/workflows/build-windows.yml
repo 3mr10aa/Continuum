@@ -313,8 +313,9 @@ jobs:
         # passes here, so the exception below is listed but no longer expected to be taken.
         run: |
           $ErrorActionPreference = 'Stop'
+          # One crate runs. The older interface's tests are not compiled, because the crate
+          # is not built, so the known-failure path it used to carry is not reachable here.
           $known = @(
-            'geom::tests::full_sample_matches_the_python_reference',
             'core::geom::tests::full_sample_matches_the_python_reference'
           )
           $carried = @()
@@ -348,14 +349,13 @@ jobs:
             Write-Warning ("{0}: only the known geometry failure, carrying on: {1}" -f $crate, ($failed -join ', '))
           }
           if ($carried.Count -gt 0) {
-            "rust: the known geometry test failed and the build carries on past it: $($carried -join ', '). 290 triangles against a reference of 288, in code identical to the released tree and older than this build." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            "rust: a known geometry test failed and the build carries on past it: $($carried -join ', '). This is the one exception the step names, and the run says so rather than reporting a clean suite." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           } else {
-            "rust: both crates' test suites passed" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            "rust: the shipped crate's test suite passed (shell-slint; the older crate is not built, so its tests do not run)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           }
           # A PowerShell step ends on the exit code of the last native command it ran, so a
-          # carried failure would still fail the step after every check said to carry on. That
-          # is what the run before this one did: both crates warned and carried, and the step
-          # still exited 101. Reaching here means every failure was accounted for.
+          # carried failure would still fail the step after every check said to carry on.
+          # Reaching here means every failure was accounted for.
           exit 0
 
       - name: CHECK - the frame hooks are in the binary this run photographs
@@ -574,6 +574,15 @@ jobs:
           $app = (Resolve-Path 'package').Path
           $exe = Join-Path $app 'shell\continuum-ui.exe'
           if (-not (Test-Path $exe)) { throw "no shell at $exe to photograph" }
+          # The data folder, set the way the Settings step sets it. Each run: step is its own
+          # PowerShell process, so nothing carries over from an earlier step, and with neither
+          # this nor PROTO_SESSION set the app has no journal path to write to and the page
+          # cannot record the open the frame exists to prove.
+          $data = Join-Path $app 'data'
+          New-Item -ItemType Directory -Force -Path $data | Out-Null
+          $env:CONTINUUM_DATA_DIR         = $data
+          $env:CONTINUUM_API_SESSION_PATH = Join-Path $data 'session.json'
+          $env:CONTINUUM_KEY_STORE_DIR    = Join-Path $data 'secrets'
           Add-Type -AssemblyName System.Windows.Forms
           try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } catch { "Set-DisplayResolution did not run: $($_.Exception.Message)" }
           Start-Sleep -Seconds 3
@@ -627,6 +636,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "pillow did not install" }
           $env:PYTHONUTF8 = '1'
           $env:PYTHONIOENCODING = 'utf-8'
+          # Prove the check fails when it should before trusting it when it passes: two
+          # synthetic pictures, three chips and one wide chip, through the same code the frame
+          # uses. A check that cannot fail is not a check.
+          python .github/scripts/about_shot.py --self-test
+          if ($LASTEXITCODE -ne 0) { throw "the About check's own self-test failed, so its tick would mean nothing (exit $LASTEXITCODE)" }
+          "about: the control check tells three controls from one, proved on two drawn pictures" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           $started = Get-Date
           python .github/scripts/about_shot.py $exe
           if ($LASTEXITCODE -ne 0) { throw "the About frame was not produced, or a region that must carry ink did not (exit $LASTEXITCODE)" }
