@@ -1,4 +1,4 @@
-; Continuum installer - one file, one click, no admin.
+﻿; Continuum installer - one file, one click, no admin.
 ;
 ; Build:  "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=<version> continuum.iss
 ; Input:  ..\package\ assembled by .github/workflows/build-windows.yml

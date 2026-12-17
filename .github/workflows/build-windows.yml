@@ -2187,10 +2187,15 @@ jobs:
           # A prerelease exists for one reason: the update path can be proved against its feed
           # before any installed copy is offered it. The updater reads stable releases, so a
           # prerelease is invisible to everyone until the step after the proof promotes it.
-          $extra = @()
-          if ('${{ inputs.publish_prerelease }}' -eq 'true') { $extra = @('--prerelease') }
-          gh release create $tag --target $env:GITHUB_SHA --title "Continuum $env:CONTINUUM_VERSION - Windows setup" --notes-file out/notes.md @extra `
-            "out/Continuum-Setup-$env:CONTINUUM_VERSION.exe" "out/latest.json" "out/latest.json.sig"
+          # Two explicit forms rather than splatting an empty array into a native command: gh is
+          # not a cmdlet, and a night that has already lost time to one-line assumptions does not
+          # need another.
+          $assets = @("out/Continuum-Setup-$env:CONTINUUM_VERSION.exe", 'out/latest.json', 'out/latest.json.sig')
+          if ('${{ inputs.publish_prerelease }}' -eq 'true') {
+            gh release create $tag --prerelease --target $env:GITHUB_SHA --title "Continuum $env:CONTINUUM_VERSION - Windows setup" --notes-file out/notes.md @assets
+          } else {
+            gh release create $tag --target $env:GITHUB_SHA --title "Continuum $env:CONTINUUM_VERSION - Windows setup" --notes-file out/notes.md @assets
+          }
           if ($LASTEXITCODE -ne 0) { throw "gh release create failed with $LASTEXITCODE" }
           if ('${{ inputs.publish_prerelease }}' -eq 'true') {
             $feed = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/latest.json"
