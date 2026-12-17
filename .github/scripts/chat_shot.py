@@ -171,6 +171,16 @@ def make_default_fixture(workdir):
              "files": [document, recording]},
             {"mine": True, "text": "and the second picture, with an English name",
              "files": [photos[1]]},
+            # A table with one cell that has to wrap: the case he reported on 13 December, where
+            # a long cell's text ran over the row below it. The same fixture is rendered by the
+            # build before this change and the build after it, so the two frames carry the same
+            # words and the difference is the layout, not the content.
+            {"mine": False, "model": "P1/a", "files": [],
+             "text": "| البند | الكمية | ملاحظة |\n"
+                     "|---|---|---|\n"
+                     "| حديد تسليح 12 مم | ١٢٤ | الوصف ده طويل قصدًا، عشان يبان لو النص "
+                     "بيتقطع أو بينزل على الصف اللي تحته في الجدول |\n"
+                     "| أسمنت | ٤٠ | كيس |"},
         ]
     }
 
