@@ -1,12 +1,20 @@
-# Metro front end: the mel check passes
+# Metro front end: the spec passes, the port does not exist yet
 
-Reference package: melcheck (MEL_CHECK.md, SETTINGS.md, five clips, mel_ref/*.npy) and the
-metro_asr package source, which contains the class that generated the references:
-`metro_asr/data/features.py`, `LogMelFeatureExtractor`.
+Two different claims live here and they must not be mixed up.
 
-## Result
+**The numpy spec passes the reference check.** `native/metro/mel.py` reproduces the features
+`metro_asr/data/features.py` produced with torchaudio 2.11.0 on all five clips, under the
+check's 1e-3 bar. Rerun it with one command:
 
-All five clips pass at the check's 1e-3 bar (`mel_compare.py`, float32, per clip):
+    python3 native/metro/references/check_mel.py
+
+**The C++ port does not exist.** Nothing in a build computes mel yet: `native/metro/main.cpp`
+still prints that the mel front end is not in this build, nothing is decoded and no accuracy
+is claimed, and `build-windows.yml` says the same. `check_mel.py --got <dir>` is how the port
+gets checked once it exists, against the port's own output. Until that has happened, no
+accuracy number and no "the front end works" claim is true of anything shipped.
+
+## The result, as printed
 
 | clip | frames | max_abs_diff | mean_abs_diff | p99 |
 | --- | --- | --- | --- | --- |
@@ -16,19 +24,23 @@ All five clips pass at the check's 1e-3 bar (`mel_compare.py`, float32, per clip
 | audio-874e8f97 | 1018 | 0.000077 | 0.000005 | 0.000015 |
 | audio-7ee809aa | 710 | 0.000089 | 0.000007 | 0.000020 |
 
-Stage-by-stage on audio-08315570, against the package's own intermediates: power 5.3e-5,
-log-mel 3.6e-4, normalised 7.8e-5. The bank matches the fingerprint: 257x80, element sum
-2.5582608, DC row all zeros.
+Stage by stage on audio-08315570, against the package's own intermediates: power 5.3e-5,
+log-mel 3.6e-4, normalised 7.8e-5. The filterbank matches the package fingerprint: 257x80,
+element sum 2.5582608, DC row all zeros.
+
+The clips and the reference arrays are committed in `native/metro/references/`, so the check
+does not depend on a Drive link, a sign-in, or a package that came through a chat.
 
 ## What the difference was
 
 Not the filterbank, not the normalisation, not power-vs-magnitude. The window was applied to
-the wrong 400 samples. torch takes the frame as 512 samples from the reflect-padded signal and
-pads the 400-sample window to 512 in the middle, so the window covers offsets 56..456 of the
-frame and the data it weights is `padded[start+56 : start+456]`. The earlier version took
-`padded[start : start+400]` and put the window over those, which shifts the analysed data 56
-samples (3.5 ms) early. On frame 0 of audio-08315570, which is near-silence, that alone changes
-the first mel bin by 41%; across a clip it shows up as mean 0.09 and max 1.0 after normalisation.
+the wrong 400 samples. torch takes the frame as 512 samples of the reflect-padded signal and
+pads the 400-sample window to the middle of the 512, so the window covers offsets 56..456 of
+the frame and the data it weights is `padded[start+56 : start+456]`. The earlier version took
+`padded[start : start+400]` and laid the window over those, which analyses the audio 56
+samples (3.5 ms) early. On the near-silent first frame of audio-08315570 that alone changes
+the first mel bin by 41%; after normalisation over a clip it is the mean 0.09, max 1.0.
 
-`native/metro/mel.py` is the passing implementation, numpy only, and is the spec the C++ port
-follows. Rebuild the references with `mel_compare.py` from the package to re-verify.
+Why it was found at all: the package shipped the three intermediates, so stage 1 could be
+compared with stage 1. With only the final array and a 0.001 bar there were two window
+variants and no way to tell which part was wrong, which is how a fitting exercise starts.
