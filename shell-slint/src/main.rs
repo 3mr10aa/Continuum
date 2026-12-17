@@ -1229,7 +1229,7 @@ slint::slint! {
                 // field sees it, so no newline lands first and then gets sent with the message.
                 // An empty draft does nothing: Enter on nothing is not an empty message.
                 key-pressed(event) => {
-                    if (event.text == "\n" || event.text == "\r") {
+                    if (event.text == "\n") {
                         if (event.modifiers.shift) {
                             // Let the field insert the newline itself. The composer wraps and
                             // grows with its content, so the newline is visible.
@@ -3517,13 +3517,13 @@ fn filter_models(needle: &str) -> Vec<ModelRow> {
         Err(_) => return Vec::new(),
     };
     let needle = needle.trim().to_lowercase();
-    if needle.is_empty() {
-        return store.clone();
-    }
-    store.iter()
-        .filter(|m| m.label.to_lowercase().contains(&needle))
-        .cloned()
-        .collect()
+    // The generated struct is not Clone, so each row is rebuilt from its own fields rather
+    // than cloned out of the store.
+    let keep = |m: &ModelRow| needle.is_empty() || m.label.to_lowercase().contains(&needle);
+    store.iter().filter(|m| keep(m)).map(|m| ModelRow {
+        label: m.label.clone(), sub: m.sub.clone(), provider: m.provider.clone(),
+        model: m.model.clone(), base: m.base.clone(), kind: m.kind.clone(),
+    }).collect()
 }
 
 fn filter_keys(needle: &str, saved_only: bool) -> Vec<KeyRow> {
