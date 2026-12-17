@@ -5845,6 +5845,10 @@ fn main() -> Result<(), slint::PlatformError> {
                 if id.is_empty() {
                     return;
                 }
+                // Cloned inside the closure, not captured by the outer move: this closure is
+                // FnMut, so moving the Weak out of it on the first press is E0507, and a
+                // second press would have had nothing left to move.
+                let reload = ui_for_reload.clone();
                 off(ui_weak.clone(), move || {
                     let line = match http("POST", &format!("/v1/providers/{id}/delete"), Some(&serde_json::json!({}))) {
                         Ok((200, v)) => {
@@ -5862,7 +5866,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     line
                 }, move |ui, line| {
                     ui.set_key_status(line.into());
-                    if let Some(ui2) = ui_for_reload.upgrade() {
+                    if let Some(ui2) = reload.upgrade() {
                         ui2.invoke_keys_filter(ui2.get_key_filter());
                     }
                 });
