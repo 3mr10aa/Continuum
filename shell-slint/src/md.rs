@@ -214,8 +214,12 @@ mod tests {
         match &blocks[1] {
             Block::Table(rows) => {
                 assert_eq!(rows.len(), 3, "the separator is not a row");
-                assert!(rows.iter().all(|r| r.len() == 4), "every row is padded to the widest");
+                // The widest line here carries three cells, so three is what every row is
+                // padded to - the short rows get empty cells, not a ragged edge.
+                assert_eq!(rows.iter().map(|r| r.len()).max(), Some(3), "the widest row is three cells");
+                assert!(rows.iter().all(|r| r.len() == 3), "every row is padded to the widest");
                 assert_eq!(rows[0][0], "a");
+                assert_eq!(rows[1][2], "", "a padded cell is empty, not invented");
             }
             _ => panic!("the middle block is the table"),
         }
