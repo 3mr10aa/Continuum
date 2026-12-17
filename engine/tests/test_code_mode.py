@@ -260,3 +260,119 @@ class ModeChoiceTests(unittest.TestCase):
         self.assertEqual(out["text"], "there are tools")
         self.assertTrue(out["tool_calls"][0]["ok"], out["tool_calls"])
         self.assertIn('"result": 89', out["tool_calls"][0]["result"])
+
+
+class RouteTests(unittest.TestCase):
+    """The route itself, driven end to end, because the surface being right proves nothing.
+
+    A fake provider receives the real request the engine sends, so the two things that matter
+    are read off the wire: how many tools the model was offered, and whether the program it
+    asked for actually ran.
+    """
+
+    PROVIDER = "groq"
+
+    def setUp(self):
+        import tempfile
+        import threading
+        import urllib.error
+        import urllib.request
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        root = Path(self.temp.name)
+        from continuum_mcp.config import settings
+        self._saved = {name: getattr(settings, name)
+                       for name in ("data_dir", "key_store_dir", "run_log_dir", "grants_path",
+                                    "runs_dir", "providers_path", "api_session_path",
+                                    "allow_plaintext_keys")}
+        for name in ("data_dir", "key_store_dir", "run_log_dir", "runs_dir"):
+            setattr(settings, name, root / name)
+            Path(getattr(settings, name)).mkdir(parents=True, exist_ok=True)
+        settings.grants_path = root / "grants.json"
+        settings.api_session_path = root / "session.json"
+        settings.allow_plaintext_keys = True
+
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                outer.seen.append(json.loads(self.rfile.read(length) or b"{}"))
+                body = outer.bodies[min(len(outer.seen), len(outer.bodies)) - 1]
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        self.seen, self.bodies = [], []
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.addCleanup(self.httpd.server_close)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+        from continuum_mcp.server import build_api_server
+        self.server = build_api_server()
+        info = self.server.start()
+        self.base, self.token = info["endpoint"], info["token"]
+        self.addCleanup(self.stop)
+        self.call("POST", f"/v1/providers/{self.PROVIDER}/key", {"key": "fixture_key_not_issued"})
+
+    def stop(self):
+        try:
+            self.server.stop()
+        except Exception:
+            pass
+        from continuum_mcp.config import settings
+        for name, value in self._saved.items():
+            try:
+                setattr(settings, name, value)
+            except Exception:
+                pass
+
+    def call(self, method, path, body=None):
+        import urllib.error
+        import urllib.request
+        headers = {"Authorization": "Bearer " + self.token}
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode()
+            headers["Content-Type"] = "application/json"
+        request = urllib.request.Request(self.base + path, data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                return response.status, response.read().decode()
+        except urllib.error.HTTPError as error:
+            return error.code, error.read().decode()
+
+    def test_the_route_offers_two_tools_runs_the_program_and_says_which_mode(self):
+        program = "hits = search('export')\nresult = hits['total']"
+        self.bodies = [
+            json.dumps({"choices": [{"message": {"content": None, "tool_calls": [
+                {"id": "call_1", "type": "function",
+                 "function": {"name": "tools.run", "arguments": json.dumps({"code": program})}}]}}],
+                "usage": {"total_tokens": 5}}).encode(),
+            json.dumps({"choices": [{"message": {"content": "the catalogue has tools"}}],
+                        "usage": {"total_tokens": 4}}).encode(),
+        ]
+        status, raw = self.call("POST", "/v1/chat", {
+            "model": {"provider": self.PROVIDER, "base_url": f"http://127.0.0.1:{self.httpd.server_address[1]}/v1",
+                      "model": "some-large-model"},
+            "message": "how many tools are there"})
+        self.assertEqual(status, 200, raw)
+        # The first turn is streamed and `stream()` carries no tools yet, so the offer is read
+        # off the follow-up round: the request the tool loop sends once a tool call exists.
+        with_tools = [request for request in self.seen if request.get("tools")]
+        self.assertTrue(with_tools, f"no request carried tools: {len(self.seen)} requests")
+        offered = [spec["function"]["name"] for spec in with_tools[0]["tools"]]
+        self.assertEqual(offered, ["tools.run", "tools.search"],
+                         f"the model was offered {offered}")
+        self.assertIn('"tool_mode": "code"', raw)
+        self.assertIn('"event": "tool_call"', raw)
+        self.assertIn('"tool": "tools.run"', raw)
+        self.assertIn('"ok": true', raw)
+        self.assertIn("the catalogue has tools", raw)
