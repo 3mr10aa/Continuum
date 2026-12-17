@@ -165,6 +165,50 @@ def run_with_tools(call_model, registry: ToolRegistry, messages: list[dict], *,
                           "name": out["tool"], "content": out["content"]})
     return {"text": "", "tool_calls": audit, "status": "step_limit_reached"}
 
+# Which tools go on a chat request. This is a decision, in one place, and it is deliberately
+# not "the registry".
+#
+# Sending the whole registry cost 12,403 characters - about 3,100 tokens - on every message,
+# to describe twenty tools a small local model cannot act on. The target shape is code mode:
+# two tools, one to search the catalogue and one to execute code against it in a sandbox. That
+# is next. Until it exists, this list is the smallest set that lets a model look at what is
+# open, do one real operation, and produce something a person can see, and it is a named list
+# rather than a slice of the registry so the set can shrink to two without touching the loop,
+# the executor or the route.
+CHAT_TOOL_ALLOW = (
+    "dwg.inspect",      # what is open: layers and curve counts, read through the drawing server
+    "model.build",      # the real operation: native elements built from the drawing's curves
+    "drawing.export",   # something the person can look at afterwards
+    "run.status",       # whether the operation worked, in the run's own words
+)
+
+
+def chat_registry(base: ToolRegistry | None = None) -> ToolRegistry:
+    """The registry a chat request actually gets: the allow-list, and nothing else."""
+    full = registry_with_drawing(base)
+    picked = ToolRegistry()
+    for name in CHAT_TOOL_ALLOW:
+        try:
+            picked.register(full.get(name))
+        except Exception:
+            # A tool the drawing server did not offer this build is left out rather than
+            # failing the request; chat_tool_names() reports what was actually offered.
+            continue
+    return picked
+
+
+def chat_tool_names(base: ToolRegistry | None = None) -> list[str]:
+    return chat_registry(base).names()
+
+
+def describe_tools(registry: ToolRegistry) -> str:
+    """One line for the transcript: which tools the model had to work with."""
+    names = registry.names()
+    if not names:
+        return "no tools were offered"
+    return f"{len(names)} tools: " + ", ".join(names)
+
+
 def registry_with_drawing(base: ToolRegistry | None = None) -> ToolRegistry:
     """The registry a chat request uses: the caller's own tools plus the drawing bridge.
 

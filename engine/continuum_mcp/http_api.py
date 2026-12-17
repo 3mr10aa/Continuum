@@ -521,8 +521,8 @@ class ApiApp:
     def chat_tools(self):
         """The registry a chat request offers. None means no tools are wired at all."""
         if self._chat_tools is None:
-            from .agent.chat_tools import registry_with_drawing
-            self._chat_tools = registry_with_drawing()
+            from .agent.chat_tools import chat_registry
+            self._chat_tools = chat_registry()
         return self._chat_tools
 
     def solid(self, body: dict) -> dict:
@@ -1762,6 +1762,12 @@ class ApiServer:
                         # work, and the words arrive at the end of the turn rather than during
                         # it.
                         tools_now = app.chat_tools() if hasattr(app, "chat_tools") else None
+                        if tools_now is not None:
+                            # One line, not a panel: if he asks why the model did not do
+                            # something, the answer is in the transcript rather than in a log.
+                            from .agent.chat_tools import describe_tools
+                            emit("notice", {"tools": tools_now.names(),
+                                            "said": describe_tools(tools_now)})
                         if hasattr(app.model_caller, "stream"):
                             # This branch is dead today and would be the next hole the moment a stream
                             # method exists: an error payload does not raise out of the loop, so the
