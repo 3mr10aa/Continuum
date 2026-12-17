@@ -1,0 +1,112 @@
+name: voice-timings
+
+# Diagnosis only: where the time goes in a transcription, measured by whisper-cli itself.
+# No product build, no installer, no publish. The app starts whisper-cli as a new process
+# for every request and passes -nt -np, so whisper.cpp computes its own load/encode/decode
+# breakdown and throws it away. This runs the same binary on the same clip without those
+# flags and prints what it says, twice per model, plus a resident server for comparison.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  timings:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - name: The runner and the clip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = $env:RUNNER_TEMP
+          $zip = Join-Path $root 'whisper-bin-x64.zip'
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip' -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath (Join-Path $root 'w') -Force
+          $bin = (Get-ChildItem (Join-Path $root 'w') -Recurse -Filter 'whisper-cli.exe' | Select-Object -First 1).Directory.FullName
+          if (-not $bin) { throw 'the release carried no whisper-cli.exe' }
+          Write-Host "cli directory: $bin"
+          Get-ChildItem $bin -Filter '*.exe' | ForEach-Object { Write-Host ("exe: " + $_.Name) }
+          $clip = Join-Path $root 'jfk.wav'
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/ggml-org/whisper.cpp/master/samples/jfk.wav' -OutFile $clip
+          Write-Host ("clip: {0} bytes" -f (Get-Item $clip).Length)
+          Write-Host ("cores: {0}" -f $env:NUMBER_OF_PROCESSORS)
+          "BIN=$bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "CLIP=$clip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "cores: $env:NUMBER_OF_PROCESSORS" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: The shipped model, twice, in its own words
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = $env:RUNNER_TEMP
+          $m = Join-Path $root 'ggml-large-v3-turbo-q5_0.bin'
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin' -OutFile $m
+          Write-Host ("model: {0} bytes" -f (Get-Item $m).Length)
+          $cli = Join-Path $env:BIN 'whisper-cli.exe'
+          foreach ($i in 1..2) {
+            $t0 = Get-Date
+            $out = & $cli -m $m -f $env:CLIP -l en -otxt -of (Join-Path $root "turbo$i") 2>&1
+            $code = $LASTEXITCODE
+            $wall = [math]::Round(((Get-Date) - $t0).TotalMilliseconds)
+            $lines = $out | Where-Object { "$_" -match 'whisper_print_timings|whisper_model_load:.*(MB|ms)' }
+            $lines | ForEach-Object { Write-Host $_ }
+            Write-Host ("turbo run {0}: exit {1}, whole process {2} ms" -f $i, $code, $wall)
+            ("turbo run {0}: exit {1}, whole process {2} ms" -f $i, $code, $wall) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            $lines | ForEach-Object { "$_" } | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
+
+      - name: The small model, twice, in its own words
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = $env:RUNNER_TEMP
+          $m = Join-Path $root 'ggml-small.bin'
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin' -OutFile $m
+          Write-Host ("model: {0} bytes" -f (Get-Item $m).Length)
+          $cli = Join-Path $env:BIN 'whisper-cli.exe'
+          foreach ($i in 1..2) {
+            $t0 = Get-Date
+            $out = & $cli -m $m -f $env:CLIP -l en -otxt -of (Join-Path $root "small$i") 2>&1
+            $code = $LASTEXITCODE
+            $wall = [math]::Round(((Get-Date) - $t0).TotalMilliseconds)
+            $lines = $out | Where-Object { "$_" -match 'whisper_print_timings|whisper_model_load:.*(MB|ms)' }
+            $lines | ForEach-Object { Write-Host $_ }
+            Write-Host ("small run {0}: exit {1}, whole process {2} ms" -f $i, $code, $wall)
+            ("small run {0}: exit {1}, whole process {2} ms" -f $i, $code, $wall) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            $lines | ForEach-Object { "$_" } | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
+
+      - name: The same model kept in memory, two requests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = $env:RUNNER_TEMP
+          $server = Join-Path $env:BIN 'whisper-server.exe'
+          if (-not (Test-Path $server)) {
+            Write-Host 'this release carries no whisper-server.exe, so the resident comparison was not measured'
+            'resident: not measured, the release carries no whisper-server.exe' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            exit 0
+          }
+          $m = Join-Path $root 'ggml-large-v3-turbo-q5_0.bin'
+          $log = Join-Path $root 'server.log'
+          $p = Start-Process -FilePath $server -ArgumentList @('-m', $m, '--host', '127.0.0.1', '--port', '8177') -RedirectStandardError $log -RedirectStandardOutput (Join-Path $root 'server.out') -PassThru
+          try {
+            $up = $false
+            foreach ($n in 1..60) {
+              Start-Sleep -Seconds 2
+              try { $r = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8177/' -TimeoutSec 5; $up = $true; break } catch { }
+              if ($p.HasExited) { break }
+            }
+            if (-not $up) { throw 'the server did not come up' }
+            foreach ($i in 1..2) {
+              $t0 = Get-Date
+              $resp = & curl.exe -s -o (Join-Path $root "srv$i.json") -w '%{http_code}' -F ("file=@" + $env:CLIP) -F 'response_format=json' -F 'language=en' 'http://127.0.0.1:8177/inference'
+              $wall = [math]::Round(((Get-Date) - $t0).TotalMilliseconds)
+              Write-Host ("resident request {0}: http {1}, {2} ms" -f $i, $resp, $wall)
+              ("resident request {0}: http {1}, {2} ms" -f $i, $resp, $wall) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+              if (Test-Path (Join-Path $root "srv$i.json")) { Get-Content (Join-Path $root "srv$i.json") | Write-Host }
+            }
+          } finally {
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+            if (Test-Path $log) { Get-Content $log | Where-Object { $_ -match 'load time|encode time|decode time|total time' } | ForEach-Object { Write-Host $_; "$_" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 } }
+          }
