@@ -175,10 +175,47 @@ jobs:
           if (Test-Path build/signing-key.pem) { throw "the signing key is still on disk" }
 
   # ---------------------------------------------------------------------------------------
+  # A compiler, in a minute, before the long run.
+  #
+  # The only compiler on this branch was the Windows build, so a missing method, a struct
+  # literal short of a field, or a move out of a captured variable cost a full run each time -
+  # five red runs in one afternoon, every one of them caught by rustc in under a minute.
+  # `cargo check` does not link, so it needs no Windows SDK and runs on a Linux runner. It is a
+  # gate, not a build: the Windows job still does everything it did.
+  # ---------------------------------------------------------------------------------------
+  check:
+    needs: signature
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            shell-slint/target
+          key: check-${{ runner.os }}-${{ hashFiles('shell-slint/Cargo.lock') }}
+
+      - name: The shell compiles
+        working-directory: shell-slint
+        run: |
+          set -o pipefail
+          # Both feature sets: the plain one, and the one the frames are built with. A frame hook
+          # behind the feature has broken a build before, and a check that only covers the plain
+          # build would have missed it.
+          cargo check --locked --all-targets 2>&1 | tail -60
+          cargo check --locked --features frames --all-targets 2>&1 | tail -60
+
+  # ---------------------------------------------------------------------------------------
   # The build, the installer, the proof, the release.
   # ---------------------------------------------------------------------------------------
   windows:
-    needs: signature
+    needs: check
     runs-on: windows-latest
     defaults:
       run:
