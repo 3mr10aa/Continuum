@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from continuum_mcp.security import RunLog, PermissionGate, PermissionDenied
-from continuum_mcp.orchestration import ModelSpec, Panel, Arena
+from continuum_mcp.orchestration import ModelSpec, Panel, Arena, PanelSizeError
 
 def labels_in(prompt: str) -> list:
     return [line[4:].strip() for line in prompt.splitlines() if line.startswith("### ")]
@@ -150,6 +150,20 @@ class ArenaTests(unittest.TestCase):
             self.assertIn(f"### Answer {i}", judge_prompt)
         self.assertIn(record["arena"]["judge"]["winner"], {s.name for s in eight})
         self.assertEqual(record["status"], "awaiting_approval")
+
+    def test_the_panel_is_two_to_eight_models_and_nothing_else(self):
+        """His order was that the arena opens up to eight; one card is not a comparison."""
+        def specs(n):
+            return [ModelSpec(f"n{i}", "provider-delta", "http://example.invalid", f"m{i}") for i in range(n)]
+
+        for count in (1, 9):
+            with self.assertRaises(PanelSizeError) as caught:
+                self.arena.run(specs(count), [{"role": "user", "content": "x"}], "wall")
+            self.assertIn("between 2 and 8 models", str(caught.exception), f"{count} models must be refused")
+        two = self.arena.run(specs(2), [{"role": "user", "content": "draw"}], "wall")
+        self.assertEqual(len(two["table"]), 2)
+        self.assertEqual(two["arena"]["calls"], 5, "2 answers + 2 reviews + 1 judge")
+        self.assertEqual(len(two["arena"]["label_maps"]["answers"]), 2)
 
     def test_identical_inputs_to_every_model(self):
         record = self.arena.run(SPECS, [{"role": "user", "content": "draw"}], "wall")

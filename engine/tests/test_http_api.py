@@ -162,6 +162,17 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(len(run["table"]), 8)
         self.assertEqual(run["status"], "awaiting_approval")
 
+    def test_a_panel_of_one_or_nine_is_refused_over_http(self):
+        """The surface the shell calls: eight is the ceiling and one is not a comparison."""
+        self.gate.grant("automation.model_call", user_words="automatic")
+        for count in (1, 9):
+            models = [{"name": f"m{i}", "provider": "p", "base_url": "http://x", "model": f"m{i}"}
+                      for i in range(count)]
+            code, raw = self.req("POST", "/v1/runs", {"request": "x", "models": models, "arena": True})
+            self.assertEqual((code, json.loads(raw)["error"]["code"]), (400, "bad_panel_size"),
+                             f"{count} models must be refused with bad_panel_size")
+            self.assertIn("between 2 and 8 models", json.loads(raw)["error"]["message"])
+
     def test_chat_streams_sse_events(self):
         self.gate.grant("automation.model_call", user_words="automatic")
         code, raw = self.req("POST", "/v1/chat", {"session_id": "s1", "message": "hi",

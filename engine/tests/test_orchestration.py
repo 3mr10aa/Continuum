@@ -108,7 +108,7 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(len(record["arena"]["scores"]), 8)
         self.assertEqual(len(record["arena"]["candidates"]), 8)
         self.assertEqual(record["status"], "awaiting_approval")
-        for count in (0, MAX_ARENA_MODELS + 1):
+        for count in (0, 1, MAX_ARENA_MODELS + 1):
             bad = [ModelSpec(f"n{i}", "provider-delta", "http://example.invalid", f"m{i}") for i in range(count)]
             with self.assertRaises(PanelSizeError):
                 self.panel.arena(bad, [{"role": "user", "content": "x"}], "wall")

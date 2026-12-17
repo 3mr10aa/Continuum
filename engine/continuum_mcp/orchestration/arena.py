@@ -18,12 +18,14 @@ from __future__ import annotations
 import json, random
 from dataclasses import dataclass
 
-# The blinded alphabet is the arena's ceiling, not a coincidence: `_block` and the reviewer labels
-# index into it, so a panel longer than this string used to raise IndexError instead of an honest
-# refusal. One constant is read by both size checks, so the bound and the labels cannot disagree.
+# The arena's size is a product decision, not a property of the label string: eight models is the
+# panel Amr asked for on 2026-12-16, and one card is not a comparison. `_block` and the reviewer
+# labels index into LABELS, which used to stop at H and raise IndexError past it; it carries spare
+# letters so widening the panel again is one number here and nothing else. The checks read these
+# two constants, so the bound and the labels cannot disagree.
 LABELS = "ABCDEFGHIJ"
-MIN_ARENA_MODELS = 1
-MAX_ARENA_MODELS = len(LABELS)
+MIN_ARENA_MODELS = 2
+MAX_ARENA_MODELS = 8
 
 # Room for the two steps that are not a chat turn. A reviewer scores seven answers at once and a
 # judge ranks eight; with the chat default (512 completion tokens) both were cut off mid-reply, and
