@@ -4,7 +4,7 @@
  "rights": "These are the providers' own marks. They are trademarks of their owners, not licensed assets, and no licence is claimed for them.",
  "rendered_by": "each SVG is rasterised to a 64px PNG with the fill forced to white so it reads on this page; the SVG is kept beside it for provenance",
  "counts": {
-  "drawn": 327,
+  "drawn": 325,
   "no_mark": 22,
   "letter_mark": 104
  },
@@ -1473,18 +1473,6 @@
    "ink": 0.664,
    "stored_bytes": 4983
   },
-  "ideogram": {
-   "provider": "ideogram",
-   "display_name": "Ideogram",
-   "ok": true,
-   "asset": "providers/ideogram.png",
-   "svg": "providers/svg/ideogram.svg",
-   "source": "models.dev",
-   "svg_sha256": "4025876b532d087ddecdaac90deef5a48addde8ca14bbdd408970ac395992103",
-   "png_sha256": "2c353288c5718d2644f22fdd748d0022e46067aed63a8d1e49c48b3c03d0e6e8",
-   "ink": 0.722,
-   "stored_bytes": 3270
-  },
   "inception": {
    "provider": "inception",
    "display_name": "Inception",
@@ -2793,18 +2781,6 @@
    "ink": 0.62,
    "stored_bytes": 1282
   },
-  "recraft": {
-   "provider": "recraft",
-   "display_name": "Recraft",
-   "ok": true,
-   "asset": "providers/recraft.png",
-   "svg": "providers/svg/recraft.svg",
-   "source": "models.dev",
-   "svg_sha256": "e4e0c1843c4fd5bfc6550bbddf6ebce3e73e5091f7b7741c08c3dd5bc5a6143c",
-   "png_sha256": "5c05a214a30128f8f42efd875bafd8906046f6eb9679048e98c758b9c7d63549",
-   "ink": 0.655,
-   "stored_bytes": 2760
-  },
   "reflection": {
    "provider": "reflection",
    "display_name": "Reflection",
@@ -3701,9 +3677,10 @@
    "svg": "providers/svg/voyage.svg",
    "source": "models.dev",
    "svg_sha256": "96423656ee32fb76eba43b9030612c997889b056912ddbc9b249f960adb2e333",
-   "png_sha256": "a4594517d8b2dd5f237cd1ab1fce7683346219f36e83b457e43e0c1b693b59e1",
+   "png_sha256": "1d9f9aabd9074286b98fb6acbf3944aa2aa6c88d2681ce08b5d78c210d9e79b8",
    "ink": 0.371,
-   "stored_bytes": 4487
+   "stored_bytes": 4487,
+   "note": "its own icon with the fill forced to white: the file draws in black, which is invisible on this page"
   },
   "vultr": {
    "provider": "vultr",
@@ -3856,10 +3833,11 @@
    "asset": "providers/zeldoc.png",
    "svg": "providers/svg/zeldoc.svg",
    "source": "models.dev",
-   "svg_sha256": "c8beb79fb22b6562585bbce7ef14716b36142e7eb49e049d71d2c2f1e9be524a",
-   "png_sha256": "486d5ecfc49f43b45e78779c83e38265663eeeec8e917cd1c6e0b6e42c27fd3c",
+   "svg_sha256": "ec97a4635c080e7ef1a93f250c2c51e27aca9b96f33e1568257510a4081f2d05",
+   "png_sha256": "ad387235b69affd511f58480d678eda92d12cac5a4bfb70ce65693d41bf515e4",
    "ink": 0.332,
-   "stored_bytes": 2379
+   "stored_bytes": 2379,
+   "note": "its own icon with the fill forced to white: the file draws in black, which is invisible on this page"
   },
   "zenifra": {
    "provider": "zenifra",

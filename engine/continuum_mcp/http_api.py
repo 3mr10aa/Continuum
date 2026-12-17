@@ -592,7 +592,12 @@ class ApiApp:
             stored = self.key_store.load(provider)
         except Exception:
             stored = ""
-        words = _redact(result.get("message") or "", stored)
+        # Two filters, because one is not enough: `_redact` knows the stored key by value and
+        # the token shapes this route can meet, and `security.redaction.redact` is the filter the
+        # rest of the product trusts - it knows ghp_/AIza/xoxb-, a bare 32-hex string, and
+        # "token: value". A provider that echoes one of those in its error body must not put it
+        # on the page or in the run log, so both run on this path.
+        words = _redact(redact(result.get("message") or ""), stored)
         state = self.key_states.record_check(provider, status=result.get("status"),
                                              error_code=result.get("error_code", ""),
                                              latency_ms=result.get("latency_ms"),

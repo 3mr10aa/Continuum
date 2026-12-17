@@ -121,7 +121,10 @@ class CheckMessageTests(unittest.TestCase):
         code, raw = self.req("POST", f"/v1/providers/{self.provider}/check", {})
         self.assertEqual(code, 200, raw)
         self.assertNotIn(SECRET, raw)
-        self.assertIn("***", json.loads(raw)["key_state"]["last_message"])
+        # Either filter may be the one that takes it out: both run on this path now, and the
+        # assertion is that the key is gone and the line says a redaction happened.
+        message = json.loads(raw)["key_state"]["last_message"]
+        self.assertTrue("***" in message or "[REDACTED]" in message, message)
         # The providers list is the other door the same row leaves by.
         _code, providers = self.req("GET", "/v1/providers")
         self.assertNotIn(SECRET, providers)
@@ -132,6 +135,24 @@ class CheckMessageTests(unittest.TestCase):
         line = _redact("Authorization: Bearer abcdef0123456789abcdef was rejected", "")
         self.assertNotIn("abcdef0123456789abcdef", line)
         self.assertIn("rejected", line)
+
+    def test_the_shapes_the_product_redacts_are_redacted_here_too(self):
+        """Six token shapes a provider could echo, and none of them may reach the page.
+
+        The route used to run only the narrow filter, which knows the stored key and the sk-
+        family. These are the shapes security.redaction.redact knows and _redact did not, so
+        both run on this path now.
+        """
+        shapes = ["ghp_" + "a" * 24, "AIza" + "b" * 30, "xoxb-" + "1" * 12,
+                  "c" * 40, "token: hunter2xyz", "sk-live-abcdefghijklmn"]
+        self.save_key()
+        for shape in shapes:
+            self.prober.status = 401
+            self.prober.message = f"the provider said: {shape}"
+            code, raw = self.req("POST", f"/v1/providers/{self.provider}/check", {})
+            self.assertEqual(code, 200, raw)
+            self.assertNotIn(shape, raw, f"{shape[:8]}... reached the response")
+            self.assertIn("[REDACTED]", json.loads(raw)["key_state"]["last_message"])
 
     def test_the_message_is_one_short_line(self):
         self.save_key()

@@ -924,7 +924,9 @@ slint::slint! {
                                     horizontal-alignment: root.is-rtl ? right : left;
                                 }
                                 if b.kind == 1 : GridLayout {
-                                    columns: b.cols;
+                                    // This Slint's GridLayout takes no `columns`: a child's own
+                                    // row and col place it, and the grid is as wide as the
+                                    // highest col it is given.
                                     spacing: 8px;
                                     for c in b.cells : Text {
                                         row: c.row; col: c.col;
