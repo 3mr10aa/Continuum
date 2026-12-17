@@ -2587,7 +2587,9 @@ slint::slint! {
                         x: root.is-rtl
                            ? cards.width - (Math.mod(i, cards.ncols) + 1) * 210px + 10px
                            : Math.mod(i, cards.ncols) * 210px;
-                        y: (i / cards.ncols) * 74px;
+                        // Division is not integer division: without the floor each card in a
+                        // row sat a few pixels lower than the one before it.
+                        y: Math.floor(i / cards.ncols) * 74px;
                         border-radius: 10px;
                         background: card-area.has-hover ? #ffffff12 : #0c1016a8;
                         border-width: 1px; border-color: #ffffff14;
