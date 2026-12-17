@@ -583,6 +583,21 @@ jobs:
           $env:CONTINUUM_DATA_DIR         = $data
           $env:CONTINUUM_API_SESSION_PATH = Join-Path $data 'session.json'
           $env:CONTINUUM_KEY_STORE_DIR    = Join-Path $data 'secrets'
+          $env:CONTINUUM_ALLOW_PLAINTEXT_KEYS = '1'
+          # The engine, because an open is not a local read: the drawing goes through the
+          # engine's own reader. Without it the app logs 'no session at ""' and the open
+          # never happens, which is exactly what the journal check then reports as zero rows.
+          # Hidden and redirected, as launcher.ps1 starts it for a person.
+          $session = Join-Path $data 'session.json'
+          Remove-Item $session -Force -ErrorAction SilentlyContinue
+          $engine = Start-Process -FilePath (Join-Path $app 'py\python.exe') -ArgumentList '-m','continuum_mcp','--api-only' -WorkingDirectory $app `
+            -PassThru -WindowStyle Hidden `
+            -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP 'core-frame-engine.out') `
+            -RedirectStandardError (Join-Path $env:RUNNER_TEMP 'core-frame-engine.err')
+          $deadline = (Get-Date).AddSeconds(120)
+          while (-not (Test-Path $session) -and (Get-Date) -lt $deadline -and -not $engine.HasExited) { Start-Sleep -Seconds 2 }
+          if (-not (Test-Path $session)) { throw "the engine published no session.json, so no drawing can be opened through it" }
+          $env:PROTO_SESSION = $session
           Add-Type -AssemblyName System.Windows.Forms
           try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } catch { "Set-DisplayResolution did not run: $($_.Exception.Message)" }
           Start-Sleep -Seconds 3
@@ -607,6 +622,8 @@ jobs:
           python .github/scripts/core_shot.py $exe plan $plan
           if ($LASTEXITCODE -ne 0) { throw "the sample plan frame was not produced, or the journal it wrote has no row (exit $LASTEXITCODE)" }
           "core: the sample plan opened through PROTO_CORE_PATH and the journal has a row" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if (-not $engine.HasExited) { Stop-Process -Id $engine.Id -Force }
+          Remove-Item $session -Force -ErrorAction SilentlyContinue
           $shots = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'core-*.png' | Where-Object { $_.LastWriteTime -gt $started.AddMinutes(-2) } | Sort-Object LastWriteTime)
           if ($shots.Count -eq 0) { throw 'no Core picture was written' }
           foreach ($s in $shots) {
