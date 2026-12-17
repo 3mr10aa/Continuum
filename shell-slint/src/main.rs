@@ -558,6 +558,8 @@ slint::slint! {
         // never been verified is a fact a person needs before they debug a model.
         in property <string> key-pop-state;
         in property <string> key-pop-detail;
+        // Verified or not, drawn as a dot on the key field rather than as a sentence under it.
+        in property <bool> key-pop-verified;
         in-out property <bool> key-pop-confirm-del;
         // The provider's own mark for the popup, and a search over the models: 1,463 rows with
         // no way in is a wall, not a list.
@@ -2631,20 +2633,6 @@ slint::slint! {
                         text: root.key-pop-name; color: root.ink; font-size: 15px; font-weight: 600;
                         horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                     }
-                    // The provider's own site, in the popup, as a control with a shape.
-                    if root.key-pop-site != "" : Rectangle {
-                        x: 20px; y: 44px; width: min(240px, parent.width - 40px); height: 26px;
-                        border-radius: 13px;
-                        background: site-area.pressed ? #ffffff26 : (site-area.has-hover ? #ffffff1a : #ffffff0a);
-                        border-width: 1px; border-color: site-area.has-hover ? #ffffff3d : #ffffff1f;
-                        Text {
-                            width: parent.width; height: parent.height;
-                            vertical-alignment: center; horizontal-alignment: center;
-                            text: root.lang == "en" ? "Open the provider's site" : "افتح موقع المزوّد";
-                            color: root.ink; font-size: 10.5px;
-                        }
-                        site-area := TouchArea { clicked => { root.open_link(root.key-pop-site); } }
-                    }
                     // The masked fingerprint of the stored key. No copy control: there is
                     // nothing here to copy, and the key itself never comes back.
                     if root.key-pop-fingerprint != "" : Rectangle {
@@ -2680,45 +2668,51 @@ slint::slint! {
                             horizontal-alignment: root.is-rtl ? right : left;
                         }
                         TextInput {
-                            x: 12px; y: 8px; width: parent.width - 24px; height: 18px;
+                            x: 12px; y: 8px; width: parent.width - 40px; height: 18px;
                             text <=> root.key-draft;
                             input-type: password;
                             color: root.ink; font-size: 12px; single-line: true;
                             accepted => { root.keys_save(root.key-sel, root.key-draft); }
                         }
+                        // Verified or not, on the field it describes: a dot, not a sentence.
+                        if root.key-pop-has-key : Rectangle {
+                            x: root.is-rtl ? 14px : parent.width - 24px; y: 14px;
+                            width: 7px; height: 7px; border-radius: 4px;
+                            background: root.key-pop-verified ? #8fd8a2 : #ffffff4d;
+                        }
                     }
                     // The actions: check, save, delete. Delete only where there is something to
                     // delete.
+                    // One primary action: save when there is nothing stored, verify when there
+                    // is. Two equal buttons made the person choose a verb before they had a key.
                     Rectangle {
                         x: root.is-rtl ? parent.width - 102px : 20px;
-                        y: root.key-pop-fingerprint != "" ? 162px : 124px;
+                        y: root.key-pop-fingerprint != "" ? 148px : 110px;
                         width: 82px; height: 28px; border-radius: 14px;
-                        background: chk-area.pressed ? #ffffff26 : (chk-area.has-hover ? #ffffff1a : #ffffff10);
-                        border-width: 1px; border-color: chk-area.has-hover ? #ffffff3d : #ffffff26;
+                        background: pri-area.pressed ? #ffffff26 : (pri-area.has-hover ? #ffffff1a : #ffffff1f);
+                        border-width: 1px; border-color: pri-area.has-hover ? #ffffff3d : #ffffff33;
                         Text {
                             width: parent.width; height: parent.height;
                             vertical-alignment: center; horizontal-alignment: center;
-                            text: root.lang == "en" ? "Check" : "تحقق"; color: root.ink; font-size: 10.5px;
+                            text: root.key-pop-has-key
+                                ? (root.lang == "en" ? "Verify" : "تحقق")
+                                : (root.lang == "en" ? "Save" : "احفظ");
+                            color: root.ink; font-size: 10.5px;
                         }
-                        chk-area := TouchArea { clicked => { root.keys_check(root.key-sel); } }
-                    }
-                    Rectangle {
-                        x: root.is-rtl ? parent.width - 192px : 110px;
-                        y: root.key-pop-fingerprint != "" ? 162px : 124px;
-                        width: 82px; height: 28px; border-radius: 14px;
-                        background: sav-area.pressed ? #ffffff26 : (sav-area.has-hover ? #ffffff1a : #ffffff1f);
-                        border-width: 1px; border-color: sav-area.has-hover ? #ffffff3d : #ffffff33;
-                        Text {
-                            width: parent.width; height: parent.height;
-                            vertical-alignment: center; horizontal-alignment: center;
-                            text: root.lang == "en" ? "Save" : "احفظ"; color: root.ink; font-size: 10.5px;
+                        pri-area := TouchArea {
+                            clicked => {
+                                if (root.key-pop-has-key && root.key-draft == "") {
+                                    root.keys_check(root.key-sel);
+                                } else {
+                                    root.keys_save(root.key-sel, root.key-draft);
+                                }
+                            }
                         }
-                        sav-area := TouchArea { clicked => { root.keys_save(root.key-sel, root.key-draft); } }
                     }
                     if root.key-pop-has-key : Rectangle {
-                        x: root.is-rtl ? parent.width - 282px : 200px;
-                        y: root.key-pop-fingerprint != "" ? 162px : 124px;
-                        width: 82px; height: 28px; border-radius: 14px;
+                        x: root.is-rtl ? parent.width - 182px : 110px;
+                        y: root.key-pop-fingerprint != "" ? 148px : 110px;
+                        width: 72px; height: 28px; border-radius: 14px;
                         background: dls-area.pressed ? #e08b8b2e : (dls-area.has-hover ? #e08b8b1f : #ffffff08);
                         border-width: 1px; border-color: dls-area.has-hover ? #e08b8b80 : #ffffff1f;
                         Text {
@@ -2728,28 +2722,20 @@ slint::slint! {
                         }
                         dls-area := TouchArea { clicked => { root.key-pop-confirm-del = true; } }
                     }
-                    // What the engine recorded about this key, then what it said last. A key
-                    // that has never been verified is a fact a person needs before they debug
-                    // why a model is not answering.
-                    if root.key-pop-state != "" : Text {
-                        x: 20px; y: root.key-pop-fingerprint != "" ? 198px : 160px;
-                        width: parent.width - 40px;
-                        text: (root.lang == "en" ? "state: " : "الحالة: ") + root.key-pop-state;
-                        color: root.dim; font-size: 10px;
-                        horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
-                    }
-                    Text {
-                        x: 20px; y: root.key-pop-fingerprint != "" ? 214px : 176px;
-                        width: parent.width - 40px; height: 32px;
-                        text: root.key-pop-detail != "" ? root.key-pop-detail : root.key-status;
-                        color: root.dim; font-size: 10.5px;
+                    // The engine's own last words, and only when it said something: a stored
+                    // key that has never been checked is shown by its fingerprint, not by a
+                    // sentence underneath it.
+                    if root.key-status != "" : Text {
+                        x: 20px; y: root.key-pop-fingerprint != "" ? 200px : 162px;
+                        width: parent.width - 40px; height: 30px;
+                        text: root.key-status; color: root.dim; font-size: 10.5px;
                         horizontal-alignment: root.is-rtl ? right : left;
                         vertical-alignment: top; wrap: word-wrap;
                     }
                     // Deleting asks once, here, naming the provider and saying it is permanent -
                     // not a dialog on top of a dialog.
                     if root.key-pop-confirm-del : Rectangle {
-                        x: 20px; y: root.key-pop-fingerprint != "" ? 248px : 210px;
+                        x: 20px; y: root.key-pop-fingerprint != "" ? 236px : 198px;
                         width: parent.width - 40px; height: 34px; border-radius: 10px;
                         background: #e08b8b1f; border-width: 1px; border-color: #e08b8b80;
                         Text {
@@ -2786,15 +2772,17 @@ slint::slint! {
                     }
                     // The models this provider lists, where a list exists. A provider with a
                     // count and no list says so rather than opening onto nothing.
-                    Text {
-                        x: 20px; y: root.key-pop-fingerprint != "" ? 232px : 194px;
+                    // The count and the master tick, in one line: the count is doing work here
+                    // rather than sitting in a row of its own.
+                    if root.key-models-status != "" : Text {
+                        x: 20px; y: root.key-pop-fingerprint != "" ? 220px : 182px;
                         width: parent.width - 40px;
                         text: root.key-models-status; color: root.dim; font-size: 10.5px;
                         horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                     }
                     // A search over the models, because 1,463 rows with no way in is a wall.
                     Rectangle {
-                        x: 20px; y: root.key-pop-fingerprint != "" ? 250px : 212px;
+                        x: 20px; y: root.key-pop-fingerprint != "" ? 238px : 200px;
                         width: parent.width - 40px; height: 28px; border-radius: 8px;
                         background: #0b0f15f2; border-width: 1px; border-color: #ffffff26;
                         if root.key-model-filter == "" : Text {
@@ -2811,8 +2799,8 @@ slint::slint! {
                         }
                     }
                     ScrollView {
-                        x: 20px; y: root.key-pop-fingerprint != "" ? 284px : 246px;
-                        width: parent.width - 40px; height: parent.height - (root.key-pop-fingerprint != "" ? 316px : 278px);
+                        x: 20px; y: root.key-pop-fingerprint != "" ? 272px : 234px;
+                        width: parent.width - 40px; height: parent.height - (root.key-pop-fingerprint != "" ? 304px : 266px);
                         VerticalLayout {
                             spacing: 2px;
                             width: parent.width;
@@ -5979,6 +5967,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     let mark = provider_mark(&ui.get_key_sel());
                     ui.set_key_pop_mark(mark.unwrap_or_default());
                     ui.set_key_model_filter("".into());
+                    ui.set_key_pop_verified(matches!(state.as_str(), "verified" | "key_authenticated"));
                     ui.set_key_pop_state(state.into());
                     ui.set_key_pop_detail(detail.into());
                     ui.set_key_pop_confirm_del(false);
