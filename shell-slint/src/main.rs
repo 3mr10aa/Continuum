@@ -901,17 +901,21 @@ slint::slint! {
                         if !m.mine : VerticalLayout {
                             spacing: 2px;
                             alignment: start;
-                            for r in m.rows : HorizontalLayout {
+                            // A row of a table is a grid of its own: a grid row takes the
+                            // height of its tallest cell, which is the rule a table needs and
+                            // which a horizontal layout does not give - there the row kept the
+                            // height of its first cell and a long cell's text ran over the row
+                            // below it. The cells keep an equal share of the row's width, so a
+                            // column's edge still falls where the next one starts and the
+                            // columns line up between rows.
+                            for r in m.rows : GridLayout {
+                                columns: r.cells.length;
+                                spacing: 4px;
                                 for c in r.cells : Text {
                                     text: c.text; color: root.ink; font-size: 13px;
-                                    wrap: word-wrap; horizontal-alignment: root.is-rtl ? right : left;
-                                    // A column's edge is where the next one starts, so
-                                    // the cell is given an equal share of the row rather
-                                    // than its own text width plus a share of the rest.
-                                    // With the old stretch the header's cells - longer
-                                    // words - were wider than the numbers under them, and
-                                    // the columns did not line up between rows.
-                                    width: (root.width - 244px) / r.cells.length;
+                                    wrap: word-wrap; vertical-alignment: top;
+                                    horizontal-alignment: root.is-rtl ? right : left;
+                                    width: (root.width - 244px - 4px * (r.cells.length - 1)) / r.cells.length;
                                 }
                             }
                         }
