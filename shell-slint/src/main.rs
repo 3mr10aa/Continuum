@@ -573,6 +573,10 @@ slint::slint! {
         callback keys_models_load(string);
         callback key_pick_model(string, string, string, string);
         in property <[LogRow]> logs;
+        // One sentence about the old shell's keys, when there was anything to say: kept apart
+        // from the log rows because the page reloads those from the engine's files and would
+        // replace it.
+        in property <string> migrate-note;
         in property <string> log-status;
         callback keys_save(string, string);
         callback keys_check(string);
@@ -2451,6 +2455,11 @@ slint::slint! {
             Text {
                 x: root.col-x; y: 52px; width: root.col-w;
                 text: root.log-status; color: root.dim; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left;
+            }
+            if root.migrate-note != "" : Text {
+                x: root.col-x; y: 68px; width: root.col-w;
+                text: root.migrate-note; color: root.ink; font-size: 11px;
+                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
             }
             // One control for the whole log: the text the page is holding, at once.
             Rectangle {
@@ -6377,6 +6386,22 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_weak = ui.as_weak();
         let log_rows: std::rc::Rc<slint::VecModel<LogRow>> = std::rc::Rc::new(slint::VecModel::default());
         ui.set_logs(log_rows.clone().into());
+        // The old shell's keys, moved before anything else touches the store: a worker, because
+        // it is a file read and three engine calls, and the page must open without waiting.
+        {
+            let ui_weak = ui.as_weak();
+            std::thread::spawn(move || {
+                if let Some(sentence) = migrate_legacy_keys() {
+                    println!("LEGACY KEYS: {sentence}");
+                    let ui_weak = ui_weak.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = ui_weak.upgrade() {
+                            ui.set_migrate_note(sentence.into());
+                        }
+                    });
+                }
+            });
+        }
         // The log is read from the engine on a thread of its own: opening the page never
         // waits on the engine, and a slow engine shows an empty page for a moment instead
         // of a window that has stopped answering.
@@ -8765,6 +8790,169 @@ fn fixed_model_rows() -> Vec<ModelRow> {
                           "Keyless providers first, then the local one").into(),
                    provider: "".into(), model: "".into(), base: "".into(), kind: "default".into() },
     ]
+}
+
+// ---- the old shell's keys, moved into the engine's store, once ----
+//
+// The 0.3 shell kept every provider key in one DPAPI-sealed JSON map of provider id to key.
+// The new shell keeps them in the engine's store and never reads that file, so an upgrade
+// leaves the only copy of his keys on disk and an empty store. This moves them: POST each key,
+// READ the provider back to confirm it is there, and only when every key reads back does the
+// file go. A POST that returns 200 is not proof - the read-back is.
+
+/// Where the previous shell kept its file. It built the path from its own prefs file, so these
+/// are the shapes that produces, plus the two the installer lane's check names.
+fn legacy_key_files() -> Vec<std::path::PathBuf> {
+    let mut out: Vec<std::path::PathBuf> = Vec::new();
+    let prefs = prefs_path();
+    if let Some(dir) = prefs.parent() {
+        if !dir.as_os_str().is_empty() {
+            out.push(dir.join("data").join("keys.bin"));
+            out.push(dir.join("keys.bin"));
+        }
+    }
+    if let Ok(base) = std::env::var("LOCALAPPDATA") {
+        let root = std::path::Path::new(&base).join("Continuum");
+        out.push(root.join("data").join("keys.bin"));
+        out.push(root.join("data").join("data").join("keys.bin"));
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+#[cfg(windows)]
+mod dpapi_unseal {
+    use std::ffi::c_void;
+    #[repr(C)]
+    struct DataBlob {
+        cb: u32,
+        pb: *mut u8,
+    }
+    #[link(name = "crypt32")]
+    extern "system" {
+        fn CryptUnprotectData(
+            data: *const DataBlob,
+            description: *mut *mut u16,
+            entropy: *const DataBlob,
+            reserved: *mut c_void,
+            prompt: *mut c_void,
+            flags: u32,
+            out: *mut DataBlob,
+        ) -> i32;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LocalFree(mem: *mut c_void) -> *mut c_void;
+    }
+    pub fn unprotect(sealed: &[u8]) -> Option<Vec<u8>> {
+        let mut input = sealed.to_vec();
+        let blob = DataBlob { cb: input.len() as u32, pb: input.as_mut_ptr() };
+        let mut out = DataBlob { cb: 0, pb: std::ptr::null_mut() };
+        let ok = unsafe {
+            CryptUnprotectData(&blob, std::ptr::null_mut(), std::ptr::null(), std::ptr::null_mut(),
+                               std::ptr::null_mut(), 0, &mut out)
+        };
+        if ok == 0 || out.pb.is_null() {
+            return None;
+        }
+        let body = unsafe { std::slice::from_raw_parts(out.pb, out.cb as usize).to_vec() };
+        unsafe { LocalFree(out.pb as *mut c_void) };
+        Some(body)
+    }
+}
+
+#[cfg(not(windows))]
+mod dpapi_unseal {
+    pub fn unprotect(_sealed: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+}
+
+/// The old file's map, or why it will not open. A file sealed by another Windows user stays
+/// shut and is reported as such: the person is asked for the key again instead of losing it.
+fn legacy_map(path: &std::path::Path) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let raw = std::fs::read(path).map_err(|e| e.to_string())?;
+    let body = dpapi_unseal::unprotect(&raw).or_else(|| {
+        // The engine's own switch, so a harness can plant a plain file and prove this path on a
+        // machine with no Windows account to seal one with. A shipped build never sets it.
+        if std::env::var("CONTINUUM_ALLOW_PLAINTEXT_KEYS").is_ok() { Some(raw.clone()) } else { None }
+    }).ok_or_else(|| tr("الملف مش بيتفتح بالحساب ده", "the file will not open for this user"))?;
+    serde_json::from_slice(&body).map_err(|e| e.to_string())
+}
+
+/// Which providers hold a key in the engine's store right now.
+fn providers_with_keys() -> Result<std::collections::HashMap<String, bool>, String> {
+    let (code, v) = http("GET", "/v1/providers", None)?;
+    if code != 200 {
+        return Err(format!("{code}"));
+    }
+    let mut out = std::collections::HashMap::new();
+    if let Some(rows) = v.as_ref().and_then(|x| x.get("providers")).and_then(|x| x.as_array()) {
+        for p in rows {
+            let id = p.get("id").and_then(|x| x.as_str()).unwrap_or("");
+            if id.is_empty() {
+                continue;
+            }
+            out.insert(id.to_string(), p.get("has_key").and_then(|x| x.as_bool()).unwrap_or(false));
+        }
+    }
+    Ok(out)
+}
+
+/// One sentence for the log page, and the file's fate. Ok(n) means n keys moved and the file is
+/// gone; Err(sentence) means the file is still there and says why.
+fn migrate_one_legacy_file(path: &std::path::Path) -> Result<usize, String> {
+    let map = legacy_map(path)?;
+    if map.is_empty() {
+        return Err(tr("الملف فاضي", "the file holds no keys"));
+    }
+    let before = providers_with_keys()?;
+    let mut moved = 0usize;
+    let mut kept_new = 0usize;
+    let mut failed: Vec<String> = Vec::new();
+    for (id, key) in map.iter() {
+        // A key already in the new store wins: he may have re-entered it in this build, and the
+        // older sealed copy must not overwrite what he typed.
+        if before.get(id).copied().unwrap_or(false) {
+            kept_new += 1;
+            continue;
+        }
+        match http("POST", &format!("/v1/providers/{id}/key"), Some(&serde_json::json!({ "key": key }))) {
+            Ok((200, _)) => moved += 1,
+            _ => failed.push(id.clone()),
+        }
+    }
+    // The read-back. A POST that answered 200 is a claim; this is the proof.
+    let after = providers_with_keys()?;
+    let missing: Vec<String> = map.keys()
+        .filter(|id| !after.get(*id).copied().unwrap_or(false))
+        .cloned()
+        .collect();
+    if !missing.is_empty() {
+        return Err(trf(
+            format!("مش اتنقلت {} مفتاح: {}", missing.len(), missing.join(", ")),
+            format!("{} keys did not arrive: {}", missing.len(), missing.join(", "))));
+    }
+    std::fs::remove_file(path).map_err(|e| e.to_string())?;
+    println!("LEGACY KEYS {}: moved {moved}, already in the new store {kept_new}, file removed", path.display());
+    Ok(moved + kept_new)
+}
+
+/// Every candidate file, in order. The first one that opens decides; the rest are left alone.
+fn migrate_legacy_keys() -> Option<String> {
+    for path in legacy_key_files() {
+        if !path.exists() {
+            continue;
+        }
+        return Some(match migrate_one_legacy_file(&path) {
+            Ok(n) => trf(format!("مفاتيح النسخة القديمة اتنقلت ({n}) والملف اتشال"),
+                         format!("the old shell's keys moved over ({n}) and its file removed")),
+            Err(why) => trf(format!("ملف المفاتيح القديم لسه مكانه: {why}"),
+                            format!("the old key file is still there: {why}")),
+        });
+    }
+    None
 }
 
 fn provider_models() -> Vec<ModelRow> {

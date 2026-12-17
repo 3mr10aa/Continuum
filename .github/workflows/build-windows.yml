@@ -2297,8 +2297,14 @@ jobs:
           # path with its file name replaced by "data", joined with keys.bin.
           $shellKeys = Join-Path $dir 'data\data\keys.bin'
           New-Item -ItemType Directory -Force -Path (Split-Path -Parent $shellKeys) | Out-Null
-          [System.IO.File]::WriteAllBytes($shellKeys, [byte[]](1..64))
-          Write-Host "upgrade: planted the old shell's sealed key file at $shellKeys"
+          # The map the old shell kept: provider id to key. Sealed with DPAPI on a real machine;
+          # this harness runs with CONTINUUM_ALLOW_PLAINTEXT_KEYS set (above), which is the
+          # switch the shell documents for exactly this - a runner has no Windows account to seal
+          # one with, and a shipped build never sets it. Everything after the unseal is the real
+          # code path, and the unseal itself is the one half this cannot prove.
+          $legacy = [ordered]@{ groq = 'planted-legacy-groq-key'; openai = 'planted-legacy-openai-key' }
+          [System.IO.File]::WriteAllText($shellKeys, ($legacy | ConvertTo-Json -Compress), [System.Text.UTF8Encoding]::new($false))
+          Write-Host "upgrade: planted the old shell's key file at $shellKeys with $($legacy.Count) keys"
           Write-Host 'upgrade: the app data folder before the update:'
           foreach ($f in @(Get-ChildItem (Join-Path $dir 'data') -Recurse -File -Force)) {
             Write-Host ("  before: {0} ({1} bytes)" -f $f.FullName.Substring($dir.Length + 1), $f.Length)
@@ -2413,6 +2419,23 @@ jobs:
           }
           if (Test-Path $shellKeys) { throw "the old shell's sealed key file is still there after the update: $shellKeys" }
           Write-Host "upgrade: the old shell's sealed key file is gone ($shellKeys)"
+          # Both halves, and neither alone: a delete with no read-back can lose the keys, and a
+          # read-back with no delete leaves key material on the disk for the life of the install.
+          $newSession = Join-Path $dir 'data\session.json'
+          if (-not (Test-Path $newSession)) { throw "no session file after the update at $newSession, so the key store cannot be read back" }
+          $ns = Get-Content $newSession -Raw | ConvertFrom-Json
+          $nhdr = @{ Authorization = "Bearer $($ns.token)" }
+          $live = Invoke-RestMethod -Uri "$($ns.endpoint)/v1/providers" -Headers $nhdr -TimeoutSec 60
+          $rows = @($live.providers)
+          $missing = @()
+          foreach ($id in @($legacy.Keys)) {
+            $row = $rows | Where-Object { $_.id -eq $id } | Select-Object -First 1
+            if (-not $row -or -not $row.has_key) { $missing += $id }
+          }
+          if ($missing.Count -gt 0) {
+            throw ("the old key file was removed but the engine's store does not hold: {0}" -f ($missing -join ', '))
+          }
+          Write-Host ("upgrade: the migrated keys are in the engine's store, read back through /v1/providers: {0}" -f ($legacy.Keys -join ', '))
           $secrets = Join-Path $dir 'data\secrets'
           if (Test-Path $secrets) {
             Write-Host ("upgrade: the engine's own key store is still there: {0} file(s)" -f @(Get-ChildItem $secrets -Recurse -File -Force).Count)
