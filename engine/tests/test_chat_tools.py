@@ -75,3 +75,14 @@ def test_the_step_limit_is_reported_as_a_limit_not_an_answer():
 
     out = run_with_tools(call_model, _registry([]), [{"role": "user", "content": "go"}], max_steps=3)
     assert out["status"] == "step_limit_reached" and out["text"] == ""
+
+
+def test_a_tool_that_refuses_is_not_logged_as_a_success():
+    """The drawing bridge answers its own failures as data, so ok must read the result."""
+    from continuum_mcp.agent.registry import ToolRegistry, ToolSpec
+
+    reg = ToolRegistry()
+    reg.register(ToolSpec("refuses", lambda: {"status": "failed", "code": "NO_RUN"}, "read",
+                          input_schema={"type": "object", "properties": {}}))
+    out = execute_call(reg, {"function": {"name": "refuses", "arguments": "{}"}})
+    assert out["ok"] is False and "NO_RUN" in out["content"]

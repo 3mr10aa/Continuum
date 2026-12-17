@@ -103,7 +103,15 @@ def execute_call(registry: ToolRegistry, call: dict, seen: set | None = None) ->
         serialized = json.dumps(result, ensure_ascii=False, default=str)
     except Exception:
         serialized = json.dumps({"result": str(result)[:4000]})
-    return {"tool": name, "ok": True, "content": serialized[:8000]}
+    # A tool that answers with its own failure has not succeeded, and the log must not say it
+    # did. The drawing bridge, for one, answers {"status": "failed", "code": "NO_RUN"} rather
+    # than raising, and a run log that called that ok would hide a real refusal.
+    ok = True
+    if isinstance(result, dict):
+        status = str(result.get("status") or "").lower()
+        if status in ("failed", "error", "refused", "denied") or result.get("error"):
+            ok = False
+    return {"tool": name, "ok": ok, "content": serialized[:8000]}
 
 
 def run_with_tools(call_model, registry: ToolRegistry, messages: list[dict], *,
