@@ -2582,9 +2582,9 @@ slint::slint! {
                         // In Arabic the first card is on the reading edge and a row that is not
                         // full hangs off the same edge: the slot is counted from the right.
                         x: root.is-rtl
-                           ? self.width - (Math.mod(i, self.ncols) + 1) * 210px + 10px
-                           : Math.mod(i, self.ncols) * 210px;
-                        y: (i / self.ncols) * 74px;
+                           ? cards.width - (Math.mod(i, cards.ncols) + 1) * 210px + 10px
+                           : Math.mod(i, cards.ncols) * 210px;
+                        y: (i / cards.ncols) * 74px;
                         border-radius: 10px;
                         background: card-area.has-hover ? #ffffff12 : #0c1016a8;
                         border-width: 1px; border-color: #ffffff14;
