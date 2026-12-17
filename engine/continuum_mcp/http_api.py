@@ -1506,7 +1506,15 @@ class ApiServer:
                     if local is not None and local.artifacts_ready() and not picture:
                         model = {"provider": LOCAL_PROVIDER_ID, "model": local.model_id,
                                  "keyless": True, "why": "the local model on this machine"}
-                        app.run_log.append({"event": "local_model_defaulted", "model": local.model_id})
+                        # One plain line, because this is the line someone opens the log to
+                        # find: a 0.6B answering a question a bigger model would have answered
+                        # is not a fallback and not a failure, it is the default order, and a
+                        # log that says `local_model_defaulted` and nothing else makes a reader
+                        # go looking for a bug that is not there.
+                        app.run_log.append({"event": "local_model_defaulted", "model": local.model_id,
+                                            "said": "the local model answered because its files are on "
+                                                    "this machine; no provider was consulted and no key "
+                                                    "was spent"})
                     if not model:
                         model = routed_model(app, body) or auto_model(app)
                     if not model and local is not None and not picture:
@@ -1522,7 +1530,9 @@ class ApiServer:
                                  "why": "no key has been verified, so the local model on this machine answers"}
                         app.run_log.append({"event": "local_model_selected",
                                             "model": local.model_id,
-                                            "why": "no verified key"})
+                                            "why": "no verified key",
+                                            "said": "the local model answered because no stored key has "
+                                                    "been verified yet, so no provider was tried"})
                     if not model and picture:
                         return self._fail(
                             503, "no_vision_model",
@@ -1544,7 +1554,8 @@ class ApiServer:
                             "spend it blind. Verify one key on the Keys screen, then send again.",
                             extra={"configured": configured})
                     app.run_log.append({"event": "model_chosen", "provider": model["provider"],
-                                        "model": model["model"], "why": model["why"]})
+                                        "model": model["model"], "why": model["why"],
+                                        "said": f"{model['provider']} answered {model['model']}: {model['why']}"})
                     app.collector.record("model_chosen",
                                          {"provider": model["provider"], "model": model["model"],
                                           "why": model["why"]},
