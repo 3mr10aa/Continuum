@@ -32,7 +32,12 @@ param(
   [string]$ManifestFile = '',
   [switch]$Force,
   [switch]$Quiet,
-  [string]$Feed = 'https://github.com/3mr10aa/Continuum/releases/latest/download/latest.json',
+  # Empty by default, and resolved from the release list below. GitHub's /releases/latest/
+  # excludes prereleases by definition, and every build this project cuts is a prerelease, so
+  # a default pointing there made the check report "up to date" while a newer build existed -
+  # it never saw the release it should have compared against. -Feed still overrides, which is
+  # what the proof steps and any by-hand run use.
+  [string]$Feed = '',
   [int]$Timeout = 900
 )
 
@@ -266,6 +271,44 @@ function Get-InstalledVersion([string]$dir) {
   return Get-Version ((Get-Content $f -Raw).Trim())
 }
 
+# The feed to read, found from the release list rather than from /releases/latest/.
+#
+# The list carries every release, prereleases included; /releases/latest/ carries only stable
+# ones. This project ships prereleases, so the second URL answered with nothing to compare
+# against and the check called the installed build current. The newest non-draft release wins,
+# by its tag as a version, and the feed is that release's own latest.json asset. Nothing about
+# trust moves: the feed is still verified against the key inside the app before anything is
+# downloaded, so a feed from anywhere else still fails.
+function Resolve-FeedUrl {
+  $api = 'https://api.github.com/repos/3mr10aa/Continuum/releases?per_page=40'
+  $headers = @{ 'User-Agent' = 'Continuum-update'; 'Accept' = 'application/vnd.github+json' }
+  $rels = $null
+  try {
+    $rels = Invoke-RestMethod -Uri $api -Headers $headers -TimeoutSec 30
+  } catch {
+    Write-Note ("update: could not read the release list ({0}); falling back to the latest stable feed" -f $_.Exception.Message)
+    return 'https://github.com/3mr10aa/Continuum/releases/latest/download/latest.json'
+  }
+  $best = $null
+  $bestVersion = $null
+  foreach ($rel in @($rels)) {
+    if ($rel.draft) { continue }
+    if ($rel.tag_name -notmatch '^v(\d+)\.(\d+)\.(\d+)$') { continue }
+    $v = [version]$rel.tag_name.Substring(1)
+    if ($null -eq $bestVersion -or $v -gt $bestVersion) { $bestVersion = $v; $best = $rel }
+  }
+  if (-not $best) {
+    Write-Note 'update: the release list carries no versioned release; falling back to the latest stable feed'
+    return 'https://github.com/3mr10aa/Continuum/releases/latest/download/latest.json'
+  }
+  $asset = @($best.assets) | Where-Object { $_.name -eq 'latest.json' } | Select-Object -First 1
+  if (-not $asset) {
+    throw ("the newest release {0} carries no latest.json, so there is no feed to read" -f $best.tag_name)
+  }
+  Write-Note ("update: newest release is {0}{1}" -f $best.tag_name, $(if ($best.prerelease) { ' (prerelease)' } else { '' }))
+  return $asset.browser_download_url
+}
+
 function Read-Feed([byte[]]$bytes) {
   $text = [System.Text.Encoding]::UTF8.GetString($bytes)
   try { return ($text | ConvertFrom-Json) } catch { throw "the feed is not JSON: $($_.Exception.Message)" }
@@ -319,6 +362,7 @@ try {
     $feedBytes = [System.IO.File]::ReadAllBytes((Resolve-Path $ManifestFile).Path)
     $sigBytes = [System.IO.File]::ReadAllBytes((Resolve-Path "${ManifestFile}.sig").Path)
   } else {
+    if (-not $Feed) { $Feed = Resolve-FeedUrl }
     Write-Note "update: feed $Feed"
     $feedBytes = Get-RemoteBytes $Feed 20
     $sigUrl = "${Feed}.sig"
