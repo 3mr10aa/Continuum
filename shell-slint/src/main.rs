@@ -431,6 +431,10 @@ slint::slint! {
         callback core_row_pick(int);
         callback core_fit();
         callback core_solid_make();
+        // The zoom slider's own value, 0 far to 1 close, and the call that applies it. The
+        // wheel is unchanged; this is the same zoom for a person with no wheel.
+        in-out property <float> core-zoom: 0.5;
+        callback core_zoom_set(float);
         in property <string> core-def-key;
         in property <[CoreChip]> core-kind-chips;
         in property <string> core-def-kind;
@@ -670,9 +674,14 @@ slint::slint! {
                     border-radius: 10px;
                     // every entry here opens a screen; there are no labels left
                     background: root.screen == tab.screen ? #ffffff1f : transparent;
+                    // The word starts after the mark, on whichever side the mark took. It used
+                    // to start at 9px in both directions while the mark was at 9px on the left
+                    // in one and on the right in the other, so the mark sat on the first letters
+                    // in English and the last ones in Arabic: pressing من الشمال moved the
+                    // symbols onto the words, and switching to English left them there.
                     Text {
-                        x: 9px; y: 0; height: 38px; vertical-alignment: center;
-                        width: parent.width - 9px - 15px - 8px - 9px;
+                        x: root.is-rtl ? 35px : 32px; y: 0; height: 38px; vertical-alignment: center;
+                        width: root.is-rtl ? parent.width - 35px - 24px - 8px : parent.width - 32px - 31px - 4px;
                         text: root.lang == "en" ? tab.en : tab.ar;
                         color: root.screen == tab.screen ? ink : dim;
                         font-size: 12px;
@@ -683,7 +692,8 @@ slint::slint! {
                     // the row. The engine's number, not a constant: nothing here counts
                     // anything the engine did not list.
                     if tab.screen == 5 && root.arena-count-text != "" : Text {
-                        x: 9px; y: 0; height: 38px; width: 22px;
+                        // The count sits at the far edge from the mark, not on top of it.
+                        x: root.is-rtl ? 9px : parent.width - 31px; y: 0; height: 38px; width: 22px;
                         vertical-alignment: center;
                         text: root.arena-count-text; color: root.screen == tab.screen ? ink : dim;
                         font-size: 11px; horizontal-alignment: center;
@@ -1107,6 +1117,26 @@ slint::slint! {
             // The button that was a picture until now: it opens the system's own file
             // dialog, which is the only way to name a file without typing its path.
             plus-area := TouchArea { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px; clicked => { root.attach-pick(); } }
+        }
+
+        // The send, on the pill's other side from the plus: a drawn arrow that appears with
+        // the first character and leaves with the last. Enter still adds a line, because this
+        // field wraps and grows and a field that wraps cannot take Enter as send; the arrow is
+        // the control that always sends, and he asked for one by name.
+        if root.screen == 0 && root.draft != "" : Rectangle {
+            x: root.col-x + (root.col-w - 520px) / 2 - 52px;
+            y: parent.height - 96px;
+            width: 42px; height: 42px;
+            border-radius: 21px;
+            background: send-btn.pressed ? #ffffff2e : (send-btn.has-hover ? #ffffff17 : #4a7ef0cc);
+            border-width: 1px; border-color: #ffffff1f;
+            Path {
+                x: 13px; y: 12px; width: 16px; height: 18px;
+                viewbox-width: 14; viewbox-height: 16;
+                stroke: #ffffff; stroke-width: 1.6px; fill: transparent;
+                commands: root.is-rtl ? "M13 8 H2 M6 3 L1 8 L6 13" : "M1 8 H12 M8 3 L13 8 L8 13";
+            }
+            send-btn := TouchArea { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px; clicked => { root.send(root.draft); root.draft = ""; } }
         }
 
         // The files waiting for the next message: one line above the input, each with its
@@ -1617,10 +1647,10 @@ slint::slint! {
                 // The holder takes the layout's height; the card inside it is free to move,
                 // which is what lets the entrance animate a position rather than a fade alone.
                 Rectangle {
-                    width: parent.width; height: 250px;
+                    width: parent.width; height: 300px;
                     Rectangle {
-                    x: (parent.width - 360px) / 2;
-                    width: 360px; height: 250px;
+                    x: (parent.width - 420px) / 2;
+                    width: 420px; height: 300px;
                     border-radius: 16px;
                     background: #0c1016a8;
                     border-width: 1px; border-color: #ffffff1f;
@@ -1644,10 +1674,10 @@ slint::slint! {
                         // card's left edge above a centred name - neither centred nor
                         // symmetric, which is what he asked for.
                         Rectangle {
-                            width: parent.width; height: 64px;
+                            width: parent.width; height: 84px;
                             Rectangle {
-                            x: (parent.width - 64px) / 2;
-                            width: 64px; height: 64px; border-radius: 32px;
+                            x: (parent.width - 84px) / 2;
+                            width: 84px; height: 84px; border-radius: 42px;
                             background: #ffffff14;
                             border-width: 1px; border-color: #ffffff26;
                             clip: true;
@@ -1665,8 +1695,10 @@ slint::slint! {
 
                         Text {
                             width: parent.width;
-                            text: "Amr Ahmed";
-                            color: root.ink; font-size: 15px; font-weight: 600;
+                            // The card is the product's, not his: he asked for it to read as
+                            // Continuum's identity. The words are his own suggestion.
+                            text: "Continuum Family";
+                            color: root.ink; font-size: 16px; font-weight: 600;
                             horizontal-alignment: center;
                         }
                         Text {
@@ -1826,6 +1858,33 @@ slint::slint! {
                     color: #ffffffd0; font-size: 11px; horizontal-alignment: center;
                 }
                 TouchArea { clicked => { root.core_solid_make(); } }
+            }
+            // The zoom, for a desktop with no trackpad: a slider on the column's trailing edge,
+            // up for closer and down for further. It drives the same zoom the wheel does, so
+            // the two cannot disagree, and it is drawn only on the Core page.
+            if !root.core-profile && !root.core-clock : Rectangle {
+                x: root.col-x + root.col-w - 26px; y: parent.height / 2 - 80px;
+                width: 18px; height: 160px;
+                background: transparent;
+                Rectangle {
+                    x: 7px; y: 0; width: 4px; height: parent.height; border-radius: 2px;
+                    background: #ffffff26;
+                }
+                Rectangle {
+                    x: 2px; y: (1.0 - root.core-zoom) * (parent.height - 14px);
+                    width: 14px; height: 14px; border-radius: 7px;
+                    background: zoom-drag.pressed || zoom-drag.has-hover ? #ffffffff : #ffffffcc;
+                }
+                zoom-drag := TouchArea {
+                    moved => {
+                        root.core-zoom = min(1.0, max(0.0, 1.0 - self.mouse-y / self.height));
+                        root.core_zoom_set(root.core-zoom);
+                    }
+                    clicked => {
+                        root.core-zoom = min(1.0, max(0.0, 1.0 - self.mouse-y / self.height));
+                        root.core_zoom_set(root.core-zoom);
+                    }
+                }
             }
             if !root.core-3d : Rectangle {
                 x: root.col-x + (root.col-w - 92px) / 2 + 100px; y: 58px; width: 86px; height: 32px;
@@ -4182,6 +4241,28 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
     }
 
     {
+        // The zoom slider: the same zoom the wheel takes, applied from the slider's own value.
+        // The plan keeps its multiplicative range; the solid view is moved by the difference
+        // between the last value and this one, because its zoom is a distance from the model
+        // and not a factor.
+        {
+            let ui_weak = ui.as_weak();
+            let st = state.clone();
+            let last = std::rc::Rc::new(std::cell::Cell::new(0.5f32));
+            ui.on_core_zoom_set(move |v: f32| {
+                let Some(ui) = ui_weak.upgrade() else { return };
+                let v = v.clamp(0.0, 1.0);
+                let prev = last.replace(v);
+                let mut c = lock_core(&st);
+                if c.mode_3d {
+                    c.zoom_3d((prev - v) * 20.0, None);
+                } else {
+                    c.plan_zoom = (0.2f32 * 200.0f32.powf(v)).clamp(0.2, 40.0);
+                }
+                core_apply(&ui, &mut c);
+            });
+        }
+
         // A press that asks the geometry kernel for the level's solid. The call is on a
         // worker, never on the UI thread: a kernel that hangs must not freeze the window.
         let ui_weak = ui.as_weak();
@@ -4189,6 +4270,15 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
         ui.on_core_solid_make(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
             let st = st_inner.clone();
+            // The press says it is working before the kernel is asked, because the kernel is a
+            // separate program and the answer can take seconds. A press that changes nothing on
+            // screen reads as a press that did not land, and this one used to say nothing at
+            // all until the answer arrived.
+            {
+                let mut c = lock_core(&st);
+                c.status = tr("بظبط السوليد…", "making the solid…").to_string();
+                core_apply(&ui, &mut c);
+            }
             let (ring, holes, z0) = {
                 let c = lock_core(&st);
                 let (ring, holes) = c.level_ring();
@@ -6789,12 +6879,24 @@ fn start_round(ui_weak: slint::Weak<AppWindow>, run_id: std::sync::Arc<std::sync
         let total = everything.len();
         let ask = if whole { everything.clone() } else { visible.clone() };
         if need.load(std::sync::atomic::Ordering::Relaxed) {
+            // The words are the interface's, and the engine reads them as such: granting is
+            // itself gated by the automation setting, so on a fresh install this answers 403
+            // and the person has to give the permission in his own words in the chat. The
+            // answer is carried back rather than swallowed, because a press that says nothing
+            // is the defect this branch used to be.
             let words = tr("شغل الموافقة تلقائي", "run the approval automatically").to_string();
-            let granted = matches!(http("POST", "/v1/permissions/grant",
-                                        Some(&serde_json::json!({ "words": words }))),
-                                   Ok((200, _)));
-            if !granted {
-                return (0, None, String::new(), true, total);
+            match http("POST", "/v1/permissions/grant", Some(&serde_json::json!({ "words": words }))) {
+                Ok((200, _)) => {}
+                Ok((code, v)) => {
+                    let why = v.as_ref()
+                        .and_then(|x| x.get("error"))
+                        .and_then(|e| e.get("message"))
+                        .and_then(|m| m.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    return (code, None, why, true, total);
+                }
+                Err(e) => return (0, None, e, true, total),
             }
         }
         match ask_arena(&question, ask) {
@@ -6808,13 +6910,22 @@ fn start_round(ui_weak: slint::Weak<AppWindow>, run_id: std::sync::Arc<std::sync
         // answered: a round of four on an install of eight still says eight.
         ui.set_arena_count_text(digits(&format!("{total}")).into());
         if refused {
-            ui.set_arena_status(trf("المحرّك مردّش على الإذن، والسبب في التفاصيل".to_string(),
-                                    "the engine did not record the permission; the reason is in the details".to_string()).into());
+            // What came back, in the open: the code and the engine's own words. The route that
+            // grants is gated by the automation setting, so this is where a person learns that
+            // the permission has to be given in the chat rather than here.
+            let said = if why.is_empty() {
+                trf(format!("المحرّك مردّش على الإذن ({code})"), format!("the engine did not record the permission ({code})"))
+            } else {
+                why.clone()
+            };
+            ui.set_arena_status(said.clone().into());
+            ui.set_arena_engine(format!("{said} ({code})").into());
             return;
         }
         let Some(run) = run else {
             let line = if code == 403 {
-                tr("المحرّك محتاج إذنك مرة واحدة. اضغط الإرسال تاني وهيوافق ويشتغل.", "The engine needs your permission once. Press send again and it will allow it and run.").to_string()
+                tr("المحرّك محتاج إذنك مرة واحدة، وبتديهاله في المحادثة: اكتب «شغل الموافقة تلقائي» وابعتها، وبعدها ارجع هنا وابعت تاني.",
+                   "The engine needs your permission once, and you give it in the chat: write \"run the approval automatically\" and send it, then come back here and send again.").to_string()
             } else if why.is_empty() {
                 trf(format!("المحرّك مردّش على الطلب ({code})"), format!("the engine did not answer the request ({code})"))
             } else {
@@ -6957,12 +7068,14 @@ fn load_providers() -> Vec<KeyRow> {
         let docs = pick("docs");
         let home = pick("homepage");
         let ok_url = |u: &str| u.starts_with("http://") || u.starts_with("https://");
+        // The label says what the press does, not what the page is: "المستندات" over a control
+        // that opens a browser reads as a document that is already here, and he said so.
         let (site, site_label) = if ok_url(&key_url) {
-            (key_url, trf("احصل على مفتاح".to_string(), "Get a key".to_string()))
+            (key_url, trf("افتح صفحة المفتاح".to_string(), "Open the key page".to_string()))
         } else if ok_url(&docs) {
-            (docs, trf("المستندات".to_string(), "Docs".to_string()))
+            (docs, trf("افتح التوثيق".to_string(), "Open the docs".to_string()))
         } else if ok_url(&home) {
-            (home, trf("الموقع".to_string(), "Site".to_string()))
+            (home, trf("افتح الموقع".to_string(), "Open the site".to_string()))
         } else {
             (String::new(), String::new())
         };
