@@ -69,6 +69,27 @@ CODES = {PermissionDenied: (403, "permission_denied"), KeyError: (404, "not_foun
          KeyStoreError: (503, "keystore_unavailable")}
 
 
+def repeated_span_cut(text: str, unit_min: int = 24, repeats: int = 3) -> int | None:
+    """Where a collapsing model starts repeating itself, or None.
+
+    A small local model that runs past its training gets into a loop: the same sentence, then
+    the same fragment, then a word repeated until the answer is noise. What a person sees is a
+    wall of text that says nothing, which reads as broken rather than as a model that has run
+    out. The fix is to stop at the point the loop starts and let what was written stand.
+
+    A span counts as a loop when the text ends with the same block repeated `repeats` times and
+    that block is at least `unit_min` characters - long enough that ordinary Arabic or English
+    does not repeat by accident ("لا لا لا" alone is a sentence, three times is a loop).
+    """
+    n = len(text)
+    longest = min(600, n // repeats)
+    for unit in range(unit_min, longest + 1):
+        tail = text[-unit:]
+        if text.endswith(tail * repeats):
+            return n - unit * repeats
+    return None
+
+
 def _redact(text: str, secret: str = "", limit: int = 240) -> str:
     """One line of a provider's own words with no credential in it, ever.
 
@@ -1835,6 +1856,8 @@ class ApiServer:
                             # offered a tool can never call one, and until this line existed the
                             # loop below could only start on a reply that already carried a call.
                             streamed_chars = 0
+                            streamed_text = ""
+                            repetition_cut = None
                             for kind, payload in app.model_caller.stream(
                                     provider=model.get("provider", ""), base_url=model.get("base_url", ""),
                                     model=model.get("model", ""), messages=messages,
@@ -1843,6 +1866,22 @@ class ApiServer:
                                     tools=surface.specs if surface is not None else None):
                                 if kind == "delta":
                                     streamed_chars += len(payload)
+                                    streamed_text += payload
+                                    cut = repeated_span_cut(streamed_text)
+                                    if cut is not None:
+                                        # The model has started repeating itself. Send what it
+                                        # wrote up to the loop, say so in the log, and stop
+                                        # reading the stream: the answer stands, the wall of
+                                        # text does not.
+                                        keep = streamed_text[:cut]
+                                        fresh = keep[len(streamed_text) - len(payload):] if len(keep) > len(streamed_text) - len(payload) else ""
+                                        if fresh:
+                                            emit("delta", {"text": fresh})
+                                        emit("log", {"event": "repetition_stopped",
+                                                     "at_chars": cut,
+                                                     "model": model.get("model")})
+                                        repetition_cut = cut
+                                        break
                                     emit("delta", {"text": payload})
                                 elif kind == "finish":
                                     text = payload.get("text") or ""
@@ -1860,6 +1899,11 @@ class ApiServer:
                                     outcome.update({"status": payload.get("status"),
                                                     "text": "", "choices": 0})
                                     emit("error", payload)
+                            if repetition_cut is not None:
+                                # The stream was stopped at the loop: what the person keeps, and
+                                # what the transcript stores, is the answer up to that point.
+                                text = streamed_text[:repetition_cut]
+                                outcome.update({"text": text, "repetition_stopped": True})
                         else:
                             if tools_now is not None:
                                 from .agent.chat_tools import run_with_tools
