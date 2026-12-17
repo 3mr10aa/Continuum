@@ -2571,7 +2571,10 @@ slint::slint! {
                         spacing: 10px;
                         width: parent.width;
                         for row[i] in root.keys : Rectangle {
-                            height: 64px;
+                            // The card keeps its own width instead of taking the whole column:
+                            // with one saved provider the single card stretched the full page
+                            // for a mark and a name. The width is the one ncols counts in.
+                            width: 200px; height: 64px;
                             border-radius: 10px;
                             background: card-area.has-hover ? #ffffff12 : #0c1016a8;
                             border-width: 1px; border-color: #ffffff14;
