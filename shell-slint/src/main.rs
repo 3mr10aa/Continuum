@@ -1556,7 +1556,11 @@ slint::slint! {
         // state, not underlined text pretending to be one, and every value here is one the
         // person can check against the same page in a browser.
         if root.screen == 8 : Rectangle {
-            x: 0; y: 0; width: parent.width; height: parent.height;
+            // The content column, the same one every other page uses. Written first as the
+            // whole window, which put the column under the rail's side of the screen: the
+            // title centred on the window, the card pushed to the left edge and the update
+            // control stranded against it. The picture from the frame step is what showed it.
+            x: root.col-x; y: 0; width: root.col-w; height: parent.height;
             background: transparent;
 
             VerticalLayout {
@@ -5773,9 +5777,9 @@ fn main() -> Result<(), slint::PlatformError> {
         // The details layer is off by default, because detail is hidden until it is
         // asked for: stairs, beams, the raft, the dimensions table. A frame that has to
         // show the layer opens with it on.
-        if std::env::var("PROTO_CORE_DETAILS").is_ok() {
-            lock_core(&core_state).details = true;
-        }
+        // The details layer is not set here: every load resets it (Core::load_value sets
+        // details = false), so a flag set before the open is cleared by the open itself. The
+        // PROTO_CORE_PATH branch below sets it after the drawing is in.
     }
     // A frame that has to photograph a real drawing opens one, through the same road a
     // person's click takes: the engine's route, the page's loader, and nothing faked.
@@ -5785,6 +5789,22 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = core_state.clone();
         slint::Timer::single_shot(std::time::Duration::from_millis(400), move || {
             core_open(ui_weak.clone(), st.clone(), path.clone());
+        });
+        // The details layer, turned on after the open has landed. Before the open is too
+        // early: Core::load_value sets details = false on every load, so the flag would be
+        // cleared by the very thing it is meant to show. The delay is the engine's read plus
+        // the page's own apply; if it is early the frame simply has no details layer, which
+        // is what the frame step then reports.
+        let ui_weak = ui.as_weak();
+        let st = core_state.clone();
+        slint::Timer::single_shot(std::time::Duration::from_millis(3000), move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                {
+                    let mut c = lock_core(&st);
+                    c.details = true;
+                    core_apply(&ui, &mut c);
+                }
+            }
         });
     }
     ui.show()?;
