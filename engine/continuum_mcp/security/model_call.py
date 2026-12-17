@@ -108,7 +108,10 @@ class ModelCaller:
         except Exception as exc:
             error = f"{type(exc).__name__}"
         latency_ms = round((time.time() - started) * 1000)
-        usage = (body or {}).get("usage") or {}
+        # A body that is not an object is not a reply. Some gateways answer a refusal with a JSON
+        # *list* (Gemini's free-tier 403 is one), and `(body or {}).get` raised AttributeError, so
+        # a provider saying no arrived as an engine crash instead of a recorded error.
+        usage = body.get("usage") or {} if isinstance(body, dict) else {}
         text = ""
         try:
             text = body["choices"][0]["message"]["content"] or ""
