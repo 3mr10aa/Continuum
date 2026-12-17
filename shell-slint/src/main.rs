@@ -1602,12 +1602,12 @@ slint::slint! {
 
             VerticalLayout {
                 x: 0; y: 0; width: parent.width; height: parent.height;
-                padding-top: 34px; padding-bottom: 26px;
+                padding-top: 30px; padding-bottom: 26px;
                 spacing: 6px;
-                // Centred across the page: the column of text is full width, and the two
-                // things with a width of their own - the update control and the developer
-                // card - sit on the middle line rather than at the reading edge.
-                alignment: center;
+                // No group alignment: the four stretch spacers between the bands own the spare
+                // height, so the page fills the column from the hero to the foot instead of
+                // clustering in the middle and leaving a band of nothing under it. The bands
+                // that need centring across the width centre themselves.
 
                 // The page is composed the way his own utility composes its About: a hero band
                 // that fills the column, two equal panels under it, and a full-width strip at
@@ -1678,11 +1678,11 @@ slint::slint! {
                     // Left: where the product lives. Each row is a label over its own address,
                     // and the row itself is the control.
                     Rectangle {
-                        width: 300px; height: 178px;
+                        width: (parent.width - 16px) / 2; height: 190px;
                         border-radius: 14px;
                         background: #0c1016a8; border-width: 1px; border-color: #ffffff1f;
                         Text {
-                            x: 16px; y: 14px; width: parent.width - 32px;
+                            x: 18px; y: 16px; width: parent.width - 36px;
                             text: root.lang == "en" ? "DESTINATIONS" : "الوجهات";
                             color: root.dim; font-size: 9.5px; letter-spacing: 1.5px;
                             horizontal-alignment: root.is-rtl ? right : left;
@@ -1696,7 +1696,7 @@ slint::slint! {
                             }
                             Text {
                                 x: 0; y: 13px; width: parent.width;
-                                text: "github.com/3mr10aa/Infinity_Share"; color: root.ink; font-size: 10.5px;
+                                text: "github.com/3mr10aa/Infinity_Share"; color: root.ink; font-size: 12px;
                                 horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                             }
                             TouchArea { clicked => { root.open_link("https://github.com/3mr10aa/Infinity_Share"); } }
@@ -1710,7 +1710,7 @@ slint::slint! {
                             }
                             Text {
                                 x: 0; y: 13px; width: parent.width;
-                                text: "github.com/3mr10aa/Tool-Pro"; color: root.ink; font-size: 10.5px;
+                                text: "github.com/3mr10aa/Tool-Pro"; color: root.ink; font-size: 12px;
                                 horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                             }
                             TouchArea { clicked => { root.open_link("https://github.com/3mr10aa/Tool-Pro"); } }
@@ -1724,7 +1724,7 @@ slint::slint! {
                             }
                             Text {
                                 x: 0; y: 13px; width: parent.width;
-                                text: "github.com/3mr10aa"; color: root.ink; font-size: 10.5px;
+                                text: "github.com/3mr10aa"; color: root.ink; font-size: 12px;
                                 horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                             }
                             TouchArea { clicked => { root.open_link("https://github.com/3mr10aa"); } }
@@ -1738,7 +1738,7 @@ slint::slint! {
                             }
                             Text {
                                 x: 0; y: 13px; width: parent.width;
-                                text: "3mr10aa@gmail.com"; color: root.ink; font-size: 10.5px;
+                                text: "3mr10aa@gmail.com"; color: root.ink; font-size: 12px;
                                 horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                             }
                             TouchArea { clicked => { root.open_link("mailto:3mr10aa@gmail.com"); } }
@@ -1746,21 +1746,21 @@ slint::slint! {
                     }
                     // Right: the build's own facts, label over value, the same shape.
                     Rectangle {
-                        width: 300px; height: 178px;
+                        width: (parent.width - 16px) / 2; height: 190px;
                         border-radius: 14px;
                         background: #0c1016a8; border-width: 1px; border-color: #ffffff1f;
                         Text {
-                            x: 16px; y: 14px; width: parent.width - 32px;
+                            x: 18px; y: 16px; width: parent.width - 36px;
                             text: root.lang == "en" ? "SYSTEM AND BUILD" : "البناء والنظام";
                             color: root.dim; font-size: 9.5px; letter-spacing: 1.5px;
                             horizontal-alignment: root.is-rtl ? right : left;
                         }
                         Text { x: 16px; y: 34px; width: parent.width - 32px; text: root.lang == "en" ? "Version" : "النسخة"; color: root.dim; font-size: 9.5px; horizontal-alignment: root.is-rtl ? right : left; }
-                        Text { x: 16px; y: 47px; width: parent.width - 32px; text: root.about-version; color: root.ink; font-size: 10.5px; horizontal-alignment: root.is-rtl ? right : left; }
+                        Text { x: 16px; y: 47px; width: parent.width - 32px; text: root.about-version; color: root.ink; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left; }
                         Text { x: 16px; y: 68px; width: parent.width - 32px; text: root.lang == "en" ? "Environment" : "البيئة"; color: root.dim; font-size: 9.5px; horizontal-alignment: root.is-rtl ? right : left; }
-                        Text { x: 16px; y: 81px; width: parent.width - 32px; text: root.about-env; color: root.ink; font-size: 10.5px; horizontal-alignment: root.is-rtl ? right : left; overflow: elide; }
+                        Text { x: 16px; y: 81px; width: parent.width - 32px; text: root.about-env; color: root.ink; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left; overflow: elide; }
                         Text { x: 16px; y: 102px; width: parent.width - 32px; text: root.lang == "en" ? "Installed" : "تاريخ التثبيت"; color: root.dim; font-size: 9.5px; horizontal-alignment: root.is-rtl ? right : left; }
-                        Text { x: 16px; y: 115px; width: parent.width - 32px; text: root.about-built; color: root.ink; font-size: 10.5px; horizontal-alignment: root.is-rtl ? right : left; }
+                        Text { x: 16px; y: 115px; width: parent.width - 32px; text: root.about-built; color: root.ink; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left; }
                     }
                 }
 
@@ -5453,8 +5453,15 @@ fn main() -> Result<(), slint::PlatformError> {
                     format!("{:04}-{:02}-{:02}", yy, mm, dd)
                 })
                 .unwrap_or_default();
+            // Windows is a name, so it is capitalised where the stack is named.
+            let os_name = match std::env::consts::OS {
+                "windows" => "Windows",
+                "linux" => "Linux",
+                "macos" => "macOS",
+                other => other,
+            };
             let env_line = format!("{} {} · Slint · Python engine",
-                                   std::env::consts::OS, std::env::consts::ARCH);
+                                   os_name, std::env::consts::ARCH);
             if let Some(ui) = ui_weak.upgrade() {
                 ui.set_about_built(built.into());
                 ui.set_about_env(env_line.into());
