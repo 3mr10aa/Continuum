@@ -1201,7 +1201,29 @@ slint::slint! {
                 single-line: false;
                 horizontal-alignment: root.is-rtl ? right : left;
                 vertical-alignment: top;
-                accepted => { root.send(root.draft); root.draft = ""; }
+                // Enter sends, Shift+Enter inserts a newline. The key is handled before the
+                // field sees it, so no newline lands first and then gets sent with the message.
+                // An empty draft does nothing: Enter on nothing is not an empty message.
+                key-pressed(event) => {
+                    if (event.text == "\n" || event.text == "\r") {
+                        if (event.modifiers.shift) {
+                            // Let the field insert the newline itself. The composer wraps and
+                            // grows with its content, so the newline is visible.
+                            return EventResult.reject;
+                        }
+                        if (root.draft != "") {
+                            root.send(root.draft);
+                            root.draft = "";
+                        }
+                        return EventResult.accept;
+                    }
+                    return EventResult.reject;
+                }
+                // Kept for the case where a platform delivers Enter as `accepted` rather than
+                // as a key: the empty-draft guard is what stops it sending twice.
+                accepted => {
+                    if (root.draft != "") { root.send(root.draft); root.draft = ""; }
+                }
             }
         }
         // the plus, outside the pill on its right
