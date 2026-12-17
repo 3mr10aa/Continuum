@@ -559,6 +559,11 @@ slint::slint! {
         in property <string> key-pop-state;
         in property <string> key-pop-detail;
         in-out property <bool> key-pop-confirm-del;
+        // The provider's own mark for the popup, and a search over the models: 1,463 rows with
+        // no way in is a wall, not a list.
+        in property <image> key-pop-mark;
+        in-out property <string> key-model-filter;
+        callback keys_models_filter(string);
         callback keys_saved_only_set(bool);
         callback keys_pop(string);
         in-out property <string> key-models-status;
@@ -2607,8 +2612,19 @@ slint::slint! {
                     property <string> pid: root.key-sel;
                     property <bool> has-key: false;
 
+                    // The provider's own mark, at the head, and it is the control that reaches
+                    // the provider's site: that is what he asked for. The button below stays
+                    // because a mark alone is not obviously pressable to everyone.
+                    if root.key-pop-mark.width > 0 : Image {
+                        x: root.is-rtl ? parent.width - 52px : 20px; y: 14px;
+                        width: 32px; height: 32px;
+                        source: root.key-pop-mark; image-fit: contain;
+                        mark-area := TouchArea {
+                            clicked => { if (root.key-pop-site != "") { root.open_link(root.key-pop-site); } }
+                        }
+                    }
                     Text {
-                        x: 20px; y: 18px; width: parent.width - 40px;
+                        x: root.is-rtl ? 20px : 64px; y: 18px; width: parent.width - 84px;
                         text: root.key-pop-name; color: root.ink; font-size: 15px; font-weight: 600;
                         horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                     }
@@ -2671,7 +2687,8 @@ slint::slint! {
                     // The actions: check, save, delete. Delete only where there is something to
                     // delete.
                     Rectangle {
-                        x: 20px; y: root.key-pop-fingerprint != "" ? 162px : 124px;
+                        x: root.is-rtl ? parent.width - 102px : 20px;
+                        y: root.key-pop-fingerprint != "" ? 162px : 124px;
                         width: 82px; height: 28px; border-radius: 14px;
                         background: chk-area.pressed ? #ffffff26 : (chk-area.has-hover ? #ffffff1a : #ffffff10);
                         border-width: 1px; border-color: chk-area.has-hover ? #ffffff3d : #ffffff26;
@@ -2683,7 +2700,8 @@ slint::slint! {
                         chk-area := TouchArea { clicked => { root.keys_check(root.key-sel); } }
                     }
                     Rectangle {
-                        x: 110px; y: root.key-pop-fingerprint != "" ? 162px : 124px;
+                        x: root.is-rtl ? parent.width - 192px : 110px;
+                        y: root.key-pop-fingerprint != "" ? 162px : 124px;
                         width: 82px; height: 28px; border-radius: 14px;
                         background: sav-area.pressed ? #ffffff26 : (sav-area.has-hover ? #ffffff1a : #ffffff1f);
                         border-width: 1px; border-color: sav-area.has-hover ? #ffffff3d : #ffffff33;
@@ -2695,7 +2713,8 @@ slint::slint! {
                         sav-area := TouchArea { clicked => { root.keys_save(root.key-sel, root.key-draft); } }
                     }
                     if root.key-pop-has-key : Rectangle {
-                        x: 200px; y: root.key-pop-fingerprint != "" ? 162px : 124px;
+                        x: root.is-rtl ? parent.width - 282px : 200px;
+                        y: root.key-pop-fingerprint != "" ? 162px : 124px;
                         width: 82px; height: 28px; border-radius: 14px;
                         background: dls-area.pressed ? #e08b8b2e : (dls-area.has-hover ? #e08b8b1f : #ffffff08);
                         border-width: 1px; border-color: dls-area.has-hover ? #e08b8b80 : #ffffff1f;
@@ -2765,14 +2784,32 @@ slint::slint! {
                     // The models this provider lists, where a list exists. A provider with a
                     // count and no list says so rather than opening onto nothing.
                     Text {
-                        x: 20px; y: root.key-pop-fingerprint != "" ? 236px : 198px;
+                        x: 20px; y: root.key-pop-fingerprint != "" ? 232px : 194px;
                         width: parent.width - 40px;
                         text: root.key-models-status; color: root.dim; font-size: 10.5px;
                         horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                     }
+                    // A search over the models, because 1,463 rows with no way in is a wall.
+                    Rectangle {
+                        x: 20px; y: root.key-pop-fingerprint != "" ? 250px : 212px;
+                        width: parent.width - 40px; height: 28px; border-radius: 8px;
+                        background: #0b0f15f2; border-width: 1px; border-color: #ffffff26;
+                        if root.key-model-filter == "" : Text {
+                            x: 10px; y: 6px; width: parent.width - 20px;
+                            text: root.lang == "en" ? "search the models" : "دوّر في الموديلات";
+                            color: #ffffff59; font-size: 10.5px;
+                            horizontal-alignment: root.is-rtl ? right : left;
+                        }
+                        TextInput {
+                            x: 10px; y: 5px; width: parent.width - 20px; height: 18px;
+                            text <=> root.key-model-filter;
+                            color: root.ink; font-size: 11px; single-line: true;
+                            edited => { root.keys_models_filter(root.key-model-filter); }
+                        }
+                    }
                     ScrollView {
-                        x: 20px; y: root.key-pop-fingerprint != "" ? 258px : 220px;
-                        width: parent.width - 40px; height: parent.height - (root.key-pop-fingerprint != "" ? 292px : 254px);
+                        x: 20px; y: root.key-pop-fingerprint != "" ? 284px : 246px;
+                        width: parent.width - 40px; height: parent.height - (root.key-pop-fingerprint != "" ? 316px : 278px);
                         VerticalLayout {
                             spacing: 2px;
                             width: parent.width;
@@ -3465,6 +3502,30 @@ fn reload_keys(ui_weak: slint::Weak<AppWindow>) {
 
 /// The rows whose id or name carries the search text, as the window draws them. An empty
 /// needle shows everything, in the engine's order, because that order is the catalogue's.
+/// The models the open popup is showing, before the search narrows them. Kept here rather
+/// than re-asked of the engine: 1,463 rows are already in hand, and a search that costs a
+/// request per keystroke is a search nobody uses.
+fn model_store() -> &'static std::sync::Mutex<Vec<ModelRow>> {
+    static STORE: std::sync::OnceLock<std::sync::Mutex<Vec<ModelRow>>> = std::sync::OnceLock::new();
+    STORE.get_or_init(|| std::sync::Mutex::new(Vec::new()))
+}
+
+/// The models whose name carries the search text, as the popup draws them.
+fn filter_models(needle: &str) -> Vec<ModelRow> {
+    let store = match model_store().lock() {
+        Ok(store) => store,
+        Err(_) => return Vec::new(),
+    };
+    let needle = needle.trim().to_lowercase();
+    if needle.is_empty() {
+        return store.clone();
+    }
+    store.iter()
+        .filter(|m| m.label.to_lowercase().contains(&needle))
+        .cloned()
+        .collect()
+}
+
 fn filter_keys(needle: &str, saved_only: bool) -> Vec<KeyRow> {
     let store = match key_store().lock() {
         Ok(store) => store,
@@ -5809,7 +5870,11 @@ fn main() -> Result<(), slint::PlatformError> {
                     Err(e) => (Vec::new(), no_connection(&e)),
                 }
             }, |ui, (models, status)| {
-                ui.set_key_models(std::rc::Rc::new(slint::VecModel::from(models)).into());
+                if let Ok(mut held) = model_store().lock() {
+                    *held = models;
+                }
+                let shown = filter_models(&ui.get_key_model_filter().to_lowercase());
+                ui.set_key_models(std::rc::Rc::new(slint::VecModel::from(shown)).into());
                 ui.set_key_models_status(status.into());
             });
         });
@@ -5875,6 +5940,15 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let ui_weak = ui.as_weak();
+        ui.on_keys_models_filter({
+            let ui_weak = ui.as_weak();
+            move |needle: slint::SharedString| {
+                if let Some(ui) = ui_weak.upgrade() {
+                    let shown = filter_models(&needle.to_lowercase());
+                    ui.set_key_models(std::rc::Rc::new(slint::VecModel::from(shown)).into());
+                }
+            }
+        });
         // Pressing a row opens its popup. Everything the popup shows comes from the store the
         // engine filled, so the page never invents a provider's state or a fingerprint.
         ui.on_keys_pop({
@@ -5896,6 +5970,12 @@ fn main() -> Result<(), slint::PlatformError> {
                     ui.set_key_pop_site(site.into());
                     ui.set_key_pop_fingerprint(fingerprint.into());
                     ui.set_key_pop_has_key(has_key);
+                    // The provider's own mark, for the head of the popup: the same file the
+                    // row draws, attached here on the event loop because a Slint image is not
+                    // Send and this closure runs there.
+                    let mark = provider_mark(&ui.get_key_sel());
+                    ui.set_key_pop_mark(mark.unwrap_or_default());
+                    ui.set_key_model_filter("".into());
                     ui.set_key_pop_state(state.into());
                     ui.set_key_pop_detail(detail.into());
                     ui.set_key_pop_confirm_del(false);

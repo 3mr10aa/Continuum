@@ -698,9 +698,15 @@ class ApiApp:
                 body = response.json()
                 rows = body.get("data") if isinstance(body, dict) else body
                 models = []
+                seen_ids = set()
                 for item in rows or []:
                     name = item.get("id") if isinstance(item, dict) else item
-                    if isinstance(name, str) and name:
+                    if isinstance(name, str) and name and name not in seen_ids:
+                        # A provider may list the same id more than once - aimlapi does, three
+                        # times for one deepseek entry. A picker that shows the same model three
+                        # times is noise, so the list is deduplicated here, keeping the first
+                        # occurrence. The count then matches what the list holds.
+                        seen_ids.add(name)
                         models.append({"id": name})
                 models.sort(key=lambda m: m["id"])
                 out["models"] = models
