@@ -109,7 +109,7 @@ int main(int argc, char** argv) {
   // is missing is only the model session. The features are computed here rather than passed in:
   // a decoder fed a spectrogram from somewhere else would not be this front end.
   std::string wav_error;
-  const std::vector<float> samples = metro::read_wav_16k_mono(wav, &wav_error);
+  const std::vector<float> samples = metro::read_wav_16k_mono(audio, &wav_error);
   if (samples.empty()) {
     std::fprintf(stderr, "metro: %s\n", wav_error.c_str());
     return 2;
@@ -119,7 +119,7 @@ int main(int argc, char** argv) {
   int frames = 0;
   const std::vector<float> feats = metro::log_mel(samples, params, filters, &frames);
   if (feats.empty()) {
-    std::fprintf(stderr, "metro: the front end produced no frames from %s\n", wav.c_str());
+    std::fprintf(stderr, "metro: the front end produced no frames from %s\n", audio.c_str());
     return 2;
   }
   std::fprintf(stderr,
