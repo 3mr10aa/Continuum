@@ -325,6 +325,16 @@ jobs:
             shell
             shell-slint
 
+      - name: The mark record adds up
+        # A record that describes more than the product is a lie that repeats, and a mark that
+        # cannot be seen on the card it is drawn on is a provider with no mark at all. Both are
+        # checked here rather than trusted: the counts have to equal the arrays, every row has
+        # to name a provider the catalogue carries, and every drawn mark has to clear the
+        # readability floor against the card.
+        run: |
+          python -m pip install --quiet pillow
+          python tools/marks_audit.py --check
+
       - name: Build the second interface (release, MSVC)
         # The frame hooks are behind a cargo feature now: PROTO_CHAT_FIXTURE, PROTO_ARENA_FIXTURE
         # and, once it lands, PROTO_SCREEN and the rest are compiled out of a build that does not
