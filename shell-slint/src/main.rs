@@ -7403,9 +7403,11 @@ fn start_round(ui_weak: slint::Weak<AppWindow>, run_id: std::sync::Arc<std::sync
                         .and_then(|m| m.as_str())
                         .unwrap_or("")
                         .to_string();
-                    return (code, None, why, true, total);
+                    return (Round { code, run: None, why, code_name: String::new(), failed: Vec::new() },
+                            true, total);
                 }
-                Err(e) => return (0, None, e, true, total),
+                Err(e) => return (Round { code: 0, run: None, why: e, code_name: String::new(),
+                                          failed: Vec::new() }, true, total),
             }
         }
         match ask_arena(&question, ask) {
