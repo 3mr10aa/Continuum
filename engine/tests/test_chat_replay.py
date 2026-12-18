@@ -90,12 +90,25 @@ class ChatReplayTests(unittest.TestCase):
         self.base, self.token = info["endpoint"], info["token"]
         self.addCleanup(self._stop)
         self.call("POST", f"/v1/providers/{PROVIDER}/key", {"key": "fixture_key_not_issued"})
+        # This file is about the stream store, not about the fallback chain. On a machine with a
+        # route to a keyless provider the failing turn can be rescued by a fallback, and then a
+        # replay is the correct answer - which made the failure test pass or fail depending on the
+        # network the suite happened to run on. The chain is emptied here, so "the provider
+        # failed" means the turn failed, on every machine.
+        from continuum_mcp import keyless
+        self._keyless = (list(keyless.CHAIN), keyless.chain_for)
+        keyless.CHAIN = []
+        keyless.chain_for = lambda _text: []
 
     def _stop(self):
         try:
             self.server.stop()
         except Exception:
             pass
+        saved = getattr(self, "_keyless", None)
+        if saved is not None:
+            from continuum_mcp import keyless
+            keyless.CHAIN, keyless.chain_for = saved
         from continuum_mcp.config import settings
         for name, value in self._saved.items():
             try:
