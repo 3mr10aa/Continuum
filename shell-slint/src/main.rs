@@ -689,6 +689,9 @@ slint::slint! {
         // their failures in a box nobody on this page can see.
         in-out property <string> arena-note;
         in-out property <string> judge-note;
+        // What the judge answered a question put to it alone - not the verdict on a round.
+        in-out property <string> judge-answer;
+        callback judge_ask(string);
         callback arena_mic();
         callback judge_mic();
         // The picture beside his name, once he has chosen one. Empty means he has not, and
@@ -3107,23 +3110,6 @@ slint::slint! {
             // him nothing - the first a band between a name and its controls, the second a strip
             // of names down one edge with the other half of the page empty. A grid uses the
             // width and keeps the card minimal.
-            // The count, and the one word that says there is more below. He said a screen full
-            // of cards gives no sign that it continues; a scrollbar was the wrong shape for this
-            // theme (it draws none) and a rail was unmeasurable against the card borders. This
-            // is text: it needs no position, only the fact.
-            Text {
-                x: root.col-x + 20px; y: 142px; width: root.col-w - 40px; height: 16px;
-                visible: root.keys.length > 0;
-                text: cards.nrows * 74px > (root.height - 166px)
-                    ? (root.lang == "en"
-                        ? root.keys.length + " providers · scroll for more"
-                        : root.keys.length + " مزوّد · مرّر لتحت")
-                    : (root.lang == "en"
-                        ? root.keys.length + " providers"
-                        : root.keys.length + " مزوّد");
-                color: root.dim; font-size: 10px;
-                horizontal-alignment: root.is-rtl ? right : left;
-            }
             keys-list := ScrollView {
                 x: root.col-x + 20px; y: 162px; width: root.col-w - 40px;
                 height: parent.height - 166px;
@@ -3770,7 +3756,7 @@ slint::slint! {
                         text <=> root.judge-draft;
                         color: root.ink; font-size: 10px; single-line: true;
                         horizontal-alignment: root.is-rtl ? right : left;
-                        accepted => { root.arena-run(root.judge-draft); root.judge-draft = ""; }
+                        accepted => { root.judge-ask(root.judge-draft); root.judge-draft = ""; }
                     }
                     Rectangle {
                         x: root.is-rtl ? parent.width - 28px : 8px; y: 6px; width: 20px; height: 20px;
@@ -3782,6 +3768,15 @@ slint::slint! {
                             commands: "M7 1 A2.5 2.5 0 0 1 9.5 3.5 V8 A2.5 2.5 0 0 1 4.5 8 V3.5 A2.5 2.5 0 0 1 7 1 Z M3 7.5 V8.5 A4 4 0 0 0 11 8.5 V7.5 M7 12.5 V14.2 M4.6 14.2 H9.4";
                         }
                         TouchArea { clicked => { root.judge-mic(); } }
+                    }
+                }
+                if root.judge-answer != "" : Rectangle {
+                    x: 12px; y: parent.height - 108px; width: parent.width - 24px; height: 20px;
+                    border-radius: 6px; background: #ffffff0d;
+                    Text {
+                        x: 6px; y: 4px; width: parent.width - 12px;
+                        text: root.judge-answer; color: root.ink; font-size: 10px;
+                        horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                     }
                 }
                 if root.judge-note != "" : Text {
@@ -7177,6 +7172,28 @@ fn main() -> Result<(), slint::PlatformError> {
         let page_run = page.clone();
         let round_run = round.clone();
         let need_run = need_permission.clone();
+        // The judge's own field: the question goes to the judge alone and its answer comes
+        // back in the judge's column, where it was asked.
+        {
+            let ui_weak = ui.as_weak();
+            ui.on_judge_ask(move |q: slint::SharedString| {
+                let question = q.to_string();
+                if question.trim().is_empty() {
+                    return;
+                }
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_judge_answer(tr("بسأل الحكم…", "asking the judge…").into());
+                }
+                off(ui_weak.clone(), move || ask_judge(&question), move |ui, res| {
+                    match res {
+                        Ok(answer) if !answer.is_empty() => ui.set_judge_answer(answer.into()),
+                        Ok(_) => ui.set_judge_answer(tr("الحكم مردّش بكلام.", "the judge answered with nothing").into()),
+                        Err(why) => ui.set_judge_answer(trf(format!("مش قادر أسأل الحكم: {why}"),
+                                                           format!("cannot ask the judge: {why}")).into()),
+                    }
+                });
+            });
+        }
         ui.on_arena_run(move |q: slint::SharedString| {
             let question = q.to_string();
             if question.trim().is_empty() {
@@ -9995,6 +10012,28 @@ fn start_round(ui_weak: slint::Weak<AppWindow>, run_id: std::sync::Arc<std::sync
 /// One question to one model, for the card that was pressed. Not an arena run: a single
 /// answer, in the card it belongs to, so the judge can single a model out instead of only
 /// comparing the whole set.
+/// A question for the judge alone: the engine picks the judge the way the arena does and
+/// runs that one model. Nothing here names a competitor, and the round is not re-run.
+fn ask_judge(question: &str) -> Result<String, String> {
+    let body = serde_json::json!({ "request": question, "models": [],
+                                   "messages": [{ "role": "user", "content": question }],
+                                   "judge_only": true });
+    let (code, v) = http("POST", "/v1/runs", Some(&body))?;
+    if code != 200 {
+        let why = v.as_ref().and_then(|x| x.get("error")).and_then(|e| e.get("message"))
+            .and_then(|x| x.as_str()).unwrap_or("").to_string();
+        return Err(if why.is_empty() { format!("({code})") } else { format!("{why} ({code})") });
+    }
+    let m = v.as_ref().and_then(|x| x.get("run")).and_then(|r| r.get("models"))
+        .and_then(|x| x.as_array()).and_then(|a| a.first()).cloned().unwrap_or_default();
+    let out = m.get("output").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+    let err = m.get("error").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+    if out.is_empty() && !err.is_empty() {
+        return Err(err);
+    }
+    Ok(out)
+}
+
 fn ask_one(question: &str, name: &str) -> Result<(String, String), String> {
     let spec = contestants(8).into_iter()
         .find(|m| m.get("name").and_then(|x| x.as_str()) == Some(name))
