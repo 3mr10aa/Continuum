@@ -1566,7 +1566,7 @@ slint::slint! {
                     // nobody could read it. A layout gives the row its height, and the
                     // line follows the last line of the reply. The layout does the work
                     // rather than a fixed height.
-                    width: root.col-w - 20px;
+                    width: parent.width - 8px;
                     background: transparent;
                     VerticalLayout {
                         spacing: 6px;
@@ -1760,7 +1760,7 @@ slint::slint! {
                 }
                 if root.pending != "" : Rectangle {
                     height: 24px;
-                    width: root.col-w - 20px;
+                    width: parent.width - 8px;
                     background: transparent;
                     Text {
                         x: 0; y: 2px; width: parent.width;
