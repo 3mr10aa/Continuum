@@ -7,7 +7,7 @@ that are in the clip.
 
 Usage: python3 voice_smoke.py <model.bin> <clip.wav> <expected-substring> [binary]
 """
-import base64, json, os, subprocess, sys, tempfile, time, urllib.error, urllib.request
+import base64, json, os, re, subprocess, sys, tempfile, time, urllib.error, urllib.request
 from pathlib import Path
 
 def main() -> int:
