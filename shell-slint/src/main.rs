@@ -4124,6 +4124,17 @@ fn ui_dir(v: &Option<serde_json::Value>) -> String {
 /// otherwise, and a value the engine does not know is Arabic rather than a guess: with the
 /// detector gone, "auto" means Arabic, so sending it would make English unreachable from the
 /// window. That is why this is a real language and not "auto".
+/// Which input device the microphone opens: the one he picked, or Windows' default when he
+/// has not picked one. Read from the same prefs the language is read from.
+fn voice_device() -> u32 {
+    let raw = std::fs::read_to_string(prefs_path()).unwrap_or_default();
+    let v: serde_json::Value = serde_json::from_str(&raw).unwrap_or(serde_json::Value::Null);
+    match v.get("voice_device").and_then(|x| x.as_i64()) {
+        Some(i) if i >= 0 => i as u32,
+        _ => 0xFFFF_FFFF,
+    }
+}
+
 fn voice_lang() -> String {
     let path = std::env::var("PROTO_PREFS").unwrap_or_default();
     if path.is_empty() {
@@ -4589,6 +4600,10 @@ mod rec {
     const WAVE_FORMAT_PCM: u16 = 1;
     const CALLBACK_NULL: u32 = 0;
     const WHDR_DONE: u32 = 0x0000_0001;
+    /// The bit the driver requires on a header it is handed again. Clearing the flags before
+    /// a re-add wiped this too, and every re-add after the first full buffer failed in
+    /// silence: the queue drained and the recording stopped growing while the meter moved.
+    const WHDR_PREPARED: u32 = 0x0000_0002;
 
     /// One queued buffer: two seconds at 16 kHz mono 16-bit.
     const CHUNK: usize = 16_000 * 2 * 2;
@@ -4603,8 +4618,47 @@ mod rec {
     /// person sees is unchanged; the bar for it moved to where a person can reach it.
     const MIN_BYTES: usize = 16_000 * 2 * 4 / 10;
 
+    /// What Windows says an input device is called, so the screen can name the one it opened
+    /// instead of saying "the microphone" about a device nobody chose.
+    #[repr(C)]
+    struct WaveInCapsW {
+        mid: u16,
+        pid: u16,
+        version: u32,
+        name: [u16; 32],
+        formats: u32,
+        channels: u16,
+        reserved: u16,
+    }
+
+    static OPENED: Mutex<String> = Mutex::new(String::new());
+
+    /// Every input device this machine has, in the order Windows numbers them. Empty when
+    /// there is none - the screen then says so instead of offering a list of nothing.
+    pub fn devices() -> Vec<String> {
+        let n = unsafe { waveInGetNumDevs() };
+        let mut out = Vec::new();
+        for i in 0..n as usize {
+            let mut caps = WaveInCapsW {
+                mid: 0, pid: 0, version: 0, name: [0; 32], formats: 0, channels: 0, reserved: 0,
+            };
+            let rc = unsafe { waveInGetDevCapsW(i, &mut caps, std::mem::size_of::<WaveInCapsW>() as u32) };
+            if rc != 0 { continue; }
+            let len = caps.name.iter().position(|&c| c == 0).unwrap_or(caps.name.len());
+            out.push(String::from_utf16_lossy(&caps.name[..len]));
+        }
+        out
+    }
+
+    /// The name of the device the current (or last) recording opened.
+    pub fn opened() -> String {
+        OPENED.lock().map(|g| g.clone()).unwrap_or_default()
+    }
+
     #[link(name = "winmm")]
     extern "system" {
+        fn waveInGetNumDevs() -> u32;
+        fn waveInGetDevCapsW(device: usize, caps: *mut WaveInCapsW, size: u32) -> u32;
         fn waveInOpen(handle: *mut HWaveIn, device: u32, fmt: *const WaveFormatEx,
                       callback: usize, instance: usize, flags: u32) -> u32;
         fn waveInPrepareHeader(handle: HWaveIn, hdr: *mut WaveHdr, size: u32) -> u32;
@@ -4657,7 +4711,7 @@ mod rec {
     /// Open the default input, queue the buffers, start, and hand the device to a thread
     /// that drains it. Every failure is the driver's own code, carried up so the screen can
     /// say what happened instead of nothing.
-    pub fn start() -> Result<(), String> {
+    pub fn start(device: u32) -> Result<(), String> {
         let fmt = WaveFormatEx {
             tag: WAVE_FORMAT_PCM,
             channels: 1,
@@ -4669,10 +4723,18 @@ mod rec {
         };
         let mut handle: HWaveIn = std::ptr::null_mut();
         let rc = unsafe {
-            waveInOpen(&mut handle, WAVE_MAPPER, &fmt, 0, 0, CALLBACK_NULL)
+            waveInOpen(&mut handle, device, &fmt, 0, 0, CALLBACK_NULL)
         };
         if rc != 0 {
             return Err(format!("waveInOpen {rc}"));
+        }
+        if let Ok(mut g) = OPENED.lock() {
+            let all = devices();
+            *g = if device == WAVE_MAPPER {
+                all.into_iter().next().unwrap_or_default()
+            } else {
+                all.get(device as usize).cloned().unwrap_or_default()
+            };
         }
         let size = std::mem::size_of::<WaveHdr>() as u32;
         let mut device = Device { handle, bufs: Vec::with_capacity(CHUNKS) };
@@ -4773,10 +4835,14 @@ mod rec {
                     }
                 }
                 // The same buffer goes straight back in: it is still prepared, and the
-                // device has finished with it.
-                hdr.flags = 0;
+                // device has finished with it. WHDR_PREPARED stays - a header without it is
+                // refused by the driver, and the refusal used to be dropped on the floor.
+                hdr.flags = WHDR_PREPARED;
                 hdr.recorded = 0;
-                unsafe { waveInAddBuffer(handle, &mut **hdr, size) };
+                let rc = unsafe { waveInAddBuffer(handle, &mut **hdr, size) };
+                if rc != 0 {
+                    eprintln!("microphone: the driver refused a returned buffer ({rc})");
+                }
             }
             let shown = if peak > 0 {
                 peak as f32 / 32768.0
@@ -4807,6 +4873,12 @@ mod rec {
         }
         unsafe { waveInClose(handle) };
         level.store(0f32.to_bits(), Ordering::Relaxed);
+        // Nothing at all is a different fault from a press that was too short, and they are
+        // fixed in different places: no bytes means the device the app opened is not the
+        // microphone he spoke into. Saying "too short" there blames his press.
+        if pcm.is_empty() {
+            return Err("no_audio".to_string());
+        }
         if pcm.len() < MIN_BYTES {
             return Err("too_short".to_string());
         }
@@ -4852,7 +4924,19 @@ mod rec {
     pub fn level() -> f32 {
         0.0
     }
-    pub fn start() -> Result<(), String> {
+    pub fn devices() -> Vec<String> {
+        Vec::new()
+    }
+    pub fn opened() -> String {
+        String::new()
+    }
+    pub fn start(_device: u32) -> Result<(), String> {
+        // A harness on a platform with no recorder can still photograph the state the press
+        // draws before the device is opened: this holds the open for a moment and then fails
+        // the way it always does. Nothing on Windows reads this.
+        if std::env::var("PROTO_MIC_SLOW").is_ok() {
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+        }
         Err("recording runs on Windows only".to_string())
     }
     pub fn stop() -> mpsc::Receiver<Result<Vec<u8>, String>> {
@@ -4908,12 +4992,26 @@ fn voice_refusal(code: u32, msg: &str) -> String {
 }
 
 
+/// The sentence for a device that opened and delivered nothing: the device's own name, and
+/// the two things that cause it. It is not "the recording is too short" - that blamed his
+/// press for a device the app had picked for him.
+fn no_audio_line(dev: &str) -> String {
+    let dev = if dev.is_empty() { tr("الافتراضي", "the default one").to_string() } else { dev.to_string() };
+    trf(
+        format!("الميك «{dev}» اتفتح بس مجاش منه صوت. اتأكد إنه هو جهاز التسجيل الافتراضي في ويندوز، وإن البرنامج مسموح له يستخدم الميك."),
+        format!("the microphone \"{dev}\" opened but no audio arrived from it - check that it is Windows' default recording device and that this app is allowed to use the microphone"),
+    )
+}
+
 /// What one press of the microphone produced, in the four shapes the screen can show. The
 /// two failures are kept apart on purpose: a clip under the window's own minimum is a
 /// different thing from a refusal that came back from the engine, and only the second one
 /// carries the engine's sentence.
 enum VoiceOutcome {
     Text(String),
+    /// The device opened and not one byte arrived: the wrong device, or one the system is
+    /// not letting this program hear.
+    NoAudio(String),
     TooShort,
     Stopped(String),
     Refused(u32, String),
@@ -6171,6 +6269,17 @@ fn main() -> Result<(), slint::PlatformError> {
         println!("VOICE reach: {}", voice_refusal(0, &tr("مش قادر أوصل للمحرّك.", "Cannot reach the engine.")));
         println!("VOICE reach other: {}", voice_refusal(0, "connection reset by peer"));
         println!("VOICE cause: {}", voice_refusal(503, "voice model is not installed"));
+        // The microphone's own facts: which devices Windows reports, and what the screen says
+        // when the one it opened delivers nothing. On this machine the recorder is the
+        // non-Windows stub, so the list is empty here by construction and the sentence is
+        // proven as text; a real device and a real clip are his machine's to confirm.
+        let devs = rec::devices();
+        println!("VOICE devices: {}", if devs.is_empty() {
+            "(none on this platform)".to_string()
+        } else {
+            devs.join(" | ")
+        });
+        println!("VOICE no audio: {}", no_audio_line(""));
         // Reported, not gated: what a person has in the engine is theirs to know, and a clear
         // must not depend on it. This used to be the gate in front of the delete, which meant a
         // machine with no key could not clear its own data and a machine that had just cleared
@@ -7769,14 +7878,19 @@ fn main() -> Result<(), slint::PlatformError> {
     // started in the block below: while a recording runs it reads the peak the capture
     // thread measured, and the pill draws it.
     let mic_meter = slint::Timer::default();
+    // A press that is opening the device. Opening can take seconds on a Bluetooth headset or a
+    // device another program is holding, and while it runs there is nothing to measure yet -
+    // so the meter must not read "not recording" and turn the press's own state back off.
+    let mic_opening = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     {
         let ui_weak = ui.as_weak();
+        let opening = mic_opening.clone();
         mic_meter.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(60), move || {
             let Some(ui) = ui_weak.upgrade() else { return };
             if rec::recording() {
                 ui.set_mic_on(true);
                 ui.set_mic_level(rec::level());
-            } else if ui.get_mic_on() {
+            } else if ui.get_mic_on() && !opening.load(std::sync::atomic::Ordering::SeqCst) {
                 ui.set_mic_on(false);
                 ui.set_mic_level(0.0);
             }
@@ -7812,6 +7926,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 off(ui_weak.clone(), move || {
                     let bytes = match clip.recv_timeout(std::time::Duration::from_secs(3)) {
                         Ok(Ok(b)) => b,
+                        Ok(Err(e)) if e == "no_audio" => return VoiceOutcome::NoAudio(rec::opened()),
                         Ok(Err(e)) if e == "too_short" => return VoiceOutcome::TooShort,
                         Ok(Err(e)) => return VoiceOutcome::Stopped(e),
                         Err(_) => {
@@ -7844,6 +7959,9 @@ fn main() -> Result<(), slint::PlatformError> {
                     VoiceOutcome::Text(_) => {
                         ui.set_attach_note(voice_refusal(200, "").into());
                     }
+                    VoiceOutcome::NoAudio(dev) => {
+                        ui.set_attach_note(no_audio_line(&dev).into());
+                    }
                     VoiceOutcome::TooShort => {
                         ui.set_attach_note(tr("التسجيل قصير جدًا — اضغط، اتكلّم، واضغط تاني.", "the recording is too short").into());
                     }
@@ -7856,26 +7974,32 @@ fn main() -> Result<(), slint::PlatformError> {
                         ui.set_attach_note(voice_refusal(code, &msg).into());
                     }
                 });
+            } else if mic_opening.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                // A press while the device is still opening is not a second open.
+                return;
             } else {
-                match rec::start() {
-                    Ok(()) => {
-                        if let Some(ui) = ui_weak.upgrade() {
-                            ui.set_mic_on(true);
-                            ui.set_mic_level(0.0);
-                            say(&ui, tr("بسجّل… اضغط تاني لما تخلص.", "recording - press again when you are done").to_string());
-                        }
-                    }
-                    Err(e) => {
-                        if let Some(ui) = ui_weak.upgrade() {
-                            ui.set_mic_on(false);
-                            ui.set_mic_level(0.0);
-                            say(&ui, trf(
-                                format!("مش قادر أفتح الميكروفون ({e}) — اتأكد إنه متوصل ومش مستخدم في برنامج تاني."),
-                                format!("cannot open the microphone ({e})"),
-                            ));
-                        }
-                    }
+                // The press answers the press. The pill takes the accent and says it is
+                // listening before the device is touched: waveInOpen and the eight buffers
+                // take seconds on a Bluetooth headset or a device another program is holding,
+                // and while they ran the window drew nothing at all - the dead gap he
+                // reported. The open itself runs off the UI path.
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_mic_on(true);
+                    ui.set_mic_level(0.0);
+                    say(&ui, tr("بسجّل… اضغط تاني لما تخلص.", "recording - press again when you are done").to_string());
                 }
+                let opening = mic_opening.clone();
+                off(ui_weak.clone(), move || rec::start(voice_device()), move |ui, res| {
+                    opening.store(false, std::sync::atomic::Ordering::SeqCst);
+                    if let Err(e) = res {
+                        ui.set_mic_on(false);
+                        ui.set_mic_level(0.0);
+                        ui.set_attach_note(trf(
+                            format!("مش قادر أفتح الميكروفون ({e}) — اتأكد إنه متوصل ومش مستخدم في برنامج تاني."),
+                            format!("cannot open the microphone ({e})"),
+                        ).into());
+                    }
+                });
             }
         });
     }
