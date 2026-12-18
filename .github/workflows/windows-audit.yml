@@ -6,12 +6,11 @@
 # (SEC-005), process-tree termination, what code mode does when it cannot isolate, and
 # symlink/reparse-point behaviour in the workspace confinement (SEC-004).
 #
-# What runs, in order: the full suite from engine/, then tools/windows-audit/audit_probe.py, which
-# runs the same suite again and then the four probes, and writes one JSON and one plain-text
-# result. The suite is run twice on purpose: if the two runs disagree, that disagreement is
-# itself a result worth seeing. Every result-bearing step runs even when an earlier one failed,
-# so a red suite still produces the probe evidence, and the run's logs and result files are kept
-# as artifacts.
+# What runs, in order: collection, then the full suite from engine/ with every test named as it
+# finishes, then tools/windows-audit/audit_probe.py for the four probes, writing one JSON and one
+# plain-text result. Every step that produces evidence runs even when an earlier one failed, so a
+# red or killed suite still produces the probe evidence, and the logs and result files are kept as
+# artifacts.
 #
 # It publishes nothing, creates no release, and writes no repository setting. It reads the tree it
 # was started on and prints the numbers into the run log.
@@ -62,25 +61,27 @@ jobs:
           python -m pytest --version
           python -m pip list --format=freeze | Select-String -Pattern '^(pytest|pytest-asyncio|mcp|pydantic|pydantic-settings|httpx|ddgs|beautifulsoup4|psutil|pywin32)='
 
-      - name: The full suite
-        id: suite
+      - name: Collection, before anything runs
         run: |
-          # A native command that exits non-zero must not end the script before its output is
-          # shown, so the error preference is relaxed for this step only.
+          $ErrorActionPreference = 'Continue'
+          Set-Location $env:ENGINE_DIR
+          python -m pytest -p no:cacheprovider --collect-only -q tests |
+            Tee-Object -FilePath "$env:AUDIT_DIR\collect.txt" |
+            Select-Object -Last 4
+          "collect exit code: $LASTEXITCODE"
+
+      - name: The full suite, every test named as it finishes
+        run: |
+          # Output is not redirected and not piped on purpose. The previous run lost its own
+          # evidence: the shell died partway through the suite and the buffered log was cut in
+          # the middle of a progress line, so nothing said which test was running. Streamed and
+          # verbose, the last test named is the last one that finished, and the one after it in
+          # collection order is the one that took the process down.
           $ErrorActionPreference = 'Continue'
           New-Item -ItemType Directory -Force -Path $env:AUDIT_DIR | Out-Null
-          Push-Location $env:ENGINE_DIR
-          try {
-            python -m pytest -q -p no:cacheprovider tests --junitxml="$env:AUDIT_DIR\suite.xml" 2>&1 |
-              Out-File -FilePath "$env:AUDIT_DIR\suite.log" -Encoding utf8
-            $code = $LASTEXITCODE
-          } finally {
-            Pop-Location
-          }
-          "---- the last 40 lines of pytest output ----"
-          Get-Content "$env:AUDIT_DIR\suite.log" -Tail 40
-          "---- every FAILED line ----"
-          Select-String -Path "$env:AUDIT_DIR\suite.log" -Pattern '^FAILED' | ForEach-Object { $_.Line }
+          Set-Location $env:ENGINE_DIR
+          python -m pytest -v -p no:cacheprovider --tb=line tests --junitxml="$env:AUDIT_DIR\suite.xml"
+          $code = $LASTEXITCODE
           "pytest exit code: $code"
           "suite_xml: $(Test-Path "$env:AUDIT_DIR\suite.xml")"
           exit $code
@@ -126,18 +127,22 @@ jobs:
           print("{} failure(s) reported".format(bad))
           '@ | python -
 
-      - name: The suite and the four Windows probes
+      - name: The four Windows probes, on their own
         if: always()
         run: |
+          # The probe runs the suite first and only then the four probes, and its suite pass is
+          # the same one that took the shell down. Pointing --python at an interpreter that does
+          # not exist makes that pass fail in one second with a reported reason, so the four
+          # probes run on their own. The suite numbers come from the step above; nothing about
+          # the probes is changed.
           $ErrorActionPreference = 'Continue'
           New-Item -ItemType Directory -Force -Path $env:AUDIT_DIR | Out-Null
-          python tools/windows-audit/audit_probe.py --repo . --out-json "$env:AUDIT_DIR\result.json" --out-txt "$env:AUDIT_DIR\result.txt" 2>&1 |
-            Tee-Object -FilePath "$env:AUDIT_DIR\probe.log"
+          python tools/windows-audit/audit_probe.py --repo . --python "$env:AUDIT_DIR\no-such-python.exe" --out-json "$env:AUDIT_DIR\probes.json" --out-txt "$env:AUDIT_DIR\probes.txt"
           $code = $LASTEXITCODE
-          "---- audit_probe result.txt ----"
-          if (Test-Path "$env:AUDIT_DIR\result.txt") { Get-Content "$env:AUDIT_DIR\result.txt" } else { "no result.txt" }
-          "---- audit_probe result.json ----"
-          if (Test-Path "$env:AUDIT_DIR\result.json") { Get-Content "$env:AUDIT_DIR\result.json" } else { "no result.json" }
+          "---- probes.txt ----"
+          if (Test-Path "$env:AUDIT_DIR\probes.txt") { Get-Content "$env:AUDIT_DIR\probes.txt" } else { "no probes.txt" }
+          "---- probes.json ----"
+          if (Test-Path "$env:AUDIT_DIR\probes.json") { Get-Content "$env:AUDIT_DIR\probes.json" } else { "no probes.json" }
           "probe exit code: $code"
           exit $code
 
