@@ -461,6 +461,13 @@ slint::slint! {
         callback conv_new();
         callback conv_delete(string);
         callback conv_ask(string);
+        // Renaming: the row becomes a field, and the name it is given is appended to the
+        // conversation's own file as a title line - the file is never rewritten.
+        in-out property <string> conv-renaming;
+        in-out property <string> conv-rename-draft;
+        callback conv_rename_begin(string);
+        callback conv_rename_done(string);
+        callback conv_rename_cancel();
         callback conv_cancel();
         callback conv_toggle();
         in property <string> status;
@@ -994,13 +1001,24 @@ slint::slint! {
                         // asks about removing it. Neither sits over the other, so a press
                         // cannot be taken by the wrong one.
                         crow := TouchArea {
-                            x: root.is-rtl ? 26px : 0px;
-                            width: parent.width - 26px;
+                            x: root.is-rtl ? 54px : 0px;
+                            width: parent.width - 54px;
+                            // While this row is being renamed its press area is off, so the
+                            // field inside it takes the click and the caret instead.
+                            enabled: root.conv-renaming != c.id;
                             clicked => { if (!c.head && !c.ask) { root.conv_pick(c.id); } }
+                        }
+                        // The pencil sits beside the ×, each with its own area, and the row's
+                        // own press area starts after both.
+                        ren := TouchArea {
+                            x: root.is-rtl ? 30px : parent.width - 50px; y: 13px;
+                            width: 20px; height: 18px;
+                            enabled: !c.head && !c.ask && root.conv-renaming == "";
+                            clicked => { root.conv_rename_begin(c.id); }
                         }
                         border-radius: c.head ? 0px : 10px;
                         background: c.sel ? fill-strong
-                            : ((crow.has-hover || del.has-hover) && !c.head ? fill-rest : transparent);
+                            : ((crow.has-hover || del.has-hover || ren.has-hover) && !c.head ? fill-rest : transparent);
                         // The conversation the column beside it is showing, marked on the
                         // reading edge the way the rail marks the page that is open.
                         if c.sel : Rectangle {
@@ -1016,14 +1034,14 @@ slint::slint! {
                             text: c.label; color: ink-muted; font-size: 10px;
                             horizontal-alignment: root.is-rtl ? right : left;
                         }
-                        if !c.head && !c.ask : Text {
+                        if !c.head && !c.ask && root.conv-renaming != c.id : Text {
                             x: 10px; y: 6px; height: 18px; width: parent.width - 20px;
                             vertical-alignment: center;
                             text: c.title; color: c.sel ? ink : ink-body; font-size: 12px;
                             horizontal-alignment: root.is-rtl ? right : left;
                             overflow: elide;
                         }
-                        if !c.head && !c.ask : Text {
+                        if !c.head && !c.ask && root.conv-renaming != c.id : Text {
                             x: 10px; y: 24px; height: 14px; width: parent.width - 20px;
                             vertical-alignment: center;
                             text: c.when; color: ink-muted; font-size: 10px;
@@ -1061,6 +1079,45 @@ slint::slint! {
                         }
                         // The remove control appears on the row under the pointer, never on
                         // every row at once: a column of × is a column that looks like a bin.
+                        if !c.head && !c.ask && root.conv-renaming != "" && root.conv-renaming == c.id : Rectangle {
+                            x: 6px; y: 0; width: parent.width - 12px; height: 44px;
+                            background: transparent;
+                            TextInput {
+                                // Clear of the two answers drawn at the row's far edge.
+                                x: root.is-rtl ? 56px : 6px; y: 9px;
+                                width: parent.width - 62px; height: 26px;
+                                vertical-alignment: center;
+                                color: ink; font-size: 12px;
+                                horizontal-alignment: root.is-rtl ? right : left;
+                                single-line: true;
+                                text <=> root.conv-rename-draft;
+                                accepted => { root.conv_rename_done(root.conv-rename-draft); }
+                            }
+                            Rectangle {
+                                x: root.is-rtl ? 6px : parent.width - 30px; y: 11px; width: 20px; height: 20px;
+                                border-radius: 10px; background: fill-rest;
+                                Text { x: 0; y: 0; width: parent.width; text: "✓"; color: good; font-size: 11px; horizontal-alignment: center; }
+                                TouchArea { clicked => { root.conv_rename_done(root.conv-rename-draft); } }
+                            }
+                            Rectangle {
+                                x: root.is-rtl ? 30px : parent.width - 54px; y: 11px; width: 20px; height: 20px;
+                                border-radius: 10px; background: fill-rest;
+                                Text { x: 0; y: -1px; width: parent.width; text: "×"; color: ink-muted; font-size: 12px; horizontal-alignment: center; }
+                                TouchArea { clicked => { root.conv_rename_cancel(); } }
+                            }
+                        }
+                        if !c.head && !c.ask && root.conv-renaming == "" && (crow.has-hover || ren.has-hover) : Rectangle {
+                            x: root.is-rtl ? 30px : parent.width - 50px; y: 13px; width: 20px; height: 18px;
+                            border-radius: 9px;
+                            background: ren.has-hover ? fill-strong : fill-rest;
+                            Path {
+                                x: 5px; y: 5px; width: 10px; height: 10px;
+                                viewbox-width: 10; viewbox-height: 10;
+                                stroke: ink-muted; stroke-width: 1.2px; fill: transparent;
+                                commands: "M1 9 L2.6 5.2 L7 0.8 L9.2 3 L4.8 7.4 Z";
+                            }
+                            TouchArea { clicked => { root.conv_rename_begin(c.id); } }
+                        }
                         // The × press area is declared outside the condition below so the
                         // row can ask whether the pointer is on it; it is enabled only on a
                         // row that is neither a day nor already asking.
@@ -1070,7 +1127,7 @@ slint::slint! {
                             enabled: !c.head && !c.ask;
                             clicked => { root.conv_ask(c.id); }
                         }
-                        if !c.head && !c.ask && (crow.has-hover || del.has-hover) : Rectangle {
+                        if !c.head && !c.ask && (crow.has-hover || del.has-hover || ren.has-hover) : Rectangle {
                             x: root.is-rtl ? 6px : parent.width - 26px; y: 13px; width: 20px; height: 18px;
                             border-radius: 9px;
                             background: del.has-hover ? fill-strong : fill-rest;
@@ -7404,6 +7461,70 @@ fn main() -> Result<(), slint::PlatformError> {
                 if let Some(ui) = ui_weak.upgrade() {
                     ui.set_conv_open(!ui.get_conv_open());
                     draw(&ui);
+                }
+            });
+        }
+        // Renaming: the row becomes a field, and what is typed is appended to the
+        // conversation's file as a title line. The messages above it are untouched, and the
+        // last title line wins, so a rename never rewrites a byte of the conversation.
+        {
+            let files = files.clone();
+            let sel = sel.clone();
+            let ui_weak = ui_weak.clone();
+            ui.on_conv_rename_begin(move |id: slint::SharedString| {
+                let id = id.to_string();
+                let title = files
+                    .borrow()
+                    .iter()
+                    .find(|f| f.id == id)
+                    .map(|f| f.title.clone())
+                    .unwrap_or_default();
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_conv_renaming(id.into());
+                    ui.set_conv_rename_draft(title.into());
+                }
+            });
+        }
+        {
+            let draw = draw.clone();
+            let files = files.clone();
+            let sel = sel.clone();
+            let ui_weak = ui_weak.clone();
+            ui.on_conv_rename_done(move |draft: slint::SharedString| {
+                let name = draft.trim().to_string();
+                let Some(ui) = ui_weak.upgrade() else { return };
+                let id = ui.get_conv_renaming().to_string();
+                if !id.is_empty() && !name.is_empty() {
+                    let path = conversations_dir().join(format!("{id}.jsonl"));
+                    let line = serde_json::json!({"t": "title", "text": name});
+                    let mut add = String::new();
+                    // A file that does not end in a newline would have its last message
+                    // glued to this line, so the separator is checked rather than assumed.
+                    if let Ok(raw) = std::fs::read_to_string(&path) {
+                        if !raw.is_empty() && !raw.ends_with('\n') {
+                            add.push('\n');
+                        }
+                    }
+                    add.push_str(&line.to_string());
+                    add.push('\n');
+                    if let Err(e) = std::fs::OpenOptions::new().append(true).create(true).open(&path)
+                        .and_then(|mut f| std::io::Write::write_all(&mut f, add.as_bytes()))
+                    {
+                        eprintln!("chat: could not rename {}: {e}", path.display());
+                    }
+                    *files.borrow_mut() = conv_scan();
+                }
+                ui.set_conv_renaming("".into());
+                ui.set_conv_rename_draft("".into());
+                draw(&ui);
+            });
+        }
+        {
+            let ui_weak = ui_weak.clone();
+            ui.on_conv_rename_cancel(move || {
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_conv_renaming("".into());
+                    ui.set_conv_rename_draft("".into());
                 }
             });
         }
