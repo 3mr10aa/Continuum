@@ -1654,7 +1654,7 @@ jobs:
                 file = "../models/$env:VOICE_MODEL_FILE"; bytes = [int64]$env:VOICE_MODEL_BYTES
                 sha256 = $env:VOICE_MODEL_SHA256; languages = @('en')
                 note = 'English. Whisper.cpp, quantised q4_0.'
-              },
+              }
             )
           }
           New-Item -ItemType Directory -Force -Path 'package/data' | Out-Null
