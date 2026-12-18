@@ -1137,7 +1137,13 @@ slint::slint! {
                     font-size: 9.5px; horizontal-alignment: center;
                 }
             }
-            eng-area := TouchArea { clicked => { root.engine_toggle(); } }
+            // Not pressable while a start is in flight: the control itself is disabled, not only
+            // the outcome of pressing it.
+            eng-area := TouchArea {
+                enabled: !root.engine-starting;
+                mouse-cursor: root.engine-starting ? not-allowed : pointer;
+                clicked => { root.engine_toggle(); }
+            }
         }
 
         ScrollView {
