@@ -119,6 +119,14 @@ def strip_prefix(key):
 
 FUZZY_ENABLED = False   # see the note in correct(): it fires on ordinary Egyptian
 
+def _latin(row):
+    """Whether a replacement is written in Latin, in which case the Arabic article does not go on it."""
+    script = row.get('script')
+    if script:
+        return script == 'latin'
+    return any(ch.isascii() and ch.isalpha() for ch in row.get('canonical') or '')
+
+
 def correct(text, exact, phrases):
     words = text.split()
     out, log = [], []
@@ -134,7 +142,7 @@ def correct(text, exact, phrases):
             pre, stem = strip_prefix(key)
             if pre and stem in exact and exact[stem].get('confidence') != 'low':
                 row = dict(exact[stem])
-                row['canonical'] = row['canonical'] if row.get('script') == 'latin' else pre + row['canonical']
+                row['canonical'] = row['canonical'] if _latin(row) else pre + row['canonical']
                 hit, span, rule = row, size, 'phrase+prefix'
                 break
         # 2. exact pass, with the glued article and conjunctions stripped:
@@ -148,7 +156,7 @@ def correct(text, exact, phrases):
                 row = dict(exact[stem])
                 # "على الإم سي بي" becomes "على MCP", not "على الMCP": the Arabic
                 # article belongs to the Arabic word, and Latin terms do not take it.
-                row['canonical'] = row['canonical'] if row.get('script') == 'latin' else pre + row['canonical']
+                row['canonical'] = row['canonical'] if _latin(row) else pre + row['canonical']
                 hit, span, rule = row, 1, 'exact+prefix'
         # 3. fuzzy pass, first consonant must match
         # The fuzzy pass is off until it can be tuned against a transcript that
@@ -221,38 +229,59 @@ _LOADED = None
 
 
 def lexicon():
-    """The lexicon files, loaded once and merged. Missing files mean no correction, not a failure.
+    """What the pass will substitute: the manglings file, and nothing else.
 
-    domain-terms.tsv is the hand-checked list the lane wrote; corpus-terms.tsv is built from the
-    civil-engineering corpus by scripts/build_glossary.py and carries only terms that are
-    unambiguous as strings. The hand-checked list wins when the two disagree on a form.
+    Only one file drives a substitution - manglings.tsv, the forms the recogniser actually produced
+    for a term it meant. A correct Arabic word is never rewritten into Latin: "الخرسانة" is what he
+    says and what the recogniser writes, so turning it into "concrete" damages correct speech
+    instead of repairing a mangling. The ASR lane's 52-case fixture caught exactly that, eleven
+    times, when the corpus lexicon was still reaching the pass.
+
+    domain-terms.tsv, corpus-terms.tsv and arabised-map.tsv are still parsed so their rows are
+    counted and named, and so the day he asks for Arabic-to-English they are already loaded. They
+    do not substitute.
     """
     global _LOADED
     if _LOADED is None:
         terms, exact = {}, {}
-        # The manglings first: a form the recogniser produced for a term it meant is an exact key,
-        # and the curated lists must not be able to overwrite it with something else.
         if MANGLINGS_FILE.exists():
             for row in rows(MANGLINGS_FILE, ["mangled", "canonical", "clip", "evidence", "added"]):
                 key = norm(row.get("mangled") or "").strip()
                 if not key or not row.get("canonical"):
                     continue
-                exact.setdefault(key, {"canonical": row["canonical"], "category": "mangling",
-                                       "confidence": "high", "id": "mangling"})
-        for terms_file in (TERMS_FILE, CORPUS_FILE):
-            if not terms_file.exists():
+                canonical = row["canonical"]
+                # A mangling's canonical is Latin (Revit, AutoCAD, MCB), so the Arabic article
+                # glued to the mangled form is dropped rather than carried across: "الاوتووك"
+                # becomes "AutoCAD", never "الAutoCAD".
+                latin = any(ch.isascii() and ch.isalpha() for ch in canonical)
+                exact[key] = {"canonical": canonical, "category": "mangling",
+                              "confidence": "high", "id": "mangling",
+                              "script": "latin" if latin else "arabic"}
+        # Parsed and counted, deliberately not substituted.
+        for reference_file in (TERMS_FILE, CORPUS_FILE):
+            if not reference_file.exists():
                 continue
-            t, e, _ = load(str(terms_file), str(MAP_FILE) if MAP_FILE.exists() else None)
-            for key, row in t.items():
-                terms.setdefault(key, row)
-            for key, row in e.items():
-                exact.setdefault(key, row)
+            try:
+                loaded, _, _ = load(str(reference_file), str(MAP_FILE) if MAP_FILE.exists() else None)
+                for key, row in loaded.items():
+                    terms.setdefault(key, row)
+            except Exception:  # noqa: BLE001 - a reference file must never stop the pass
+                pass
         phrases = sorted([k for k in exact if " " in k], key=lambda k: -len(k.split()))
         if SKIPPED:
-            log.warning("glossary: %d row(s) skipped and named above; the rest of the lexicon "
-                        "applies as normal", len(SKIPPED))
+            log.warning("glossary: %d row(s) skipped and named above", len(SKIPPED))
         _LOADED = (terms, exact, phrases)
     return _LOADED
+
+
+def apply(text: str) -> str:
+    """One string in, one string out: the same pass, for callers that do not need the log.
+
+    The glossary guard imports this by name and prints what it does. It is a thin call into
+    correct_transcript, not a second implementation, so a guard pointed at it exercises the code
+    the voice path runs.
+    """
+    return correct_transcript(text)[0]
 
 
 def correct_transcript(text: str) -> tuple[str, list[dict]]:

@@ -2,8 +2,8 @@
 
 The correction pass lived in shell/tools, under a tree the build no longer ships, so it ran in the
 lane's measurement and nowhere a person could reach it. These tests hold the three things that
-matter: a term comes back as itself, ordinary Egyptian is not rewritten, and the switch turns the
-pass off so a run can be measured both ways.
+matter: a mangled term comes back as itself, correct Arabic and ordinary Egyptian are never
+rewritten, and the switch turns the pass off so a run can be measured both ways.
 """
 from __future__ import annotations
 
@@ -27,12 +27,20 @@ def _wav(seconds: float = 0.2, rate: int = 16000) -> bytes:
 
 
 class CorrectionTests(unittest.TestCase):
-    def test_a_term_comes_back_as_itself(self):
-        text, log = terms_correct.correct_transcript("افتح الاوتوكاد واعمل ريفيت")
+    def test_a_mangled_term_comes_back_as_itself(self):
+        text, log = terms_correct.correct_transcript("افتح الاوتووك واعمل رفي")
         self.assertIn("AutoCAD", text)
         self.assertIn("Revit", text)
         self.assertEqual({row["to"] for row in log}, {"AutoCAD", "Revit"})
         self.assertTrue(all(row["rule"] for row in log), "a substitution without its rule")
+
+    def test_a_correct_arabic_term_is_left_as_he_said_it(self):
+        # The recogniser wrote these correctly. Rewriting them into English is damage, not repair:
+        # it is the defect the 52-case fixture caught eleven times.
+        for sentence in ("الخرسانة لسه ما جمدتش", "راجع الكمرة واللبشة", "افتح الاوتوكاد واعمل ريفيت"):
+            text, log = terms_correct.correct_transcript(sentence)
+            self.assertEqual(text, sentence, f"correct Arabic was rewritten: {sentence}")
+            self.assertEqual(log, [], f"a substitution fired on correct Arabic: {log}")
 
     def test_ordinary_egyptian_is_not_rewritten(self):
         for sentence in ("رحت البيت والتطبيق مش شغال", "عايز اشوف الشغل ده بكره"):
@@ -59,7 +67,7 @@ class TranscribeAppliesItTests(unittest.TestCase):
         entry = {"id": "tiny.en", "backend": "whisper-ggml", "languages": ["en"]}
         with mock.patch.object(voice, "registry", return_value=[entry]), \
              mock.patch.object(voice, "pick", return_value=entry), \
-             mock.patch.object(voice, "_whisper_ggml", return_value="افتح الاوتوكاد"):
+             mock.patch.object(voice, "_whisper_ggml", return_value="افتح الاوتووك"):
             return voice.transcribe(base64.b64encode(_wav()).decode(), "en", settings)
 
     def test_on_by_default_and_the_substitution_is_reported(self):
@@ -72,7 +80,7 @@ class TranscribeAppliesItTests(unittest.TestCase):
         settings = config.Settings()
         settings.voice_terms_correct = False
         result = self._run(settings)
-        self.assertEqual(result["text"], "افتح الاوتوكاد")
+        self.assertEqual(result["text"], "افتح الاوتووك")
         self.assertNotIn("terms_corrected", result)
 
 
@@ -82,16 +90,21 @@ if __name__ == "__main__":
 class CorpusGlossaryTests(unittest.TestCase):
     """The glossary built from his civil-engineering corpus, and the rules that keep it safe."""
 
-    def test_the_corpus_lexicon_is_there_and_is_large(self):
+    def test_the_reference_lexicon_is_loaded_but_does_not_substitute(self):
         terms, exact, phrases = terms_correct.lexicon()
-        self.assertGreater(len(exact), 3000, "the corpus lexicon is not loaded")
-        self.assertGreater(len(phrases), 2500, "the multi-word terms are not in the phrase pass")
-        self.assertGreater(len(terms), 3000)
+        self.assertGreater(len(terms), 3000, "the reference lexicon is not loaded")
+        manglings = [line for line in (terms_correct.DATA / "manglings.tsv")
+                     .read_text(encoding="utf-8").splitlines()
+                     if line.strip() and not line.startswith("#")]
+        self.assertEqual(len(exact), len(manglings),
+                         "something other than a mangling can still substitute")
 
-    def test_a_corpus_term_comes_back_as_its_english(self):
-        text, log = terms_correct.correct_transcript("لازم نراجع خزان توازن قبل الشغل")
-        self.assertIn("balancing tank", text)
-        self.assertEqual(log[0]["rule"], "phrase")
+    def test_a_corpus_term_is_not_rewritten_into_english(self):
+        # Arabic to English is a translation, not a repair. He has not asked for one.
+        for sentence in ("لازم نراجع خزان توازن قبل الشغل", "الخرسانة المسلحة والكمرة"):
+            text, log = terms_correct.correct_transcript(sentence)
+            self.assertEqual(text, sentence)
+            self.assertEqual(log, [])
 
     def test_ordinary_speech_is_still_untouched(self):
         for sentence in ("رحت البيت والتطبيق مش شغال", "عايز اشوف الشغل ده بكره",
