@@ -282,8 +282,15 @@ def carries_image(body: dict) -> bool:
     return False
 
 
+# How many models a failing turn may walk before it gives up and says so. A fallback that
+# spends a provider's quota is bounded on purpose: the chain below is every live model of every
+# verified provider, which on a machine with a few keys is dozens of calls, and "the answer must
+# come from somewhere" is not a licence to spend without a ceiling.
+MAX_FALLBACKS = 3
+
+
 def fallback_chain(app, body: dict, already: set) -> list[dict]:
-    """The models to try after one fails, in order, each once.
+    """The models to try after one fails, in order, each once, at most MAX_FALLBACKS of them.
 
     The person's own verified models come first (they are what he chose to spend),
     then the keyless chain. A failure moves to the next entry instead of ending the
@@ -308,6 +315,8 @@ def fallback_chain(app, body: dict, already: set) -> list[dict]:
         out.append({"provider": entry["id"], "model": entry["model"], "base_url": entry["base_url"],
                     "auto": True, "keyless": True, "why": "the keyless chain answers when nothing else can",
                     "tier": "keyless", "why_code": "keyless", "why_args": {"provider": entry["id"]}})
+    if len(out) > MAX_FALLBACKS:
+        out = out[:MAX_FALLBACKS]
     return out
 
 
@@ -1018,6 +1027,11 @@ class ApiServer:
                 self._send(code, redact_obj(payload))
 
             def _body(self) -> dict:
+                # A chunked body has no Content-Length, and reading it as "no body" turned a
+                # request the engine cannot parse into a request that looked empty. Say which.
+                if (self.headers.get("Transfer-Encoding") or "").strip():
+                    raise ValueError(
+                        "Transfer-Encoding is not supported: send Content-Length with the body.")
                 raw_length = self.headers.get("Content-Length") or 0
                 try:
                     length = int(raw_length)
