@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-11T14:26Z",
+ "generated_at": "2026-12-18T10:19Z",
  "root": "continuum",
  "excludes": [
   "SHA256SUMS.json",
@@ -10,8 +10,8 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "file_count": 344,
- "total_bytes": 8222667,
+ "file_count": 362,
+ "total_bytes": 8378121,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -120,19 +120,84 @@
  "reference_sets_rule": "mixed_mode is read from the CLR header of the file itself: ILONLY=False with NATIVE_ENTRYPOINT=True. A mixed-mode assembly cannot be loaded into a .NET process on Linux, for any purpose, so a type can only be resolved from its metadata. That is a permanent property of the assembly, not a gap in the tooling. Nothing in this column says anything about whether the product is installed.",
  "files": [
   {
+   "path": ".github/scripts/arena_frame_shot.py",
+   "bytes": 15638,
+   "sha256": "3a30dca01c0c6c2471886c292bb8430ee78aeff0cdb2a61a80d570a960c8ceaf"
+  },
+  {
+   "path": ".github/workflows/arena-frame.yml",
+   "bytes": 7422,
+   "sha256": "2b2f23f3b961c391065b00715da254bb5c0a0d441a3616ac893df42413f6600d"
+  },
+  {
+   "path": ".github/workflows/licence-gate.yml",
+   "bytes": 715,
+   "sha256": "091f651491a9d73cb443f7de2b91762d79fb72a3935476335b6a433311b2eebd"
+  },
+  {
+   "path": ".github/workflows/voice-timings.yml",
+   "bytes": 6849,
+   "sha256": "52df148acee8ca66f153e84caf815b9d567f554d5c3307ee599654117dc86462"
+  },
+  {
+   "path": "CREDITS.md",
+   "bytes": 10735,
+   "sha256": "af8324c0f12882c9cd333b0c239e9f68bbad5cda9529a5d938c68741307d394b"
+  },
+  {
    "path": "HANDOVER.md",
    "bytes": 20392,
    "sha256": "52a3d3d28054cdf057a3362790ed603e6b1b48b1b32d32a329af51c330327df0"
   },
   {
    "path": "LICENSE",
-   "bytes": 701,
-   "sha256": "b062e4c9b700f22809a0c1089097af0011067dfe2aa5d6415b6989858fd17bd9"
+   "bytes": 35149,
+   "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+  },
+  {
+   "path": "LICENSE-EXCEPTION.md",
+   "bytes": 2129,
+   "sha256": "50a68b495c55ff28fd1020d99afa65211ddcec7193151f1aadc6de525e35dd5e"
+  },
+  {
+   "path": "LICENSES/Apache-2.0.txt",
+   "bytes": 11358,
+   "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  },
+  {
+   "path": "LICENSES/BSD-3-Clause.txt",
+   "bytes": 1460,
+   "sha256": "5a93d5831e1297ab10fe643e1a631e83be392896da14ee2951285a79012df69d"
+  },
+  {
+   "path": "LICENSES/GPL-3.0-or-later.txt",
+   "bytes": 35149,
+   "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+  },
+  {
+   "path": "LICENSES/LicenseRef-Continuum-Autodesk-Bridge-Exception.txt",
+   "bytes": 200,
+   "sha256": "9f3aac472cf97a7fc056735972ebf1cbd33cdc20a6a2793219c89a8360734d1f"
+  },
+  {
+   "path": "LICENSES/MIT.txt",
+   "bytes": 1078,
+   "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5"
+  },
+  {
+   "path": "LICENSES/MPL-2.0.txt",
+   "bytes": 16726,
+   "sha256": "fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85"
   },
   {
    "path": "MANIFEST.json",
-   "bytes": 10197,
-   "sha256": "a30d274d456400f3d215791f869ea8b7b17adbbdcdbdd7ba264ce0b047723871"
+   "bytes": 10188,
+   "sha256": "d7ee34c0614a1a73388c540e1d416045fff588b77c22ecccb9b2e9698ac1477b"
+  },
+  {
+   "path": "NOTICE",
+   "bytes": 1254,
+   "sha256": "84a92cd18bc2c84acf1bfc6a069840a96fc8a5bfdc3622a8b6f0e41c9e5f1d39"
   },
   {
    "path": "README-ar.md",
@@ -141,18 +206,53 @@
   },
   {
    "path": "README.md",
-   "bytes": 21556,
-   "sha256": "c22bd79a529afba99bca6264a379a1baa0561138477c9a5b4ee84f7fbdfb74c3"
+   "bytes": 21889,
+   "sha256": "fbad140ba2bbbc170fe33c21bb1f5fcc89a63079dff55d8cdcea83b5d2271414"
   },
   {
    "path": "REPO-RULES.md",
-   "bytes": 2536,
-   "sha256": "1467acbafb205cd3e7af8776ec0212ebb02acd2f8e9de8aa4c1f36854d4b3e13"
+   "bytes": 2578,
+   "sha256": "cd3eaddb7b22744db9f275c168d873321b5c000260059b96410063dfa7c69a74"
+  },
+  {
+   "path": "REUSE.toml",
+   "bytes": 1366,
+   "sha256": "e68629a201cb1a472133f1e9054150bed2c3db71456a12791e62abdd2e780b58"
   },
   {
    "path": "autodesk-api-languages-table.md",
-   "bytes": 17888,
-   "sha256": "72d0e6aabe5b39a0713dc3f06f9abd25659c16a444550882f96ca4deeeb6d9e8"
+   "bytes": 17870,
+   "sha256": "41ea2199437456ff14060cb5b9ec787ba6fa5c8600a959c863335aab17147e02"
+  },
+  {
+   "path": "bridge/README.md",
+   "bytes": 1105,
+   "sha256": "3424fa9e702781c031f9c9e97a7abe12e54c2b1dbd877e78c3eadfea26cb1b94"
+  },
+  {
+   "path": "bridge/mass-report/MassReportCommand.cs",
+   "bytes": 4575,
+   "sha256": "bdbc0a94dc7a1976ab2d2f149edd87f6f3f507342e6d191dd262729ed7cc5f5b"
+  },
+  {
+   "path": "bridge/mass-report/PackageContents.xml",
+   "bytes": 961,
+   "sha256": "04a9756018f3cdbe5e53ef55248769e3c2377f501dac41741edbbabb61c05e4a"
+  },
+  {
+   "path": "bridge/mass-report/activity.json",
+   "bytes": 979,
+   "sha256": "a03cbd3eb9f5c407d50573cfbe1659895ea0fb784cd5506ca11982ee6804a691"
+  },
+  {
+   "path": "bridge/mass-report/job.scr",
+   "bytes": 127,
+   "sha256": "05eb0238c652b32316ea36c0ca6c29d919c815a61eff674cfcbc6fc0a3b7c44a"
+  },
+  {
+   "path": "bridge/mass-report/mass_report.md",
+   "bytes": 8153,
+   "sha256": "77f171c89670a95da5c1a89b8231c2e01fb87679a53b17fb2a4225f63eaf7f88"
   },
   {
    "path": "civil3d-reader/README.md",
@@ -248,6 +348,11 @@
    "path": "client/tests_offline.py",
    "bytes": 10953,
    "sha256": "f379e1e47a83531d607998e1003044b745b9102c5b13f45aebab33b73691b100"
+  },
+  {
+   "path": "drivers/com/README.md",
+   "bytes": 1125,
+   "sha256": "13454b99f6dfbcfbfd1c13ec32b842b6b786f269e56a978be7750556af5d279b"
   },
   {
    "path": "engine/.env.example",
@@ -1330,31 +1435,6 @@
    "sha256": "59820bbf84b6592d35d432e7ae22a41ff14bc29311df5eea18eaf18faa6f33c5"
   },
   {
-   "path": "mass-report/MassReportCommand.cs",
-   "bytes": 4575,
-   "sha256": "bdbc0a94dc7a1976ab2d2f149edd87f6f3f507342e6d191dd262729ed7cc5f5b"
-  },
-  {
-   "path": "mass-report/PackageContents.xml",
-   "bytes": 961,
-   "sha256": "04a9756018f3cdbe5e53ef55248769e3c2377f501dac41741edbbabb61c05e4a"
-  },
-  {
-   "path": "mass-report/activity.json",
-   "bytes": 979,
-   "sha256": "a03cbd3eb9f5c407d50573cfbe1659895ea0fb784cd5506ca11982ee6804a691"
-  },
-  {
-   "path": "mass-report/job.scr",
-   "bytes": 127,
-   "sha256": "05eb0238c652b32316ea36c0ca6c29d919c815a61eff674cfcbc6fc0a3b7c44a"
-  },
-  {
-   "path": "mass-report/mass_report.md",
-   "bytes": 8153,
-   "sha256": "77f171c89670a95da5c1a89b8231c2e01fb87679a53b17fb2a4225f63eaf7f88"
-  },
-  {
    "path": "maya-reader/README.md",
    "bytes": 3717,
    "sha256": "37dd19f29c4ea9b3cc5fddba0bd4e12b21bb5b6f6a1a20eda4ea12f50358791e"
@@ -1561,8 +1641,8 @@
   },
   {
    "path": "native/revit-appbundle/Contents/AdskScene.Revit.addin",
-   "bytes": 661,
-   "sha256": "d94c654ef6baea8d54eb8eb3059ac2ba18d7cadd78a7bf5ef13390b5384a45e4"
+   "bytes": 652,
+   "sha256": "d9989f9635babbad0fb585a4d597e405d020bff56f40082e85cffc8310c8e189"
   },
   {
    "path": "native/revit-appbundle/PackageContents.xml",
@@ -1838,6 +1918,16 @@
    "path": "tests/resolution-summary.md",
    "bytes": 1353,
    "sha256": "8c8125feb7e0af6f6959ba36c23991801bd198aeb4ffec3800df5ed050c8b4cf"
+  },
+  {
+   "path": "tools/check-licences.py",
+   "bytes": 4221,
+   "sha256": "c6610f75385338750222f13818769340cd4873698105b3db8f8fca965b1c0a50"
+  },
+  {
+   "path": "tools/check-payload.py",
+   "bytes": 2137,
+   "sha256": "344f5d406bcbde7ef8942d73aad1cce5ccf90796cd29367a1e2aeb90bde34d53"
   }
  ]
 }
