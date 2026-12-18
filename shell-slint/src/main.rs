@@ -688,6 +688,13 @@ slint::slint! {
         callback lang_pick(string);
         in-out property <string> arena-draft;
         in-out property <string> judge-draft;
+        // Where a press on the arena's or the judge's microphone answers. The chat's note line
+        // is drawn on the chat screen only, so routing those presses to it put their words and
+        // their failures in a box nobody on this page can see.
+        in-out property <string> arena-note;
+        in-out property <string> judge-note;
+        callback arena_mic();
+        callback judge_mic();
         // The picture beside his name, once he has chosen one. Empty means he has not, and
         // the pill draws exactly what it drew before.
         in property <image> avatar;
@@ -3789,8 +3796,13 @@ slint::slint! {
                             stroke: root.dim; stroke-width: 1.4px; fill: transparent;
                             commands: "M7 1 A2.5 2.5 0 0 1 9.5 3.5 V8 A2.5 2.5 0 0 1 4.5 8 V3.5 A2.5 2.5 0 0 1 7 1 Z M3 7.5 V8.5 A4 4 0 0 0 11 8.5 V7.5 M7 12.5 V14.2 M4.6 14.2 H9.4";
                         }
-                        TouchArea { clicked => { root.mic(); } }
+                        TouchArea { clicked => { root.judge-mic(); } }
                     }
+                }
+                if root.judge-note != "" : Text {
+                    x: 12px; y: parent.height - 60px; width: parent.width - 24px;
+                    text: root.judge-note; color: #ff9e9e; font-size: 10px;
+                    horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                 }
             }
 
@@ -3888,6 +3900,15 @@ slint::slint! {
                 }
             }
 
+            // What a press on this capsule's microphone has to say, above it: the words it
+            // heard, or why it heard nothing.
+            if root.arena-note != "" : Text {
+                x: root.col-x + (root.col-w - 520px) / 2; y: parent.height - 116px;
+                width: 520px; height: 16px;
+                text: root.arena-note; color: #ff9e9e; font-size: 10px;
+                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+            }
+
             // ---- the ask-the-models capsule, at the foot, where the chat's composer lives ----
             Rectangle {
                 x: root.col-x + (root.col-w - 520px) / 2;
@@ -3919,7 +3940,7 @@ slint::slint! {
                         stroke: root.dim; stroke-width: 1.4px; fill: transparent;
                         commands: "M7 1 A2.5 2.5 0 0 1 9.5 3.5 V8 A2.5 2.5 0 0 1 4.5 8 V3.5 A2.5 2.5 0 0 1 7 1 Z M3 7.5 V8.5 A4 4 0 0 0 11 8.5 V7.5 M7 12.5 V14.2 M4.6 14.2 H9.4";
                     }
-                    TouchArea { clicked => { root.mic(); } }
+                    TouchArea { clicked => { root.arena-mic(); } }
                 }
                 // A real field: a real colour, so the caret it draws is visible, and a
                 // press anywhere on it puts the cursor where the press landed. The
@@ -4139,6 +4160,17 @@ fn ui_dir(v: &Option<serde_json::Value>) -> String {
 /// otherwise, and a value the engine does not know is Arabic rather than a guess: with the
 /// detector gone, "auto" means Arabic, so sending it would make English unreachable from the
 /// window. That is why this is a real language and not "auto".
+/// Which input device the microphone opens: the one he picked, or Windows' default when he
+/// has not picked one. Read from the same prefs the language is read from.
+fn voice_device() -> u32 {
+    let raw = std::fs::read_to_string(prefs_path()).unwrap_or_default();
+    let v: serde_json::Value = serde_json::from_str(&raw).unwrap_or(serde_json::Value::Null);
+    match v.get("voice_device").and_then(|x| x.as_i64()) {
+        Some(i) if i >= 0 => i as u32,
+        _ => 0xFFFF_FFFF,
+    }
+}
+
 fn voice_lang() -> String {
     let path = std::env::var("PROTO_PREFS").unwrap_or_default();
     if path.is_empty() {
@@ -4604,6 +4636,10 @@ mod rec {
     const WAVE_FORMAT_PCM: u16 = 1;
     const CALLBACK_NULL: u32 = 0;
     const WHDR_DONE: u32 = 0x0000_0001;
+    /// The bit the driver requires on a header it is handed again. Clearing the flags before
+    /// a re-add wiped this too, and every re-add after the first full buffer failed in
+    /// silence: the queue drained and the recording stopped growing while the meter moved.
+    const WHDR_PREPARED: u32 = 0x0000_0002;
 
     /// One queued buffer: two seconds at 16 kHz mono 16-bit.
     const CHUNK: usize = 16_000 * 2 * 2;
@@ -4618,8 +4654,47 @@ mod rec {
     /// person sees is unchanged; the bar for it moved to where a person can reach it.
     const MIN_BYTES: usize = 16_000 * 2 * 4 / 10;
 
+    /// What Windows says an input device is called, so the screen can name the one it opened
+    /// instead of saying "the microphone" about a device nobody chose.
+    #[repr(C)]
+    struct WaveInCapsW {
+        mid: u16,
+        pid: u16,
+        version: u32,
+        name: [u16; 32],
+        formats: u32,
+        channels: u16,
+        reserved: u16,
+    }
+
+    static OPENED: Mutex<String> = Mutex::new(String::new());
+
+    /// Every input device this machine has, in the order Windows numbers them. Empty when
+    /// there is none - the screen then says so instead of offering a list of nothing.
+    pub fn devices() -> Vec<String> {
+        let n = unsafe { waveInGetNumDevs() };
+        let mut out = Vec::new();
+        for i in 0..n as usize {
+            let mut caps = WaveInCapsW {
+                mid: 0, pid: 0, version: 0, name: [0; 32], formats: 0, channels: 0, reserved: 0,
+            };
+            let rc = unsafe { waveInGetDevCapsW(i, &mut caps, std::mem::size_of::<WaveInCapsW>() as u32) };
+            if rc != 0 { continue; }
+            let len = caps.name.iter().position(|&c| c == 0).unwrap_or(caps.name.len());
+            out.push(String::from_utf16_lossy(&caps.name[..len]));
+        }
+        out
+    }
+
+    /// The name of the device the current (or last) recording opened.
+    pub fn opened() -> String {
+        OPENED.lock().map(|g| g.clone()).unwrap_or_default()
+    }
+
     #[link(name = "winmm")]
     extern "system" {
+        fn waveInGetNumDevs() -> u32;
+        fn waveInGetDevCapsW(device: usize, caps: *mut WaveInCapsW, size: u32) -> u32;
         fn waveInOpen(handle: *mut HWaveIn, device: u32, fmt: *const WaveFormatEx,
                       callback: usize, instance: usize, flags: u32) -> u32;
         fn waveInPrepareHeader(handle: HWaveIn, hdr: *mut WaveHdr, size: u32) -> u32;
@@ -4672,7 +4747,7 @@ mod rec {
     /// Open the default input, queue the buffers, start, and hand the device to a thread
     /// that drains it. Every failure is the driver's own code, carried up so the screen can
     /// say what happened instead of nothing.
-    pub fn start() -> Result<(), String> {
+    pub fn start(device: u32) -> Result<(), String> {
         let fmt = WaveFormatEx {
             tag: WAVE_FORMAT_PCM,
             channels: 1,
@@ -4684,10 +4759,18 @@ mod rec {
         };
         let mut handle: HWaveIn = std::ptr::null_mut();
         let rc = unsafe {
-            waveInOpen(&mut handle, WAVE_MAPPER, &fmt, 0, 0, CALLBACK_NULL)
+            waveInOpen(&mut handle, device, &fmt, 0, 0, CALLBACK_NULL)
         };
         if rc != 0 {
             return Err(format!("waveInOpen {rc}"));
+        }
+        if let Ok(mut g) = OPENED.lock() {
+            let all = devices();
+            *g = if device == WAVE_MAPPER {
+                all.into_iter().next().unwrap_or_default()
+            } else {
+                all.get(device as usize).cloned().unwrap_or_default()
+            };
         }
         let size = std::mem::size_of::<WaveHdr>() as u32;
         let mut device = Device { handle, bufs: Vec::with_capacity(CHUNKS) };
@@ -4788,10 +4871,14 @@ mod rec {
                     }
                 }
                 // The same buffer goes straight back in: it is still prepared, and the
-                // device has finished with it.
-                hdr.flags = 0;
+                // device has finished with it. WHDR_PREPARED stays - a header without it is
+                // refused by the driver, and the refusal used to be dropped on the floor.
+                hdr.flags = WHDR_PREPARED;
                 hdr.recorded = 0;
-                unsafe { waveInAddBuffer(handle, &mut **hdr, size) };
+                let rc = unsafe { waveInAddBuffer(handle, &mut **hdr, size) };
+                if rc != 0 {
+                    eprintln!("microphone: the driver refused a returned buffer ({rc})");
+                }
             }
             let shown = if peak > 0 {
                 peak as f32 / 32768.0
@@ -4822,6 +4909,12 @@ mod rec {
         }
         unsafe { waveInClose(handle) };
         level.store(0f32.to_bits(), Ordering::Relaxed);
+        // Nothing at all is a different fault from a press that was too short, and they are
+        // fixed in different places: no bytes means the device the app opened is not the
+        // microphone he spoke into. Saying "too short" there blames his press.
+        if pcm.is_empty() {
+            return Err("no_audio".to_string());
+        }
         if pcm.len() < MIN_BYTES {
             return Err("too_short".to_string());
         }
@@ -4867,7 +4960,19 @@ mod rec {
     pub fn level() -> f32 {
         0.0
     }
-    pub fn start() -> Result<(), String> {
+    pub fn devices() -> Vec<String> {
+        Vec::new()
+    }
+    pub fn opened() -> String {
+        String::new()
+    }
+    pub fn start(_device: u32) -> Result<(), String> {
+        // A harness on a platform with no recorder can still photograph the state the press
+        // draws before the device is opened: this holds the open for a moment and then fails
+        // the way it always does. Nothing on Windows reads this.
+        if std::env::var("PROTO_MIC_SLOW").is_ok() {
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+        }
         Err("recording runs on Windows only".to_string())
     }
     pub fn stop() -> mpsc::Receiver<Result<Vec<u8>, String>> {
@@ -4896,7 +5001,15 @@ fn voice_refusal(code: u32, msg: &str) -> String {
         || said.contains("whisper-cli")
         || said.contains("backend_not_built");
     if code == 0 {
-        trf(format!("مش قادر أوصل للمحرّك: {msg}"), format!("cannot reach the engine: {msg}"))
+        // The message this branch is handed already is this sentence, word for word (the
+        // transport error says "cannot reach the engine"), and prefixing it printed the same
+        // sentence twice on the line above the input. When it already says it, the message
+        // is the whole line.
+        if said.contains("مش قادر أوصل للمحرّك") || said.contains("cannot reach the engine") {
+            msg.to_string()
+        } else {
+            trf(format!("مش قادر أوصل للمحرّك: {msg}"), format!("cannot reach the engine: {msg}"))
+        }
     } else if missing_binary {
         trf(
             format!("برنامج الصوت مش جوه النسخة دي، ومن غيره الميك مش هيشتغل. ({msg})"),
@@ -4915,12 +5028,154 @@ fn voice_refusal(code: u32, msg: &str) -> String {
 }
 
 
+
+/// Where a finished transcription goes: the chat's box, the arena's capsule, or the judge's
+/// field. The note lines are separate for the same reason - a failure has to be visible on
+/// the screen where the press happened.
+fn put_text(ui: &AppWindow, field: u8, text: String) {
+    match field {
+        0 => ui.set_draft(text.into()),
+        1 => ui.set_arena_draft(text.into()),
+        _ => ui.set_judge_draft(text.into()),
+    }
+}
+
+fn put_note(ui: &AppWindow, field: u8, line: String) {
+    match field {
+        0 => ui.set_attach_note(line.into()),
+        1 => ui.set_arena_note(line.into()),
+        _ => ui.set_judge_note(line.into()),
+    }
+}
+
+/// One press of a microphone, wherever it is: starts recording, stops and transcribes, or
+/// says in Arabic why it cannot. The chat's pill also carries the accent and the meter while
+/// it records; the arena and the judge have only their own line, so their press says what it
+/// is doing there.
+fn voice_press(ui_weak: slint::Weak<AppWindow>,
+               mic_opening: std::sync::Arc<std::sync::atomic::AtomicBool>, field: u8) {
+    let say = move |ui: &AppWindow, line: String| put_note(ui, field, line);
+    let listening = |ui: &AppWindow| {
+        if field == 0 {
+            ui.set_mic_on(true);
+            ui.set_mic_level(0.0);
+        }
+    };
+    let idle = |ui: &AppWindow| {
+        if field == 0 {
+            ui.set_mic_on(false);
+            ui.set_mic_level(0.0);
+        }
+    };
+    if rec::recording() {
+        let clip = rec::stop();
+        if let Some(ui) = ui_weak.upgrade() {
+            idle(&ui);
+            say(&ui, tr("بجهّز التسجيل وبفرّغه…", "preparing the recording and transcribing…").to_string());
+        }
+        let ui_for_apply = ui_weak.clone();
+        off(ui_weak.clone(), move || {
+            let bytes = match clip.recv_timeout(std::time::Duration::from_secs(3)) {
+                Ok(Ok(b)) => b,
+                Ok(Err(e)) if e == "no_audio" => return VoiceOutcome::NoAudio(rec::opened()),
+                Ok(Err(e)) if e == "too_short" => return VoiceOutcome::TooShort,
+                Ok(Err(e)) => return VoiceOutcome::Stopped(e),
+                Err(_) => {
+                    return VoiceOutcome::Stopped(
+                        "the microphone did not answer within three seconds".to_string(),
+                    )
+                }
+            };
+            let body = serde_json::json!({ "audio_b64": b64(&bytes), "language": voice_lang_effective() });
+            match http_with_timeout("POST", "/v1/audio/transcribe", Some(&body), HTTP_MODEL_TIMEOUT_SECONDS) {
+                Ok((200, v)) => {
+                    let text = v.as_ref().and_then(|x| x.get("text")).and_then(|x| x.as_str())
+                        .unwrap_or("").trim().to_string();
+                    VoiceOutcome::Text(text)
+                }
+                Ok((code, v)) => {
+                    let msg = v.as_ref().and_then(|x| x.get("error"))
+                        .and_then(|e| e.get("message")).and_then(|x| x.as_str())
+                        .or_else(|| v.as_ref().and_then(|x| x.get("message")).and_then(|x| x.as_str()))
+                        .unwrap_or("").to_string();
+                    VoiceOutcome::Refused(code as u32, msg)
+                }
+                Err(e) => VoiceOutcome::Refused(0, e),
+            }
+        }, move |ui, out| {
+            let _ = &ui_for_apply;
+            match out {
+                VoiceOutcome::Text(text) if !text.is_empty() => {
+                    put_text(ui, field, text);
+                    put_note(ui, field, tr("اتكتب اللي قلته.", "what you said is in the box").to_string());
+                }
+                VoiceOutcome::Text(_) => {
+                    put_note(ui, field, voice_refusal(200, ""));
+                }
+                VoiceOutcome::NoAudio(dev) => {
+                    put_note(ui, field, no_audio_line(&dev));
+                }
+                VoiceOutcome::TooShort => {
+                    put_note(ui, field, tr("التسجيل قصير جدًا — اضغط، اتكلّم، واضغط تاني.", "the recording is too short").to_string());
+                }
+                VoiceOutcome::Stopped(e) => {
+                    put_note(ui, field, trf(format!("التسجيل وقف: {e}"), format!("recording stopped: {e}")));
+                }
+                // Never silence, and never a generic "try again": the engine's own reason,
+                // and what to do about it when it is a missing model.
+                VoiceOutcome::Refused(code, msg) => {
+                    put_note(ui, field, voice_refusal(code, &msg));
+                }
+            }
+        });
+    } else if mic_opening.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        // A press while the device is still opening is not a second open.
+        return;
+    } else {
+        // The press answers the press: the state is drawn before the device is touched.
+        // waveInOpen and the eight buffers take seconds on a Bluetooth headset or a device
+        // another program is holding, and while they ran the window drew nothing at all.
+        if let Some(ui) = ui_weak.upgrade() {
+            listening(&ui);
+            say(&ui, tr("بسجّل… اضغط تاني لما تخلص.", "recording - press again when you are done").to_string());
+        }
+        let opening = mic_opening.clone();
+        off(ui_weak.clone(), move || rec::start(voice_device()), move |ui, res| {
+            opening.store(false, std::sync::atomic::Ordering::SeqCst);
+            if let Err(e) = res {
+                if field == 0 {
+                    ui.set_mic_on(false);
+                    ui.set_mic_level(0.0);
+                }
+                put_note(ui, field, trf(
+                    format!("مش قادر أفتح الميكروفون ({e}) — اتأكد إنه متوصل ومش مستخدم في برنامج تاني."),
+                    format!("cannot open the microphone ({e})"),
+                ));
+            }
+        });
+    }
+}
+
+/// The sentence for a device that opened and delivered nothing: the device's own name, and
+/// the two things that cause it. It is not "the recording is too short" - that blamed his
+/// press for a device the app had picked for him.
+fn no_audio_line(dev: &str) -> String {
+    let dev = if dev.is_empty() { tr("الافتراضي", "the default one").to_string() } else { dev.to_string() };
+    trf(
+        format!("الميك «{dev}» اتفتح بس مجاش منه صوت. اتأكد إنه هو جهاز التسجيل الافتراضي في ويندوز، وإن البرنامج مسموح له يستخدم الميك."),
+        format!("the microphone \"{dev}\" opened but no audio arrived from it - check that it is Windows' default recording device and that this app is allowed to use the microphone"),
+    )
+}
+
 /// What one press of the microphone produced, in the four shapes the screen can show. The
 /// two failures are kept apart on purpose: a clip under the window's own minimum is a
 /// different thing from a refusal that came back from the engine, and only the second one
 /// carries the engine's sentence.
 enum VoiceOutcome {
     Text(String),
+    /// The device opened and not one byte arrived: the wrong device, or one the system is
+    /// not letting this program hear.
+    NoAudio(String),
     TooShort,
     Stopped(String),
     Refused(u32, String),
@@ -6171,6 +6426,24 @@ fn main() -> Result<(), slint::PlatformError> {
         // itself with its verification.
         println!("STORAGE voice lang: effective={} from typing={:?}",
                  voice_lang_effective(), voice_lang_from_typing());
+        // The voice line, branch by branch, through the one function the press and the
+        // file-driven test both call: a failure to reach the engine is one sentence and not
+        // that sentence twice, and a refusal with a real cause still reads as the cause plus
+        // the engine's own words.
+        println!("VOICE reach: {}", voice_refusal(0, &tr("مش قادر أوصل للمحرّك.", "Cannot reach the engine.")));
+        println!("VOICE reach other: {}", voice_refusal(0, "connection reset by peer"));
+        println!("VOICE cause: {}", voice_refusal(503, "voice model is not installed"));
+        // The microphone's own facts: which devices Windows reports, and what the screen says
+        // when the one it opened delivers nothing. On this machine the recorder is the
+        // non-Windows stub, so the list is empty here by construction and the sentence is
+        // proven as text; a real device and a real clip are his machine's to confirm.
+        let devs = rec::devices();
+        println!("VOICE devices: {}", if devs.is_empty() {
+            "(none on this platform)".to_string()
+        } else {
+            devs.join(" | ")
+        });
+        println!("VOICE no audio: {}", no_audio_line(""));
         // Reported, not gated: what a person has in the engine is theirs to know, and a clear
         // must not depend on it. This used to be the gate in front of the delete, which meant a
         // machine with no key could not clear its own data and a machine that had just cleared
@@ -6636,7 +6909,7 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    let (tx, rx) = mpsc::channel::<(String, String, u32, String, String)>();
+    let (tx, rx) = mpsc::channel::<(String, String, u32, String, String, bool)>();
     let ui_weak = ui.as_weak();
     // The files waiting for the next message. They live on the UI thread; the dialog
     // and the network run off it, and come back through invoke_from_event_loop.
@@ -6817,12 +7090,21 @@ fn main() -> Result<(), slint::PlatformError> {
     let msg_id_reply = msg_id.clone();
     let last_sent_reply = last_sent_for_reply.clone();
     std::thread::spawn(move || {
-        while let Ok((text, model, tokens, image, aside)) = rx.recv() {
+        while let Ok((text, model, tokens, image, aside, failed)) = rx.recv() {
             let ui_weak = ui_weak.clone();
             let msg_id_reply = msg_id_reply.clone();
             let last_sent_reply = last_sent_reply.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = ui_weak.upgrade() {
+                    // A send that never reached the engine is not an answer. It goes on the
+                    // note line above the input, where a failure belongs, and the transcript
+                    // keeps what he typed and nothing dressed up as a reply.
+                    if failed {
+                        ui.set_attach_note(text.into());
+                        ui.set_status("".into());
+                        ui.set_pending("".into());
+                        return;
+                    }
                     let rows = ui.get_messages();
                     // A row with no words, no file and no note is not a message: it draws as
                     // an empty bubble, which is the grey bar with a dot in it that he sent
@@ -7767,14 +8049,19 @@ fn main() -> Result<(), slint::PlatformError> {
     // started in the block below: while a recording runs it reads the peak the capture
     // thread measured, and the pill draws it.
     let mic_meter = slint::Timer::default();
+    // A press that is opening the device. Opening can take seconds on a Bluetooth headset or a
+    // device another program is holding, and while it runs there is nothing to measure yet -
+    // so the meter must not read "not recording" and turn the press's own state back off.
+    let mic_opening = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     {
         let ui_weak = ui.as_weak();
+        let opening = mic_opening.clone();
         mic_meter.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(60), move || {
             let Some(ui) = ui_weak.upgrade() else { return };
             if rec::recording() {
                 ui.set_mic_on(true);
                 ui.set_mic_level(rec::level());
-            } else if ui.get_mic_on() {
+            } else if ui.get_mic_on() && !opening.load(std::sync::atomic::Ordering::SeqCst) {
                 ui.set_mic_on(false);
                 ui.set_mic_level(0.0);
             }
@@ -7798,84 +8085,18 @@ fn main() -> Result<(), slint::PlatformError> {
         // Both halves run off the UI thread. The capture thread hands the clip back on a
         // channel, so a driver that never answers cannot freeze the window while he waits.
         let ui_weak = ui.as_weak();
-        ui.on_mic(move || {
-            let say = |ui: &AppWindow, line: String| ui.set_attach_note(line.into());
-            if rec::recording() {
-                let clip = rec::stop();
-                if let Some(ui) = ui_weak.upgrade() {
-                    ui.set_mic_on(false);
-                    ui.set_mic_level(0.0);
-                    say(&ui, tr("بجهّز التسجيل وبفرّغه…", "preparing the recording and transcribing…").to_string());
-                }
-                off(ui_weak.clone(), move || {
-                    let bytes = match clip.recv_timeout(std::time::Duration::from_secs(3)) {
-                        Ok(Ok(b)) => b,
-                        Ok(Err(e)) if e == "too_short" => return VoiceOutcome::TooShort,
-                        Ok(Err(e)) => return VoiceOutcome::Stopped(e),
-                        Err(_) => {
-                            return VoiceOutcome::Stopped(
-                                "the microphone did not answer within three seconds".to_string(),
-                            )
-                        }
-                    };
-                    let body = serde_json::json!({ "audio_b64": b64(&bytes), "language": voice_lang_effective() });
-                    match http_with_timeout("POST", "/v1/audio/transcribe", Some(&body), HTTP_MODEL_TIMEOUT_SECONDS) {
-                        Ok((200, v)) => {
-                            let text = v.as_ref().and_then(|x| x.get("text")).and_then(|x| x.as_str())
-                                .unwrap_or("").trim().to_string();
-                            VoiceOutcome::Text(text)
-                        }
-                        Ok((code, v)) => {
-                            let msg = v.as_ref().and_then(|x| x.get("error"))
-                                .and_then(|e| e.get("message")).and_then(|x| x.as_str())
-                                .or_else(|| v.as_ref().and_then(|x| x.get("message")).and_then(|x| x.as_str()))
-                                .unwrap_or("").to_string();
-                            VoiceOutcome::Refused(code as u32, msg)
-                        }
-                        Err(e) => VoiceOutcome::Refused(0, e),
-                    }
-                }, |ui, out| match out {
-                    VoiceOutcome::Text(text) if !text.is_empty() => {
-                        ui.set_draft(text.into());
-                        ui.set_attach_note(tr("اتكتب اللي قلته.", "what you said is in the box").into());
-                    }
-                    VoiceOutcome::Text(_) => {
-                        ui.set_attach_note(voice_refusal(200, "").into());
-                    }
-                    VoiceOutcome::TooShort => {
-                        ui.set_attach_note(tr("التسجيل قصير جدًا — اضغط، اتكلّم، واضغط تاني.", "the recording is too short").into());
-                    }
-                    VoiceOutcome::Stopped(e) => {
-                        ui.set_attach_note(trf(format!("التسجيل وقف: {e}"), format!("recording stopped: {e}")).into());
-                    }
-                    // Never silence, and never a generic "try again": the engine's own
-                    // reason, and what to do about it when it is a missing model.
-                    VoiceOutcome::Refused(code, msg) => {
-                        ui.set_attach_note(voice_refusal(code, &msg).into());
-                    }
-                });
-            } else {
-                match rec::start() {
-                    Ok(()) => {
-                        if let Some(ui) = ui_weak.upgrade() {
-                            ui.set_mic_on(true);
-                            ui.set_mic_level(0.0);
-                            say(&ui, tr("بسجّل… اضغط تاني لما تخلص.", "recording - press again when you are done").to_string());
-                        }
-                    }
-                    Err(e) => {
-                        if let Some(ui) = ui_weak.upgrade() {
-                            ui.set_mic_on(false);
-                            ui.set_mic_level(0.0);
-                            say(&ui, trf(
-                                format!("مش قادر أفتح الميكروفون ({e}) — اتأكد إنه متوصل ومش مستخدم في برنامج تاني."),
-                                format!("cannot open the microphone ({e})"),
-                            ));
-                        }
-                    }
-                }
-            }
-        });
+        let ui_weak = ui.as_weak();
+        // The chat's pill, the arena's capsule and the judge's field each press into their
+        // own box and their own note line: one voice path, three places it can land.
+        let chat_press = ui_weak.clone();
+        let chat_opening = mic_opening.clone();
+        ui.on_mic(move || voice_press(chat_press.clone(), chat_opening.clone(), 0));
+        let arena_press = ui_weak.clone();
+        let arena_opening = mic_opening.clone();
+        ui.on_arena_mic(move || voice_press(arena_press.clone(), arena_opening.clone(), 1));
+        let judge_press = ui_weak.clone();
+        let judge_opening = mic_opening.clone();
+        ui.on_judge_mic(move || voice_press(judge_press.clone(), judge_opening.clone(), 2));
     }
     {
         // The rail's search filters the nine rows as you type, in both languages; an empty
@@ -9292,7 +9513,7 @@ fn rows_of(text: &str) -> slint::ModelRc<Block> {
 }
 
 fn ask_engine_with(message: &str, chosen: Option<&serde_json::Value>, files: &[Att],
-                   status: Option<&dyn Fn(&str)>) -> (String, String, u32, String, String) {
+                   status: Option<&dyn Fn(&str)>) -> (String, String, u32, String, String, bool) {
     let path = std::env::var("PROTO_SESSION").unwrap_or_default();
     // The person reads one sentence in their own language. The technical detail - the
     // path, the URL, the library's error code - goes to the log, because it is what a
@@ -9304,7 +9525,7 @@ fn ask_engine_with(message: &str, chosen: Option<&serde_json::Value>, files: &[A
             return (
                 trf("مفيش جلسة للمحرّك. شغّله وجرّب تاني.".to_string(),
                     "There is no engine session. Start the engine and try again.".to_string()),
-                String::new(), 0, String::new(), String::new(),
+                String::new(), 0, String::new(), String::new(), true,
             );
         }
     };
@@ -9315,7 +9536,7 @@ fn ask_engine_with(message: &str, chosen: Option<&serde_json::Value>, files: &[A
             return (
                 trf("ملف جلسة المحرّك مش مقروء. شغّله من جديد.".to_string(),
                     "The engine's session file cannot be read. Start it again.".to_string()),
-                String::new(), 0, String::new(), String::new(),
+                String::new(), 0, String::new(), String::new(), true,
             );
         }
     };
@@ -9329,7 +9550,7 @@ fn ask_engine_with(message: &str, chosen: Option<&serde_json::Value>, files: &[A
         // the engine's (ten files, eight megabytes) and are enforced before this point.
         match build_attachments(files) {
             Ok(list) => body["attachments"] = serde_json::Value::Array(list),
-            Err(said) => return (said, String::new(), 0, String::new(), String::new()),
+            Err(said) => return (said, String::new(), 0, String::new(), String::new(), false),
         }
     }
     if let Some(model) = chosen {
@@ -9418,14 +9639,14 @@ fn ask_engine_with(message: &str, chosen: Option<&serde_json::Value>, files: &[A
                     "The engine answered with an error. Try again.".to_string(),
                 ),
             };
-            return (trf(ar, en), String::new(), 0, String::new(), String::new());
+            return (trf(ar, en), String::new(), 0, String::new(), String::new(), false);
         }
         Err(e) => {
             eprintln!("engine did not answer POST {url}: {e}");
             return (
                 trf("مش قادر أوصل للمحرّك. اتأكد إنه شغال وجرّب تاني.".to_string(),
                     "Cannot reach the engine. Check that it is running and try again.".to_string()),
-                String::new(), 0, String::new(), String::new(),
+                String::new(), 0, String::new(), String::new(), true,
             );
         }
     };
@@ -9480,7 +9701,7 @@ fn ask_engine_with(message: &str, chosen: Option<&serde_json::Value>, files: &[A
                     say(&tr("بجهّز الصورة…", "Preparing the picture…"));
                 }
                 let (line, path) = ask_image(&prompt, status);
-                return (line, String::new(), 0, path, String::new());
+                return (line, String::new(), 0, path, String::new(), false);
             }
             "status" => {
                 // A turn that answers by running a tool has no words in it yet. The engine
@@ -9520,17 +9741,18 @@ fn ask_engine_with(message: &str, chosen: Option<&serde_json::Value>, files: &[A
                         0,
                         String::new(),
                         String::new(),
+                        false,
                     );
                 }
-                return (m.to_string(), String::new(), 0, String::new(), String::new());
+                return (m.to_string(), String::new(), 0, String::new(), String::new(), false);
             }
             _ => {}
         }
     }
     if text.is_empty() {
-        return (String::from(tr("المحرّك مارجعش نص", "the engine returned no text")), model, tokens, String::new(), aside);
+        return (String::from(tr("المحرّك مارجعش نص", "the engine returned no text")), model, tokens, String::new(), aside, false);
     }
-    (text, model, tokens, String::new(), aside)
+    (text, model, tokens, String::new(), aside, false)
 }
 
 
