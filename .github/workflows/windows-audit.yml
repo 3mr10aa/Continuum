@@ -137,6 +137,16 @@ jobs:
           "probe exit code: $code"
           exit $code
 
+      - name: The same call four ways, to explain stdout None
+        if: always()
+        run: |
+          # The two protocol failures come back with process.stdout None, which subprocess.run does
+          # not produce for that call. This asks the question with the same payload four ways and
+          # prints the type and repr of each result. It touches neither the product nor the tests.
+          $ErrorActionPreference = 'Continue'
+          python tools/windows-audit/stdio_probe.py
+          "stdio_probe exit code: $LASTEXITCODE"
+
       - name: Keep the logs and the result files
         if: always()
         uses: actions/upload-artifact@v4
