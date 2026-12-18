@@ -9,6 +9,11 @@ name: voice-timings
 on:
   workflow_dispatch:
 
+# The voice bundle is a draft release, and a draft is not visible to a token without write access
+# to contents. The build carries the same permission for the same reason.
+permissions:
+  contents: write
+
 jobs:
   timings:
     runs-on: windows-latest
