@@ -899,7 +899,12 @@ def main(argv=None) -> int:
             # question, and given back after `local_idle_seconds`.
             if settings.local_autostart and getattr(api.app, "local_runtime", None) is not None:
                 api.app.local_runtime.warm()
-            print(f"CONTINUUM API on {info['endpoint']} (session {api.session_path})", flush=True)
+            # Where this line goes depends on who owns stdout. With `--api-only` the shell reads
+            # stdout for the endpoint and nothing else is on it. Otherwise the stdio transport
+            # owns that channel, and a sentence of human text there is a frame the client has to
+            # ignore - so the line goes to stderr.
+            print(f"CONTINUUM API on {info['endpoint']} (session {api.session_path})",
+                  file=sys.stderr if not api_only else sys.stdout, flush=True)
         except Exception:
             api=None
             if api_only:

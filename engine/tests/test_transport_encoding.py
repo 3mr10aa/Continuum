@@ -133,5 +133,36 @@ class ConsoleEntryPointTests(unittest.TestCase):
         self.assertIn(ARABIC, response["result"]["content"][0]["text"])
 
 
+class StdoutIsOnlyProtocolTests(unittest.TestCase):
+    """Nothing but JSON may reach stdout once the stdio transport owns it."""
+
+    def test_the_first_thing_on_stdout_is_a_json_frame(self):
+        env = dict(os.environ)
+        env["PYTHONPATH"] = str(ROOT)
+        process = subprocess.run([sys.executable, str(ROOT / "server.py")],
+                                 input=_request(ARABIC).encode("utf-8"),
+                                 capture_output=True, env=env, cwd=str(ROOT), timeout=20)
+        self.assertEqual(process.returncode, 0, process.stderr.decode("utf-8", "replace"))
+        lines = [line for line in process.stdout.decode("utf-8").splitlines() if line.strip()]
+        self.assertTrue(lines, "the transport wrote nothing")
+        for number, line in enumerate(lines, 1):
+            try:
+                json.loads(line)
+            except json.JSONDecodeError:
+                self.fail(f"stdout line {number} is not a JSON-RPC frame: {line[:120]!r}")
+
+    def test_the_api_banner_goes_to_stderr_when_stdio_runs(self):
+        env = dict(os.environ)
+        env["PYTHONPATH"] = str(ROOT)
+        process = subprocess.run([sys.executable, str(ROOT / "server.py")],
+                                 input=b"", capture_output=True, env=env, cwd=str(ROOT), timeout=20)
+        self.assertEqual(process.returncode, 0, process.stderr.decode("utf-8", "replace"))
+        self.assertEqual(process.stdout.strip(), b"",
+                         f"stdout carried something other than protocol: {process.stdout[:200]!r}")
+        # The banner is informational, and whether the API starts in this environment is not what
+        # this test is about; what it must never do is appear on the protocol channel.
+        self.assertNotIn(b"CONTINUUM API on", process.stdout)
+
+
 if __name__ == "__main__":       # pragma: no cover
     unittest.main()

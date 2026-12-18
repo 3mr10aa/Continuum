@@ -950,8 +950,12 @@ class ApiServer:
             if previous and not _pid_alive(previous.get("pid")):
                 # A session file left by a dead process points at a port nobody listens on. Say so
                 # instead of overwriting it in silence and leaving a shell to guess why it failed.
+                # stderr, not stdout: this process may also be serving the stdio transport, and
+                # stdout is the protocol channel there. A human line on it is a frame the client
+                # has to ignore, and a client that does not is entitled to call it a protocol
+                # error.
                 print(f"replacing a stale session file: pid {previous.get('pid')} is gone",
-                      flush=True)
+                      file=sys.stderr, flush=True)
             _write_session(self.session_path, self.info)
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
         self.thread.start()
