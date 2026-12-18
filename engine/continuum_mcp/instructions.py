@@ -79,7 +79,11 @@ PREFIXES = {
     "web": "web",
     "agent": "agent",
     "aps": "aps",
+    # "solid" was not here, so solid_extrude fell through to "core" and a client was told a
+    # geometry tool was part of "discovery and health". Every prefix a tool can start with
+    # belongs in this table, and tests/test_instructions_from_registry.py fails when one does not.
     "dwg": "drawing", "model": "drawing", "rebar": "drawing", "drawing": "drawing",
+    "solid": "drawing",
     "map": "drawing", "run": "drawing", "entities": "drawing", "questions": "drawing",
     "plan": "drawing",
 }

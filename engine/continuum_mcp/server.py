@@ -183,13 +183,10 @@ def create_mcp_server():
 
     from .instructions import build_instructions
     from .progress_bridge import record_and_continue, sync_progress_from
-    try:
-        mcp=FastMCP("CONTINUUM Unified MCP Server",lifespan=lifespan,
-                    instructions=build_instructions(_TOOL_NAMES))
-    except TypeError:
-        # An older FastMCP (or a test double) without an instructions parameter. The server
-        # still runs; the instructions are simply not delivered on connect.
-        mcp=FastMCP("CONTINUUM Unified MCP Server",lifespan=lifespan)
+    # No instructions here. They are set once, at the end of this function, from the tools a
+    # client is actually offered: building them here from the manual list and again there was
+    # two answers to one question, and the first one could name a tool the second removed.
+    mcp=FastMCP("CONTINUUM Unified MCP Server",lifespan=lifespan)
 
     def workspace()->Workspace:
         if "workspace" not in runtime:
@@ -803,8 +800,20 @@ def create_mcp_server():
     try:
         offered=[tool.name for tool in mcp._tool_manager.list_tools()]
         mcp._mcp_server.instructions=build_instructions(offered)
-    except Exception:
-        pass  # an older FastMCP: keep the instructions built at construction
+    except Exception as exc:  # noqa: BLE001 - reported below, never swallowed
+        # The client is about to connect and be told what it may call. If the registry cannot be
+        # listed, or the attribute cannot be set, that is a fact the run log carries: the last
+        # fallback is the manual list, and a reader of the log can see which one it got.
+        try:
+            mcp._mcp_server.instructions = build_instructions(_TOOL_NAMES)
+        except Exception:
+            pass
+        try:
+            run_log().append({"event": "instructions_rebuild_failed",
+                              "error": f"{type(exc).__name__}: {exc}",
+                              "fell_back_to": "the manual _TOOL_NAMES list"})
+        except Exception:
+            pass
     # The registry is kept, not rebuilt: the UTCP manual is published from this same object,
     # so the two surfaces cannot disagree about which tools exist.
     global _REGISTRY, _REGISTRY_KEY
