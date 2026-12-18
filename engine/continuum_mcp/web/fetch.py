@@ -18,6 +18,10 @@ class SafeWebFetcher:
         self._client = httpx.AsyncClient(
             timeout=timeout,
             follow_redirects=False,
+            # trust_env=True (httpx's default) reads HTTP_PROXY/HTTPS_PROXY and sends the request
+            # there: the validated, pinned address is then a Host header to a proxy that resolves
+            # the name itself, which is the whole SSRF policy undone by an environment variable.
+            trust_env=False,
             headers={"User-Agent": "CONTINUUM-MCP/1.0 (safe-fetch)"},
         )
 
