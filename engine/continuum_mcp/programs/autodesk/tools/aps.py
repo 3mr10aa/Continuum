@@ -340,8 +340,31 @@ class APS:
     def upsert_activity(self, spec: dict, alias="prod"):
         return self._upsert("activities", spec, alias)
 
-    def submit_workitem(self, activity_qid: str, arguments: dict) -> dict:
-        return self.call("POST", f"{self.da}/workitems", {"activityId": activity_qid, "arguments": arguments})
+    def post_workitem(self, activity_qid: str, arguments: dict):
+        """One POST for a WorkItem. Returns (status, payload); the caller records it.
+
+        A 429 is retried: it created nothing. A 5xx, a timeout or a dropped connection
+        may have created the WorkItem, so the answer is handed back as ambiguous and
+        never retried here - `da_core.submit_once` turns that into SUBMISSION_UNKNOWN.
+        Measured 2026-12-14 (audit F-20): the generic `call()` retried 5xx on this POST,
+        and a retried POST is a second WorkItem.
+        """
+        url = f"{BASE}{self.da}/workitems"
+        body = json.dumps({"activityId": activity_qid, "arguments": arguments}).encode()
+        r = None
+        for attempt in range(3):
+            headers = {"Content-Type": "application/json",
+                       "Authorization": f"Bearer {self.token()}"}
+            r = self.transport.request("POST", url, headers, body)
+            if r.status == 429 and attempt < 2:
+                time.sleep(0 if self.dry_run else float(r.headers.get("Retry-After", 2 ** attempt)))
+                continue
+            break
+        try:
+            payload = r.json()
+        except ValueError:
+            payload = r.body.decode(errors="replace")
+        return r.status, payload
 
     def workitem(self, wid: str) -> dict:
         return self.call("GET", f"{self.da}/workitems/{wid}")

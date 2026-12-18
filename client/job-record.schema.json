@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "adsk-da-job-record/1",
   "title": "Job record for one Design Automation WorkItem",
-  "description": "Written to disk before the POST. States and their legal transitions are fixed here; adsk_da_client.py raises on any other transition. resubmit_permitted is false from creation and no code path sets it true.",
+  "description": "Written to disk before the POST by the one Design Automation core (engine/continuum_mcp/da_core.py). States and their legal transitions are fixed there; the core raises on any other transition. resubmit_permitted is false from creation and no code path sets it true. A record whose state is PREPARED but which carries the \"submission attempted\" note is loaded as SUBMISSION_UNKNOWN: the process may have died between the note and the POST, and a WorkItem may exist.",
   "type": "object",
   "required": [
     "job_id",
@@ -11,7 +11,6 @@
     "state",
     "state_history",
     "resubmit_permitted",
-    "input",
     "outputs",
     "workitem",
     "verdict"
@@ -63,32 +62,30 @@
       }
     },
     "transitions": {
-      "description": "Documentation of the machine, not data. Mirrors LEGAL in adsk_da_client.py.",
+      "description": "Documentation of the machine, not data. Mirrors LEGAL in continuum_mcp/da_core.py.",
       "PREPARED": [
         "SUBMISSION_UNKNOWN",
-        "SUBMITTED",
-        "ABANDONED"
+        "SUBMITTED"
       ],
       "SUBMISSION_UNKNOWN": [
-        "SUBMITTED",
-        "ABANDONED"
+        "SUBMITTED"
       ],
       "SUBMITTED": [
         "POLLING",
         "TERMINAL",
-        "SUBMISSION_UNKNOWN"
-      ],
-      "POLLING": [
-        "POLLING",
-        "TERMINAL"
-      ],
-      "TERMINAL": [
         "VERDICT_UNAVAILABLE",
         "ABANDONED"
       ],
-      "VERDICT_UNAVAILABLE": [
+      "POLLING": [
+        "POLLING",
+        "TERMINAL",
+        "VERDICT_UNAVAILABLE",
         "ABANDONED"
       ],
+      "TERMINAL": [
+        "VERDICT_UNAVAILABLE"
+      ],
+      "VERDICT_UNAVAILABLE": [],
       "ABANDONED": []
     },
     "resubmit_permitted": {
@@ -104,7 +101,11 @@
       "type": "string"
     },
     "input": {
-      "type": "object",
+      "description": "The one file the job sends, when it sends one. Null for a job whose inputs are an argument set (see arguments).",
+      "type": [
+        "object",
+        "null"
+      ],
       "required": [
         "path",
         "bytes",
@@ -269,6 +270,13 @@
     },
     "notes": {
       "type": "array"
+    },
+    "arguments": {
+      "description": "The WorkItem argument set as sent, with credentials removed: bearer tokens, and every URL query (a presigned link is a credential), are stripped before the write.",
+      "type": [
+        "object",
+        "null"
+      ]
     }
   }
 }

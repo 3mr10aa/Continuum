@@ -1,0 +1,39 @@
+name: windows-autodesk
+# The autodesk component says its Windows tests were "prepared" but never run,
+# and its C# add-in has never been built. Both can happen on a Windows runner
+# without any Autodesk product or account: this proves the tree runs on Windows
+# and that the add-in compiles. It proves nothing about Revit loading it.
+on:
+  push:
+    paths:
+      - 'engine/continuum_mcp/programs/autodesk/**'
+      - '.github/workflows/windows-autodesk.yml'
+  workflow_dispatch:
+jobs:
+  windows-tests:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: The component's own tests, on Windows
+        working-directory: engine/continuum_mcp/programs/autodesk
+        # The suite imports the `autodesk_mcp` package, which still sits at
+        # engine/autodesk_mcp - one level above where the tests now live. Without
+        # this the run dies on the import and tests nothing, on Linux as well.
+        env:
+          PYTHONPATH: ${{ github.workspace }}/engine
+        run: |
+          python -m unittest -v tests/test_all.py
+          python -m unittest -v tests/test_csi.py
+  revit-appbundle-build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build the add-in (compiles only; nothing here loads it in Revit)
+        working-directory: engine/continuum_mcp/programs/autodesk/revit_appbundle
+        run: dotnet build -c Release

@@ -22,6 +22,7 @@ import os
 import sys
 
 EXCLUDES = [
+    "MANIFEST.json",
     "SHA256SUMS.json",
     "SHA256SUMS.txt",
     "*.pyc",
@@ -33,7 +34,7 @@ EXCLUDES = [
 SKIP_DIRECTORIES = {".git", "__pycache__", "bin", "obj", ".vs", "internal-notes",
                     "target", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".venv",
                     "node_modules"}
-SKIP_FILES = {"SHA256SUMS.json", "SHA256SUMS.txt", ".gitignore"}
+SKIP_FILES = {"SHA256SUMS.json", "SHA256SUMS.txt", "MANIFEST.json", ".gitignore"}
 
 BUILD_DEPENDENCIES = [
     {
@@ -198,9 +199,80 @@ def collect(root):
     return entries
 
 
-def main():
+MANIFEST = "MANIFEST.json"
+
+
+def write_manifest(root, entries):
+    """Every file in the tree, with its size and hash, in MANIFEST.json.
+
+    The manifest described 35 files while the tree held 407: it was written for a
+    hand-picked package and never regenerated, so the one document a reader would
+    trust to say what is in the repository described a twelfth of it. It is now
+    generated from the tree. A file that already carries a state and a purpose keeps
+    them; a file nobody has classified yet is listed with state "unclassified" rather
+    than left out, so the count is honest and the gap is visible.
+    """
+    path = os.path.join(root, MANIFEST)
+    previous = {}
+    if os.path.exists(path):
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                previous = {item.get("path"): item for item in json.load(handle).get("files", [])}
+        except (OSError, ValueError):
+            previous = {}
+    files = []
+    for item in entries:
+        known = previous.get(item["path"], {})
+        row = {"path": item["path"], "bytes": item["bytes"], "sha256": item["sha256"],
+               "state": known.get("state") or "unclassified"}
+        if known.get("purpose"):
+            row["purpose"] = known["purpose"]
+        files.append(row)
+    document = {"package": "continuum", "form": "repository tree",
+                "generated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"),
+                "file_count": len(files), "files": files,
+                "unclassified": [row["path"] for row in files if row["state"] == "unclassified"]}
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(document, handle, indent=1)
+        handle.write("\n")
+    print("manifest: %d files, %d unclassified" % (len(files), len(document["unclassified"])))
+    return 0
+
+
+def check_manifest(root, entries):
+    """Exit 1 when MANIFEST.json no longer describes the tree."""
+    path = os.path.join(root, MANIFEST)
+    if not os.path.exists(path):
+        sys.stderr.write("no %s to check\n" % MANIFEST)
+        return 1
+    with open(path, "r", encoding="utf-8") as handle:
+        recorded = {item["path"]: item for item in json.load(handle).get("files", [])}
+    actual = {item["path"]: item for item in entries}
+    problems = []
+    for name in sorted(set(actual) - set(recorded)):
+        problems.append("not in the manifest: " + name)
+    for name in sorted(set(recorded) - set(actual)):
+        problems.append("in the manifest but not in the tree: " + name)
+    for name in sorted(set(actual) & set(recorded)):
+        if actual[name]["sha256"] != recorded[name].get("sha256"):
+            problems.append("hash differs: " + name)
+    for line in problems[:20]:
+        sys.stderr.write(line + "\n")
+    if problems:
+        sys.stderr.write("%d disagreement(s); run --manifest to regenerate\n" % len(problems))
+        return 1
+    print("manifest agrees with the tree: %d files" % len(actual))
+    return 0
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
     root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
     entries = collect(root)
+    if "--manifest" in argv:
+        return write_manifest(root, entries)
+    if "--check-manifest" in argv:
+        return check_manifest(root, entries)
     ignored = ignored_paths(root, [item["path"] for item in entries])
     if ignored:
         sys.stderr.write("refusing to write a hash record over ignored paths: %d collected "

@@ -1,0 +1,70 @@
+{
+  "job_id": "job-b0290ed70e1048cb",
+  "client_version": "adsk_da_client 0.2.0",
+  "created_at": "2026-12-14T22:50:47+00:00",
+  "state": "SUBMISSION_UNKNOWN",
+  "state_history": [
+    {
+      "state": "PREPARED",
+      "at": "2026-12-14T22:50:47+00:00",
+      "reason": "record written before any network call"
+    },
+    {
+      "state": "SUBMISSION_UNKNOWN",
+      "at": "2026-12-14T22:50:47+00:00",
+      "reason": "POST about to be sent: the outcome is unknown until the service answers"
+    },
+    {
+      "state": "SUBMISSION_UNKNOWN",
+      "at": "2026-12-14T22:50:47+00:00",
+      "reason": "POST returned HTTP 500 without an id"
+    }
+  ],
+  "resubmit_permitted": false,
+  "engine": "Autodesk.AutoCAD+26_0",
+  "activity_id": "adsk_mcp_console_job+prod",
+  "appbundle": "",
+  "input": {
+    "path": "/tmp/dacore/tests/06-unknown-send-500/input.dwg",
+    "bytes": 13,
+    "sha256": "092b6c5fe457a50538f12defa6a27bbe9b2a686550495cb71787f7fae241e669",
+    "local_name": "input.dwg"
+  },
+  "arguments": null,
+  "outputs": {
+    "dwg_local_name": "out.dwg",
+    "marker_local_name": "aa_markers.log"
+  },
+  "workitem": {
+    "id": null,
+    "submitted_at": null,
+    "last_poll_at": null,
+    "polls": 0,
+    "service_status": null,
+    "report_url": null,
+    "report_fetched_at": null,
+    "report_path": null,
+    "activity_ref": "adsk_mcp_console_job+prod",
+    "ambiguous_response": {
+      "status": 500,
+      "body": "{\"error\": \"the service is having a bad day\"}"
+    }
+  },
+  "artefacts": [],
+  "verdict": {
+    "service_state": null,
+    "operation_verdict": null,
+    "evidence": [],
+    "defect": null
+  },
+  "notes": [
+    {
+      "at": "2026-12-14T22:50:47+00:00",
+      "text": "activity alias prod created on adsk_mcp_console_job"
+    },
+    {
+      "at": "2026-12-14T22:50:47+00:00",
+      "text": "submission attempted"
+    }
+  ]
+}

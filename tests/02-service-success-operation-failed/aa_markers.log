@@ -1,0 +1,3 @@
+START:script
+FAIL:the script stopped at line 12
+END:1

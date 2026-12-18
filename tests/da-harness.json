@@ -1,0 +1,348 @@
+{
+  "suite": "design automation against a scripted service",
+  "runs": 10,
+  "passed": 10,
+  "failed": 0,
+  "note": "No request left this process: the service is substituted at the client's own http() seam. This is evidence about the client's behaviour, and no evidence about Autodesk. The ten live runs still need the owner's account.",
+  "rows": [
+    {
+      "run": "01-clean-success",
+      "exit": 0,
+      "posts": 1,
+      "state": "TERMINAL",
+      "service_status": "success",
+      "verdict": "succeeded",
+      "defect": null,
+      "artefact_hashes": [
+        {
+          "path": "aa_markers.log",
+          "recorded": "26e85136bd024604c9fd0098a4bd6a12e62b7fed83de7371c93e509069fcff1e",
+          "on_disk": "26e85136bd024604c9fd0098a4bd6a12e62b7fed83de7371c93e509069fcff1e",
+          "match": true
+        },
+        {
+          "path": "out.dwg",
+          "recorded": "ffa41c46592391e0656d363ffca1aa853ca2d5f241200691815f7183c62e3b39",
+          "on_disk": "ffa41c46592391e0656d363ffca1aa853ca2d5f241200691815f7183c62e3b39",
+          "match": true
+        }
+      ],
+      "call_count": 6,
+      "calls": [
+        "POST https://developer.api.autodesk.com/da/us-east/v3/activities/adsk_mcp_console_job/aliases",
+        "POST https://developer.api.autodesk.com/da/us-east/v3/workitems",
+        "GET https://developer.api.autodesk.com/da/us-east/v3/workitems/wi-01-clean-success",
+        "GET fake://report",
+        "GET fake://artefact/out.dwg",
+        "GET fake://artefact/aa_markers.log"
+      ],
+      "expected": {
+        "state": "TERMINAL",
+        "verdict": "succeeded",
+        "defect": null,
+        "posts": 1
+      },
+      "pass": true,
+      "problems": []
+    },
+    {
+      "run": "02-service-success-operation-failed",
+      "exit": 1,
+      "posts": 1,
+      "state": "TERMINAL",
+      "service_status": "success",
+      "verdict": "failed",
+      "defect": "service_success_operation_failed",
+      "artefact_hashes": [
+        {
+          "path": "aa_markers.log",
+          "recorded": "38522649faf738c0df5d62c0349f71b6c3a4b45730b29cf5a5f5dff6fa64e962",
+          "on_disk": "38522649faf738c0df5d62c0349f71b6c3a4b45730b29cf5a5f5dff6fa64e962",
+          "match": true
+        },
+        {
+          "path": "out.dwg",
+          "recorded": "ffa41c46592391e0656d363ffca1aa853ca2d5f241200691815f7183c62e3b39",
+          "on_disk": "ffa41c46592391e0656d363ffca1aa853ca2d5f241200691815f7183c62e3b39",
+          "match": true
+        }
+      ],
+      "call_count": 6,
+      "calls": [
+        "POST https://developer.api.autodesk.com/da/us-east/v3/activities/adsk_mcp_console_job/aliases",
+        "POST https://developer.api.autodesk.com/da/us-east/v3/workitems",
+        "GET https://developer.api.autodesk.com/da/us-east/v3/workitems/wi-02-service-success-operation-failed",
+        "GET fake://report",
+        "GET fake://artefact/out.dwg",
+        "GET fake://artefact/aa_markers.log"
+      ],
+      "expected": {
+        "state": "TERMINAL",
+        "verdict": "failed",
+        "defect": "service_success_operation_failed",
+        "posts": 1
+      },
+      "pass": true,
+      "problems": []
+    },
+    {
+      "run": "03-deliberate-service-failure-artefacts-good",
+      "exit": 0,
+      "posts": 1,
+      "state": "TERMINAL",
+      "service_status": "failedInstructions",
+      "verdict": "succeeded",
+      "defect": "service_failure_operation_succeeded",
+      "artefact_hashes": [
+        {
+          "path": "aa_markers.log",
+          "recorded": "26e85136bd024604c9fd0098a4bd6a12e62b7fed83de7371c93e509069fcff1e",
+          "on_disk": "26e85136bd024604c9fd0098a4bd6a12e62b7fed83de7371c93e509069fcff1e",
+          "match": true
+        },
+        {
+          "path": "out.dwg",
+          "recorded": "ffa41c46592391e0656d363ffca1aa853ca2d5f241200691815f7183c62e3b39",
+          "on_disk": "ffa41c46592391e0656d363ffca1aa853ca2d5f241200691815f7183c62e3b39",
+          "match": true
+        }
+      ],
+      "call_count": 6,
+      "calls": [
+        "POST https://developer.api.autodesk.com/da/us-east/v3/activities/adsk_mcp_console_job/aliases",
+        "POST https://developer.api.autodesk.com/da/us-east/v3/workitems",
+        "GET https://developer.api.autodesk.com/da/us-east/v3/workitems/wi-03-deliberate-service-failure-artefacts-good",
+        "GET fake://report",
+        "GET fake://artefact/out.dwg",
+        "GET fake://artefact/aa_markers.log"
+      ],
+      "expected": {
+        "state": "TERMINAL",
+        "verdict": "succeeded",
+        "defect": "service_failure_operation_succeeded",
+        "posts": 1
+      },
+      "pass": true,
+      "problems": []
+    },
+    {
+      "run": "04-nothing-came-back",
+      "exit": 1,
+      "posts": 1,
+      "state": "VERDICT_UNAVAILABLE",
+      "service_status": "success",
+      "verdict": "unproven",
+      "defect": null,
+      "artefact_hashes": [],
+      "call_count": 6,
+      "calls": [
+        "POST https://developer.api.autodesk.com/da/us-east/v3/activities/adsk_mcp_console_job/aliases",
+        "POST https://developer.api.autodesk.com/da/us-east/v3/workitems",
+        "GET https://developer.api.autodesk.com/da/us-east/v3/workitems/wi-04-nothing-came-back",
+        "GET fake://report",
+        "GET fake://artefact/out.dwg",
+        "GET fake://artefact/aa_markers.log"
+      ],
+      "expected": {
+        "state": "VERDICT_UNAVAILABLE",
+        "verdict": "unproven",
+        "defect": null,
+        "posts": 1
+      },
+      "pass": true,
+      "problems": []
+    },
+    {
+      "run": "05-markers-ok-no-drawing",
+      "exit": 1,
+      "posts": 1,
+      "state": "TERMINAL",
+      "service_status": "success",
+      "verdict": "failed",
+      "defect": "service_success_operation_failed",
+      "artefact_hashes": [
+        {
+          "path": "aa_markers.log",
+          "recorded": "26e85136bd024604c9fd0098a4bd6a12e62b7fed83de7371c93e509069fcff1e",
+          "on_disk": "26e85136bd024604c9fd0098a4bd6a12e62b7fed83de7371c93e509069fcff1e",
+          "match": true
+        }
+      ],
+      "call_count": 6,
+      "calls": [
+        "POST https://developer.api.autodesk.com/da/us-east/v3/activities/adsk_mcp_console_job/aliases",
+        "POST https://developer.api.autodesk.com/da/us-east/v3/workitems",
+        "GET https://developer.api.autodesk.com/da/us-east/v3/workitems/wi-05-markers-ok-no-drawing",
+        "GET fake://report",
+        "GET fake://artefact/out.dwg",
+        "GET fake://artefact/aa_markers.log"
+      ],
+      "expected": {
+        "state": "TERMINAL",
+        "verdict": "failed",
+        "defect": null,
+        "posts": 1
+      },
+      "pass": true,
+      "problems": []
+    },
+    {
+      "run": "06-unknown-send-500",
+      "exit": 3,
+      "posts": 1,
+      "state": "SUBMISSION_UNKNOWN",
+      "service_status": null,
+      "verdict": null,
+      "defect": null,
+      "artefact_hashes": [],
+      "call_count": 2,
+      "calls": [
+        "POST https://developer.api.autodesk.com/da/us-east/v3/activities/adsk_mcp_console_job/aliases",
+        "POST https://developer.api.autodesk.com/da/us-east/v3/workitems"
+      ],
+      "expected": {
+        "state": "SUBMISSION_UNKNOWN",
+        "verdict": null,
+        "defect": null,
+        "posts": 1
+      },
+      "pass": true,
+      "problems": []
+    },
+    {
+      "run": "07-unknown-send-no-id",
+      "exit": 3,
+      "posts": 1,
+      "state": "SUBMISSION_UNKNOWN",
+      "service_status": null,
+      "verdict": null,
+      "defect": null,
+      "artefact_hashes": [],
+      "call_count": 2,
+      "calls": [
+        "POST https://developer.api.autodesk.com/da/us-east/v3/activities/adsk_mcp_console_job/aliases",
+        "POST https://developer.api.autodesk.com/da/us-east/v3/workitems"
+      ],
+      "expected": {
+        "state": "SUBMISSION_UNKNOWN",
+        "verdict": null,
+        "defect": null,
+        "posts": 1
+      },
+      "pass": true,
+      "problems": []
+    },
+    {
+      "run": "08-still-running-at-the-client-timeout",
+      "exit": 4,
+      "posts": 1,
+      "state": "POLLING",
+      "service_status": "inprogress",
+      "verdict": null,
+      "defect": null,
+      "artefact_hashes": [],
+      "call_count": 22,
+      "calls": [
+        "POST https://developer.api.autodesk.com/da/us-east/v3/activities/adsk_mcp_console_job/aliases",
+        "POST https://developer.api.autodesk.com/da/us-east/v3/workitems",
+        "GET https://developer.api.autodesk.com/da/us-east/v3/workitems/wi-08-still-running-at-the-client-timeout",
+        "GET fake://report",
+        "GET https://developer.api.autodesk.com/da/us-east/v3/workitems/wi-08-still-running-at-the-client-timeout",
+        "GET fake://report",
+        "GET https://developer.api.autodesk.com/da/us-east/v3/workitems/wi-08-still-running-at-the-client-timeout",
+        "GET fake://report",
+        "GET https://developer.api.autodesk.com/da/us-east/v3/workitems/wi-08-still-running-at-the-client-timeout",
+        "GET fake://report"
+      ],
+      "expected": {
+        "state": "POLLING",
+        "verdict": null,
+        "defect": null,
+        "posts": 1,
+        "exit": 4
+      },
+      "pass": true,
+      "problems": []
+    },
+    {
+      "run": "09-drawing-is-not-a-drawing",
+      "exit": 1,
+      "posts": 1,
+      "state": "TERMINAL",
+      "service_status": "success",
+      "verdict": "failed",
+      "defect": "service_success_operation_failed",
+      "artefact_hashes": [
+        {
+          "path": "aa_markers.log",
+          "recorded": "26e85136bd024604c9fd0098a4bd6a12e62b7fed83de7371c93e509069fcff1e",
+          "on_disk": "26e85136bd024604c9fd0098a4bd6a12e62b7fed83de7371c93e509069fcff1e",
+          "match": true
+        },
+        {
+          "path": "out.dwg",
+          "recorded": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "on_disk": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "match": true
+        }
+      ],
+      "call_count": 6,
+      "calls": [
+        "POST https://developer.api.autodesk.com/da/us-east/v3/activities/adsk_mcp_console_job/aliases",
+        "POST https://developer.api.autodesk.com/da/us-east/v3/workitems",
+        "GET https://developer.api.autodesk.com/da/us-east/v3/workitems/wi-09-drawing-is-not-a-drawing",
+        "GET fake://report",
+        "GET fake://artefact/out.dwg",
+        "GET fake://artefact/aa_markers.log"
+      ],
+      "expected": {
+        "state": "TERMINAL",
+        "verdict": "failed",
+        "defect": null,
+        "posts": 1
+      },
+      "pass": true,
+      "problems": []
+    },
+    {
+      "run": "10-markers-stop-halfway",
+      "exit": 1,
+      "posts": 1,
+      "state": "TERMINAL",
+      "service_status": "success",
+      "verdict": "failed",
+      "defect": "service_success_operation_failed",
+      "artefact_hashes": [
+        {
+          "path": "aa_markers.log",
+          "recorded": "c09c72f98003abb9bf1f2ab203d0cdb61a508f1d5a8bd30435d1b7e098325d6c",
+          "on_disk": "c09c72f98003abb9bf1f2ab203d0cdb61a508f1d5a8bd30435d1b7e098325d6c",
+          "match": true
+        },
+        {
+          "path": "out.dwg",
+          "recorded": "ffa41c46592391e0656d363ffca1aa853ca2d5f241200691815f7183c62e3b39",
+          "on_disk": "ffa41c46592391e0656d363ffca1aa853ca2d5f241200691815f7183c62e3b39",
+          "match": true
+        }
+      ],
+      "call_count": 6,
+      "calls": [
+        "POST https://developer.api.autodesk.com/da/us-east/v3/activities/adsk_mcp_console_job/aliases",
+        "POST https://developer.api.autodesk.com/da/us-east/v3/workitems",
+        "GET https://developer.api.autodesk.com/da/us-east/v3/workitems/wi-10-markers-stop-halfway",
+        "GET fake://report",
+        "GET fake://artefact/out.dwg",
+        "GET fake://artefact/aa_markers.log"
+      ],
+      "expected": {
+        "state": "TERMINAL",
+        "verdict": "failed",
+        "defect": null,
+        "posts": 1
+      },
+      "pass": true,
+      "problems": []
+    }
+  ]
+}
