@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/logo-c.jpg" alt="Continuum" width="200">
+  <img src="docs/images/logo-c.png" alt="Continuum" width="380">
 </p>
 
 # Continuum
