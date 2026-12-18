@@ -1953,7 +1953,10 @@ jobs:
             Write-Host "counts: $counts"
             if (-not $raw) { throw "the runner produced no transcript for $clip" }
             if ($said.Count -lt 3) {
-              throw "the correction pass did not produce its counts for ${clip}: $($said -join ' / ')"
+              # Every line, not the first three: a Python traceback puts the reason on its last
+              # line, and printing [0] and [1] showed "Traceback" and the file name only.
+              Write-Host ($said -join "`n")
+              throw "the correction pass did not produce its counts for ${clip}"
             }
             "glossary $clip : $before/3 before, $after/3 after; raw [$raw]; corrected [$fixed]" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           }

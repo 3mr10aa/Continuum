@@ -117,7 +117,13 @@ def transcribe_timed(label: str, path: Path, lang: str):
 
 if ar:
     out = transcribe_timed("metro", arabic_clip, "ar")
-    want = "النهارده هنشتغل على رفي وعلى أوتووك وعلى m سي بي عايز أعمل علىفي تجربة بسيطة وعايز أعمل على أووتكس برضو تجربة بسيطة وعايز أعمل على mc بي تجربة بسيطة"
+    # The reference is the recogniser's own words, and the shipped app now corrects them: the same
+    # glossary is applied to the reference, so this still asserts that the engine heard exactly
+    # these words, and stops asserting that it must keep saying «رفي» where the product says Revit.
+    from continuum_mcp import terms_correct
+    reference = "النهارده هنشتغل على رفي وعلى أوتووك وعلى m سي بي عايز أعمل علىفي تجربة بسيطة وعايز أعمل على أووتكس برضو تجربة بسيطة وعايز أعمل على mc بي تجربة بسيطة"
+    want, fixed = terms_correct.correct_transcript(reference)
+    print(f"reference corrected with {len(fixed)} substitution(s): {want}")
     check("metro transcribes the arabic clip", out["text"], want)
     check("metro reports its own backend", out["backend"], "metro-onnx")
 if en:
