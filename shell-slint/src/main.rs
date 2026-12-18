@@ -6629,7 +6629,7 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    let (tx, rx) = mpsc::channel::<(String, String, u32, String, String)>();
+    let (tx, rx) = mpsc::channel::<(String, String, u32, String, String, bool)>();
     let ui_weak = ui.as_weak();
     // The files waiting for the next message. They live on the UI thread; the dialog
     // and the network run off it, and come back through invoke_from_event_loop.
@@ -6810,12 +6810,21 @@ fn main() -> Result<(), slint::PlatformError> {
     let msg_id_reply = msg_id.clone();
     let last_sent_reply = last_sent_for_reply.clone();
     std::thread::spawn(move || {
-        while let Ok((text, model, tokens, image, aside)) = rx.recv() {
+        while let Ok((text, model, tokens, image, aside, failed)) = rx.recv() {
             let ui_weak = ui_weak.clone();
             let msg_id_reply = msg_id_reply.clone();
             let last_sent_reply = last_sent_reply.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = ui_weak.upgrade() {
+                    // A send that never reached the engine is not an answer. It goes on the
+                    // note line above the input, where a failure belongs, and the transcript
+                    // keeps what he typed and nothing dressed up as a reply.
+                    if failed {
+                        ui.set_attach_note(text.into());
+                        ui.set_status("".into());
+                        ui.set_pending("".into());
+                        return;
+                    }
                     let rows = ui.get_messages();
                     // A row with no words, no file and no note is not a message: it draws as
                     // an empty bubble, which is the grey bar with a dot in it that he sent
@@ -9228,7 +9237,7 @@ fn rows_of(text: &str) -> slint::ModelRc<Block> {
 }
 
 fn ask_engine_with(message: &str, chosen: Option<&serde_json::Value>, files: &[Att],
-                   status: Option<&dyn Fn(&str)>) -> (String, String, u32, String, String) {
+                   status: Option<&dyn Fn(&str)>) -> (String, String, u32, String, String, bool) {
     let path = std::env::var("PROTO_SESSION").unwrap_or_default();
     // The person reads one sentence in their own language. The technical detail - the
     // path, the URL, the library's error code - goes to the log, because it is what a
@@ -9240,7 +9249,7 @@ fn ask_engine_with(message: &str, chosen: Option<&serde_json::Value>, files: &[A
             return (
                 trf("مفيش جلسة للمحرّك. شغّله وجرّب تاني.".to_string(),
                     "There is no engine session. Start the engine and try again.".to_string()),
-                String::new(), 0, String::new(), String::new(),
+                String::new(), 0, String::new(), String::new(), true,
             );
         }
     };
@@ -9251,7 +9260,7 @@ fn ask_engine_with(message: &str, chosen: Option<&serde_json::Value>, files: &[A
             return (
                 trf("ملف جلسة المحرّك مش مقروء. شغّله من جديد.".to_string(),
                     "The engine's session file cannot be read. Start it again.".to_string()),
-                String::new(), 0, String::new(), String::new(),
+                String::new(), 0, String::new(), String::new(), true,
             );
         }
     };
@@ -9265,7 +9274,7 @@ fn ask_engine_with(message: &str, chosen: Option<&serde_json::Value>, files: &[A
         // the engine's (ten files, eight megabytes) and are enforced before this point.
         match build_attachments(files) {
             Ok(list) => body["attachments"] = serde_json::Value::Array(list),
-            Err(said) => return (said, String::new(), 0, String::new(), String::new()),
+            Err(said) => return (said, String::new(), 0, String::new(), String::new(), false),
         }
     }
     if let Some(model) = chosen {
@@ -9354,14 +9363,14 @@ fn ask_engine_with(message: &str, chosen: Option<&serde_json::Value>, files: &[A
                     "The engine answered with an error. Try again.".to_string(),
                 ),
             };
-            return (trf(ar, en), String::new(), 0, String::new(), String::new());
+            return (trf(ar, en), String::new(), 0, String::new(), String::new(), false);
         }
         Err(e) => {
             eprintln!("engine did not answer POST {url}: {e}");
             return (
                 trf("مش قادر أوصل للمحرّك. اتأكد إنه شغال وجرّب تاني.".to_string(),
                     "Cannot reach the engine. Check that it is running and try again.".to_string()),
-                String::new(), 0, String::new(), String::new(),
+                String::new(), 0, String::new(), String::new(), true,
             );
         }
     };
@@ -9416,7 +9425,7 @@ fn ask_engine_with(message: &str, chosen: Option<&serde_json::Value>, files: &[A
                     say(&tr("بجهّز الصورة…", "Preparing the picture…"));
                 }
                 let (line, path) = ask_image(&prompt, status);
-                return (line, String::new(), 0, path, String::new());
+                return (line, String::new(), 0, path, String::new(), false);
             }
             "status" => {
                 // A turn that answers by running a tool has no words in it yet. The engine
@@ -9456,17 +9465,18 @@ fn ask_engine_with(message: &str, chosen: Option<&serde_json::Value>, files: &[A
                         0,
                         String::new(),
                         String::new(),
+                        false,
                     );
                 }
-                return (m.to_string(), String::new(), 0, String::new(), String::new());
+                return (m.to_string(), String::new(), 0, String::new(), String::new(), false);
             }
             _ => {}
         }
     }
     if text.is_empty() {
-        return (String::from(tr("المحرّك مارجعش نص", "the engine returned no text")), model, tokens, String::new(), aside);
+        return (String::from(tr("المحرّك مارجعش نص", "the engine returned no text")), model, tokens, String::new(), aside, false);
     }
-    (text, model, tokens, String::new(), aside)
+    (text, model, tokens, String::new(), aside, false)
 }
 
 
