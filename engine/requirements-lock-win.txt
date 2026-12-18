@@ -100,3 +100,7 @@ pycparser==3.12
 charset-normalizer==3.5.3
 ddgs==9.16.1
 primp==2.0.2
+# web_fetch is a registered tool and its body imports bs4 to turn a page into text. Without it the
+# tool falls back to stripping tags with a regex, which is not what its description says it does.
+beautifulsoup4==4.15.0
+soupsieve==4.1.5
