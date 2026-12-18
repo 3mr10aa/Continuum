@@ -521,10 +521,10 @@ slint::slint! {
         // width that assumes a number: five cards at a width chosen for five would be
         // pushed under the rail on a narrow window, and a row that clips its own last card
         // is a page telling the person there are four.
-        property <length> cards-area: root.col-w - 308px;
-        property <length> card-gap: 8px;
-        // Four to a row, always: eight answers are two rows of four, so a card's width is the
-        // strip divided by four rather than by however many cards happen to be drawn.
+        property <length> cards-area: root.col-w - 273px;
+        property <length> card-gap: 10px;
+        // One row of four, as his reference draws it: a card is the strip divided by four,
+        // whatever number of answers the run holds.
         property <length> card-w: Math.max(140px, Math.min(360px,
             (root.cards-area - 3 * root.card-gap) / 4));
         in property <string> arena-status;
@@ -3592,8 +3592,21 @@ slint::slint! {
 
             // The title at the right edge, and the engine's own count beside it.
             Text {
-                x: root.col-x; y: 27px; width: root.col-w - 130px;
+                x: root.col-x + 142px; y: 27px; width: root.col-w - 550px;
                 text: root.arena-head; color: root.dim; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left;
+            }
+            // The other four, as his reference has it: a control at the far end of the story bar,
+            // not a pill under the cards. Height 30, padding 0 12, radius 10, white .06.
+            if root.arena-has-more : Rectangle {
+                x: root.col-x; y: 20px; width: 130px; height: 30px;
+                border-radius: 10px; background: #ffffff0f;
+                Text {
+                    x: 12px; y: 0; height: parent.height; width: parent.width - 24px;
+                    vertical-alignment: center;
+                    text: root.lang == "en" ? "swap models" : "بدّل النماذج";
+                    color: root.ink; font-size: 11px; horizontal-alignment: center;
+                }
+                TouchArea { clicked => { root.arena-swap(); } }
             }
             Text {
                 x: root.col-x + root.col-w - 160px; y: 24px; width: 160px;
@@ -3604,7 +3617,7 @@ slint::slint! {
 
             // ---- the judge's panel, at the left end of the content ----
             Rectangle {
-                x: root.col-x; y: 56px; width: 300px; height: parent.height - 212px;
+                x: root.col-x; y: 56px; width: 261px; height: parent.height - 212px;
                 border-radius: 12px; background: panel;
                 border-width: 1px; border-color: hairline;
                 // Where the table starts: pinned above the button, so the reasons above it take
@@ -3612,7 +3625,7 @@ slint::slint! {
                 // The rows are a table, not a list spread down the column: one line each, adjacent,
                 // directly under the verdict. Whatever height is left under them stays empty.
                 property <length> table-top: 176px;
-                property <length> table-step: 19px;
+                property <length> table-step: 32px;
 
                 Text {
                     x: 12px; y: 10px; width: parent.width - 24px;
@@ -3667,19 +3680,24 @@ slint::slint! {
                 // The score table: one line per answer, the engine's average and how many
                 // reviews it came from, in the order the judge ranked them.
                 for row[i] in root.scores : Rectangle {
-                    x: 12px; y: table-top + i * table-step; width: parent.width - 24px; height: 16px;
+                    x: 12px; y: table-top + i * table-step; width: parent.width - 24px; height: table-step;
                     background: transparent;
+                    // the reference's divider between one ranking row and the next
+                    Rectangle {
+                        x: 0; y: parent.height - 1px; width: parent.width; height: 1px;
+                        background: #ffffff0f;
+                    }
                     Text {
-                        x: 0; y: 1px; width: parent.width - 74px;
+                        x: 0; y: 8px; width: parent.width - 74px;
                         text: row.name; color: #ffffffcc; font-size: 10px;
                         horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                     }
                     Text {
-                        x: root.is-rtl ? parent.width - 70px : 36px; y: 1px; width: 34px;
+                        x: root.is-rtl ? parent.width - 70px : 36px; y: 8px; width: 34px;
                         text: row.avg; color: root.dim; font-size: 10px; horizontal-alignment: left;
                     }
                     Text {
-                        x: root.is-rtl ? parent.width - 32px : 0px; y: 1px; width: 32px;
+                        x: root.is-rtl ? parent.width - 32px : 0px; y: 8px; width: 32px;
                         text: row.got; color: #ffffff59; font-size: 9px; horizontal-alignment: left;
                     }
                 }
@@ -3739,24 +3757,22 @@ slint::slint! {
                 }
             }
 
-            // ---- the cards: two rows of four, nearest the judge first ----
-            // The strip used to hold one row of four with the rest of the window empty under it.
-            // Eight answers are four and four, drawn as two rows that fill the height they are
-            // given; a card is still as tall as its own answer, and the row is the ceiling.
+            // ---- the cards: one row of four, nearest the judge first ----
+            // His reference draws the arena as four cards in one row with the judge as a separate
+            // column; the other four are reached with «بدّل النماذج» at the top of the page. A card
+            // is at least 180 high and grows with its answer, and never stretches to fill.
             Rectangle {
-                x: root.col-x + 308px; y: 56px;
+                x: root.col-x + 273px; y: 56px;
                 width: root.cards-area; height: parent.height - 212px;
                 background: transparent;
-                // Each row owns half the strip and its cards sit at the top of their own half. A
-                // short answer stays a short card - that rule does not move - but the two rows then
-                // fill the band instead of floating as a centred block with a margin under them.
-                property <length> row-h: (self.height - root.card-gap) / 2;
+                // One row, anchored at the top of the strip: a short answer stays a short card.
+                property <length> row-h: self.height;
                 for card[i] in root.cards : Rectangle {
-                    x: Math.mod(i, 4) * (root.card-w + root.card-gap);
-                    y: Math.floor(i / 4) * (row-h + root.card-gap);
+                    x: i * (root.card-w + root.card-gap);
+                    y: 0;
                     width: root.card-w;
                     property <length> body-h: answer.height;
-                    height: min(row-h, 50px + body-h + 34px);
+                    height: min(row-h, Math.max(180px, 50px + body-h + 34px));
                     border-radius: 12px; background: panel;
                     border-width: 1px; border-color: hairline;
 
@@ -3821,11 +3837,14 @@ slint::slint! {
             // where a person looks first, rather than a line under the cards that the cards
             // themselves clipped. A truncated status is worse than no status.
             if root.arena-status != "" : Rectangle {
-                x: root.col-x; y: 44px; width: Math.min(root.col-w - 420px, status-label.width + 24px); height: 24px;
+                // On the story line with the title and the count, not under it: the bar is one
+                // line in his reference, and a chip below it landed on the control beside it.
+                x: root.col-x + root.col-w - 400px; y: 22px;
+                width: Math.min(232px, status-label.width + 24px); height: 24px;
                 border-radius: 12px; background: fill-rest;
                 border-width: 1px; border-color: hairline;
                 status-label := Text {
-                    x: 12px; y: 0; height: 24px; width: Math.min(root.col-w - 444px, status-label.preferred-width);
+                    x: 12px; y: 0; height: 24px; width: Math.min(208px, status-label.preferred-width);
                     vertical-alignment: center;
                     text: root.arena-status; color: ink-dim; font-size: 10px;
                     horizontal-alignment: root.is-rtl ? right : left;
@@ -3898,42 +3917,6 @@ slint::slint! {
                     }
                     send-area := TouchArea { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px; clicked => { root.arena-run(root.arena-draft); } }
                 }
-            }
-            // The swap and the whole set, under the cards they act on. They used to sit beside
-            // the composer, where two circles next to the send arrow read as navigation; a control
-            // that turns the rows over belongs in the rows' own band, and it says which four come
-            // next instead of leaving a person to guess what the arrows do.
-            if root.arena-has-more : Rectangle {
-                x: root.col-x + 308px + (root.cards-area - 250px) / 2;
-                y: parent.height - 148px;
-                width: 250px; height: 36px;
-                border-radius: 18px;
-                background: control;
-                border-width: 1px; border-color: hairline;
-                // the whole set: the count is the control, as it was
-                Text {
-                    x: root.is-rtl ? parent.width - 52px : 16px; y: 0; height: parent.height; width: 36px;
-                    vertical-alignment: center;
-                    text: root.arena-count-text; color: root.ink; font-size: 12px;
-                    horizontal-alignment: center;
-                }
-                whole := TouchArea { x: 0; y: 0; width: 66px; height: parent.height; clicked => { root.arena-run-all(root.arena-draft); } }
-                // the swap, with the four it brings
-                Path {
-                    x: root.is-rtl ? 16px : parent.width - 34px; y: 8px; width: 18px; height: 20px;
-                    viewbox-width: 18; viewbox-height: 22;
-                    stroke: root.ink; stroke-width: 1.4px; fill: transparent;
-                    commands: "M3 7 H13 M10 4 L13 7 L10 10 M15 15 H5 M8 12 L5 15 L8 18";
-                }
-                Text {
-                    x: 42px; y: 0; height: parent.height; width: parent.width - 84px;
-                    vertical-alignment: center;
-                    text: root.arena-page-two
-                        ? (root.lang == "en" ? "back to 1-4" : "ارجع لـ ١-٤")
-                        : (root.lang == "en" ? "show 5-8" : "اعرض ٥-٨");
-                    color: root.ink; font-size: 10px; horizontal-alignment: center;
-                }
-                swap-hit := TouchArea { x: 66px; y: 0; width: parent.width - 66px; height: parent.height; clicked => { root.arena-swap(); } }
             }
             // the plus, outside the capsule on its right, as the chat's composer has it
             Rectangle {
@@ -9510,30 +9493,19 @@ fn push_page(ui: &AppWindow, all: &[Card], second: bool) {
     set_cards(ui, page_slice(all, second));
 }
 
-/// Which card a press landed on. The page draws the whole run in two rows, so a press is the
-/// card at that position in the draw order; after the swap the rows have turned over and the
-/// first row holds the cards that were second.
+/// Which card a press landed on: the card in front, or the one the swap brought forward. The row
+/// holds four, so a press is that card's position plus four once the rows have turned over.
 fn card_slot(index: i32, second: bool) -> usize {
-    let i = index.max(0) as usize;
-    if second { (i + 4) % 8 } else { i }
+    index.max(0) as usize + if second { 4 } else { 0 }
 }
 
-/// What the page draws: eight answers as two rows of four, and the swap turns the rows over.
-///
-/// It used to hand back four and hide the other four behind the swap, so half the arena was off
-/// the page and the window under the cards was empty. Both rows are the same run; swapping only
-/// changes which four are nearest the judge, and nothing given is lost or asked again.
+/// What the page draws: the four in front. His reference puts four cards in one row and reaches
+/// the other four with «بدّل النماذج», so the swap shows the second four and nothing else - never
+/// more cards than the row holds, and never a card that was not run.
 fn page_slice(all: &[Card], second: bool) -> Vec<Card> {
-    let take = all.len().min(8);
-    let first = take.min(4);
-    let mut out: Vec<Card> = Vec::new();
-    if second {
-        out.extend(all[first..take].iter().cloned());
-        out.extend(all[0..first].iter().cloned());
-    } else {
-        out.extend(all[0..take].iter().cloned());
-    }
-    out
+    let from = if second { all.len().min(4) } else { 0 };
+    let to = if second { all.len().min(8) } else { all.len().min(4) };
+    all[from..to].to_vec()
 }
 
 /// One round of the arena, from the press to the cards. `whole` sends the question to every
