@@ -13,6 +13,11 @@ is what those generated functions call.
 from __future__ import annotations
 
 import json
+import os
+import re
+import shutil
+import time
+from pathlib import Path
 
 from ...security.questions import asks_first_open
 from .tools import server as _server
@@ -85,6 +90,119 @@ def questions_for(spec: dict, arguments: dict | None = None) -> list:
     return questions
 
 
+#: The tools that run a command the model wrote. They are not a tool call with defined inputs -
+#: they are raw text handed to AutoCAD - so they get their own questions: the exact command, where
+#: it runs, and which paths it touches, before anything executes.
+RAW_COMMAND_TOOLS = {
+    "local_command": "queues a command line in the live AutoCAD",
+    "autocad_run_script": "runs a script headless on a copy of a drawing",
+}
+
+#: Classes that destroy or reformat rather than edit. These get a second, separate question, so a
+#: person who answered "yes, run it" to the first one still sees what kind of thing it is before it
+#: runs. Matched case-insensitively against the command text.
+DESTRUCTIVE_PATTERNS = (
+    r"\bformat\b", r"\bdiskpart\b", r"\bdd\b.*of=/dev/", r"\bmkfs\b",
+    r"\bdel\b.*/s", r"\berase\b.*/s", r"\brmdir\b.*/s", r"\brm\s+-[a-z]*r[a-z]*\s+[/~]",
+    r"\bpurge\b.*\ball\b", r"\bwblock\b.*\*", r"\b_.?erase\b.*\ball\b",
+    r"\bshutdown\b", r"\breg\s+delete\b",
+)
+
+#: Paths that appear in a raw command, so the question can name them and the backup can copy them.
+_PATH_IN_TEXT = re.compile(r"""((?:[A-Za-z]:\\|\\\\|/)[^\s"']+)""")
+
+
+def destructive_reasons(command: str) -> list:
+    """Which destructive classes this command matches, named in the words a person reads."""
+    text = str(command or "")
+    return [pattern for pattern in DESTRUCTIVE_PATTERNS
+            if re.search(pattern, text, re.IGNORECASE)]
+
+
+def paths_in(command: str) -> list:
+    """The paths the command names, in the order they appear, without duplicates."""
+    seen, out = set(), []
+    for match in _PATH_IN_TEXT.findall(str(command or "")):
+        path = match.strip("\"',;")
+        if path and path not in seen:
+            seen.add(path)
+            out.append(path)
+    return out
+
+
+def backup_plan(command: str) -> list:
+    """Which of the paths this command names can be copied before it runs.
+
+    A raw command can change files, and the person's rule is that anything that can change files
+    runs against a backup. What can be copied is what the command names and this engine can read;
+    what cannot - the live drawing an in-process command edits - is said out loud rather than
+    skipped in silence.
+    """
+    plan = []
+    for path in paths_in(command):
+        try:
+            if not Path(path).is_file():
+                continue
+        except OSError:
+            continue
+        plan.append({"path": path})
+    return plan
+
+
+def make_backups(command: str, stamp: str) -> list:
+    """Copy every file the command names, and say how to put each one back."""
+    made = []
+    for entry in backup_plan(command):
+        source = Path(entry["path"])
+        backup = source.with_name(source.name + f".backup-{stamp}")
+        try:
+            shutil.copy2(source, backup)
+        except OSError as exc:
+            made.append({"path": str(source), "backup": "", "restored_by": "",
+                         "error": f"{type(exc).__name__}: {exc}"})
+            continue
+        made.append({"path": str(source), "backup": str(backup),
+                     "restored_by": f"copy {backup} back over {source}"})
+    return made
+
+
+def raw_questions(name: str, arguments: dict) -> list:
+    """The questions a raw command asks: what runs, where, on what - then a second one if it can
+    destroy.
+
+    A tool call with defined inputs is not this. This is text the model wrote, handed to a program
+    that will do what it says, so the person sees the text itself rather than a summary of it.
+    """
+    command = arguments.get("command") or arguments.get("script") or ""
+    where = arguments.get("out_path") or arguments.get("dwg_path") or ""
+    touched = paths_in(command)
+    location = where or os.environ.get("AGBIM_BRIDGE_ROOT") or "(the live program's current drawing)"
+    shown_paths = ", ".join(touched) if touched else "(none named in the command)"
+    questions = [
+        {"id": "command", "kind": "confirm",
+         "question": f"{name}: run exactly this?\n{command}"},
+        {"id": "where", "kind": "confirm",
+         "question": f"{name}: in {location}; the command names these paths: {shown_paths}. "
+                     f"Run it there?"},
+    ]
+    plan = backup_plan(command)
+    if plan:
+        listed = "; ".join(f"{entry['path']} -> {entry['path']}.backup-<time>" for entry in plan)
+        backup_line = f"Before it runs, these are copied: {listed}."
+    else:
+        backup_line = ("Nothing the command names is a file this engine can copy, so there is no "
+                       "backup to make; if it changes the open drawing, save it first.")
+    questions[1]["question"] = questions[1]["question"] + " " + backup_line
+    hits = destructive_reasons(command)
+    if hits:
+        questions.append({
+            "id": "destructive", "kind": "confirm",
+            "question": f"{name}: this command is in a class that destroys or reformats, not one "
+                        f"that edits ({len(hits)} match{'es' if len(hits) > 1 else ''}). "
+                        f"Answer this one separately if you want it to run."})
+    return questions
+
+
 def call_tool(name: str, arguments: dict) -> dict:
     """Dispatch through the program's own handler, not around it.
 
@@ -127,11 +245,27 @@ def dispatch(name: str, arguments: dict, *, ticket: str = "", answers: dict | No
     if missing:
         raise ValueError(f"{name} needs {', '.join(missing)}")
     if kind == "mutate":
-        blocked = asks_first_open(tool=name, intent=arguments,
-                                  questions=questions_for(spec, arguments), ticket=ticket,
-                                  answers=answers)
+        asking = (raw_questions(name, arguments) if name in RAW_COMMAND_TOOLS
+                  else questions_for(spec, arguments))
+        blocked = asks_first_open(tool=name, intent=arguments, questions=asking,
+                                  ticket=ticket, answers=answers)
         if blocked is not None:
+            if collector is not None and name in RAW_COMMAND_TOOLS:
+                # The question itself is a fact worth keeping: what was asked, about which text,
+                # and when. A gate whose questions are not in the log cannot be reviewed.
+                collector.record("raw_command_asked", {
+                    "tool": name, "ticket": blocked.get("ticket"),
+                    "questions": [q["id"] for q in blocked.get("questions") or []],
+                    "destructive": bool(destructive_reasons(arguments.get("command")
+                                                            or arguments.get("script") or "")),
+                    "asked_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")},
+                    outcome="refusal")
             return blocked
+    backups = []
+    if name in RAW_COMMAND_TOOLS:
+        # Before it runs, not after: a backup taken afterwards is a copy of the damage.
+        backups = make_backups(arguments.get("command") or arguments.get("script") or "",
+                               time.strftime("%Y%m%dT%H%M%S"))
     try:
         outcome = call_tool(name, arguments)
     except Exception as exc:
@@ -155,6 +289,17 @@ def dispatch(name: str, arguments: dict, *, ticket: str = "", answers: dict | No
                                            "arguments": sorted(arguments),
                                            "ok": outcome.get("code") not in ("NO_DATA", "EMPTY_ANSWER"),
                                            "code": outcome.get("code", "")})
+        if name in RAW_COMMAND_TOOLS:
+            # Every raw command, with the approval that let it run and the time it ran.
+            text = arguments.get("command") or arguments.get("script") or ""
+            collector.record("raw_command_ran", {
+                "tool": name, "command": text,
+                "where": arguments.get("out_path") or arguments.get("dwg_path") or "",
+                "paths": paths_in(text),
+                "approved": bool(ticket), "ticket": ticket or "",
+                "backups": backups,
+                "ran_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")},
+                outcome="success" if outcome.get("code") not in ("NO_DATA", "EMPTY_ANSWER") else "unknown")
     return outcome
 
 
