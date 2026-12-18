@@ -169,12 +169,21 @@ class ChatReplayTests(unittest.TestCase):
         self.assertEqual(json.loads(refused)["error"]["code"], "in_flight")
 
     def test_a_call_that_failed_is_a_real_attempt_next_time(self):
+        """The contract is that a failure is not stored as an answer - not what the failure says.
+
+        An earlier version of this test asserted the word "error" in the first response, which is
+        not the engine's promise: a 500 sends it down the fallback chain, and what that chain ends
+        with depends on what is configured on the machine. The count of calls to the provider is
+        what this test is about.
+        """
         with FakeProvider(status=500, body=b'{"error": "upstream"}') as fake:
             first = self.chat(fake.base_url)
             second = self.chat(fake.base_url)
         self.assertEqual(first[0], 200, first[1])
-        self.assertIn('"error"', first[1])
+        self.assertNotIn("X-Continuum-Replay", first[2])
         self.assertEqual(second[0], 200, second[1])
+        self.assertNotIn("X-Continuum-Replay", second[2],
+                         "a failure was stored and replayed as if it had answered")
         self.assertEqual(len(fake.seen), 2,
                          "a request that never answered was replayed as if it had")
 

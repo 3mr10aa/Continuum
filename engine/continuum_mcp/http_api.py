@@ -1348,7 +1348,15 @@ class ApiServer:
                     write_choice(runtime.models_dir, wanted)
                     return self._send(200, {"ok": True, "local": status})
                 if rest == ["chat"]:
-                    return self._chat()
+                    try:
+                        return self._chat()
+                    finally:
+                        # A chat stream that ended without its terminal event - a raised
+                        # exception, a path that emits nothing - still settles its record here.
+                        settle = getattr(self, "_stream_settle", None)
+                        self._stream_settle = None
+                        if settle is not None:
+                            settle()
                 if rest == ["plan"]:
                     body = self._body() or {}
                     request = body.get("request", "")
@@ -1650,6 +1658,7 @@ class ApiServer:
                 # to buy a second answer that the client had already stopped reading.
                 store = getattr(app, "streams", None)
                 stream_key = None
+                stream_state = {"wrote": False, "settled": False}
                 if store is not None:
                     seen = store.claim(body)
                     stream_key = seen.get("key")
@@ -1661,6 +1670,18 @@ class ApiServer:
                                                     "was replayed and nothing was spent"})
                         return self._replay_stream(seen.get("events") or [],
                                                    incomplete=bool(seen.get("incomplete")))
+                    if seen["state"] == "new":
+                        # Whatever ends this request - including a path that emits nothing at
+                        # all - the record is settled before the handler returns. A stream that
+                        # stopped without a terminal event used to leave its key in flight, and a
+                        # retry was refused for ten minutes over a request that had already failed.
+                        def _settle_unfinished():
+                            if stream_state["settled"] or not stream_key:
+                                return
+                            stream_state["settled"] = True
+                            store.settle(stream_key, "aborted" if stream_state["wrote"] else "error")
+
+                        self._stream_settle = _settle_unfinished
                     if seen["state"] == "in_flight":
                         return self._fail(
                             409, "in_flight",
@@ -1860,7 +1881,9 @@ class ApiServer:
                         # The bytes kept are the bytes written. A replay is then the same answer,
                         # not a second rendering of it.
                         store.append(stream_key, line)
+                        stream_state["wrote"] = True
                         if event in ("done", "error"):
+                            stream_state["settled"] = True
                             # `error` deletes the record: nothing answered, so a retry is a real
                             # attempt. `done` keeps it, because the answer exists.
                             store.settle(stream_key, "done" if event == "done" else "error")
@@ -2276,6 +2299,17 @@ class ApiServer:
                             continue
                         emit("error", {"code": "provider_error", "message": f"{type(exc).__name__}: {exc}"})
                         break
+
+                if not stream_state["settled"]:
+                    # The chain ran out of attempts without a terminal event. The stream used to
+                    # just stop there: a person was left with notices and no answer, and the
+                    # request's record stayed in flight, so a retry was refused for ten minutes
+                    # over a turn that had already failed. It ends with an error now, which is
+                    # also what lets the next attempt be a real one.
+                    emit("error", {"code": "no_answer",
+                                   "message": "No model answered: the chain of attempts ran out. "
+                                              "Nothing was stored for this request, so sending it "
+                                              "again is a new attempt."})
 
         return Handler
 
