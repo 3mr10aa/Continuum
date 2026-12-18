@@ -3609,11 +3609,10 @@ slint::slint! {
                 border-width: 1px; border-color: hairline;
                 // Where the table starts: pinned above the button, so the reasons above it take
                 // whatever height is left instead of the column ending in empty panel.
+                // The rows are a table, not a list spread down the column: one line each, adjacent,
+                // directly under the verdict. Whatever height is left under them stays empty.
                 property <length> table-top: 176px;
-                // The rows share out the height between the verdict and the button, so the
-                // judge's numbers fill the column instead of ending two thirds of the way down it.
-                property <length> table-step: Math.max(19px,
-                    (self.height - 262px) / Math.max(root.scores.length, 1));
+                property <length> table-step: 19px;
 
                 Text {
                     x: 12px; y: 10px; width: parent.width - 24px;
@@ -3748,15 +3747,13 @@ slint::slint! {
                 x: root.col-x + 308px; y: 56px;
                 width: root.cards-area; height: parent.height - 212px;
                 background: transparent;
-                // A row is only as tall as a card needs, and the two rows sit as one block in the
-                // middle of the strip: a short answer stays a short card, and the page is not one
-                // band of cards at the top with nothing under it.
-                property <length> row-h: Math.min(170px, (self.height - root.card-gap) / 2);
-                property <length> block-h: 2 * row-h + root.card-gap;
-                property <length> block-y: Math.max(0px, (self.height - block-h) / 2);
+                // Each row owns half the strip and its cards sit at the top of their own half. A
+                // short answer stays a short card - that rule does not move - but the two rows then
+                // fill the band instead of floating as a centred block with a margin under them.
+                property <length> row-h: (self.height - root.card-gap) / 2;
                 for card[i] in root.cards : Rectangle {
                     x: Math.mod(i, 4) * (root.card-w + root.card-gap);
-                    y: block-y + Math.floor(i / 4) * (row-h + root.card-gap);
+                    y: Math.floor(i / 4) * (row-h + root.card-gap);
                     width: root.card-w;
                     property <length> body-h: answer.height;
                     height: min(row-h, 50px + body-h + 34px);
