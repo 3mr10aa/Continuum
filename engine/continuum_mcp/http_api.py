@@ -380,6 +380,13 @@ def _read_health(app) -> dict:
         return {}
 
 
+# model_health.json is a read-modify-write file: two runs that finish at the same moment both
+# read the old map and the later write drops the earlier provider's row. One writer at a time,
+# in this process and across processes (the API and the stdio server can share one data dir), and
+# the file is replaced whole so a reader never sees half of it.
+MODEL_HEALTH_LOCK = "model_health.lock"
+
+
 def _record_model(app, provider: str, model: str, ok: bool, status=None) -> None:
     """Remember what a provider did with one model id.
 
@@ -388,16 +395,27 @@ def _record_model(app, provider: str, model: str, ok: bool, status=None) -> None
     into the same wall.
     """
     import json, time
-    data = _read_health(app)
-    row = data.setdefault(provider, {}).setdefault(model, {})
-    row["ok"] = bool(ok)
-    row["status"] = status
-    row["at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+    from .drawing.legacy.filelock import LockTimeout, exclusive
+    path = _health_path(app)
     try:
-        _health_path(app).parent.mkdir(parents=True, exist_ok=True)
-        _health_path(app).write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    except Exception:
-        pass
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with exclusive(str(path.parent / MODEL_HEALTH_LOCK), timeout=5.0):
+            data = _read_health(app)
+            row = data.setdefault(provider, {}).setdefault(model, {})
+            row["ok"] = bool(ok)
+            row["status"] = status
+            row["at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+            os.replace(tmp, path)
+    except (OSError, LockTimeout) as exc:
+        # A health note that could not be written is worth a line in the log, never a silence:
+        # the next attempt will walk into the same model again and nobody would know why.
+        try:
+            app.run_log.append({"event": "model_health_write_failed", "provider": provider,
+                                "model": model, "error": f"{type(exc).__name__}: {exc}"})
+        except Exception:  # noqa: BLE001 - the log is the report; failing to report is not fatal
+            pass
 
 
 def next_model(app, model: dict, *, tried: set | None = None,
