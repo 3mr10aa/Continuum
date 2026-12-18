@@ -4986,10 +4986,13 @@ fn voice_refusal(code: u32, msg: &str) -> String {
     // must never say the same thing the engine already said. The transport branch was the
     // one he photographed; the binary and the model branch repeated the engine's own claim
     // in their first half, so a build without the binary printed the same sentence twice.
+    // The app speaks Arabic, so a branch that knows what to say says it in Arabic and the
+    // engine's English sentence goes to the log. The quote is kept only when the engine's
+    // words add something the Arabic does not already say.
     let repeats = (missing_binary && (said.contains("whisper binary") || said.contains("not in this build")))
         || (missing_model && (said.contains("voice model") || said.contains("not installed")));
-    if repeats && !msg.trim().is_empty() {
-        return msg.to_string();
+    if repeats {
+        eprintln!("voice: the engine said: {msg}");
     }
     if code == 0 {
         // The message this branch is handed already is this sentence, word for word (the
@@ -5002,15 +5005,25 @@ fn voice_refusal(code: u32, msg: &str) -> String {
             trf(format!("مش قادر أوصل للمحرّك: {msg}"), format!("cannot reach the engine: {msg}"))
         }
     } else if missing_binary {
-        trf(
-            format!("برنامج الصوت مش جوه النسخة دي، ومن غيره الميك مش هيشتغل. ({msg})"),
-            format!("the whisper binary is not in this build, and the mic cannot work without it ({msg})"),
-        )
+        if repeats {
+            tr("برنامج الصوت مش جوه النسخة دي، ومن غيره الميك مش هيشتغل.",
+               "the whisper binary is not in this build, and the mic cannot work without it").to_string()
+        } else {
+            trf(
+                format!("برنامج الصوت مش جوه النسخة دي، ومن غيره الميك مش هيشتغل. ({msg})"),
+                format!("the whisper binary is not in this build, and the mic cannot work without it ({msg})"),
+            )
+        }
     } else if missing_model {
-        trf(
-            format!("موديل الصوت مش متثبت أو مش في مكانه — نزّله من الإعدادات، وبعدها الميك شغّال. ({msg})"),
-            format!("the voice model is not installed or not where it should be - download one from Settings and the mic works ({msg})"),
-        )
+        if repeats {
+            tr("موديل الصوت مش متثبت أو مش في مكانه — نزّله من الإعدادات، وبعدها الميك شغّال.",
+               "the voice model is not installed or not where it should be - download one from Settings and the mic works").to_string()
+        } else {
+            trf(
+                format!("موديل الصوت مش متثبت أو مش في مكانه — نزّله من الإعدادات، وبعدها الميك شغّال. ({msg})"),
+                format!("the voice model is not installed or not where it should be - download one from Settings and the mic works ({msg})"),
+            )
+        }
     } else if code == 200 {
         tr("مسمعتش كلام في التسجيل.", "no speech in the recording").to_string()
     } else {
