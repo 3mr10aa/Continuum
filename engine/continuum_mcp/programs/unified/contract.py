@@ -34,6 +34,7 @@ from pathlib import Path
 
 from . import model as _model
 from .dxf_reader import DxfError, read_dxf
+from .ifc_reader import IfcReadError, read_ifc
 from .version import GENERATOR
 
 SCHEMA = "one-drawing/1"
@@ -138,7 +139,8 @@ def _records_of(path: Path) -> dict:
 # ----------------------------------------------------------------- the document
 def build_document(project: dict, generated_at: str = "") -> dict:
     """Read every drawing once, and build the one document."""
-    readings, sources, placements, model_notes_pdf = {}, [], [], []
+    readings, sources, placements, model_notes_pdf, ifc_products = {}, [], [], [], []
+    decisions, objects, history, coverage = [], [], [], []
     placed = []
     for index, drawing in enumerate(project["drawings"], start=1):
         tag = source_tag(drawing["id"])
@@ -149,6 +151,34 @@ def build_document(project: dict, generated_at: str = "") -> dict:
                "imported_at": generated_at, "tag": tag,
                "discipline": drawing.get("discipline"), "level": drawing.get("level"),
                "drawing_id": drawing["id"]}
+        if path.suffix.lower() == ".ifc":
+            try:
+                record = read_ifc(path)
+            except IfcReadError as exc:
+                row.update({"verdict": "refused", "records_in": None, "records_read": 0,
+                            "refusal_reason": str(exc), "unit_declared": None, "unit_inferred": None,
+                            "reader_exit_code": getattr(exc, "exit_code", 2)})
+                sources.append(row)
+                placements.append({"source_id": index, "origin": [0.0, 0.0, 0.0], "rotation_deg": 0.0,
+                                   "scale": None, "method": "none", "tolerance_mm": None, "state": "unplaced",
+                                   "reason": f"refused: {exc}"})
+                continue
+            row.update({"reader_exit_code": 0, "records_in": record["records"]["in_file"],
+                        "records_read": record["records"]["read"], "unit_declared": "mm",
+                        "unit_inferred": None, "records": record["types"],
+                        "records_note": "IFC is millimetres by the schema; counted by IfcOpenShell in its own process",
+                        "verdict": "full" if record["records"]["in_file"] == record["records"]["read"] else "partial"})
+            sources.append(row)
+            placements.append({"source_id": index, "origin": [0.0, 0.0, 0.0], "rotation_deg": 0.0, "scale": 1.0,
+                               "method": "declared", "tolerance_mm": 0.1, "state": "placed", "reason": None})
+            for type_name, count in sorted(record["types"].items()):
+                handled = 1 if type_name in IFC_HANDLED else 0
+                coverage.append({"source_id": index, "type_name": type_name, "records_in": count,
+                                 "records_read": count if handled else 0, "handled": handled,
+                                 "note": None if handled else "named and not read: this product type has no "
+                                                              "plan outline in the package's model"})
+            ifc_products.append((index, record, drawing))
+            continue
         try:
             data = _model._read_any(drawing, project)
         except DxfError as exc:
@@ -215,7 +245,9 @@ def build_document(project: dict, generated_at: str = "") -> dict:
     placed_project = {**project, "drawings": placed}
     model = _model.build_model(placed_project, readings=readings)
 
-    decisions, objects, history, coverage = [], [], [], []
+    ifc_elements = []
+    _ifc_objects_and_elements(ifc_products, objects, decisions, ifc_elements, generated_at)
+    model["elements"].extend(ifc_elements)
     by_layer = {}
     next_object = 1
     decision_id = 0
@@ -316,6 +348,96 @@ def build_document(project: dict, generated_at: str = "") -> dict:
     return document
 
 
+IFC_HANDLED = {"IFCPRODUCT", "IFCWALL", "IFCWALLSTANDARDCASE", "IFCCOLUMN", "IFCBEAM", "IFCDOOR",
+               "IFCWINDOW", "IFCSLAB", "IFCSPACE", "IFCDUCTSEGMENT", "IFCPIPESEGMENT",
+               "IFCCABLECARRIERSEGMENT", "IFCFOOTING", "IFCSTAIR", "IFCMEMBER", "IFCPLATE",
+               "IFCOPENINGELEMENT", "IFCSITE", "IFCBUILDING", "IFCBUILDINGSTOREY", "IFCPROJECT",
+               "IFCRELAGGREGATES", "IFCRELCONTAINEDINSPATIALSTRUCTURE", "IFCRELVOIDSELEMENT",
+               "IFCRELFILLSELEMENT", "IFCRELDEFINESBYPROPERTIES", "IFCPROPERTYSET",
+               "IFCPROPERTYSINGLEVALUE", "IFCPRODUCTDEFINITIONSHAPE", "IFCSHAPEREPRESENTATION",
+               "IFCEXTRUDEDAREASOLID", "IFCARBITRARYCLOSEDPROFILEDEF", "IFCCIRCLEPROFILEDEF",
+               "IFCRECTANGLEPROFILEDEF", "IFCPOLYLINE", "IFCAXIS2PLACEMENT2D", "IFCAXIS2PLACEMENT3D",
+               "IFCLOCALPLACEMENT", "IFCGEOMETRICREPRESENTATIONCONTEXT", "IFCSIUNIT",
+               "IFCCARTESIANPOINT", "IFCDIRECTION", "IFCUNITASSIGNMENT", "IFCLABEL", "IFCTEXT",
+               "IFCIDENTIFIER", "IFCREAL", "IFCINTEGER", "IFCBOOLEAN", "IFCLENGTHMEASURE",
+               "IFCPROPERTYENUMERATEDVALUE", "IFCPROPERTYENUMERATION", "IFCDIMENSIONALEXPONENTS",
+               "IFCMEASUREWITHUNIT", "IFCCONVERSIONBASEDUNIT", "IFCSHAPEASPECT", "IFCSTYLEDITEM",
+               "IFCPRESENTATIONLAYERASSIGNMENT", "IFCRELASSOCIATESMATERIAL", "IFCMATERIAL",
+               "IFCMATERIALLAYER", "IFCMATERIALLAYERSET", "IFCMATERIALLAYERSETUSAGE",
+               "IFCBUILDINGELEMENTPROXY", "IFCMEPSEGMENT", "IFCFLOWSEGMENT", "IFCFLOWFITTING",
+               "IFCRELASSIGNSTOGROUP", "IFCGROUP", "IFCSYSTEM", "IFCZONE", "IFCRELREFERENCEDINSPATIALSTRUCTURE"}
+
+IFC_DISCIPLINE = {"wall": "A", "column": "S", "beam": "S", "slab": "S", "foundation": "S", "stair": "A",
+                  "door": "A", "window": "A", "space": "A", "duct": "H", "pipe": "P", "tray": "E"}
+
+
+def _long_axis(footprint):
+    """start, end and width of a rectangular outline: the long side's axis and the short side."""
+    xs = [p[0] for p in footprint]
+    ys = [p[1] for p in footprint]
+    width, depth = max(xs) - min(xs), max(ys) - min(ys)
+    if width >= depth:
+        y = round((max(ys) + min(ys)) / 2, 1)
+        return [round(min(xs), 1), y], [round(max(xs), 1), y], round(depth, 1)
+    x = round((max(xs) + min(xs)) / 2, 1)
+    return [x, round(min(ys), 1)], [x, round(max(ys), 1)], round(width, 1)
+
+
+def _ifc_objects_and_elements(ifc_products, objects, decisions, elements_out, generated_at):
+    """An IFC file feeds the same document: one object and one element per product."""
+    for source_id, record, drawing in ifc_products:
+        decision_id = (decisions[-1]["id"] if decisions else 0) + 1
+        decisions.append({"id": decision_id, "source_id": source_id, "src_layer": "*",
+                          "discipline": "X", "category": "UNKNOWN", "rule": "by-name:IFC entity type",
+                          "evidence": "the IFC entity type names the category; the source names the discipline",
+                          "decided_by": "unified_bim.ifc_worker", "decided_at": generated_at})
+        for product in record["products"]:
+            category = product["category"]
+            discipline = IFC_DISCIPLINE.get(category, "X")
+            tag = source_tag(drawing["id"])
+            layer = layer_value(discipline, CATEGORY_CODES.get(category, "UNKNOWN"), tag)
+            footprint = product.get("footprint")
+            object_id = (objects[-1]["id"] if objects else 0) + 1
+            geom = []
+            if footprint:
+                flat = [float(len(footprint)), 1.0]
+                for x, y in footprint:
+                    flat += [x, y, 0.0]
+                geom = [{"seq": 0, "type": "polyline", "blob": blob(flat)}]
+            objects.append({"id": object_id, "source_id": source_id, "class_decision_id": decision_id,
+                            "layer": layer, "kind": product["type"], "subtype": product.get("storey") or None,
+                            "bbox": ([min(p[0] for p in footprint), min(p[1] for p in footprint),
+                                      max(p[0] for p in footprint), max(p[1] for p in footprint)]
+                                     if footprint else None),
+                            "created_at": generated_at, "modified_at": generated_at, "deleted_at": None,
+                            "geom": geom, "props": {"handle": product["guid"], "name": product["name"],
+                                                    "src_layer": "*", "storey": product.get("storey")}})
+            if not footprint:
+                continue
+            z0, z1 = product.get("z0", 0.0), product.get("z1", 0.0)
+            props = {}
+            if category in ("wall", "beam", "duct", "pipe", "tray"):
+                start, end, width = _long_axis(footprint)
+                props = {"start": start, "end": end,
+                         "thickness" if category == "wall" else "width": width}
+                if category == "pipe":
+                    props["diameter"] = width
+                if category != "wall":
+                    props["depth"] = round(z1 - z0, 1)
+            if category in ("door", "window"):
+                start, end, width = _long_axis(footprint)
+                props = {"host": None, "offset": 0.0, "width": width}
+            elements_out.append({"id": f"{drawing['id']}:{category}:{product['guid']}", "category": category,
+                                 "discipline": discipline.lower(), "level": drawing.get("level") or "",
+                                 "footprint": [[round(p[0], 1), round(p[1], 1)] for p in footprint],
+                                 "z0": round(z0, 1), "z1": round(z1, 1),
+                                 "source": {"drawing": drawing["id"], "layer": "*", "handle": product["guid"],
+                                            "handles": [product["guid"]], "rule": "by-name:IFC entity type"},
+                                 "assumed": [], "inferred": [{"fact": "category",
+                                                              "why": f"the IFC entity type is {product['type']}"}],
+                                 "props": props, "object_ids": [object_id], "layer": layer})
+
+
 def _link_elements(document_sources, document_objects, model):
     """Give every element its layer value and the object ids it was derived from."""
     handles = {}
@@ -330,10 +452,12 @@ def _link_elements(document_sources, document_objects, model):
         for handle in element["source"].get("handles") or [element["source"].get("handle")]:
             if handle and (source_id, handle.split("#")[0]) in handles:
                 ids.append(handles[(source_id, handle.split("#")[0])])
-        element["object_ids"] = sorted(set(ids))
-        element["layer"] = layer_value(DISCIPLINE_CODES.get(element["discipline"]),
-                                       CATEGORY_CODES.get(element["category"]),
-                                       tag_of_source.get(source_id, "?"))
+        if not element.get("object_ids"):
+            element["object_ids"] = sorted(set(ids))
+        if not element.get("layer"):
+            element["layer"] = layer_value(DISCIPLINE_CODES.get(element["discipline"]),
+                                           CATEGORY_CODES.get(element["category"]),
+                                           tag_of_source.get(source_id, "?"))
 
 
 def entities_of(document: dict, source_id: int) -> list:
@@ -387,7 +511,10 @@ def build_model_from_document(document: dict) -> dict:
     the placement rows record what was applied, once, at import.
     """
     from .model import DEFAULTS, build_model
-    placed = [s for s in document["sources"] if s["verdict"] != "refused"]
+    # IFC sources do not go through the 2D derivation: their elements are read from the products
+    # and are carried in the document, so they are taken as they are and the rest is derived.
+    ifc_tags = {s.get("tag") for s in document["sources"] if (s.get("format") or "").lower() == "ifc"}
+    placed = [s for s in document["sources"] if s["verdict"] != "refused" and s.get("tag") not in ifc_tags]
     state = {p["source_id"]: p["state"] for p in document["placement"]}
     drawings, readings = [], {}
     for source in placed:
@@ -404,6 +531,8 @@ def build_model_from_document(document: dict) -> dict:
                "defaults": DEFAULTS, "rules": document.get("rules", {}), "drawings": drawings}
     model = build_model(project, readings=readings)
     _link_elements(document_sources=document["sources"], document_objects=document["objects"], model=model)
+    model["elements"].extend(e for e in document.get("elements", [])
+                             if source_tag(e["source"]["drawing"]) in ifc_tags)
     return model
 
 
@@ -417,7 +546,11 @@ def ledger(document: dict) -> dict:
                                     "records_in": source.get("records_in"), "records_read": source.get("records_read"),
                                     "records_note": source.get("records_note"),
                                     "unread": unread, "refusal_reason": source.get("refusal_reason")}
+    derivation = document.get("derivation") or {"lost": [], "gained": []}
     return {"sources": per_source,
+            "derivation": {"lost": len(derivation.get("lost") or []),
+                           "lost_ids": [x["id"] for x in derivation.get("lost") or []],
+                           "gained": len(derivation.get("gained") or [])},
             "objects": len(document["objects"]),
             "objects_unclassified": sum(1 for o in document["objects"] if o["layer"].startswith("X-UNKNOWN-")),
             "objects_unplaced": sum(1 for o in document["objects"] if o["layer"].startswith("X-UNPLACED-")),
@@ -446,21 +579,48 @@ def load_document(path) -> dict:
     return data
 
 
-def model_of(document: dict) -> dict:
-    """The element view of the document, in the shape the checks and the exporters take.
+#: Why an element that was in the document is not produced by its objects any more.
+DERIVATION_REASONS = {
+    "wall": "its two faces are no longer within the wall thickness range, so they do not describe a wall",
+    "door": "the wall this opening was hosted by is not in the model any more",
+    "window": "the wall this opening was hosted by is not in the model any more",
+    "column": "the closed outline this column was read from is not in the document any more",
+    "beam": "the pair of faces this run was read from is not in the document any more",
+    "duct": "the line this run was read from is not in the document any more",
+    "pipe": "the line this run was read from is not in the document any more",
+    "tray": "the line this run was read from is not in the document any more",
+    "space": "the closed outline this room was read from is not in the document any more",
+}
+DEFAULT_DERIVATION_REASON = "its objects changed and no longer describe this element"
 
-    This is a view, not a second copy: it holds the document's own element list.
+
+def model_of(document: dict) -> dict:
+    """The building, derived from the document's object rows - the shape the exporters take.
+
+    The elements are derived here rather than read from `document["elements"]`, so an edit to
+    an object row reaches every output. `document["elements"]` is the record of the last
+    derivation, kept so the file can be read without re-deriving it.
     """
-    return {"schema": _model.SCHEMA, "units": document["project"]["unit"],
-            "project": {"name": document["project"]["name"]}, "levels": document["levels"],
-            "elements": document["elements"], "grids": document["grids"],
-            "sources": [{"id": s.get("tag") or s["filename"], "file": s["filename"], "sha256": s["sha256"],
-                         "discipline": s.get("discipline") or "arch", "level": s.get("level") or "",
-                         "entities": s.get("records_read") or 0,
-                         "units_assumed": bool(s.get("unit_inferred")), "unsupported": {},
-                         "bbox": None} for s in document["sources"]],
-            "unrecognized": document["unrecognized"], "notes": document["notes"],
-            "rules": document["rules"]}
+    model = build_model_from_document(document)
+    model["units"] = document["project"]["unit"]
+    model["notes"] = model.get("notes", []) + [n for n in document.get("notes", []) if n not in model.get("notes", [])]
+    return model
+
+
+def reconcile(document: dict, model: dict, checked_at: str = "") -> dict:
+    """What the last derivation produced, against what the document says it had.
+
+    A person editing an object row can take a wall's two faces out of pairing range. The wall
+    is then not produced, and it must not disappear quietly: it is named here with the objects
+    it came from and the reason, and the ledger and the report carry it.
+    """
+    stored = {e["id"]: e for e in document.get("elements", [])}
+    derived = {e["id"]: e for e in model.get("elements", [])}
+    lost = [{"id": eid, "category": stored[eid]["category"], "objects": stored[eid].get("object_ids", []),
+             "reason": DERIVATION_REASONS.get(stored[eid]["category"], DEFAULT_DERIVATION_REASON)}
+            for eid in sorted(stored) if eid not in derived]
+    gained = sorted(eid for eid in derived if eid not in stored)
+    return {"checked_at": checked_at, "lost": lost, "gained": gained}
 
 
 def object_index(document: dict) -> dict:

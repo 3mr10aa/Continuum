@@ -305,7 +305,8 @@ def _place(drawing_cfg):
 def _read_any(d, project):
     if d["path"].lower().endswith(".pdf"):
         from .pdf_reader import read_pdf
-        return read_pdf(d["path"], d.get("scale", 0), d.get("layer", "0"), d.get("page", 0))
+        return read_pdf(d["path"], d.get("scale", 0), d.get("layer", "0"), d.get("page", 0),
+                        all_pages=str(d.get("pages", "")).lower() == "all")
     return read_dxf(d["path"], unitless_mm=float(d.get("unit_mm", 1.0)))
 
 

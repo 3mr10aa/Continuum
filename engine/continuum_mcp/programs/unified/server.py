@@ -16,7 +16,8 @@ import typing
 from pathlib import Path
 
 from .checks import run_checks
-from .contract import build_document, ledger as document_ledger, load_document, model_of, write_document
+from .contract import (build_document, ledger as document_ledger, load_document, model_of, reconcile,
+                       write_document)
 from .dxf_reader import read_dxf, summarize
 from .export_bcf import write_bcf
 from .export_dxf import LOSSES as DXF_LOSSES, write_dxf
@@ -46,6 +47,13 @@ def export_all(document, out: Path, previous: dict | None = None) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     stamp = document.get("generated_at") or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
     model = model_of(document)
+    derivation = reconcile(document, model, stamp)
+    document["elements"] = model["elements"]
+    document["derivation"] = derivation
+    for item in derivation["lost"]:
+        model["notes"].append(f"{item['id']}: كان في المستند ومش بيتولد من عناصره دلوقتي — {item['reason']}")
+    for element_id in derivation["gained"]:
+        model["notes"].append(f"{element_id}: ظهر من تعديل على عناصر المستند، وكان قبل كده مش موجود")
     issues = run_checks(model, model.get("rules") or {})
     report = build_report(model, issues, previous, stamp)
 

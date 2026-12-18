@@ -8,6 +8,7 @@ carries the taxonomy, and one edit in the document moves every output.
 
 Run:  python -B -m unittest discover -s unified_bim/tests -v
 """
+import base64
 import copy
 import importlib
 import json
@@ -179,14 +180,13 @@ class Document(unittest.TestCase):
         self.assertGreater(result["first"]["counts"]["object_rtree"], 0)
 
     def test_the_file_alone_reproduces_every_output(self):
+        # Byte for byte, with no timestamp normalised away: every artifact takes its time from
+        # the document, so the same document in must give the same bytes out.
         again = self.root / "again"
         export_from_document(self.out / "project-model.json", again)
-        stamp = re.compile(r"\d{4}-\d\d-\d\dT[\d:]+")
-        for name in ("model.obj", "viewer.html", "model.dxf"):
+        for name in ("model.dxf", "model.glb", "model.ifc", "model.obj", "viewer.html", "report.json",
+                     "report.md", "issues.bcfzip"):
             self.assertEqual((again / name).read_bytes(), (self.out / name).read_bytes(), name)
-        for name in ("model.ifc", "report.md"):
-            self.assertEqual(stamp.sub("<stamp>", (again / name).read_text(encoding="utf-8")),
-                             stamp.sub("<stamp>", (self.out / name).read_text(encoding="utf-8")), name)
 
     def test_a_document_with_another_schema_is_refused(self):
         other = self.root / "other.json"
@@ -209,23 +209,30 @@ class ConverterCounts(unittest.TestCase):
         self.assertEqual(records_of_text(text)["LINE"], 6)
 
 
-def minimal_pdf(path):
-    """A real, parseable PDF: one line, one rectangle, one word."""
+def minimal_pdf(path, pages=1):
+    """A real, parseable PDF: one line, one rectangle, one word per page."""
     content = "0.5 w 100 100 m 400 100 l S\n100 200 200 100 re S\nBT /F1 12 Tf 120 140 Td (WALL) Tj ET\n"
-    objects = ["1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
-               "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
-               "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R "
-               "/Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n",
-               f"4 0 obj\n<< /Length {len(content)} >>\nstream\n{content}endstream\nendobj\n",
-               "5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n"]
-    out, offsets = "%PDF-1.4\n", []
-    for obj in objects:
-        offsets.append(len(out))
-        out += obj
+    objects = {1: "<< /Type /Catalog /Pages 2 0 R >>",
+               2: "<< /Type /Pages /Kids [%s] /Count %d >>" % (" ".join(f"{5 + i} 0 R" for i in range(pages)), pages),
+               3: "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+               4: None}  # the content stream, written with its length below
+    for i in range(pages):
+        objects[5 + i] = ("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R "
+                          "/Resources << /Font << /F1 3 0 R >> >> >>")
+    out, offsets = "%PDF-1.4\n", {}
+    for number in sorted(objects):
+        offsets[number] = len(out)
+        body = objects[number]
+        if number == 4:
+            out += f"4 0 obj\n<< /Length {len(content)} >>\nstream\n{content}endstream\nendobj\n"
+        else:
+            out += f"{number} 0 obj\n{body}\nendobj\n"
     xref = len(out)
-    out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n"
-    out += "".join(f"{off:010d} 00000 n \n" for off in offsets)
-    out += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
+    top = max(objects) + 1
+    out += f"xref\n0 {top}\n0000000000 65535 f \n"
+    for number in range(1, top):
+        out += f"{offsets.get(number, 0):010d} 00000 n \n"
+    out += f"trailer\n<< /Size {top} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
     Path(path).write_text(out, encoding="latin-1")
     return Path(path)
 
@@ -258,6 +265,25 @@ class PdfPageObjects(unittest.TestCase):
         rows = {c["type_name"]: c for c in document["coverage"]}
         self.assertEqual(sorted(rows), ["LINE", "RECT", "TEXT"])
         self.assertTrue(all(row["handled"] for row in rows.values()), rows)
+
+
+class PdfAllPages(unittest.TestCase):
+    def setUp(self):
+        try:
+            import pdfplumber  # noqa: F401
+        except ImportError:
+            self.skipTest("pdfplumber is not installed")
+
+    def test_every_page_is_read_when_asked_for(self):
+        read_pdf = importlib.import_module(f"{PKG}.pdf_reader").read_pdf
+        with tempfile.TemporaryDirectory() as tmp:
+            sheet = minimal_pdf(Path(tmp) / "two.pdf", pages=2)
+            one = read_pdf(sheet, scale=100, layer="A-WALL")
+            every = read_pdf(sheet, scale=100, layer="A-WALL", all_pages=True)
+        self.assertEqual(one["pages_read"], [1])
+        self.assertEqual((one["pages_total"], every["pages_read"]), (2, [1, 2]))
+        self.assertEqual(every["records"]["RECT"], 2)  # one rectangle per page
+        self.assertEqual(len(every["entities"]), 2 * len(one["entities"]))
 
 
 class NotPlaced(unittest.TestCase):
@@ -298,8 +324,60 @@ class NotPlaced(unittest.TestCase):
         self.assertEqual(document["sources"][0]["unit_inferred"], "inferred(frame A1)")
 
 
+class IfcIn(unittest.TestCase):
+    """The other direction: an IFC file feeds the same document."""
+
+    def setUp(self):
+        try:
+            import ifcopenshell  # noqa: F401
+        except ImportError:
+            self.skipTest("ifcopenshell is not installed")
+
+    def test_our_own_ifc_comes_back_as_the_same_building(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_sample.main(root / "sample")
+            from_dxf = build_document(load_project(root / "sample" / "project.json"), STAMP)
+            export_all(from_dxf, root / "out")
+            project = json.loads((root / "sample" / "project.json").read_text(encoding="utf-8"))
+            project["drawings"] = [{"id": "ifc-01", "file": "../out/model.ifc", "discipline": "arch",
+                                    "level": "L01"}]
+            (root / "sample" / "p2.json").write_text(json.dumps(project), encoding="utf-8")
+            from_ifc = build_document(load_project(root / "sample" / "p2.json"), STAMP)
+        source = from_ifc["sources"][0]
+        self.assertEqual(source["format"], "ifc")
+        self.assertEqual(source["verdict"], "full")
+        self.assertEqual(source["records_in"], source["records_read"])  # the file's own #n= count
+        self.assertGreater(source["records_in"], 700)
+        categories = {}
+        for element in from_ifc["elements"]:
+            categories[element["category"]] = categories.get(element["category"], 0) + 1
+        self.assertEqual(categories, {"wall": 5, "column": 12, "beam": 2, "door": 1, "window": 2,
+                                      "space": 2, "duct": 2, "pipe": 2, "tray": 1})
+        wall = next(e for e in from_ifc["elements"] if e["category"] == "wall")
+        self.assertEqual((wall["z0"], wall["z1"]), (0.0, 3200.0))
+        self.assertTrue(wall["object_ids"])
+        self.assertIn("IFCWALL", {c["type_name"] for c in from_ifc["coverage"]})
+
+    def test_an_ifc_document_exports_again(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_sample.main(root / "sample")
+            document = build_document(load_project(root / "sample" / "project.json"), STAMP)
+            export_all(document, root / "out")
+            project = json.loads((root / "sample" / "project.json").read_text(encoding="utf-8"))
+            project["drawings"] = [{"id": "ifc-01", "file": "../out/model.ifc", "discipline": "arch",
+                                    "level": "L01"}]
+            (root / "sample" / "p2.json").write_text(json.dumps(project), encoding="utf-8")
+            from_ifc = build_document(load_project(root / "sample" / "p2.json"), STAMP)
+            result = export_all(from_ifc, root / "again")
+            written = load_document(root / "again" / "project-model.json")
+        self.assertEqual(result["ledger"]["derivation"]["lost"], 0)
+        self.assertEqual(len(written["elements"]), len(from_ifc["elements"]))
+
+
 class OneEditMovesEveryOutput(unittest.TestCase):
-    """The single-truth property, proved rather than asserted."""
+    """The single-truth property, proved rather than asserted: one object row edited."""
 
     @classmethod
     def setUpClass(cls):
@@ -309,11 +387,16 @@ class OneEditMovesEveryOutput(unittest.TestCase):
         document = build_document(load_project(cls.root / "sample" / "project.json"), STAMP)
         cls.before = cls.root / "before"
         export_all(document, cls.before)
+        # One edit, made in the object rows and nowhere else: the note that gives the supply
+        # duct its level changes from BOD=+2600 to BOD=+1800.
         edited = copy.deepcopy(document)
-        for element in edited["elements"]:
-            if element["id"] == "mech-L01:duct:10B":
-                element["z0"] -= 800
-                element["z1"] -= 800
+        changed = 0
+        for obj in edited["objects"]:
+            for geom in obj["geom"]:
+                if geom["type"] == "text" and b"BOD=+2600" in base64.b64decode(geom["blob"]):
+                    geom["blob"] = base64.b64encode(b"DUCT 600x400 BOD=+1800").decode("ascii")
+                    changed += 1
+        cls.changed = changed
         cls.edited_file = cls.root / "edited" / "project-model.json"
         write_document(edited, cls.edited_file)
         cls.after = cls.root / "after"
@@ -324,15 +407,19 @@ class OneEditMovesEveryOutput(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def test_the_edit_was_one_element(self):
-        changed = [a["id"] for a, b in zip(self.edited["elements"],
-                                           json.loads((self.before / "project-model.json").read_text())["elements"])
-                   if a != b]
-        self.assertEqual(changed, ["mech-L01:duct:10B"])
+    def test_the_edit_was_one_object(self):
+        self.assertEqual(self.changed, 1)
+
+    def test_the_element_followed_the_object(self):
+        before = json.loads((self.before / "project-model.json").read_text(encoding="utf-8"))
+        after = json.loads((self.after / "project-model.json").read_text(encoding="utf-8"))
+        z = lambda doc: next(e["z0"] for e in doc["elements"] if e["id"] == "mech-L01:duct:10B")
+        self.assertEqual(z(before), 2600.0)
+        self.assertEqual(z(after), 1800.0)
 
     def test_the_report_and_the_bcf_follow_the_document(self):
         report = json.loads((self.after / "report.json").read_text(encoding="utf-8"))
-        model = model_of(self.edited)
+        model = model_of(load_document(self.after / "project-model.json"))
         self.assertEqual([i["id"] for i in report["issues"]], [i["id"] for i in run_checks(model, model["rules"])])
         self.assertEqual(len(report["issues"]), 13)  # was 15
         self.assertEqual(topic_count(self.after / "issues.bcfzip"), 13)
@@ -346,6 +433,70 @@ class OneEditMovesEveryOutput(unittest.TestCase):
         self.assertNotEqual((self.before / "viewer.html").read_bytes(), (self.after / "viewer.html").read_bytes())
         self.assertIn("1800", (self.after / "viewer.html").read_text(encoding="utf-8"))
         self.assertNotEqual((self.before / "model.obj").read_bytes(), (self.after / "model.obj").read_bytes())
+
+    def test_the_dxf_follows_the_document(self):
+        self.assertNotEqual((self.before / "model.dxf").read_bytes(), (self.after / "model.dxf").read_bytes())
+
+    def test_the_glb_follows_the_document(self):
+        self.assertNotEqual((self.before / "model.glb").read_bytes(), (self.after / "model.glb").read_bytes())
+
+
+class OneFaceMoved(unittest.TestCase):
+    """A wall whose two faces no longer pair is named, not lost in silence."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.root = Path(cls.tmp.name)
+        make_sample.main(cls.root / "sample")
+        document = build_document(load_project(cls.root / "sample" / "project.json"), STAMP)
+        cls.before = cls.root / "before"
+        export_all(document, cls.before)
+        wall = next(e for e in document["elements"] if e["category"] == "wall"
+                    and e["props"]["start"] == [0.0, 0.0] and e["props"]["end"] == [12000.0, 0.0])
+        cls.wall_id, cls.object_ids = wall["id"], wall["object_ids"]
+        edited = copy.deepcopy(document)
+        moved = 0
+        for obj in edited["objects"]:
+            if obj["id"] == cls.object_ids[0]:  # one face only, moved 1000 mm in y
+                values = contract.unblob(obj["geom"][0]["blob"])
+                count = int(values[0])
+                for k in range(count):  # [count, closed, x, y, z, ...]: y is at 3 + 3k
+                    values[3 + 3 * k] += 1000.0
+                obj["geom"][0]["blob"] = contract.blob(values)
+                moved += 1
+        cls.moved = moved
+        cls.edited_file = cls.root / "edited" / "project-model.json"
+        write_document(edited, cls.edited_file)
+        cls.after = cls.root / "after"
+        cls.result = export_from_document(cls.edited_file, cls.after)
+        cls.after_document = load_document(cls.after / "project-model.json")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_one_face_was_moved(self):
+        self.assertEqual(self.moved, 1)
+
+    def test_the_wall_is_not_invented(self):
+        ids = {e["id"] for e in self.after_document["elements"]}
+        self.assertNotIn(self.wall_id, ids)  # the pairing rule is not bent to keep it
+
+    def test_the_loss_is_named_with_its_objects_and_its_reason(self):
+        lost = {item["id"]: item for item in self.after_document["derivation"]["lost"]}
+        self.assertIn(self.wall_id, lost)
+        self.assertEqual(lost[self.wall_id]["objects"], self.object_ids)
+        self.assertIn("no longer within the wall thickness range", lost[self.wall_id]["reason"])
+
+    def test_the_ledger_and_the_report_carry_it(self):
+        self.assertIn(self.wall_id, self.result["ledger"]["derivation"]["lost_ids"])
+        notes = json.loads((self.after / "report.json").read_text(encoding="utf-8"))["notes"]
+        self.assertTrue(any(self.wall_id in note for note in notes), notes)
+
+    def test_the_objects_are_still_there(self):
+        ids = {o["id"] for o in self.after_document["objects"]}
+        self.assertTrue(set(self.object_ids) <= ids)  # nothing was deleted to make the model tidy
 
 
 if __name__ == "__main__":
