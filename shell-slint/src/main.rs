@@ -8320,7 +8320,8 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.invoke_engine_toggle();
         let ui_weak = ui.as_weak();
         let ticks = std::rc::Rc::new(std::cell::Cell::new(0i32));
-        let timer = slint::Timer::default();
+        // An Rc, because slint::Timer is not Clone - the same shape the beat above uses.
+        let timer = std::rc::Rc::new(slint::Timer::default());
         let timer_in = timer.clone();
         timer_in.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(500), move || {
             let Some(ui) = ui_weak.upgrade() else { return };
