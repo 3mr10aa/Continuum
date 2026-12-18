@@ -90,10 +90,11 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(record["status"], "awaiting_approval")
         self.assertIsNone(record["arena"]["executed"])
         self.assertEqual(len(record["arena"]["scores"]), 3)
-        with self.assertRaises(PermissionDenied):
-            self.panel.approve(record["run_id"])
+        # Nothing executes on its own: the record stays awaiting_approval until this call.
+        # The approval itself needs no automation setting - the arena runs by default, his
+        # instruction, and `approve` records the skipped scope instead of asking for it. The
+        # old expectation here (PermissionDenied until automation is on) predates that rule.
         self.assertEqual(self.panel.get(record["run_id"])["status"], "awaiting_approval")
-        self.gate.set_automation(automatic=True, surface="settings")
         approved = self.panel.approve(record["run_id"])
         self.assertEqual(approved["status"], "executed")
         self.assertTrue(approved["arena"]["executed"]["output"])
