@@ -17,6 +17,8 @@ import threading
 import time
 from pathlib import Path
 
+from .version import PRODUCT_VERSION
+
 PASS_ENV = ("PATH", "HOME", "USERPROFILE", "SYSTEMROOT", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "LANG")
 
 
@@ -42,7 +44,7 @@ class StdioMCPClient:
         self._reader.start()
         self.server_info = self.request("initialize", {
             "protocolVersion": "2025-11-25", "capabilities": {},
-            "clientInfo": {"name": "unified-bim-gateway", "version": "0.1.0"}}).get("serverInfo", {})
+            "clientInfo": {"name": "unified-bim-gateway", "version": PRODUCT_VERSION}}).get("serverInfo", {})
         self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
 
     def _read(self):

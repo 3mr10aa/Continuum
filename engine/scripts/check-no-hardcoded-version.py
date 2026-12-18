@@ -25,6 +25,27 @@ PATTERNS = [
     re.compile(r"""\$\w*[Vv]ersion\s*=\s*["']\d+\.\d+"""),
 ]
 
+# Any identifier that ends in "version", assigned a literal at the start of a
+# line, so a product number cannot hide behind a prefix (PROGRAM_VERSION = "0.1",
+# BUILD_VERSION = "2.0"). The patterns above would miss those.
+NAME_PATTERN = re.compile(
+    r"""^\s*([A-Za-z_][A-Za-z0-9_]*[Vv][Ee][Rr][Ss][Ii][Oo][Nn])\s*=\s*["']\d+\.\d+""", re.MULTILINE
+)
+
+# A format's own version is not the product's, and one of them has to be typed:
+# the glTF spec requires "2.0" in every file it writes. Named here by file and
+# by identifier, so it cannot be widened by renaming something else, and so a
+# second such literal anywhere else still fails the build.
+SPEC_VERSION_LITERALS = {
+    # glTF: the spec requires asset.version "2.0" in every file the exporter writes.
+    ("continuum_mcp/programs/unified/export_glb.py", "GLTF_ASSET_VERSION"),
+    # UTCP: the protocol manual and wire versions this engine speaks, not the product's.
+    ("continuum_mcp/utcp.py", "MANUAL_VERSION"),
+    ("continuum_mcp/utcp.py", "UTCP_VERSION"),
+    # The retired seed server's own wire version, which its serverInfo reports.
+    ("continuum_mcp/drawing/legacy/server.py", "WIRE_VERSION"),
+}
+
 SKIP_DIRS = {".git", "__pycache__", "build", "dist", ".venv", "node_modules", "data", "models"}
 SKIP_FILES = {"version.txt", "check-no-hardcoded-version.py"}
 # A lock file pins versions by design; it is not a source of the product's own.
@@ -62,6 +83,26 @@ def main() -> int:
                         continue
                     continue
                 hits.append(f"{path.relative_to(ROOT)}:{line}: {match.group(0).strip()}")
+        # The same check, for a number hidden behind a name that ends in "version".
+        # Python only: in a tool config, python_version = "3.11" is the toolchain's,
+        # and the product's own "version" key in JSON/TOML is already covered above.
+        if path.suffix.lower() != ".py":
+            continue
+        rel = path.relative_to(ROOT).as_posix()
+        reported = {h.split(":")[0] + ":" + h.split(":")[1] for h in hits}
+        for match in NAME_PATTERN.finditer(text):
+            line = text[: match.start()].count("\n") + 1
+            line_text = text.splitlines()[line - 1] if text else ""
+            if f"{rel}:{line}" in reported:
+                continue
+            if "version-literal: ok" in line_text:
+                product = path.relative_to(ROOT).parts[:1]
+                if product and product[0] in {"continuum_mcp", "shell"}:
+                    hits.append(f"{rel}:{line + 1}: the marker is not allowed in a product module")
+                continue
+            if (rel, match.group(1)) in SPEC_VERSION_LITERALS:
+                continue
+            hits.append(f"{rel}:{line}: {match.group(0).strip()}")
     # One file only: a copy inside the package would be a second source for the
     # same number, and the two disagree at the first release.
     duplicates = [

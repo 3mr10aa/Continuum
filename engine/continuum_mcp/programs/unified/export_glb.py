@@ -18,6 +18,11 @@ from pathlib import Path
 
 from .contract import DISCIPLINES, ledger
 
+# The glTF asset version is the format's own number: the spec requires "2.0" in
+# every file. It is not this product's version, and it is the one version
+# literal the guard allows in a product module - by file and by name, below.
+GLTF_ASSET_VERSION = "2.0"
+
 
 LOSSES = ["history: glTF carries no transaction-time record",
           "class_decision rows: carried as node extras, not as objects",
@@ -129,7 +134,7 @@ def write_glb(document: dict, path) -> dict:
     scene_root = len(node_list) - 1
 
     document_json = {
-        "asset": {"version": "2.0", "generator": "continuum-unified", "extras": {
+        "asset": {"version": GLTF_ASSET_VERSION, "generator": "continuum-unified", "extras": {
             "schema": document.get("schema"), "project": document["project"]["name"],
             "units": "mm", "ledger": ledger(document),
             "losses": LOSSES}},

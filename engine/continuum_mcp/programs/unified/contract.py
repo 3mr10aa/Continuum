@@ -34,10 +34,10 @@ from pathlib import Path
 
 from . import model as _model
 from .dxf_reader import DxfError, read_dxf
+from .version import GENERATOR
 
 SCHEMA = "one-drawing/1"
 SCHEMA_VERSION = 1
-GENERATOR = "continuum-unified 0.1.0"
 
 #: Section 2. Fixed strings: a new discipline is added by changing this table.
 DISCIPLINES = {

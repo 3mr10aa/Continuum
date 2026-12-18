@@ -15,10 +15,10 @@ from pathlib import Path
 
 from . import geometry as g
 from .dxf_reader import read_dxf
+from .version import GENERATOR
 
 SCHEMA = "continuum/model-1"   # the engine's own model file, the one Core reads
 SCHEMA_VERSION = 1
-GENERATOR = "continuum-unified 0.1.0"
 LINEAR = ("beam", "duct", "pipe", "tray")
 
 #: Why each fact an element carries had to be inferred rather than read off a drawing.
