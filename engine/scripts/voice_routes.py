@@ -9,6 +9,8 @@ one green line standing in for both engines, so it prints one line per assertion
   * English goes to the English model, and its transcript is the sentence in the clip.
   * "auto" picks the Arabic engine, because that is what auto now means.
   * A language with no engine is refused, not answered by the nearest one.
+  * Each transcription is timed on its own clip, so the speed the build reports is measured by
+    the build rather than quoted from somewhere else.
 
     python scripts/voice_routes.py <app dir> <reference clip dir>
 
@@ -20,6 +22,8 @@ import base64
 import json
 import re
 import sys
+import time
+import wave
 from pathlib import Path
 
 # Windows gives a process the ANSI code page on stdout, and this script prints Arabic: the
@@ -89,14 +93,35 @@ except voice.VoiceError as e:
     check("transcribing french raises instead of guessing", e.code in ("no_voice_model", "no_model_for_language", "no_backend"), True)
 check("no detector is declared", voice.declared_detector(entries), None)
 
-# 3. each engine actually transcribes, through the same entry point the window uses
+# 3. each engine actually transcribes, through the same entry point the window uses, and the
+#    time it takes is printed with the clip it took it on. A speed quoted from anywhere but the
+#    build that ran it is a lane's word; this line is the build's own.
+def seconds_of_audio(path: Path) -> float:
+    try:
+        with wave.open(str(path), "rb") as w:
+            return w.getnframes() / float(w.getframerate() or 1)
+    except Exception:
+        return 0.0
+
+
+def transcribe_timed(label: str, path: Path, lang: str):
+    started = time.perf_counter()
+    result = voice.transcribe(base64.b64encode(path.read_bytes()).decode(), lang, settings)
+    elapsed = time.perf_counter() - started
+    audio = seconds_of_audio(path)
+    ratio = (audio / elapsed) if elapsed > 0 else 0.0
+    print(f"route {label} time: {elapsed:.2f} s for {audio:.1f} s of audio "
+          f"({ratio:.1f}x realtime) on {path.name}")
+    return result
+
+
 if ar:
-    out = voice.transcribe(base64.b64encode(arabic_clip.read_bytes()).decode(), "ar", settings)
+    out = transcribe_timed("metro", arabic_clip, "ar")
     want = "النهارده هنشتغل على رفي وعلى أوتووك وعلى m سي بي عايز أعمل علىفي تجربة بسيطة وعايز أعمل على أووتكس برضو تجربة بسيطة وعايز أعمل على mc بي تجربة بسيطة"
     check("metro transcribes the arabic clip", out["text"], want)
     check("metro reports its own backend", out["backend"], "metro-onnx")
 if en:
-    out = voice.transcribe(base64.b64encode(english_clip.read_bytes()).decode(), "en", settings) \
+    out = transcribe_timed("english", english_clip, "en") \
         if english_clip and english_clip.exists() else None
     if out:
         flat = re.sub(r"[^a-z0-9]+", " ", out["text"].lower()).strip()

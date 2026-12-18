@@ -652,10 +652,6 @@ slint::slint! {
         // switch beside the mic عك, and the choice belongs where a person looks for settings.
         in-out property <string> voice-lang: "ar";
         callback voice_lang_pick(string);
-        // The full wipe: two presses, and the first one names every target before the second
-        // one touches it.
-        callback storage_wipe();
-        in-out property <bool> wipe-armed: false;
         callback settings_revoke(string);
         in-out property <bool> menu-open: false;
         in-out property <bool> pick-open: false;
@@ -1732,29 +1728,6 @@ slint::slint! {
                                         color: root.ink; font-size: 11px; horizontal-alignment: center;
                                     }
                                     clear-press := TouchArea { clicked => { root.storage_clear(); } }
-                                }
-                            }
-                            // The full wipe sits under the others, quieter than all of them and
-                            // armed by its own first press, because it is the one control that
-                            // can take the whole install away.
-                            HorizontalLayout {
-                                alignment: end;
-                                Rectangle {
-                                    width: 200px; height: 30px;
-                                    border-radius: 15px;
-                                    background: root.wipe-armed
-                                        ? (wipe-press.pressed ? #7a2a2a : #5c1f1f)
-                                        : (wipe-press.pressed ? fill-strong : (wipe-press.has-hover ? fill-hover : transparent));
-                                    border-width: 1px;
-                                    border-color: root.wipe-armed ? #a34545 : (wipe-press.has-hover ? edge-hover : hairline-strong);
-                                    Text {
-                                        x: 0; y: 7px; width: parent.width;
-                                        text: root.wipe-armed
-                                            ? (root.lang == "en" ? "Confirm full wipe" : "أكّد المسح الكامل")
-                                            : (root.lang == "en" ? "Wipe everything…" : "امسح كل حاجة…");
-                                        color: root.ink; font-size: 11px; horizontal-alignment: center;
-                                    }
-                                    wipe-press := TouchArea { clicked => { root.storage_wipe(); } }
                                 }
                             }
                             if root.storage-status != "" : Text {
@@ -6051,19 +6024,26 @@ fn main() -> Result<(), slint::PlatformError> {
         // itself with its verification.
         println!("STORAGE voice lang: effective={} from typing={:?}",
                  voice_lang_effective(), voice_lang_from_typing());
+        // Reported, not gated: what a person has in the engine is theirs to know, and a clear
+        // must not depend on it. This used to be the gate in front of the delete, which meant a
+        // machine with no key could not clear its own data and a machine that had just cleared
+        // one could never do it again.
         match keys_import_proof() {
-            Ok(said) => println!("STORAGE import proof: {said}"),
-            Err(why) => println!("STORAGE import proof refused: {why}"),
+            Ok(said) => println!("STORAGE keys: {said}"),
+            Err(why) => println!("STORAGE keys: none - {why}"),
+        }
+        match engine_data_dir() {
+            Some(dir) => {
+                let (bytes, files, entries) = storage_scan(&dir);
+                println!("STORAGE dir: {}", dir.display());
+                println!("STORAGE entries: {files} file(s), {bytes} byte(s)");
+                println!("STORAGE top: {}", entries.replace('\n', " | "));
+            }
+            None => println!("STORAGE dir: none (this machine does not say where the data is)"),
         }
         println!("STORAGE session pid: {:?}", engine_pid());
         if let Some(pid) = engine_pid() {
             println!("STORAGE alive before: {}", pid_alive(pid));
-        }
-        if std::env::var("PROTO_WIPE").is_ok() {
-            match storage_wipe(true) {
-                Ok(said) => println!("STORAGE wipe ok: {said}"),
-                Err(why) => println!("STORAGE wipe refused: {why}"),
-            }
         }
         if std::env::var("PROTO_CLEAR").is_ok() {
             match storage_clear(true) {
@@ -7783,37 +7763,6 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     {
-        // The wipe, in two presses, with the targets named between them. It is the same stop
-        // and the same proof as the clear, with a wider list, and it never claims to have
-        // removed something it could not.
-        let ui_weak = ui.as_weak();
-        ui.on_storage_wipe(move || {
-            let Some(ui) = ui_weak.upgrade() else { return };
-            if !ui.get_wipe_armed() {
-                let names: Vec<String> = wipe_targets().iter()
-                    .map(|p| p.to_string_lossy().to_string()).collect();
-                ui.set_wipe_armed(true);
-                ui.set_storage_status(trf(
-                    format!("المسح الكامل بيمسح: {}. يعني البيانات والمفاتيح والسجلات والإعدادات وملفات البرنامج نفسه، ما عدا الملف اللي شغّال دلوقتي. مفيش رجوع. اضغط «أكّد المسح الكامل» لو ده اللي عايزه.",
-                            if names.is_empty() { "—".to_string() } else { names.join(" و ") }),
-                    format!("the full wipe removes: {}. That is the data, the keys, the logs, the settings and the program's own files, except the file that is running now. There is no undo. Press \"Confirm full wipe\" if that is what you want.",
-                            if names.is_empty() { "-".to_string() } else { names.join(" and ") })).into());
-                return;
-            }
-            ui.set_wipe_armed(false);
-            ui.set_storage_status(tr("بيتأكد من المفاتيح، وبعدها بيوقف المحرّك وبيمسح كل حاجة…",
-                                     "proving the keys, then stopping the engine and removing everything…").into());
-            off(ui_weak.clone(), move || storage_wipe(true), |ui, res| {
-                match res {
-                    Ok(said) => ui.set_storage_status(said.into()),
-                    Err(why) => ui.set_storage_status(why.into()),
-                }
-                ui.invoke_storage_load();
-            });
-        });
-    }
-
-    {
         // The folder, measured. Nothing here asks the engine anything: the path is the one
         // the shell already resolves for the Logs page, and the size and the inventory are
         // this process reading the disk.
@@ -7895,10 +7844,10 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
     {
-        // The clear, in two presses. The first says exactly what will go - the data folder,
-        // the key store inside it, the logs and the config - and changes the label; the second
-        // proves the keys are in the engine, stops it, and deletes. A third state is not
-        // needed: pressing anywhere else disarms it, because the arm belongs to one intent.
+        // The clear, in two presses. The first names exactly what will go - the settings, the
+        // session, the key store, the logs, the update state and the cache - and changes the
+        // label; the second stops the engine and removes those, and nothing else. A third state
+        // is not needed: pressing anywhere else disarms it, because the arm is one intent.
         let ui_weak = ui.as_weak();
         ui.on_storage_clear(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
@@ -7906,13 +7855,13 @@ fn main() -> Result<(), slint::PlatformError> {
                 let dir = engine_data_dir().map(|d| d.to_string_lossy().to_string()).unwrap_or_default();
                 ui.set_clear_armed(true);
                 ui.set_storage_status(trf(
-                    format!("هتمسح كل حاجة جوه {dir}: ملفات البيانات، ومخزن المفاتيح اللي جواه، والسجلات، والإعدادات. مفيش رجوع بعد كده. اضغط «أكّد المسح» لو ده اللي عايزه."),
-                    format!("this deletes everything in {dir}: the data files, the key store inside it, the logs and the settings. There is no undo. Press \"Confirm clear\" if that is what you want.")).into());
+                    format!("هتمسح بيانات الجلسة من {dir}: الإعدادات، والجلسة، ومخزن المفاتيح، والسجلات، وحالة التحديث، والكاش. الموديلات والمحرّك وشغلك مش هيتلمسوا. مفيش رجوع بعد كده. اضغط «أكّد المسح» لو ده اللي عايزه."),
+                    format!("this clears the session data from {dir}: the settings, the session, the key store, the logs, the update state and the cache. The models, the engine and your own work are not touched. There is no undo. Press \"Confirm clear\" if that is what you want.")).into());
                 return;
             }
             ui.set_clear_armed(false);
-            ui.set_storage_status(tr("بيتأكد من المفاتيح، وبعدها بيوقف المحرّك ويمسح…",
-                                     "proving the keys, then stopping the engine and clearing…").into());
+            ui.set_storage_status(tr("بيوقف المحرّك لو شغّال، وبعدها بيمسح بيانات الجلسة…",
+                                     "stopping the engine if it is running, then clearing the session data…").into());
             off(ui_weak.clone(), move || storage_clear(true), |ui, res| {
                 match res {
                     Ok(said) => ui.set_storage_status(said.into()),
@@ -10155,9 +10104,52 @@ fn keys_import_proof() -> Result<String, String> {
         format!("the keys are in the engine: {}", names.join(" · "))).to_string())
 }
 
-/// Clear the local copy, in the only order that is safe: prove the keys are in the engine
-/// first, then stop it, then delete. A folder deleted before its keys were proved is the one
-/// mistake this app cannot undo, so the proof is a gate and not a log line.
+/// The local data a clear removes, named one at a time. A clear is about session state - the
+/// settings, the session, the key store, the logs, the update state and the cache - and nothing
+/// else in this folder belongs to it. The speech-model registry and the files it names, the
+/// engine's knowledge store, its run journals and its audit trail are the person's own work: a
+/// control labelled "clear local" that took them would be a bigger action than it offers, and a
+/// control that took the install folder as well would leave one running exe and no program.
+fn local_data_targets(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out: Vec<std::path::PathBuf> = Vec::new();
+    for name in ["prefs.json", "session.json", "update-state.json"] {
+        let p = dir.join(name);
+        if p.is_file() {
+            out.push(p);
+        }
+    }
+    for name in ["secrets", "cache"] {
+        let p = dir.join(name);
+        if p.exists() {
+            out.push(p);
+        }
+    }
+    // The logs are written by the launcher and by the engine under names of their own, so they
+    // are taken by shape rather than by a list that goes stale the next time one is added.
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        let mut logs: Vec<std::path::PathBuf> = rd.flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_file())
+            .filter(|p| {
+                let n = p.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+                n.ends_with(".log") || n.ends_with(".log.err")
+            })
+            .collect();
+        logs.sort();
+        for p in logs {
+            if !out.iter().any(|q| q == &p) {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
+/// Clear the local data: the settings, the session, the key store, the logs, the update state
+/// and the cache. The engine is stopped first when it is running, so nothing is writing while
+/// its files go; on a machine where it is not running there is nothing to stop, and that is not
+/// a reason to refuse. The models, the engine and the person's own work stay, and the answer
+/// names what went and what stayed rather than reporting a folder as cleared.
 fn storage_clear(confirmed: bool) -> Result<String, String> {
     if !confirmed {
         return Err(tr("المسح محتاج تأكيد تاني.", "clearing needs a second confirmation.").to_string());
@@ -10169,98 +10161,49 @@ fn storage_clear(confirmed: bool) -> Result<String, String> {
         return Err(trf(format!("المجلد مش موجود أصلًا: {}", dir.display()),
                        format!("the folder is not even there: {}", dir.display())).to_string());
     }
-    let proof = keys_import_proof()?;
-    let stopped = engine_stop()?;
-    std::fs::remove_dir_all(&dir).map_err(|e| trf(
-        format!("المحرّك وقف، بس الحذف وقف: {} ({e})", dir.display()),
-        format!("the engine stopped, but the delete did not: {} ({e})", dir.display())).to_string())?;
-    Ok(trf(
-        format!("{proof}. المحرّك وقف (العملية {stopped}) والمجلد اتمسح: {}. افتح البرنامج تاني وهيجي زي أول مرة.",
-                dir.display()),
-        format!("{proof}. The engine stopped (process {stopped}) and the folder was deleted: {}. Open the app again and it comes up like a first run.",
-                dir.display())).to_string())
-}
-
-/// Everything the wipe removes, named before it removes it: the data folder the app is
-/// using, and the folder the app itself was installed into. The running executable is never
-/// in the list - a program cannot delete the file it is running from, and pretending it did
-/// would be the lie this whole section exists to avoid.
-fn wipe_targets() -> Vec<std::path::PathBuf> {
-    let mut out: Vec<std::path::PathBuf> = Vec::new();
-    if let Some(data) = engine_data_dir() {
-        out.push(data);
-    }
-    // The harness names an install folder instead of the one this binary was built in: a
-    // frame build lives inside a target directory, and a wipe proved against that would
-    // delete the build rather than a scratch copy of an install.
-    #[cfg(feature = "frames")]
-    if let Ok(dir) = std::env::var("PROTO_INSTALL") {
-        if !dir.trim().is_empty() {
-            let install = std::path::PathBuf::from(dir);
-            if !out.iter().any(|p| p == &install) {
-                out.push(install);
-            }
-            return out;
-        }
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        // <install>\shell\continuum-ui.exe -> <install>
-        if let Some(shell) = exe.parent() {
-            if let Some(install) = shell.parent() {
-                if !out.iter().any(|p| p == install) {
-                    out.push(install.to_path_buf());
-                }
-            }
-        }
-    }
-    out
-}
-
-/// The wipe: the same proof and the same stop as the clear, then every target. Nothing is
-/// removed unless the keys are proved to be in the engine, and every entry that could not be
-/// removed is named with its reason rather than counted as gone.
-fn storage_wipe(confirmed: bool) -> Result<String, String> {
-    if !confirmed {
-        return Err(tr("المسح الكامل محتاج تأكيد تاني.", "the full wipe needs a second confirmation.").to_string());
-    }
-    let targets = wipe_targets();
+    let targets = local_data_targets(&dir);
     if targets.is_empty() {
-        return Err(tr("مش عارف مكان ملفات البرنامج على الجهاز ده، فمفيش حاجة تتمسح.",
-                      "this machine does not say where the app's files are, so nothing will be deleted.").to_string());
+        return Err(trf(
+            format!("مفيش حاجة من بيانات الجلسة في {}، فمفيش حاجة تتمسح.", dir.display()),
+            format!("there is none of the session data in {}, so there is nothing to clear.", dir.display())).to_string());
     }
-    let proof = keys_import_proof()?;
-    let stopped = engine_stop()?;
-    let exe = std::env::current_exe().unwrap_or_default();
+    let stopped = match engine_pid() {
+        Some(pid) if pid_alive(pid) => Some(engine_stop()?),
+        _ => None,
+    };
     let mut removed: Vec<String> = Vec::new();
     let mut kept: Vec<String> = Vec::new();
     for t in &targets {
-        if !t.exists() {
-            continue;
+        let name = t.file_name().map(|x| x.to_string_lossy().to_string())
+            .unwrap_or_else(|| t.display().to_string());
+        let done = if t.is_dir() { std::fs::remove_dir_all(t) } else { std::fs::remove_file(t) };
+        match done {
+            Ok(()) => removed.push(name),
+            Err(e) => kept.push(format!("{name} ({e})")),
         }
-        let Ok(rd) = std::fs::read_dir(t) else {
-            kept.push(format!("{} (مش مقدر أقراه)", t.display()));
-            continue;
-        };
+    }
+    // What is still there, by name. A clear that says "done" and not what it left behind is how
+    // a folder that kept half its files reads as cleared.
+    if let Ok(rd) = std::fs::read_dir(&dir) {
         for e in rd.flatten() {
-            let p = e.path();
-            if p == exe {
-                kept.push(format!("{} (الملف اللي شغّال)", p.display()));
-                continue;
-            }
-            let done = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
-            match done {
-                Ok(()) => removed.push(p.to_string_lossy().to_string()),
-                Err(err) => kept.push(format!("{} ({err})", p.display())),
+            let name = e.file_name().to_string_lossy().to_string();
+            if !removed.iter().any(|r| r == &name) && !kept.iter().any(|k| k.starts_with(&name)) {
+                kept.push(name);
             }
         }
     }
+    kept.sort();
+    let engine = match stopped {
+        Some(pid) => trf(format!("المحرّك وقف (العملية {pid})"), format!("the engine stopped (process {pid})")),
+        None => tr("مفيش محرّك شغّال، فمفيش حاجة اتوقفت", "no engine was running, so nothing was stopped").to_string(),
+    };
     let mut said = trf(
-        format!("{proof}. المحرّك وقف (العملية {stopped}). اتمسح {} عنصر.", removed.len()),
-        format!("{proof}. The engine stopped (process {stopped}). {n} item(s) removed.", n = removed.len())).to_string();
+        format!("{engine}. اتمسح {} عنصر من بيانات الجلسة: {}.", removed.len(), removed.join(" · ")),
+        format!("{engine}. {n} item(s) of session data removed: {list}.", n = removed.len(), list = removed.join(" · "))).to_string();
     if !kept.is_empty() {
         said.push_str(&trf(
-            format!(" وفضل {} حاجة: {}", kept.len(), kept.join(" · ")),
-            format!(" {n} could not be removed: {list}", n = kept.len(), list = kept.join(" · "))));
+            format!(" وفضل زي ما هو: {}.", kept.join(" · ")),
+            format!(" Left where they are: {list}.", list = kept.join(" · "))));
     }
     Ok(said)
 }
