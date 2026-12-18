@@ -231,6 +231,12 @@ def wav_facts(audio: bytes) -> dict:
             "seconds": round(seconds, 2), "bytes": len(audio)}
 
 
+#: Characters of the vocabulary sent as whisper's initial prompt. A tiny.en text context is
+#: 448 tokens and the decoder takes half of it, so this is well inside the budget: about 60
+#: terms, which is more than the built-in list and a person's usual additions.
+TERMS_PROMPT_LIMIT = 600
+
+
 def transcribe(audio_b64: str, language: str, settings) -> dict:
     """Base64 WAV in, text out. Raises VoiceError with a code the window can show."""
     if not audio_b64:
@@ -300,6 +306,26 @@ def transcribe(audio_b64: str, language: str, settings) -> dict:
             "seconds": facts["seconds"], "language": resolved}
 
 
+def terms_prompt() -> str:
+    """The vocabulary as a decoder prompt: the same list every model and every transcription gets.
+
+    whisper.cpp reads it as its initial prompt and biases the decode toward those spellings.
+    It is capped because the decoder takes at most half its text context, and a person's own
+    list must not crowd out the audio's own context; the cap cuts at a comma so a term is
+    never half a term.
+    """
+    try:
+        from . import terms
+        text = terms.transcription_prompt()
+    except Exception:  # noqa: BLE001 - a missing vocabulary must not break transcription
+        return ""
+    text = (text or "").strip()
+    if len(text) <= TERMS_PROMPT_LIMIT:
+        return text
+    cut = text.rfind(",", 0, TERMS_PROMPT_LIMIT)
+    return text[: cut if cut > 0 else TERMS_PROMPT_LIMIT].rstrip(" ,")
+
+
 def _whisper_ggml(audio: bytes, entry: dict, language: str, settings) -> str:
     """Run the model through whisper.cpp and hand back its text.
 
@@ -327,6 +353,12 @@ def _whisper_ggml(audio: bytes, entry: dict, language: str, settings) -> str:
         out = Path(tmp) / "out"
         cmd = [str(binary), "-m", str(model), "-f", str(wav),
                "-l", lang, "-otxt", "-of", str(out), "-nt", "-np"]
+        # The person's engineering vocabulary, as whisper's initial prompt. Without this the
+        # list the Settings screen edits never reaches the recogniser, and adding a term
+        # changes nothing but a count on the page.
+        prompt = terms_prompt()
+        if prompt:
+            cmd += ["--prompt", prompt]
         try:
             proc = subprocess.run(cmd, capture_output=True, timeout=300)
         except subprocess.TimeoutExpired:

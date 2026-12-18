@@ -1840,6 +1840,43 @@ jobs:
           }
           "CHECK 7: the packaged whisper-cli.exe and the packaged model transcribed a real clip through the engine" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
+      - name: The terms list reaches the decoder - the same clip, with it and without it
+        # Evidence, not the gate. The vocabulary is whisper's initial prompt now, and this prints
+        # what one clip decodes to with it and without it, through the bytes about to be packed.
+        # On the JFK clip there is no engineering term, so the two may be identical: what this
+        # proves is that the flag the pinned binary accepts carries the person's list end to end.
+        # A clip with a term in it turns this into the proof of the effect, and then it is a number.
+        continue-on-error: true
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app = (Resolve-Path 'package').Path
+          $cli = Join-Path $app 'voice\whisper-cli.exe'
+          $model = Join-Path $app "models\$env:VOICE_MODEL_FILE"
+          $clip = Join-Path $env:RUNNER_TEMP 'jfk.wav'
+          if (-not (Test-Path $clip)) { throw "no clip at $clip" }
+          $terms = (& (Join-Path $app 'py\python.exe') -c "import sys; sys.path.insert(0, r'$app'); from continuum_mcp import voice; print(voice.terms_prompt())" 2>&1 | Out-String).Trim()
+          Write-Host "terms prompt ($($terms.Length) chars): $terms"
+          function Run-Once([string]$label, [string]$prompt) {
+            $out = Join-Path $env:RUNNER_TEMP "terms-$label"
+            $cliArgs = @('-m', $model, '-f', $clip, '-l', 'en', '-otxt', '-of', $out, '-nt', '-np')
+            if ($prompt) { $cliArgs += @('--prompt', $prompt) }
+            $said = & $cli @cliArgs 2>&1 | Out-String
+            $code = $LASTEXITCODE
+            $text = if (Test-Path "$out.txt") { (Get-Content "$out.txt" -Raw).Trim() } else { '' }
+            Write-Host "--- $label (exit $code) ---"
+            Write-Host "text: $text"
+            if (-not $text) { Write-Host "runner said: $said" }
+            return $text
+          }
+          $without = Run-Once 'without' ''
+          $with = Run-Once 'with' $terms
+          if ($without -eq $with) {
+            Write-Host "the two transcripts are identical - this clip carries no term the list changes"
+          } else {
+            Write-Host "the two transcripts differ: the prompt changed the decode"
+          }
+          "terms prompt on the shipped runner: with [$with] without [$without]" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
       - name: Each voice route is proved separately, on the payload that is about to be packed
         run: |
           $ErrorActionPreference = 'Stop'
