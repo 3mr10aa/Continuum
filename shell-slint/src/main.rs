@@ -10453,6 +10453,43 @@ fn wipe_targets() -> Vec<std::path::PathBuf> {
     out
 }
 
+/// Remove one entry of a full wipe, walking folders so that every file inside them is named.
+/// The path the process was started from and the path in the folder can differ in case or in
+/// their prefix on Windows, and the one entry that must never be touched is that file: both
+/// spellings are compared before anything is removed.
+fn wipe_remove(p: &std::path::Path, exe: &std::path::Path,
+               removed: &mut Vec<String>, kept: &mut Vec<String>) {
+    let same_file = p == exe || p.canonicalize().ok().zip(exe.canonicalize().ok())
+        .map(|(a, b)| a == b).unwrap_or(false);
+    if same_file {
+        kept.push(format!("{} (the file that is running - a program cannot delete itself)",
+                          p.display()));
+        return;
+    }
+    if p.is_dir() {
+        match std::fs::read_dir(p) {
+            Ok(rd) => {
+                let mut kids: Vec<std::path::PathBuf> = rd.flatten().map(|e| e.path()).collect();
+                kids.sort();
+                for k in kids {
+                    wipe_remove(&k, exe, removed, kept);
+                }
+                // The folder itself goes once it is empty. A folder that still holds the running
+                // exe stays, and it is not reported again: the exe inside it already carries the
+                // reason, and "the folder could not be removed" next to it says nothing a person
+                // can act on.
+                let _ = std::fs::remove_dir(p);
+            }
+            Err(e) => kept.push(format!("{} ({e})", p.display())),
+        }
+        return;
+    }
+    match std::fs::remove_file(p) {
+        Ok(()) => removed.push(p.to_string_lossy().to_string()),
+        Err(e) => kept.push(format!("{} ({e})", p.display())),
+    }
+}
+
 /// The full wipe he asked for by name: every one of the program's own files, the data folder
 /// with them, removed after two confirmations and reported item by item. No key gate stands in
 /// front of it - a full wipe is not conditional on a provider holding a key, and a machine that
@@ -10478,37 +10515,39 @@ fn storage_wipe(confirmed: bool) -> Result<String, String> {
         if !t.exists() {
             continue;
         }
-        let Ok(rd) = std::fs::read_dir(t) else {
-            kept.push(format!("{} (could not be read)", t.display()));
-            continue;
-        };
-        let mut entries: Vec<std::path::PathBuf> = rd.flatten().map(|e| e.path()).collect();
-        entries.sort();
-        for p in entries {
-            // The path the process was started from and the path in the folder can differ in
-            // case or in their prefix on Windows, and the one entry that must never be touched
-            // is this one: both spellings are compared before anything is removed.
-            let same_file = p == exe || p.canonicalize().ok().zip(exe.canonicalize().ok())
-                .map(|(a, b)| a == b).unwrap_or(false);
-            if same_file {
-                kept.push(format!("{} (the file that is running - a program cannot delete itself)",
-                                  p.display()));
-                continue;
+        // One folder is removed one entry at a time rather than in a single recursive delete.
+        // The running exe sits inside the shell folder, so a recursive delete of that folder
+        // fails on the exe and reports the folder - which hides the one thing a person has to be
+        // told. Walking it names every file that went and leaves the exe as the one entry with a
+        // reason.
+        match std::fs::read_dir(t) {
+            Ok(rd) => {
+                let mut entries: Vec<std::path::PathBuf> = rd.flatten().map(|e| e.path()).collect();
+                entries.sort();
+                for p in entries {
+                    wipe_remove(&p, &exe, &mut removed, &mut kept);
+                }
             }
-            let done = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
-            match done {
-                Ok(()) => removed.push(p.to_string_lossy().to_string()),
-                Err(e) => kept.push(format!("{} ({e})", p.display())),
-            }
+            Err(e) => kept.push(format!("{} ({e})", t.display())),
         }
     }
     let engine = match stopped {
         Some(pid) => trf(format!("المحرّك وقف (العملية {pid})"), format!("the engine stopped (process {pid})")),
         None => tr("مفيش محرّك شغّال، فمفيش حاجة اتوقفت", "no engine was running, so nothing was stopped").to_string(),
     };
+    // Every file is named while it is few, and counted while it is many: a real install holds
+    // thousands, and a status line nobody can read is not a list. What is left behind is always
+    // named in full, because that is the part a person has to act on.
+    let listed = if removed.len() <= 12 {
+        removed.join(" · ")
+    } else {
+        let head: Vec<String> = removed.iter().take(12).cloned().collect();
+        trf(format!("{} … وكمان {}", head.join(" · "), removed.len() - 12),
+            format!("{} … and {} more", head.join(" · "), removed.len() - 12))
+    };
     let mut said = trf(
-        format!("{engine}. اتمسح {} عنصر: {}.", removed.len(), removed.join(" · ")),
-        format!("{engine}. {n} item(s) removed: {list}.", n = removed.len(), list = removed.join(" · "))).to_string();
+        format!("{engine}. اتمسح {} عنصر: {}.", removed.len(), listed),
+        format!("{engine}. {n} item(s) removed: {list}.", n = removed.len(), list = listed)).to_string();
     if !kept.is_empty() {
         said.push_str(&trf(
             format!(" وفضل {}: {}.", kept.len(), kept.join(" · ")),
