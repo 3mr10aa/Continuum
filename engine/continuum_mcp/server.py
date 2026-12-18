@@ -67,6 +67,7 @@ def _program_category(name: str) -> str:
 
 
 _REGISTRY = None
+_REGISTRY_KEY = None
 
 
 def _count(value) -> int:
@@ -74,15 +75,51 @@ def _count(value) -> int:
     return len(value) if isinstance(value, (list, tuple, dict)) else 0
 
 
+def offered_tools() -> list:
+    """The tools a client is actually offered, read from the registry built once.
+
+    The decorators inside `create_mcp_server()` are the one definition of a tool. A caller that
+    only needs the list - the chat catalogue, the UTCP manual - reads it here instead of calling
+    `create_mcp_server()` again: a second build is a second FastMCP, a second runtime dict and a
+    second registration of the drawing, Autodesk and Unified tools, which is not a list.
+    """
+    registry = tool_registry()
+    manager = getattr(registry, "_tool_manager", None)
+    if manager is None:
+        return []
+    return manager.list_tools()
+
+
+def _registry_key() -> tuple:
+    """What the build reads out of the settings and bakes into the tools.
+
+    The drawing, Autodesk and Unified registrations take absolute paths at build time. A registry
+    built under one data directory is not the registry for another, and a process that keeps the
+    first one answers from paths that are no longer this machine's - which is how one test's
+    Autodesk home became the next test's.
+    """
+    try:
+        workspace = str(settings.workspace_paths()[0])
+    except (AttributeError, IndexError, OSError):
+        workspace = ""
+    return (str(getattr(settings, "data_dir", "")), workspace,
+            str(getattr(settings, "revit_base_dir", "") or ""),
+            str(getattr(settings, "revit_exe", "") or ""))
+
+
 def tool_registry():
-    """The one tool registry: the MCP server's own, built once.
+    """The one tool registry: the MCP server's own, built once per configuration.
 
     Built lazily when nothing has built it yet, because `--api-only` never starts the MCP
-    server, and the UTCP manual must still describe the tools that exist.
+    server, and the UTCP manual must still describe the tools that exist. Rebuilt when the paths
+    the build bakes in have changed, so a long-lived process follows its settings instead of
+    serving the first ones it saw.
     """
-    global _REGISTRY
-    if _REGISTRY is None:
+    global _REGISTRY, _REGISTRY_KEY
+    key = _registry_key()
+    if _REGISTRY is None or _REGISTRY_KEY != key:
         _REGISTRY = create_mcp_server()
+        _REGISTRY_KEY = key
     return _REGISTRY
 
 
@@ -770,8 +807,9 @@ def create_mcp_server():
         pass  # an older FastMCP: keep the instructions built at construction
     # The registry is kept, not rebuilt: the UTCP manual is published from this same object,
     # so the two surfaces cannot disagree about which tools exist.
-    global _REGISTRY
+    global _REGISTRY, _REGISTRY_KEY
     _REGISTRY = mcp
+    _REGISTRY_KEY = _registry_key()
     return mcp
 
 

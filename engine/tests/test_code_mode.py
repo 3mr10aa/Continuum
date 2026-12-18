@@ -75,7 +75,11 @@ class CatalogueTests(unittest.TestCase):
             _tool_manager = StubManager()
 
         import continuum_mcp.server as server_module
-        with mock.patch.object(server_module, "create_mcp_server", lambda: StubServer()):
+        # The seam moved: the catalogue reads `offered_tools()`, the one place that reads the
+        # registration. Patching `create_mcp_server` no longer reaches it, because the registry
+        # it builds is shared and kept rather than built again per caller.
+        with mock.patch.object(server_module, "offered_tools",
+                               lambda: StubServer()._tool_manager.list_tools()):
             built = registry_with_platform()
         self.assertIn("a.tool.nobody.wrote.down", built.names())
 
