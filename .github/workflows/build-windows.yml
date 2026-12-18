@@ -2572,6 +2572,32 @@ jobs:
           Shoot 'storage-list-after.png'
           "storage frames: the card with the wipe armed and its list open, before and after a real wipe" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
+      - name: The glossary leaves correct Arabic alone - the shipped matcher, named by import
+        # The ASR lane's fixture: 52 cases, each expected to come back exactly as it went in, because
+        # the glossary must never turn correct Arabic or ordinary Egyptian into Latin.
+        # The first runner carried its own stand-in matcher, so it would print 52 of 52 whatever the
+        # product did - a check that cannot fail. This runner takes the matcher by name, imports the
+        # payload's own module, and exits 2 without running anything if it cannot. The exit code is
+        # read: 2 means the guard never tested the product, which is a failure, not a pass.
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app = (Resolve-Path 'package').Path
+          $py = Join-Path $app 'py\python.exe'
+          $engine = Join-Path $app 'engine'
+          New-Item -ItemType Directory -Force -Path (Join-Path $engine 'scripts') | Out-Null
+          New-Item -ItemType Directory -Force -Path (Join-Path $engine 'tests') | Out-Null
+          Copy-Item 'engine\scripts\run_glossary_guard.py' (Join-Path $engine 'scripts') -Force
+          Copy-Item 'engine\tests\glossary_guard.json' (Join-Path $engine 'tests') -Force
+          $env:PYTHONPATH = $engine
+          $matcher = 'continuum_mcp.terms_correct:apply'
+          Write-Host "guard: importing the payload's own matcher $matcher from $engine"
+          $out = & $py (Join-Path $engine 'scripts\run_glossary_guard.py') --matcher $matcher --fixture (Join-Path $engine 'tests\glossary_guard.json') 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $out
+          $out -split "`n" | Where-Object { $_ -match '^FAIL|^LATIN|unchanged|^matcher=|^ERROR' } | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if ($code -eq 2) { throw "the glossary guard could not import the shipped matcher (exit 2) and refused to test a stand-in; the ERROR line is above" }
+          if ($code -ne 0) { throw "the shipped glossary rewrote a line that had to come back unchanged (exit $code); the cases are above" }
+
       - name: The pill's Start works from the installed app, without the shortcut
         # The pill's Start looked for Continuum.exe, which no install has ever carried, so the
         # button was dead in every build while the shortcut worked. This presses the same callback
@@ -3350,32 +3376,6 @@ jobs:
           }
           Write-Host "uninstalled: the shell, the uninstaller, the shortcuts and the Start Menu folder are gone"
           "uninstall: clean - no shell, no uninstaller, no shortcuts left" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-
-      - name: The glossary leaves correct Arabic alone - the shipped matcher, named by import
-        # The ASR lane's fixture: 52 cases, each expected to come back exactly as it went in, because
-        # the glossary must never turn correct Arabic or ordinary Egyptian into Latin.
-        # The first runner carried its own stand-in matcher, so it would print 52 of 52 whatever the
-        # product did - a check that cannot fail. This runner takes the matcher by name, imports the
-        # payload's own module, and exits 2 without running anything if it cannot. The exit code is
-        # read: 2 means the guard never tested the product, which is a failure, not a pass.
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $app = (Resolve-Path 'package').Path
-          $py = Join-Path $app 'py\python.exe'
-          $engine = Join-Path $app 'engine'
-          New-Item -ItemType Directory -Force -Path (Join-Path $engine 'scripts') | Out-Null
-          New-Item -ItemType Directory -Force -Path (Join-Path $engine 'tests') | Out-Null
-          Copy-Item 'engine\scripts\run_glossary_guard.py' (Join-Path $engine 'scripts') -Force
-          Copy-Item 'engine\tests\glossary_guard.json' (Join-Path $engine 'tests') -Force
-          $env:PYTHONPATH = $engine
-          $matcher = 'continuum_mcp.terms_correct:apply'
-          Write-Host "guard: importing the payload's own matcher $matcher from $engine"
-          $out = & $py (Join-Path $engine 'scripts\run_glossary_guard.py') --matcher $matcher --fixture (Join-Path $engine 'tests\glossary_guard.json') 2>&1 | Out-String
-          $code = $LASTEXITCODE
-          Write-Host $out
-          $out -split "`n" | Where-Object { $_ -match '^FAIL|^LATIN|unchanged|^matcher=|^ERROR' } | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-          if ($code -eq 2) { throw "the glossary guard could not import the shipped matcher (exit 2) and refused to test a stand-in; the ERROR line is above" }
-          if ($code -ne 0) { throw "the shipped glossary rewrote a line that had to come back unchanged (exit $code); the cases are above" }
 
       - name: The pictures the artifact must carry are there
         # if-no-files-found on the upload is a warning, so a frame step that produced nothing
