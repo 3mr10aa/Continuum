@@ -1,0 +1,318 @@
+{
+ "description": "Guard fixture: the term glossary must not change ordinary Egyptian speech. 40 same-script sentences plus 12 cross-language cases where an Arabic word sits within two edits of a term key (التطبيق/الطبقة, المشروع, الكمرة, العمود, اللبشة, الطوب, رحت, الرخصة). Rule: expected == input for every case, and the Latin-letter count must not increase.",
+ "rule": "expected == input for every case; latin_letters(output) == latin_letters(input)",
+ "cases": [
+  {
+   "id": "s01",
+   "input": "أنا رايح الشغل دلوقتي وهتأخر شوية.",
+   "expected": "أنا رايح الشغل دلوقتي وهتأخر شوية.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s02",
+   "input": "الملف ده محتاج مراجعة قبل ما نبعته.",
+   "expected": "الملف ده محتاج مراجعة قبل ما نبعته.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s03",
+   "input": "التطبيق بيفتح ببطء على الجهاز القديم.",
+   "expected": "التطبيق بيفتح ببطء على الجهاز القديم.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s04",
+   "input": "المشروع خلص بنسبة كبيرة الحمد لله.",
+   "expected": "المشروع خلص بنسبة كبيرة الحمد لله.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s05",
+   "input": "رحت المعرض امبارح وشفت حاجات حلوة.",
+   "expected": "رحت المعرض امبارح وشفت حاجات حلوة.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s06",
+   "input": "عايز أشرب قهوة قبل الاجتماع.",
+   "expected": "عايز أشرب قهوة قبل الاجتماع.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s07",
+   "input": "الكهربا قطعت تاني الليلة.",
+   "expected": "الكهربا قطعت تاني الليلة.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s08",
+   "input": "ابعتلي اللوكيشن على الواتس.",
+   "expected": "ابعتلي اللوكيشن على الواتس.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s09",
+   "input": "الأسعار زادت بشكل ملحوظ الشهر ده.",
+   "expected": "الأسعار زادت بشكل ملحوظ الشهر ده.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s10",
+   "input": "هو مش فاضي دلوقتي، كلمه بعد العصر.",
+   "expected": "هو مش فاضي دلوقتي، كلمه بعد العصر.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s11",
+   "input": "الجو حر النهاردة، خد بالك من الشمس.",
+   "expected": "الجو حر النهاردة، خد بالك من الشمس.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s12",
+   "input": "العربية محتاجة صيانة وصوت الموتور غريب.",
+   "expected": "العربية محتاجة صيانة وصوت الموتور غريب.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s13",
+   "input": "الاجتماع اتأجل لبكرة الصبح.",
+   "expected": "الاجتماع اتأجل لبكرة الصبح.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s14",
+   "input": "الملفات كلها على الدرايف، راجعها لما تفضى.",
+   "expected": "الملفات كلها على الدرايف، راجعها لما تفضى.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s15",
+   "input": "عايز أعرف رأيك في الفكرة دي.",
+   "expected": "عايز أعرف رأيك في الفكرة دي.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s16",
+   "input": "العمود ده محتاج يتظبط قبل الصب.",
+   "expected": "العمود ده محتاج يتظبط قبل الصب.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s17",
+   "input": "الطوب وصل الموقع الصبح.",
+   "expected": "الطوب وصل الموقع الصبح.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s18",
+   "input": "الخرسانة لسه ما جمدتش، استنى يوم.",
+   "expected": "الخرسانة لسه ما جمدتش، استنى يوم.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s19",
+   "input": "الكمرة عايزة حديد أكتر في النص.",
+   "expected": "الكمرة عايزة حديد أكتر في النص.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s20",
+   "input": "اللبشة اتأخرت يوم عن الجدول.",
+   "expected": "اللبشة اتأخرت يوم عن الجدول.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s21",
+   "input": "المقاول طلب زيادة في السعر.",
+   "expected": "المقاول طلب زيادة في السعر.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s22",
+   "input": "ريفيت بيهنج معايا لما أفتح الملف الكبير.",
+   "expected": "ريفيت بيهنج معايا لما أفتح الملف الكبير.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s23",
+   "input": "أوتوكاد شغال تمام على الجهاز الجديد.",
+   "expected": "أوتوكاد شغال تمام على الجهاز الجديد.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s24",
+   "input": "محتاج أطبع اللوحات قبل بكرة.",
+   "expected": "محتاج أطبع اللوحات قبل بكرة.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s25",
+   "input": "الأسمنت غالي الفترة دي.",
+   "expected": "الأسمنت غالي الفترة دي.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s26",
+   "input": "المهندس قال نأجل الصب لبعد بكرة.",
+   "expected": "المهندس قال نأجل الصب لبعد بكرة.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s27",
+   "input": "الحدادة خلصت الدور التاني.",
+   "expected": "الحدادة خلصت الدور التاني.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s28",
+   "input": "المحارة بتبوظ لو الشمس ضربت عليها.",
+   "expected": "المحارة بتبوظ لو الشمس ضربت عليها.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s29",
+   "input": "السيراميك لسه ما اتوصاش.",
+   "expected": "السيراميك لسه ما اتوصاش.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s30",
+   "input": "عايز أشوف الجدول الزمني تاني.",
+   "expected": "عايز أشوف الجدول الزمني تاني.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s31",
+   "input": "الميزانية مش كافية للتشطيبات.",
+   "expected": "الميزانية مش كافية للتشطيبات.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s32",
+   "input": "الحمام فيه تسريب محتاج يتصلح.",
+   "expected": "الحمام فيه تسريب محتاج يتصلح.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s33",
+   "input": "النت واقف من الصبح.",
+   "expected": "النت واقف من الصبح.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s34",
+   "input": "الشغل بقى كتير ومفيش وقت.",
+   "expected": "الشغل بقى كتير ومفيش وقت.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s35",
+   "input": "قابلت صاحبي في السوق واتكلمنا كتير.",
+   "expected": "قابلت صاحبي في السوق واتكلمنا كتير.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s36",
+   "input": "محتاج أجدد الرخصة الأسبوع الجاي.",
+   "expected": "محتاج أجدد الرخصة الأسبوع الجاي.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s37",
+   "input": "الفاتورة جت غلط، كلمتهم وصلحوها.",
+   "expected": "الفاتورة جت غلط، كلمتهم وصلحوها.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s38",
+   "input": "الأجهزة الجديدة وصلت المخزن.",
+   "expected": "الأجهزة الجديدة وصلت المخزن.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s39",
+   "input": "عايز أعمل نسخة احتياطية من الملفات.",
+   "expected": "عايز أعمل نسخة احتياطية من الملفات.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "s40",
+   "input": "امبارح سهيت ونسيت الشاحن في المكتب.",
+   "expected": "امبارح سهيت ونسيت الشاحن في المكتب.",
+   "note": "ordinary Egyptian; no substitution expected"
+  },
+  {
+   "id": "x01",
+   "input": "الطبقة التانية من المبنى لسه محتاجة تشطيب.",
+   "expected": "الطبقة التانية من المبنى لسه محتاجة تشطيب.",
+   "note": "cross-language guard: an Arabic word close to a term key must not become Latin"
+  },
+  {
+   "id": "x02",
+   "input": "التطبيق الجديد بياخد وقت في التحميل.",
+   "expected": "التطبيق الجديد بياخد وقت في التحميل.",
+   "note": "cross-language guard: an Arabic word close to a term key must not become Latin"
+  },
+  {
+   "id": "x03",
+   "input": "المشروع الجديد لسه في أول مراحله.",
+   "expected": "المشروع الجديد لسه في أول مراحله.",
+   "note": "cross-language guard: an Arabic word close to a term key must not become Latin"
+  },
+  {
+   "id": "x04",
+   "input": "الكمرة اللي في النص عايزة مراجعة من المهندس.",
+   "expected": "الكمرة اللي في النص عايزة مراجعة من المهندس.",
+   "note": "cross-language guard: an Arabic word close to a term key must not become Latin"
+  },
+  {
+   "id": "x05",
+   "input": "العمود ده اتظبط امبارح بالليل.",
+   "expected": "العمود ده اتظبط امبارح بالليل.",
+   "note": "cross-language guard: an Arabic word close to a term key must not become Latin"
+  },
+  {
+   "id": "x06",
+   "input": "اللبشة اتصبت امبارح، والنهاردة بنستنى.",
+   "expected": "اللبشة اتصبت امبارح، والنهاردة بنستنى.",
+   "note": "cross-language guard: an Arabic word close to a term key must not become Latin"
+  },
+  {
+   "id": "x07",
+   "input": "الطوب الاحمر أرخص من الأسمنتي.",
+   "expected": "الطوب الاحمر أرخص من الأسمنتي.",
+   "note": "cross-language guard: an Arabic word close to a term key must not become Latin"
+  },
+  {
+   "id": "x08",
+   "input": "رحت المخزن وشفت البضاعة بنفسي.",
+   "expected": "رحت المخزن وشفت البضاعة بنفسي.",
+   "note": "cross-language guard: an Arabic word close to a term key must not become Latin"
+  },
+  {
+   "id": "x09",
+   "input": "الرخصة خلصت ومحتاج أجددها الأسبوع الجاي.",
+   "expected": "الرخصة خلصت ومحتاج أجددها الأسبوع الجاي.",
+   "note": "cross-language guard: an Arabic word close to a term key must not become Latin"
+  },
+  {
+   "id": "x10",
+   "input": "الطبقات اللي تحت الأرض محتاجة عزل.",
+   "expected": "الطبقات اللي تحت الأرض محتاجة عزل.",
+   "note": "cross-language guard: an Arabic word close to a term key must not become Latin"
+  },
+  {
+   "id": "x11",
+   "input": "الكمية اللي طلبتها أقل من اللي وصلت.",
+   "expected": "الكمية اللي طلبتها أقل من اللي وصلت.",
+   "note": "cross-language guard: an Arabic word close to a term key must not become Latin"
+  },
+  {
+   "id": "x12",
+   "input": "اتكلمت مع المقاول عن الأسعار تاني.",
+   "expected": "اتكلمت مع المقاول عن الأسعار تاني.",
+   "note": "cross-language guard: an Arabic word close to a term key must not become Latin"
+  }
+ ]
+}

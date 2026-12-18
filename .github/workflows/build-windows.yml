@@ -3338,6 +3338,26 @@ jobs:
           Write-Host "uninstalled: the shell, the uninstaller, the shortcuts and the Start Menu folder are gone"
           "uninstall: clean - no shell, no uninstaller, no shortcuts left" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
+      - name: The glossary leaves ordinary speech alone - the shipped matcher, not the fixture's
+        # The ASR lane's fixture: 52 cases, each expected to come back exactly as it went in, because
+        # the glossary must do nothing to ordinary Egyptian and must never turn Arabic into Latin.
+        # It was measured against the lane's own reference matcher, which does not reproduce the
+        # corruption we saw; this runs OUR matcher against the payload's own lexicon, so the number
+        # it prints is the shipped one.
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app = (Resolve-Path 'package').Path
+          $py = Join-Path $app 'py\python.exe'
+          New-Item -ItemType Directory -Force -Path (Join-Path $app 'engine\scripts') | Out-Null
+          New-Item -ItemType Directory -Force -Path (Join-Path $app 'engine\tests') | Out-Null
+          Copy-Item 'engine\scripts\run_glossary_guard.py' (Join-Path $app 'engine\scripts') -Force
+          Copy-Item 'engine\tests\glossary_guard.json' (Join-Path $app 'engine\tests') -Force
+          $out = & $py (Join-Path $app 'engine\scripts\run_glossary_guard.py') 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $out
+          $out -split "`n" | Where-Object { $_ -match '^FAIL|^LATIN|unchanged' } | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if ($code -ne 0) { throw "the shipped glossary changed ordinary speech (exit $code); the cases are above" }
+
       - name: The pictures the artifact must carry are there
         # if-no-files-found on the upload is a warning, so a frame step that produced nothing
         # leaves an artifact that looks complete. This names what is missing and says so in one
