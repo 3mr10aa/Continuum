@@ -14,9 +14,10 @@ execution through Design Automation, session management, and one shape for data
 and reports.
 
 Status: the Design Automation client is built and measured against the live
-service, one accepted WorkItem, recorded in `run-record/`. Everything else is
-labelled DESIGNED, BUILT or MEASURED file by file in `MANIFEST.json`. Nothing
-here is claimed beyond what that record shows.
+service, one accepted WorkItem, recorded in `run-record/`. `MANIFEST.json` lists
+every file with its size and hash, and carries a state (DESIGNED, BUILT or
+MEASURED) wherever one has been assigned; a file with no state says `unclassified`
+rather than being guessed at. Nothing here is claimed beyond what that record shows.
 
 `HANDOVER.md` carries the full handover, including the access limits and the
 file-by-file state.
