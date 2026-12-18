@@ -648,6 +648,12 @@ slint::slint! {
         // The clear asks twice: the first press arms it and says exactly what will go, the
         // second does it. Nothing is deleted on a single press.
         in-out property <bool> clear-armed: false;
+        // The full wipe, which he ordered and named himself: every one of the app's own files,
+        // two confirmations, and the exact list said before the second press and after it.
+        // It sits beside the clear and is not a bigger version of it - the clear takes session
+        // data, this takes the program.
+        callback storage_wipe();
+        in-out property <bool> wipe-armed: false;
         // Which language the mic asks for. Shown in Settings and nowhere else: he called a
         // switch beside the mic عك, and the choice belongs where a person looks for settings.
         in-out property <string> voice-lang: "ar";
@@ -1751,6 +1757,16 @@ slint::slint! {
                                 color: ink-muted; font-size: 10px;
                                 horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
                             }
+                            // The full wipe says what it is on the card, in the same place and
+                            // the same size as the clear: it removes the program's own files,
+                            // and a person should read that before pressing either one.
+                            Text {
+                                text: root.lang == "en"
+                                    ? "Full wipe removes the program's own files: everything in the install folder except the exe that is running, and the data folder with it."
+                                    : "«مسح كامل» بيشيل ملفات البرنامج نفسها: كل حاجة في مجلد التثبيت ما عدا الملف اللي شغّال دلوقتي، ومعاهم مجلد البيانات.";
+                                color: ink-muted; font-size: 10px;
+                                horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
+                            }
                             HorizontalLayout {
                                 alignment: end;
                                 spacing: 8px;
@@ -1789,6 +1805,23 @@ slint::slint! {
                                         color: root.ink; font-size: 11px; horizontal-alignment: center;
                                     }
                                     clear-press := TouchArea { clicked => { root.storage_clear(); } }
+                                }
+                                Rectangle {
+                                    width: 150px; height: 32px;
+                                    border-radius: 16px;
+                                    background: root.wipe-armed
+                                        ? (wipe-press.pressed ? #7a2a2a : #5c1f1f)
+                                        : (wipe-press.pressed ? fill-strong : (wipe-press.has-hover ? fill-hover : fill-rest));
+                                    border-width: 1px;
+                                    border-color: root.wipe-armed ? #a34545 : (wipe-press.has-hover ? edge-hover : hairline-strong);
+                                    Text {
+                                        x: 0; y: 8px; width: parent.width;
+                                        text: root.wipe-armed
+                                            ? (root.lang == "en" ? "Confirm full wipe" : "أكّد المسح الكامل")
+                                            : (root.lang == "en" ? "Full wipe…" : "مسح كامل…");
+                                        color: root.ink; font-size: 11px; horizontal-alignment: center;
+                                    }
+                                    wipe-press := TouchArea { clicked => { root.storage_wipe(); } }
                                 }
                             }
                             if root.storage-status != "" : Text {
@@ -6122,6 +6155,15 @@ fn main() -> Result<(), slint::PlatformError> {
         // the other. Only an operation that was asked for counts here - the rest of this block
         // is printed information, not an assertion.
         let mut storage_failed: Option<String> = None;
+        if std::env::var("PROTO_WIPE").is_ok() {
+            match storage_wipe(true) {
+                Ok(said) => println!("STORAGE wipe ok: {said}"),
+                Err(why) => {
+                    println!("STORAGE wipe refused: {why}");
+                    storage_failed = Some(format!("wipe: {why}"));
+                }
+            }
+        }
         if std::env::var("PROTO_CLEAR").is_ok() {
             match storage_clear(true) {
                 Ok(said) => println!("STORAGE clear ok: {said}"),
@@ -7896,6 +7938,37 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(ui) = ui_weak.upgrade() {
                 ui.set_voice_lang(lang.into());
             }
+        });
+    }
+
+    {
+        // The full wipe, in two presses: the first names every target and says plainly what
+        // they are, the second removes them. It is the one control that takes the program, so
+        // the list is spoken before anything is touched.
+        let ui_weak = ui.as_weak();
+        ui.on_storage_wipe(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if !ui.get_wipe_armed() {
+                let names: Vec<String> = wipe_targets().iter()
+                    .map(|p| p.to_string_lossy().to_string()).collect();
+                ui.set_wipe_armed(true);
+                ui.set_storage_status(trf(
+                    format!("المسح الكامل بيشيل: {}. يعني ملفات البرنامج نفسه ومجلد البيانات معاهم. الملف اللي شغّال دلوقتي مش هيتشال، لأن البرنامج مش بيقدر يمسح نفسه. مفيش رجوع. اضغط «أكّد المسح الكامل» لو ده اللي عايزه.",
+                            if names.is_empty() { "—".to_string() } else { names.join(" و ") }),
+                    format!("the full wipe removes: {}. That is the program's own files, and the data folder with them. The file that is running now is not removed - a program cannot delete itself. There is no undo. Press \"Confirm full wipe\" if that is what you want.",
+                            if names.is_empty() { "-".to_string() } else { names.join(" and ") })).into());
+                return;
+            }
+            ui.set_wipe_armed(false);
+            ui.set_storage_status(tr("بيوقف المحرّك ويمسح ملفات البرنامج…",
+                                     "stopping the engine and removing the program's files…").into());
+            off(ui_weak.clone(), move || storage_wipe(true), |ui, res| {
+                match res {
+                    Ok(said) => ui.set_storage_status(said.into()),
+                    Err(why) => ui.set_storage_status(why.into()),
+                }
+                ui.invoke_storage_load();
+            });
         });
     }
 
@@ -10341,6 +10414,105 @@ fn storage_clear(confirmed: bool) -> Result<String, String> {
         said.push_str(&trf(
             format!(" وفضل زي ما هو: {}.", kept.join(" · ")),
             format!(" Left where they are: {list}.", list = kept.join(" · "))));
+    }
+    Ok(said)
+}
+
+/// Everything a full wipe removes: the data folder the app is using, and the folder it was
+/// installed into. The running executable is never removed - a program cannot delete the file
+/// it is running from - and the answer names it with that reason rather than skipping it
+/// quietly.
+fn wipe_targets() -> Vec<std::path::PathBuf> {
+    let mut out: Vec<std::path::PathBuf> = Vec::new();
+    if let Some(data) = engine_data_dir() {
+        out.push(data);
+    }
+    // The harness names an install folder instead of the one this binary was built in: a
+    // frame build lives inside a target directory, and a wipe proved against that would
+    // delete the build rather than a scratch copy of an install.
+    #[cfg(feature = "frames")]
+    if let Ok(dir) = std::env::var("PROTO_INSTALL") {
+        if !dir.trim().is_empty() {
+            let install = std::path::PathBuf::from(dir);
+            if !out.iter().any(|p| p == &install) {
+                out.push(install);
+            }
+            return out;
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        // <install>\shell\continuum-ui.exe -> <install>
+        if let Some(shell) = exe.parent() {
+            if let Some(install) = shell.parent() {
+                if !out.iter().any(|p| p == install) {
+                    out.push(install.to_path_buf());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The full wipe he asked for by name: every one of the program's own files, the data folder
+/// with them, removed after two confirmations and reported item by item. No key gate stands in
+/// front of it - a full wipe is not conditional on a provider holding a key, and a machine that
+/// had just been wiped could never satisfy such a gate again. The one file that cannot go is
+/// the exe that is running, and it is named with that reason instead of being skipped.
+fn storage_wipe(confirmed: bool) -> Result<String, String> {
+    if !confirmed {
+        return Err(tr("المسح الكامل محتاج تأكيد تاني.", "the full wipe needs a second confirmation.").to_string());
+    }
+    let targets = wipe_targets();
+    if targets.is_empty() {
+        return Err(tr("مش عارف مكان ملفات البرنامج على الجهاز ده، فمفيش حاجة تتمسح.",
+                      "this machine does not say where the app's files are, so nothing will be deleted.").to_string());
+    }
+    let stopped = match engine_pid() {
+        Some(pid) if pid_alive(pid) => Some(engine_stop()?),
+        _ => None,
+    };
+    let exe = std::env::current_exe().unwrap_or_default();
+    let mut removed: Vec<String> = Vec::new();
+    let mut kept: Vec<String> = Vec::new();
+    for t in &targets {
+        if !t.exists() {
+            continue;
+        }
+        let Ok(rd) = std::fs::read_dir(t) else {
+            kept.push(format!("{} (could not be read)", t.display()));
+            continue;
+        };
+        let mut entries: Vec<std::path::PathBuf> = rd.flatten().map(|e| e.path()).collect();
+        entries.sort();
+        for p in entries {
+            // The path the process was started from and the path in the folder can differ in
+            // case or in their prefix on Windows, and the one entry that must never be touched
+            // is this one: both spellings are compared before anything is removed.
+            let same_file = p == exe || p.canonicalize().ok().zip(exe.canonicalize().ok())
+                .map(|(a, b)| a == b).unwrap_or(false);
+            if same_file {
+                kept.push(format!("{} (the file that is running - a program cannot delete itself)",
+                                  p.display()));
+                continue;
+            }
+            let done = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+            match done {
+                Ok(()) => removed.push(p.to_string_lossy().to_string()),
+                Err(e) => kept.push(format!("{} ({e})", p.display())),
+            }
+        }
+    }
+    let engine = match stopped {
+        Some(pid) => trf(format!("المحرّك وقف (العملية {pid})"), format!("the engine stopped (process {pid})")),
+        None => tr("مفيش محرّك شغّال، فمفيش حاجة اتوقفت", "no engine was running, so nothing was stopped").to_string(),
+    };
+    let mut said = trf(
+        format!("{engine}. اتمسح {} عنصر: {}.", removed.len(), removed.join(" · ")),
+        format!("{engine}. {n} item(s) removed: {list}.", n = removed.len(), list = removed.join(" · "))).to_string();
+    if !kept.is_empty() {
+        said.push_str(&trf(
+            format!(" وفضل {}: {}.", kept.len(), kept.join(" · ")),
+            format!(" {n} left behind: {list}.", n = kept.len(), list = kept.join(" · "))));
     }
     Ok(said)
 }
