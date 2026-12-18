@@ -1456,12 +1456,12 @@ class ApiServer:
                             # used to take the first id the provider listed, which is not
                             # the same thing as the one that works.
                             provider = m.get("provider") or ""
-                            try:
-                                fresh = app.provider_models(provider)
-                            except Exception:   # noqa: BLE001 - the cache is the fallback
-                                fresh = {}
-                            listed = [row.get("id") for row in (fresh.get("models") or [])
-                                      if isinstance(row, dict) and row.get("id")]
+                            # The cached catalogue, never a live call: a provider that is slow
+                            # or unreachable used to hold this request for its 20-second
+                            # timeout, inside the handler, for a card the person can fill in.
+                            # No cache is a 409 that says which model to name.
+                            listed = list(((app.catalog or {}).get(provider) or {})
+                                          .get("live_models") or [])
                             pick = next_model(app,
                                               {"provider": provider,
                                                "model": "",
