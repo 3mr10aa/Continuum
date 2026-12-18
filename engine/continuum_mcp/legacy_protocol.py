@@ -279,14 +279,91 @@ class MCPServer:
         return self._response(request_id, result)
 
 
+class _Utf8Sink:
+    """A text sink that puts UTF-8 on the wire even when the console cannot.
+
+    A Windows console is cp1252 by default, and the first Arabic character in a response raised
+    UnicodeEncodeError inside the transport - the answer was lost and the stdio server died with
+    it. Where the stream can be reconfigured it is (see `force_utf8`); this is the case where it
+    cannot, and the transport stays alive instead of dying: the line goes out as UTF-8 bytes when
+    there is a byte stream behind it, and otherwise as JSON's own backslash-u escapes, which
+    decode back to the same text.
+    """
+
+    def __init__(self, stream):
+        self.stream = stream
+
+    def write(self, text):
+        buffer = getattr(self.stream, "buffer", None)
+        if buffer is not None:
+            buffer.write(text.encode("utf-8"))
+            buffer.flush()
+            return len(text)
+        self.stream.write(text.encode("ascii", "backslashreplace").decode("ascii"))
+        return len(text)
+
+    def flush(self):
+        flush = getattr(self.stream, "flush", None)
+        if flush is not None:
+            flush()
+
+
+class _Utf8Source:
+    """The same for reading: a request written in UTF-8 is decoded as UTF-8, not as cp1252."""
+
+    def __init__(self, stream):
+        self.stream = stream
+
+    def readline(self, limit=-1):
+        buffer = getattr(self.stream, "buffer", None)
+        if buffer is None:
+            return self.stream.readline(limit)
+        raw = buffer.readline(limit if limit is not None and limit > 0 else -1)
+        return raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw
+
+
+def force_utf8(streams=None) -> list:
+    """Put the transport's streams in UTF-8 before the first message, and say what refused.
+
+    The product answers in Arabic. On a Windows console whose code page is not UTF-8, writing
+    `ensure_ascii=False` JSON to a cp1252 stream raised UnicodeEncodeError on the first Arabic
+    character: the response never left and the stdio server died. Escaping to ASCII would avoid the
+    crash and break every non-Latin answer that works today, so the stream is changed, not the
+    text.
+
+    Returns the names of the streams that could not be reconfigured - the caller decides what to
+    do with them, and `run_stdio` wraps them rather than dying.
+    """
+    pairs = streams or (("stdin", sys.stdin), ("stdout", sys.stdout), ("stderr", sys.stderr))
+    failed = []
+    for name, stream in pairs:
+        if stream is None:
+            continue
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            failed.append(name)
+            continue
+        try:
+            reconfigure(encoding="utf-8", errors="replace")
+        except (ValueError, OSError, AttributeError):
+            failed.append(name)
+    return failed
+
+
 def _configure_logging() -> None:
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(levelname)s %(message)s")
 
 
 def run_stdio(input_stream: Any = None, output_stream: Any = None) -> int:
     """Run newline-delimited JSON-RPC. Each inbound JSON payload is limited to 1 MiB."""
-    source = input_stream if input_stream is not None else sys.stdin
-    sink = output_stream if output_stream is not None else sys.stdout
+    source, sink = input_stream, output_stream
+    if source is None or sink is None:
+        # Before the first message, not per write: the transport decides how it speaks once.
+        failed = force_utf8()
+        if source is None:
+            source = sys.stdin if "stdin" not in failed else _Utf8Source(sys.stdin)
+        if sink is None:
+            sink = sys.stdout if "stdout" not in failed else _Utf8Sink(sys.stdout)
     server = MCPServer()
     while True:
         # Read at most the limit plus two terminator bytes. If the line is longer,
@@ -323,6 +400,9 @@ def run_stdio(input_stream: Any = None, output_stream: Any = None) -> int:
     return 0
 
 def main() -> int:
+    # The console entry the shell launches: stderr is reconfigured here too, so a log line with
+    # Arabic in it cannot take the server down before it has read a single request.
+    force_utf8()
     _configure_logging()
     return run_stdio()
 

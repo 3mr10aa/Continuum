@@ -16,6 +16,7 @@ from .config import settings
 from . import embeddings as _embeddings_pkg  # noqa: F401
 from . import knowledge as _knowledge_pkg  # noqa: F401
 from .legacy_protocol import (MCPServer, run_stdio, main as legacy_main, _configure_logging,
+                             force_utf8,
                                MAX_MESSAGE_BYTES, PROTOCOL_VERSION, SERVER_INFO,
                                PING_TOOL, APS_AUTH_STATUS_TOOL, DISCOVER_TOOL, ProtocolError)
 
@@ -883,6 +884,9 @@ def main(argv=None) -> int:
     the API with it, leaving a session file pointing at a dead port.
     """
     import signal
+    # The console script is what the shell launches. Its streams are put in UTF-8 before anything
+    # is printed, so the banner and every answer after it can carry Arabic on a Windows console.
+    force_utf8()
     args = list(sys.argv[1:] if argv is None else argv)
     api_only = "--api-only" in args or os.environ.get("CONTINUUM_API_ONLY") == "1"
     api=None

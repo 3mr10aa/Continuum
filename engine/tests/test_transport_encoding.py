@@ -1,0 +1,137 @@
+"""The transport speaks UTF-8, whatever the console's code page is.
+
+The product answers in Arabic. On a Windows console whose code page is not UTF-8, the stdio
+transport wrote `ensure_ascii=False` JSON to a cp1252 stream: the first Arabic character raised
+UnicodeEncodeError, the response never left, and the server died with it. Escaping to ASCII would
+avoid the crash and break every non-Latin answer that works today, so the stream is changed rather
+than the text.
+
+The console's encoding is reproduced here with PYTHONIOENCODING and a cp1252 text wrapper, which
+is the same condition without the machine.
+"""
+from __future__ import annotations
+
+import io
+import json
+import os
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from continuum_mcp.legacy_protocol import _Utf8Sink, force_utf8, run_stdio  # noqa: E402
+
+ARABIC = "الملف اتقرأ، والنتيجة جاهزة"
+
+
+def _cp1252_stream():
+    """A text stream that cannot encode Arabic, the way a Windows console cannot."""
+    return io.TextIOWrapper(io.BytesIO(), encoding="cp1252", newline="\n")
+
+
+def _request(message: str = "ping") -> str:
+    """The MCP lifecycle a shell performs before it can call a tool."""
+    lines = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+         "params": {"protocolVersion": "2025-11-25", "capabilities": {},
+                    "clientInfo": {"name": "encoding-probe", "version": "1.0"}}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+         "params": {"name": "ping", "arguments": {"message": message}}},
+    ]
+    return "".join(json.dumps(line) + "\n" for line in lines)
+
+
+class ForceUtf8Tests(unittest.TestCase):
+    def test_a_stream_that_can_be_reconfigured_is_reconfigured(self):
+        stream = _cp1252_stream()
+        failed = force_utf8((("stdout", stream),))
+        self.assertEqual(failed, [])
+        self.assertEqual(stream.encoding.lower().replace("-", ""), "utf8")
+
+    def test_a_stream_that_cannot_be_reconfigured_is_named(self):
+        class Opaque:
+            def write(self, _text):
+                return 0
+
+        failed = force_utf8((("stdout", Opaque()),))
+        self.assertEqual(failed, ["stdout"], "a stream that cannot be reconfigured was not named")
+
+
+class TransportTests(unittest.TestCase):
+    def test_arabic_survives_a_cp1252_console(self):
+        """The failure itself: before the fix this raised UnicodeEncodeError and wrote nothing."""
+        out = _cp1252_stream()
+        saved = sys.stdout
+        sys.stdout = out
+        try:
+            run_stdio(io.StringIO(_request(ARABIC)))
+        finally:
+            sys.stdout = saved
+        raw = out.buffer.getvalue()
+        self.assertTrue(raw, "nothing was written")
+        response = json.loads(raw.decode("utf-8").splitlines()[-1])
+        self.assertIn(ARABIC, response["result"]["content"][0]["text"])
+
+    def test_a_sink_that_cannot_be_reconfigured_still_delivers_the_answer(self):
+        """No reconfigure and no byte stream behind it: escape rather than die."""
+        written = []
+
+        class ConsoleLike:
+            def write(self, text):
+                # A cp1252 console: Arabic is what it refuses.
+                text.encode("cp1252")
+                written.append(text)
+                return len(text)
+
+            def flush(self):
+                pass
+
+        run_stdio(io.StringIO(_request(ARABIC)), _Utf8Sink(ConsoleLike()))
+        self.assertEqual(len(written), 2, "the transport died instead of answering")
+        response = json.loads(written[-1])
+        self.assertIn(ARABIC, response["result"]["content"][0]["text"],
+                      "the escaped answer does not decode back to the same text")
+
+
+class ConsoleEntryPointTests(unittest.TestCase):
+    """The process the shell actually launches, with a console that is not UTF-8."""
+
+    def _run(self, script, payload):
+        env = dict(os.environ)
+        env["PYTHONPATH"] = str(ROOT)
+        env["PYTHONIOENCODING"] = "cp1252"
+        env["PYTHONUTF8"] = "0"
+        env["CONTINUUM_API"] = "0"
+        return subprocess.run([sys.executable, str(script)], input=payload.encode("utf-8"),
+                              capture_output=True, env=env, cwd=ROOT, timeout=20)
+
+    def test_server_py_answers_arabic_on_a_cp1252_console(self):
+        process = self._run(ROOT / "server.py", _request(ARABIC))
+        self.assertEqual(process.returncode, 0, process.stderr.decode("utf-8", "replace"))
+        lines = [line for line in process.stdout.decode("utf-8").splitlines() if line.strip()]
+        response = json.loads(lines[-1])
+        self.assertIn(ARABIC, response["result"]["content"][0]["text"])
+        self.assertNotIn(b"UnicodeEncodeError", process.stderr)
+
+    def test_the_module_entry_point_answers_arabic_on_a_cp1252_console(self):
+        """`python -m continuum_mcp`, which is the other way the shell starts this."""
+        env = dict(os.environ)
+        env["PYTHONPATH"] = str(ROOT)
+        env["PYTHONIOENCODING"] = "cp1252"
+        env["PYTHONUTF8"] = "0"
+        env["CONTINUUM_API"] = "0"
+        process = subprocess.run([sys.executable, "-m", "continuum_mcp"],
+                                 input=_request(ARABIC).encode("utf-8"),
+                                 capture_output=True, env=env, cwd=str(ROOT), timeout=20)
+        self.assertEqual(process.returncode, 0, process.stderr.decode("utf-8", "replace"))
+        lines = [line for line in process.stdout.decode("utf-8").splitlines() if line.strip()]
+        response = json.loads(lines[-1])
+        self.assertIn(ARABIC, response["result"]["content"][0]["text"])
+
+
+if __name__ == "__main__":       # pragma: no cover
+    unittest.main()
