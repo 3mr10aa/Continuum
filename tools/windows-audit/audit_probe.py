@@ -71,7 +71,19 @@ def run_suite(python: str, engine: Path, log_path: Path) -> dict:
 
 
 def probe_job_object(engine: Path) -> dict:
-    """What the Windows Job Object path actually does, and whether the handle is tracked."""
+    """What the Windows Job Object path does with its handle, counted rather than assumed.
+
+    Two earlier versions of this probe were wrong in ways that made it quieter than the code.
+    The first read the handle count without declaring the call's types, so GetCurrentProcess
+    returned a truncated pseudo-handle, GetProcessHandleCount failed, and the count came back 0
+    before and 0 after - which reads as "no leak" and measures nothing. The second measured one
+    batch from cold, so the two handles the first child and the first ctypes load allocate were
+    indistinguishable from a leak of one handle per run.
+
+    This version warms up first, then measures two batches of twenty cycles. A handle left open
+    per run shows up as +20 in the first batch and +40 by the second; one-time allocations show
+    up once, before the first batch is measured.
+    """
     if os.name != "nt":
         return {"ran": False, "why": "not Windows"}
     sys.path.insert(0, str(engine))
@@ -79,51 +91,130 @@ def probe_job_object(engine: Path) -> dict:
     from ctypes import wintypes
     from continuum_mcp.agent import sandbox
 
-    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"])
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    counts = wintypes.DWORD()
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.GetCurrentProcess.argtypes = []
+    kernel32.GetProcessHandleCount.restype = wintypes.BOOL
+    kernel32.GetProcessHandleCount.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
 
-    def handle_count() -> int:
-        kernel32.GetProcessHandleCount(kernel32.GetCurrentProcess(), ctypes.byref(counts))
-        return int(counts.value)
+    def handle_count():
+        count = wintypes.DWORD(0)
+        if not kernel32.GetProcessHandleCount(kernel32.GetCurrentProcess(), ctypes.byref(count)):
+            return None
+        return int(count.value)
 
-    before = handle_count()
-    try:
-        said = sandbox._windows_job(child, 512 * 1024 * 1024)
-    except Exception as exc:                       # noqa: BLE001
-        said = f"raised {type(exc).__name__}: {exc}"
-    after = handle_count()
-    child.kill()
-    child.wait(timeout=20)
-    return {"ran": True, "said": said, "handles_before": before, "handles_after": after,
-            "handle_leaked": after > before,
-            "note": ("a job handle that is not tracked cannot be closed: the module says the "
-                     "handle stays open for the child's life, and nothing holds it")}
+    if not handle_count():
+        return {"ran": True, "measured": False, "counter_reads": handle_count(),
+                "note": ("GetProcessHandleCount returned no count, so nothing here measures the "
+                         "handle: read this probe as not run, never as a pass")}
+
+    closed = {"jobs": 0, "closed_after_first": 0, "closed_after_second": 0, "handles": []}
+
+    def one_cycle():
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        status, job = sandbox._windows_job(child, 512 * 1024 * 1024)
+        sandbox._kill(child, job)
+        if job is not None:
+            # The handle is the thing that used to leak. Report it as a number and whether the
+            # object says it is closed - never the object itself, which json cannot serialise.
+            closed["jobs"] += 1
+            closed["handles"].append(int(job.handle or 0))
+            job.close()
+            if job.closed:
+                closed["closed_after_first"] += 1
+            job.close()          # a second close is a no-op, not a second CloseHandle
+            if job.closed:
+                closed["closed_after_second"] += 1
+        child.wait(timeout=30)
+        return str(status)
+
+    # Warm-up: the first child, the first ctypes load and the first job allocate handles that
+    # belong to the process, not to a run. Measured once, then out of the way.
+    warm_status = one_cycle()
+    baseline = handle_count()
+
+    batch = 20
+    statuses = {str(warm_status): 1}
+    after_first = None
+    for index in range(batch * 2):
+        status = one_cycle()
+        statuses[str(status)] = statuses.get(str(status), 0) + 1
+        if index == batch - 1:
+            after_first = handle_count()
+    after_second = handle_count()
+
+    # A path where the job cannot take the process at all: the handle must be closed anyway.
+    class NoHandle:
+        _handle = 0
+
+    before_failures = handle_count()
+    failure_statuses = {}
+    for _ in range(batch):
+        status, job = sandbox._windows_job(NoHandle(), 1024 * 1024)
+        failure_statuses[str(status)] = failure_statuses.get(str(status), 0) + 1
+        if job is not None:
+            job.close()
+    after_failures = handle_count()
+
+    def delta(later, earlier):
+        if later is None or earlier is None:
+            return None
+        return later - earlier
+
+    return {"ran": True, "measured": True, "cycles_per_batch": batch,
+            "baseline_after_warmup": baseline,
+            "after_batch_1": after_first, "growth_batch_1": delta(after_first, baseline),
+            "after_batch_2": after_second, "growth_batch_2": delta(after_second, after_first),
+            "statuses": statuses,
+            "jobs_created": closed["jobs"],
+            "jobs_closed_after_first_close": closed["closed_after_first"],
+            "jobs_closed_after_second_close": closed["closed_after_second"],
+            "job_handles_seen": len(set(closed["handles"])),
+            "handles_before_failures": before_failures,
+            "handles_after_failures": after_failures,
+            "growth_failures": delta(after_failures, before_failures),
+            "failure_statuses": failure_statuses,
+            "leak_per_run": bool((delta(after_second, baseline) or 0) >= batch),
+            "note": ("leak_per_run is true only when the two batches together grew by at least one "
+                     "handle per run; any smaller growth is reported as numbers, not as a verdict")}
 
 
 def probe_process_tree(engine: Path) -> dict:
-    """A child that spawns a grandchild: does killing the parent take the tree with it?"""
+    """Does stopping the sandbox child stop what the child started?
+
+    The grandchild is created after the child has been assigned to the job, because that is the
+    sandbox's own order: the job is set up before the child runs any of the model's code. A
+    grandchild that already existed could not be in the job, so measuring that order would
+    measure nothing.
+    """
     if os.name != "nt":
         return {"ran": False, "why": "not Windows"}
     sys.path.insert(0, str(engine))
     from continuum_mcp.agent import sandbox
-
-    code = ("import subprocess,sys,time;"
-            "p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(30)']);"
-            "print(p.pid,flush=True);time.sleep(30)")
-    parent = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
-    grandchild = parent.stdout.readline().strip()
-    time.sleep(0.5)
-    sandbox._kill(parent)
-    time.sleep(1.0)
 
     def alive(pid: str) -> bool:
         out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"],
                              capture_output=True, text=True).stdout
         return pid in out
 
-    return {"ran": True, "parent": parent.pid, "grandchild": grandchild,
-            "parent_alive": alive(str(parent.pid)), "grandchild_alive": alive(grandchild)}
+    code = ("import subprocess, sys, time\n"
+            "print('ready', flush=True)\n"
+            "time.sleep(2)\n"
+            "p = subprocess.Popen([sys.executable, '-c', 'import time;time.sleep(60)'])\n"
+            "print(p.pid, flush=True)\n"
+            "time.sleep(60)\n")
+    child = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
+    first = child.stdout.readline().strip()
+    status, job = sandbox._windows_job(child, 512 * 1024 * 1024)
+    grandchild = child.stdout.readline().strip()
+    time.sleep(0.5)
+    sandbox._kill(child, job)
+    if job is not None:
+        job.close()
+    time.sleep(1.5)
+    return {"ran": True, "job": str(status), "child_said_first": first,
+            "parent": child.pid, "grandchild": grandchild,
+            "parent_alive": alive(str(child.pid)), "grandchild_alive": alive(grandchild)}
 
 
 def probe_reparse(engine: Path, work: Path) -> dict:
