@@ -1990,8 +1990,14 @@ class ApiServer:
                                     emit("log", {"event": "tool_call", "tool": step.get("tool"),
                                                  "ok": step.get("ok"),
                                                  "result": step.get("result", "")})
+                                # The tool loop's own status and choices: without them the
+                                # outcome below looked like a call that never answered, and a
+                                # provider that had just replied was recorded as unreachable.
+                                answered_here = bool(looped.get("text") or looped.get("tool_calls"))
                                 out = {"text": looped.get("text") or "",
-                                       "tool_calls": looped.get("tool_calls") or []}
+                                       "tool_calls": looped.get("tool_calls") or [],
+                                       "status": 200 if answered_here else 502,
+                                       "choices": 1 if answered_here else 0}
                                 if looped.get("status") == "step_limit_reached":
                                     emit("log", {"event": "tool_step_limit",
                                                  "steps": len(looped.get("tool_calls") or [])})
