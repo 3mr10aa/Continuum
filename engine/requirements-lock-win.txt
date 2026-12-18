@@ -106,9 +106,12 @@ beautifulsoup4==4.15.0
 soupsieve==4.1.5
 # IFC as a source for the unified program: the file a person already has, read by IfcOpenShell in
 # its own process (ifc_worker.py) and never linked, which is why LGPL-3.0-or-later is fine here.
-# Its own dependencies: shapely for the geometry, isodate and pyparsing for the schema; numpy,
-# python-dateutil, lark and typing-extensions are already above.
+# Its own dependencies: shapely for the geometry, isodate and pyparsing for the schema. numpy is
+# below because ifcopenshell imports it at import time - the payload had ifcopenshell and not
+# numpy, and the import check said so in one line: "ifcopenshell: will not import -
+# ModuleNotFoundError: No module named 'numpy'". The pin is the one the runner's mel checks use.
 ifcopenshell==0.9.0.post1
 shapely==2.2.0
 isodate==0.7.2
 pyparsing==3.3.4
+numpy==2.2.1
