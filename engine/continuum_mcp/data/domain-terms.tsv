@@ -1,0 +1,125 @@
+# Domain lexicon for the Continuum voice correction pass.
+# Columns: id	canonical	script	category	variants (semicolon separated)	confidence	note
+# script: latin = the canonical output form is Latin, arabic = Arabic script is the canonical form.
+# confidence: high = settled term; med = Egyptian pronunciation common but spelling varies; low = guess, verify with Amr.
+# Data only. No code depends on row order. The matcher lives in the app.
+T001	AutoCAD	latin	cad	اوتوكاد;اتوكاد;اوتو كاد;أوتوكاد	high	product name, always Latin on output
+T002	Revit	latin	cad	ريفيت;ريفت	high	product name
+T003	Civil 3D	latin	cad	سيفيل ثري دي;سيفل ثري دي;سيفيل 3D	high	product name
+T004	Navisworks	latin	cad	نافيس ووركس;نافيسوركس	med	product name
+T005	Inventor	latin	cad	انفنتور;إنفنتور	med	product name
+T006	3ds Max	latin	cad	ثري دي اس ماكس;3 دي اس ماكس	med	product name
+T007	Dynamo	latin	cad	دينامو	med	product name
+T008	DXF	latin	cad	دكس اف;دي اكس اف	high	file format
+T009	DWG	latin	cad	دي دبليو جي	high	file format
+T010	SCR	latin	cad	اس سي ار	high	script file extension
+T011	LISP	latin	cad	ليسب;ليسپ	med	AutoCAD scripting language
+T012	BIM	latin	cad	بيم	high	Building Information Modelling
+T013	IFC	latin	cad	اي اف سي	med	open BIM format
+T014	layer	latin	cad	لاير;لايرز;طبقة;الطبقة	high
+T015	block	latin	cad	بلوك;بلوكات;بلوكة	high
+T016	xref	latin	cad	اكس ريف;زيريف	high	external reference
+T017	hatch	latin	cad	هاتش;هاتشنج;تهشير	high
+T018	polyline	latin	cad	بولي لاين;بوليلاين	high
+T019	viewport	latin	cad	فيوبورت;فيو بورت	high
+T020	layout	latin	cad	لاي اوت;لايوت	high
+T021	plot	latin	cad	بلوت;طباعة	high
+T022	purge	latin	cad	بيورج;بورج	high
+T023	audit	latin	cad	اوديت;أوديت	high
+T024	bind	latin	cad	بايند;ربط	med
+T025	explode	latin	cad	اكسبلود;تفكيك	high
+T026	offset	latin	cad	اوفست;إزاحة	high
+T027	fillet	latin	cad	فيلت;فيلِت;تدوير	med
+T028	trim	latin	cad	ترايم;قص	high
+T029	extend	latin	cad	اكستند;تمديد	high
+T030	mirror	latin	cad	ميرور;مرايا	high
+T031	array	latin	cad	اراي;مصفوفة	high
+T032	dimension	latin	cad	ديمنشن;دايمنشن;أبعاد	high
+T033	annotation	latin	cad	انوتيشن;تعليقات	high
+T034	model space	latin	cad	موديل سبيس;مساحة الموديل	med
+T035	paper space	latin	cad	بيبر سبيس;مساحة الورق	med
+T036	sheet set	latin	cad	شيت سيت;مجموعة الشيتات	med
+T037	CTB	latin	cad	سي تي بي	low	plot style table
+T038	UCS	latin	cad	يو سي اس	med	user coordinate system
+T039	osnap	latin	cad	او سناب	med
+T040	grid	latin	structural	جريد;جريدات;شبكة المحاور	high
+T041	axis	latin	structural	اكسس;محور;محاور	high
+T042	datum	latin	structural	داتم;منسوب	med
+T043	benchmark	latin	survey	بنش مارك;روبير	high	Egyptian site usage: روبير
+T044	contour	latin	survey	كنتور;كنتورات;خطوط الكنتور	high
+T045	cut and fill	latin	survey	كت اند فيل;قطع وردم	high
+T046	chainage	latin	survey	تشينيج;شيناج	high	station along alignment
+T047	longitudinal section	latin	survey	لونجيتودينال سكشن;مقطع طولي	high
+T048	cross section	latin	survey	كروس سكشن;مقطع عرضي	high
+T049	invert level	latin	survey	انفرت ليفل;إنفرت;منسوب القاع	high
+T050	elevation	latin	survey	الفاشن;إلفيشن;منسوب	high
+T051	concrete	latin	materials	خرسانة;خرسانه;كونكريت	high
+T052	reinforced concrete	latin	materials	خرسانة مسلحة;ار سي	high
+T053	rebar	latin	materials	ريبار;حديد التسليح;اسياخ	high
+T054	stirrup	latin	materials	ستيراب;كانة;كانات	high
+T055	BBS	latin	materials	بي بي اس;جدول حصر الحديد	med	bar bending schedule
+T056	formwork	latin	materials	فورموورك;فورم وورك;شدة;خشب	high
+T057	scaffolding	latin	site	سكافولدينج;سقالات	high
+T058	curing	latin	materials	كيورينج;معالجة	high
+T059	slump test	latin	testing	سلامب تست;اختبار الهبوط	high
+T060	cube test	latin	testing	كيوب تست;اختبار المكعبات	high
+T061	mix design	latin	materials	ميكس ديزاين;تصميم الخلطة	high
+T062	water cement ratio	latin	materials	ووتر سيمنت ريشو;نسبة الماء للأسمنت	med
+T063	admixture	latin	materials	ادمكستشر;إضافات	high
+T064	aggregate	latin	materials	اجريجيت;ركام	high
+T065	cement	latin	materials	سيمنت;أسمنت;اسمنت	high
+T066	foundation	latin	structural	فاونديشن;أساسات;قواعد	high
+T067	footing	latin	structural	فوتنج;فوتينج;قاعدة	high
+T068	raft	latin	structural	رافت;لبشة	high
+T069	pile	latin	structural	بايل;خازوق;خوازيق	high
+T070	column	latin	structural	كولم;كولومن;عمود;أعمدة	high
+T071	beam	latin	structural	بيم;كمرة;كمرات	high
+T072	slab	latin	structural	سلاب;بلاطة;بلاطات	high
+T073	retaining wall	latin	structural	ريتيننج وول;حائط سند;سند	high
+T074	shear wall	latin	structural	شير وول;حوائط القص	high
+T075	expansion joint	latin	structural	اكسبانشن جوينت;فاصل تمدد	high
+T076	excavation	latin	site	اكسكافيشن;حفر	high
+T077	backfill	latin	site	باك فيل;ردم	high
+T078	compaction	latin	site	كومباكشن;دمك	high
+T079	proctor	test	بروكتور;اختبار الدمك	high
+T080	CBR	latin	testing	سي بي ار;سي بي آر	med	California Bearing Ratio
+T081	sieve analysis	latin	testing	سيف اناليسس;تحليل بالمناخل	high
+T082	Atterberg limits	latin	testing	اتيربرج;حدود اتربرج	med
+T083	SPT	latin	geotech	اس بي تي;اختبار الاختراق	med	standard penetration test
+T084	CPT	latin	geotech	سي بي تي;اختبار المخروط	med	cone penetration test
+T085	borehole	latin	geotech	بور هول;جسة;جسات	high
+T086	water table	latin	geotech	ووتر تيبل;منسوب المياه الجوفية	high
+T087	bearing capacity	latin	geotech	بيرنج كابستي;قدرة التحمل	high
+T088	settlement	latin	geotech	سيتلمنت;هبوط	high
+T089	manhole	latin	infrastructure	مان هول;غرفة تفتيش	high
+T090	culvert	latin	infrastructure	كلفرت;بربخ	high
+T091	storm water	latin	infrastructure	ستورم ووتر;مياه الأمطار	high
+T092	sewer	latin	infrastructure	سيور;صرف صحي	high
+T093	pavement	latin	infrastructure	بافمنت;رصف;أسفلت	high
+T094	subbase	latin	infrastructure	سب بيز;طبقة الأساس	high
+T095	BOQ	latin	commercial	بي او كيو;مقايسة;حصر كميات	high	bill of quantities
+T096	tender	latin	commercial	تندر;مناقصة	high
+T097	specification	latin	commercial	سبيسيفيكيشن;مواصفات	high
+T098	shop drawing	latin	commercial	شوب دروينج;لوحة تنفيذية	high
+T099	as built	latin	commercial	از بلت;كما نُفذ	high
+T100	RFI	latin	commercial	ار اف اي;استفسار	med	request for information
+T101	Windows	latin	software	ويندوز;ويندوس	high
+T102	PowerShell	latin	software	باور شل;باورشل	high
+T103	Python	latin	software	بايثون;بايثن	high
+T104	Rust	latin	software	راست	high
+T105	JSON	latin	software	جيسون;جسون	high
+T106	API	latin	software	ايه بي اي	high
+T107	server	latin	software	سيرفر;سرفر	high
+T108	install	latin	software	انستول;تثبيت	high
+T109	restore point	latin	software	ريستور بوينت;نقطة استعادة	high
+T110	registry	latin	software	ريجستري;الريجستري	high
+T111	driver	latin	software	درايفر;درايفرات;تعريف	high
+T112	GitHub	latin	software	جيت هاب	high
+T113	commit	latin	software	كوميت;كومِت	high
+T114	build	latin	software	بيلد;بناء	high
+T115	debug	latin	software	ديباج;تنقيح	high
+T116	terminal	latin	software	تيرمنال;ترمنال	high
+T117	admin	latin	software	ادمن;مسؤول	high
+T118	ISO	latin	software	ايزو;آيزو	high
+T119	MCP	latin	software	ام سي بي	high
+T120	LLM	latin	software	ال ال ام	med

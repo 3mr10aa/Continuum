@@ -302,8 +302,32 @@ def transcribe(audio_b64: str, language: str, settings) -> dict:
             "no_backend",
             f"The installed model {entry.get('id')!r} uses a backend this engine does not have ({backend!r}).",
             status=503)
-    return {"text": text, "model": entry.get("id"), "backend": backend,
-            "seconds": facts["seconds"], "language": resolved}
+    # The glossary, applied to what the recogniser produced. One switch, so a run can be
+    # measured with it on and off; a failure here must never cost the transcript.
+    substitutions: list = []
+    if terms_correction_enabled(settings):
+        try:
+            from . import terms_correct
+            text, substitutions = terms_correct.correct_transcript(text)
+        except Exception:  # noqa: BLE001 - the glossary must not break transcription
+            substitutions = []
+    result = {"text": text, "model": entry.get("id"), "backend": backend,
+              "seconds": facts["seconds"], "language": resolved}
+    if substitutions:
+        result["terms_corrected"] = substitutions
+    return result
+
+
+def terms_correction_enabled(settings) -> bool:
+    """Whether the glossary is applied after the recogniser.
+
+    The setting is the default and the environment overrides it, because the measurement that
+    decides this needs both runs from one build: CONTINUUM_TERMS_CORRECT=0 turns it off.
+    """
+    override = os.environ.get("CONTINUUM_TERMS_CORRECT")
+    if override is not None:
+        return override.strip().lower() not in ("0", "false", "no", "off")
+    return bool(getattr(settings, "voice_terms_correct", True))
 
 
 def terms_prompt() -> str:

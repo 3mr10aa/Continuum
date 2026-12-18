@@ -1877,6 +1877,49 @@ jobs:
           }
           "terms prompt on the shipped runner: with [$with] without [$without]" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
+      - name: The glossary on his own clips - term recall with it and without it
+        # Evidence, not the gate. Two of the reference clips are nothing but terms: one says Revit,
+        # AutoCAD and MCB in Arabic and the other is only those three words. A term either came
+        # back or it did not, which needs no reference transcript and no machine transcript to
+        # agree with - so this is the honest half of the measurement, on the payload's own
+        # metro.exe, the payload's own lexicon, and the pass switched on for one line and off
+        # for the next.
+        continue-on-error: true
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app = (Resolve-Path 'package').Path
+          $metro = Join-Path $app 'voice\metro\metro.exe'
+          $model = Join-Path $app "models\$env:METRO_MODEL_FILE"
+          $vocab = Join-Path $app 'voice\metro\bpe.vocab'
+          $pieces = Join-Path $app 'voice\metro\vocab_id_to_piece.tsv'
+          foreach ($f in @($metro, $model, $vocab, $pieces)) { if (-not (Test-Path $f)) { throw "the payload has no $f" } }
+          $py = Join-Path $app 'py\python.exe'
+          $terms = @('Revit', 'AutoCAD', 'MCB')
+          function Read-Clip([string]$clip) {
+            return (& $metro --model $model --vocab $vocab --pieces $pieces --audio $clip --text 2>$null | Out-String).Trim()
+          }
+          function Correct([string]$text) {
+            $env:CLIP_TEXT = $text
+            $out = & $py -c "import os,sys; sys.path.insert(0, r'$app'); from continuum_mcp import terms_correct; t,l = terms_correct.correct_transcript(os.environ['CLIP_TEXT']); print(t); print('|'.join(x['to'] for x in l))" 2>&1 | Out-String
+            Remove-Item Env:CLIP_TEXT -ErrorAction SilentlyContinue
+            return @($out -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+          }
+          foreach ($clip in @('audio-874e8f97-117f5f45.wav', 'audio-7ee809aa-3707d876.wav')) {
+            $path = (Resolve-Path (Join-Path 'native/metro/references' $clip)).Path
+            $raw = Read-Clip $path
+            $said = Correct $raw
+            $fixed = if ($said.Count -ge 1) { $said[0] } else { '' }
+            $subs = if ($said.Count -ge 2) { $said[1] } else { '' }
+            $before = @($terms | Where-Object { $raw -match [regex]::Escape($_) }).Count
+            $after = @($terms | Where-Object { $fixed -match [regex]::Escape($_) }).Count
+            Write-Host "--- $clip ---"
+            Write-Host "raw       : $raw"
+            Write-Host "corrected : $fixed"
+            Write-Host "substituted: $subs"
+            Write-Host "term recall: $before/3 before the pass, $after/3 after it"
+            "glossary $clip : $before/3 before, $after/3 after; raw [$raw]; corrected [$fixed]" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
+
       - name: Each voice route is proved separately, on the payload that is about to be packed
         run: |
           $ErrorActionPreference = 'Stop'
