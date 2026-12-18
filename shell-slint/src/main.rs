@@ -523,8 +523,10 @@ slint::slint! {
         // is a page telling the person there are four.
         property <length> cards-area: root.col-w - 308px;
         property <length> card-gap: 8px;
+        // Four to a row, always: eight answers are two rows of four, so a card's width is the
+        // strip divided by four rather than by however many cards happen to be drawn.
         property <length> card-w: Math.max(140px, Math.min(360px,
-            (root.cards-area - (root.cards.length - 1) * root.card-gap) / Math.max(root.cards.length, 1)));
+            (root.cards-area - 3 * root.card-gap) / 4));
         in property <string> arena-status;
         in property <string> arena-engine;
         in-out property <bool> arena-details: false;
@@ -3605,11 +3607,31 @@ slint::slint! {
                 x: root.col-x; y: 56px; width: 300px; height: parent.height - 212px;
                 border-radius: 12px; background: panel;
                 border-width: 1px; border-color: hairline;
+                // Where the table starts: pinned above the button, so the reasons above it take
+                // whatever height is left instead of the column ending in empty panel.
+                property <length> table-top: 176px;
+                // The rows share out the height between the verdict and the button, so the
+                // judge's numbers fill the column instead of ending two thirds of the way down it.
+                property <length> table-step: Math.max(19px,
+                    (self.height - 262px) / Math.max(root.scores.length, 1));
 
                 Text {
                     x: 12px; y: 10px; width: parent.width - 24px;
                     text: root.lang == "en" ? "Judge · " + root.judge-state : "الحكم · " + root.judge-state;
                     color: root.ink; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left;
+                }
+                // The engine's raw line, inside the panel where it belongs, not hanging off the
+                // window's edge below it.
+                if root.arena-engine != "" : Text {
+                    x: 12px; y: 10px; width: 54px;
+                    text: root.arena-details ? (root.lang == "en" ? "Hide" : "إخفاء") : (root.lang == "en" ? "Details" : "التفاصيل");
+                    color: root.ink; font-size: 10px; horizontal-alignment: left;
+                    TouchArea { clicked => { root.arena-details = !root.arena-details; } }
+                }
+                if root.arena-details && root.arena-engine != "" : Text {
+                    x: 12px; y: parent.height - 118px; width: parent.width - 24px; height: 26px;
+                    text: root.arena-engine; color: ink-muted; font-size: 9px;
+                    horizontal-alignment: left; wrap: word-wrap; overflow: elide;
                 }
                 Text {
                     x: 12px; y: 30px; width: parent.width - 24px;
@@ -3617,9 +3639,15 @@ slint::slint! {
                 }
                 // The judge's own words, or the sentence that says what fills them. It
                 // scrolls inside its frame rather than pushing the table down.
-                ScrollView {
-                    x: 12px; y: 48px; width: parent.width - 24px; height: 88px;
-                    Text {
+                // The judge's words, starting where a person starts reading. A ScrollView put the
+                // short ones on the box's floor, which read as text floating in the middle of the
+                // panel; the Flickable keeps them at the top and still scrolls the long ones.
+                Flickable {
+                    x: 12px; y: 48px; width: parent.width - 24px; height: 84px;
+                    content-width: self.width;
+                    content-height: reasons-text.height;
+                    interactive: reasons-text.height > self.height;
+                    reasons-text := Text {
                         width: parent.width;
                         text: root.judge-reasons;
                         color: #ffffffc7; font-size: 10px; wrap: word-wrap; horizontal-alignment: root.is-rtl ? right : left;
@@ -3640,7 +3668,7 @@ slint::slint! {
                 // The score table: one line per answer, the engine's average and how many
                 // reviews it came from, in the order the judge ranked them.
                 for row[i] in root.scores : Rectangle {
-                    x: 12px; y: 178px + i * 19px; width: parent.width - 24px; height: 16px;
+                    x: 12px; y: table-top + i * table-step; width: parent.width - 24px; height: 16px;
                     background: transparent;
                     Text {
                         x: 0; y: 1px; width: parent.width - 74px;
@@ -3657,7 +3685,7 @@ slint::slint! {
                     }
                 }
                 if root.scores.length == 0 : Text {
-                    x: 12px; y: 178px; width: parent.width - 24px;
+                    x: 12px; y: table-top; width: parent.width - 24px;
                     text: root.lang == "en" ? "The table fills after the first run." : "الجدول بيتملا بعد أول جولة.";
                     color: #ffffff59; font-size: 10px; horizontal-alignment: root.is-rtl ? right : left;
                 }
@@ -3666,7 +3694,7 @@ slint::slint! {
                 // output. It is dead until a run is waiting for approval, and the engine
                 // is the one that refuses a second approval.
                 Rectangle {
-                    x: 12px; y: parent.height - 90px; width: parent.width - 24px; height: 34px;
+                    x: 12px; y: parent.height - 84px; width: parent.width - 24px; height: 34px;
                     border-radius: 10px;
                     background: root.arena-can-approve ? accent : #ffffff0a;
                     border-width: 1px;
@@ -3683,7 +3711,7 @@ slint::slint! {
                 // Asking again: a real field, so another question can be put to the arena
                 // without going back to the capsule. Pressing enter sends it as a new round.
                 Rectangle {
-                    x: 12px; y: parent.height - 48px; width: parent.width - 24px; height: 32px;
+                    x: 12px; y: parent.height - 44px; width: parent.width - 24px; height: 32px;
                     border-radius: 16px; background: #ffffff0d;
                     border-width: 1px; border-color: hairline;
                     if root.judge-draft == "" : Text {
@@ -3712,24 +3740,26 @@ slint::slint! {
                 }
             }
 
-            // ---- the cards, nearest the judge first, one per model ----
-            Flickable {
+            // ---- the cards: two rows of four, nearest the judge first ----
+            // The strip used to hold one row of four with the rest of the window empty under it.
+            // Eight answers are four and four, drawn as two rows that fill the height they are
+            // given; a card is still as tall as its own answer, and the row is the ceiling.
+            Rectangle {
                 x: root.col-x + 308px; y: 56px;
                 width: root.cards-area; height: parent.height - 212px;
-                content-width: root.cards.length * root.card-w + (root.cards.length - 1) * root.card-gap;
-                content-height: self.height;
-                interactive: true;
+                background: transparent;
+                // A row is only as tall as a card needs, and the two rows sit as one block in the
+                // middle of the strip: a short answer stays a short card, and the page is not one
+                // band of cards at the top with nothing under it.
+                property <length> row-h: Math.min(170px, (self.height - root.card-gap) / 2);
+                property <length> block-h: 2 * row-h + root.card-gap;
+                property <length> block-y: Math.max(0px, (self.height - block-h) / 2);
                 for card[i] in root.cards : Rectangle {
-                    x: i * (root.card-w + root.card-gap); y: 0;
+                    x: Math.mod(i, 4) * (root.card-w + root.card-gap);
+                    y: block-y + Math.floor(i / 4) * (row-h + root.card-gap);
                     width: root.card-w;
-                    // The card is as tall as its own answer, not as tall as the strip. Four
-                    // answers of one size used to draw four columns of nothing under a single
-                    // line each; he asked for cards sized to each answer, so a short answer is
-                    // a short card and one long answer stands taller than the three beside it.
-                    // The cap is the strip's own height, so a very long answer still scrolls
-                    // inside the card rather than running off the page.
                     property <length> body-h: answer.height;
-                    height: min(parent.height, 50px + body-h + 34px);
+                    height: min(row-h, 50px + body-h + 34px);
                     border-radius: 12px; background: panel;
                     border-width: 1px; border-color: hairline;
 
@@ -3765,9 +3795,7 @@ slint::slint! {
                         horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                     }
                     // The answer, scrolling inside the card when it is long, and starting at the
-                    // top where a person starts reading. It was a ScrollView, which bottom-aligns
-                    // content shorter than its viewport, so every short answer sat on the card's
-                    // floor with two thirds of the card empty above it.
+                    // top where a person starts reading.
                     Flickable {
                         x: 10px; y: 50px; width: parent.width - 20px; height: parent.height - 84px;
                         content-width: self.width;
@@ -3805,17 +3833,6 @@ slint::slint! {
                     text: root.arena-status; color: ink-dim; font-size: 10px;
                     horizontal-alignment: root.is-rtl ? right : left;
                 }
-            }
-            if root.arena-engine != "" : Text {
-                x: root.col-x; y: parent.height - 176px; width: 90px;
-                text: root.arena-details ? (root.lang == "en" ? "Hide" : "إخفاء") : (root.lang == "en" ? "Details" : "التفاصيل");
-                color: root.ink; font-size: 10px; horizontal-alignment: left;
-                TouchArea { clicked => { root.arena-details = !root.arena-details; } }
-            }
-            if root.arena-details && root.arena-engine != "" : Text {
-                x: root.col-x; y: parent.height - 166px; width: 290px;
-                text: root.arena-engine; color: ink-muted; font-size: 9px;
-                horizontal-alignment: left; wrap: word-wrap;
             }
 
             // ---- the ask-the-models capsule, at the foot, where the chat's composer lives ----
@@ -3885,40 +3902,41 @@ slint::slint! {
                     send-area := TouchArea { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px; clicked => { root.arena-run(root.arena-draft); } }
                 }
             }
-            // The swap: an icon, not a word, and only when there is a second row of four
-            // behind this one. Swapping is a view over the same run, so an answer already
-            // given stays where it was given.
+            // The swap and the whole set, under the cards they act on. They used to sit beside
+            // the composer, where two circles next to the send arrow read as navigation; a control
+            // that turns the rows over belongs in the rows' own band, and it says which four come
+            // next instead of leaving a person to guess what the arrows do.
             if root.arena-has-more : Rectangle {
-                x: root.col-x + (root.col-w - 520px) / 2 - 46px;
-                y: parent.height - 96px;
-                width: 36px; height: 42px;
-                border-radius: 21px;
+                x: root.col-x + 308px + (root.cards-area - 250px) / 2;
+                y: parent.height - 148px;
+                width: 250px; height: 36px;
+                border-radius: 18px;
                 background: control;
                 border-width: 1px; border-color: hairline;
+                // the whole set: the count is the control, as it was
+                Text {
+                    x: root.is-rtl ? parent.width - 52px : 16px; y: 0; height: parent.height; width: 36px;
+                    vertical-alignment: center;
+                    text: root.arena-count-text; color: root.ink; font-size: 12px;
+                    horizontal-alignment: center;
+                }
+                whole := TouchArea { x: 0; y: 0; width: 66px; height: parent.height; clicked => { root.arena-run-all(root.arena-draft); } }
+                // the swap, with the four it brings
                 Path {
-                    x: 9px; y: 10px; width: 18px; height: 22px;
+                    x: root.is-rtl ? 16px : parent.width - 34px; y: 8px; width: 18px; height: 20px;
                     viewbox-width: 18; viewbox-height: 22;
                     stroke: root.ink; stroke-width: 1.4px; fill: transparent;
                     commands: "M3 7 H13 M10 4 L13 7 L10 10 M15 15 H5 M8 12 L5 15 L8 18";
                 }
-                TouchArea { clicked => { root.arena-swap(); } }
-            }
-            // And the whole set: the count itself is the control, so the question can go
-            // to all of them without a second word on the page.
-            if root.arena-has-more : Rectangle {
-                x: root.col-x + (root.col-w - 520px) / 2 - 92px;
-                y: parent.height - 96px;
-                width: 36px; height: 42px;
-                border-radius: 21px;
-                background: control;
-                border-width: 1px; border-color: hairline;
                 Text {
-                    x: 0; y: 0; height: parent.height; width: parent.width;
+                    x: 42px; y: 0; height: parent.height; width: parent.width - 84px;
                     vertical-alignment: center;
-                    text: root.arena-count-text; color: root.ink;
-                    font-size: 12px; horizontal-alignment: center;
+                    text: root.arena-page-two
+                        ? (root.lang == "en" ? "back to 1-4" : "ارجع لـ ١-٤")
+                        : (root.lang == "en" ? "show 5-8" : "اعرض ٥-٨");
+                    color: root.ink; font-size: 10px; horizontal-alignment: center;
                 }
-                TouchArea { clicked => { root.arena-run-all(root.arena-draft); } }
+                swap-hit := TouchArea { x: 66px; y: 0; width: parent.width - 66px; height: parent.height; clicked => { root.arena-swap(); } }
             }
             // the plus, outside the capsule on its right, as the chat's composer has it
             Rectangle {
@@ -9495,19 +9513,30 @@ fn push_page(ui: &AppWindow, all: &[Card], second: bool) {
     set_cards(ui, page_slice(all, second));
 }
 
-/// Which card a press landed on: the one in front, or the one behind the swap. The page
-/// shows four at a time, so a press on the first card of the second row is the fifth card
-/// of the run, not the first.
+/// Which card a press landed on. The page draws the whole run in two rows, so a press is the
+/// card at that position in the draw order; after the swap the rows have turned over and the
+/// first row holds the cards that were second.
 fn card_slot(index: i32, second: bool) -> usize {
-    index.max(0) as usize + if second { 4 } else { 0 }
+    let i = index.max(0) as usize;
+    if second { (i + 4) % 8 } else { i }
 }
 
-/// The four that are in front: the first four, or the ones behind them. Never more than
-/// four on the page, and never a card that was not run.
+/// What the page draws: eight answers as two rows of four, and the swap turns the rows over.
+///
+/// It used to hand back four and hide the other four behind the swap, so half the arena was off
+/// the page and the window under the cards was empty. Both rows are the same run; swapping only
+/// changes which four are nearest the judge, and nothing given is lost or asked again.
 fn page_slice(all: &[Card], second: bool) -> Vec<Card> {
-    let from = if second { all.len().min(4) } else { 0 };
-    let to = if second { all.len().min(8) } else { all.len().min(4) };
-    all[from..to].to_vec()
+    let take = all.len().min(8);
+    let first = take.min(4);
+    let mut out: Vec<Card> = Vec::new();
+    if second {
+        out.extend(all[first..take].iter().cloned());
+        out.extend(all[0..first].iter().cloned());
+    } else {
+        out.extend(all[0..take].iter().cloned());
+    }
+    out
 }
 
 /// One round of the arena, from the press to the cards. `whole` sends the question to every
