@@ -7332,7 +7332,11 @@ fn main() -> Result<(), slint::PlatformError> {
             std::rc::Rc::new(move |ui: &AppWindow| {
                 let en = ui.get_lang().as_str() == "en";
                 let rows_ = conv_rows(&files.borrow(), &sel.borrow(), &ask.borrow(), &query.borrow(), en);
-                ui.set_conv_count(format!("{}", files.borrow().len()).into());
+                // The number is what the list is showing, not how many files exist: a
+                // filter that leaves one row under a header that says eight is the header
+                // arguing with the list.
+                let shown = rows_.iter().filter(|r| !r.head).count();
+                ui.set_conv_count(format!("{shown}").into());
                 ui.set_conv_sel(sel.borrow().clone().into());
                 ui.set_convs(slint::ModelRc::new(slint::VecModel::from(rows_)));
             })
