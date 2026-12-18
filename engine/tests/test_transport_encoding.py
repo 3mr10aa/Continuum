@@ -100,6 +100,24 @@ class TransportTests(unittest.TestCase):
 class ConsoleEntryPointTests(unittest.TestCase):
     """The process the shell actually launches, with a console that is not UTF-8."""
 
+    @staticmethod
+    def _frame(lines, want_id):
+        """The response to one request, found by its id rather than by its position.
+
+        The transport answers in order on both entry points here, but a test that reads "the last
+        line" fails on the day a line is added or a frame is answered late, and then it reads as a
+        transport bug. The contract is that the frame with this id is present and carries the
+        answer - not that it is last.
+        """
+        for line in lines:
+            try:
+                frame = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if frame.get("id") == want_id:
+                return frame
+        raise AssertionError(f"no response to id {want_id} on stdout: {lines!r}")
+
     def _run(self, script, payload):
         env = dict(os.environ)
         env["PYTHONPATH"] = str(ROOT)
@@ -113,7 +131,8 @@ class ConsoleEntryPointTests(unittest.TestCase):
         process = self._run(ROOT / "server.py", _request(ARABIC))
         self.assertEqual(process.returncode, 0, process.stderr.decode("utf-8", "replace"))
         lines = [line for line in process.stdout.decode("utf-8").splitlines() if line.strip()]
-        response = json.loads(lines[-1])
+        response = self._frame(lines, 2)
+        self.assertIn("result", response, response)
         self.assertIn(ARABIC, response["result"]["content"][0]["text"])
         self.assertNotIn(b"UnicodeEncodeError", process.stderr)
 
@@ -129,7 +148,8 @@ class ConsoleEntryPointTests(unittest.TestCase):
                                  capture_output=True, env=env, cwd=str(ROOT), timeout=20)
         self.assertEqual(process.returncode, 0, process.stderr.decode("utf-8", "replace"))
         lines = [line for line in process.stdout.decode("utf-8").splitlines() if line.strip()]
-        response = json.loads(lines[-1])
+        response = self._frame(lines, 2)
+        self.assertIn("result", response, response)
         self.assertIn(ARABIC, response["result"]["content"][0]["text"])
 
 
