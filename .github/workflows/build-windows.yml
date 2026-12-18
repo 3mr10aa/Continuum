@@ -1944,7 +1944,10 @@ jobs:
             Write-Host "substituted: $subs"
             Write-Host "term recall: $before/3 before the pass, $after/3 after it"
             Write-Host "counts: $counts"
-            if ($said.Count -lt 3) { Write-Host "the pass did not run: $($said -join ' / ')" }
+            if (-not $raw) { throw "the runner produced no transcript for $clip" }
+            if ($said.Count -lt 3) {
+              throw "the correction pass did not produce its counts for ${clip}: $($said -join ' / ')"
+            }
             "glossary $clip : $before/3 before, $after/3 after; raw [$raw]; corrected [$fixed]" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           }
 
@@ -3189,13 +3192,15 @@ jobs:
           Write-Host $out
           $line = (@($out -split "`n" | Where-Object { $_ -match 'PICKSTORE ' }) | Select-Object -First 1)
           if (-not $line) {
-            Write-Host "no pick line came back, so this run does not answer the question"
+            throw "no PICKSTORE line came back, so this step answered nothing and must not be green"
           } elseif ($line -match 'PICKSTORE fallback:.*-> automatic') {
             Write-Host "ANSWER: the stored pick named a model this build does not have, and the app opened on automatic"
           } elseif ($line -match 'PICKSTORE restored') {
             Write-Host "ANSWER: the app kept a pick this build does not have - $line"
+          } elseif ($line -match 'PICKSTORE none') {
+            throw "the stored pick was not read at all, so the case was never run: $line"
           } else {
-            Write-Host "ANSWER: unexpected pick line - $line"
+            throw "unexpected pick line, so this step answered nothing: $line"
           }
           "pick fallback: $line" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
