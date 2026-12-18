@@ -2325,6 +2325,70 @@ jobs:
             "shot from the installed app: $name $($s.Length) bytes" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           }
 
+      - name: The storage card with the wipe list open, photographed
+        # A picture, not a check. The card's own press cannot be driven by a harness, so the list
+        # it offers is photographed from the real build with the same functions behind it: the
+        # armed wipe, the list of what it would remove, and - after a real wipe on the scratch
+        # copy - the result, with the line naming what was left behind.
+        continue-on-error: true
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $built = (Resolve-Path "shell-slint/target/release/$env:CONTINUUM_SLINT_BIN.exe").Path
+          if (-not (Test-Path $built)) { throw "no shell at $built" }
+          $scratch = Join-Path $env:RUNNER_TEMP ("storage-frame-" + [guid]::NewGuid().ToString('N'))
+          $app = Join-Path $scratch 'app'
+          $data = Join-Path $app 'data'
+          New-Item -ItemType Directory -Force -Path (Join-Path $app 'shell'), (Join-Path $app 'models'),
+            $data, (Join-Path $data 'secrets') | Out-Null
+          Copy-Item $built (Join-Path $app 'shell\continuum-ui.exe') -Force
+          foreach ($f in @('launcher.ps1','version.txt','update.ps1')) {
+            Set-Content -Path (Join-Path $app $f) -Value "install file: $f" -Encoding utf8NoBOM
+          }
+          Set-Content -Path (Join-Path $app 'models\metro_fp16.onnx') -Value 'model' -Encoding utf8NoBOM
+          foreach ($f in @('prefs.json','engine.out.log')) {
+            Set-Content -Path (Join-Path $data $f) -Value '{"voice_lang":"ar"}' -Encoding utf8NoBOM
+          }
+          Set-Content -Path (Join-Path $data 'secrets\provider.key') -Value 'key' -Encoding utf8NoBOM
+          $exe = Join-Path $app 'shell\continuum-ui.exe'
+          $env:PROTO_SESSION = (Join-Path $data 'session.json')
+          $env:PROTO_PREFS = (Join-Path $data 'prefs.json')
+          $env:PROTO_INSTALL = $app
+          $env:PROTO_WIPE_ARMED = '1'
+          python -m pip install --quiet pillow
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+
+          function Shoot([string]$name) {
+            $started = Get-Date
+            python .github/scripts/screen7_shot.py $exe 7
+            if ($LASTEXITCODE -ne 0) { throw "no window was found to photograph for $name (exit $LASTEXITCODE)" }
+            $shot = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'settings-window.png' |
+                      Where-Object { $_.LastWriteTime -gt $started } | Sort-Object LastWriteTime | Select-Object -Last 1)
+            if ($shot.Count -eq 0) { throw "no picture was written for $name" }
+            if ($shot[0].Length -lt 20000) { throw ("{0} is only {1} bytes, which is a blank frame" -f $name, $shot[0].Length) }
+            Copy-Item $shot[0].FullName (Join-Path 'out' $name) -Force
+            Write-Host ("shot: {0} {1} bytes" -f $name, $shot[0].Length)
+          }
+
+          # 1: the card before the press - wipe armed, the list of what would go.
+          $env:PROTO_STORAGE_LIST = '1'
+          Shoot 'storage-list-before.png'
+          Remove-Item Env:PROTO_STORAGE_LIST -ErrorAction SilentlyContinue
+
+          # 2: a real wipe on the scratch copy, so the second picture is a result and not a plan.
+          $env:PROTO_WIPE = '1'
+          $wipeOut = (& $exe 2>&1 | Out-String)
+          Remove-Item Env:PROTO_WIPE -ErrorAction SilentlyContinue
+          $removed = @($wipeOut -split "`n" | Where-Object { $_ -match 'WIPE removed: ' } | ForEach-Object { $_ -replace '.*WIPE removed: ', '' })
+          $left = @($wipeOut -split "`n" | Where-Object { $_ -match 'WIPE left: ' } | ForEach-Object { $_ -replace '.*WIPE left: ', '' })
+          Write-Host ("wipe for the picture: {0} removed, {1} left" -f $removed.Count, $left.Count)
+          if ($removed.Count -eq 0) { throw "the wipe for the picture removed nothing, so the second frame would be a lie: $wipeOut" }
+          $resultFile = Join-Path $env:RUNNER_TEMP 'wipe-result.txt'
+          (@("what the last full wipe removed ($($removed.Count)):") + $removed +
+           @("left behind ($($left.Count)):") + $left) | Set-Content -Path $resultFile -Encoding utf8NoBOM
+          $env:PROTO_STORAGE_LIST_FILE = $resultFile
+          Shoot 'storage-list-after.png'
+          "storage frames: the card with the wipe armed and its list open, before and after a real wipe" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
       - name: The installed app answers the microphone with the words in the clip
         # THIS BUILD ONLY, for the same reason CHECK 6 carries it: the voice path hung on the
         # runner twice in a row - once in the folder, once installed - and it is being replaced
@@ -2954,7 +3018,7 @@ jobs:
         if: ${{ inputs.frame }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $need = @('about-*.png','core-*.png','keys-*.png','settings-*.png','chat-*.png','arena-*.png')
+          $need = @('about-*.png','core-*.png','keys-*.png','settings-*.png','chat-*.png','arena-*.png','storage-list-*.png')
           $missing = @()
           foreach ($pattern in $need) {
             $found = @(Get-ChildItem -Path 'out' -Filter $pattern -ErrorAction SilentlyContinue)
@@ -2985,6 +3049,7 @@ jobs:
             out/core-*.png
             out/chat-*.png
             out/arena-*.png
+            out/storage-list-*.png
           # error, not warn: this step is the deliverable. A missing picture is a named gap
           # and must not fail the run, but zero files means the installer was never built,
           # and a step that reports success while uploading nothing reads as done.

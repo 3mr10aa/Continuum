@@ -8434,6 +8434,29 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         }
     }
+    // The storage card, for the picture and for a harness: the wipe armed as if the first press
+    // had happened, and the list it offers shown in full. PROTO_STORAGE_LIST builds the list
+    // from what is on disk now; PROTO_STORAGE_LIST_FILE shows a list a run already produced,
+    // which is the only way to photograph the result of a wipe without performing another one.
+    #[cfg(feature = "frames")]
+    if std::env::var("PROTO_WIPE_ARMED").is_ok() {
+        ui.set_wipe_armed(true);
+    }
+    #[cfg(feature = "frames")]
+    if let Ok(path) = std::env::var("PROTO_STORAGE_LIST_FILE") {
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            ui.set_storage_status(text.into());
+        }
+    }
+    #[cfg(feature = "frames")]
+    if std::env::var("PROTO_STORAGE_LIST").is_ok() {
+        let plan = wipe_plan();
+        let mut lines: Vec<String> = vec![
+            trf(format!("اللي «مسح كامل» هيشيله دلوقتي ({}):", plan.len()),
+                format!("what a full wipe would remove now ({}):", plan.len())).to_string()];
+        lines.extend(plan);
+        ui.set_storage_status(lines.join("\n").into());
+    }
     // ---- النواة: the model page's own state, and everything it draws ----
     let core_state = std::sync::Arc::new(std::sync::Mutex::new(core::Core::default()));
     core_wire(&ui, core_state.clone());
