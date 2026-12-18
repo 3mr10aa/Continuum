@@ -684,6 +684,13 @@ slint::slint! {
         callback lang_pick(string);
         in-out property <string> arena-draft;
         in-out property <string> judge-draft;
+        // Where a press on the arena's or the judge's microphone answers. The chat's note line
+        // is drawn on the chat screen only, so routing those presses to it put their words and
+        // their failures in a box nobody on this page can see.
+        in-out property <string> arena-note;
+        in-out property <string> judge-note;
+        callback arena_mic();
+        callback judge_mic();
         // The picture beside his name, once he has chosen one. Empty means he has not, and
         // the pill draws exactly what it drew before.
         in property <image> avatar;
@@ -3774,8 +3781,13 @@ slint::slint! {
                             stroke: root.dim; stroke-width: 1.4px; fill: transparent;
                             commands: "M7 1 A2.5 2.5 0 0 1 9.5 3.5 V8 A2.5 2.5 0 0 1 4.5 8 V3.5 A2.5 2.5 0 0 1 7 1 Z M3 7.5 V8.5 A4 4 0 0 0 11 8.5 V7.5 M7 12.5 V14.2 M4.6 14.2 H9.4";
                         }
-                        TouchArea { clicked => { root.mic(); } }
+                        TouchArea { clicked => { root.judge-mic(); } }
                     }
+                }
+                if root.judge-note != "" : Text {
+                    x: 12px; y: parent.height - 60px; width: parent.width - 24px;
+                    text: root.judge-note; color: #ff9e9e; font-size: 10px;
+                    horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                 }
             }
 
@@ -3873,6 +3885,15 @@ slint::slint! {
                 }
             }
 
+            // What a press on this capsule's microphone has to say, above it: the words it
+            // heard, or why it heard nothing.
+            if root.arena-note != "" : Text {
+                x: root.col-x + (root.col-w - 520px) / 2; y: parent.height - 116px;
+                width: 520px; height: 16px;
+                text: root.arena-note; color: #ff9e9e; font-size: 10px;
+                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+            }
+
             // ---- the ask-the-models capsule, at the foot, where the chat's composer lives ----
             Rectangle {
                 x: root.col-x + (root.col-w - 520px) / 2;
@@ -3904,7 +3925,7 @@ slint::slint! {
                         stroke: root.dim; stroke-width: 1.4px; fill: transparent;
                         commands: "M7 1 A2.5 2.5 0 0 1 9.5 3.5 V8 A2.5 2.5 0 0 1 4.5 8 V3.5 A2.5 2.5 0 0 1 7 1 Z M3 7.5 V8.5 A4 4 0 0 0 11 8.5 V7.5 M7 12.5 V14.2 M4.6 14.2 H9.4";
                     }
-                    TouchArea { clicked => { root.mic(); } }
+                    TouchArea { clicked => { root.arena-mic(); } }
                 }
                 // A real field: a real colour, so the caret it draws is visible, and a
                 // press anywhere on it puts the cursor where the press landed. The
@@ -4991,6 +5012,134 @@ fn voice_refusal(code: u32, msg: &str) -> String {
     }
 }
 
+
+
+/// Where a finished transcription goes: the chat's box, the arena's capsule, or the judge's
+/// field. The note lines are separate for the same reason - a failure has to be visible on
+/// the screen where the press happened.
+fn put_text(ui: &AppWindow, field: u8, text: String) {
+    match field {
+        0 => ui.set_draft(text.into()),
+        1 => ui.set_arena_draft(text.into()),
+        _ => ui.set_judge_draft(text.into()),
+    }
+}
+
+fn put_note(ui: &AppWindow, field: u8, line: String) {
+    match field {
+        0 => ui.set_attach_note(line.into()),
+        1 => ui.set_arena_note(line.into()),
+        _ => ui.set_judge_note(line.into()),
+    }
+}
+
+/// One press of a microphone, wherever it is: starts recording, stops and transcribes, or
+/// says in Arabic why it cannot. The chat's pill also carries the accent and the meter while
+/// it records; the arena and the judge have only their own line, so their press says what it
+/// is doing there.
+fn voice_press(ui_weak: slint::Weak<AppWindow>,
+               mic_opening: std::sync::Arc<std::sync::atomic::AtomicBool>, field: u8) {
+    let say = move |ui: &AppWindow, line: String| put_note(ui, field, line);
+    let listening = |ui: &AppWindow| {
+        if field == 0 {
+            ui.set_mic_on(true);
+            ui.set_mic_level(0.0);
+        }
+    };
+    let idle = |ui: &AppWindow| {
+        if field == 0 {
+            ui.set_mic_on(false);
+            ui.set_mic_level(0.0);
+        }
+    };
+    if rec::recording() {
+        let clip = rec::stop();
+        if let Some(ui) = ui_weak.upgrade() {
+            idle(&ui);
+            say(&ui, tr("بجهّز التسجيل وبفرّغه…", "preparing the recording and transcribing…").to_string());
+        }
+        let ui_for_apply = ui_weak.clone();
+        off(ui_weak.clone(), move || {
+            let bytes = match clip.recv_timeout(std::time::Duration::from_secs(3)) {
+                Ok(Ok(b)) => b,
+                Ok(Err(e)) if e == "no_audio" => return VoiceOutcome::NoAudio(rec::opened()),
+                Ok(Err(e)) if e == "too_short" => return VoiceOutcome::TooShort,
+                Ok(Err(e)) => return VoiceOutcome::Stopped(e),
+                Err(_) => {
+                    return VoiceOutcome::Stopped(
+                        "the microphone did not answer within three seconds".to_string(),
+                    )
+                }
+            };
+            let body = serde_json::json!({ "audio_b64": b64(&bytes), "language": voice_lang_effective() });
+            match http_with_timeout("POST", "/v1/audio/transcribe", Some(&body), HTTP_MODEL_TIMEOUT_SECONDS) {
+                Ok((200, v)) => {
+                    let text = v.as_ref().and_then(|x| x.get("text")).and_then(|x| x.as_str())
+                        .unwrap_or("").trim().to_string();
+                    VoiceOutcome::Text(text)
+                }
+                Ok((code, v)) => {
+                    let msg = v.as_ref().and_then(|x| x.get("error"))
+                        .and_then(|e| e.get("message")).and_then(|x| x.as_str())
+                        .or_else(|| v.as_ref().and_then(|x| x.get("message")).and_then(|x| x.as_str()))
+                        .unwrap_or("").to_string();
+                    VoiceOutcome::Refused(code as u32, msg)
+                }
+                Err(e) => VoiceOutcome::Refused(0, e),
+            }
+        }, move |ui, out| {
+            let _ = &ui_for_apply;
+            match out {
+                VoiceOutcome::Text(text) if !text.is_empty() => {
+                    put_text(ui, field, text);
+                    put_note(ui, field, tr("اتكتب اللي قلته.", "what you said is in the box").to_string());
+                }
+                VoiceOutcome::Text(_) => {
+                    put_note(ui, field, voice_refusal(200, ""));
+                }
+                VoiceOutcome::NoAudio(dev) => {
+                    put_note(ui, field, no_audio_line(&dev));
+                }
+                VoiceOutcome::TooShort => {
+                    put_note(ui, field, tr("التسجيل قصير جدًا — اضغط، اتكلّم، واضغط تاني.", "the recording is too short").to_string());
+                }
+                VoiceOutcome::Stopped(e) => {
+                    put_note(ui, field, trf(format!("التسجيل وقف: {e}"), format!("recording stopped: {e}")));
+                }
+                // Never silence, and never a generic "try again": the engine's own reason,
+                // and what to do about it when it is a missing model.
+                VoiceOutcome::Refused(code, msg) => {
+                    put_note(ui, field, voice_refusal(code, &msg));
+                }
+            }
+        });
+    } else if mic_opening.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        // A press while the device is still opening is not a second open.
+        return;
+    } else {
+        // The press answers the press: the state is drawn before the device is touched.
+        // waveInOpen and the eight buffers take seconds on a Bluetooth headset or a device
+        // another program is holding, and while they ran the window drew nothing at all.
+        if let Some(ui) = ui_weak.upgrade() {
+            listening(&ui);
+            say(&ui, tr("بسجّل… اضغط تاني لما تخلص.", "recording - press again when you are done").to_string());
+        }
+        let opening = mic_opening.clone();
+        off(ui_weak.clone(), move || rec::start(voice_device()), move |ui, res| {
+            opening.store(false, std::sync::atomic::Ordering::SeqCst);
+            if let Err(e) = res {
+                if field == 0 {
+                    ui.set_mic_on(false);
+                    ui.set_mic_level(0.0);
+                }
+                put_note(ui, field, trf(
+                    format!("مش قادر أفتح الميكروفون ({e}) — اتأكد إنه متوصل ومش مستخدم في برنامج تاني."),
+                    format!("cannot open the microphone ({e})"),
+                ));
+            }
+        });
+    }
+}
 
 /// The sentence for a device that opened and delivered nothing: the device's own name, and
 /// the two things that cause it. It is not "the recording is too short" - that blamed his
@@ -7914,94 +8063,18 @@ fn main() -> Result<(), slint::PlatformError> {
         // Both halves run off the UI thread. The capture thread hands the clip back on a
         // channel, so a driver that never answers cannot freeze the window while he waits.
         let ui_weak = ui.as_weak();
-        ui.on_mic(move || {
-            let say = |ui: &AppWindow, line: String| ui.set_attach_note(line.into());
-            if rec::recording() {
-                let clip = rec::stop();
-                if let Some(ui) = ui_weak.upgrade() {
-                    ui.set_mic_on(false);
-                    ui.set_mic_level(0.0);
-                    say(&ui, tr("بجهّز التسجيل وبفرّغه…", "preparing the recording and transcribing…").to_string());
-                }
-                off(ui_weak.clone(), move || {
-                    let bytes = match clip.recv_timeout(std::time::Duration::from_secs(3)) {
-                        Ok(Ok(b)) => b,
-                        Ok(Err(e)) if e == "no_audio" => return VoiceOutcome::NoAudio(rec::opened()),
-                        Ok(Err(e)) if e == "too_short" => return VoiceOutcome::TooShort,
-                        Ok(Err(e)) => return VoiceOutcome::Stopped(e),
-                        Err(_) => {
-                            return VoiceOutcome::Stopped(
-                                "the microphone did not answer within three seconds".to_string(),
-                            )
-                        }
-                    };
-                    let body = serde_json::json!({ "audio_b64": b64(&bytes), "language": voice_lang_effective() });
-                    match http_with_timeout("POST", "/v1/audio/transcribe", Some(&body), HTTP_MODEL_TIMEOUT_SECONDS) {
-                        Ok((200, v)) => {
-                            let text = v.as_ref().and_then(|x| x.get("text")).and_then(|x| x.as_str())
-                                .unwrap_or("").trim().to_string();
-                            VoiceOutcome::Text(text)
-                        }
-                        Ok((code, v)) => {
-                            let msg = v.as_ref().and_then(|x| x.get("error"))
-                                .and_then(|e| e.get("message")).and_then(|x| x.as_str())
-                                .or_else(|| v.as_ref().and_then(|x| x.get("message")).and_then(|x| x.as_str()))
-                                .unwrap_or("").to_string();
-                            VoiceOutcome::Refused(code as u32, msg)
-                        }
-                        Err(e) => VoiceOutcome::Refused(0, e),
-                    }
-                }, |ui, out| match out {
-                    VoiceOutcome::Text(text) if !text.is_empty() => {
-                        ui.set_draft(text.into());
-                        ui.set_attach_note(tr("اتكتب اللي قلته.", "what you said is in the box").into());
-                    }
-                    VoiceOutcome::Text(_) => {
-                        ui.set_attach_note(voice_refusal(200, "").into());
-                    }
-                    VoiceOutcome::NoAudio(dev) => {
-                        ui.set_attach_note(no_audio_line(&dev).into());
-                    }
-                    VoiceOutcome::TooShort => {
-                        ui.set_attach_note(tr("التسجيل قصير جدًا — اضغط، اتكلّم، واضغط تاني.", "the recording is too short").into());
-                    }
-                    VoiceOutcome::Stopped(e) => {
-                        ui.set_attach_note(trf(format!("التسجيل وقف: {e}"), format!("recording stopped: {e}")).into());
-                    }
-                    // Never silence, and never a generic "try again": the engine's own
-                    // reason, and what to do about it when it is a missing model.
-                    VoiceOutcome::Refused(code, msg) => {
-                        ui.set_attach_note(voice_refusal(code, &msg).into());
-                    }
-                });
-            } else if mic_opening.swap(true, std::sync::atomic::Ordering::SeqCst) {
-                // A press while the device is still opening is not a second open.
-                return;
-            } else {
-                // The press answers the press. The pill takes the accent and says it is
-                // listening before the device is touched: waveInOpen and the eight buffers
-                // take seconds on a Bluetooth headset or a device another program is holding,
-                // and while they ran the window drew nothing at all - the dead gap he
-                // reported. The open itself runs off the UI path.
-                if let Some(ui) = ui_weak.upgrade() {
-                    ui.set_mic_on(true);
-                    ui.set_mic_level(0.0);
-                    say(&ui, tr("بسجّل… اضغط تاني لما تخلص.", "recording - press again when you are done").to_string());
-                }
-                let opening = mic_opening.clone();
-                off(ui_weak.clone(), move || rec::start(voice_device()), move |ui, res| {
-                    opening.store(false, std::sync::atomic::Ordering::SeqCst);
-                    if let Err(e) = res {
-                        ui.set_mic_on(false);
-                        ui.set_mic_level(0.0);
-                        ui.set_attach_note(trf(
-                            format!("مش قادر أفتح الميكروفون ({e}) — اتأكد إنه متوصل ومش مستخدم في برنامج تاني."),
-                            format!("cannot open the microphone ({e})"),
-                        ).into());
-                    }
-                });
-            }
-        });
+        let ui_weak = ui.as_weak();
+        // The chat's pill, the arena's capsule and the judge's field each press into their
+        // own box and their own note line: one voice path, three places it can land.
+        let chat_press = ui_weak.clone();
+        let chat_opening = mic_opening.clone();
+        ui.on_mic(move || voice_press(chat_press.clone(), chat_opening.clone(), 0));
+        let arena_press = ui_weak.clone();
+        let arena_opening = mic_opening.clone();
+        ui.on_arena_mic(move || voice_press(arena_press.clone(), arena_opening.clone(), 1));
+        let judge_press = ui_weak.clone();
+        let judge_opening = mic_opening.clone();
+        ui.on_judge_mic(move || voice_press(judge_press.clone(), judge_opening.clone(), 2));
     }
     {
         // The rail's search filters the nine rows as you type, in both languages; an empty
