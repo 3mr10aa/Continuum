@@ -117,7 +117,7 @@ A claim that is none of these is not a claim, and this package labels every file
 | This guide | `01-README-EN.md` | written |
 | **1. The runnable client** for the AutoCAD cloud route | `client/adsk_da_client.py` | **BUILT** and **MEASURED**: one accepted WorkItem against `developer.api.autodesk.com`, artefact in `run-record/` |
 | Its payload generator (`.scr` + LISP, `*error*`, markers, no MASSPROP) | `client/console_payload.py` | BUILT, generated, submitted, and its markers came back |
-| Its offline tests | `client/tests_offline.py` | BUILT, 10 of 10 pass (`tests/client-tests.json`) |
+| Its offline tests | `client/tests_offline.py` | BUILT, 11 of 11 pass (`tests/client-tests.json`) |
 | How to run it | `client/RUN.md` | written |
 | **2. The job record** and its state machine | `client/job-record.schema.json` + the client | **BUILT**, tested offline, and **MEASURED**: written 6 s before the POST on the live run |
 | **3. The mass report**, as code and as an argument | `mass-report/` | **DESIGNED**. Not compiled, not run |
@@ -260,7 +260,7 @@ in this repository. The 2026-12-07 run against that supplied vocabulary passed 1
   artefact sizes and hashes above, and the service's own report, all in
   `run-record/`. One accepted run out of five attempts.
 - The client's verdict rule, its state machine, its payload generation and its
-  redaction of stored reports: 10 of 10 offline cases, artefact at
+  redaction of stored reports, and that the record says unknown before the POST leaves: 11 of 11 offline cases, artefact at
   `tests/client-tests.json`.
 - The resolution layer: 17 of 17 cases, artefact at
   `tests/resolution-summary.md` here, the full artefact in the full form.

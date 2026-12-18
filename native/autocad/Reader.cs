@@ -1,9 +1,15 @@
 // AutoCAD entry point. The C#/.NET side of AutoCAD: the acdbmgd / acCoreMgd /
+//
 // AcMgd object model that only exists with AutoCAD installed. This is not the
 // Civil 3D reader: a plain AutoCAD drawing has no AEC objects, and a Civil 3D
 // drawing opened here is read as plain AutoCAD geometry, which the scene says.
 //
 // Fixed signature the registry calls:  Scene Read(string path)
+//
+// Status: NOT VERIFIED - compiled against the product's own assemblies and never
+// run inside the product. Nothing in this repository may describe it as a reader
+// that works; the proof that would lift this tag is a run inside the product,
+// with the artefact kept.
 //
 // State: COMPILED against acdbmgd / acCoreMgd / AcMgd for AutoCAD 2026 (net8,
 // AutoCAD.NET.Model/Core 25.0.0) and AutoCAD 2027 (net10, 26.0.0), third-party

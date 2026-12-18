@@ -1,5 +1,13 @@
 # Native entry points: one per program, the same signature, the same document
 
+**Status: NOT VERIFIED.** None of the six readers below has been run inside its
+product: no Autodesk product is installed where they were built, so what exists
+here is code compiled against the products' own assemblies, refusing a file by
+name when the product is absent. Nothing in this repository may describe them as
+readers that work. The tag lifts one reader at a time, on a run inside its
+product with the artefact kept. `native/tools/check-reader-status.py --check`
+holds this line in CI.
+
 Every program on the list has one input point in our code. Two of them are
 readers of text formats that can be proven on this machine (`maya-reader/`,
 `civil3d-reader/`). The six here are native: C# written against the product's
