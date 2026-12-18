@@ -1401,6 +1401,30 @@ slint::slint! {
             : 8px + 184px + 8px;
         property <length> col-x: root.is-rtl ? 24px : 200px + root.hist-span;
         property <length> col-w: root.width - 176px - 48px - root.hist-span;
+        // The transcript's own scroll. Both containers in this toolkit read a written
+        // viewport and ignored the write - measured: a real max-y of ~1658 and a viewport-y
+        // that stayed 0 after every assignment - so the offset is a property here, written
+        // by the wheel, the drag and the follow rule, and read by one `y`.
+        in-out property <length> chat-scroll: 0px;
+        in-out property <bool> chat-follow: true;
+        // The wheel and the drag, as they arrive, for the log: a silent handler and a handler
+        // that never ran look identical from a frame.
+        callback scrolled(length);
+        // One scroll step, in one place: the wheel, the drag and the frames hook all call
+        // this, so a hook that moves the view proves the same arithmetic the wheel uses.
+        public function scroll-by(d: length) {
+            root.chat-scroll = clamp(root.chat-scroll + d, 0px, max(0px, transcript-body.height - transcript-box.height));
+            root.chat-follow = root.chat-scroll >= max(0px, transcript-body.height - transcript-box.height) - 1px;
+            root.chat-scrolling = true;
+        }
+        property <bool> chat-scrolling: false;
+        // The bar fades a moment after the last movement: a still transcript carries nothing
+        // that is not saying something, and a moving one says there is more.
+        Timer {
+            interval: 600ms;
+            running: root.chat-scrolling;
+            triggered => { root.chat-scrolling = false; }
+        }
 
         // ---- what answers, above the chat ----
         // He asked for both halves and got neither: automatic is the mode the app already
@@ -1482,14 +1506,58 @@ slint::slint! {
             }
         }
 
-        ScrollView {
+        // The transcript scrolls itself. The rows sit in a clipped box and their offset is a
+        // property this file owns, so "the newest row is in view" is one subtraction rather
+        // than a request to a container that may or may not honour it.
+        transcript-box := Rectangle {
             visible: root.screen == 0 && !root.menu-open;
             x: root.col-x; y: 70px;
             width: root.col-w;
             height: parent.height - 190px;
-            VerticalLayout {
+            clip: true;
+            background: transparent;
+            // The wheel and the drag, under the rows: a scroll event a row did not take
+            // reaches this, and a press on a row's own mark still belongs to the row.
+            transcript-keys := TouchArea {
+                property <length> drag-from: 0px;
+                property <bool> drag-now: false;
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.up) { self.drag-now = false; }
+                }
+                moved => {
+                    if (self.pressed) {
+                        if (!self.drag-now) { self.drag-now = true; self.drag-from = self.mouse-y; }
+                        root.scroll-by(-(self.mouse-y - self.drag-from));
+                        self.drag-from = self.mouse-y;
+                    } else {
+                        self.drag-now = false;
+                    }
+                }
+                scroll-event(event) => {
+                    if (event.delta-y != 0) {
+                        root.scrolled(event.delta-y);
+                        // A wheel-up arrives as a positive delta and means "earlier", and the
+                        // offset is measured downward from the top, so the sign flips here.
+                        root.scroll-by(-event.delta-y);
+                        return accept;
+                    }
+                    reject
+                }
+            }
+            transcript-body := VerticalLayout {
+                y: -root.chat-scroll;
+                width: parent.width;
+                height: self.preferred-height;
                 spacing: 14px;
                 alignment: start;
+                // The newest row is the bottom of the content, so following it is this one
+                // subtraction. When the person has scrolled up, the view stays where they put
+                // it and only the clamp moves it.
+                changed height => {
+                    root.chat-scroll = root.chat-follow
+                        ? max(0px, self.height - parent.height)
+                        : min(root.chat-scroll, max(0px, self.height - parent.height));
+                }
                 for m[i] in root.messages : Rectangle {
                     // The row is as tall as what it holds. It used to be a fixed 100px,
                     // so a long answer ran over the rows below it, and the model line -
@@ -1699,6 +1767,19 @@ slint::slint! {
                         horizontal-alignment: root.is-rtl ? right : left; wrap: no-wrap; overflow: elide;
                     }
                 }
+            }
+            // The bar: the only sign that there is more above or below. It is at the reading
+            // edge, has no track and no arrows, and fades when nothing is moving.
+            if transcript-body.height > parent.height : Rectangle {
+                property <length> bar-h: max(28px, parent.height * parent.height / max(1px, transcript-body.height));
+                x: root.is-rtl ? parent.width - 3px : 1px;
+                y: (parent.height - self.bar-h) * (root.chat-scroll / max(1px, transcript-body.height - parent.height));
+                width: 2px;
+                height: self.bar-h;
+                border-radius: 1px;
+                background: root.ink;
+                opacity: root.chat-scrolling ? 0.45 : 0.0;
+                animate opacity { duration: 240ms; }
             }
         }
 
@@ -5308,31 +5389,20 @@ fn voice_refusal(code: u32, msg: &str) -> String {
     let missing_binary = said.contains("whisper binary")
         || said.contains("whisper-cli")
         || said.contains("backend_not_built");
-    // One rule for every branch below: a branch may add what to do about a failure, but it
-    // must never say the same thing the engine already said. The transport branch was the
-    // one he photographed; the binary and the model branch repeated the engine's own claim
-    // in their first half, so a build without the binary printed the same sentence twice.
-    // The app speaks Arabic, so a branch that knows what to say says it in Arabic and the
-    // engine's English sentence goes to the log. The quote is kept only when the engine's
-    // words add something the Arabic does not already say.
-    // The binary and the model branches were the one place the rule was not applied: they
-    // wrapped the Arabic sentence around the engine's own sentence, so a build without the
-    // binary printed the same claim twice on one line. Both now say only their own Arabic
-    // sentence and the engine's sentence goes to the log, whichever way it is worded - the
-    // earlier version decided that per branch, and a different wording slipped through.
-    if missing_binary || missing_model {
+    // One rule for every branch below: the screen is Arabic, and the engine's own words go
+    // to the log. A branch says what happened and what to do about it in Arabic; the raw
+    // sentence, which is the engine's and is in English, is one line up in the log. The
+    // branch decides rather than a match against the wording, because a differently worded
+    // engine message used to put the quote back on the screen - and the transport branch
+    // and the generic refusal put it there on every wording.
+    if !msg.is_empty() {
         eprintln!("voice: the engine said: {msg}");
     }
     if code == 0 {
-        // The message this branch is handed already is this sentence, word for word (the
-        // transport error says "cannot reach the engine"), and prefixing it printed the same
-        // sentence twice on the line above the input. When it already says it, the message
-        // is the whole line.
-        if said.contains("مش قادر أوصل للمحرّك") || said.contains("cannot reach the engine") {
-            msg.to_string()
-        } else {
-            trf(format!("مش قادر أوصل للمحرّك: {msg}"), format!("cannot reach the engine: {msg}"))
-        }
+        // Nothing answered, so there is no engine sentence to act on: what a person needs
+        // is that the app could not reach the engine, and where the detail is.
+        tr("مش قادر أوصل للمحرّك — التفاصيل في سجل المحرّك.",
+           "cannot reach the engine - the details are in the engine log").to_string()
     } else if missing_binary {
         tr("برنامج الصوت مش جوه النسخة دي، ومن غيره الميك مش هيشتغل.",
            "the whisper binary is not in this build, and the mic cannot work without it").to_string()
@@ -5342,7 +5412,8 @@ fn voice_refusal(code: u32, msg: &str) -> String {
     } else if code == 200 {
         tr("مسمعتش كلام في التسجيل.", "no speech in the recording").to_string()
     } else {
-        trf(format!("المحرّك رفض التسجيل ({code}): {msg}"), format!("the engine refused the recording ({code}): {msg}"))
+        trf(format!("المحرّك رفض التسجيل ({code}) — التفاصيل في سجل المحرّك."),
+            format!("the engine refused the recording ({code}) - the details are in the engine log")).to_string()
     }
 }
 
@@ -7286,9 +7357,16 @@ fn main() -> Result<(), slint::PlatformError> {
     // and put_note - instead of a copy of them. Behind the frames feature like the other
     // hooks, so the release binary does not carry the name.
     #[cfg(feature = "frames")]
-    if std::env::var("PROTO_VOICE_NOTE").is_ok() {
-        let msg = "The whisper binary is not in this build: expected /opt/continuum/whisper/whisper-cli";
-        put_note(&ui, 0, voice_refusal(503, msg));
+    if let Ok(which) = std::env::var("PROTO_VOICE_NOTE") {
+        // The value picks the branch: "transport" is the code-0 failure, anything else the
+        // engine's own refusal. Both go through voice_refusal and put_note, the same two
+        // functions the press calls.
+        let (code, msg) = if which == "transport" {
+            (0, "connection reset by peer")
+        } else {
+            (503, "The whisper binary is not in this build: expected /opt/continuum/whisper/whisper-cli")
+        };
+        put_note(&ui, 0, voice_refusal(code, msg));
     }
 
     // ---- the history column ------------------------------------------------------------
@@ -7349,6 +7427,11 @@ fn main() -> Result<(), slint::PlatformError> {
                 msg_id.store(next, std::sync::atomic::Ordering::Relaxed);
                 rows.set_vec(saved.iter().map(msg_from_saved).collect::<Vec<Msg>>());
                 if let Some(ui) = ui_weak.upgrade() {
+                    // A conversation opens where a person starts reading it: at the newest
+                    // row. The offset is the transcript's own property now, so it is reset
+                    // here rather than left where the last conversation was scrolled to.
+                    ui.set_chat_follow(true);
+                    ui.set_chat_scroll(0.0);
                     draw(&ui);
                 }
             });
@@ -7826,6 +7909,16 @@ fn main() -> Result<(), slint::PlatformError> {
     let msg_id_send = msg_id.clone();
     let last_sent = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
     let last_sent_for_reply = last_sent.clone();
+    ui.on_scrolled(move |d: f32| { eprintln!("scroll event: {d}"); });
+    // The frames hook: the same scroll function the wheel calls, driven from Rust, so a
+    // frame that moves proves the arithmetic without an input device in the way.
+    #[cfg(feature = "frames")]
+    if let Ok(v) = std::env::var("PROTO_SCROLL_DELTA") {
+        if let Ok(d) = v.trim().parse::<f32>() {
+            ui.invoke_scroll_by(d);
+            eprintln!("scroll hook: delta {d} applied");
+        }
+    }
     ui.on_send(move |text: slint::SharedString| {
         let t = text.to_string();
         if t.trim().is_empty() {
@@ -7852,6 +7945,10 @@ fn main() -> Result<(), slint::PlatformError> {
             // One line, in the answer's own place: the bottom of the screen keeps
             // its room for the other screens' notes.
             ui.set_pending(tr("ببعت للمحرّك…", "Sending to the engine…").into());
+            // Sending is a request to see the newest row: a person who had scrolled up to
+            // read something gets brought back to their own message, and the transcript's
+            // follow rule does the moving when the row lands.
+            ui.set_chat_follow(true);
         }
         if let Some(ui) = ui_weak.upgrade() {
             ui.set_chips(std::rc::Rc::new(slint::VecModel::from(Vec::<Chip>::new())).into());
