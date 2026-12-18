@@ -9,7 +9,9 @@
 # What runs, in order: the full suite from engine/, then tools/windows-audit/audit_probe.py, which
 # runs the same suite again and then the four probes, and writes one JSON and one plain-text
 # result. The suite is run twice on purpose: if the two runs disagree, that disagreement is
-# itself a result worth seeing.
+# itself a result worth seeing. Every result-bearing step runs even when an earlier one failed,
+# so a red suite still produces the probe evidence, and the run's logs and result files are kept
+# as artifacts.
 #
 # It publishes nothing, creates no release, and writes no repository setting. It reads the tree it
 # was started on and prints the numbers into the run log.
@@ -30,6 +32,12 @@ jobs:
     defaults:
       run:
         shell: pwsh
+    env:
+      # Paths are absolute on purpose. A test that changes the process working directory makes a
+      # relative --junitxml path resolve somewhere else by the time the session ends, and then the
+      # report is missing with no error to show for it.
+      AUDIT_DIR: ${{ github.workspace }}\windows-audit
+      ENGINE_DIR: ${{ github.workspace }}\engine
     steps:
       - name: The tree under test
         uses: actions/checkout@v4
@@ -55,25 +63,52 @@ jobs:
           python -m pip list --format=freeze | Select-String -Pattern '^(pytest|pytest-asyncio|mcp|pydantic|pydantic-settings|httpx|ddgs|beautifulsoup4|psutil|pywin32)='
 
       - name: The full suite
-        working-directory: engine
+        id: suite
         run: |
-          python -m pytest -q -p no:cacheprovider tests --junitxml=suite.xml *> suite.log
-          $code = $LASTEXITCODE
-          Get-Content suite.log -Tail 25
+          # A native command that exits non-zero must not end the script before its output is
+          # shown, so the error preference is relaxed for this step only.
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory -Force -Path $env:AUDIT_DIR | Out-Null
+          Push-Location $env:ENGINE_DIR
+          try {
+            python -m pytest -q -p no:cacheprovider tests --junitxml="$env:AUDIT_DIR\suite.xml" 2>&1 |
+              Out-File -FilePath "$env:AUDIT_DIR\suite.log" -Encoding utf8
+            $code = $LASTEXITCODE
+          } finally {
+            Pop-Location
+          }
+          "---- the last 40 lines of pytest output ----"
+          Get-Content "$env:AUDIT_DIR\suite.log" -Tail 40
+          "---- every FAILED line ----"
+          Select-String -Path "$env:AUDIT_DIR\suite.log" -Pattern '^FAILED' | ForEach-Object { $_.Line }
           "pytest exit code: $code"
+          "suite_xml: $(Test-Path "$env:AUDIT_DIR\suite.xml")"
           exit $code
 
       - name: Every failure by name, with its traceback tail
-        if: failure()
-        working-directory: engine
+        if: always()
         run: |
           @'
-          import xml.etree.ElementTree as ET, pathlib, sys
-          p = pathlib.Path("suite.xml")
+          import os, xml.etree.ElementTree as ET, pathlib, sys
+          out = pathlib.Path(os.environ["AUDIT_DIR"])
+          p = out / "suite.xml"
           if not p.exists():
-              print("no suite.xml: the suite did not get far enough to write one")
+              print("no suite.xml was written; the pytest output follows")
+              log = out / "suite.log"
+              if log.exists():
+                  lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+                  for line in lines[-60:]:
+                      print("    " + line)
+              else:
+                  print("    no suite.log either")
               sys.exit(0)
           root = ET.parse(p).getroot()
+          counts = {}
+          suites = [e for e in root.iter("testsuite")]
+          for s in suites:
+              for k in ("tests", "failures", "errors", "skipped"):
+                  counts[k] = counts.get(k, 0) + int(s.get(k) or 0)
+          print("junit totals: {}".format(", ".join("{} {}".format(v, k) for k, v in counts.items())))
           bad = 0
           for case in root.iter("testcase"):
               problem = case.find("failure")
@@ -92,12 +127,26 @@ jobs:
           '@ | python -
 
       - name: The suite and the four Windows probes
+        if: always()
         run: |
-          python tools/windows-audit/audit_probe.py --repo . --out-json windows-audit/result.json --out-txt windows-audit/result.txt
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory -Force -Path $env:AUDIT_DIR | Out-Null
+          python tools/windows-audit/audit_probe.py --repo . --out-json "$env:AUDIT_DIR\result.json" --out-txt "$env:AUDIT_DIR\result.txt" 2>&1 |
+            Tee-Object -FilePath "$env:AUDIT_DIR\probe.log"
           $code = $LASTEXITCODE
           "---- audit_probe result.txt ----"
-          Get-Content windows-audit/result.txt
+          if (Test-Path "$env:AUDIT_DIR\result.txt") { Get-Content "$env:AUDIT_DIR\result.txt" } else { "no result.txt" }
           "---- audit_probe result.json ----"
-          Get-Content windows-audit/result.json
+          if (Test-Path "$env:AUDIT_DIR\result.json") { Get-Content "$env:AUDIT_DIR\result.json" } else { "no result.json" }
           "probe exit code: $code"
           exit $code
+
+      - name: Keep the logs and the result files
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-audit-results
+          path: |
+            windows-audit/
+          if-no-files-found: warn
+          retention-days: 7
