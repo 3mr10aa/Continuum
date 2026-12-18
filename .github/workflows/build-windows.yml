@@ -1906,10 +1906,14 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $app = (Resolve-Path 'package').Path
           $metro = Join-Path $app 'voice\metro\metro.exe'
-          $model = Join-Path $app "models\$env:METRO_MODEL_FILE"
+          # The model lives beside the runner in voice\metro, not in models\ - the first cut of this
+          # step looked in models\ and threw before it printed anything, and continue-on-error
+          # reported the step as a success. Every path is printed now, so a failure names what it
+          # looked for rather than leaving a green step that did nothing.
+          $model = Join-Path $app "voice\metro\$env:METRO_MODEL_FILE"
           $vocab = Join-Path $app 'voice\metro\bpe.vocab'
           $pieces = Join-Path $app 'voice\metro\vocab_id_to_piece.tsv'
-          foreach ($f in @($metro, $model, $vocab, $pieces)) { if (-not (Test-Path $f)) { throw "the payload has no $f" } }
+          foreach ($f in @($metro, $model, $vocab, $pieces)) { Write-Host "looking for: $f"; if (-not (Test-Path $f)) { throw "the payload has no $f" } }
           $py = Join-Path $app 'py\python.exe'
           $terms = @('Revit', 'AutoCAD', 'MCB')
           function Read-Clip([string]$clip) {
@@ -3149,6 +3153,44 @@ jobs:
             "update path proven: $prevVersion installed -> update check saw $($env:CONTINUUM_VERSION) -> downloaded, signature verified, installer applied -> the machine reports $after, and the updated shell opens and reports $ver"
           ) | ForEach-Object { $_ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
           exit 0
+
+      - name: The update's third case - a stored pick the new build no longer has
+        # The case that bites a person: he picked a model, a later build removed or renamed it, and
+        # the app must open on automatic rather than hold a dead choice, and say so. Not a gate -
+        # the answer is what is wanted here, and a red would block a release over a case nobody
+        # has run rather than over a regression.
+        continue-on-error: true
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
+          $exe = Join-Path $dir 'shell\continuum-ui.exe'
+          if (-not (Test-Path $exe)) { throw "no installed shell at $exe" }
+          $prefs = Join-Path $env:RUNNER_TEMP 'pick-fallback-prefs.json'
+          @{ voice_lang = 'ar'; ui_lang = 'en'
+             model_pick = @{ kind = 'named'; provider = 'openai'
+                             model = 'a-model-this-build-does-not-have'; base_url = '' } } |
+            ConvertTo-Json -Depth 4 -Compress | Set-Content -Path $prefs -Encoding utf8NoBOM
+          Write-Host "stored pick: $(Get-Content $prefs -Raw)"
+          $env:PROTO_SELFTEST = '1'
+          $env:PROTO_PREFS = $prefs
+          try {
+            $out = (& $exe 2>&1 | Out-String)
+          } finally {
+            Remove-Item Env:PROTO_SELFTEST -ErrorAction SilentlyContinue
+            Remove-Item Env:PROTO_PREFS -ErrorAction SilentlyContinue
+          }
+          Write-Host $out
+          $line = (@($out -split "`n" | Where-Object { $_ -match 'PICKSTORE ' }) | Select-Object -First 1)
+          if (-not $line) {
+            Write-Host "no pick line came back, so this run does not answer the question"
+          } elseif ($line -match 'PICKSTORE fallback:.*-> automatic') {
+            Write-Host "ANSWER: the stored pick named a model this build does not have, and the app opened on automatic"
+          } elseif ($line -match 'PICKSTORE restored') {
+            Write-Host "ANSWER: the app kept a pick this build does not have - $line"
+          } else {
+            Write-Host "ANSWER: unexpected pick line - $line"
+          }
+          "pick fallback: $line" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: Promote the release - only on an explicit word, and only after the proof
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && inputs.promote }}
