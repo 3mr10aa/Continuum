@@ -735,6 +735,10 @@ slint::slint! {
         in-out property <string> judge-note;
         // What the judge answered a question put to it alone - not the verdict on a round.
         in-out property <string> judge-answer;
+        // The transcript follows the newest row while he is sitting at the bottom of it, and
+        // leaves him alone when he has scrolled up to read something.
+        in-out property <length> chat-scroll: 0px;
+        in-out property <bool> chat-follow: true;
         callback judge_ask(string);
         callback arena_mic();
         callback judge_mic();
@@ -1487,7 +1491,14 @@ slint::slint! {
             x: root.col-x; y: 70px;
             width: root.col-w;
             height: parent.height - 190px;
-            VerticalLayout {
+            viewport-y <=> root.chat-scroll;
+            // Where the last row ends. A view sitting within a line of it is following the
+            // conversation; one that is not is being read, and nothing will pull it down.
+            out property <length> max-y: Math.max(0px, transcript-body.height - self.viewport-height);
+            changed viewport-y => {
+                root.chat-follow = self.viewport-y >= self.max-y - 24px;
+            }
+            transcript-body := VerticalLayout {
                 spacing: 14px;
                 alignment: start;
                 for m[i] in root.messages : Rectangle {
@@ -7282,6 +7293,9 @@ fn main() -> Result<(), slint::PlatformError> {
         }
         if !saved.is_empty() {
             println!("chat: {} message(s) restored from {}", saved.len(), chat_log_path().display());
+            // A conversation that opens at its first line is a conversation he has to scroll
+            // before he can read it.
+            ui.set_chat_scroll(1_000_000.0);
         }
         if bad > 0 {
             eprintln!("chat: {bad} line(s) in {} could not be read and were skipped; the file is untouched",
@@ -7852,6 +7866,8 @@ fn main() -> Result<(), slint::PlatformError> {
             // One line, in the answer's own place: the bottom of the screen keeps
             // its room for the other screens' notes.
             ui.set_pending(tr("ببعت للمحرّك…", "Sending to the engine…").into());
+            // Sending is the one moment the newest row must be in view: he just wrote it.
+            ui.set_chat_scroll(1_000_000.0);
         }
         if let Some(ui) = ui_weak.upgrade() {
             ui.set_chips(std::rc::Rc::new(slint::VecModel::from(Vec::<Chip>::new())).into());
@@ -8042,6 +8058,12 @@ fn main() -> Result<(), slint::PlatformError> {
                             note: "".into(),
                             pics: std::rc::Rc::new(slint::VecModel::from(Vec::<Pic>::new())).into(),
                         });
+                        // The answer follows the conversation only if he is still at the
+                        // bottom of it: a person reading back through the transcript is not
+                        // pulled away from what he is reading.
+                        if ui.get_chat_follow() {
+                            ui.set_chat_scroll(1_000_000.0);
+                        }
                         // The line belongs under the person's own message: it is their
                         // file that was left out, and it has to stay with the words it
                         // came with rather than with the answer.
