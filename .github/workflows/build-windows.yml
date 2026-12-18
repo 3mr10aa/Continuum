@@ -698,7 +698,7 @@ jobs:
             if ($top -match [regex]::Escape($name)) { throw "the clear left $name in the folder and the app still lists it: $top" }
           }
           foreach ($name in @('voice_models.json','runs','knowledge')) {
-            if ($top -notmatch [regex]::Escape($name)) { throw "the folder the app reports after the clear has no $name: $top" }
+            if ($top -notmatch [regex]::Escape($name)) { throw "the folder the app reports after the clear has no ${name}: $top" }
           }
           "clear: the local data goes, the models, the runs, the lessons and the install stay, and the app starts clean afterwards" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           # Same reason as the storage step: the exit code of this script is the last child's,
@@ -755,7 +755,7 @@ jobs:
             Stop-Process -Id $stub.Id -Force -ErrorAction SilentlyContinue
             throw "the wipe did not stop the engine: the stub process $($stub.Id) was still running 30s later. It printed: $out"
           }
-          if ($code -ne 0) { throw "the wipe exited $code: $out" }
+          if ($code -ne 0) { throw "the wipe exited ${code}: $out" }
           if ($out -notmatch 'STORAGE wipe ok:') { throw "the wipe did not report itself: $out" }
           if ($out -match 'STORAGE wipe refused:') { throw "the wipe refused instead of wiping: $out" }
 
