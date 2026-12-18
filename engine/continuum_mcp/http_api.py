@@ -922,56 +922,13 @@ def _read_session(path) -> dict:
 def _pid_alive(pid) -> bool:
     """Whether a session file's pid still exists.
 
-    On Windows `os.kill(pid, 0)` is NOT a liveness check: it calls
-    TerminateProcess, so asking whether the engine was alive killed it. The
-    question is asked with OpenProcess + GetExitCodeProcess there, and only the
-    POSIX branch uses signal 0.
+    The body lives in `proc.py` now, because the same question was asked a second time in
+    `local_runtime._reclaim` and answered there with `os.kill(pid, 0)` - which on Windows
+    terminates the process it was asked about. One question, one implementation.
     """
-    try:
-        pid = int(pid)
-    except (TypeError, ValueError):
-        return False
-    if pid <= 0:
-        return False
-    if os.name == "nt":
-        import ctypes
-        from ctypes import wintypes
+    from .proc import pid_alive
 
-        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-        STILL_ACTIVE = 259
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
-        if not handle:
-            # Absence of a handle is not absence of a process. A process owned by
-            # another user answers ACCESS_DENIED, which means it is alive and must
-            # not be overwritten; only INVALID_PARAMETER means the pid is gone.
-            ERROR_ACCESS_DENIED = 5
-            denied = ctypes.get_last_error() == ERROR_ACCESS_DENIED
-            if denied:
-                # Said out loud, because this answer protects a live session file:
-                # the process exists under another user and must not be overwritten.
-                import logging
-
-                logging.getLogger("continuum.http").info(
-                    "pid %s answered ACCESS_DENIED: it is alive, its session file is left alone", pid
-                )
-            return denied
-        try:
-            code = wintypes.DWORD()
-            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
-                return False
-            return code.value == STILL_ACTIVE
-        finally:
-            kernel32.CloseHandle(handle)
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    except OSError:
-        return False
-    return True
+    return pid_alive(pid)
 
 
 class ApiServer:

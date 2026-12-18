@@ -478,12 +478,11 @@ class LocalRuntime:
         if not (isinstance(port, int) and pid and model == self.model_id):
             self.state_path.unlink(missing_ok=True)
             return False
-        alive = False
-        try:
-            os.kill(int(pid), 0)
-            alive = True
-        except OSError:
-            alive = False
+        # Not os.kill with signal 0: on Windows that terminates the process it asks about, and
+        # the state file this reads was written by an engine whose pid may be this very process.
+        from ..proc import pid_alive
+
+        alive = pid_alive(pid)
         if alive and self._health(port):
             self._pid, self._port = int(pid), port
             self._base_url = f"http://127.0.0.1:{port}/v1"
