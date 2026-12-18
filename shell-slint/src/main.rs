@@ -1788,8 +1788,8 @@ slint::slint! {
                             // and a person should read that before pressing either one.
                             Text {
                                 text: root.lang == "en"
-                                    ? "Full wipe removes the program's own files: everything in the install folder except the exe that is running, and the data folder with it."
-                                    : "«مسح كامل» بيشيل ملفات البرنامج نفسها: كل حاجة في مجلد التثبيت ما عدا الملف اللي شغّال دلوقتي، ومعاهم مجلد البيانات.";
+                                    ? "Full wipe removes the program's own files: everything in the install folder except the exe that is running, and the data folder with it - which includes the downloaded models, English and Metro, so they would have to be downloaded again."
+                                    : "«مسح كامل» بيشيل ملفات البرنامج نفسها: كل حاجة في مجلد التثبيت ما عدا الملف اللي شغّال دلوقتي، ومعاهم مجلد البيانات. يعني الموديلات اللي اتنزّلت (موديل الإنجليزي وموديل المترو) هتتمسح كمان وهتحتاج تنزّلها تاني.";
                                 color: ink-muted; font-size: 10px;
                                 horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
                             }
@@ -8241,17 +8241,33 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 return;
             }
+            // Continuum.bat, not Continuum.exe: the installer has never shipped a Continuum.exe,
+            // so the pill's Start looked for a file that does not exist in any install and drew
+            // «مفيش مشغّل جنب البرنامج» every time. Continuum.bat is what the shortcut runs and
+            // what launcher.ps1 sits behind, so it is the same path a person's double-click takes.
             let launcher = std::env::current_exe().ok()
                 .and_then(|e| e.parent().map(|p| p.to_path_buf()))
                 .and_then(|p| p.parent().map(|p| p.to_path_buf()))
-                .map(|p| p.join("Continuum.exe"));
+                .map(|p| p.join("Continuum.bat"));
             match launcher {
                 Some(path) if path.exists() => {
                     // The pending state is set before the launcher exists, so nothing can spawn a
                     // second one - not a re-entrant press, not anything that runs between the two.
                     starting.store(true, std::sync::atomic::Ordering::Relaxed);
                     ui.set_engine_starting(true);
-                    match std::process::Command::new(&path).spawn() {
+                    // A .bat is not an executable: CreateProcess cannot start one, so it goes
+                    // through cmd. Everything else is spawned directly.
+                    let mut command = if path.extension()
+                        .map(|e| e.eq_ignore_ascii_case("bat") || e.eq_ignore_ascii_case("cmd"))
+                        .unwrap_or(false)
+                    {
+                        let mut c = std::process::Command::new("cmd");
+                        c.arg("/C").arg(&path);
+                        c
+                    } else {
+                        std::process::Command::new(&path)
+                    };
+                    match command.spawn() {
                         Ok(_) => {
                             ui.set_engine_state_line(tr("بيبدأ المحرّك…", "starting the engine…").into());
                             // The wait is bounded: a launcher that never brings an engine up must
@@ -8295,6 +8311,34 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+    // A press of the pill, through the callback the button calls, and the line the pill draws
+    // afterwards. This is the proof that the launcher path works without the shortcut: the same
+    // spawn, the same refresh, the same state line, and it exits non-zero if the engine never
+    // reaches running.
+    #[cfg(feature = "frames")]
+    if std::env::var("PROTO_ENGINE_PRESS").is_ok() {
+        ui.invoke_engine_toggle();
+        let ui_weak = ui.as_weak();
+        let ticks = std::rc::Rc::new(std::cell::Cell::new(0i32));
+        let timer = slint::Timer::default();
+        let timer_in = timer.clone();
+        timer_in.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(500), move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            ticks.set(ticks.get() + 1);
+            let line = ui.get_engine_state_line().to_string();
+            println!("ENGINE PRESS {}: up={} starting={} line={line}",
+                     ticks.get(), ui.get_engine_up(), ui.get_engine_starting());
+            if ui.get_engine_up() {
+                println!("ENGINE PRESS DONE: up=true line={line}");
+                std::process::exit(0);
+            }
+            if ticks.get() >= 60 {
+                println!("ENGINE PRESS DONE: up=false line={line}");
+                std::process::exit(1);
+            }
+        });
+        std::mem::forget(timer);
+    }
     {
         // One stored value, written where the mic path reads it. The card shows what the file
         // says rather than what was pressed, so the two cannot disagree after a restart.
