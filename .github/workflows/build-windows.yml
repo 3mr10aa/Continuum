@@ -2388,16 +2388,21 @@ jobs:
           # and never returns, and the step hangs instead of failing.
           $env:PROTO_SELFTEST = '1'
           $env:PROTO_WIPE = '1'
+          # The product writes the result list, in its own language: a header typed into this
+          # script would be English inside an Arabic card, and that is exactly what the first
+          # pair of pictures showed.
+          $resultFile = Join-Path $env:RUNNER_TEMP 'wipe-result.txt'
+          $env:PROTO_WIPE_RESULT_FILE = $resultFile
           $wipeOut = (& $exe 2>&1 | Out-String)
           Remove-Item Env:PROTO_WIPE -ErrorAction SilentlyContinue
+          Remove-Item Env:PROTO_WIPE_RESULT_FILE -ErrorAction SilentlyContinue
           Remove-Item Env:PROTO_SELFTEST -ErrorAction SilentlyContinue
           $removed = @($wipeOut -split "`n" | Where-Object { $_ -match 'WIPE removed: ' } | ForEach-Object { $_ -replace '.*WIPE removed: ', '' })
           $left = @($wipeOut -split "`n" | Where-Object { $_ -match 'WIPE left: ' } | ForEach-Object { $_ -replace '.*WIPE left: ', '' })
           Write-Host ("wipe for the picture: {0} removed, {1} left" -f $removed.Count, $left.Count)
           if ($removed.Count -eq 0) { throw "the wipe for the picture removed nothing, so the second frame would be a lie: $wipeOut" }
-          $resultFile = Join-Path $env:RUNNER_TEMP 'wipe-result.txt'
-          (@("what the last full wipe removed ($($removed.Count)):") + $removed +
-           @("left behind ($($left.Count)):") + $left) | Set-Content -Path $resultFile -Encoding utf8NoBOM
+          if (-not (Test-Path $resultFile)) { throw "the wipe wrote no result list, so the second frame has nothing to show: $wipeOut" }
+          Write-Host ("result list: {0} lines, written by the product" -f (@(Get-Content $resultFile).Count))
           $env:PROTO_STORAGE_LIST_FILE = $resultFile
           Shoot 'storage-list-after.png'
           "storage frames: the card with the wipe armed and its list open, before and after a real wipe" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8

@@ -8062,7 +8062,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let text = match last {
                 Some((removed, kept)) => {
                     let mut lines: Vec<String> = Vec::new();
-                    lines.push(trf(format!("اللي اتمسح في آخر مسح كامل ({}):", removed.len()),
+                    lines.push(trf(format!("اللي آخر مسح كامل شاله ({}):", removed.len()),
                                     format!("what the last full wipe removed ({}):", removed.len())).to_string());
                     lines.extend(removed);
                     if !kept.is_empty() {
@@ -8075,7 +8075,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 None => {
                     let plan = wipe_plan();
                     let mut lines: Vec<String> = vec![
-                        trf(format!("اللي «مسح كامل» هيشيله دلوقتي ({}):", plan.len()),
+                        trf(format!("اللي المسح الكامل هيشيله دلوقتي ({}):", plan.len()),
                             format!("what a full wipe would remove now ({}):", plan.len())).to_string()];
                     lines.extend(plan);
                     lines.join("\n")
@@ -8128,7 +8128,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     let (bytes, files, entries) = storage_scan(&dir);
                     ui.set_storage_path(dir.to_string_lossy().to_string().into());
                     ui.set_storage_size(trf(
-                        format!("{} ملف · {}", files, human_bytes(bytes)),
+                        format!("{} ملف · {}", files, human_bytes_ar(bytes)),
                         format!("{files} file(s) · {}", human_bytes(bytes))).into());
                     ui.set_storage_facts(entries.into());
                     ui.set_storage_status("".into());
@@ -8540,7 +8540,7 @@ fn main() -> Result<(), slint::PlatformError> {
     if std::env::var("PROTO_STORAGE_LIST").is_ok() {
         let plan = wipe_plan();
         let mut lines: Vec<String> = vec![
-            trf(format!("اللي «مسح كامل» هيشيله دلوقتي ({}):", plan.len()),
+            trf(format!("اللي المسح الكامل هيشيله دلوقتي ({}):", plan.len()),
                 format!("what a full wipe would remove now ({}):", plan.len())).to_string()];
         lines.extend(plan);
         ui.set_storage_status(lines.join("\n").into());
@@ -10803,6 +10803,23 @@ fn storage_wipe(confirmed: bool) -> Result<String, String> {
     if let Ok(mut slot) = LAST_WIPE_RESULT.lock() {
         *slot = Some((removed.clone(), kept.clone()));
     }
+    // The same list the card offers, written where a harness can show it again. The result of a
+    // wipe lives in the memory of the process that performed it, and the window that shows the
+    // result afterwards is a different process - so the picture of "after a wipe" needs the
+    // product's own words in a file, not a header somebody typed into a script.
+    #[cfg(feature = "frames")]
+    if let Ok(path) = std::env::var("PROTO_WIPE_RESULT_FILE") {
+        let mut lines: Vec<String> = Vec::new();
+        lines.push(trf(format!("اللي آخر مسح كامل شاله ({}):", removed.len()),
+                        format!("what the last full wipe removed ({}):", removed.len())).to_string());
+        lines.extend(removed.iter().cloned());
+        if !kept.is_empty() {
+            lines.push(trf(format!("وفضل ({}):", kept.len()),
+                           format!("left behind ({}):", kept.len())).to_string());
+            lines.extend(kept.iter().cloned());
+        }
+        let _ = std::fs::write(&path, lines.join("\n"));
+    }
     let engine = match stopped {
         Some(pid) => trf(format!("المحرّك وقف (العملية {pid})"), format!("the engine stopped (process {pid})")),
         None => tr("مفيش محرّك شغّال، فمفيش حاجة اتوقفت", "no engine was running, so nothing was stopped").to_string(),
@@ -10928,6 +10945,17 @@ fn storage_scan(dir: &std::path::Path) -> (u64, usize, String) {
 }
 
 /// Bytes as a person reads them. Two places at most, so a number in a panel stays a number.
+/// The same measurement in Arabic units. "47 B" in a line that reads right to left puts the
+/// unit on the wrong side of its number and looks like a letter that fell off something.
+fn human_bytes_ar(b: u64) -> String {
+    const KB: f64 = 1024.0;
+    let f = b as f64;
+    if f < KB { format!("{b} بايت") }
+    else if f < KB * KB { format!("{:.1} كيلو", f / KB) }
+    else if f < KB * KB * KB { format!("{:.1} ميجا", f / (KB * KB)) }
+    else { format!("{:.2} جيجا", f / (KB * KB * KB)) }
+}
+
 fn human_bytes(b: u64) -> String {
     const KB: f64 = 1024.0;
     let f = b as f64;
