@@ -664,6 +664,9 @@ slint::slint! {
         // control that stops it or starts it.
         in-out property <string> engine-state-line: "";
         in-out property <bool> engine-up: false;
+        // A start is in flight: the button says so and is not pressable, the same shape the
+        // shell uses for any control that is not available right now.
+        in-out property <bool> engine-starting: false;
         callback engine_refresh();
         callback engine_toggle();
         callback settings_revoke(string);
@@ -1116,17 +1119,22 @@ slint::slint! {
                 x: root.is-rtl ? 46px : 12px; y: 0; height: parent.height; vertical-alignment: center;
                 width: self.preferred-width;
                 text: root.engine-state-line;
-                color: root.engine-up ? root.dim : #e0b36a;
+                color: root.engine-up || root.engine-starting ? root.dim : #e0b36a;
                 font-size: 10.5px; horizontal-alignment: root.is-rtl ? right : left;
             }
             Rectangle {
                 x: root.is-rtl ? 6px : parent.width - 40px; y: 5px; width: 34px; height: 20px;
                 border-radius: 10px;
-                background: root.engine-up ? #ffffff22 : accent;
+                // While the engine is starting the face says what is happening and is not pressable:
+                // a button reading «شغل» over a start already in flight reads as a broken button.
+                background: root.engine-starting ? #ffffff14 : (root.engine-up ? #ffffff22 : accent);
                 Text {
                     x: 0; y: 3px; width: parent.width;
-                    text: root.engine-up ? (root.lang == "en" ? "Stop" : "وقف") : (root.lang == "en" ? "Start" : "شغل");
-                    color: root.ink; font-size: 9.5px; horizontal-alignment: center;
+                    text: root.engine-starting
+                        ? (root.lang == "en" ? "starting…" : "بيبدأ…")
+                        : (root.engine-up ? (root.lang == "en" ? "Stop" : "وقف") : (root.lang == "en" ? "Start" : "شغل"));
+                    color: root.engine-starting ? root.dim : root.ink;
+                    font-size: 9.5px; horizontal-alignment: center;
                 }
             }
             eng-area := TouchArea { clicked => { root.engine_toggle(); } }
@@ -7886,6 +7894,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 move |ui, up| {
                     if up {
                         starting.store(false, std::sync::atomic::Ordering::Relaxed);
+                        ui.set_engine_starting(false);
                         ui.set_engine_up(true);
                         ui.set_engine_state_line(tr("المحرّك شغّال", "the engine is running").into());
                         return;
@@ -7893,6 +7902,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     if starting.load(std::sync::atomic::Ordering::Relaxed) {
                         return;   // the launcher is still bringing it up; keep its own line
                     }
+                    ui.set_engine_starting(false);
                     ui.set_engine_up(false);
                     ui.set_engine_state_line(tr("المحرّك واقف", "the engine is stopped").into());
                 });
@@ -7935,6 +7945,7 @@ fn main() -> Result<(), slint::PlatformError> {
             if ui.get_engine_up() {
                 match engine_stop() {
                     Ok(pid) => {
+                        ui.set_engine_starting(false);
                         ui.set_engine_up(false);
                         ui.set_engine_state_line(trf(format!("المحرّك وقف (العملية {pid})"),
                                                      format!("the engine stopped (process {pid})")).into());
@@ -7951,9 +7962,12 @@ fn main() -> Result<(), slint::PlatformError> {
                 .map(|p| p.join("Continuum.exe"));
             match launcher {
                 Some(path) if path.exists() => {
+                    // The pending state is set before the launcher exists, so nothing can spawn a
+                    // second one - not a re-entrant press, not anything that runs between the two.
+                    starting.store(true, std::sync::atomic::Ordering::Relaxed);
+                    ui.set_engine_starting(true);
                     match std::process::Command::new(&path).spawn() {
                         Ok(_) => {
-                            starting.store(true, std::sync::atomic::Ordering::Relaxed);
                             ui.set_engine_state_line(tr("بيبدأ المحرّك…", "starting the engine…").into());
                             // The wait is bounded: a launcher that never brings an engine up must
                             // not leave the button dead for the life of the window.
@@ -7962,6 +7976,9 @@ fn main() -> Result<(), slint::PlatformError> {
                             slint::Timer::single_shot(std::time::Duration::from_secs(20), move || {
                                 if starting_wait.load(std::sync::atomic::Ordering::Relaxed) {
                                     starting_wait.store(false, std::sync::atomic::Ordering::Relaxed);
+                                    if let Some(ui) = ui_weak.upgrade() {
+                                        ui.set_engine_starting(false);
+                                    }
                                     if let Some(ui) = ui_weak.upgrade() {
                                         ui.invoke_engine_refresh();
                                     }
@@ -7976,8 +7993,14 @@ fn main() -> Result<(), slint::PlatformError> {
                                 }
                             });
                         }
-                        Err(e) => ui.set_engine_state_line(trf(
-                            format!("مقدرتش أبدأ المحرّك: {e}"), format!("could not start the engine: {e}")).into()),
+                        Err(e) => {
+                            // Nothing was spawned, so nothing is pending: the button is a Start again.
+                            starting.store(false, std::sync::atomic::Ordering::Relaxed);
+                            ui.set_engine_starting(false);
+                            ui.set_engine_state_line(trf(
+                                format!("مقدرتش أبدأ المحرّك: {e}"),
+                                format!("could not start the engine: {e}")).into());
+                        }
                     }
                 }
                 _ => ui.set_engine_state_line(tr(
