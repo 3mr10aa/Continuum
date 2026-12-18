@@ -3608,11 +3608,18 @@ slint::slint! {
                 }
                 TouchArea { clicked => { root.arena-swap(); } }
             }
+            // The title, and its count. The count is the whole set: pressing it puts the question
+            // to every model the engine lists, not only the four in the row. It is the one place on
+            // the page where the number of models already lives, so it is where the control lives.
             Text {
                 x: root.col-x + root.col-w - 160px; y: 24px; width: 160px;
                 text: (root.lang == "en" ? "Arena" : "الساحة")
                     + (root.arena-count-text == "" ? "" : " · " + root.arena-count-text);
                 color: root.ink; font-size: 15px; horizontal-alignment: root.is-rtl ? right : left;
+            }
+            if root.arena-has-more : TouchArea {
+                x: root.col-x + root.col-w - 160px; y: 20px; width: 160px; height: 28px;
+                clicked => { root.arena-run-all(root.arena-draft); }
             }
 
             // ---- the judge's panel, at the left end of the content ----
@@ -7877,18 +7884,40 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     {
-        // The engine's state, asked of the engine rather than read off a process list.
+        // The engine's state, asked of the engine rather than read off a process list - and asked
+        // off the UI thread, because it is a network call and the window must not wait for it.
         let ui_weak = ui.as_weak();
         ui.on_engine_refresh(move || {
-            let Some(ui) = ui_weak.upgrade() else { return };
-            let up = http_with_timeout("GET", "/v1/health", None, 2).map(|(c, _)| c == 200).unwrap_or(false);
-            ui.set_engine_up(up);
-            ui.set_engine_state_line(if up {
-                tr("المحرّك شغّال", "the engine is running").to_string()
-            } else {
-                tr("المحرّك واقف", "the engine is stopped").to_string()
-            }.into());
+            off(ui_weak.clone(),
+                || http_with_timeout("GET", "/v1/health", None, 2).map(|(c, _)| c == 200).unwrap_or(false),
+                |ui, up| {
+                    ui.set_engine_up(up);
+                    ui.set_engine_state_line(if up {
+                        tr("المحرّك شغّال", "the engine is running").to_string()
+                    } else {
+                        tr("المحرّك واقف", "the engine is stopped").to_string()
+                    }.into());
+                });
         });
+    }
+    {
+        // Nothing pressed is what tells the pill the truth. The launcher starts the engine a
+        // second or two after the press, and an engine can die with nobody touching the app, so
+        // the state is asked again on a light beat while the page that shows it is open, and not
+        // at all while it is not. Four seconds, one probe per beat, on a thread of its own.
+        let ui_weak = ui.as_weak();
+        let beat = std::rc::Rc::new(slint::Timer::default());
+        let beat_in = beat.clone();
+        beat_in.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(4), move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_screen() != 0 {
+                return;
+            }
+            ui.invoke_engine_refresh();
+        });
+        // The timer holds its own clone through this closure, so it lives as long as the window
+        // does; forgetting the handle here is what keeps it from being dropped with the block.
+        std::mem::forget(beat);
     }
     {
         // One press: stop a running engine, or start a stopped one through the launcher,
@@ -7902,6 +7931,8 @@ fn main() -> Result<(), slint::PlatformError> {
                         ui.set_engine_up(false);
                         ui.set_engine_state_line(trf(format!("المحرّك وقف (العملية {pid})"),
                                                      format!("the engine stopped (process {pid})")).into());
+                        // The pill says what the engine says, not what the press said: ask again.
+                        ui.invoke_engine_refresh();
                     }
                     Err(why) => ui.set_engine_state_line(why.into()),
                 }
@@ -7914,7 +7945,17 @@ fn main() -> Result<(), slint::PlatformError> {
             match launcher {
                 Some(path) if path.exists() => {
                     match std::process::Command::new(&path).spawn() {
-                        Ok(_) => ui.set_engine_state_line(tr("بيبدأ المحرّك…", "starting the engine…").into()),
+                        Ok(_) => {
+                            ui.set_engine_state_line(tr("بيبدأ المحرّك…", "starting the engine…").into());
+                            // The launcher needs a moment before the engine answers health, so the
+                            // first look is taken just after it, and the beat keeps looking.
+                            let ui_weak = ui.as_weak();
+                            slint::Timer::single_shot(std::time::Duration::from_millis(1800), move || {
+                                if let Some(ui) = ui_weak.upgrade() {
+                                    ui.invoke_engine_refresh();
+                                }
+                            });
+                        }
                         Err(e) => ui.set_engine_state_line(trf(
                             format!("مقدرتش أبدأ المحرّك: {e}"), format!("could not start the engine: {e}")).into()),
                     }
@@ -9745,7 +9786,10 @@ fn approve_run(run_id: &str) -> (u16, String) {
     match http("POST", &format!("/v1/runs/{run_id}/approve"), Some(&serde_json::json!({}))) {
         Ok((200, Some(v))) => {
             let status = v.get("run").and_then(|r| r.get("status")).and_then(|x| x.as_str()).unwrap_or("");
-            (200, trf(format!("اتنفّذ · الحالة: {status}"), format!("ran · state: {status}")))
+            // The engine's state name is a field name; it goes through the one table that turns
+            // it into words, the same way the arena's own status line does.
+            let (state_ar, state_en) = state_words(status);
+            (200, trf(format!("اتنفّذ · الحالة: {state_ar}"), format!("ran · state: {state_en}")))
         }
         Ok((code, v)) => {
             let msg = v
