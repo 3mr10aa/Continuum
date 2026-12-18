@@ -510,6 +510,10 @@ jobs:
             throw "the stop did not stop: the stub process $($stub.Id) was still running 30s later. The binary printed: $($first.out)"
           }
           if ($first.code -ne 0) { throw "the storage selftest exited $($first.code): $($first.out)" }
+          # The exit code alone is not enough: the selftest printed its result and exited 0 for
+          # every outcome until it was taught otherwise, so the printed line is the fact.
+          if ($first.out -notmatch 'STORAGE move ok:') { throw "the move did not report itself as done: $($first.out)" }
+          if ($first.out -match 'STORAGE move failed:') { throw "the move failed: $($first.out)" }
           $movedMarker = Join-Path $dest 'storage-proof.txt'
           if (-not (Test-Path $movedMarker)) { throw "the move copied nothing: no storage-proof.txt under $dest. The binary printed: $($first.out)" }
           $movedHash = (Get-FileHash $movedMarker -Algorithm SHA256).Hash
@@ -543,6 +547,13 @@ jobs:
           $second = Invoke-Selftest 'stop that cannot happen'
           if ($second.code -eq 0) {
             throw "the binary reported success when the engine pid was already dead - a stop that did not happen must not exit 0. It printed: $($second.out)"
+          }
+          # And it has to say it refused, not merely exit non-zero for some other reason.
+          if ($second.out -match 'STORAGE move ok:') {
+            throw "a move reported success with a dead engine pid: $($second.out)"
+          }
+          if ($second.out -notmatch 'STORAGE move failed:') {
+            throw "the move did not report the refusal that failed it: $($second.out)"
           }
           Write-Host "storage: a stop that could not happen exited $($second.code), which is the honest answer"
           "storage: the Windows stop-and-move path is proved - a real process stopped, the data folder moved byte for byte, the pointer names it, and a stop that cannot happen fails" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
@@ -624,8 +635,11 @@ jobs:
             throw "the clear did not stop the engine: the stub process $($stub.Id) was still running 30s later. The binary printed: $($first.out)"
           }
           if ($first.code -ne 0) { throw "the clear exited $($first.code): $($first.out)" }
-          if ($first.out -notmatch 'STORAGE clear ok') {
+          if ($first.out -notmatch 'STORAGE clear ok:') {
             throw "the clear did not report itself: $($first.out)"
+          }
+          if ($first.out -match 'STORAGE clear refused:') {
+            throw "the clear refused instead of clearing: $($first.out)"
           }
 
           # 3: what has to be gone.

@@ -6064,16 +6064,28 @@ fn main() -> Result<(), slint::PlatformError> {
         if let Some(pid) = engine_pid() {
             println!("STORAGE alive before: {}", pid_alive(pid));
         }
+        // A storage operation this run was asked to perform, and refused, has to reach the
+        // caller and not only the text: this block printed the failure and then exited 0, which
+        // made every exit-code assertion around it unable to fire in one direction and wrong in
+        // the other. Only an operation that was asked for counts here - the rest of this block
+        // is printed information, not an assertion.
+        let mut storage_failed: Option<String> = None;
         if std::env::var("PROTO_CLEAR").is_ok() {
             match storage_clear(true) {
                 Ok(said) => println!("STORAGE clear ok: {said}"),
-                Err(why) => println!("STORAGE clear refused: {why}"),
+                Err(why) => {
+                    println!("STORAGE clear refused: {why}");
+                    storage_failed = Some(format!("clear: {why}"));
+                }
             }
         }
         if let Ok(dest) = std::env::var("PROTO_MOVE_TO") {
             match storage_move(std::path::Path::new(&dest)) {
                 Ok(said) => println!("STORAGE move ok: {said}"),
-                Err(why) => println!("STORAGE move failed: {why}"),
+                Err(why) => {
+                    println!("STORAGE move failed: {why}");
+                    storage_failed = Some(format!("move: {why}"));
+                }
             }
             if let Some(pid) = engine_pid() {
                 println!("STORAGE alive after: {}", pid_alive(pid));
@@ -6123,6 +6135,10 @@ fn main() -> Result<(), slint::PlatformError> {
             ("failed", serde_json::json!({"state":"failed","display":"Qwen3 1.7B","error":"HTTP 404 from the mirror"})),
         ] {
             println!("LOCAL [{name}] {}", local_said(Some(&v)));
+        }
+        if let Some(why) = storage_failed {
+            eprintln!("STORAGE FAILED: {why}");
+            std::process::exit(1);
         }
         return Ok(());
     }
