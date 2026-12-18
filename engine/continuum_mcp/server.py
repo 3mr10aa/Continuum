@@ -69,6 +69,11 @@ def _program_category(name: str) -> str:
 _REGISTRY = None
 
 
+def _count(value) -> int:
+    """How many items a confirmation question is about: a list, a tuple, a dict, or nothing."""
+    return len(value) if isinstance(value, (list, tuple, dict)) else 0
+
+
 def tool_registry():
     """The one tool registry: the MCP server's own, built once.
 
@@ -218,7 +223,7 @@ def create_mcp_server():
             "provider_key_save",
             {"provider": provider},
             [{"id": "provider", "kind": "confirm",
-              "question": "Save a key for {v}? It will not be shown again.".replace("{v}", str(provider))}],
+              "question": f"Save a key for {provider}? It will not be shown again."}],
             ticket=ticket, answers=answers, gate=permissions())
         if blocked is not None:
             return blocked
@@ -267,7 +272,7 @@ def create_mcp_server():
             "model_call",
             {"model": model},
             [{"id": "model", "kind": "confirm",
-              "question": "Call {v}?".replace("{v}", str(model))}],
+              "question": f"Call {model}?"}],
             ticket=ticket, answers=answers, gate=permissions())
         if blocked is not None:
             return blocked
@@ -301,7 +306,7 @@ def create_mcp_server():
             "panel_run",
             {"models": models},
             [{"id": "models", "kind": "confirm",
-              "question": "Run {v} models on this prompt?".replace("{v}", str(len(models) if isinstance(models, (list, tuple, dict)) else 0))}],
+              "question": f"Run {_count(models)} models on this prompt?"}],
             ticket=ticket, answers=answers, gate=permissions())
         if blocked is not None:
             return blocked
@@ -314,7 +319,7 @@ def create_mcp_server():
             "panel_discuss",
             {"models": models},
             [{"id": "models", "kind": "confirm",
-              "question": "Run a debate across {v} models?".replace("{v}", str(len(models) if isinstance(models, (list, tuple, dict)) else 0))}],
+              "question": f"Run a debate across {_count(models)} models?"}],
             ticket=ticket, answers=answers, gate=permissions())
         if blocked is not None:
             return blocked
@@ -332,7 +337,7 @@ def create_mcp_server():
             "arena_run",
             {"models": models},
             [{"id": "models", "kind": "confirm",
-              "question": "Run a blinded arena across {v} models?".replace("{v}", str(len(models) if isinstance(models, (list, tuple, dict)) else 0))}],
+              "question": f"Run a blinded arena across {_count(models)} models?"}],
             ticket=ticket, answers=answers, gate=permissions())
         if blocked is not None:
             return blocked
@@ -361,7 +366,7 @@ def create_mcp_server():
             "models_refresh",
             {"provider": provider},
             [{"id": "provider", "kind": "confirm",
-              "question": "Refresh the model catalogue for {v} from the provider?".replace("{v}", str(provider))}],
+              "question": f"Refresh the model catalogue for {provider} from the provider?"}],
             ticket=ticket, answers=answers, gate=permissions())
         if blocked is not None:
             return blocked
@@ -383,7 +388,7 @@ def create_mcp_server():
             "chain_run",
             {"models": models},
             [{"id": "models", "kind": "confirm",
-              "question": "Run the chain across {v} models, rotating on failure?".replace("{v}", str(len(models) if isinstance(models, (list, tuple, dict)) else 0))}],
+              "question": f"Run the chain across {_count(models)} models, rotating on failure?"}],
             ticket=ticket, answers=answers, gate=permissions())
         if blocked is not None:
             return blocked
@@ -550,7 +555,7 @@ def create_mcp_server():
             "agent_run",
             {"task": task},
             [{"id": "task", "kind": "confirm",
-              "question": "Let the agent work toward {v}?".replace("{v}", str(task)[:120])}],
+              "question": f"Let the agent work toward {str(task)[:120]}?"}],
             ticket=ticket, answers=answers, gate=permissions())
         if blocked is not None:
             return blocked
@@ -600,7 +605,7 @@ def create_mcp_server():
             "agent_execute_plan",
             {"calls": calls},
             [{"id": "calls", "kind": "confirm",
-              "question": "Execute this plan of {n} steps?".replace("{v}", str(len(calls) if isinstance(calls, (list, tuple, dict)) else 0))}],
+              "question": f"Execute this plan of {_count(calls)} steps?"}],
             ticket=ticket, answers=answers, gate=permissions())
         if blocked is not None:
             return blocked
