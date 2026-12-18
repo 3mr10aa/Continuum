@@ -110,3 +110,40 @@ jobs:
             if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
             if (Test-Path $log) { Get-Content $log | Where-Object { $_ -match 'load time|encode time|decode time|total time' } | ForEach-Object { Write-Host $_; "$_" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 } }
           }
+
+      - uses: actions/checkout@v4
+
+      - name: The prompt's effect on the English clip - the same clip twice, with it and without
+        shell: pwsh
+        # The verifier's hypothesis, measured rather than argued: a term list handed to whisper as an
+        # initial prompt could push the English transcript around, and a check that only asks whether
+        # the expected phrase appears would never notice. Same clip, same model, the same flags the
+        # app uses (-nt -np), one run with the prompt the engine builds now and one with none.
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = $env:RUNNER_TEMP
+          $m = Join-Path $root 'ggml-tiny.en-q4_0.bin'
+          if (-not (Test-Path $m)) {
+            Invoke-WebRequest -UseBasicParsing -Uri 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en-q4_0.bin' -OutFile $m
+          }
+          Write-Host ("model: {0} bytes" -f (Get-Item $m).Length)
+          $cli = Join-Path $env:BIN 'whisper-cli.exe'
+          $repo = (Get-Location).Path
+          $prompt = ((& python -c "import sys; sys.path.insert(0, r'$repo\engine'); from continuum_mcp import terms; sys.stdout.write(terms.transcription_prompt())") -join '')
+          Write-Host ("prompt: {0} characters" -f $prompt.Length)
+          Write-Host "prompt text: $prompt"
+          $withPrompt = Join-Path $root 'with-prompt'
+          $noPrompt = Join-Path $root 'no-prompt'
+          & $cli -m $m -f $env:CLIP -l en -nt -np -p $prompt -otxt -of $withPrompt 2>&1 | Out-Null
+          & $cli -m $m -f $env:CLIP -l en -nt -np -otxt -of $noPrompt 2>&1 | Out-Null
+          $a = (Get-Content "$withPrompt.txt" -Raw).Trim()
+          $b = (Get-Content "$noPrompt.txt" -Raw).Trim()
+          Write-Host "WITH PROMPT: $a"
+          Write-Host "WITHOUT:     $b"
+          "with prompt ($($prompt.Length) chars): $a" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          "without prompt: $b" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          $aFile = Join-Path $root 'with.txt'
+          $bFile = Join-Path $root 'without.txt'
+          Set-Content -Path $aFile -Value $a -Encoding utf8NoBOM
+          Set-Content -Path $bFile -Value $b -Encoding utf8NoBOM
+          & python (Join-Path $repo 'engine/scripts/word_diff.py') $aFile $bFile 2>&1 | ForEach-Object { Write-Host $_; "$_" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
