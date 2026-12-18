@@ -4433,7 +4433,15 @@ fn filter_models(needle: &str, band: i32) -> Vec<ModelRow> {
 fn refresh_key_models(ui: &AppWindow) {
     let band = ui.get_key_band();
     let needle = ui.get_key_model_filter().to_lowercase();
-    let shown = filter_models(&needle, band);
+    let mut shown = filter_models(&needle, band);
+    // The rows in the store carry the tick they were built with; the ticks file is what a press
+    // changes. Reading it here is what makes the count, the master tick and every row agree with
+    // the file the press just wrote. Without it the press lands and the file changes while the
+    // page keeps drawing the old flags - a control that answers the mouse and looks dead, which
+    // is worse than a dead one: the person presses twice and then stops trusting the page.
+    for row in &mut shown {
+        row.ticked = is_ticked(row.provider.as_str(), row.model.as_str());
+    }
     let axis = shown.iter().map(|r| r.axis.to_string()).find(|a| !a.is_empty()).unwrap_or_default();
     let unknown = shown.iter().filter(|r| r.axis == "param" && r.band == 4).count();
     let ticked = shown.iter().filter(|r| r.ticked).count();
