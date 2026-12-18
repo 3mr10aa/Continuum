@@ -502,18 +502,18 @@ jobs:
           if (-not (Test-Path $movedMarker)) { throw "the move copied nothing: no storage-proof.txt under $dest. The binary printed: $($first.out)" }
           $movedHash = (Get-FileHash $movedMarker -Algorithm SHA256).Hash
           if ($movedHash -ne $markerHash) { throw "the moved copy is not byte-identical: $movedHash vs $markerHash" }
-          # The pointer that makes the move survive a restart. Its name is the shell lane's, so
-          # this asserts the property rather than the name: a file in the install root, outside
-          # the data folder, whose content is the new folder.
-          $pointer = @(Get-ChildItem $app -File -Force | Where-Object {
-            (Get-Content $_.FullName -Raw -ErrorAction SilentlyContinue) -and
-            ((Get-Content $_.FullName -Raw).Trim() -eq $dest)
-          })
-          if ($pointer.Count -eq 0) {
+          # The pointer that makes the move survive a restart, by its real name now: data-path.txt
+          # beside the install, first line the new folder. That is the file the launcher reads to
+          # decide where data lives, so this asserts the contract between the two of them rather
+          # than the existence of some file.
+          $pointer = Join-Path $app 'data-path.txt'
+          if (-not (Test-Path -Path $pointer -PathType Leaf)) {
             $files = @(Get-ChildItem $app -File -Force | ForEach-Object { $_.Name }) -join ', '
-            throw "no pointer file beside the install names the new data folder $dest; the install root holds: $files. The binary printed: $($first.out)"
+            throw "the move wrote no data-path.txt beside the install; the install root holds: $files. The binary printed: $($first.out)"
           }
-          Write-Host ("storage: stopped pid {0}, moved the data folder to {1}, pointer {2}" -f $stub.Id, $dest, $pointer[0].Name)
+          $named = (Get-Content -Path $pointer -TotalCount 1).Trim()
+          if ($named -ne $dest) { throw "data-path.txt names '$named', not the folder the data was moved to, $dest" }
+          Write-Host ("storage: stopped pid {0}, moved the data folder to {1}, data-path.txt names it" -f $stub.Id, $dest)
 
           # 5: a stop that did not happen must not be reported as a stop. The pid is one that has
           # already exited, so nothing can be stopped, and a success here would be the lie this
