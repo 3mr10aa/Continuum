@@ -463,6 +463,31 @@ def next_model(app, model: dict, *, tried: set | None = None,
             "why": "the previous model id was refused by the provider"}
 
 
+def listed_models_within(app, provider: str, budget: float = 2.0) -> list:
+    """The provider's list, but never longer than `budget` seconds of waiting.
+
+    `provider_models` is cached for five minutes, so the usual call is a dictionary lookup. A
+    cold cache is the case that hurt: the fetch sits in front of a request a person is waiting
+    on, with the provider's own timeout, and an unreachable provider spends all of it. Here the
+    fetch gets `budget` seconds and no more; past that the caller is told to name a model, which
+    is a sentence a person can act on, instead of a request that hangs.
+    """
+    import threading
+    box = {}
+
+    def work():
+        try:
+            box["out"] = app.provider_models(provider)
+        except Exception:   # noqa: BLE001 - a fetch that fails is an empty list, said below
+            box["out"] = {}
+
+    thread = threading.Thread(target=work, name=f"models-{provider}", daemon=True)
+    thread.start()
+    thread.join(budget)
+    rows = (box.get("out") or {}).get("models") or []
+    return [row.get("id") for row in rows if isinstance(row, dict) and row.get("id")]
+
+
 def hub_decision(app, question: str, *, budget: float | None = None) -> dict:
     """What the hub contributed to this answer, and which of the five states it is in.
 
@@ -1456,12 +1481,15 @@ class ApiServer:
                             # used to take the first id the provider listed, which is not
                             # the same thing as the one that works.
                             provider = m.get("provider") or ""
-                            # The cached catalogue, never a live call: a provider that is slow
-                            # or unreachable used to hold this request for its 20-second
-                            # timeout, inside the handler, for a card the person can fill in.
-                            # No cache is a 409 that says which model to name.
+                            # The cached catalogue first, which is a dictionary lookup. A cold
+                            # cache used to put the provider's own 20-second timeout in front of
+                            # this request; now the fetch gets a short budget and no more, and a
+                            # list that does not arrive in time is a 409 that says which model to
+                            # name - a sentence a person can act on.
                             listed = list(((app.catalog or {}).get(provider) or {})
                                           .get("live_models") or [])
+                            if not listed:
+                                listed = listed_models_within(app, provider)
                             pick = next_model(app,
                                               {"provider": provider,
                                                "model": "",

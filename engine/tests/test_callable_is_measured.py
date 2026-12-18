@@ -44,6 +44,15 @@ class FakeRunLog:
     def read(self, limit=50):
         return self.rows[:limit]
 
+    def answered_providers(self):
+        """The same question the real log answers, asked of these rows.
+
+        `provider_rows()` reads this instead of the rows themselves, so a fake without it is a
+        fake of the old interface - which is how six tests here stopped exercising the rule.
+        """
+        return {row.get("provider") for row in self.rows
+                if row.get("event") == "model_call" and row.get("answered") is True}
+
 
 class FakeCollector:
     def record(self, *_a, **_k):

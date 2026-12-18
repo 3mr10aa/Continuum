@@ -3,8 +3,9 @@
 A card that named no model was filled by asking the provider for its live list - inside the
 request, with the provider's 20-second timeout in front of it. A slow provider held the shell's
 request open for a card the person can fill in, and an unreachable one held it for the timeout
-before answering at all. The cached catalogue is the source now, and no cache is a 409 that says
-which model to name.
+before answering at all. The cached catalogue is the source now; a cold cache gets a short
+budget and no more, and a list that does not arrive in time is a 409 that says which model to
+name.
 """
 from __future__ import annotations
 
@@ -65,16 +66,44 @@ class RunsRouteTests(unittest.TestCase):
         conn.close()
         return response.status, payload
 
-    def test_an_automatic_card_never_calls_the_provider(self):
-        def refuse(_provider):
-            raise AssertionError("the handler called the provider to fill a card")
+    def test_a_card_with_no_cache_and_a_silent_provider_does_not_wait_for_it(self):
+        """The provider's own timeout must not become the request's.
 
-        self.app.provider_models = refuse
+        The fetch is real work and worth trying - a warm cache is a lookup and a fast provider
+        answers at once - but a provider that never answers must not hold the person's request.
+        Twenty seconds is what it used to cost; the budget is two.
+        """
+        import time
+
+        def silent(_provider):
+            time.sleep(20)
+            return {"models": []}
+
+        self.app.provider_models = silent
         self.app.catalog = {}
+        started = time.time()
         code, body = self.post("/v1/runs", {"request": "x",
                                             "models": [{"provider": "groq", "model": ""}]})
+        elapsed = time.time() - started
         self.assertEqual(code, 409, body)
         self.assertEqual(body["error"]["code"], "no_auto_model")
+        self.assertLess(elapsed, 8.0, f"the handler waited {elapsed:.1f}s for the provider")
+
+    def test_a_card_is_filled_when_the_provider_answers_inside_the_budget(self):
+        def listed(_provider):
+            return {"ok": True, "models": [{"id": "first-listed"}, {"id": "second-listed"}]}
+
+        self.app.provider_models = listed
+        self.app.catalog = {}
+        code, body = self.post("/v1/runs", {"request": "x",
+                                            "models": [{"name": "a", "provider": "groq",
+                                                        "base_url": "https://api.example/v1",
+                                                        "model": ""}]})
+        self.assertEqual(code, 200, body)
+        # The run record is where the resolved id lands: the card's own name stays "a".
+        rows = self.app.run_log.read(limit=50)
+        record = json.loads(Path(rows[0]["file"]).read_text(encoding="utf-8"))
+        self.assertEqual(record["results"][0]["model_id"], "first-listed")
 
     def test_a_card_is_filled_from_the_cached_catalogue(self):
         self.app.catalog = {"groq": {"live_models": ["llama-3.1-8b"]}}
