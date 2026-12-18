@@ -347,8 +347,10 @@ class IfcIn(unittest.TestCase):
     def setUp(self):
         try:
             import ifcopenshell  # noqa: F401
-        except ImportError:
-            self.skipTest("ifcopenshell is not installed")
+        except ImportError as exc:
+            # ifcopenshell is in the lock and in the payload, so a missing one is a broken build
+            # and not a reason to skip. A skip here certified nothing and hid a dead feature.
+            self.fail(f"ifcopenshell does not import, and this build ships it: {exc}")
 
     def test_our_own_ifc_comes_back_as_the_same_building(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -442,8 +444,10 @@ class IfcRepresentations(unittest.TestCase):
     def setUp(self):
         try:
             import ifcopenshell  # noqa: F401
-        except ImportError:
-            self.skipTest("ifcopenshell is not installed")
+        except ImportError as exc:
+            # ifcopenshell is in the lock and in the payload, so a missing one is a broken build
+            # and not a reason to skip. A skip here certified nothing and hid a dead feature.
+            self.fail(f"ifcopenshell does not import, and this build ships it: {exc}")
 
     def test_each_kind_is_read_or_named(self):
         with tempfile.TemporaryDirectory() as tmp:
