@@ -122,9 +122,17 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $root = $env:RUNNER_TEMP
-          $m = Join-Path $root 'ggml-tiny.en-q4_0.bin'
+          # The model the payload actually ships, from the bundle release by its tag through the
+          # list: /releases/tags/ answers 404 for a draft, and that bundle is a draft.
+          $m = Join-Path $root 'tiny.en-q4_0.bin'
           if (-not (Test-Path $m)) {
-            Invoke-WebRequest -UseBasicParsing -Uri 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en-q4_0.bin' -OutFile $m
+            $hdr = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+            $rels = Invoke-RestMethod -Headers $hdr -Uri 'https://api.github.com/repos/3mr10aa/Continuum/releases?per_page=100'
+            $rel = $rels | Where-Object { $_.tag_name -eq 'voice-bundle-0.4.2' } | Select-Object -First 1
+            if (-not $rel) { throw 'the voice bundle release voice-bundle-0.4.2 is not visible to this token' }
+            $asset = $rel.assets | Where-Object { $_.name -eq 'tiny.en-q4_0.bin' } | Select-Object -First 1
+            if (-not $asset) { throw 'the voice bundle has no tiny.en-q4_0.bin' }
+            Invoke-WebRequest -Uri $asset.url -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' } -OutFile $m -UseBasicParsing
           }
           Write-Host ("model: {0} bytes" -f (Get-Item $m).Length)
           $cli = Join-Path $env:BIN 'whisper-cli.exe'
