@@ -1,6 +1,6 @@
 [package]
 name = "continuum-ui"
-version = "0.4.2"
+version = "0.4.3"
 edition = "2021"
 
 [features]
@@ -11,7 +11,7 @@ edition = "2021"
 # without a mouse. A release build without this feature carries none of that code, so no
 # environment variable can put a demo on a person's page or a message in their transcript.
 # The frame job builds with `--features frames`.
-frames = []
+frames = ["slint/unstable-fontique-012"]
 
 [dependencies]
 slint = "1"

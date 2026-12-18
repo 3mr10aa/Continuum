@@ -253,6 +253,14 @@ slint::slint! {
         model: string,
         base: string,
         kind: string,
+        // The size axis this row's band belongs to, and where it sits on it: "gb" for a local
+        // tier's bytes on disk, "param" for a hosted model's parameter count. 9 means the row
+        // has no size at all - the two fixed entries and the keyless chain.
+        axis: string,
+        band: int,
+        // Whether this model is offered in the chat and the arena. Everything is on until a
+        // person unticks it, so an install that never opened this page behaves as before.
+        ticked: bool,
     }
 
     export struct LogRow {
@@ -336,7 +344,9 @@ slint::slint! {
         // edit: a pencil, its tip at the bottom left
         commands: kind == 0 ? "M9 3 H19 A2 2 0 0 1 21 5 V15 A2 2 0 0 1 19 17 H9 A2 2 0 0 1 7 15 V5 A2 2 0 0 1 9 3 Z M5 7 V19 A2 2 0 0 0 7 21 H17"
             : kind == 1 ? "M16 5.07 A8 8 0 1 1 12 4 M12 4 L8.5 7.5 M12 4 L12 7.5"
-            : "M4 20 L4.8 16.2 L16.4 4.6 H19.4 V7.6 L7.8 19.2 Z M15 6 L18 9";
+            : kind == 2 ? "M4 20 L4.8 16.2 L16.4 4.6 H19.4 V7.6 L7.8 19.2 Z M15 6 L18 9"
+            : kind == 3 ? "M12 15 V3 M8 7 L12 3 L16 7 M5 13 V19 A2 2 0 0 0 7 21 H17 A2 2 0 0 0 19 19 V13"
+            : "M4 12.5 L9.5 18 L20 6";
     }
 
     // ---- النواة: the model page ----
@@ -543,6 +553,24 @@ slint::slint! {
         // provider's own catalogue read through the engine.
         in-out property <string> key-filter;
         in property <[ModelRow]> key-models;
+        // Which size band the list is filtered to: -1 is all of them. The axis is the
+        // quantity the band means - bytes for a local tier, parameters for a hosted model -
+        // and it is printed, because the same band number is a different claim on each.
+        in-out property <int> key-band: -1;
+        in property <string> key-size-axis: "";
+        // How many of the models in this list state no size at all. Visible, because it is
+        // the number that says how much of the list we actually know.
+        in property <string> key-unknown: "";
+        in property <string> key-ticked-note: "";
+        // How many of the provider's models the list is showing, said on the screen rather than
+        // only in the header: "5 من 6" is a fact a person can act on.
+        in property <string> key-shown-note: "";
+        in property <bool> key-all-ticked: true;
+        callback keys_band(int);
+        callback key_tick_model(string, string, bool);
+        callback key_tick_all(bool);
+        // Instrumentation: what the card actually receives when it is pressed.
+        callback card_press(float, float);
         // The popup's own state. One provider at a time: pressing a row fills these and opens
         // it, pressing outside closes it and the row is a row again.
         // Which half of the list is showing: every provider, or the ones with a stored key.
@@ -603,8 +631,34 @@ slint::slint! {
         in property <string> term-status;
         callback terms_add(string);
         callback settings_load();
+        // Where this install keeps its data, how big it is, and what is in it. The shell
+        // resolves the folder itself - the Logs page already reads the engine's own folder
+        // to tail its output - so this needs no route of the engine's to say where the
+        // files are.
+        in property <string> storage-path;
+        in property <string> storage-size;
+        in property <string> storage-facts;
+        in property <string> storage-status;
+        callback storage_load();
+        callback storage_open();
+        // The move and the clear, each one press and each one reported in the section while
+        // it runs and when it stops.
+        callback storage_move();
+        callback storage_clear();
+        // The clear asks twice: the first press arms it and says exactly what will go, the
+        // second does it. Nothing is deleted on a single press.
+        in-out property <bool> clear-armed: false;
+        // Which language the mic asks for. Shown in Settings and nowhere else: he called a
+        // switch beside the mic عك, and the choice belongs where a person looks for settings.
+        in-out property <string> voice-lang: "ar";
+        callback voice_lang_pick(string);
+        // The full wipe: two presses, and the first one names every target before the second
+        // one touches it.
+        callback storage_wipe();
+        in-out property <bool> wipe-armed: false;
         callback settings_revoke(string);
         in-out property <bool> menu-open: false;
+        in-out property <bool> pick-open: false;
         in property <[ModelRow]> model-rows;
         in-out property <string> chosen-label: root.lang == "en" ? "Automatic" : "تلقائي";
         in-out property <string> chosen-provider: "";
@@ -626,7 +680,15 @@ slint::slint! {
         callback msg_copy(string);
         callback msg_retry(int);
         callback msg_edit(int);
+        // The full path of the last export. It is not part of the sentence under the
+        // controls - a path is data, and a sentence made of data is unreadable - but it is
+        // one press away, on the line that names the file.
+        in-out property <string> export-path;
+        callback copy_path();
         callback copy_all();
+        // The whole conversation as one file a person can open without us: the words, then the
+        // pictures, and a line that says how many pictures did not make it in.
+        callback share_all();
         // The files waiting for the next message, and the two ways one arrives: the
         // system dialog behind the + , and a file dropped on the window.
         in-out property <[Chip]> chips;
@@ -698,13 +760,82 @@ slint::slint! {
         callback about_update();
         callback open_link(string);
         callback logs_copy();
-        in property <brush> ink: #ffffff;
-        in property <brush> dim: #ffffff9e;
+        in property <brush> ink: root.light ? #0b0f14 : #ffffff;
+        in property <brush> dim: root.light ? #5a616b : #ffffff9e;
+
+        // ---- the palette: one role per intention, both themes in one place -----------------
+        // The dark value is the one the app has today, so nothing below moves in dark; the
+        // light value holds the same relationship instead of inverting it - the page is the
+        // quietest surface, a card sits above the page, an edge is just visible against the
+        // card it borders, ink is the strongest value on screen. One expression per role
+        // means a page cannot read half a theme: it reads the role or it reads nothing.
+        in property <bool> light: false;
+        in property <brush> page: root.light ? (root.light-veil ? #ffffffc4 : #f7f8fa) : #0a0f16;
+        in property <brush> rail: root.light ? #ffffffef : #0c101696;
+        in property <brush> panel: root.light ? #ffffff : #0c1016a8;
+        in property <brush> fill-rest: root.light ? #00000008 : #ffffff10;
+        in property <brush> fill-hover: root.light ? #00000014 : #ffffff1a;
+        in property <brush> fill-strong: root.light ? #00000022 : #ffffff26;
+        in property <brush> hairline: root.light ? #0000001a : #ffffff1f;
+        in property <brush> hairline-strong: root.light ? #00000026 : #ffffff26;
+        in property <brush> edge-hover: root.light ? #0000003d : #ffffff3d;
+        // Ink, four steps. The light steps are darker as the surface is lighter, and the
+        // floor is ink-muted: 10px text needs 4.5:1 against the card it sits on.
+        in property <brush> ink-strong: root.light ? #0b0f14 : #ffffff;
+        in property <brush> ink-body: root.light ? #2a2f36 : #ffffffd6;
+        in property <brush> ink-dim: root.light ? #5a616b : #ffffff9e;
+        in property <brush> ink-muted: root.light ? #6b7280 : #ffffff73;
+        // A caption is small text, and small text is what decides a theme: in light it takes
+        // the running-text value rather than the quiet one, so the foot line keeps the strength
+        // it has in dark instead of fading to a whisper on a white card.
+        in property <brush> ink-caption: root.light ? #2a2f36 : #ffffff9e;
+        // A control that must look pressable on a light page: a white face with a visible edge,
+        // not a grey capsule on a grey page, which reads as disabled.
+        in property <brush> control-face: root.light ? #ffffff : #ffffff12;
+        // A pill or a button sitting on a card: a shade below the card in both themes.
+        in property <brush> control: root.light ? #f0f1f3 : #0c101680;
+        // Meaning, not decoration: the same three the app already uses, with a light value that
+        // keeps them legible on a white card rather than glowing on it.
+        in property <brush> good: root.light ? #1f7a45 : #8fe3a8;
+        in property <brush> warn: root.light ? #8a5a00 : #ffcf8a;
+        in property <brush> bad: root.light ? #b3261e : #ff8f8f;
+        in property <brush> bad-edge: root.light ? #b3261e99 : #ff8f8f99;
+        // The one control that acts. In dark it was 60% opaque, which measured 16.5 luma
+        // against a 29.1 page and read as an outline rather than a button; in light a
+        // grey circle on a near-white page read as disabled. Both are the same defect.
+        in property <brush> accent: root.light ? #2f5fd0 : #4a7ef0;
+        // A glyph drawn on the accent: white in both themes, because the accent is the
+        // one fill that is never a surface.
+        in property <brush> on-accent: #ffffff;
+        // A thumbnail chip, and the sheet that floats above everything.
+        in property <brush> chip: root.light ? #ffffff : #0c1016cc;
+        in property <brush> sheet: root.light ? #ffffffee : #05070bd9;
+        // The ends and the lit middle of a gradient rule.
+        in property <brush> rule: root.light ? #00000000 : #ffffff00;
+        in property <brush> glow: root.light ? #00000026 : #ffffff66;
+        // A panel on a light page needs an edge to read as a panel: the rail is 254.7 on a
+        // 247.9 page, which separates by 6.8 luma and nothing else.
+        in property <brush> rail-edge: root.light ? #00000026 : #ffffff1f;
+        in property <brush> shadow: root.light ? #0000001f : #00000000;
+        // Whether the light page keeps the blurred picture faintly behind it. Off is a plain
+        // light page; on is a designed look, and it is the owner's to choose.
+        in property <bool> light-veil: false;
+        // Which About hero is drawn: 0 restrained, 1 bolder. One property so both are the same
+        // page and the same frame size, and only the composition differs.
+        in property <int> about-variant: 1;
 
         // system glass behind everything when the platform gives it; the picture
         // is the fallback for a dull desktop, and the switch is one flag
         Image { source: root.bg; x: 0; y: 0; width: parent.width; height: parent.height; }
-        if root.overlay : Rectangle {
+        // In light the blurred picture behind is not the page: a page is a surface, and a
+        // dark photograph under light cards made the title unreadable. The picture stays in
+        // dark, where it is the page.
+        if root.light : Rectangle {
+            x: 0; y: 0; width: parent.width; height: parent.height; background: page;
+        }
+        // The dark veil belongs to the dark theme: drawn over a light page it turned the page
+        // grey and made every white card sit on a disabled-looking screen.
+        if root.overlay && !root.light : Rectangle {
             x: 0; y: 0; width: parent.width; height: parent.height;
             background: @radial-gradient(circle at 720px 400px, #06080c59 0%, #06080c85 45%, #06080cd2 100%);
         }
@@ -720,11 +851,16 @@ slint::slint! {
             x: root.is-rtl ? parent.width - 8px - 184px : 8px; y: 8px;
             width: 184px; height: 519px;
             border-radius: 16px;
-            background: #0c101696;
-            border-width: 1px; border-color: #ffffff1f;
+            background: rail;
+            border-width: 1px; border-color: rail-edge;
+            // The shadow is what makes it a panel rather than a tinted half of the page; in
+            // dark it is zero, so the rail there is the pixel it always was.
+            drop-shadow-blur: root.light ? 22px : 0px;
+            drop-shadow-offset-y: root.light ? 6px : 0px;
+            drop-shadow-color: shadow;
             Rectangle {
                 x: 1px; y: 1px; width: parent.width - 2px; height: 1px;
-                background: @linear-gradient(90deg, #ffffff00 0%, #ffffff73 22%, #ffffff73 78%, #ffffff00 100%);
+                background: @linear-gradient(90deg, rule 0%, glow 22%, glow 78%, rule 100%);
             }
             Text {
                 x: 10px; y: 0px; height: 36px; width: parent.width - 20px;
@@ -735,8 +871,8 @@ slint::slint! {
             // rows as you type, because a field that searches nothing is decoration.
             Rectangle {
                 x: 10px; y: 36px; width: parent.width - 20px; height: 26px;
-                border-radius: 8px; background: #ffffff0f;
-                border-width: 1px; border-color: #ffffff14;
+                border-radius: 8px; background: fill-rest;
+                border-width: 1px; border-color: hairline;
                 TextInput {
                     x: 8px; y: 0px; width: parent.width - 16px; height: 26px;
                     vertical-alignment: center;
@@ -761,7 +897,7 @@ slint::slint! {
                     height: 38px;
                     border-radius: 10px;
                     // every entry here opens a screen; there are no labels left
-                    background: root.screen == tab.screen ? #ffffff1f : transparent;
+                    background: root.screen == tab.screen ? fill-hover : transparent;
                     // The word starts after the mark, on whichever side the mark took. It used
                     // to start at 9px in both directions while the mark was at 9px on the left
                     // in one and on the right in the other, so the mark sat on the first letters
@@ -808,11 +944,11 @@ slint::slint! {
             // a rule, then the account row, the way the old rail ends
             Rectangle {
                 x: 10px; y: parent.height - 32px - 12px - 9px; width: parent.width - 20px; height: 1px;
-                background: #ffffff1f;
+                background: fill-hover;
             }
             Rectangle {
                 x: 10px; y: parent.height - 32px - 12px; width: parent.width - 20px; height: 32px;
-                border-radius: 10px; background: #ffffff0f;
+                border-radius: 10px; background: fill-rest;
                 // The word is local in both languages: it names where the model runs, not a
                 // word to be translated.
                 Text {
@@ -839,11 +975,69 @@ slint::slint! {
             }
         }
 
+        // ---- the list the pill opens ----
+        // Automatic is the first row and not only the word in the pill, and choosing it
+        // clears provider, model and base together, so no stale model survives behind it.
+        // Declared here, after the chat and its composer: in this tree z-order is
+        // declaration order, and a sheet declared before the list it covers eats its presses.
+        if root.pick-open && root.screen == 0 : Rectangle {
+            x: 0; y: 0; width: parent.width; height: parent.height;
+            background: transparent;
+            TouchArea { clicked => { root.pick-open = false; } }
+            Rectangle {
+                x: root.is-rtl ? root.col-x + root.col-w - 340px : root.col-x;
+                y: 62px;
+                width: 340px;
+                height: min(400px, 16px + root.model-rows.length * 46px);
+                border-radius: 14px;
+                background: panel;
+                border-width: 1px; border-color: hairline-strong;
+                Rectangle {
+                    x: 1px; y: 1px; width: parent.width - 2px; height: 1px;
+                    background: @linear-gradient(90deg, rule 0%, glow 22%, glow 78%, rule 100%);
+                }
+                VerticalLayout {
+                    x: 8px; y: 8px; width: parent.width - 16px;
+                    spacing: 0px;
+                    for row in root.model-rows : Rectangle {
+                        height: 46px;
+                        border-radius: 10px;
+                        background: row-area.has-hover ? fill-hover : transparent;
+                        Text {
+                            x: 10px; y: 6px; width: parent.width - 20px; height: 16px;
+                            text: row.label; color: root.ink; font-size: 12px;
+                            horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                        }
+                        Text {
+                            x: 10px; y: 23px; width: parent.width - 20px; height: 14px;
+                            text: row.sub; color: root.dim; font-size: 10px;
+                            horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                        }
+                        // The one in force. Two ticks in a list would be a lie about what
+                        // answers, so the mark follows the stored pick exactly.
+                        if row.kind == root.chosen-kind && row.model == root.chosen-model : Path {
+                            x: root.is-rtl ? parent.width - 24px : 12px; y: 19px;
+                            width: 12px; height: 10px;
+                            viewbox-width: 12; viewbox-height: 10;
+                            stroke: accent; stroke-width: 1.8px; fill: transparent;
+                            commands: "M1 5 L4.5 8.5 L11 1.5";
+                        }
+                        row-area := TouchArea {
+                            clicked => {
+                                root.pick_model(row.label, row.provider, row.model, row.base, row.kind);
+                                root.pick-open = false;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // The picture, enlarged, on its own dimmed sheet. A press anywhere closes it; the
         // sheet is inside the window so it needs no second window and no dialog.
         if root.avatar-open && root.avatar.width > 0 : Rectangle {
             x: 0; y: 0; width: parent.width; height: parent.height;
-            background: #05070bd9;
+            background: sheet;
             animate opacity { duration: 160ms; }
             Image {
                 width: min(parent.width - 160px, 520px);
@@ -859,6 +1053,39 @@ slint::slint! {
         // left edge 24, right edge parent.width - 24 - 176 - 24; equal gaps.
         property <length> col-x: root.is-rtl ? 24px : 200px;
         property <length> col-w: root.width - 176px - 48px;
+
+        // ---- what answers, above the chat ----
+        // He asked for both halves and got neither: automatic is the mode the app already
+        // opens on, and the control that says which one is answering - and lets him pick a
+        // model instead - was gone. It was not lost to a rewrite: `pick_model` and the row
+        // list were both still here, with nothing drawing them, because the button was
+        // removed when automatic became the default and the choice went out with it.
+        // This is that control back, in the same pill as the rest of the shell.
+        Rectangle {
+            visible: root.screen == 0 && !root.menu-open;
+            x: root.is-rtl ? root.col-x + root.col-w - 196px : root.col-x;
+            y: 26px;
+            width: 196px; height: 30px;
+            border-radius: 15px;
+            background: pick-area.has-hover ? fill-hover : control;
+            border-width: 1px; border-color: hairline;
+            // The word is readable without opening anything: it is the whole point of
+            // putting the control above the chat rather than inside a settings page.
+            Text {
+                x: root.is-rtl ? 12px : 30px; y: 0; height: parent.height;
+                vertical-alignment: center;
+                width: parent.width - 44px;
+                text: root.chosen-label; color: root.ink; font-size: 11.5px;
+                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+            }
+            Path {
+                x: root.is-rtl ? 8px : parent.width - 22px; y: 11px; width: 12px; height: 8px;
+                viewbox-width: 12; viewbox-height: 8;
+                stroke: root.dim; stroke-width: 1.3px; fill: transparent;
+                commands: "M1 1 L6 6 L11 1";
+            }
+            pick-area := TouchArea { clicked => { root.pick-open = !root.pick-open; } }
+        }
 
         ScrollView {
             visible: root.screen == 0 && !root.menu-open;
@@ -898,8 +1125,8 @@ slint::slint! {
                                     property <length> side: min(104px,
                                         (470px - 6px * (m.pics.length - 1)) / max(1, m.pics.length));
                                     width: side; height: side;
-                                    border-radius: 10px; background: #0c1016cc;
-                                    border-width: 1px; border-color: #ffffff26;
+                                    border-radius: 10px; background: chip;
+                                    border-width: 1px; border-color: hairline-strong;
                                     if p.thumb.width > 0 : Image {
                                         x: 4px; y: 4px;
                                         width: parent.width - 8px; height: parent.height - 8px - min(22px, parent.height / 4);
@@ -938,7 +1165,7 @@ slint::slint! {
                                 Rectangle {
                                     width: min(470px, body.preferred-width + 28px);
                                     height: max(40px, body.preferred-height + 20px);
-                                    border-radius: 12px; background: #ffffff1f;
+                                    border-radius: 12px; background: fill-hover;
                                     body := Text {
                                         x: 14px; y: 10px; width: min(470px - 28px, self.preferred-width);
                                         text: m.text; color: root.ink; font-size: 13px; wrap: word-wrap;
@@ -951,7 +1178,7 @@ slint::slint! {
                             // the message it belongs to, so scrolling back still shows it.
                             if m.note != "" : Text {
                                 width: 470px;
-                                text: m.note; color: #ffcf8a; font-size: 11px;
+                                text: m.note; color: warn; font-size: 11px;
                                 wrap: word-wrap; horizontal-alignment: root.is-rtl ? right : left;
                             }
                         }
@@ -1035,7 +1262,7 @@ slint::slint! {
                             spacing: 4px;
                             Rectangle {
                                 width: 28px; height: 28px; border-radius: 14px;
-                                background: cp.pressed ? #ffffff26 : (cp.has-hover ? #ffffff1a : transparent);
+                                background: cp.pressed ? fill-strong : (cp.has-hover ? fill-hover : transparent);
                                 animate background { duration: 120ms; }
                                 Glyph {
                                     x: (parent.width - 15px) / 2; y: (parent.height - 15px) / 2;
@@ -1045,7 +1272,7 @@ slint::slint! {
                             }
                             if m.mine : Rectangle {
                                 width: 28px; height: 28px; border-radius: 14px;
-                                background: ed.pressed ? #ffffff26 : (ed.has-hover ? #ffffff1a : transparent);
+                                background: ed.pressed ? fill-strong : (ed.has-hover ? fill-hover : transparent);
                                 animate background { duration: 120ms; }
                                 Glyph {
                                     x: (parent.width - 15px) / 2; y: (parent.height - 15px) / 2;
@@ -1055,7 +1282,7 @@ slint::slint! {
                             }
                             if !m.mine : Rectangle {
                                 width: 28px; height: 28px; border-radius: 14px;
-                                background: rt.pressed ? #ffffff26 : (rt.has-hover ? #ffffff1a : transparent);
+                                background: rt.pressed ? fill-strong : (rt.has-hover ? fill-hover : transparent);
                                 animate background { duration: 120ms; }
                                 Glyph {
                                     x: (parent.width - 15px) / 2; y: (parent.height - 15px) / 2;
@@ -1103,7 +1330,7 @@ slint::slint! {
             Rectangle {
                 x: root.is-rtl ? parent.width - 28px : 0px; y: -2px;
                 width: 28px; height: 28px; border-radius: 14px;
-                background: ca.pressed ? #ffffff26 : (ca.has-hover ? #ffffff1a : transparent);
+                background: ca.pressed ? fill-strong : (ca.has-hover ? fill-hover : transparent);
                 animate background { duration: 120ms; }
                 Glyph {
                     x: (parent.width - 15px) / 2; y: (parent.height - 15px) / 2;
@@ -1111,11 +1338,37 @@ slint::slint! {
                 }
                 ca := TouchArea { clicked => { root.copy_all(); } }
             }
-            if root.copy-note != "" : Text {
-                x: root.is-rtl ? 0px : 36px; y: 0; width: 300px; height: 24px;
-                vertical-alignment: center;
-                text: root.copy-note; color: root.dim; font-size: 10.5px;
-                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+            // Beside it, the export: the same conversation as one file, which is what a person
+            // needs when the words have to leave the app - a bug report, a handover, a backup.
+            Rectangle {
+                x: root.is-rtl ? parent.width - 62px : 34px; y: -2px;
+                width: 28px; height: 28px; border-radius: 14px;
+                background: sa.pressed ? fill-strong : (sa.has-hover ? fill-hover : transparent);
+                animate background { duration: 120ms; }
+                Glyph {
+                    x: (parent.width - 15px) / 2; y: (parent.height - 15px) / 2;
+                    kind: 3; tint: sa.has-hover ? root.ink : root.dim;
+                }
+                sa := TouchArea { clicked => { root.share_all(); } }
+            }
+            // The line that says what happened. It names the folder in a word and the file in
+            // full, never elided: a person told "saved" who cannot read the name of the file has
+            // been told nothing. The full path is not in the sentence; pressing the line copies it.
+            if root.copy-note != "" : Rectangle {
+                x: root.is-rtl ? 0px : 36px; y: 0; width: 470px; height: 24px;
+                background: transparent;
+                Text {
+                    width: parent.width; height: parent.height;
+                    vertical-alignment: center;
+                    text: root.copy-note;
+                    color: na.has-hover && root.export-path != "" ? root.ink : root.dim;
+                    font-size: 10.5px;
+                    horizontal-alignment: root.is-rtl ? right : left;
+                    overflow: elide;
+                }
+                na := TouchArea {
+                    clicked => { if (root.export-path != "") { root.copy_path(); } }
+                }
             }
         }
 
@@ -1134,14 +1387,14 @@ slint::slint! {
             height: min(max(42px, measure.preferred-height + 20px), 108px);
             border-radius: 21px;
             clip: true;
-            background: #0c1016a8;
+            background: panel;
             border-width: 1px;
             // While the microphone is on, the pill carries the accent: the state is visible
             // at the width of the window and not only in a 10px note.
-            border-color: root.mic-on ? #ff8f8f99 : #ffffff26;
+            border-color: root.mic-on ? bad-edge : hairline-strong;
             Rectangle {
                 x: 1px; y: 1px; width: parent.width - 2px; height: 1px;
-                background: @linear-gradient(90deg, #ffffff00 0%, #ffffff66 22%, #ffffff66 78%, #ffffff00 100%);
+                background: @linear-gradient(90deg, rule 0%, glow 22%, glow 78%, rule 100%);
             }
             // The same words, in the same font, at the same width, drawn invisibly: this is
             // what tells the pill how tall to be. A TextInput does not report its own height.
@@ -1171,13 +1424,13 @@ slint::slint! {
                 // A press that shows nothing reads as a press that did not land. The control
                 // lightens under the pointer, darkens while it is held, and the pill's own
                 // border takes the accent the moment recording starts.
-                background: mic-area.pressed ? #ffffff2e : (mic-area.has-hover ? #ffffff17 : transparent);
+                background: mic-area.pressed ? fill-strong : (mic-area.has-hover ? fill-hover : transparent);
                 // A microphone, drawn: the capsule, the cradle, the stem and the base.
                 // What was here before was a stem and a U, which read as a download arrow.
                 Path {
                     x: 5px; y: 4px; width: 14px; height: 16px;
                     viewbox-width: 14; viewbox-height: 16;
-                    stroke: root.mic-on ? #ff8f8f : root.dim; stroke-width: 1.4px; fill: transparent;
+                    stroke: root.mic-on ? bad : root.dim; stroke-width: 1.4px; fill: transparent;
                     commands: "M7 1 A2.5 2.5 0 0 1 9.5 3.5 V8 A2.5 2.5 0 0 1 4.5 8 V3.5 A2.5 2.5 0 0 1 7 1 Z M3 7.5 V8.5 A4 4 0 0 0 11 8.5 V7.5 M7 12.5 V14.2 M4.6 14.2 H9.4";
                 }
                 mic-area := TouchArea { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px; clicked => { root.mic(); } }
@@ -1191,7 +1444,7 @@ slint::slint! {
                 x: root.is-rtl ? parent.width - 96px : 61px; width: 3px; border-radius: 2px;
                 height: 3px + 16px * level-now;
                 y: parent.height - 11px - self.height;
-                background: #ff8f8f;
+                background: bad;
                 animate height { duration: 90ms; }
             }
             Rectangle {
@@ -1199,7 +1452,7 @@ slint::slint! {
                 x: root.is-rtl ? parent.width - 89px : 54px; width: 3px; border-radius: 2px;
                 height: 3px + 10px * level-now;
                 y: parent.height - 11px - self.height;
-                background: #ff8f8f;
+                background: bad;
                 animate height { duration: 90ms; }
             }
             Rectangle {
@@ -1207,7 +1460,7 @@ slint::slint! {
                 x: root.is-rtl ? parent.width - 82px : 47px; width: 3px; border-radius: 2px;
                 height: 3px + 18px * level-now;
                 y: parent.height - 11px - self.height;
-                background: #ff8f8f;
+                background: bad;
                 animate height { duration: 90ms; }
             }
             Rectangle {
@@ -1215,7 +1468,7 @@ slint::slint! {
                 x: root.is-rtl ? parent.width - 75px : 40px; width: 3px; border-radius: 2px;
                 height: 3px + 8px * level-now;
                 y: parent.height - 11px - self.height;
-                background: #ff8f8f;
+                background: bad;
                 animate height { duration: 90ms; }
             }
             // A real field: a real colour, so the caret it draws is visible, and a press
@@ -1266,8 +1519,8 @@ slint::slint! {
             // The same two states the microphone has, and a hit area three pixels larger than
             // the circle on every side: a control that is only exactly as big as it looks is a
             // control that misses when a thumb lands a little wide.
-            background: plus-area.pressed ? #ffffff2e : (plus-area.has-hover ? #ffffff17 : #0c101680);
-            border-width: 1px; border-color: #ffffff1f;
+            background: plus-area.pressed ? fill-strong : (plus-area.has-hover ? fill-hover : #0c101680);
+            border-width: 1px; border-color: hairline;
             Text { x: 0; y: 9px; width: parent.width; text: "＋"; color: root.dim; font-size: 16px; horizontal-alignment: center; }
             // The button that was a picture until now: it opens the system's own file
             // dialog, which is the only way to name a file without typing its path.
@@ -1283,12 +1536,12 @@ slint::slint! {
             y: parent.height - 96px;
             width: 42px; height: 42px;
             border-radius: 21px;
-            background: send-btn.pressed ? #ffffff2e : (send-btn.has-hover ? #ffffff17 : #4a7ef0cc);
-            border-width: 1px; border-color: #ffffff1f;
+            background: send-btn.pressed ? fill-strong : (send-btn.has-hover ? fill-hover : accent);
+            border-width: 1px; border-color: hairline;
             Path {
                 x: 13px; y: 12px; width: 16px; height: 18px;
                 viewbox-width: 14; viewbox-height: 16;
-                stroke: #ffffff; stroke-width: 1.6px; fill: transparent;
+                stroke: on-accent; stroke-width: 1.6px; fill: transparent;
                 commands: root.is-rtl ? "M13 8 H2 M6 3 L1 8 L6 13" : "M1 8 H12 M8 3 L13 8 L8 13";
             }
             send-btn := TouchArea { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px; clicked => { root.send(root.draft); root.draft = ""; } }
@@ -1308,8 +1561,8 @@ slint::slint! {
                     height: 24px;
                     width: 132px;
                     border-radius: 12px;
-                    background: #0c1016a8;
-                    border-width: 1px; border-color: #ffffff26;
+                    background: panel;
+                    border-width: 1px; border-color: hairline-strong;
                     Text {
                         x: 10px; y: 4px; width: parent.width - 34px;
                         text: c.name + " · " + c.size;
@@ -1368,11 +1621,11 @@ slint::slint! {
 
                     // ---- automation: the state the engine recorded, and the one control
                     // that takes authority away. The revoke button and both notes live
-                    // inside the card, so a note that wraps to two lines makes the card
+                    // inside the panel, so a note that wraps to two lines makes the card
                     // taller instead of running over the card below it.
                     Rectangle {
-                        border-radius: 12px; background: #0c1016a8;
-                        border-width: 1px; border-color: #ffffff1f;
+                        border-radius: 12px; background: panel;
+                        border-width: 1px; border-color: hairline;
                         VerticalLayout {
                             padding-left: 12px; padding-right: 12px;
                             padding-top: 10px; padding-bottom: 10px;
@@ -1388,7 +1641,7 @@ slint::slint! {
                                 text: root.auto-words; color: root.dim; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
                             }
                             if root.auto-when != "" : Text {
-                                text: root.auto-when; color: #ffffff7a; font-size: 10px; horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
+                                text: root.auto-when; color: ink-muted; font-size: 10px; horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
                             }
                             if root.auto-note != "" : Text {
                                 text: root.auto-note; color: root.dim; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
@@ -1399,8 +1652,8 @@ slint::slint! {
                                 alignment: end;
                                 Rectangle {
                                     width: 150px; height: 34px;
-                                    border-radius: 17px; background: #ffffff14;
-                                    border-width: 1px; border-color: #ffffff26;
+                                    border-radius: 17px; background: fill-rest;
+                                    border-width: 1px; border-color: hairline-strong;
                                     Text { x: 0; y: 9px; width: parent.width; text: root.lang == "en" ? "Revoke" : "اسحب الإذن"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
                                     TouchArea { clicked => { root.settings_revoke(root.auto-words); } }
                                 }
@@ -1411,11 +1664,153 @@ slint::slint! {
                         }
                     }
 
+                    // ---- storage: where this install's data lives, how big it is, and a
+                    // way to the folder. The move and the clear are not here yet: moving a
+                    // folder the engine has open needs the engine to be told where it went,
+                    // and a clear needs it stopped. What is here is what the shell can read
+                    // and do on its own, and every number is measured on this machine.
+                    Rectangle {
+                        border-radius: 12px; background: panel;
+                        border-width: 1px; border-color: hairline;
+                        VerticalLayout {
+                            padding-left: 12px; padding-right: 12px;
+                            padding-top: 10px; padding-bottom: 10px;
+                            spacing: 6px;
+                            alignment: start;
+                            Text {
+                                text: root.lang == "en" ? "Storage" : "التخزين"; color: root.ink; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left;
+                            }
+                            Text {
+                                text: root.lang == "en" ? "Data folder" : "مكان البيانات";
+                                color: ink-muted; font-size: 10px; horizontal-alignment: root.is-rtl ? right : left;
+                            }
+                            Text {
+                                text: root.storage-path; color: root.ink; font-size: 11px;
+                                horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
+                            }
+                            Text {
+                                text: root.storage-size; color: root.dim; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
+                            }
+                            Text {
+                                text: root.storage-facts; color: root.dim; font-size: 10px; horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
+                            }
+                            HorizontalLayout {
+                                alignment: end;
+                                spacing: 8px;
+                                Rectangle {
+                                    width: 150px; height: 32px;
+                                    border-radius: 16px;
+                                    background: move-folder.pressed ? fill-strong : (move-folder.has-hover ? fill-hover : fill-rest);
+                                    border-width: 1px; border-color: move-folder.has-hover ? edge-hover : hairline-strong;
+                                    Text { x: 0; y: 8px; width: parent.width; text: root.lang == "en" ? "Move data…" : "انقل البيانات…"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
+                                    move-folder := TouchArea { clicked => { root.storage_move(); } }
+                                }
+                                Rectangle {
+                                    width: 150px; height: 32px;
+                                    border-radius: 16px;
+                                    background: open-folder.pressed ? fill-strong : (open-folder.has-hover ? fill-hover : fill-rest);
+                                    border-width: 1px; border-color: open-folder.has-hover ? edge-hover : hairline-strong;
+                                    Text { x: 0; y: 8px; width: parent.width; text: root.lang == "en" ? "Open folder" : "افتح المجلد"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
+                                    open-folder := TouchArea { clicked => { root.storage_open(); } }
+                                }
+                                // The clear, armed by one press and done by the second. The
+                                // label changes between the two, so a person can see which
+                                // press they are on.
+                                Rectangle {
+                                    width: 150px; height: 32px;
+                                    border-radius: 16px;
+                                    background: root.clear-armed
+                                        ? (clear-press.pressed ? #7a2a2a : #5c1f1f)
+                                        : (clear-press.pressed ? fill-strong : (clear-press.has-hover ? fill-hover : fill-rest));
+                                    border-width: 1px;
+                                    border-color: root.clear-armed ? #a34545 : (clear-press.has-hover ? edge-hover : hairline-strong);
+                                    Text {
+                                        x: 0; y: 8px; width: parent.width;
+                                        text: root.clear-armed
+                                            ? (root.lang == "en" ? "Confirm clear" : "أكّد المسح")
+                                            : (root.lang == "en" ? "Clear local…" : "امسح المحلي…");
+                                        color: root.ink; font-size: 11px; horizontal-alignment: center;
+                                    }
+                                    clear-press := TouchArea { clicked => { root.storage_clear(); } }
+                                }
+                            }
+                            // The full wipe sits under the others, quieter than all of them and
+                            // armed by its own first press, because it is the one control that
+                            // can take the whole install away.
+                            HorizontalLayout {
+                                alignment: end;
+                                Rectangle {
+                                    width: 200px; height: 30px;
+                                    border-radius: 15px;
+                                    background: root.wipe-armed
+                                        ? (wipe-press.pressed ? #7a2a2a : #5c1f1f)
+                                        : (wipe-press.pressed ? fill-strong : (wipe-press.has-hover ? fill-hover : transparent));
+                                    border-width: 1px;
+                                    border-color: root.wipe-armed ? #a34545 : (wipe-press.has-hover ? edge-hover : hairline-strong);
+                                    Text {
+                                        x: 0; y: 7px; width: parent.width;
+                                        text: root.wipe-armed
+                                            ? (root.lang == "en" ? "Confirm full wipe" : "أكّد المسح الكامل")
+                                            : (root.lang == "en" ? "Wipe everything…" : "امسح كل حاجة…");
+                                        color: root.ink; font-size: 11px; horizontal-alignment: center;
+                                    }
+                                    wipe-press := TouchArea { clicked => { root.storage_wipe(); } }
+                                }
+                            }
+                            if root.storage-status != "" : Text {
+                                text: root.storage-status; color: root.dim; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    // ---- the language the microphone asks for. One stored value, read by
+                    // the mic path where it used to send "auto"; Arabic by default so a fresh
+                    // install hears his own language without choosing anything.
+                    Rectangle {
+                        border-radius: 12px; background: panel;
+                        border-width: 1px; border-color: hairline;
+                        VerticalLayout {
+                            padding-left: 12px; padding-right: 12px;
+                            padding-top: 10px; padding-bottom: 10px;
+                            spacing: 6px;
+                            alignment: start;
+                            Text {
+                                text: root.lang == "en" ? "Microphone language" : "لغة الميكروفون";
+                                color: root.ink; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left;
+                            }
+                            Text {
+                                text: root.lang == "en"
+                                    ? "What the microphone asks the engine to transcribe as. Arabic unless you choose otherwise."
+                                    : "اللغة اللي الميك بيطلب من المحرّك يكتب بيها. العربي هي الافتراضية إلا لو اخترت غير كده.";
+                                color: root.dim; font-size: 10.5px;
+                                horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
+                            }
+                            HorizontalLayout {
+                                alignment: end;
+                                spacing: 8px;
+                                Rectangle {
+                                    width: 96px; height: 30px; border-radius: 15px;
+                                    background: root.voice-lang == "ar" ? fill-hover : fill-rest;
+                                    border-width: 1px; border-color: root.voice-lang == "ar" ? edge-hover : hairline-strong;
+                                    Text { x: 0; y: 7px; width: parent.width; text: root.lang == "en" ? "Arabic" : "العربية"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
+                                    TouchArea { clicked => { root.voice_lang_pick("ar"); } }
+                                }
+                                Rectangle {
+                                    width: 96px; height: 30px; border-radius: 15px;
+                                    background: root.voice-lang == "en" ? fill-hover : fill-rest;
+                                    border-width: 1px; border-color: root.voice-lang == "en" ? edge-hover : hairline-strong;
+                                    Text { x: 0; y: 7px; width: parent.width; text: "English"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
+                                    TouchArea { clicked => { root.voice_lang_pick("en"); } }
+                                }
+                            }
+                        }
+                    }
+
                     // ---- the local model: one row per tier the engine pins, then the
                     // state line and the stop control for the download the person started.
                     Rectangle {
-                        border-radius: 12px; background: #0c1016a8;
-                        border-width: 1px; border-color: #ffffff1f;
+                        border-radius: 12px; background: panel;
+                        border-width: 1px; border-color: hairline;
                         VerticalLayout {
                             padding-left: 12px; padding-right: 12px;
                             padding-top: 10px; padding-bottom: 10px;
@@ -1452,8 +1847,8 @@ slint::slint! {
                                     Rectangle {
                                         x: root.is-rtl ? parent.width - 52px : 0px; y: 10px; width: 52px; height: 24px;
                                         border-radius: 12px;
-                                        background: t.selected ? #ffffff2e : #0c101680;
-                                        border-width: 1px; border-color: #ffffff33;
+                                        background: t.selected ? fill-hover : #0c101680;
+                                        border-width: 1px; border-color: hairline-strong;
                                         Text {
                                             x: 0; y: 5px; width: parent.width;
                                             text: t.action; color: root.ink; font-size: 10px;
@@ -1473,8 +1868,8 @@ slint::slint! {
                                 // The download the person started is the download the person can stop.
                                 if root.local-busy : Rectangle {
                                     width: 64px; height: 24px;
-                                    border-radius: 12px; background: #0c101680;
-                                    border-width: 1px; border-color: #ffffff33;
+                                    border-radius: 12px; background: control;
+                                    border-width: 1px; border-color: hairline-strong;
                                     Text {
                                         x: 0; y: 5px; width: parent.width;
                                         text: root.lang == "en" ? "Stop" : "أوقف"; color: root.ink; font-size: 10px;
@@ -1489,8 +1884,8 @@ slint::slint! {
                     // ---- the vocabulary: the count the engine reports, the field and the
                     // button that adds one, and the last answer from that route.
                     Rectangle {
-                        border-radius: 12px; background: #0c1016a8;
-                        border-width: 1px; border-color: #ffffff1f;
+                        border-radius: 12px; background: panel;
+                        border-width: 1px; border-color: hairline;
                         VerticalLayout {
                             padding-left: 12px; padding-right: 12px;
                             padding-top: 10px; padding-bottom: 10px;
@@ -1507,8 +1902,8 @@ slint::slint! {
                                 alignment: end;
                                 Rectangle {
                                     width: 200px; height: 30px;
-                                    border-radius: 15px; background: #0c101680;
-                                    border-width: 1px; border-color: #ffffff26;
+                                    border-radius: 15px; background: control;
+                                    border-width: 1px; border-color: hairline-strong;
                                     TextInput {
                                         x: 10px; y: 6px; width: parent.width - 20px; height: 18px;
                                         text <=> root.term-draft;
@@ -1522,8 +1917,8 @@ slint::slint! {
                                 }
                                 Rectangle {
                                     width: 80px; height: 30px;
-                                    border-radius: 15px; background: #ffffff1f;
-                                    border-width: 1px; border-color: #ffffff33;
+                                    border-radius: 15px; background: fill-hover;
+                                    border-width: 1px; border-color: hairline-strong;
                                     Text { x: 0; y: 7px; width: parent.width; text: root.lang == "en" ? "Add" : "أضف"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
                                     TouchArea { clicked => { root.terms_add(root.term-draft); } }
                                 }
@@ -1540,8 +1935,8 @@ slint::slint! {
                     // shell's own key so the other interface cannot leave it in the wrong
                     // language.
                     Rectangle {
-                        border-radius: 12px; background: #0c1016a8;
-                        border-width: 1px; border-color: #ffffff1f;
+                        border-radius: 12px; background: panel;
+                        border-width: 1px; border-color: hairline;
                         VerticalLayout {
                             padding-left: 12px; padding-right: 12px;
                             padding-top: 10px; padding-bottom: 10px;
@@ -1555,15 +1950,15 @@ slint::slint! {
                                 alignment: start;
                                 Rectangle {
                                     width: 96px; height: 24px; border-radius: 12px;
-                                    background: root.lang != "en" ? #ffffff1f : transparent;
-                                    border-width: 1px; border-color: #ffffff26;
+                                    background: root.lang != "en" ? fill-hover : transparent;
+                                    border-width: 1px; border-color: hairline-strong;
                                     Text { x: 0; y: 5px; width: parent.width; text: "العربية"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
                                     TouchArea { clicked => { root.lang_pick("ar"); } }
                                 }
                                 Rectangle {
                                     width: 96px; height: 24px; border-radius: 12px;
-                                    background: root.lang == "en" ? #ffffff1f : transparent;
-                                    border-width: 1px; border-color: #ffffff26;
+                                    background: root.lang == "en" ? fill-hover : transparent;
+                                    border-width: 1px; border-color: hairline-strong;
                                     Text { x: 0; y: 5px; width: parent.width; text: "English"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
                                     TouchArea { clicked => { root.lang_pick("en"); } }
                                 }
@@ -1575,8 +1970,8 @@ slint::slint! {
                     // the language: a person can read English and still want the rail on the
                     // right, and Arabic on the left. Automatic follows the language.
                     Rectangle {
-                        border-radius: 12px; background: #0c1016a8;
-                        border-width: 1px; border-color: #ffffff1f;
+                        border-radius: 12px; background: panel;
+                        border-width: 1px; border-color: hairline;
                         VerticalLayout {
                             padding-left: 12px; padding-right: 12px;
                             padding-top: 10px; padding-bottom: 10px;
@@ -1596,22 +1991,22 @@ slint::slint! {
                                 alignment: start;
                                 Rectangle {
                                     width: 96px; height: 24px; border-radius: 12px;
-                                    background: root.dir == "" ? #ffffff1f : transparent;
-                                    border-width: 1px; border-color: #ffffff26;
+                                    background: root.dir == "" ? fill-hover : transparent;
+                                    border-width: 1px; border-color: hairline-strong;
                                     Text { x: 0; y: 5px; width: parent.width; text: root.lang == "en" ? "Automatic" : "تلقائي"; color: root.ink; font-size: 10.5px; horizontal-alignment: center; }
                                     TouchArea { clicked => { root.dir_pick(""); } }
                                 }
                                 Rectangle {
                                     width: 96px; height: 24px; border-radius: 12px;
-                                    background: root.dir == "rtl" ? #ffffff1f : transparent;
-                                    border-width: 1px; border-color: #ffffff26;
+                                    background: root.dir == "rtl" ? fill-hover : transparent;
+                                    border-width: 1px; border-color: hairline-strong;
                                     Text { x: 0; y: 5px; width: parent.width; text: root.lang == "en" ? "Right to left" : "من اليمين"; color: root.ink; font-size: 10.5px; horizontal-alignment: center; }
                                     TouchArea { clicked => { root.dir_pick("rtl"); } }
                                 }
                                 Rectangle {
                                     width: 96px; height: 24px; border-radius: 12px;
-                                    background: root.dir == "ltr" ? #ffffff1f : transparent;
-                                    border-width: 1px; border-color: #ffffff26;
+                                    background: root.dir == "ltr" ? fill-hover : transparent;
+                                    border-width: 1px; border-color: hairline-strong;
                                     Text { x: 0; y: 5px; width: parent.width; text: root.lang == "en" ? "Left to right" : "من الشمال"; color: root.ink; font-size: 10.5px; horizontal-alignment: center; }
                                     TouchArea { clicked => { root.dir_pick("ltr"); } }
                                 }
@@ -1648,8 +2043,8 @@ slint::slint! {
                     for row in root.workspace-rows : Rectangle {
                         height: 46px;
                         border-radius: 10px;
-                        background: #0c101696;
-                        border-width: 1px; border-color: #ffffff1f;
+                        background: rail;
+                        border-width: 1px; border-color: hairline;
                         Text {
                             x: 10px; y: 6px; width: parent.width - 20px;
                             text: row.name + "  " + row.size; color: root.ink; font-size: 12px;
@@ -1685,8 +2080,8 @@ slint::slint! {
                     for row[i] in root.report-rows : Rectangle {
                         height: 34px;
                         border-radius: 10px;
-                        background: #0c101696;
-                        border-width: 1px; border-color: #ffffff1f;
+                        background: rail;
+                        border-width: 1px; border-color: hairline;
                         Text {
                             x: 10px; y: 8px; width: parent.width - 130px;
                             text: row.title; color: root.ink; font-size: 11.5px;
@@ -1704,8 +2099,8 @@ slint::slint! {
             Rectangle {
                 x: root.col-x; y: 264px; width: root.col-w; height: parent.height - 304px;
                 border-radius: 14px;
-                background: #0c101696;
-                border-width: 1px; border-color: #ffffff1f;
+                background: rail;
+                border-width: 1px; border-color: hairline;
             }
             ScrollView {
                 x: root.col-x + 12px; y: 276px; width: root.col-w - 24px; height: parent.height - 328px;
@@ -1760,60 +2155,69 @@ slint::slint! {
                 // The page is composed the way his own utility composes its About: a hero band
                 // that fills the column, two equal panels under it, and a full-width strip at
                 // the foot. Nothing floats, and every band spans the column.
-                Rectangle { vertical-stretch: 1; }
-
                 // ---- the hero ----
+                // No stretch spacer above it. The page used to float in the middle of the
+                // column: a stretch band over the hero and another over the foot pushed the
+                // two panels into the centre and left a hole of about 170 points between them
+                // and the foot strip, while every other page in this shell starts at the top
+                // and runs down at a fixed rhythm. The picture is what showed it.
+                // Five elements stacked with fixed gaps - a pill, a mark, a title, a tagline in
+                // two languages and a family line - is five things doing the job of two, and it
+                // is the first thing anyone sees. Two compositions, same page and same size:
+                // one restrained, one bolder, and the owner picks.
                 Rectangle {
                     width: parent.width; height: 178px;
-                    // The layout owns y inside a column, so the entrance is the fade: a
-                    // property the layout does not set is the only one an animation may own.
                     opacity: root.about-in ? 1.0 : 0.0;
                     animate opacity { duration: 320ms; easing: ease-out; }
-                    // The badge: the product's name in small caps, in a pill.
-                    Rectangle {
-                        x: (parent.width - 128px) / 2; y: 0;
-                        width: 128px; height: 24px; border-radius: 12px;
-                        background: #ffffff12; border-width: 1px; border-color: #ffffff26;
+
+                    // ---- restrained: the mark and the name on one line, one tagline, one caption
+                    if root.about-variant == 0 : Rectangle {
+                        width: parent.width; height: parent.height;
+                        Image {
+                            x: root.is-rtl ? (parent.width - 210px) / 2 + 158px : (parent.width - 210px) / 2;
+                            y: 34px; width: 52px; height: 52px;
+                            source: @image-url("../icon-c.png"); image-fit: contain;
+                        }
                         Text {
-                            width: parent.width; height: parent.height;
-                            vertical-alignment: center; horizontal-alignment: center;
-                            text: "CONTINUUM"; color: root.dim; font-size: 9.5px; letter-spacing: 2px;
+                            x: root.is-rtl ? (parent.width - 210px) / 2 : (parent.width - 210px) / 2 + 62px;
+                            y: 34px; width: 148px; height: 52px; vertical-alignment: center;
+                            text: root.lang == "en" ? "Continuum" : "كونتينيوم";
+                            color: ink-strong; font-size: 30px; font-weight: 600;
+                            horizontal-alignment: root.is-rtl ? right : left;
+                        }
+                        Text {
+                            x: 0; y: 100px; width: parent.width;
+                            text: "«سر حلاوتها في بساطتها»";
+                            color: ink-strong; font-size: 15px; horizontal-alignment: center;
+                        }
+                        // The quote is the Arabic sentence; this is its translation, not a second
+                        // Arabic line saying the same thing under the first.
+                        Text {
+                            x: 0; y: 126px; width: parent.width;
+                            text: "The secret of its sweetness is its simplicity.";
+                            color: ink-caption; font-size: 11.5px; horizontal-alignment: center;
                         }
                     }
-                    // The title, and the mark beside it rather than above it: one line, centred.
-                    // The mark leads the word in both directions: on the left in English, on the
-                    // right in Arabic, which is the edge the reading starts from.
-                    Image {
-                        x: root.is-rtl ? (parent.width - 232px) / 2 + 180px : (parent.width - 232px) / 2;
-                        y: 34px;
-                        width: 52px; height: 52px;
-                        source: @image-url("../icon-c.png");
-                        image-fit: contain;
-                    }
-                    Text {
-                        x: root.is-rtl ? (parent.width - 232px) / 2 : (parent.width - 232px) / 2 + 62px;
-                        y: 34px;
-                        width: 170px; height: 52px;
-                        vertical-alignment: center;
-                        text: root.lang == "en" ? "Continuum" : "كونتينيوم";
-                        color: root.ink; font-size: 30px; font-weight: 600;
-                        horizontal-alignment: root.is-rtl ? right : left;
-                    }
-                    // The tagline: his sentence, and the English that carries it under it.
-                    Text {
-                        x: 0; y: 96px; width: parent.width;
-                        text: "«سر حلاوتها في بساطتها»";
-                        color: root.ink; font-size: 15px; horizontal-alignment: center;
-                    }
-                    Text {
-                        x: 0; y: 120px; width: parent.width;
-                        text: "The secret of its sweetness is its simplicity.";
-                        color: root.dim; font-size: 12px; horizontal-alignment: center;
-                    }
-                    Text {
-                        x: 0; y: 146px; width: parent.width;
-                        text: "Continuum Family";
-                        color: root.dim; font-size: 11.5px; horizontal-alignment: center;
+
+                    // ---- bolder: the mark above the name, one sentence, nothing else
+                    if root.about-variant == 1 : Rectangle {
+                        width: parent.width; height: parent.height;
+                        Image {
+                            x: (parent.width - 76px) / 2; y: 0; width: 76px; height: 76px;
+                            source: @image-url("../icon-c.png"); image-fit: contain;
+                        }
+                        Text {
+                            x: 0; y: 80px; width: parent.width; height: 46px;
+                            vertical-alignment: center;
+                            text: root.lang == "en" ? "Continuum" : "كونتينيوم";
+                            color: ink-strong; font-size: 38px; font-weight: 700;
+                            horizontal-alignment: center; letter-spacing: -0.5px;
+                        }
+                        Text {
+                            x: 0; y: 132px; width: parent.width;
+                            text: "«سر حلاوتها في بساطتها»";
+                            color: ink-dim; font-size: 14px; horizontal-alignment: center;
+                        }
                     }
                 }
 
@@ -1835,11 +2239,11 @@ slint::slint! {
                         x: (parent.width - 936px) / 2; y: 0;
                         width: 460px; height: 176px;
                         border-radius: 14px;
-                        background: #0c1016a8; border-width: 1px; border-color: #ffffff1f;
+                        background: panel; border-width: 1px; border-color: hairline;
                         Text {
                             x: 18px; y: 16px; width: parent.width - 36px;
                             text: root.lang == "en" ? "DESTINATIONS" : "الوجهات";
-                            color: root.dim; font-size: 9.5px; letter-spacing: 1.5px;
+                            color: ink-dim; font-size: 9.5px; letter-spacing: 1.5px;
                             horizontal-alignment: root.is-rtl ? right : left;
                         }
                         // Four controls of one width in one row. The name is on the control
@@ -1850,49 +2254,49 @@ slint::slint! {
                         property <length> link-y: (self.height - 44px) / 2 + 8px;
                         Rectangle {
                             x: 16px; y: link-y; width: link-w; height: 44px; border-radius: 11px;
-                            background: infinity-area.pressed ? #ffffff26 : (infinity-area.has-hover ? #ffffff1a : #ffffff10);
-                            border-width: 1px; border-color: infinity-area.has-hover ? #ffffff3d : #ffffff26;
+                            background: infinity-area.pressed ? fill-strong : (infinity-area.has-hover ? fill-hover : fill-rest);
+                            border-width: 1px; border-color: infinity-area.has-hover ? edge-hover : hairline-strong;
                             animate background { duration: 120ms; }
                             Text {
                                 width: parent.width; height: parent.height;
                                 vertical-alignment: center; horizontal-alignment: center;
-                                text: "Infinity"; color: root.ink; font-size: 11px; overflow: elide;
+                                text: "Infinity"; color: ink-strong; font-size: 11px; overflow: elide;
                             }
                             infinity-area := TouchArea { clicked => { root.open_link("https://github.com/3mr10aa/Infinity_Share"); } }
                         }
                         Rectangle {
                             x: 16px + link-w + 8px; y: link-y; width: link-w; height: 44px; border-radius: 11px;
-                            background: toolpro-area.pressed ? #ffffff26 : (toolpro-area.has-hover ? #ffffff1a : #ffffff10);
-                            border-width: 1px; border-color: toolpro-area.has-hover ? #ffffff3d : #ffffff26;
+                            background: toolpro-area.pressed ? fill-strong : (toolpro-area.has-hover ? fill-hover : fill-rest);
+                            border-width: 1px; border-color: toolpro-area.has-hover ? edge-hover : hairline-strong;
                             animate background { duration: 120ms; }
                             Text {
                                 width: parent.width; height: parent.height;
                                 vertical-alignment: center; horizontal-alignment: center;
-                                text: "Tool Pro"; color: root.ink; font-size: 11px; overflow: elide;
+                                text: "Tool Pro"; color: ink-strong; font-size: 11px; overflow: elide;
                             }
                             toolpro-area := TouchArea { clicked => { root.open_link("https://github.com/3mr10aa/Tool-Pro"); } }
                         }
                         Rectangle {
                             x: 16px + 2 * (link-w + 8px); y: link-y; width: link-w; height: 44px; border-radius: 11px;
-                            background: github-area.pressed ? #ffffff26 : (github-area.has-hover ? #ffffff1a : #ffffff10);
-                            border-width: 1px; border-color: github-area.has-hover ? #ffffff3d : #ffffff26;
+                            background: github-area.pressed ? fill-strong : (github-area.has-hover ? fill-hover : fill-rest);
+                            border-width: 1px; border-color: github-area.has-hover ? edge-hover : hairline-strong;
                             animate background { duration: 120ms; }
                             Text {
                                 width: parent.width; height: parent.height;
                                 vertical-alignment: center; horizontal-alignment: center;
-                                text: "GitHub"; color: root.ink; font-size: 11px; overflow: elide;
+                                text: "GitHub"; color: ink-strong; font-size: 11px; overflow: elide;
                             }
                             github-area := TouchArea { clicked => { root.open_link("https://github.com/3mr10aa"); } }
                         }
                         Rectangle {
                             x: 16px + 3 * (link-w + 8px); y: link-y; width: link-w; height: 44px; border-radius: 11px;
-                            background: mail-area.pressed ? #ffffff26 : (mail-area.has-hover ? #ffffff1a : #ffffff10);
-                            border-width: 1px; border-color: mail-area.has-hover ? #ffffff3d : #ffffff26;
+                            background: mail-area.pressed ? fill-strong : (mail-area.has-hover ? fill-hover : fill-rest);
+                            border-width: 1px; border-color: mail-area.has-hover ? edge-hover : hairline-strong;
                             animate background { duration: 120ms; }
                             Text {
                                 width: parent.width; height: parent.height;
                                 vertical-alignment: center; horizontal-alignment: center;
-                                text: root.lang == "en" ? "Email" : "إيميل"; color: root.ink; font-size: 11px; overflow: elide;
+                                text: root.lang == "en" ? "Email" : "إيميل"; color: ink-strong; font-size: 11px; overflow: elide;
                             }
                             mail-area := TouchArea { clicked => { root.open_link("mailto:3mr10aa@gmail.com"); } }
                         }
@@ -1902,29 +2306,36 @@ slint::slint! {
                         x: (parent.width - 936px) / 2 + 476px; y: 0;
                         width: 460px; height: 176px;
                         border-radius: 14px;
-                        background: #0c1016a8; border-width: 1px; border-color: #ffffff1f;
+                        background: panel; border-width: 1px; border-color: hairline;
                         Text {
                             x: 18px; y: 16px; width: parent.width - 36px;
                             text: root.lang == "en" ? "SYSTEM AND BUILD" : "البناء والنظام";
-                            color: root.dim; font-size: 9.5px; letter-spacing: 1.5px;
+                            color: ink-dim; font-size: 9.5px; letter-spacing: 1.5px;
                             horizontal-alignment: root.is-rtl ? right : left;
                         }
-                        Text { x: 18px; y: 34px; width: parent.width - 36px; text: root.lang == "en" ? "Version" : "النسخة"; color: root.dim; font-size: 9.5px; horizontal-alignment: root.is-rtl ? right : left; }
-                        Text { x: 18px; y: 47px; width: parent.width - 36px; text: root.about-version; color: root.ink; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left; }
-                        Text { x: 18px; y: 70px; width: parent.width - 36px; text: root.lang == "en" ? "Environment" : "البيئة"; color: root.dim; font-size: 9.5px; horizontal-alignment: root.is-rtl ? right : left; }
-                        Text { x: 18px; y: 83px; width: parent.width - 36px; text: root.about-env; color: root.ink; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left; overflow: elide; }
+                        // The family the build belongs to is a fact about the build, so it sits
+                        // with the version and the environment rather than under the title.
+                        Text {
+                            x: 18px; y: 16px; width: parent.width - 36px;
+                            text: "Continuum Family"; color: ink-muted; font-size: 9.5px; letter-spacing: 1px;
+                            horizontal-alignment: root.is-rtl ? left : right;
+                        }
+                        Text { x: 18px; y: 34px; width: parent.width - 36px; text: root.lang == "en" ? "Version" : "النسخة"; color: ink-dim; font-size: 9.5px; horizontal-alignment: root.is-rtl ? right : left; }
+                        Text { x: 18px; y: 47px; width: parent.width - 36px; text: root.about-version; color: ink-strong; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left; }
+                        Text { x: 18px; y: 70px; width: parent.width - 36px; text: root.lang == "en" ? "Environment" : "البيئة"; color: ink-dim; font-size: 9.5px; horizontal-alignment: root.is-rtl ? right : left; }
+                        Text { x: 18px; y: 83px; width: parent.width - 36px; text: root.about-env; color: ink-strong; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left; overflow: elide; }
                         // The publication date, and only when the payload carries one. The
                         // label says what the value is: this is the day the build was published,
                         // stamped by the build, not the timestamp of the file a copy left behind.
                         if root.about-has-built : Text {
                             x: 18px; y: 106px; width: parent.width - 36px;
                             text: root.lang == "en" ? "Published" : "تاريخ النشر";
-                            color: root.dim; font-size: 9.5px;
+                            color: ink-dim; font-size: 9.5px;
                             horizontal-alignment: root.is-rtl ? right : left;
                         }
                         if root.about-has-built : Text {
                             x: 18px; y: 119px; width: parent.width - 36px; text: root.about-built;
-                            color: root.ink; font-size: 12px;
+                            color: ink-strong; font-size: 12px;
                             horizontal-alignment: root.is-rtl ? right : left;
                         }
                         // The geometry kernel the payload ships, its version and its licence, with
@@ -1933,65 +2344,70 @@ slint::slint! {
                         if root.about-has-kernel : Text {
                             x: 18px; y: 140px; width: parent.width - 116px;
                             text: root.lang == "en" ? "Geometry kernel" : "المحرّك الهندسي";
-                            color: root.dim; font-size: 9.5px;
+                            color: ink-dim; font-size: 9.5px;
                             horizontal-alignment: root.is-rtl ? right : left;
                         }
                         if root.about-has-kernel : Text {
                             x: 18px; y: 153px; width: parent.width - 116px; text: root.about-kernel;
-                            color: root.ink; font-size: 12px;
+                            color: ink-strong; font-size: 12px;
                             horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                         }
                         if root.about-has-kernel : Rectangle {
                             x: root.is-rtl ? 18px : parent.width - 18px - 78px; y: 145px;
                             width: 78px; height: 24px; border-radius: 12px;
-                            background: kernel-area.pressed ? #ffffff26 : (kernel-area.has-hover ? #ffffff1a : #ffffff10);
-                            border-width: 1px; border-color: kernel-area.has-hover ? #ffffff3d : #ffffff26;
+                            background: kernel-area.pressed ? fill-strong : (kernel-area.has-hover ? fill-hover : fill-rest);
+                            border-width: 1px; border-color: kernel-area.has-hover ? edge-hover : hairline-strong;
                             animate background { duration: 120ms; }
                             Text {
                                 width: parent.width; height: parent.height;
                                 vertical-alignment: center; horizontal-alignment: center;
-                                text: root.lang == "en" ? "Source" : "المصدر"; color: root.ink; font-size: 10px;
+                                text: root.lang == "en" ? "Source" : "المصدر"; color: ink-strong; font-size: 10px;
                             }
                             kernel-area := TouchArea { clicked => { root.open_link("https://github.com/wrong-nebula/sculta"); } }
                         }
                     }
                 }
 
-                Rectangle { vertical-stretch: 1; }
+                // The gap the stretch band used to make: the foot follows the panels at the
+                // same distance the panels follow the hero, instead of being pinned to the
+                // bottom edge with a hole above it.
+                Rectangle { height: 34px; }
 
-                // ---- the foot: one full-width strip, one centred line ----
+                // ---- the foot: one strip, the panels' width, one centred line ----
+                // It used to span the whole column for a single short line, with the update
+                // control hanging under it as a second, smaller foot. At the panels' width
+                // its edges line up with the two cards above it, and the control sits inside
+                // the same band at the trailing end, so the page closes on the grid it
+                // opened with.
                 Rectangle {
-                    width: parent.width; height: 40px;
+                    x: (parent.width - 936px) / 2;
+                    width: 936px; height: 44px;
                     border-radius: 12px;
-                    background: #0c1016a8; border-width: 1px; border-color: #ffffff1f;
+                    background: panel; border-width: 1px; border-color: hairline;
                     Text {
                         width: parent.width; height: parent.height;
                         vertical-alignment: center; horizontal-alignment: center;
                         text: root.lang == "en" ? "One window. One workspace." : "شباك واحد، ومساحة عمل واحدة.";
-                        color: root.dim; font-size: 11px;
+                        color: ink-caption; font-size: 11px;
                     }
-                }
-                Rectangle { height: 8px; }
-                // The update control sits under the foot, quiet, where a person looks last.
-                Rectangle {
-                    width: parent.width; height: 30px;
+                    // The update control, quiet, at the trailing end of the same strip.
                     Rectangle {
-                    x: (parent.width - 180px) / 2;
-                    width: 180px; height: 30px; border-radius: 10px;
-                    background: touch.pressed ? #ffffff24 : (touch.has-hover ? #ffffff1a : #ffffff12);
-                    border-width: 1px; border-color: touch.has-hover ? #ffffff3d : #ffffff1f;
-                    animate background { duration: 120ms; }
-                    Text {
-                        width: parent.width; height: parent.height; vertical-alignment: center;
-                        text: root.lang == "en" ? "Check for updates" : "التحقق من التحديث";
-                        color: root.ink; font-size: 11.5px; horizontal-alignment: center;
-                    }
-                    touch := TouchArea { clicked => { root.about_update(); } }
+                        x: root.is-rtl ? 8px : parent.width - 8px - 180px; y: 8px;
+                        width: 180px; height: 28px; border-radius: 9px;
+                        background: touch.pressed ? fill-strong : (touch.has-hover ? fill-hover : control-face);
+                        border-width: 1px; border-color: touch.has-hover ? edge-hover : hairline-strong;
+                        animate background { duration: 120ms; }
+                        Text {
+                            width: parent.width; height: parent.height; vertical-alignment: center;
+                            text: root.lang == "en" ? "Check for updates" : "التحقق من التحديث";
+                            color: ink-strong; font-size: 11px; horizontal-alignment: center;
+                        }
+                        touch := TouchArea { clicked => { root.about_update(); } }
                     }
                 }
                 if root.about-note != "" : Text {
                     width: parent.width;
-                    text: root.about-note; color: root.dim; font-size: 11px;
+                    text: root.about-note; color: ink-dim; font-size: 11px;
                     horizontal-alignment: center; wrap: word-wrap;
                 }
             }
@@ -2300,7 +2716,7 @@ slint::slint! {
             // The record: every element by level, its number, its kind and its type.
             if root.core-has-model && root.core-profile : Rectangle {
                 x: root.col-x; y: 100px; width: root.col-w; height: parent.height - 124px;
-                border-radius: 14px; background: #0c101696; border-width: 1px; border-color: #ffffff1f;
+                border-radius: 14px; background: rail; border-width: 1px; border-color: #ffffff1f;
                 ScrollView {
                     x: 8px; y: 8px; width: parent.width - 16px; height: parent.height - 16px;
                     VerticalLayout {
@@ -2373,7 +2789,7 @@ slint::slint! {
             // The clock: what has happened to this model, newest first.
             if root.core-has-model && root.core-clock : Rectangle {
                 x: root.col-x; y: 100px; width: root.col-w; height: parent.height - 124px;
-                border-radius: 14px; background: #0c101696; border-width: 1px; border-color: #ffffff1f;
+                border-radius: 14px; background: rail; border-width: 1px; border-color: #ffffff1f;
                 ScrollView {
                     x: 8px; y: 8px; width: parent.width - 16px; height: parent.height - 16px;
                     VerticalLayout {
@@ -2464,8 +2880,8 @@ slint::slint! {
             // One control for the whole log: the text the page is holding, at once.
             Rectangle {
                 x: root.col-x; y: 20px; width: 104px; height: 26px;
-                border-radius: 8px; background: #ffffff12;
-                border-width: 1px; border-color: #ffffff1f;
+                border-radius: 8px; background: fill-rest;
+                border-width: 1px; border-color: hairline;
                 Text {
                     width: parent.width; height: parent.height; vertical-alignment: center;
                     text: root.lang == "en" ? "Copy all" : "انسخ الكل";
@@ -2480,8 +2896,8 @@ slint::slint! {
             Rectangle {
                 x: root.col-x; y: 76px; width: root.col-w; height: parent.height - 116px;
                 border-radius: 14px;
-                background: #0c101696;
-                border-width: 1px; border-color: #ffffff1f;
+                background: rail;
+                border-width: 1px; border-color: hairline;
             }
             ScrollView {
                 x: root.col-x + 10px; y: 88px; width: root.col-w - 20px; height: parent.height - 140px;
@@ -2491,7 +2907,7 @@ slint::slint! {
                         height: 26px;
                         width: root.col-w - 40px;
                         border-radius: 6px;
-                        background: #ffffff0a;
+                        background: fill-rest;
                         Text {
                             x: 10px; y: 6px; width: parent.width - 20px;
                             text: row.event + "  " + row.detail;
@@ -2535,14 +2951,12 @@ slint::slint! {
             // second so the number is visible without pressing it. The only new control on the
             // page - the rows and the popup are unchanged by it.
             Rectangle {
-                x: root.is-rtl ? root.col-x + root.col-w - 380px : root.col-x;
-                y: 68px; width: 380px; height: 30px; border-radius: 15px;
-                background: #0c1016a8; border-width: 1px; border-color: #ffffff1f;
+                x: root.col-x; y: 68px; width: root.col-w; height: 34px; border-radius: 17px;
+                background: panel; border-width: 1px; border-color: hairline;
 
                 Rectangle {
-                    x: root.is-rtl ? parent.width - 190px : 0px; y: 0;
-                    width: 190px; height: parent.height; border-radius: 15px;
-                    background: root.keys-saved-only ? transparent : #ffffff1f;
+                    x: root.is-rtl ? parent.width / 2 : 0; y: 0; width: parent.width / 2; height: parent.height; border-radius: 17px;
+                    background: root.keys-saved-only ? transparent : fill-hover;
                     Text {
                         width: parent.width; height: parent.height;
                         vertical-alignment: center; horizontal-alignment: center;
@@ -2552,9 +2966,8 @@ slint::slint! {
                     TouchArea { clicked => { root.keys-saved-only = false; root.keys_filter(root.key-filter); } }
                 }
                 Rectangle {
-                    x: root.is-rtl ? 0px : parent.width - 190px; y: 0;
-                    width: 190px; height: parent.height; border-radius: 15px;
-                    background: root.keys-saved-only ? #ffffff1f : transparent;
+                    x: root.is-rtl ? 0 : parent.width / 2; y: 0; width: parent.width / 2; height: parent.height; border-radius: 17px;
+                    background: root.keys-saved-only ? fill-hover : transparent;
                     // The label and the count are two elements laid out in sequence with a real
                     // gap, not one string and not two anchored to the same rect. The count sits
                     // on the leading side of the label, which in RTL is to its left.
@@ -2578,18 +2991,18 @@ slint::slint! {
 
             // The search: hundreds of providers, and a person arrives knowing the one they have.
             Rectangle {
-                x: root.is-rtl ? root.col-x + (root.col-w + 880px) / 2 - 300px
-                               : root.col-x + (root.col-w - 880px) / 2;
+                x: root.col-x;
+
                 // 62px was the switch's own y, so the hint drew straight over the segment's
                 // label: three layers of text in one rect. The header is a sequence now -
                 // title, hint, switch, search, list - with the gaps between them.
-                y: 104px;
-                width: 300px; height: 30px; border-radius: 15px;
-                background: #0c1016a8; border-width: 1px; border-color: #ffffff26;
+                y: 116px;
+                width: root.col-w; height: 34px; border-radius: 17px;
+                background: panel; border-width: 1px; border-color: hairline-strong;
                 if root.key-filter == "" : Text {
                     x: 14px; y: 8px; width: parent.width - 28px;
                     text: root.lang == "en" ? "Search the providers" : "دوّر على مزوّد";
-                    color: #ffffff59; font-size: 12px;
+                    color: ink-muted; font-size: 12px;
                     horizontal-alignment: root.is-rtl ? right : left;
                 }
                 TextInput {
@@ -2605,8 +3018,25 @@ slint::slint! {
             // him nothing - the first a band between a name and its controls, the second a strip
             // of names down one edge with the other half of the page empty. A grid uses the
             // width and keeps the card minimal.
+            // The count, and the one word that says there is more below. He said a screen full
+            // of cards gives no sign that it continues; a scrollbar was the wrong shape for this
+            // theme (it draws none) and a rail was unmeasurable against the card borders. This
+            // is text: it needs no position, only the fact.
+            Text {
+                x: root.col-x + 20px; y: 142px; width: root.col-w - 40px; height: 16px;
+                visible: root.keys.length > 0;
+                text: cards.nrows * 74px > (root.height - 166px)
+                    ? (root.lang == "en"
+                        ? root.keys.length + " providers · scroll for more"
+                        : root.keys.length + " مزوّد · مرّر لتحت")
+                    : (root.lang == "en"
+                        ? root.keys.length + " providers"
+                        : root.keys.length + " مزوّد");
+                color: root.dim; font-size: 10px;
+                horizontal-alignment: root.is-rtl ? right : left;
+            }
             keys-list := ScrollView {
-                x: root.col-x + 20px; y: 146px; width: root.col-w - 40px;
+                x: root.col-x + 20px; y: 162px; width: root.col-w - 40px;
                 height: parent.height - 166px;
                 // The cards are placed by arithmetic, not by a grid. A grid in this toolkit
                 // collapses the columns it has no children for, so a row that is not full has
@@ -2614,7 +3044,15 @@ slint::slint! {
                 // direction - which is what a saved tab holding one provider showed. A plain
                 // container with a computed x and y puts the first card on the reading edge and
                 // keeps every row the same height.
-                cards := Rectangle {
+                // A layout holds the grid, and the grid keeps its own arithmetic inside it.
+                // Measured: a ScrollView whose child was a plain Rectangle with absolutely
+                // positioned cards did not scroll at all - the wheel and a drag left it where it
+                // was, with ninety providers and 1110 points of content in an 834-point viewport.
+                // The popup's list, whose child is a VerticalLayout, scrolls. So the content is a
+                // layout now, and the cards are positioned inside it exactly as before.
+                VerticalLayout {
+                    width: parent.width;
+                    cards := Rectangle {
                     width: root.col-w - 40px;
                     // How many cards fit: the card is 200 and the gap 10, so the count follows
                     // the window rather than a number chosen for one screenshot.
@@ -2623,7 +3061,14 @@ slint::slint! {
                     // The container is at least as tall as the list: a scroll view centres what
                     // it holds when that is shorter than the window, which put a single saved
                     // card in the middle of the page instead of the first row.
-                    height: max(self.nrows * 74px, root.height - 166px);
+                    height: self.nrows * 74px;
+                    if root.keys.length == 0 : Text {
+                        width: parent.width; y: 40px;
+                        text: root.lang == "en"
+                            ? "No provider here yet. Search for one above, or press one of the saved keys."
+                            : "مفيش مزوّد هنا لسه. دوّر على واحد فوق، أو افتح واحد من المفاتيح المحفوظة.";
+                        color: ink-dim; font-size: 11.5px; horizontal-alignment: center;
+                    }
                     for row[i] in root.keys : Rectangle {
                         // The card keeps its own width instead of taking the whole column:
                         // with one saved provider the single card stretched the full page
@@ -2638,8 +3083,8 @@ slint::slint! {
                         // row sat a few pixels lower than the one before it.
                         y: Math.floor(i / cards.ncols) * 74px;
                         border-radius: 10px;
-                        background: card-area.has-hover ? #ffffff12 : #0c1016a8;
-                        border-width: 1px; border-color: #ffffff14;
+                        background: card-area.has-hover ? fill-rest : panel;
+                        border-width: 1px; border-color: hairline;
 
                         if row.has-mark : Image {
                             x: root.is-rtl ? parent.width - 44px : 12px; y: 16px;
@@ -2665,6 +3110,16 @@ slint::slint! {
                             text: row.label; color: root.ink; font-size: 12px;
                             horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                         }
+                        // The state and its age, on the card itself. A key that was refused,
+                        // or answered three days ago, has to read that way where he looks - not
+                        // in a log and not only inside the popup.
+                        if row.detail != "" : Text {
+                            x: root.is-rtl ? 12px : 52px; y: 40px;
+                            width: parent.width - 66px;
+                            text: row.detail; color: row.light == 2 ? #e08b8b : root.dim;
+                            font-size: 9.5px;
+                            horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                        }
                         // The saved view is the one place the card carries a second line: the
                         // masked fingerprint, so the provider, its mark and the key it holds
                         // are on one card without opening anything. The mask is the store's
@@ -2683,6 +3138,19 @@ slint::slint! {
                             width: 8px; height: 8px; border-radius: 4px;
                             background: row.light == 1 ? #8fd8a2 : (row.light == 2 ? #e08b8b : #d8dee8);
                         }
+                        // The mark is a link, so it behaves like one: a press on it opens the
+                        // provider's own page in the system's browser, the same open_link the
+                        // popup's mark uses. The card body still opens the popup, so nothing is
+                        // lost - but a person who presses the logo expecting the provider is no
+                        // longer sent somewhere else.
+                        if row.has-mark && row.site != "" : Rectangle {
+                            x: root.is-rtl ? parent.width - 48px : 8px; y: 12px;
+                            width: 40px; height: 40px; border-radius: 8px;
+                            background: mark-hit.has-hover ? #ffffff18 : transparent;
+                            mark-hit := TouchArea {
+                                clicked => { root.open_link(row.site); }
+                            }
+                        }
                         card-area := TouchArea {
                             clicked => {
                                 root.keys_pop(row.id);
@@ -2692,11 +3160,20 @@ slint::slint! {
                     }
                 }
             }
+            }
 
             // ---- the popup: everything about one provider, over the list, not beside it ----
             if root.key-pop : Rectangle {
                 x: 0; y: 0; width: parent.width; height: parent.height;
-                background: #05070bd9;
+                background: sheet;
+                // Outside the card: closes it. Declared BEFORE the card, so the card sits on top -
+                // which the comment always claimed and the code did not do. Declared after it, this
+                // invisible area covered the whole popup and every press inside the card closed it
+                // instead of reaching the control: measured, a press at the tick wrote nothing and
+                // the card vanished.
+                TouchArea {
+                    clicked => { root.key-pop = false; }
+                }
                 // The card. Narrow, because it holds one provider: a name, a link, a field and
                 // three actions. Pressing the dimmed area outside it closes it.
                 Rectangle {
@@ -2714,11 +3191,21 @@ slint::slint! {
                     property <length> y-note: y-act + 36px;
                     property <length> y-count: root.key-status != "" ? y-note + 34px : y-act + 34px;
                     property <length> y-search: y-count + 24px;
-                    property <length> y-list: y-search + 36px;
-                    height: min(parent.height - 40px, y-list + 176px);
+                    property <length> y-master: y-search + 34px;
+                    property <length> y-bands: y-master + 24px;
+                    property <length> y-list: y-bands + 26px;
+                    // The window's own height, not a number chosen for a screenshot: a list
+                    // that clips is a list where a person cannot see what he is choosing.
+                    height: parent.height - 40px;
                     border-radius: 14px;
                     background: #0e131b;
-                    border-width: 1px; border-color: #ffffff26;
+                    border-width: 1px; border-color: hairline-strong;
+                    // The card swallows the pointer for its whole rect. Declared first, so every
+                    // control inside it is still above it: the thing that closes a popup must
+                    // never be reachable through the popup.
+                    card-guard := TouchArea {
+                        clicked => { root.card_press(self.mouse-x / 1px, self.mouse-y / 1px); }
+                    }
 
                     property <string> pid: root.key-sel;
                     property <bool> has-key: false;
@@ -2744,7 +3231,7 @@ slint::slint! {
                     if root.key-pop-fingerprint != "" : Rectangle {
                         x: 20px; y: y-fp; width: parent.width - 40px; height: 28px;
                         border-radius: 8px; background: #ffffff08;
-                        border-width: 1px; border-color: #ffffff1f;
+                        border-width: 1px; border-color: hairline;
                         Rectangle {
                             x: root.is-rtl ? parent.width - 18px : 10px; y: 13px;
                             width: 8px; height: 8px; border-radius: 4px;
@@ -2765,7 +3252,7 @@ slint::slint! {
                     Rectangle {
                         x: 20px; y: y-field; width: parent.width - 40px; height: 34px;
                         border-radius: 10px; background: #0b0f15f2;
-                        border-width: 1px; border-color: #ffffff26;
+                        border-width: 1px; border-color: hairline-strong;
                         if root.key-draft == "" : Text {
                             x: 12px; y: 9px; width: parent.width - 24px;
                             text: root.lang == "en" ? "paste the provider's key here" : "حط مفتاح المزوّد هنا";
@@ -2793,7 +3280,7 @@ slint::slint! {
                     Rectangle {
                         x: root.is-rtl ? parent.width - 102px : 20px;
                         y: y-act; width: 82px; height: 28px; border-radius: 14px;
-                        background: pri-area.pressed ? #ffffff26 : (pri-area.has-hover ? #ffffff1a : #ffffff1f);
+                        background: pri-area.pressed ? fill-strong : (pri-area.has-hover ? fill-hover : #ffffff1f);
                         border-width: 1px; border-color: pri-area.has-hover ? #ffffff3d : #ffffff33;
                         Text {
                             width: parent.width; height: parent.height;
@@ -2817,7 +3304,7 @@ slint::slint! {
                         x: root.is-rtl ? parent.width - 182px : 110px;
                         y: y-act; width: 72px; height: 28px; border-radius: 14px;
                         background: dls-area.pressed ? #e08b8b2e : (dls-area.has-hover ? #e08b8b1f : #ffffff08);
-                        border-width: 1px; border-color: dls-area.has-hover ? #e08b8b80 : #ffffff1f;
+                        border-width: 1px; border-color: dls-area.has-hover ? #e08b8b80 : hairline;
                         Text {
                             width: parent.width; height: parent.height;
                             vertical-alignment: center; horizontal-alignment: center;
@@ -2883,7 +3370,7 @@ slint::slint! {
                     // A search over the models, because 1,463 rows with no way in is a wall.
                     Rectangle {
                         x: 20px; y: y-search; width: parent.width - 40px; height: 28px; border-radius: 8px;
-                        background: #0b0f15f2; border-width: 1px; border-color: #ffffff26;
+                        background: #0b0f15f2; border-width: 1px; border-color: hairline-strong;
                         if root.key-model-filter == "" : Text {
                             x: 10px; y: 6px; width: parent.width - 20px;
                             text: root.lang == "en" ? "search the models" : "دوّر في الموديلات";
@@ -2897,8 +3384,75 @@ slint::slint! {
                             edited => { root.keys_models_filter(root.key-model-filter); }
                         }
                     }
+                    // One master control over the list: everything on, or everything off, and
+                    // the count beside it so the state of the whole list is one glance.
+                    Rectangle {
+                        x: 20px; y: y-master; width: parent.width - 40px; height: 20px;
+                        background: transparent;
+                        Rectangle {
+                            x: root.is-rtl ? parent.width - 14px : 0px; y: 3px;
+                            width: 14px; height: 14px; border-radius: 4px;
+                            background: root.key-all-ticked ? accent : transparent;
+                            border-width: 1px;
+                            border-color: root.key-all-ticked ? accent : hairline-strong;
+                            if root.key-all-ticked : Glyph {
+                                x: 2px; y: 1px; width: 10px; height: 12px;
+                                kind: 4; tint: #0b0f15;
+                            }
+                            all-tick := TouchArea { clicked => { root.key_tick_all(!root.key-all-ticked); } }
+                        }
+                        Text {
+                            x: root.is-rtl ? 0px : 22px; y: 0;
+                            width: parent.width - 22px; height: 20px;
+                            vertical-alignment: center;
+                            text: root.lang == "en" ? "All the models" : "كل الموديلات";
+                            color: root.ink; font-size: 10.5px;
+                            horizontal-alignment: root.is-rtl ? right : left;
+                        }
+                        Text {
+                            x: root.is-rtl ? 0px : parent.width - 150px; y: 0;
+                            width: 150px; height: 20px;
+                            vertical-alignment: center;
+                            text: root.key-ticked-note; color: root.dim; font-size: 10px;
+                            horizontal-alignment: root.is-rtl ? left : right;
+                        }
+                    }
+                    // The size bands. Each axis names its own quantity and its own buckets, and
+                    // a model that states no size sits in its own bucket rather than in a band
+                    // guessed from its name.
+                    Rectangle {
+                        x: 20px; y: y-bands; width: parent.width - 40px; height: 22px;
+                        background: transparent;
+                        property <[string]> bands: root.key-size-axis == "gb"
+                            ? (root.lang == "en"
+                                ? ["All", "under 1 GB", "1-3 GB", "3-6 GB", "over 6 GB"]
+                                : ["الكل", "أقل من 1 جيجا", "1-3 جيجا", "3-6 جيجا", "أكبر من 6"])
+                            : (root.lang == "en"
+                                ? ["All", "up to 7B", "8-30B", "over 30B", root.key-unknown]
+                                : ["الكل", "حتى 7B", "8-30B", "أكبر من 30B", root.key-unknown]);
+                        for lab[i] in bands : Rectangle {
+                            x: root.is-rtl ? parent.width - 96px - i * 100px : i * 100px;
+                            y: 0; width: 96px; height: 22px; border-radius: 11px;
+                            background: (i == 0 ? root.key-band == -1 : root.key-band == i - 1)
+                                ? fill-strong : transparent;
+                            border-width: 1px;
+                            border-color: (i == 0 ? root.key-band == -1 : root.key-band == i - 1)
+                                ? accent : hairline-strong;
+                            Text {
+                                width: parent.width; height: parent.height;
+                                vertical-alignment: center; horizontal-alignment: center;
+                                text: lab; color: root.ink; font-size: 9.5px; overflow: elide;
+                            }
+                            chip := TouchArea { clicked => { root.keys_band(i == 0 ? -1 : i - 1); } }
+                        }
+                    }
+                    if root.key-shown-note != "" : Text {
+                        x: 20px; y: parent.height - 20px; width: parent.width - 40px; height: 14px;
+                        text: root.key-shown-note; color: root.dim; font-size: 9.5px;
+                        horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                    }
                     ScrollView {
-                        x: 20px; y: y-list; width: parent.width - 40px; height: parent.height - y-list - 16px;
+                        x: 20px; y: y-list; width: parent.width - 40px; height: parent.height - y-list - 26px;
                         VerticalLayout {
                             spacing: 2px;
                             width: parent.width;
@@ -2906,21 +3460,59 @@ slint::slint! {
                                 height: 26px; width: parent.width;
                                 border-radius: 6px;
                                 background: mrow.has-hover ? #ffffff12 : transparent;
+                                // The pick area is declared first, so the tick sits on top of it:
+                                // the other way round the row swallowed the tick and the model
+                                // was chosen instead of offered, which is what two clicks proved.
+                                mrow := TouchArea {
+                                    x: 0px; y: 0px; width: parent.width - 60px; height: parent.height;
+                                    clicked => { root.key-pick-model(m.label, m.provider, m.model, m.base); }
+                                }
                                 Text {
-                                    x: 6px; y: 5px; width: parent.width - 12px;
+                                    // 66 points short of the row: 60 for the tick's own area and
+                                    // 6 for the gap, in both directions.
+                                    x: 6px; y: 5px; width: parent.width - 66px;
                                     text: m.label; color: root.ink; font-size: 11px;
                                     horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                                 }
-                                mrow := TouchArea {
-                                    clicked => { root.key-pick-model(m.label, m.provider, m.model, m.base); }
+                                // The tick is the offer: ticked models are what the chat and the
+                                // arena list. Pressing it does not choose the model, and pressing
+                                // the name does not tick it - the two are separate on purpose.
+                                // The mark is 14px; the thing you press is 24, centred on it, so
+                                // a press aimed by eye lands on the control rather than beside it.
+                                Rectangle {
+                                    // The whole trailing end of the row is the control: 60 points
+                                    // wide and the row's full height, with the mark drawn inside it.
+                                    // A 14-point mark with a 24-point target was still a press that
+                                    // missed, measured: the press fell through to the card.
+                                    //
+                                    // The same end in both directions, and the row reserves it:
+                                    // the label's width stops 66 points short (see below), so in
+                                    // English the press area no longer sits on the first letters of
+                                    // the model name - pressing a name's first character used to
+                                    // tick the model instead of picking it.
+                                    x: parent.width - 60px;
+                                    y: 0px; width: 60px; height: parent.height;
+                                    background: tick-hit.has-hover ? #ffffff12 : transparent;
+                                    border-radius: 6px;
+                                    Rectangle {
+                                        x: 41px; y: 6px;
+                                        width: 14px; height: 14px; border-radius: 4px;
+                                        background: m.ticked ? accent : transparent;
+                                        border-width: 1px;
+                                        border-color: m.ticked ? accent : hairline-strong;
+                                        if m.ticked : Glyph {
+                                            x: 2px; y: 1px; width: 10px; height: 12px;
+                                            kind: 4; tint: #0b0f15;
+                                        }
+                                    }
+                                    tick-hit := TouchArea {
+                                        clicked => { root.key_tick_model(m.provider, m.model, !m.ticked); }
+                                    }
                                 }
+
                             }
                         }
                     }
-                }
-                // Outside the card: closes it. Declared before the card so the card sits on top.
-                TouchArea {
-                    clicked => { root.key-pop = false; }
                 }
             }
         }
@@ -2944,8 +3536,8 @@ slint::slint! {
             // ---- the judge's panel, at the left end of the content ----
             Rectangle {
                 x: root.col-x; y: 56px; width: 300px; height: parent.height - 212px;
-                border-radius: 12px; background: #0c1016a8;
-                border-width: 1px; border-color: #ffffff1f;
+                border-radius: 12px; background: panel;
+                border-width: 1px; border-color: hairline;
 
                 Text {
                     x: 12px; y: 10px; width: parent.width - 24px;
@@ -2968,14 +3560,14 @@ slint::slint! {
                 }
                 if root.judge-winner != "" : Text {
                     x: 12px; y: 136px; width: parent.width - 24px;
-                    text: root.judge-winner; color: #8fe3a8; font-size: 10px; horizontal-alignment: root.is-rtl ? right : left;
+                    text: root.judge-winner; color: good; font-size: 10px; horizontal-alignment: root.is-rtl ? right : left;
                 }
                 // Which kind of answer this is: the judge's own decision, or the review
                 // ranking standing in for one. Never the same colour, never the same words.
                 if root.arena-verdict-line != "" : Text {
                     x: 12px; y: 150px; width: parent.width - 24px; height: 24px;
                     text: root.arena-verdict-line;
-                    color: root.arena-verdict-real ? #8fe3a8 : #ffcf8a;
+                    color: root.arena-verdict-real ? good : warn;
                     font-size: 9px; horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
                 }
                 // The score table: one line per answer, the engine's average and how many
@@ -3009,9 +3601,9 @@ slint::slint! {
                 Rectangle {
                     x: 12px; y: parent.height - 90px; width: parent.width - 24px; height: 34px;
                     border-radius: 10px;
-                    background: root.arena-can-approve ? #4a7ef0d9 : #ffffff0a;
+                    background: root.arena-can-approve ? accent : #ffffff0a;
                     border-width: 1px;
-                    border-color: root.arena-can-approve ? #7aa2ffb3 : #ffffff1f;
+                    border-color: root.arena-can-approve ? #7aa2ffb3 : hairline;
                     Text {
                         x: 0; y: 9px; width: parent.width;
                         text: root.lang == "en" ? "Pick the best" : "اختر الأفضل";
@@ -3026,7 +3618,7 @@ slint::slint! {
                 Rectangle {
                     x: 12px; y: parent.height - 48px; width: parent.width - 24px; height: 32px;
                     border-radius: 16px; background: #ffffff0d;
-                    border-width: 1px; border-color: #ffffff1f;
+                    border-width: 1px; border-color: hairline;
                     if root.judge-draft == "" : Text {
                         x: 34px; y: 8px; width: parent.width - 44px;
                         text: root.lang == "en" ? "ask again…" : "اسأل تاني…";
@@ -3062,9 +3654,17 @@ slint::slint! {
                 interactive: true;
                 for card[i] in root.cards : Rectangle {
                     x: i * (root.card-w + root.card-gap); y: 0;
-                    width: root.card-w; height: parent.height;
-                    border-radius: 12px; background: #0c1016a8;
-                    border-width: 1px; border-color: #ffffff1f;
+                    width: root.card-w;
+                    // The card is as tall as its own answer, not as tall as the strip. Four
+                    // answers of one size used to draw four columns of nothing under a single
+                    // line each; he asked for cards sized to each answer, so a short answer is
+                    // a short card and one long answer stands taller than the three beside it.
+                    // The cap is the strip's own height, so a very long answer still scrolls
+                    // inside the card rather than running off the page.
+                    property <length> body-h: answer.height;
+                    height: min(parent.height, 50px + body-h + 34px);
+                    border-radius: 12px; background: panel;
+                    border-width: 1px; border-color: hairline;
 
                     // the letter, in its own colour, at the card's right edge
                     Rectangle {
@@ -3083,7 +3683,7 @@ slint::slint! {
                     // the card's number, beside the letter
                     Text {
                         x: root.is-rtl ? parent.width - 60px : 38px; y: 14px; width: 22px;
-                        text: card.order; color: #ffffff66; font-size: 9px; horizontal-alignment: root.is-rtl ? right : left;
+                        text: card.order; color: glow; font-size: 9px; horizontal-alignment: root.is-rtl ? right : left;
                     }
                     // the model's name, right-aligned toward the letter
                     Text {
@@ -3097,17 +3697,23 @@ slint::slint! {
                         text: card.meta; color: #ffffff6b; font-size: 9px;
                         horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                     }
-                    // the answer, scrolling inside the card when it is long
-                    ScrollView {
+                    // The answer, scrolling inside the card when it is long, and starting at the
+                    // top where a person starts reading. It was a ScrollView, which bottom-aligns
+                    // content shorter than its viewport, so every short answer sat on the card's
+                    // floor with two thirds of the card empty above it.
+                    Flickable {
                         x: 10px; y: 50px; width: parent.width - 20px; height: parent.height - 84px;
-                        Text {
+                        content-width: self.width;
+                        content-height: answer.height;
+                        interactive: answer.height > self.height;
+                        answer := Text {
                             width: parent.width;
                             text: card.error != "" ? card.error : card.output;
-                            color: card.error != "" ? #ff9e9e : #ffffffd6;
+                            color: card.error != "" ? bad : ink-body;
                             font-size: 10px; wrap: word-wrap; horizontal-alignment: root.is-rtl ? right : left;
                         }
                     }
-                    // the judge's average for this card, at its foot
+                    // the judge's average for this panel, at its foot
                     Text {
                         x: 10px; y: parent.height - 28px; width: parent.width - 20px;
                         text: card.verdict; color: #ffffff6b; font-size: 9px;
@@ -3119,12 +3725,19 @@ slint::slint! {
                 }
             }
 
-            // The engine's own answer to the last action, and its exact words one tap
-            // away, never across the middle of the page.
-            Text {
-                x: root.col-x + 308px; y: parent.height - 176px; width: root.col-w - 420px;
-                text: root.arena-status; color: root.dim; font-size: 10px;
-                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+            // The engine's own answer to the last action: a state chip under the page title,
+            // where a person looks first, rather than a line under the cards that the cards
+            // themselves clipped. A truncated status is worse than no status.
+            if root.arena-status != "" : Rectangle {
+                x: root.col-x; y: 44px; width: Math.min(root.col-w - 420px, status-label.width + 24px); height: 24px;
+                border-radius: 12px; background: fill-rest;
+                border-width: 1px; border-color: hairline;
+                status-label := Text {
+                    x: 12px; y: 0; height: 24px; width: Math.min(root.col-w - 444px, status-label.preferred-width);
+                    vertical-alignment: center;
+                    text: root.arena-status; color: ink-dim; font-size: 10px;
+                    horizontal-alignment: root.is-rtl ? right : left;
+                }
             }
             if root.arena-engine != "" : Text {
                 x: root.col-x; y: parent.height - 176px; width: 90px;
@@ -3134,7 +3747,7 @@ slint::slint! {
             }
             if root.arena-details && root.arena-engine != "" : Text {
                 x: root.col-x; y: parent.height - 166px; width: 290px;
-                text: root.arena-engine; color: #ffffff8a; font-size: 9px;
+                text: root.arena-engine; color: ink-muted; font-size: 9px;
                 horizontal-alignment: left; wrap: word-wrap;
             }
 
@@ -3144,11 +3757,11 @@ slint::slint! {
                 y: parent.height - 96px;
                 width: 520px; height: 42px;
                 border-radius: 21px;
-                background: #0c1016a8;
-                border-width: 1px; border-color: #ffffff26;
+                background: panel;
+                border-width: 1px; border-color: hairline-strong;
                 Rectangle {
                     x: 1px; y: 1px; width: parent.width - 2px; height: 1px;
-                    background: @linear-gradient(90deg, #ffffff00 0%, #ffffff66 22%, #ffffff66 78%, #ffffff00 100%);
+                    background: @linear-gradient(90deg, rule 0%, glow 22%, glow 78%, rule 100%);
                 }
                 // The words that say what the field is, while it is empty. They are not a
                 // copy of what is typed: the field below draws its own text, in its own
@@ -3190,8 +3803,8 @@ slint::slint! {
                     // reads as a press that did not land, and this one is the only control on
                     // the page that spends a run.
                     background: send-area.pressed ? #ffffff3d
-                        : (root.arena-need-permission ? #4a7ef0d9
-                        : root.arena-draft == "" ? (send-area.has-hover ? #ffffff17 : transparent) : #ffffff2e);
+                        : (root.arena-need-permission ? accent
+                        : root.arena-draft == "" ? (send-area.has-hover ? fill-hover : transparent) : #ffffff2e);
                     Path {
                         x: 6px; y: 4px; width: 14px; height: 16px;
                         viewbox-width: 14; viewbox-height: 16;
@@ -3213,8 +3826,8 @@ slint::slint! {
                 y: parent.height - 96px;
                 width: 36px; height: 42px;
                 border-radius: 21px;
-                background: #0c101680;
-                border-width: 1px; border-color: #ffffff1f;
+                background: control;
+                border-width: 1px; border-color: hairline;
                 Path {
                     x: 9px; y: 10px; width: 18px; height: 22px;
                     viewbox-width: 18; viewbox-height: 22;
@@ -3230,8 +3843,8 @@ slint::slint! {
                 y: parent.height - 96px;
                 width: 36px; height: 42px;
                 border-radius: 21px;
-                background: #0c101680;
-                border-width: 1px; border-color: #ffffff1f;
+                background: control;
+                border-width: 1px; border-color: hairline;
                 Text {
                     x: 0; y: 0; height: parent.height; width: parent.width;
                     vertical-alignment: center;
@@ -3246,8 +3859,8 @@ slint::slint! {
                 y: parent.height - 96px;
                 width: 42px; height: 42px;
                 border-radius: 21px;
-                background: #0c101680;
-                border-width: 1px; border-color: #ffffff1f;
+                background: control;
+                border-width: 1px; border-color: hairline;
                 Text { x: 0; y: 9px; width: parent.width; text: "＋"; color: root.dim; font-size: 16px; horizontal-alignment: center; }
                 TouchArea { clicked => { root.attach-pick(); } }
             }
@@ -3383,6 +3996,8 @@ fn apply_prefs(ui: &AppWindow) {
     // Which way the app draws. Read here, beside the language, because the two decide
     // together where every edge is.
     ui.set_dir(ui_dir(&v).into());
+    // The microphone's language, read here with the other two so a restart keeps it.
+    ui.set_voice_lang(voice_lang().into());
 
     // The pick, restored. Its label is resolved once the rows are known, because the label
     // is what the capsule shows and a row that no longer exists has no label.
@@ -3405,6 +4020,93 @@ fn ui_dir(v: &Option<serde_json::Value>) -> String {
         Some("rtl") => "rtl".to_string(),
         Some("ltr") => "ltr".to_string(),
         _ => String::new(),
+    }
+}
+
+/// The language the microphone asks the engine for. Arabic unless the person chose
+/// otherwise, and a value the engine does not know is Arabic rather than a guess: with the
+/// detector gone, "auto" means Arabic, so sending it would make English unreachable from the
+/// window. That is why this is a real language and not "auto".
+fn voice_lang() -> String {
+    let path = std::env::var("PROTO_PREFS").unwrap_or_default();
+    if path.is_empty() {
+        return "ar".to_string();
+    }
+    let v: serde_json::Value = std::fs::read_to_string(&path).ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or(serde_json::Value::Null);
+    match v.get("voice_lang").and_then(|x| x.as_str()) {
+        Some("en") => "en".to_string(),
+        _ => "ar".to_string(),
+    }
+}
+
+/// The script a piece of text is written in: Latin, Arabic, or neither. Digits and
+/// punctuation are neither, so a message of numbers does not vote.
+fn script_of(text: &str) -> Option<&'static str> {
+    let mut latin = 0usize;
+    let mut arabic = 0usize;
+    for c in text.chars() {
+        if c.is_ascii_alphabetic() {
+            latin += 1;
+        } else if ('\u{0600}'..='\u{06FF}').contains(&c) || ('\u{0750}'..='\u{077F}').contains(&c) {
+            arabic += 1;
+        }
+    }
+    match (latin, arabic) {
+        (0, 0) => None,
+        (l, a) if l > a => Some("en"),
+        (_, a) if a > 0 => Some("ar"),
+        _ => None,
+    }
+}
+
+/// The language the mic should use when the person has not chosen one: the script of what
+/// they have been typing. The last twelve of their own messages vote, and a tie or no
+/// messages at all is Arabic - the default this install ships with. This is the half of the
+/// language item that needs no control on screen: a foreign user who types English gets
+/// English without touching anything, and an Arabic message switches it back.
+fn voice_lang_from_typing() -> Option<&'static str> {
+    let (rows, _bad) = load_chat();
+    let mut latin = 0usize;
+    let mut arabic = 0usize;
+    let mut seen = 0usize;
+    for m in rows.iter().rev() {
+        let mine = m.get("mine").and_then(|x| x.as_bool()).unwrap_or(false);
+        if !mine {
+            continue;
+        }
+        let Some(text) = m.get("text").and_then(|x| x.as_str()) else { continue };
+        if let Some(which) = script_of(text) {
+            if which == "en" { latin += 1 } else { arabic += 1 }
+            seen += 1;
+            if seen >= 12 {
+                break;
+            }
+        }
+    }
+    if latin > arabic { Some("en") } else { None }
+}
+
+/// The language the mic asks for, decided in one place: an explicit choice in Settings wins
+/// and sticks; with no choice, the script of what the person types decides; with neither,
+/// Arabic.
+fn voice_lang_effective() -> String {
+    let path = std::env::var("PROTO_PREFS").unwrap_or_default();
+    if !path.is_empty() {
+        if let Ok(raw) = std::fs::read_to_string(&path) {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                match v.get("voice_lang").and_then(|x| x.as_str()) {
+                    Some("en") => return "en".to_string(),
+                    Some("ar") => return "ar".to_string(),
+                    _ => {}
+                }
+            }
+        }
+    }
+    match voice_lang_from_typing() {
+        Some("en") => "en".to_string(),
+        _ => "ar".to_string(),
     }
 }
 
@@ -3600,7 +4302,7 @@ fn model_store() -> &'static std::sync::Mutex<Vec<ModelRow>> {
 }
 
 /// The models whose name carries the search text, as the popup draws them.
-fn filter_models(needle: &str) -> Vec<ModelRow> {
+fn filter_models(needle: &str, band: i32) -> Vec<ModelRow> {
     // let-else rather than a match: the match's arms let the compiler infer the guard as `!`,
     // which is how a working filter became a hard error the moment it was touched.
     let Ok(store) = model_store().lock() else { return Vec::new() };
@@ -3611,14 +4313,54 @@ fn filter_models(needle: &str) -> Vec<ModelRow> {
     // was touched.
     let mut out: Vec<ModelRow> = Vec::new();
     for m in store.iter() {
-        if needle.is_empty() || m.label.to_lowercase().contains(&needle) {
+        // The band is the list's own band, never a band worked out here: a model that states
+        // no size is only ever in band 4.
+        let in_band = band < 0 || m.band == band;
+        if in_band && (needle.is_empty() || m.label.to_lowercase().contains(&needle)) {
             out.push(ModelRow {
                 label: m.label.clone(), sub: m.sub.clone(), provider: m.provider.clone(),
                 model: m.model.clone(), base: m.base.clone(), kind: m.kind.clone(),
+                axis: m.axis.clone(), band: m.band,
+                // Read from the file each time: the store is what the provider said, and the
+                // tick is what the person said, and the second one changes without the first.
+                ticked: is_ticked(&m.provider, &m.model),
             });
         }
     }
     out
+}
+
+/// Puts the keys list on screen from the store, and with it the three things a person needs
+/// to trust the list: how many of the visible models are ticked, which axis the bands mean,
+/// and how many models state no size at all.
+fn refresh_key_models(ui: &AppWindow) {
+    let band = ui.get_key_band();
+    let needle = ui.get_key_model_filter().to_lowercase();
+    let shown = filter_models(&needle, band);
+    let axis = shown.iter().map(|r| r.axis.to_string()).find(|a| !a.is_empty()).unwrap_or_default();
+    let unknown = shown.iter().filter(|r| r.axis == "param" && r.band == 4).count();
+    let ticked = shown.iter().filter(|r| r.ticked).count();
+    let total = shown.len();
+    ui.set_key_models(std::rc::Rc::new(slint::VecModel::from(shown)).into());
+    ui.set_key_size_axis(axis.into());
+    ui.set_key_unknown(
+        if unknown > 0 {
+            trf(format!("مش معروف · {unknown}"), format!("not known · {unknown}"))
+        } else {
+            trf("مش معروف".to_string(), "not known".to_string())
+        }.into());
+    ui.set_key_ticked_note(
+        trf(format!("محدَّد {ticked} من {total}"), format!("{ticked} of {total} ticked")).into());
+    ui.set_key_all_ticked(total > 0 && ticked == total);
+    let all = model_store().lock().map(|s| s.len()).unwrap_or(0);
+    ui.set_key_shown_note(
+        if all == 0 {
+            String::new()
+        } else if total == all {
+            trf(format!("بيّن كل الـ {all}"), format!("showing all {all}")).into()
+        } else {
+            trf(format!("بيّن {total} من {all}"), format!("showing {total} of {all}")).into()
+        }.into());
 }
 
 fn filter_keys(needle: &str, saved_only: bool) -> Vec<KeyRow> {
@@ -5225,7 +5967,65 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
     }
 }
 
+/// A frame on a machine with no system fonts needs one it can find. Slint discovers fonts
+/// through the platform, and on a bare runner there are none, so every glyph comes back
+/// empty and a frame proves nothing about the words. PROTO_FONT names a font file - or a
+/// list of them separated by `;` - and they are registered before the window exists, with
+/// the last one as the generic sans-serif so text without a family uses it.
+///
+/// Behind the frames feature, like the fixtures: a release build carries none of this and
+/// still uses the fonts the system has.
+#[cfg(feature = "frames")]
+fn register_fonts_from_env() {
+    use slint::fontique_012::fontique;
+    let list = std::env::var("PROTO_FONT").unwrap_or_default();
+    if list.is_empty() {
+        return;
+    }
+    let mut collection = fontique::Collection::new(fontique::CollectionOptions {
+        system_fonts: true,
+        ..Default::default()
+    });
+    // Every family named, in the order it was named, and all of them become the generic
+    // sans-serif in that order: the Latin face first so its letterforms are the ones used,
+    // the Arabic face after it so the letters Geist has no shape for are found rather than
+    // drawn as an empty box. Keeping only the last family made every Latin word a box and
+    // left the Arabic looking correct, which is the failure this order fixes.
+    let mut families: Vec<fontique::FamilyId> = Vec::new();
+    for path in list.split(';').filter(|p| !p.trim().is_empty()) {
+        match std::fs::read(path) {
+            Ok(bytes) => {
+                let fonts = collection.register_fonts(
+                    fontique::Blob::new(std::sync::Arc::new(bytes)), None);
+                if !fonts.is_empty() {
+                    println!("font: registered {} face(s) from {path}", fonts.len());
+                    for (family, _) in fonts.iter() {
+                        if !families.contains(family) {
+                            families.push(*family);
+                        }
+                    }
+                }
+            }
+            Err(e) => eprintln!("font: cannot read {path}: {e}"),
+        }
+    }
+    if families.is_empty() {
+        eprintln!("font: PROTO_FONT named no readable font; text will not render");
+        return;
+    }
+    collection.set_generic_families(
+        fontique::GenericFamily::SansSerif,
+        families.iter().copied());
+    if let Err(e) = slint::fontique_012::set_shared_collection(collection) {
+        eprintln!("font: the collection was refused: {e}");
+    }
+}
+
+#[cfg(not(feature = "frames"))]
+fn register_fonts_from_env() {}
+
 fn main() -> Result<(), slint::PlatformError> {
+    register_fonts_from_env();
     // The two pages that read the person's own disk are proved on a real folder before
     // anyone sees them: PROTO_SELFTEST prints exactly what the page would show, using the
     // same functions the page calls, and opens no window.
@@ -5246,6 +6046,41 @@ fn main() -> Result<(), slint::PlatformError> {
             println!("     A: {}", answer.chars().take(70).collect::<String>());
         }
         println!("ABOUT version: {}", about_version());
+        // The storage operation, printed as the page would report it: the pid the engine wrote
+        // about itself, whether it is alive, and - when a destination is named - the move
+        // itself with its verification.
+        println!("STORAGE voice lang: effective={} from typing={:?}",
+                 voice_lang_effective(), voice_lang_from_typing());
+        match keys_import_proof() {
+            Ok(said) => println!("STORAGE import proof: {said}"),
+            Err(why) => println!("STORAGE import proof refused: {why}"),
+        }
+        println!("STORAGE session pid: {:?}", engine_pid());
+        if let Some(pid) = engine_pid() {
+            println!("STORAGE alive before: {}", pid_alive(pid));
+        }
+        if std::env::var("PROTO_WIPE").is_ok() {
+            match storage_wipe(true) {
+                Ok(said) => println!("STORAGE wipe ok: {said}"),
+                Err(why) => println!("STORAGE wipe refused: {why}"),
+            }
+        }
+        if std::env::var("PROTO_CLEAR").is_ok() {
+            match storage_clear(true) {
+                Ok(said) => println!("STORAGE clear ok: {said}"),
+                Err(why) => println!("STORAGE clear refused: {why}"),
+            }
+        }
+        if let Ok(dest) = std::env::var("PROTO_MOVE_TO") {
+            match storage_move(std::path::Path::new(&dest)) {
+                Ok(said) => println!("STORAGE move ok: {said}"),
+                Err(why) => println!("STORAGE move failed: {why}"),
+            }
+            if let Some(pid) = engine_pid() {
+                println!("STORAGE alive after: {}", pid_alive(pid));
+            }
+            println!("STORAGE pointer: {}", std::fs::read_to_string(pointer_path()).unwrap_or_default());
+        }
         // The autostart row, in the state the engine is actually in. Printed as three
         // parts so an empty label cannot hide: the time part has to be empty when there is
         // no time, and the card does not draw it then.
@@ -5305,7 +6140,7 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         };
         println!("VOICE wav: {} bytes from {}", bytes.len(), path);
-        let body = serde_json::json!({ "audio_b64": b64(&bytes), "language": "auto" });
+        let body = serde_json::json!({ "audio_b64": b64(&bytes), "language": voice_lang_effective() });
         match http_with_timeout("POST", "/v1/audio/transcribe", Some(&body), HTTP_MODEL_TIMEOUT_SECONDS) {
             Ok((200, v)) => {
                 let text = v.as_ref().and_then(|x| x.get("text")).and_then(|x| x.as_str())
@@ -5392,6 +6227,9 @@ fn main() -> Result<(), slint::PlatformError> {
         rows_model.set_vec(rows);
         let ui_weak = ui.as_weak();
         off(ui_weak, provider_models, |ui, more| {
+            // The chat and the arena offer what is ticked on the keys page. The keys page
+            // itself never hides an unticked model, or there would be no way to tick it back.
+            let more: Vec<ModelRow> = more.into_iter().filter(|r| r.ticked).collect();
             if let Some(vm) = ui.get_model_rows().as_any().downcast_ref::<slint::VecModel<ModelRow>>() {
                 for row in more {
                     vm.push(row);
@@ -5451,6 +6289,40 @@ fn main() -> Result<(), slint::PlatformError> {
     // from the question onward is removed before it is asked again. That is what makes the
     // answer replace the old one instead of piling a second one under it.
     let note_timer = std::rc::Rc::new(slint::Timer::default());
+    // The last thing the note line said, so pressing it for the path can give it back.
+    let last_note: std::rc::Rc<std::cell::RefCell<String>> =
+        std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+
+    // Pressing the line that names the exported file puts its whole path on the clipboard,
+    // then gives the sentence back: the path is what a person pastes into a mail or a file
+    // dialog, and the sentence is what tells them what happened.
+    {
+        let ui_weak = ui.as_weak();
+        let note_timer = note_timer.clone();
+        let last_note = last_note.clone();
+        ui.on_copy_path(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let path = ui.get_export_path().to_string();
+            if path.is_empty() {
+                return;
+            }
+            let said = if clip::copy(&path) {
+                trf("اتنسخ المسار الكامل".to_string(), "copied the full path".to_string())
+            } else {
+                trf("مش قادر أوصل للـ clipboard".to_string(), "could not reach the clipboard".to_string())
+            };
+            ui.set_copy_note(said.into());
+            let ui_next = ui.as_weak();
+            let last_note = last_note.clone();
+            note_timer.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(1500), move || {
+                if let Some(ui) = ui_next.upgrade() {
+                    let back = last_note.borrow().clone();
+                    ui.set_copy_note(back.into());
+                }
+            });
+        });
+    }
+
     {
         let ui_weak = ui.as_weak();
         let note_timer = note_timer.clone();
@@ -5474,6 +6346,56 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let ui_weak = ui.as_weak();
         let note_timer = note_timer.clone();
+        // ---- the export: the conversation as one file, for when it has to leave the app ----
+        //
+        // One HTML file, opened by any browser with no Continuum on the machine: the words in
+        // order, the pictures inline as base64 so nothing depends on a folder staying where it
+        // was, then the line that counts them. A picture that cannot be read is named inside
+        // the file, because a file that silently loses three images is worse than one that
+        // says which three.
+        {
+            let ui_weak = ui.as_weak();
+            let note_timer = note_timer.clone();
+            ui.on_share_all(move || {
+                let Some(ui) = ui_weak.upgrade() else { return };
+                let rows = ui.get_messages();
+                let Some(vm) = rows.as_any().downcast_ref::<slint::VecModel<Msg>>() else { return };
+                let said = match export_conversation(&vm) {
+                    Ok((path, n, miss)) => {
+                        // The folder as a word, the file in full. U+2068/U+2069 isolate the
+                        // Latin file name so it cannot reorder against the Arabic around it -
+                        // without them the colon and the name swap places when the line is read.
+                        let folder = if path.parent().map(|d| d.ends_with("Documents")).unwrap_or(false) {
+                            trf("المستندات".to_string(), "Documents".to_string())
+                        } else {
+                            trf("مجلد الملفات المؤقتة".to_string(), "the temporary folder".to_string())
+                        };
+                        let name = path.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+                        ui.set_export_path(path.to_string_lossy().to_string().into());
+                        if miss == 0 && n == 0 {
+                            trf(format!("اتحفظت في {folder}: \u{2068}{name}\u{2069}"),
+                                format!("saved in {folder}: \u{2068}{name}\u{2069}"))
+                        } else if miss == 0 {
+                            trf(format!("اتحفظت في {folder} ({n} صورة): \u{2068}{name}\u{2069}"),
+                                format!("saved in {folder} ({n} images): \u{2068}{name}\u{2069}"))
+                        } else {
+                            trf(format!("اتحفظت في {folder} · {miss} من {n} صورة ناقصة: \u{2068}{name}\u{2069}"),
+                                format!("saved in {folder} · {miss} of {n} images missing: \u{2068}{name}\u{2069}"))
+                        }
+                    }
+                    Err(_) => trf("مش قادر أكتب الملف.".to_string(), "could not write the file.".to_string()),
+                };
+                *last_note.borrow_mut() = said.clone();
+                ui.set_copy_note(said.into());
+                let ui_next = ui.as_weak();
+                note_timer.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(2600), move || {
+                    if let Some(ui) = ui_next.upgrade() {
+                        ui.set_copy_note("".into());
+                    }
+                });
+            });
+        }
+
         ui.on_copy_all(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
             let rows = ui.get_messages();
@@ -6031,6 +6953,46 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_keys_saved_only(true);
     }
     reload_keys(ui.as_weak());
+    // A list to photograph without an engine: enough providers to overflow the page, so the
+    // scroll can be driven and measured rather than assumed.
+    #[cfg(feature = "frames")]
+    if let Ok(n) = std::env::var("PROTO_KEYS_ROWS") {
+        // After the engine's own reload lands, or the empty answer replaces the fixture.
+        let ui_seed = ui.as_weak();
+        let _ = &ui_seed;
+        if let Ok(n) = n.trim().parse::<usize>() {
+            let rows: Vec<KeyRow> = (1..=n).map(|i| KeyRow {
+                id: format!("provider-{i}").into(),
+                label: format!("Provider {i}").into(),
+                state: "verified".into(),
+                callable: true,
+                // The age words are the point of this fixture: the same two functions the real
+                // rows use, against whatever key_checks.json the harness planted.
+                detail: match last_check(&format!("provider-{i}")) {
+                    Some(ts) => age_words(ts).into(),
+                    None => "".into(),
+                },
+                light: 1,
+                has_mark: false,
+                mark_image: slint::Image::default(),
+                site: "https://example.com/keys".into(),
+                site_label: "example.com".into(),
+                mark: "P".into(),
+                tint: slint::Color::from_rgb_u8(120, 140, 170),
+                fingerprint: "".into(),
+                has_key: true,
+                models_count: 3,
+                models_listed: true,
+            }).collect();
+            let ui_weak = ui.as_weak();
+            slint::Timer::single_shot(std::time::Duration::from_millis(2500), move || {
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_keys(std::rc::Rc::new(slint::VecModel::from(rows)).into());
+                    println!("KEYS ROWS seeded");
+                }
+            });
+        }
+    }
     // A frame of the popup, which is where a key actually goes. The harness names a provider
     // and, optionally, a key to store first so the fingerprint and the delete control have
     // something to draw. The store it writes to is the harness's own: the workflow points
@@ -6051,12 +7013,58 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 }
             }
+            // A list to photograph without an engine: six models across every band, two of
+            // them stating no size at all, so the unknown bucket and its count are on the frame
+            // rather than in a promise.
+            let seeded = std::env::var("PROTO_KEY_MODELS").is_ok();
+            if seeded {
+                let ui_seed = ui.as_weak();
+                let pid = named.clone();
+                slint::Timer::single_shot(std::time::Duration::from_millis(2700), move || {
+                    if let Some(ui) = ui_seed.upgrade() {
+                        let row = |label: &str, band: i32| ModelRow {
+                            label: label.into(), sub: pid.clone().into(), provider: pid.clone().into(),
+                            model: label.into(), base: "".into(), kind: "provider".into(),
+                            axis: "param".into(), band, ticked: is_ticked(&pid, label),
+                        };
+                        // Six by default; PROTO_KEY_MODELS_FILL makes the list long enough to
+                        // have to scroll, which is how the popup's own scrolling is measured.
+                        let fill = std::env::var("PROTO_KEY_MODELS_FILL").ok()
+                            .and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0);
+                        let mut seed = vec![row("gpt-4o", 4), row("gpt-4o-mini", 4),
+                                        row("llama-3.1-70b", 2), row("mistral-7b-instruct", 0),
+                                        row("gemma-2-27b", 1), row("claude-3-5-sonnet", 4)];
+                        for k in 0..fill {
+                            seed.push(row(&format!("filler-{k}-7b"), 0));
+                        }
+                        if let Ok(mut held) = model_store().lock() {
+                            *held = seed;
+                        }
+                        // A tick written by the harness, so the file, the count and the list can
+                        // be photographed without a mouse: the press itself is a separate proof
+                        // and this does not stand in for it.
+                        if let Ok(target) = std::env::var("PROTO_KEY_TICK") {
+                            if let Some((prov, modl)) = target.split_once('|') {
+                                set_ticked(prov, modl, false);
+                                println!("KEYS TICK unticked {prov}|{modl}");
+                                println!("KEYS TICK file: {}", std::fs::read_to_string(ticks_path()).unwrap_or_default());
+                            }
+                        }
+                        refresh_key_models(&ui);
+                        ui.set_key_models_status(
+                            trf("6 موديل من المزوّد".to_string(), "6 models from the provider".to_string()).into());
+                        println!("KEYS MODELS seeded");
+                    }
+                });
+            }
             let ui_weak = ui.as_weak();
             // After the reload lands: the popup reads the store, so it has to open second.
             slint::Timer::single_shot(std::time::Duration::from_millis(2500), move || {
                 if let Some(ui) = ui_weak.upgrade() {
                     ui.invoke_keys_pop(named.clone().into());
-                    ui.invoke_keys_models_load(named.clone().into());
+                    if !seeded {
+                        ui.invoke_keys_models_load(named.clone().into());
+                    }
                     println!("KEYS POPUP {named}");
                 }
             });
@@ -6156,8 +7164,10 @@ fn main() -> Result<(), slint::PlatformError> {
                                 let name = m.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
                                 if name.is_empty() { return None; }
                                 Some(ModelRow { label: name.clone().into(), sub: "".into(),
-                                                provider: id.clone().into(), model: name.into(),
-                                                base: "".into(), kind: "provider".into() })
+                                                provider: id.clone().into(), model: name.clone().into(),
+                                                base: "".into(), kind: "provider".into(),
+                                                axis: "param".into(), band: param_band(&name),
+                                                ticked: is_ticked(&id, &name) })
                             }).collect())
                             .unwrap_or_default();
                         let error = v.as_ref().and_then(|x| x.get("error"))
@@ -6187,8 +7197,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 if let Ok(mut held) = model_store().lock() {
                     *held = models;
                 }
-                let shown = filter_models(&ui.get_key_model_filter().to_lowercase());
-                ui.set_key_models(std::rc::Rc::new(slint::VecModel::from(shown)).into());
+                refresh_key_models(&ui);
                 ui.set_key_models_status(status.into());
             });
         });
@@ -6196,6 +7205,55 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         // Pressing a model row is what makes the app ask for that model: the same stored pick
         // the chat capsule writes, so the two places cannot disagree about what is chosen.
+        let ui_weak = ui.as_weak();
+        let ui_weak = ui.as_weak();
+        ui.on_keys_band(move |band: i32| {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_key_band(band);
+                refresh_key_models(&ui);
+            }
+        });
+    }
+    {
+        ui.on_card_press(move |x: f32, y: f32| {
+            // Only when the harness asks for it: a shipped build writes nothing.
+            if std::env::var("PROTO_CARD_PRESS").is_ok() {
+                let _ = std::fs::write("/tmp/card-press.txt", format!("{x},{y}\n"));
+                println!("CARD PRESS at {x},{y}");
+            }
+        });
+    }
+    {
+        // One model's tick. The store keeps what the provider said; the tick file keeps what
+        // the person said, and the list is rebuilt from both so the row and the counts move
+        // together.
+        let ui_weak = ui.as_weak();
+        ui.on_key_tick_model(move |provider: slint::SharedString, model: slint::SharedString, on: bool| {
+            set_ticked(&provider, &model, on);
+            if let Some(ui) = ui_weak.upgrade() {
+                refresh_key_models(&ui);
+            }
+        });
+    }
+    {
+        // The master control acts on the list that is on screen, not on every model the
+        // provider ever listed: a filter is a way of working on a subset, and a master that
+        // reached behind it would untick things the person cannot see.
+        let ui_weak = ui.as_weak();
+        ui.on_key_tick_all(move |on: bool| {
+            let (needle, band) = match ui_weak.upgrade() {
+                Some(ui) => (ui.get_key_model_filter().to_lowercase(), ui.get_key_band()),
+                None => return,
+            };
+            for r in filter_models(&needle, band) {
+                set_ticked(&r.provider, &r.model, on);
+            }
+            if let Some(ui) = ui_weak.upgrade() {
+                refresh_key_models(&ui);
+            }
+        });
+    }
+    {
         let ui_weak = ui.as_weak();
         ui.on_key_pick_model(move |label: slint::SharedString, provider: slint::SharedString,
                              model: slint::SharedString, base: slint::SharedString| {
@@ -6258,8 +7316,8 @@ fn main() -> Result<(), slint::PlatformError> {
             let ui_weak = ui.as_weak();
             move |needle: slint::SharedString| {
                 if let Some(ui) = ui_weak.upgrade() {
-                    let shown = filter_models(&needle.to_lowercase());
-                    ui.set_key_models(std::rc::Rc::new(slint::VecModel::from(shown)).into());
+                    let _ = needle;
+                    refresh_key_models(&ui);
                 }
             }
         });
@@ -6358,6 +7416,7 @@ fn main() -> Result<(), slint::PlatformError> {
             off(ui_weak.clone(), move || {
                 match http("POST", &format!("/v1/providers/{id}/check"), None) {
                     Ok((200, v)) => {
+                        note_check(&id);
                         let ks = v.as_ref().and_then(|x| x.get("key_state"));
                         let st = ks.and_then(|x| x.get("state")).and_then(|x| x.as_str()).unwrap_or("");
                         // The provider's own words, when it wrote any, after the engine's state:
@@ -6616,7 +7675,7 @@ fn main() -> Result<(), slint::PlatformError> {
                             )
                         }
                     };
-                    let body = serde_json::json!({ "audio_b64": b64(&bytes), "language": "auto" });
+                    let body = serde_json::json!({ "audio_b64": b64(&bytes), "language": voice_lang_effective() });
                     match http_with_timeout("POST", "/v1/audio/transcribe", Some(&body), HTTP_MODEL_TIMEOUT_SECONDS) {
                         Ok((200, v)) => {
                             let text = v.as_ref().and_then(|x| x.get("text")).and_then(|x| x.as_str())
@@ -6706,6 +7765,160 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_auto_words(words.into());
                 ui.set_auto_when(when.into());
                 ui.set_auto_note(note.into());
+            });
+        });
+    }
+
+    {
+        // One stored value, written where the mic path reads it. The card shows what the file
+        // says rather than what was pressed, so the two cannot disagree after a restart.
+        let ui_weak = ui.as_weak();
+        ui.on_voice_lang_pick(move |lang: slint::SharedString| {
+            let lang = if lang.as_str() == "en" { "en" } else { "ar" };
+            save_ui_key("voice_lang", lang);
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_voice_lang(lang.into());
+            }
+        });
+    }
+
+    {
+        // The wipe, in two presses, with the targets named between them. It is the same stop
+        // and the same proof as the clear, with a wider list, and it never claims to have
+        // removed something it could not.
+        let ui_weak = ui.as_weak();
+        ui.on_storage_wipe(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if !ui.get_wipe_armed() {
+                let names: Vec<String> = wipe_targets().iter()
+                    .map(|p| p.to_string_lossy().to_string()).collect();
+                ui.set_wipe_armed(true);
+                ui.set_storage_status(trf(
+                    format!("المسح الكامل بيمسح: {}. يعني البيانات والمفاتيح والسجلات والإعدادات وملفات البرنامج نفسه، ما عدا الملف اللي شغّال دلوقتي. مفيش رجوع. اضغط «أكّد المسح الكامل» لو ده اللي عايزه.",
+                            if names.is_empty() { "—".to_string() } else { names.join(" و ") }),
+                    format!("the full wipe removes: {}. That is the data, the keys, the logs, the settings and the program's own files, except the file that is running now. There is no undo. Press \"Confirm full wipe\" if that is what you want.",
+                            if names.is_empty() { "-".to_string() } else { names.join(" and ") })).into());
+                return;
+            }
+            ui.set_wipe_armed(false);
+            ui.set_storage_status(tr("بيتأكد من المفاتيح، وبعدها بيوقف المحرّك وبيمسح كل حاجة…",
+                                     "proving the keys, then stopping the engine and removing everything…").into());
+            off(ui_weak.clone(), move || storage_wipe(true), |ui, res| {
+                match res {
+                    Ok(said) => ui.set_storage_status(said.into()),
+                    Err(why) => ui.set_storage_status(why.into()),
+                }
+                ui.invoke_storage_load();
+            });
+        });
+    }
+
+    {
+        // The folder, measured. Nothing here asks the engine anything: the path is the one
+        // the shell already resolves for the Logs page, and the size and the inventory are
+        // this process reading the disk.
+        let ui_weak = ui.as_weak();
+        ui.on_storage_load(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            match engine_data_dir() {
+                Some(dir) => {
+                    let (bytes, files, entries) = storage_scan(&dir);
+                    ui.set_storage_path(dir.to_string_lossy().to_string().into());
+                    ui.set_storage_size(trf(
+                        format!("{} ملف · {}", files, human_bytes(bytes)),
+                        format!("{files} file(s) · {}", human_bytes(bytes))).into());
+                    ui.set_storage_facts(entries.into());
+                    ui.set_storage_status("".into());
+                }
+                None => {
+                    ui.set_storage_path(tr("—", "—").into());
+                    ui.set_storage_size(tr("المحرّك مش شغّال، ومش عارف مكان ملفاته على الجهاز ده.",
+                                           "The engine is not running, and this machine does not say where its files are.").into());
+                    ui.set_storage_facts("".into());
+                    ui.set_storage_status("".into());
+                }
+            }
+        });
+    }
+    {
+        // Opening the folder is the shell's own file operation, and it is the one part of
+        // this section that acts on the disk. A failure says so with the path, rather than
+        // leaving a press that did nothing.
+        let ui_weak = ui.as_weak();
+        ui.on_storage_open(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let Some(dir) = engine_data_dir() else { return };
+            let opened = if cfg!(target_os = "windows") {
+                std::process::Command::new("explorer").arg(&dir).spawn()
+            } else if cfg!(target_os = "macos") {
+                std::process::Command::new("open").arg(&dir).spawn()
+            } else {
+                std::process::Command::new("xdg-open").arg(&dir).spawn()
+            };
+            match opened {
+                Ok(_) => ui.set_storage_status(trf(
+                    format!("اتفتح المجلد: {}", dir.to_string_lossy()),
+                    format!("opened the folder: {}", dir.to_string_lossy())).into()),
+                Err(e) => ui.set_storage_status(trf(
+                    format!("مقدرتش أفتح المجلد: {e}"),
+                    format!("could not open the folder: {e}")).into()),
+            }
+        });
+    }
+
+    {
+        // The move: pick a folder, then do the work off the UI thread, because stopping an
+        // engine and verifying a folder takes seconds and a frozen window reads as a crash.
+        // The section says what it is doing before it starts and what happened when it ends.
+        let ui_weak = ui.as_weak();
+        ui.on_storage_move(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let Some(dir) = rfd::FileDialog::new()
+                .set_title(tr("اختار مكان البيانات الجديد", "Choose the new data folder"))
+                .pick_folder() else {
+                ui.set_storage_status(tr("مفيش مجلد اتختار، فمفيش حاجة اتنقلت.",
+                                         "no folder was chosen, so nothing was moved.").into());
+                return;
+            };
+            ui.set_storage_status(tr("بيوقف المحرّك وينقل ويتأكد…", "stopping the engine, moving and verifying…").into());
+            let dest = dir.clone();
+            off(ui_weak.clone(), move || storage_move(&dest), |ui, res| {
+                match res {
+                    Ok(said) => ui.set_storage_status(said.into()),
+                    Err(why) => ui.set_storage_status(why.into()),
+                }
+                // The section is re-read from the disk either way: after a move it must show
+                // the folder the pointer now names, and after a failure it must still show the
+                // one the app is really using.
+                ui.invoke_storage_load();
+            });
+        });
+    }
+    {
+        // The clear, in two presses. The first says exactly what will go - the data folder,
+        // the key store inside it, the logs and the config - and changes the label; the second
+        // proves the keys are in the engine, stops it, and deletes. A third state is not
+        // needed: pressing anywhere else disarms it, because the arm belongs to one intent.
+        let ui_weak = ui.as_weak();
+        ui.on_storage_clear(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if !ui.get_clear_armed() {
+                let dir = engine_data_dir().map(|d| d.to_string_lossy().to_string()).unwrap_or_default();
+                ui.set_clear_armed(true);
+                ui.set_storage_status(trf(
+                    format!("هتمسح كل حاجة جوه {dir}: ملفات البيانات، ومخزن المفاتيح اللي جواه، والسجلات، والإعدادات. مفيش رجوع بعد كده. اضغط «أكّد المسح» لو ده اللي عايزه."),
+                    format!("this deletes everything in {dir}: the data files, the key store inside it, the logs and the settings. There is no undo. Press \"Confirm clear\" if that is what you want.")).into());
+                return;
+            }
+            ui.set_clear_armed(false);
+            ui.set_storage_status(tr("بيتأكد من المفاتيح، وبعدها بيوقف المحرّك ويمسح…",
+                                     "proving the keys, then stopping the engine and clearing…").into());
+            off(ui_weak.clone(), move || storage_clear(true), |ui, res| {
+                match res {
+                    Ok(said) => ui.set_storage_status(said.into()),
+                    Err(why) => ui.set_storage_status(why.into()),
+                }
+                ui.invoke_storage_load();
             });
         });
     }
@@ -6952,6 +8165,29 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     }
+    // The light theme, for the picture and for any harness: one flag, and every role below
+    // resolves to its light value. Only the pages that read roles follow it - that is the
+    // point of the switch being one property rather than a second stylesheet.
+    #[cfg(feature = "frames")]
+    // A draft in the composer, for a frame: the send control only exists while there is
+    // something to send, and a control nobody can photograph is a control nobody has checked.
+    #[cfg(feature = "frames")]
+    // Which About hero, for a frame: 0 restrained, 1 bolder.
+    #[cfg(feature = "frames")]
+    if let Ok(variant) = std::env::var("PROTO_ABOUT_VARIANT") {
+        if let Ok(n) = variant.trim().parse::<i32>() {
+            ui.set_about_variant(n);
+        }
+    }
+    if let Ok(draft) = std::env::var("PROTO_DRAFT") {
+        ui.set_draft(slint::SharedString::from(draft));
+    }
+    if std::env::var("PROTO_LIGHT").is_ok() {
+        ui.set_light(true);
+        if std::env::var("PROTO_LIGHT_VEIL").is_ok() {
+            ui.set_light_veil(true);
+        }
+    }
     if std::env::var("PROTO_OPAQUE").is_ok() {
         ui.set_solid(true);
     }
@@ -6971,6 +8207,7 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             if n == 7 {
                 ui.invoke_settings_load();
+                ui.invoke_storage_load();
                 ui.invoke_local_load();
                 ui.invoke_terms_add(slint::SharedString::from(""));
             }
@@ -7458,9 +8695,28 @@ fn arena_view(run: &serde_json::Value) -> ArenaView {
                 tr("الحكم قرر بنفسه، والقرار فوق.", "The judge decided itself; the decision is above.").to_string()
             },
         engine: format!("{id} · status={status} · {n}"),
-        status_line: trf(format!("{n} إجابات من المحرّك · الحالة: {status}"),
-                         format!("{n} answers from the engine · state: {status}")),
+        status_line: {
+            let (ar, en) = state_words(&status);
+            trf(format!("{n} إجابات من المحرّك · {ar}"),
+                format!("{n} answers from the engine · {en}"))
+        },
         cards,
+    }
+}
+
+/// The engine's own state name, in words a person reads.
+///
+/// `awaiting_approval` is a field name, and a field name inside an Arabic sentence is the
+/// same defect as a tool name inside one: it tells the person the program is talking to
+/// itself. Anything not in this list keeps the engine's word rather than being guessed at.
+fn state_words(status: &str) -> (String, String) {
+    match status {
+        "awaiting_approval" => ("مستنية موافقتك".to_string(), "waiting for your approval".to_string()),
+        "completed" => ("خلصت".to_string(), "finished".to_string()),
+        "running" => ("شغالة".to_string(), "running".to_string()),
+        "failed" => ("وقفت".to_string(), "failed".to_string()),
+        "cancelled" | "canceled" => ("اتلغت".to_string(), "cancelled".to_string()),
+        other => (other.to_string(), other.to_string()),
     }
 }
 
@@ -8308,6 +9564,88 @@ fn approve_run(run_id: &str) -> (u16, String) {
 }
 
 
+/// When each provider was last asked. A state without an age is a claim from an
+/// unknown time: a key that answered last week and was revoked since reads exactly
+/// like a key that answered a minute ago, and that is the shape of "stored, looked
+/// fine, did not work".
+fn checks_path() -> std::path::PathBuf {
+    let mut p = prefs_path();
+    p.set_file_name("key_checks.json");
+    p
+}
+
+/// One writer at a time: two checks answering together used to read the same file and
+/// write it back, and one of the two entries was lost.
+fn checks_lock() -> &'static std::sync::Mutex<()> {
+    static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| std::sync::Mutex::new(()))
+}
+
+fn note_check(id: &str) {
+    // A clock that cannot be read writes nothing. Writing 0 would read as "20833 days ago",
+    // which is a worse lie than no timestamp at all.
+    let Some(now) = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs()) else { return };
+    let _guard = checks_lock().lock();
+    let path = checks_path();
+    let raw = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut v: serde_json::Value = serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({}));
+    if !v.is_object() {
+        v = serde_json::json!({});
+    }
+    v[id] = serde_json::Value::from(now);
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(&path, v.to_string());
+}
+
+fn last_check(id: &str) -> Option<u64> {
+    let raw = std::fs::read_to_string(checks_path()).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    v.get(id).and_then(|x| x.as_u64())
+}
+
+/// One unit of age, counted properly in both languages.
+///
+/// English needs its singular back (one hour, one day). Arabic needs the dual, which is a
+/// form of its own - ساعتين, دقيقتين, يومين - and then the plural for three to ten. The
+/// number is printed only where Arabic prints it: 1 and 2 carry it inside the word.
+fn age_unit(n: u64, ar_one: &str, ar_two: &str, ar_few: &str, ar_many: &str, en_one: &str, en_many: &str) -> String {
+    if n == 1 {
+        trf(ar_one.to_string(), format!("1 {en_one}"))
+    } else if n == 2 {
+        trf(ar_two.to_string(), format!("2 {en_many}"))
+    } else if n <= 10 {
+        trf(format!("{n} {ar_few}"), format!("{n} {en_many}"))
+    } else {
+        trf(format!("{n} {ar_many}"), format!("{n} {en_many}"))
+    }
+}
+
+/// How long ago, in words a person reads. Nothing here rounds a week into "now", and a
+/// timestamp ahead of the clock is not "now" either: a clock that moved backwards is a
+/// reason to distrust the age, not to hide it.
+fn age_words(ts: u64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    if ts > now + 60 {
+        return tr("الوقت على الجهاز مش مظبوط", "clock is off");
+    }
+    let mins = now.saturating_sub(ts) / 60;
+    if mins < 2 {
+        tr("دلوقتي", "just now")
+    } else if mins < 60 {
+        age_unit(mins, "دقيقة واحدة", "دقيقتين", "دقايق", "دقيقة", "minute", "minutes")
+    } else if mins < 60 * 24 {
+        let h = mins / 60;
+        age_unit(h, "ساعة واحدة", "ساعتين", "ساعات", "ساعة", "hour", "hours")
+    } else {
+        let d = mins / (60 * 24);
+        age_unit(d, "يوم واحد", "يومين", "أيام", "يوم", "day", "days")
+    }
+}
+
 /// The engine's own state words, said in Arabic. An unknown word is shown as it
 /// came rather than folded into a nicer one.
 fn arabic_state(state: &str) -> String {
@@ -8359,9 +9697,18 @@ fn key_store() -> &'static std::sync::Mutex<Vec<KeyData>> {
 fn to_key_rows(data: Vec<KeyData>) -> Vec<KeyRow> {
     data.into_iter().map(|row| {
         let image = provider_mark(&row.id);
+        // The state with its age, so "confirmed" cannot read as confirmed-now when the call
+        // behind it was a week ago.
+        let detail: slint::SharedString = match last_check(&row.id) {
+            // The age is information of its own: a row with no engine detail still says when
+            // it was last asked, because that is the only thing there is to know about it.
+            Some(ts) if row.detail.is_empty() => age_words(ts).into(),
+            Some(ts) => format!("{} · {}", row.detail, age_words(ts)).into(),
+            None => row.detail.clone().into(),
+        };
         KeyRow {
             id: row.id.into(), label: row.label.into(), state: row.state.into(),
-            callable: row.callable, detail: row.detail.into(), light: row.light,
+            callable: row.callable, detail, light: row.light,
             has_mark: image.is_some(),
             mark_image: image.unwrap_or_default(),
             site: row.site.into(), site_label: row.site_label.into(),
@@ -8597,6 +9944,435 @@ fn engine_data_dir() -> Option<std::path::PathBuf> {
         .map(|base| std::path::Path::new(&base).join("Continuum").join("data"))
 }
 
+// ---- the engine's own process, and the data folder it holds open ----
+//
+// A move or a clear starts by stopping the engine, and the only honest way to name it is the
+// pid it writes about itself into session.json at start (http_api.py:934). A port hunt can
+// pick the wrong process on a machine running two copies, which is exactly the machine this
+// runs on. If the field is missing, or the pid is not alive, the stop says so and does
+// nothing else - it never guesses and never kills something else.
+
+/// The engine's pid, from the session file the launcher points at.
+fn engine_pid() -> Option<u32> {
+    let path = std::env::var("PROTO_SESSION").ok()?;
+    let text = std::fs::read_to_string(path).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    v.get("pid").and_then(|x| x.as_u64()).map(|n| n as u32)
+}
+
+/// Whether that process is still there. Asks the system rather than trusting the file: a
+/// session file outlives the process that wrote it whenever the process is killed.
+fn pid_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        let out = std::process::Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+            .output();
+        match out {
+            Ok(o) => String::from_utf8_lossy(&o.stdout).contains(&format!("\"{pid}\"")),
+            Err(_) => false,
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        std::process::Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }
+}
+
+/// Stop the engine, and say whether it stopped. The wait is part of the answer: a pid that is
+/// still alive ten seconds later is a stop that failed, and the caller must not copy a folder
+/// that something is still writing to.
+fn engine_stop() -> Result<u32, String> {
+    let pid = engine_pid().ok_or_else(|| tr(
+        "ملف الجلسة مش بيقول رقم عملية المحرّك، فمش هوقف حاجة.",
+        "the session file does not name the engine's process, so nothing will be stopped.").to_string())?;
+    if !pid_alive(pid) {
+        return Err(trf(
+            format!("المحرّك مش شغّال أصلًا (العملية {pid} مش موجودة)."),
+            format!("the engine is not running (process {pid} is not there).")));
+    }
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("taskkill").args(["/PID", &pid.to_string(), "/F"]).output();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = std::process::Command::new("kill").args(["-TERM", &pid.to_string()]).status();
+    }
+    for _ in 0..100 {
+        if !pid_alive(pid) {
+            return Ok(pid);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    Err(trf(
+        format!("المحرّك مرديش يقف: العملية {pid} لسه شغالة بعد ١٠ ثواني."),
+        format!("the engine would not stop: process {pid} is still alive after 10 seconds.")))
+}
+
+/// Where the pointer that tells the launcher where the data lives is kept. Beside the install,
+/// which is what package/launcher.ps1 reads; the override exists so a harness can prove the
+/// move on a scratch folder instead of on the folder this shell runs from.
+fn pointer_path() -> std::path::PathBuf {
+    if let Ok(p) = std::env::var("PROTO_POINTER") {
+        if !p.trim().is_empty() {
+            return std::path::PathBuf::from(p);
+        }
+    }
+    let exe = std::env::current_exe().unwrap_or_default();
+    exe.parent().map(|d| d.join("data-path.txt"))
+        .unwrap_or_else(|| std::path::PathBuf::from("data-path.txt"))
+}
+
+/// Two files, byte for byte, read in chunks so a large one is not held in memory. A copy that
+/// is only checked by "the copy call returned Ok" is how a half-written folder passes for a
+/// moved one.
+fn files_identical(a: &std::path::Path, b: &std::path::Path) -> bool {
+    let (Ok(mut fa), Ok(mut fb)) = (std::fs::File::open(a), std::fs::File::open(b)) else { return false };
+    let (Ok(ma), Ok(mb)) = (fa.metadata(), fb.metadata()) else { return false };
+    if ma.len() != mb.len() {
+        return false;
+    }
+    use std::io::Read;
+    let mut ba = vec![0u8; 65536];
+    let mut bb = vec![0u8; 65536];
+    loop {
+        let na = fa.read(&mut ba).unwrap_or(0);
+        let nb = fb.read(&mut bb).unwrap_or(0);
+        if na != nb {
+            return false;
+        }
+        if na == 0 {
+            return true;
+        }
+        if ba[..na] != bb[..nb] {
+            return false;
+        }
+    }
+}
+
+/// Copy a folder, then prove the copy: every file present on the other side, same size, same
+/// bytes. Returns the counts it verified, or the first file that did not match. Nothing is
+/// deleted here - removing the old copy is a separate, confirmed action.
+fn copy_tree_verified(src: &std::path::Path, dst: &std::path::Path) -> Result<(usize, u64), String> {
+    fn walk(src: &std::path::Path, dst: &std::path::Path, files: &mut usize, bytes: &mut u64) -> Result<(), String> {
+        let rd = std::fs::read_dir(src).map_err(|e| format!("{}: {e}", src.display()))?;
+        for e in rd.flatten() {
+            let from = e.path();
+            let to = dst.join(e.file_name());
+            let md = std::fs::symlink_metadata(&from).map_err(|e| format!("{}: {e}", from.display()))?;
+            if md.is_dir() {
+                std::fs::create_dir_all(&to).map_err(|e| format!("{}: {e}", to.display()))?;
+                walk(&from, &to, files, bytes)?;
+            } else {
+                std::fs::copy(&from, &to).map_err(|e| format!("{} -> {}: {e}", from.display(), to.display()))?;
+                if !files_identical(&from, &to) {
+                    return Err(trf(
+                        format!("النسخة مش مطابقة للأصل: {}", from.display()),
+                        format!("the copy does not match the original: {}", from.display())).to_string());
+                }
+                *files += 1;
+                *bytes += md.len();
+            }
+        }
+        Ok(())
+    }
+    let (mut files, mut bytes) = (0usize, 0u64);
+    walk(src, dst, &mut files, &mut bytes)?;
+    Ok((files, bytes))
+}
+
+/// Compare a copy against its original without writing anything: every file on both sides,
+/// same size, same bytes, and nothing missing on either side. This is the check that has to
+/// fail when a copy is damaged after it was made, so it must never repair as it goes.
+fn verify_tree(src: &std::path::Path, dst: &std::path::Path) -> Result<(usize, u64), String> {
+    fn walk(src: &std::path::Path, dst: &std::path::Path, files: &mut usize, bytes: &mut u64) -> Result<(), String> {
+        let rd = std::fs::read_dir(src).map_err(|e| format!("{}: {e}", src.display()))?;
+        for e in rd.flatten() {
+            let from = e.path();
+            let to = dst.join(e.file_name());
+            let md = std::fs::symlink_metadata(&from).map_err(|e| format!("{}: {e}", from.display()))?;
+            if md.is_dir() {
+                if !to.is_dir() {
+                    return Err(trf(format!("مجلد ناقص في النسخة: {}", to.display()),
+                                   format!("a folder is missing from the copy: {}", to.display())).to_string());
+                }
+                walk(&from, &to, files, bytes)?;
+            } else {
+                if !to.is_file() {
+                    return Err(trf(format!("ملف ناقص في النسخة: {}", to.display()),
+                                   format!("a file is missing from the copy: {}", to.display())).to_string());
+                }
+                if !files_identical(&from, &to) {
+                    return Err(trf(format!("ملف مش مطابق: {}", to.display()),
+                                   format!("a file does not match: {}", to.display())).to_string());
+                }
+                *files += 1;
+                *bytes += md.len();
+            }
+        }
+        Ok(())
+    }
+    let (mut files, mut bytes) = (0usize, 0u64);
+    walk(src, dst, &mut files, &mut bytes)?;
+    Ok((files, bytes))
+}
+
+/// Write the pointer, and nothing else. Called only after the copy has been verified, so a
+/// launcher that reads it never lands on a folder that is not there.
+fn write_pointer(dir: &std::path::Path) -> Result<(), String> {
+    let p = pointer_path();
+    let tmp = p.with_extension("txt.tmp");
+    std::fs::write(&tmp, dir.to_string_lossy().as_bytes())
+        .map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, &p).map_err(|e| format!("{}: {e}", p.display()))
+}
+
+/// The gate the clear has to pass before anything is deleted: the keys are in the engine's
+/// store and it says so. A key store that was never imported is the one file this app must
+/// never delete, so the proof is read back from the engine that owns it, and an engine that
+/// does not answer is not a pass - it is a refusal.
+fn keys_import_proof() -> Result<String, String> {
+    let held = providers_with_keys().map_err(|why| trf(
+        format!("مش عارف أتأكد إن المفاتيح في المحرّك: {why}"),
+        format!("could not confirm the keys are in the engine: {why}")).to_string())?;
+    let with: Vec<&String> = held.iter().filter(|(_, has)| **has).map(|(id, _)| id).collect();
+    if with.is_empty() {
+        return Err(tr("مفيش مزوّد واحد شايل مفتاح في المحرّك، فمش همسح حاجة.",
+                      "not one provider holds a key in the engine, so nothing will be deleted.").to_string());
+    }
+    let mut names: Vec<String> = with.into_iter().cloned().collect();
+    names.sort();
+    Ok(trf(
+        format!("المفاتيح موجودة في المحرّك: {}", names.join(" · ")),
+        format!("the keys are in the engine: {}", names.join(" · "))).to_string())
+}
+
+/// Clear the local copy, in the only order that is safe: prove the keys are in the engine
+/// first, then stop it, then delete. A folder deleted before its keys were proved is the one
+/// mistake this app cannot undo, so the proof is a gate and not a log line.
+fn storage_clear(confirmed: bool) -> Result<String, String> {
+    if !confirmed {
+        return Err(tr("المسح محتاج تأكيد تاني.", "clearing needs a second confirmation.").to_string());
+    }
+    let dir = engine_data_dir().ok_or_else(|| tr(
+        "مش عارف مكان البيانات على الجهاز ده، فمفيش حاجة تتمسح.",
+        "this machine does not say where the data is, so nothing will be deleted.").to_string())?;
+    if !dir.exists() {
+        return Err(trf(format!("المجلد مش موجود أصلًا: {}", dir.display()),
+                       format!("the folder is not even there: {}", dir.display())).to_string());
+    }
+    let proof = keys_import_proof()?;
+    let stopped = engine_stop()?;
+    std::fs::remove_dir_all(&dir).map_err(|e| trf(
+        format!("المحرّك وقف، بس الحذف وقف: {} ({e})", dir.display()),
+        format!("the engine stopped, but the delete did not: {} ({e})", dir.display())).to_string())?;
+    Ok(trf(
+        format!("{proof}. المحرّك وقف (العملية {stopped}) والمجلد اتمسح: {}. افتح البرنامج تاني وهيجي زي أول مرة.",
+                dir.display()),
+        format!("{proof}. The engine stopped (process {stopped}) and the folder was deleted: {}. Open the app again and it comes up like a first run.",
+                dir.display())).to_string())
+}
+
+/// Everything the wipe removes, named before it removes it: the data folder the app is
+/// using, and the folder the app itself was installed into. The running executable is never
+/// in the list - a program cannot delete the file it is running from, and pretending it did
+/// would be the lie this whole section exists to avoid.
+fn wipe_targets() -> Vec<std::path::PathBuf> {
+    let mut out: Vec<std::path::PathBuf> = Vec::new();
+    if let Some(data) = engine_data_dir() {
+        out.push(data);
+    }
+    // The harness names an install folder instead of the one this binary was built in: a
+    // frame build lives inside a target directory, and a wipe proved against that would
+    // delete the build rather than a scratch copy of an install.
+    #[cfg(feature = "frames")]
+    if let Ok(dir) = std::env::var("PROTO_INSTALL") {
+        if !dir.trim().is_empty() {
+            let install = std::path::PathBuf::from(dir);
+            if !out.iter().any(|p| p == &install) {
+                out.push(install);
+            }
+            return out;
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        // <install>\shell\continuum-ui.exe -> <install>
+        if let Some(shell) = exe.parent() {
+            if let Some(install) = shell.parent() {
+                if !out.iter().any(|p| p == install) {
+                    out.push(install.to_path_buf());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The wipe: the same proof and the same stop as the clear, then every target. Nothing is
+/// removed unless the keys are proved to be in the engine, and every entry that could not be
+/// removed is named with its reason rather than counted as gone.
+fn storage_wipe(confirmed: bool) -> Result<String, String> {
+    if !confirmed {
+        return Err(tr("المسح الكامل محتاج تأكيد تاني.", "the full wipe needs a second confirmation.").to_string());
+    }
+    let targets = wipe_targets();
+    if targets.is_empty() {
+        return Err(tr("مش عارف مكان ملفات البرنامج على الجهاز ده، فمفيش حاجة تتمسح.",
+                      "this machine does not say where the app's files are, so nothing will be deleted.").to_string());
+    }
+    let proof = keys_import_proof()?;
+    let stopped = engine_stop()?;
+    let exe = std::env::current_exe().unwrap_or_default();
+    let mut removed: Vec<String> = Vec::new();
+    let mut kept: Vec<String> = Vec::new();
+    for t in &targets {
+        if !t.exists() {
+            continue;
+        }
+        let Ok(rd) = std::fs::read_dir(t) else {
+            kept.push(format!("{} (مش مقدر أقراه)", t.display()));
+            continue;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p == exe {
+                kept.push(format!("{} (الملف اللي شغّال)", p.display()));
+                continue;
+            }
+            let done = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+            match done {
+                Ok(()) => removed.push(p.to_string_lossy().to_string()),
+                Err(err) => kept.push(format!("{} ({err})", p.display())),
+            }
+        }
+    }
+    let mut said = trf(
+        format!("{proof}. المحرّك وقف (العملية {stopped}). اتمسح {} عنصر.", removed.len()),
+        format!("{proof}. The engine stopped (process {stopped}). {n} item(s) removed.", n = removed.len())).to_string();
+    if !kept.is_empty() {
+        said.push_str(&trf(
+            format!(" وفضل {} حاجة: {}", kept.len(), kept.join(" · ")),
+            format!(" {n} could not be removed: {list}", n = kept.len(), list = kept.join(" · "))));
+    }
+    Ok(said)
+}
+
+/// Move the data folder: stop the engine, copy and verify, then write the pointer. The old
+/// copy is left where it is - removing it is its own confirmed action, and a move that also
+/// deletes in the same breath has no way back.
+///
+/// Every step can fail, and the answer says which one did. If the stop fails, nothing is
+/// copied: a folder something is still writing to is not a folder to duplicate.
+fn storage_move(dest: &std::path::Path) -> Result<String, String> {
+    let src = engine_data_dir().ok_or_else(|| tr(
+        "مش عارف مكان البيانات على الجهاز ده، فمفيش حاجة تتنقل.",
+        "this machine does not say where the data is, so there is nothing to move.").to_string())?;
+    if !src.exists() {
+        return Err(trf(format!("مجلد البيانات مش موجود: {}", src.display()),
+                       format!("the data folder is not there: {}", src.display())).to_string());
+    }
+    if dest.starts_with(&src) || src.starts_with(dest) {
+        return Err(tr("المجلد الجديد جوه القديم أو العكس.", "the new folder is inside the old one, or the other way round.").to_string());
+    }
+    let stopped = engine_stop()?;
+    std::fs::create_dir_all(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+    // The frame build can be told to damage one file after the copy, so the check that the
+    // copy matches is proved by a copy that does not match rather than by a claim.
+    #[cfg(feature = "frames")]
+    let corrupt = std::env::var("PROTO_MOVE_CORRUPT").is_ok();
+    #[cfg(not(feature = "frames"))]
+    let corrupt = false;
+    let copied = copy_tree_verified(&src, dest);
+    if corrupt {
+        if let Ok(rd) = std::fs::read_dir(dest) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.is_file() {
+                    if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open(&p) {
+                        use std::io::Write;
+                        let _ = f.write_all(b"x");
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    match copied {
+        Ok((files, bytes)) => {
+            // Re-verified against the tree as it now stands, which is what catches a copy
+            // damaged after the fact as well as one that was never right.
+            let after = verify_tree(&src, dest);
+            if let Err(why) = after {
+                return Err(trf(format!("النسخة اتأكدت إنها مش مطابقة: {why}"),
+                               format!("the copy did not verify: {why}")).to_string());
+            }
+            write_pointer(dest)?;
+            Ok(trf(
+                format!("المحرّك وقف (العملية {stopped}). اتنقل {} ملف · {} واتأكدوا ملف ملف، والمكان الجديد اتكتب في المؤشر: {}",
+                        files, human_bytes(bytes), dest.display()),
+                format!("the engine stopped (process {stopped}). {files} file(s), {} copied and verified file by file, and the new place is in the pointer: {}",
+                        human_bytes(bytes), dest.display())).to_string())
+        }
+        Err(why) => Err(trf(format!("النقل وقف: {why}"), format!("the move stopped: {why}")).to_string()),
+    }
+}
+
+/// What is in the data folder: total bytes, how many files, and the top-level entries
+/// with their own sizes, largest first. Read from the disk, so an empty folder and a
+/// folder that is not there are different answers rather than the same blank line.
+fn storage_scan(dir: &std::path::Path) -> (u64, usize, String) {
+    fn walk(p: &std::path::Path, bytes: &mut u64, files: &mut usize) {
+        let Ok(rd) = std::fs::read_dir(p) else { return };
+        for e in rd.flatten() {
+            let path = e.path();
+            match std::fs::symlink_metadata(&path) {
+                Ok(m) if m.is_dir() => walk(&path, bytes, files),
+                Ok(m) => { *bytes += m.len(); *files += 1; }
+                Err(_) => {}
+            }
+        }
+    }
+    let (mut bytes, mut files) = (0u64, 0usize);
+    walk(dir, &mut bytes, &mut files);
+    let mut tops: Vec<(String, u64)> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let path = e.path();
+            let mut b = 0u64;
+            let mut f = 0usize;
+            match std::fs::symlink_metadata(&path) {
+                Ok(m) if m.is_dir() => walk(&path, &mut b, &mut f),
+                Ok(m) => b = m.len(),
+                Err(_) => {}
+            }
+            tops.push((e.file_name().to_string_lossy().to_string(), b));
+        }
+    }
+    tops.sort_by(|a, b| b.1.cmp(&a.1));
+    let line: Vec<String> = tops.iter().take(6)
+        .map(|(n, b)| format!("{n} · {}", human_bytes(*b)))
+        .collect();
+    (bytes, files, line.join("   "))
+}
+
+/// Bytes as a person reads them. Two places at most, so a number in a panel stays a number.
+fn human_bytes(b: u64) -> String {
+    const KB: f64 = 1024.0;
+    let f = b as f64;
+    if f < KB { format!("{b} B") }
+    else if f < KB * KB { format!("{:.1} KB", f / KB) }
+    else if f < KB * KB * KB { format!("{:.1} MB", f / (KB * KB)) }
+    else { format!("{:.2} GB", f / (KB * KB * KB)) }
+}
+
 /// The last lines of the engine's two output files, with the folder they came from. A file
 /// that is not there is said to be not there, with its path: an empty page and a missing
 /// file are different facts, and only one of them is the person's to act on.
@@ -8781,11 +10557,11 @@ fn send_choice(kind: &str, provider: &str, model: &str, base: &str) -> Option<se
 /// model and base_url, so no stale model survives behind it.
 fn fixed_model_rows() -> Vec<ModelRow> {
     vec![
-        ModelRow { label: tr("تلقائي", "Automatic").into(),
+        ModelRow { axis: "".into(), band: 9, ticked: true, label: tr("تلقائي", "Automatic").into(),
                    sub: tr("المحرّك بيختار الموديل بحجم السؤال",
                           "The engine picks the model by the size of the question").into(),
                    provider: "".into(), model: "".into(), base: "".into(), kind: "auto".into() },
-        ModelRow { label: tr("الافتراضية", "Default").into(),
+        ModelRow { axis: "".into(), band: 9, ticked: true, label: tr("الافتراضية", "Default").into(),
                    sub: tr("المزوّدين بلا مفتاح، وبعدهم المحلي",
                           "Keyless providers first, then the local one").into(),
                    provider: "".into(), model: "".into(), base: "".into(), kind: "default".into() },
@@ -8881,6 +10657,27 @@ fn legacy_map(path: &std::path::Path) -> Result<std::collections::BTreeMap<Strin
     serde_json::from_slice(&body).map_err(|e| e.to_string())
 }
 
+/// Which providers hold a key in the engine's store right now, with a bounded wait.
+///
+/// The migration starts on a thread when the window opens, and the window can come up before
+/// the engine answers. One attempt made that race look like a failed migration: the old key
+/// file stayed where it was and the same sentence was thrown for a reason that had nothing to
+/// do with the keys. Six tries over about three seconds is enough for an engine that is
+/// starting and short enough that a real failure still reports promptly.
+fn providers_with_keys_waiting() -> Result<std::collections::HashMap<String, bool>, String> {
+    let mut last = String::new();
+    for attempt in 0..6 {
+        match providers_with_keys() {
+            Ok(v) => return Ok(v),
+            Err(why) => last = why,
+        }
+        if attempt < 5 {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+    }
+    Err(last)
+}
+
 /// Which providers hold a key in the engine's store right now.
 fn providers_with_keys() -> Result<std::collections::HashMap<String, bool>, String> {
     let (code, v) = http("GET", "/v1/providers", None)?;
@@ -8907,7 +10704,7 @@ fn migrate_one_legacy_file(path: &std::path::Path) -> Result<usize, String> {
     if map.is_empty() {
         return Err(tr("الملف فاضي", "the file holds no keys"));
     }
-    let before = providers_with_keys()?;
+    let before = providers_with_keys_waiting()?;
     let mut moved = 0usize;
     let mut kept_new = 0usize;
     let mut failed: Vec<String> = Vec::new();
@@ -8924,7 +10721,7 @@ fn migrate_one_legacy_file(path: &std::path::Path) -> Result<usize, String> {
         }
     }
     // The read-back. A POST that answered 200 is a claim; this is the proof.
-    let after = providers_with_keys()?;
+    let after = providers_with_keys_waiting()?;
     let missing: Vec<String> = map.keys()
         .filter(|id| !after.get(*id).copied().unwrap_or(false))
         .cloned()
@@ -8953,6 +10750,78 @@ fn migrate_legacy_keys() -> Option<String> {
         });
     }
     None
+}
+
+/// The band a local tier's bytes fall in, in GB: under 1, 1 to 3, 3 to 6, over 6. His
+/// weakest machine has a 4 GB GPU, so the 3-to-6 band is the one that answers "will this
+/// run here" before he downloads it.
+fn gb_band(mib: u64) -> i32 {
+    let mb = mib as f64;
+    if mb < 1024.0 { 0 } else if mb < 3072.0 { 1 } else if mb < 6144.0 { 2 } else { 3 }
+}
+
+/// The band a hosted model's stated parameter count falls in: up to 7B, 8 to 30B, over 30B.
+/// A name that states no single count - nothing at all, or "8x7B", which is two numbers and
+/// a total the name does not give - lands in band 4, not known, and is never placed by
+/// inference. A local tier's bytes and a hosted model's parameters are different quantities,
+/// which is why the band is meaningless without its axis.
+fn param_band(model: &str) -> i32 {
+    let s = model.to_ascii_lowercase();
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'b' && i > 0 && (b[i - 1].is_ascii_digit() || b[i - 1] == b'.') {
+            let mut j = i;
+            while j > 0 && (b[j - 1].is_ascii_digit() || b[j - 1] == b'.') {
+                j -= 1;
+            }
+            let num = &s[j..i];
+            // "8x7b" states two numbers and no total: not a count this can band.
+            let multi = j >= 2 && b[j - 1] == b'x' && b[j - 2].is_ascii_digit();
+            let after = b.get(i + 1).copied().unwrap_or(b' ');
+            if !multi && !after.is_ascii_alphabetic() {
+                if let Ok(v) = num.parse::<f64>() {
+                    return if v <= 7.0 { 0 } else if v <= 30.0 { 1 } else { 2 };
+                }
+            }
+        }
+        i += 1;
+    }
+    4
+}
+
+/// Where the ticks are written. Beside the preferences, so one file per install and no
+/// second location to disagree with.
+fn ticks_path() -> std::path::PathBuf {
+    let mut p = prefs_path();
+    p.set_file_name("model_ticks.json");
+    p
+}
+
+fn tick_key(provider: &str, model: &str) -> String {
+    format!("{provider}|{model}")
+}
+
+/// A model is offered until someone unticks it: an absent entry means on. That is what keeps
+/// an existing install's chat list unchanged by this feature until the person touches it.
+fn is_ticked(provider: &str, model: &str) -> bool {
+    let raw = std::fs::read_to_string(ticks_path()).unwrap_or_default();
+    let v: serde_json::Value = serde_json::from_str(&raw).unwrap_or(serde_json::Value::Null);
+    v.get(tick_key(provider, model)).and_then(|x| x.as_bool()).unwrap_or(true)
+}
+
+fn set_ticked(provider: &str, model: &str, on: bool) {
+    let path = ticks_path();
+    let raw = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut v: serde_json::Value = serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({}));
+    if !v.is_object() {
+        v = serde_json::json!({});
+    }
+    v[tick_key(provider, model)] = serde_json::Value::Bool(on);
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(&path, v.to_string());
 }
 
 fn provider_models() -> Vec<ModelRow> {
@@ -8991,6 +10860,9 @@ fn provider_models() -> Vec<ModelRow> {
                     model: id.to_string().into(),
                     base: "".into(),
                     kind: "local".into(),
+                    axis: "gb".into(),
+                    band: gb_band(mib),
+                    ticked: is_ticked("continuum-local", id),
                 });
             }
         }
@@ -9004,6 +10876,9 @@ fn provider_models() -> Vec<ModelRow> {
         model: "".into(),
         base: "".into(),
         kind: "keyless".into(),
+        axis: "".into(),
+        band: 9,
+        ticked: true,
     });
     let Ok((code, v)) = http("GET", "/v1/providers", None) else { return out };
     if code != 200 {
@@ -9033,9 +10908,12 @@ fn provider_models() -> Vec<ModelRow> {
                 label: mid.clone().into(),
                 sub: name.clone().into(),
                 provider: id.clone().into(),
-                model: mid.into(),
+                model: mid.clone().into(),
                 base: base.clone().into(),
                 kind: "named".into(),
+                axis: "param".into(),
+                band: param_band(&mid),
+                ticked: is_ticked(&id, &mid),
             });
         }
     }
@@ -9686,4 +11564,106 @@ mod lock_recovery_tests {
         let c = lock_core(&state);
         assert_eq!(c.status, "the page still answers");
     }
+}
+
+// The conversation as one HTML file. Returns the path, how many images were written, and how
+// many could not be read - the caller says all three out loud, so a file that lost a picture
+// is never handed over as if it had everything.
+fn export_conversation(vm: &slint::VecModel<Msg>) -> Result<(std::path::PathBuf, usize, usize), String> {
+    fn esc(s: &str) -> String {
+        s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    }
+    let mut body = String::new();
+    let mut images = 0usize;
+    let mut missing: Vec<String> = Vec::new();
+    let mut messages = 0usize;
+    for i in 0..vm.row_count() {
+        let Some(r) = vm.row_data(i) else { continue };
+        messages += 1;
+        let who = if r.mine {
+            "أنت".to_string()
+        } else if r.model.is_empty() {
+            "Continuum".to_string()
+        } else {
+            r.model.to_string()
+        };
+        body.push_str(&format!(
+            "<div class=\"m{}\">\n<div class=\"who\">{}</div>\n",
+            if r.mine { " mine" } else { "" },
+            esc(&who)
+        ));
+        if !r.text.is_empty() {
+            body.push_str(&format!(
+                "<div class=\"t\">{}</div>\n",
+                esc(&r.text).replace('\n', "<br>")
+            ));
+        }
+        let pics = r.pics;
+        for j in 0..pics.row_count() {
+            let Some(p) = pics.row_data(j) else { continue };
+            let path = p.path.to_string();
+            let name = if p.name.is_empty() { path.clone() } else { p.name.to_string() };
+            if p.kind.as_str() == "image" {
+                images += 1;
+                match std::fs::read(&path) {
+                    Ok(bytes) => {
+                        let mime = match path.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str() {
+                            "jpg" | "jpeg" => "image/jpeg",
+                            "gif" => "image/gif",
+                            "webp" => "image/webp",
+                            _ => "image/png",
+                        };
+                        body.push_str(&format!(
+                            "<img alt=\"{}\" src=\"data:{};base64,{}\">\n",
+                            esc(&name),
+                            mime,
+                            b64(&bytes)
+                        ));
+                    }
+                    Err(_) => missing.push(name),
+                }
+            } else {
+                body.push_str(&format!("<div class=\"f\">ملف: {}</div>\n", esc(&name)));
+            }
+        }
+        body.push_str("</div>\n");
+    }
+
+    let embedded = images - missing.len();
+    let mut tail = String::new();
+    if !missing.is_empty() {
+        tail.push_str(&format!(
+            "<div class=\"miss\"><b>صور ما اتضمّنتش ({}):</b><br>{}</div>\n",
+            missing.len(),
+            missing.iter().map(|n| esc(n)).collect::<Vec<_>>().join("<br>")
+        ));
+    }
+    let said = if messages == 1 {
+        "رسالة واحدة".to_string()
+    } else {
+        format!("{messages} رسايل")
+    };
+    tail.push_str(&format!(
+        "<div class=\"foot\">{} · {} من {} صورة اتضمّنت</div>\n",
+        said, embedded, images
+    ));
+
+    let html = format!(
+        "<!doctype html>\n<html lang=\"ar\" dir=\"rtl\"><head><meta charset=\"utf-8\">\n<title>محادثة Continuum</title>\n<style>\nbody{{margin:0;padding:32px 0;background:#f7f7f5;color:#1b1b1a;\
+font-family:'Segoe UI','Noto Sans Arabic',system-ui,sans-serif;font-size:15px;line-height:1.7}}\n.wrap{{max-width:720px;margin:0 auto;padding:0 20px}}\n.m{{margin:0 0 18px;padding:14px 16px;border-radius:12px;background:#fff;border:1px solid #e6e6e2}}\n.m.mine{{background:#f0f0ec;border-color:#e0e0da}}\n.who{{font-size:11.5px;color:#77776f;margin-bottom:6px}}\n.t{{white-space:normal}}\nimg{{max-width:100%;border-radius:8px;margin-top:10px;display:block}}\n.f{{font-size:12px;color:#77776f;margin-top:8px}}\n.miss{{margin:22px 0;padding:12px 14px;border-radius:10px;background:#fdf1f0;border:1px solid #f0cfcb;font-size:12.5px}}\n.foot{{margin-top:26px;font-size:11.5px;color:#8a8a82;text-align:center}}\n</style></head><body><div class=\"wrap\">\n{body}{tail}</div></body></html>\n"
+    );
+
+    let dir = std::env::var("USERPROFILE")
+        .ok()
+        .map(|p| std::path::PathBuf::from(p).join("Documents"))
+        .or_else(|| std::env::var("HOME").ok().map(|p| std::path::PathBuf::from(p).join("Documents")))
+        .unwrap_or_else(std::env::temp_dir);
+    let _ = std::fs::create_dir_all(&dir);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let path = dir.join(format!("continuum-chat-{stamp}.html"));
+    std::fs::write(&path, html).map_err(|e| e.to_string())?;
+    Ok((path, images, missing.len()))
 }

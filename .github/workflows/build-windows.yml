@@ -475,6 +475,11 @@ jobs:
           function Invoke-Selftest([string]$why) {
             $env:PROTO_SELFTEST = '1'
             $env:PROTO_MOVE_TO = $dest
+            # The pointer the shell writes goes beside its own exe by default, which here is the
+            # build tree - outside this step's scratch folder. PROTO_POINTER is the override the
+            # shell provides for exactly this, so the run touches nothing it does not own and the
+            # assertion reads the same file the shell wrote.
+            $env:PROTO_POINTER = (Join-Path $app 'data-path.txt')
             $out = (& (Resolve-Path $exe) 2>&1 | Out-String)
             $code = $LASTEXITCODE
             Write-Host "--- $why (exit $code) ---"
@@ -1447,45 +1452,54 @@ jobs:
           Write-Host ($state | ConvertTo-Json -Depth 6 -Compress)
           if (-not $state.ready) { throw "the payload's engine sees no installed voice model: $($state | ConvertTo-Json -Depth 6 -Compress)" }
           if (-not (@($state.installed) | Where-Object { $_.id })) { throw "the engine says ready but lists no model: $($state | ConvertTo-Json -Depth 6 -Compress)" }
-          # Then the window's own voice path, end to end: the shipped continuum-ui.exe, its
-          # PROTO_VOICE_TEST hook, the engine's route, the registry line, the runner and the
-          # model. The window takes its ceiling from the call site now and the voice calls ask
-          # for 320 seconds, so a 76-second transcription on a CPU runner is a pass and not a
-          # timeout. This is the check that was held open while that ceiling was 25.
-          $env:PROTO_SESSION = $session
-          $env:PROTO_VOICE_TEST = $wav
-          $sw = [System.Diagnostics.Stopwatch]::StartNew()
-          # A window that never exits used to hang this step for as long as the run's ceiling:
-          # the call waited on the process with no limit of its own, and the same tree took 76
-          # seconds in one run and sat for twelve minutes in the next. It is given 300 seconds -
-          # more than three times the slowest measured pass - and then killed and failed with
-          # what it printed, so a hang is a red step with evidence instead of a dead run.
-          $outFile = Join-Path $env:RUNNER_TEMP 'voice6.out'
-          $errFile = Join-Path $env:RUNNER_TEMP 'voice6.err'
-          $voice = Start-Process -FilePath (Join-Path $app 'shell\continuum-ui.exe') -PassThru -NoNewWindow `
-            -RedirectStandardOutput $outFile -RedirectStandardError $errFile
-          try {
-            if (-not $voice.WaitForExit(300000)) {
-              Stop-Process -Id $voice.Id -Force -ErrorAction SilentlyContinue
-              $partial = ((Get-Content $outFile -Raw -ErrorAction SilentlyContinue) + "`n" + (Get-Content $errFile -Raw -ErrorAction SilentlyContinue))
-              throw "the window did not finish the voice path within 300s - a hang, not a slow decode - and printed: $partial"
+          # Then the window's own voice path, twice, once per engine. The window sends the
+          # language it was asked for now - PROTO_PREFS carries voice_lang, default Arabic - so
+          # "ar" must come back through Metro and "en" through whisper tiny.en. One run would
+          # only prove whichever engine auto happens to mean; two runs prove the routing the
+          # window actually performs.
+          $prefs = Join-Path $env:RUNNER_TEMP 'voice6-prefs.json'
+          function Run-Voice([string]$lang, [string]$clip, [string]$label) {
+            @{ voice_lang = $lang } | ConvertTo-Json -Compress | Set-Content -Path $prefs -Encoding utf8NoBOM
+            $env:PROTO_PREFS = $prefs
+            $env:PROTO_SESSION = $session
+            $env:PROTO_VOICE_TEST = $clip
+            $outFile = Join-Path $env:RUNNER_TEMP ("voice6-" + $label + ".out")
+            $errFile = Join-Path $env:RUNNER_TEMP ("voice6-" + $label + ".err")
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            $voice = Start-Process -FilePath (Join-Path $app 'shell\continuum-ui.exe') -PassThru -NoNewWindow `
+              -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+            try {
+              if (-not $voice.WaitForExit(300000)) {
+                Stop-Process -Id $voice.Id -Force -ErrorAction SilentlyContinue
+                $partial = ((Get-Content $outFile -Raw -ErrorAction SilentlyContinue) + "`n" + (Get-Content $errFile -Raw -ErrorAction SilentlyContinue))
+                throw "the window did not finish the $label voice path within 300s - a hang, not a slow decode - and printed: $partial"
+              }
+              $text = ((Get-Content $outFile -Raw -ErrorAction SilentlyContinue) + "`n" + (Get-Content $errFile -Raw -ErrorAction SilentlyContinue))
+            } finally {
+              $sw.Stop()
+              if (-not $voice.HasExited) { Stop-Process -Id $voice.Id -Force -ErrorAction SilentlyContinue }
             }
-            $out = ((Get-Content $outFile -Raw -ErrorAction SilentlyContinue) + "`n" + (Get-Content $errFile -Raw -ErrorAction SilentlyContinue))
-          } finally {
-            $sw.Stop()
-            if (-not $voice.HasExited) { Stop-Process -Id $voice.Id -Force -ErrorAction SilentlyContinue }
-            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+            Write-Host "--- $label ($($lang)) in $([math]::Round($sw.Elapsed.TotalSeconds,1))s ---"
+            Write-Host $text
+            if ($text -notmatch 'VOICE text:') { throw "the window's $label voice path did not transcribe the clip: $text" }
+            return $text
           }
-          Write-Host $out
-          if ($out -notmatch 'VOICE text:') { throw "the window's voice path did not transcribe the clip: $out" }
-          # The whole sentence, not a keyword: the clip is fixed, so the words it must produce
-          # are known, and 'country' passing on a transcript with three words of it right is
-          # the sort of check that accepts a refusal.
-          $want = 'and so my fellow americans ask not what your country can do for you ask what you can do for your country'
-          $got = (($out -split "`n" | Where-Object { $_ -match 'VOICE text:' }) -join ' ').ToLowerInvariant() -replace '[^a-z0-9]', ' ' -replace '\s+', ' '
-          if ($got -notmatch [regex]::Escape($want)) { throw "the window's transcript is not the sentence in the clip. wanted [$want], got [$got]" }
-          $said = ($out -split "`n" | Where-Object { $_ -match 'VOICE text:' }) -join ' '
-          $line = "CHECK 6: the shipped window, through the engine, the registry, the runner and the model, transcribed the clip in $([math]::Round($sw.Elapsed.TotalSeconds,1))s (whole window process, start to exit, which is what a person waits, not the transcription alone): $said"
+
+          # English: the sentence in the clip, through tiny.en.
+          $enOut = Run-Voice 'en' $wav 'english'
+          $wantEn = 'and so my fellow americans ask not what your country can do for you ask what you can do for your country'
+          $gotEn = (($enOut -split "`n" | Where-Object { $_ -match 'VOICE text:' }) -join ' ').ToLowerInvariant() -replace '[^a-z0-9]', ' ' -replace '\s+', ' '
+          if ($gotEn -notmatch [regex]::Escape($wantEn)) { throw "the window's english transcript is not the sentence in the clip. wanted [$wantEn], got [$gotEn]" }
+
+          # Arabic: the reference clip, through Metro, character for character. A keyword would
+          # pass on a transcript that is mostly wrong; this is the whole string.
+          $arClip = (Resolve-Path 'native/metro/references/audio-6e3f509d-84330a93.wav').Path
+          $arOut = Run-Voice 'ar' $arClip 'arabic'
+          $wantAr = 'شيج فيتةn alase ط حاحك'
+          $gotAr = (($arOut -split "`n" | Where-Object { $_ -match 'VOICE text:' }) -join ' ') -replace '^\s*VOICE text:\s*', '' -replace '\s+$', ''
+          if ($gotAr -ne $wantAr) { throw "the window's arabic transcript is not the reference text. wanted [$wantAr], got [$gotAr]" }
+
+          $line = "CHECK 6: both engines through the shipped window - english via tiny.en and arabic via Metro, each asserted against its own reference text. The window sends the language it was asked for (voice_lang, default ar); auto is not used and means Arabic in this build."
           Write-Host $line
           $line | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 

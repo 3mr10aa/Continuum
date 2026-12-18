@@ -4,7 +4,24 @@
 # in this window, never a window that closes.
 $ErrorActionPreference = 'Stop'
 $app = Split-Path -Parent $MyInvocation.MyCommand.Path
+# Where the data lives. A pointer file beside the install wins when it names a folder that is
+# actually there; with no pointer, or a pointer to a folder that is gone, this falls back to
+# <app>\data. That fallback is what makes moving the data safe: an install that never moved
+# reads exactly what it read before, and a move that half-finished lands on the old path
+# rather than on an empty folder that looks like a first run.
+$pointer = Join-Path $app 'data-path.txt'
 $data = Join-Path $app 'data'
+if (Test-Path -Path $pointer -PathType Leaf) {
+  $named = ''
+  try { $named = (Get-Content -Path $pointer -TotalCount 1 -ErrorAction Stop) } catch { $named = '' }
+  if ($named) { $named = $named.Trim() }
+  if ($named -and (Test-Path -Path $named -PathType Container)) {
+    $data = $named
+  } elseif ($named) {
+    Write-Host ("The data pointer names a folder that is not there: " + $named) -ForegroundColor DarkYellow
+    Write-Host ("Using " + $data + " instead.") -ForegroundColor DarkYellow
+  }
+}
 $session = Join-Path $data 'session.json'
 $prefs = Join-Path $data 'prefs.json'
 $engineOut = Join-Path $data 'engine.out.log'
