@@ -81,9 +81,6 @@ env:
   VOICE_MODEL_FILE: tiny.en-q4_0-3653b98189ab.bin
   VOICE_MODEL_BYTES: '25335371'
   VOICE_MODEL_SHA256: 3653b98189ab4dab967110b355a863722213dfac63ca76691b149f79d7b33831
-  DETECTOR_MODEL_FILE: tiny-q4_0-b19643e85a69.bin
-  DETECTOR_MODEL_BYTES: '25321817'
-  DETECTOR_MODEL_SHA256: b19643e85a695ac4bd0576d43ae26641ca6d2f9cf3768ae57f20cfb7ade6fe56
   METRO_MODEL_FILE: metro_fp16.onnx
   METRO_MODEL_BYTES: '2766617'
   METRO_MODEL_SHA256: 956c95f5ae74c03448852e6a492fe14f8f61f7eea5585a029d19955a09bb5c2f
@@ -1289,9 +1286,10 @@ jobs:
           $rels = Invoke-RestMethod -Headers $hdr -Uri 'https://api.github.com/repos/3mr10aa/Continuum/releases?per_page=100'
           $rel = $rels | Where-Object { $_.tag_name -eq 'voice-bundle-0.4.2' } | Select-Object -First 1
           if (-not $rel) { throw 'the voice bundle release voice-bundle-0.4.2 is not visible to this token' }
+          # One whisper model now: the detector left the payload when the engine stopped
+          # detecting. Auto means Arabic, and the window sends the language it was asked for.
           foreach ($m in @(
-            @{ src = 'tiny.en-q4_0.bin'; file = $env:VOICE_MODEL_FILE;    bytes = [int64]$env:VOICE_MODEL_BYTES;    sha = $env:VOICE_MODEL_SHA256 },
-            @{ src = 'tiny-q4_0.bin';    file = $env:DETECTOR_MODEL_FILE; bytes = [int64]$env:DETECTOR_MODEL_BYTES; sha = $env:DETECTOR_MODEL_SHA256 }
+            @{ src = 'tiny.en-q4_0.bin'; file = $env:VOICE_MODEL_FILE; bytes = [int64]$env:VOICE_MODEL_BYTES; sha = $env:VOICE_MODEL_SHA256 }
           )) {
             $asset = $rel.assets | Where-Object { $_.name -eq $m.src } | Select-Object -First 1
             if (-not $asset) { throw "the voice bundle release has no $($m.src)" }
@@ -1316,7 +1314,7 @@ jobs:
           $msize = [math]::Round((Get-ChildItem 'package/models' -File | Measure-Object Length -Sum).Sum / 1MB, 1)
           $lines = @(
             "voice runner: $($want.Count) files, $vsize MB, whisper-cli.exe sha256 $cliSha",
-            "english model: $env:VOICE_MODEL_FILE, detector: $env:DETECTOR_MODEL_FILE, $msize MB together"
+            "english model: $env:VOICE_MODEL_FILE, $msize MB"
           )
           $lines | ForEach-Object { Write-Host $_; $_ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
 
@@ -1373,13 +1371,6 @@ jobs:
                 sha256 = $env:VOICE_MODEL_SHA256; languages = @('en')
                 note = 'English. Whisper.cpp, quantised q4_0.'
               },
-              [ordered]@{
-                id = 'whisper-tiny-q4_0'; label = 'Language detector'; backend = 'whisper-ggml'
-                role = 'detector'; file = "../models/$env:DETECTOR_MODEL_FILE"
-                bytes = [int64]$env:DETECTOR_MODEL_BYTES; sha256 = $env:DETECTOR_MODEL_SHA256
-                languages = @()
-                note = 'Multilingual tiny, detect-only: the first two seconds decide which engine answers.'
-              }
             )
           }
           New-Item -ItemType Directory -Force -Path 'package/data' | Out-Null

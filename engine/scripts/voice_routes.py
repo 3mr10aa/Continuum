@@ -1,14 +1,14 @@
 """Prove each voice route separately, against the payload that is about to be packed.
 
-Three engines answer three different questions and the failure this guards against is one
-green line standing in for all of them. So this runs four assertions, each naming its own
-engine, and prints one line per route:
+Two engines answer, and the detector is gone from the payload: "auto" means Arabic by
+decision, and the window sends the language it was asked for. The failure this guards against is
+one green line standing in for both engines, so it prints one line per assertion:
 
   * Arabic goes to Metro, and Metro's transcript of the reference clip is the reference text
     character for character.
   * English goes to the English model, and its transcript is the sentence in the clip.
-  * The detector, on a real English clip, says English.
-  * The detector, on a clip under three seconds, is not asked at all: it answers Arabic.
+  * "auto" picks the Arabic engine, because that is what auto now means.
+  * A language with no engine is refused, not answered by the nearest one.
 
     python scripts/voice_routes.py <app dir> <reference clip dir>
 
@@ -71,26 +71,23 @@ if en:
 if ar:
     check("arabic model is Metro", ar.get("id"), "metro-fp16")
 
-# 2. the detector's two decisions
 arabic_clip = CLIPS / "audio-874e8f97-117f5f45.wav"
 short_clip = CLIPS / "audio-6e3f509d-84330a93.wav"
 english_clip = Path(sys.argv[3]) if len(sys.argv) > 3 else None
-if english_clip and english_clip.exists():
-    said = voice.detect_language(english_clip.read_bytes(), entries, settings, 11.0)
-    check("detector on an english clip", said, "en")
-    check("auto on an english clip", (voice.pick(entries, "auto", settings,
-                                                 english_clip.read_bytes(), 11.0) or {}).get("backend"),
-          "whisper-ggml")
-# Not "the detector says ar": on five seconds of one of his clips it says Turkish at p = 0.56,
-# which is a guess, and the rule is that a guess falls back to Arabic. What has to hold is that
-# an Arabic clip never routes to the English engine.
-said = voice.detect_language(arabic_clip.read_bytes(), entries, settings, 10.2)
-check("the detector never sends an arabic clip to english", said != "en", True)
-check("auto on an arabic clip", (voice.pick(entries, "auto", settings,
-                                            arabic_clip.read_bytes(), 10.2) or {}).get("backend"),
-      "metro-onnx")
-said = voice.detect_language(short_clip.read_bytes(), entries, settings, 1.5)
-check("a clip under three seconds is not asked", said, "ar")
+
+# 2. the routing rule, with no detector in the payload
+#    "auto" is Arabic by decision now, and a language with no engine is refused rather than
+#    answered by the nearest one. Both are asserted here because both are behaviour the window
+#    depends on, and neither is visible in a green transcription.
+auto = voice.pick(entries, "auto", settings, arabic_clip.read_bytes(), 10.2)
+check("auto picks the arabic engine", (auto or {}).get("backend"), "metro-onnx")
+check("a language with no engine is refused", voice.pick(entries, "fr", settings), None)
+try:
+    voice.transcribe(base64.b64encode(arabic_clip.read_bytes()).decode(), "fr", settings)
+    check("transcribing french raises instead of guessing", False, True)
+except voice.VoiceError as e:
+    check("transcribing french raises instead of guessing", e.code in ("no_voice_model", "no_model_for_language", "no_backend"), True)
+check("no detector is declared", voice.declared_detector(entries), None)
 
 # 3. each engine actually transcribes, through the same entry point the window uses
 if ar:
@@ -111,4 +108,4 @@ if failures:
     for f in failures:
         print("  " + f)
     raise SystemExit(1)
-print("ROUTES OK: arabic to Metro, english to tiny.en, the detector on both sides, and each engine transcribing")
+print("ROUTES OK: arabic to Metro, english to tiny.en, auto is Arabic, no engine for a language is refused, and each engine transcribes")
