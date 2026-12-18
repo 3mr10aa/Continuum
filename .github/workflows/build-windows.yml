@@ -557,6 +557,10 @@ jobs:
           }
           Write-Host "storage: a stop that could not happen exited $($second.code), which is the honest answer"
           "storage: the Windows stop-and-move path is proved - a real process stopped, the data folder moved byte for byte, the pointer names it, and a stop that cannot happen fails" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          # The step's own exit code is the last native process's, and the last one here is the
+          # run that was supposed to fail. Without this the step goes red on a correct product:
+          # every assertion above passed, and then pwsh reported exit 1 from the child.
+          exit 0
 
       - name: The clear clears local data and leaves the program alone
         run: |
@@ -697,6 +701,9 @@ jobs:
             if ($top -notmatch [regex]::Escape($name)) { throw "the folder the app reports after the clear has no $name: $top" }
           }
           "clear: the local data goes, the models, the runs, the lessons and the install stay, and the app starts clean afterwards" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          # Same reason as the storage step: the exit code of this script is the last child's,
+          # and the assertions above are what decide whether this step passes.
+          exit 0
 
       - name: CHECK - the frame hooks are in the binary this run photographs
         # A photograph step that runs against a build without its hooks does not fail, it quietly
