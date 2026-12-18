@@ -86,12 +86,10 @@ def _refuse_absent_operations(module, names):
             try:
                 setattr(module, _name, _refusal("os." + _name))
             except Exception:
-                pass
-'''
+                pass'''
 
 # The child runs this, then the bootstrap: the helper has to exist before the bootstrap calls it.
 _CHILD_SOURCE = _ABSENT_OPERATION_STUBS + "\n" + r'''
-
 import builtins
 import io
 import json
@@ -348,19 +346,85 @@ def _posix_preexec(memory_bytes: int, cpu_seconds: int):
     return _apply
 
 
-def _windows_job(process, memory_bytes: int) -> str:
-    """A Job Object with a hard memory cap and kill-on-close. Returns how it went, in words.
+def _kernel32_api():
+    """kernel32 with the four calls this module makes, typed. Loaded once, on Windows only."""
+    import ctypes
+    from ctypes import wintypes as w
+
+    api = ctypes.WinDLL("kernel32", use_last_error=True)
+    api.CreateJobObjectW.restype = w.HANDLE
+    api.CreateJobObjectW.argtypes = [w.LPVOID, w.LPCWSTR]
+    api.SetInformationJobObject.restype = w.BOOL
+    api.AssignProcessToJobObject.restype = w.BOOL
+    api.AssignProcessToJobObject.argtypes = [w.HANDLE, w.HANDLE]
+    api.TerminateJobObject.restype = w.BOOL
+    api.TerminateJobObject.argtypes = [w.HANDLE, w.UINT]
+    api.CloseHandle.restype = w.BOOL
+    api.CloseHandle.argtypes = [w.HANDLE]
+    return api
+
+
+class JobObject:
+    """The Windows memory cap, and the only handle to it.
+
+    Three things live here because they are one thing: the cap, the kill of everything inside the
+    job (a grandchild is inside it; `process.kill()` cannot see one), and the handle. The handle
+    used to be dropped on the floor - `_windows_job` returned a string and the handle was never
+    closed - so every sandbox run leaked one for the life of the engine, on the success path as
+    well as the failures.
+
+    `terminate()` ends every process in the job. `close()` releases the handle once; with
+    KILL_ON_JOB_CLOSE set, closing is also what guarantees nothing survives the engine.
+    """
+
+    def __init__(self, api, handle):
+        self.api = api
+        self.handle = handle
+        self.closed = False
+
+    def assign(self, process) -> str:
+        handle = int(getattr(process, "_handle", 0) or 0)
+        if not handle:
+            # `process._handle` is a CPython internal. When it is not there, the job is created
+            # and cannot be used: say so, close it, and let the caller run without a cap.
+            self.close()
+            return "unavailable: no process handle"
+        if not self.api.AssignProcessToJobObject(self.handle, handle):
+            self.close()
+            return "unavailable: AssignProcessToJobObject failed"
+        return "job_object"
+
+    def terminate(self) -> bool:
+        if self.closed or not self.handle:
+            return False
+        try:
+            return bool(self.api.TerminateJobObject(self.handle, 1))
+        except Exception:   # noqa: BLE001 - a job that cannot be terminated is not a crash
+            return False
+
+    def close(self) -> None:
+        if self.closed or not self.handle:
+            return
+        self.closed = True
+        try:
+            self.api.CloseHandle(self.handle)
+        except Exception:   # noqa: BLE001
+            pass
+
+
+def _windows_job(process, memory_bytes: int, api=None):
+    """A Job Object with a hard memory cap and kill-on-close. Returns (how it went, the job).
 
     Windows has no RLIMIT_AS. The equivalent is a job the child is assigned to before it runs
     any of the model's code, with a commit cap the process cannot raise because it does not own
-    the job. When this cannot be set up the caller is told so rather than left believing a cap
-    exists.
+    the job. When this cannot be set up the caller is told so - in words - rather than left
+    believing a cap exists, and the job handle is closed here rather than leaked.
     """
     try:
         import ctypes
         from ctypes import wintypes as w
     except Exception as exc:  # noqa: BLE001
-        return f"unavailable: {type(exc).__name__}"
+        return f"unavailable: {type(exc).__name__}", None
 
     class IO_COUNTERS(ctypes.Structure):
         _fields_ = [(n, ctypes.c_ulonglong) for n in
@@ -386,31 +450,40 @@ def _windows_job(process, memory_bytes: int) -> str:
                     ("PeakProcessMemoryUsed", ctypes.c_size_t),
                     ("PeakJobMemoryUsed", ctypes.c_size_t)]
 
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.CreateJobObjectW.restype = w.HANDLE
-    kernel32.CreateJobObjectW.argtypes = [w.LPVOID, w.LPCWSTR]
-    job = kernel32.CreateJobObjectW(None, None)
-    if not job:
-        return f"unavailable: CreateJobObject failed ({ctypes.get_last_error()})"
+    try:
+        api = api if api is not None else _kernel32_api()
+    except Exception as exc:  # noqa: BLE001
+        return f"unavailable: {type(exc).__name__}", None
+
+    job_handle = api.CreateJobObjectW(None, None)
+    if not job_handle:
+        return "unavailable: CreateJobObject failed", None
+    job = JobObject(api, job_handle)
     flags = 0x100 | 0x200 | 0x2000  # PROCESS_MEMORY | JOB_MEMORY | KILL_ON_JOB_CLOSE
     info = EXTENDED_LIMIT()
     info.BasicLimitInformation.LimitFlags = flags
     info.ProcessMemoryLimit = memory_bytes
     info.JobMemoryLimit = memory_bytes
-    ok = kernel32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info))
-    if not ok:
-        return f"unavailable: SetInformationJobObject failed ({ctypes.get_last_error()})"
-    handle = int(getattr(process, "_handle", 0) or 0)
-    if not handle:
-        return "unavailable: no process handle"
-    if not kernel32.AssignProcessToJobObject(job, w.HANDLE(handle)):
-        return f"unavailable: AssignProcessToJobObject failed ({ctypes.get_last_error()})"
-    # The handle stays open for the child's life; closing it kills the child, which is the
-    # behaviour we want when the parent goes away mid-run.
-    return "job_object"
+    if not api.SetInformationJobObject(job_handle, 9, ctypes.byref(info), ctypes.sizeof(info)):
+        job.close()
+        return "unavailable: SetInformationJobObject failed", None
+    status = job.assign(process)
+    # A job that could not take the process is closed, and a closed job is not handed back: the
+    # caller would hold a handle it must not use.
+    return status, (None if job.closed else job)
 
 
-def _kill(process) -> None:
+def _kill(process, job=None) -> None:
+    """Stop the child and everything it started.
+
+    On POSIX that is the process group. On Windows `process.kill()` ends one process, and a
+    program that started a child of its own leaves that child running - the probe measured
+    parent_alive false, grandchild_alive true. The job object is the tree: TerminateJobObject
+    ends every process assigned to it, including descendants that were created after the
+    assignment.
+    """
+    if job is not None:
+        job.terminate()
     try:
         if os.name == "posix":
             os.killpg(os.getpgid(process.pid), 9)
@@ -467,8 +540,9 @@ def run_python(code: str, dispatch: Callable[[str, dict], tuple], *,
 
     limits = {"wall_clock_s": timeout_s, "memory_mb": int(memory_mb), "max_calls": int(max_calls),
               "memory_enforced_by": "rlimit_as" if os.name == "posix" else "none"}
+    job = None
     if os.name == "nt":
-        limits["memory_enforced_by"] = _windows_job(process, memory_bytes)
+        limits["memory_enforced_by"], job = _windows_job(process, memory_bytes)
 
     frames: queue.Queue = queue.Queue()
     stderr_chunks: list = []
@@ -608,7 +682,7 @@ def run_python(code: str, dispatch: Callable[[str, dict], tuple], *,
         # A program that is still running has already been stopped from outside; waiting for it
         # to notice would add that wait to every timed-out turn. Kill first, then reap.
         if outcome.timed_out or outcome.killed:
-            _kill(process)
+            _kill(process, job)
         try:
             if process.stdin and not process.stdin.closed:
                 process.stdin.close()
@@ -618,11 +692,15 @@ def run_python(code: str, dispatch: Callable[[str, dict], tuple], *,
             process.wait(timeout=1.5)
         except subprocess.TimeoutExpired:
             outcome.killed = outcome.killed or "cleanup"
-            _kill(process)
+            _kill(process, job)
             try:
                 process.wait(timeout=1.5)
             except subprocess.TimeoutExpired:
                 pass
+        if job is not None:
+            # Closed once the child has been reaped: with KILL_ON_JOB_CLOSE, this is what
+            # guarantees nothing the program started outlives the run.
+            job.close()
         outcome.ms = int((time.monotonic() - started) * 1000)
         outcome.calls = calls
         if stdout_noise and not outcome.stdout:
