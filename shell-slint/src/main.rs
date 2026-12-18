@@ -10667,6 +10667,11 @@ fn wipe_plan() -> Vec<String> {
             walk(&t, &exe, &mut out);
         }
     }
+    // The data folder is one of the targets and also sits inside the install folder, so the
+    // walk reaches it twice. A list that names the same file twice is not a list of what will be
+    // deleted, and the count it prints would be wrong by exactly the overlap.
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    out.retain(|line| seen.insert(line.clone()));
     out
 }
 
