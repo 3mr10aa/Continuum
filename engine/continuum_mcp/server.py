@@ -37,7 +37,7 @@ _TOOL_NAMES = [
     "provider_key_save","provider_key_status","run_log_read","permission_grant","permission_status",
     "clarify_check","model_call","panel_run","panel_discuss","arena_run","run_approve","run_get",
     "models_refresh","chain_run","run_recall","ping","aps_auth_status","workspace_list",
-    "workspace_read","workspace_write","knowledge_ingest","knowledge_search",
+    "workspace_read","workspace_write","solid_extrude","knowledge_ingest","knowledge_search",
     "knowledge_search_images","knowledge_search_by_image","knowledge_hub_search","web_search","web_fetch","web_ingest",
     "agent_run","agent_execute_plan","discover",
     "dwg.inspect","model.build","rebar.generate","drawing.export","map.list","map.set",
@@ -52,13 +52,92 @@ _TOOL_NAMES = [
     "dxf_extract","model_to_dxf","pipeline_dxf_roundtrip","local_status","local_extract","local_draw_model",
     "local_command","local_open","local_saveas","civil_alignments","civil_surfaces","csi_tree",
     "csi_lookup","csi_map","csi_gaps","csi_verify",
+    # The unified program's ten tools, in the order the program registers them.
+    "unified_status","unified_inspect_drawing","unified_build_model","unified_list_issues","unified_get_element","unified_quantities","unified_export","apps_list","apps_tools","apps_call",
 ]
 
 
 def _program_category(name: str) -> str:
     """Which program a tool belongs to, for `discover`'s category field."""
     from .programs.autodesk import AUTODESK_TOOLS
-    return "autodesk" if name in AUTODESK_TOOLS else "core"
+    from .programs.unified import PROGRAM_TOOLS as UNIFIED_TOOLS
+    if name in AUTODESK_TOOLS:
+        return "autodesk"
+    return "unified" if name in UNIFIED_TOOLS else "core"
+
+
+_REGISTRY = None
+_REGISTRY_KEY = None
+
+
+def _count(value) -> int:
+    """How many items a confirmation question is about: a list, a tuple, a dict, or nothing."""
+    return len(value) if isinstance(value, (list, tuple, dict)) else 0
+
+
+def offered_tools() -> list:
+    """The tools a client is actually offered, read from the registry built once.
+
+    The decorators inside `create_mcp_server()` are the one definition of a tool. A caller that
+    only needs the list - the chat catalogue, the UTCP manual - reads it here instead of calling
+    `create_mcp_server()` again: a second build is a second FastMCP, a second runtime dict and a
+    second registration of the drawing, Autodesk and Unified tools, which is not a list.
+    """
+    registry = tool_registry()
+    manager = getattr(registry, "_tool_manager", None)
+    if manager is None:
+        return []
+    return manager.list_tools()
+
+
+def _registry_key() -> tuple:
+    """What the build reads out of the settings and bakes into the tools.
+
+    The drawing, Autodesk and Unified registrations take absolute paths at build time. A registry
+    built under one data directory is not the registry for another, and a process that keeps the
+    first one answers from paths that are no longer this machine's - which is how one test's
+    Autodesk home became the next test's.
+    """
+    try:
+        workspace = str(settings.workspace_paths()[0])
+    except (AttributeError, IndexError, OSError):
+        workspace = ""
+    return (str(getattr(settings, "data_dir", "")), workspace,
+            str(getattr(settings, "revit_base_dir", "") or ""),
+            str(getattr(settings, "revit_exe", "") or ""))
+
+
+def tool_registry():
+    """The one tool registry: the MCP server's own, built once per configuration.
+
+    Built lazily when nothing has built it yet, because `--api-only` never starts the MCP
+    server, and the UTCP manual must still describe the tools that exist. Rebuilt when the paths
+    the build bakes in have changed, so a long-lived process follows its settings instead of
+    serving the first ones it saw.
+    """
+    global _REGISTRY, _REGISTRY_KEY
+    key = _registry_key()
+    if _REGISTRY is None or _REGISTRY_KEY != key:
+        _REGISTRY = create_mcp_server()
+        _REGISTRY_KEY = key
+    return _REGISTRY
+
+
+def utcp_manual() -> dict:
+    """The registry, published as a UTCP manual. Data, not a second server."""
+    from . import utcp
+    registry = tool_registry()
+    try:
+        tools = registry._tool_manager.list_tools()
+    except Exception:  # noqa: BLE001 - an older FastMCP, or a registry that will not list
+        tools = []
+    # The command is the interpreter already running this engine, and the directory is the
+    # one that holds the package, so a client starting the MCP server from this manual starts
+    # the same engine rather than whatever `python` happens to be first on its PATH.
+    import sys
+    from pathlib import Path as _Path
+    engine_dir = str(_Path(__file__).resolve().parent.parent)
+    return utcp.manual(tools, command=sys.executable, cwd=engine_dir)
 
 
 def create_mcp_server():
@@ -84,7 +163,7 @@ def create_mcp_server():
     from .agent.registry import ToolRegistry, ToolSpec
     from .agent.orchestrator import AgentOrchestrator
     from .agent.local_model import LocalModelAgent
-    from .agent.mutations import APPROVAL_SCOPE, NOT_OFFERED_TO_CLIENTS, require_approval
+    from .agent.mutations import APPROVAL_SCOPE, NOT_OFFERED_TO_CLIENTS, require_approval, claim_once, settle_once
 
     runtime:dict[str,Any]={}
 
@@ -104,13 +183,10 @@ def create_mcp_server():
 
     from .instructions import build_instructions
     from .progress_bridge import record_and_continue, sync_progress_from
-    try:
-        mcp=FastMCP("CONTINUUM Unified MCP Server",lifespan=lifespan,
-                    instructions=build_instructions(_TOOL_NAMES))
-    except TypeError:
-        # An older FastMCP (or a test double) without an instructions parameter. The server
-        # still runs; the instructions are simply not delivered on connect.
-        mcp=FastMCP("CONTINUUM Unified MCP Server",lifespan=lifespan)
+    # No instructions here. They are set once, at the end of this function, from the tools a
+    # client is actually offered: building them here from the manual list and again there was
+    # two answers to one question, and the first one could name a tool the second removed.
+    mcp=FastMCP("CONTINUUM Unified MCP Server",lifespan=lifespan)
 
     def workspace()->Workspace:
         if "workspace" not in runtime:
@@ -147,6 +223,13 @@ def create_mcp_server():
             runtime["keys"]=ProviderKeyStore(settings.key_store_dir, allow_plaintext=settings.allow_plaintext_keys)
         return runtime["keys"]
 
+    def idempotency():
+        """The ledger that makes one action once, beside the run log."""
+        if "idem" not in runtime:
+            from .security.idempotency import Ledger
+            runtime["idem"]=Ledger(settings.data_dir/"idempotency.jsonl")
+        return runtime["idem"]
+
     def run_log()->RunLog:
         if "runlog" not in runtime: runtime["runlog"]=RunLog(settings.run_log_dir)
         return runtime["runlog"]
@@ -174,7 +257,7 @@ def create_mcp_server():
             "provider_key_save",
             {"provider": provider},
             [{"id": "provider", "kind": "confirm",
-              "question": "Save a key for {v}? It will not be shown again.".replace("{v}", str(provider))}],
+              "question": f"Save a key for {provider}? It will not be shown again."}],
             ticket=ticket, answers=answers, gate=permissions())
         if blocked is not None:
             return blocked
@@ -214,16 +297,27 @@ def create_mcp_server():
     @mcp.tool()
     def model_call(provider:str,base_url:str,model:str,messages:list[dict[str,Any]],purpose:str="",keyless:bool=False, ticket:str="", answers:dict[str,Any]|None=None)->dict[str,Any]:
         """Inputs: provider, OpenAI-compatible base URL, model, messages, keyless flag; output: reply text plus latency and token usage; limit: the key is read from the local store and never returned."""
+        claimed = claim_once("model_call", {"provider": provider, "base_url": base_url,
+                                            "model": model, "messages": messages,
+                                            "purpose": purpose}, ledger=idempotency())
+        if "replay" in claimed:
+            return claimed["replay"]
         blocked = ask_or_continue(
             "model_call",
             {"model": model},
             [{"id": "model", "kind": "confirm",
-              "question": "Call {v}?".replace("{v}", str(model))}],
+              "question": f"Call {model}?"}],
             ticket=ticket, answers=answers, gate=permissions())
         if blocked is not None:
             return blocked
         permissions().require("automation.model_call")
-        return model_caller().call(provider=provider,base_url=base_url,model=model,messages=messages,purpose=purpose,keyless=keyless)
+        try:
+            result = model_caller().call(provider=provider,base_url=base_url,model=model,messages=messages,purpose=purpose,keyless=keyless)
+        except Exception as exc:
+            settle_once(claimed["claim"], error=str(exc), ledger=idempotency())
+            raise
+        settle_once(claimed["claim"], result=result, ledger=idempotency())
+        return result
 
     def _specs(models:list[dict[str,Any]])->list[ModelSpec]:
         return [ModelSpec(m["name"],m["provider"],m["base_url"],m["model"],bool(m.get("keyless",False))) for m in models]
@@ -246,7 +340,7 @@ def create_mcp_server():
             "panel_run",
             {"models": models},
             [{"id": "models", "kind": "confirm",
-              "question": "Run {v} models on this prompt?".replace("{v}", str(len(models) if isinstance(models, (list, tuple, dict)) else 0))}],
+              "question": f"Run {_count(models)} models on this prompt?"}],
             ticket=ticket, answers=answers, gate=permissions())
         if blocked is not None:
             return blocked
@@ -259,7 +353,7 @@ def create_mcp_server():
             "panel_discuss",
             {"models": models},
             [{"id": "models", "kind": "confirm",
-              "question": "Run a debate across {v} models?".replace("{v}", str(len(models) if isinstance(models, (list, tuple, dict)) else 0))}],
+              "question": f"Run a debate across {_count(models)} models?"}],
             ticket=ticket, answers=answers, gate=permissions())
         if blocked is not None:
             return blocked
@@ -267,21 +361,32 @@ def create_mcp_server():
 
     @mcp.tool()
     def arena_run(models:list[dict[str,Any]],messages:list[dict[str,Any]],purpose:str="",blinded:bool=True,batched:bool=True, ticket:str="", answers:dict[str,Any]|None=None)->dict[str,Any]:
-        """Inputs: exactly 3 or 5 models, messages, purpose, blinded and batched flags; output: every raw output with start/finish/latency, every review with reviewer, target, score, strengths and weaknesses, the judge's winner and reasons, and one final table - status awaiting_approval; limit: never executes, run_approve is the only path that does."""
+        """Inputs: 1 to 10 models (eight is a full arena), messages, purpose, blinded and batched flags; output: every raw output with start/finish/latency, every review with reviewer, target, score, strengths and weaknesses, the judge's winner and reasons, and one final table - status awaiting_approval; limit: never executes, run_approve is the only path that does."""
+        claimed = claim_once("arena_run", {"models": models, "messages": messages,
+                                           "purpose": purpose, "blinded": blinded,
+                                           "batched": batched}, ledger=idempotency())
+        if "replay" in claimed:
+            return claimed["replay"]
         blocked = ask_or_continue(
             "arena_run",
             {"models": models},
             [{"id": "models", "kind": "confirm",
-              "question": "Run a blinded arena across {v} models?".replace("{v}", str(len(models) if isinstance(models, (list, tuple, dict)) else 0))}],
+              "question": f"Run a blinded arena across {_count(models)} models?"}],
             ticket=ticket, answers=answers, gate=permissions())
         if blocked is not None:
             return blocked
-        return Arena(panel()).run(_specs(models),messages,purpose,blinded=blinded,batched=batched)
+        try:
+            result = Arena(panel()).run(_specs(models),messages,purpose,blinded=blinded,batched=batched)
+        except Exception as exc:
+            settle_once(claimed["claim"], error=str(exc), ledger=idempotency())
+            raise
+        settle_once(claimed["claim"], result=result, ledger=idempotency())
+        return result
 
     @mcp.tool()
     def run_approve(run_id:str, ticket:str="", answers:dict[str,Any]|None=None)->dict[str,Any]:
-        """Input: run id awaiting approval; output: the executed record; limit: refuses without the automation.execute grant and logs the refusal."""
-        return panel().approve(run_id)
+        """Input: run id awaiting approval; output: the executed record; limit: refuses unless the run is awaiting approval, records the approval once against the run's digest, and requires the automation.execute setting for anything that is not an arena result."""
+        return panel().approve_by_person(run_id, surface="mcp")
 
     @mcp.tool()
     def run_get(run_id:str)->dict[str,Any]:
@@ -295,7 +400,7 @@ def create_mcp_server():
             "models_refresh",
             {"provider": provider},
             [{"id": "provider", "kind": "confirm",
-              "question": "Refresh the model catalogue for {v} from the provider?".replace("{v}", str(provider))}],
+              "question": f"Refresh the model catalogue for {provider} from the provider?"}],
             ticket=ticket, answers=answers, gate=permissions())
         if blocked is not None:
             return blocked
@@ -317,7 +422,7 @@ def create_mcp_server():
             "chain_run",
             {"models": models},
             [{"id": "models", "kind": "confirm",
-              "question": "Run the chain across {v} models, rotating on failure?".replace("{v}", str(len(models) if isinstance(models, (list, tuple, dict)) else 0))}],
+              "question": f"Run the chain across {_count(models)} models, rotating on failure?"}],
             ticket=ticket, answers=answers, gate=permissions())
         if blocked is not None:
             return blocked
@@ -345,6 +450,24 @@ def create_mcp_server():
     def workspace_list(path:str=".",limit:int=100)->list[str]:
         """Inputs: relative path and result limit; output: workspace-relative file paths; limit: configured roots only and at most 500 entries."""
         return workspace().list_files(path,limit)
+
+    @mcp.tool(name="solid_extrude", description=(
+        "Turn a plan polygon into a closed solid with the geometry kernel, its openings cut out by a "
+        "real boolean. The same call the interface makes for «اعمل سوليد»: one kernel, one path. "
+        "Inputs: points (a closed plan ring in millimetres, at least three [x,y] pairs), holes "
+        "(optional list of rings to cut out), z0 and z1 (bottom and top in millimetres). Output: the "
+        "kernel's own report as JSON - a watertight manifold mesh, its bounding box and section area, "
+        "the thickness features it measured and its lint. Reads no file, writes no file, calls no "
+        "network. If the kernel is not on this machine the call refuses with sculta_missing and a "
+        "reason, never with an empty solid."))
+    def solid_extrude(points:list[list[float]],holes:list[list[list[float]]]|None=None,
+                      z0:float=0.0,z1:float=3000.0)->str:
+        from .solid import SolidRefused, extrude
+        try:
+            report = extrude(points, holes or [], z0, z1)
+        except SolidRefused as refused:
+            raise ValueError(f"{refused.code}: {refused.message}") from refused
+        return json.dumps(report, ensure_ascii=False, separators=(",", ":"))
 
     @mcp.tool()
     def workspace_read(path:str,max_chars:int=20000)->str:
@@ -466,7 +589,7 @@ def create_mcp_server():
             "agent_run",
             {"task": task},
             [{"id": "task", "kind": "confirm",
-              "question": "Let the agent work toward {v}?".replace("{v}", str(task)[:120])}],
+              "question": f"Let the agent work toward {str(task)[:120]}?"}],
             ticket=ticket, answers=answers, gate=permissions())
         if blocked is not None:
             return blocked
@@ -516,7 +639,7 @@ def create_mcp_server():
             "agent_execute_plan",
             {"calls": calls},
             [{"id": "calls", "kind": "confirm",
-              "question": "Execute this plan of {n} steps?".replace("{v}", str(len(calls) if isinstance(calls, (list, tuple, dict)) else 0))}],
+              "question": f"Execute this plan of {_count(calls)} steps?"}],
             ticket=ticket, answers=answers, gate=permissions())
         if blocked is not None:
             return blocked
@@ -612,6 +735,7 @@ def create_mcp_server():
     _DISCOVER_CATEGORIES = {
         "ping": "core", "discover": "core", "aps_auth_status": "aps",
         "workspace_list": "workspace", "workspace_read": "workspace", "workspace_write": "workspace",
+        "solid_extrude": "core",
         "knowledge_ingest": "knowledge", "knowledge_search": "knowledge",
         "knowledge_search_images": "knowledge", "knowledge_search_by_image": "knowledge",
         "web_search": "web", "web_fetch": "web", "web_ingest": "web",
@@ -659,21 +783,72 @@ def create_mcp_server():
     from .collector import Collector
     from .drawing import register_drawing_tools
     from .programs.autodesk import register_autodesk_tools
+    from .programs.unified import register_unified_tools
     collector = Collector(settings.data_dir / "collector")
     register_drawing_tools(mcp, collector=collector,
                            base_dir=settings.revit_base_dir or str(settings.data_dir / "revit"),
                            revit_exe=settings.revit_exe or None)
     # The Autodesk program's forty tools: a folder the application loads, not a second server.
     register_autodesk_tools(mcp, collector=collector, home=str(settings.data_dir / "autodesk"))
+    # The unified program's ten tools: drawings in the first workspace root, other programs'
+    # servers only as the person lists them in <data_dir>/unified/apps.json.
+    register_unified_tools(mcp, workspace=str(settings.workspace_paths()[0]),
+                           apps_config=str(settings.data_dir / "unified" / "apps.json"))
     # The instructions are built again here, from the surface a client is actually offered.
     # The declaration still names the tools that came off the list above, and describing a
     # tool the client cannot see is the same drift as describing one that no longer exists.
     try:
         offered=[tool.name for tool in mcp._tool_manager.list_tools()]
         mcp._mcp_server.instructions=build_instructions(offered)
-    except Exception:
-        pass  # an older FastMCP: keep the instructions built at construction
+    except Exception as exc:  # noqa: BLE001 - reported below, never swallowed
+        # The client is about to connect and be told what it may call. If the registry cannot be
+        # listed, or the attribute cannot be set, that is a fact the run log carries: the last
+        # fallback is the manual list, and a reader of the log can see which one it got.
+        try:
+            mcp._mcp_server.instructions = build_instructions(_TOOL_NAMES)
+        except Exception:
+            pass
+        try:
+            run_log().append({"event": "instructions_rebuild_failed",
+                              "error": f"{type(exc).__name__}: {exc}",
+                              "fell_back_to": "the manual _TOOL_NAMES list"})
+        except Exception:
+            pass
+    # The registry is kept, not rebuilt: the UTCP manual is published from this same object,
+    # so the two surfaces cannot disagree about which tools exist.
+    global _REGISTRY, _REGISTRY_KEY
+    _REGISTRY = mcp
+    _REGISTRY_KEY = _registry_key()
     return mcp
+
+
+def build_local_runtime(log=None):
+    """The model the app answers with when it has no key at all.
+
+    One instance per engine, because the child process, the lock file and the idle timer are
+    all state that must not exist twice. `local_autostart` fetches the pinned files when they
+    are missing and starts nothing: holding 900 MiB of RAM for an app nobody has asked a
+    question in is the sort of thing that makes a weak machine feel broken.
+    """
+    from .local_runtime import DEFAULT_MODEL, LocalRuntime, read_choice
+    common = dict(models_dir=settings.local_models_dir, llama_dir=settings.local_llama_dir,
+                  binary=settings.local_llama_binary, threads=settings.local_threads,
+                  context=settings.local_context, gpu_layers=settings.local_gpu_layers,
+                  allow_download=settings.local_allow_download,
+                  start_timeout=settings.local_start_timeout_seconds,
+                  idle_seconds=settings.local_idle_seconds, runlog=log)
+    # The tier the person chose in Settings outlives the process: it is read here, before the
+    # configuration default, so the app opens on the model they picked last time.
+    chosen = read_choice(settings.local_models_dir, settings.local_model)
+    try:
+        return LocalRuntime(model=chosen, **common)
+    except KeyError as exc:
+        # A model id nobody pinned is a configuration mistake. Refusing to start the whole
+        # engine over it would cost the person their app, so it falls back and says so.
+        if log is not None:
+            log.append({"event": "local_runtime_model_unknown", "requested": chosen,
+                        "using": DEFAULT_MODEL, "error": str(exc)})
+        return LocalRuntime(model=DEFAULT_MODEL, **common)
 
 
 def build_api_server():
@@ -691,9 +866,11 @@ def build_api_server():
     gate=PermissionGate(settings.grants_path,runlog=log)
     keys=ProviderKeyStore(settings.key_store_dir,allow_plaintext=settings.allow_plaintext_keys)
     caller=ModelCaller(keys,log)
+    local=build_local_runtime(log)
     app=ApiApp(providers_path=settings.providers_path,key_store=keys,run_log=log,permissions=gate,
                panel=Panel(caller,log,settings.runs_dir,gate),model_caller=caller,
-               catalog=ModelCatalog(settings.models_catalog_path),clarifier=ClarificationGate())
+               catalog=ModelCatalog(settings.models_catalog_path),clarifier=ClarificationGate(),
+               local_runtime=local)
     return ApiServer(app,session_path=settings.api_session_path)
 
 
@@ -713,6 +890,11 @@ def main(argv=None) -> int:
         try:
             api=build_api_server()
             info=api.start()
+            # Fetch the pinned model in the background when the app really starts - not when a
+            # test builds the same object. Nothing is loaded here: the RAM is spent on the first
+            # question, and given back after `local_idle_seconds`.
+            if settings.local_autostart and getattr(api.app, "local_runtime", None) is not None:
+                api.app.local_runtime.warm()
             print(f"CONTINUUM API on {info['endpoint']} (session {api.session_path})", flush=True)
         except Exception:
             api=None

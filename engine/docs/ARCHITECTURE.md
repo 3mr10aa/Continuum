@@ -29,3 +29,25 @@ Set `CONTINUUM_VECTOR_BACKEND=chroma` or `lancedb`. One backend is active per pr
 ## Agent
 
 Set `CONTINUUM_AGENT_MODEL` to a model already available in the local Ollama server. The configured endpoint must be HTTP loopback. No hosted model fallback exists. The agent has a bounded number of tool calls, validates tool schemas, blocks unknown tools, suppresses raw exception details, and stops repeated identical calls. The first release agent tool set is read/search-oriented; it does not expose shell, Python, file deletion, or file overwrite.
+
+## The HTTP chat stream (`POST /v1/chat`)
+
+The route answers as server-sent events. The event names the shell parses are:
+
+| event | payload | when |
+|---|---|---|
+| `delta` | `{"text": ...}` | a piece of the answer, as it arrives |
+| `log` | `{"event": ..., ...}` | a fact about the turn: `model_call`, `tool_call`, `empty_reply`, `tool_step_limit`, `reply_cut_short` |
+| `notice` | `{"model_refused"\|"fell_back_from", ...}` | the engine moved to another model, and which one |
+| `error` | `{"code", "message"}` | the turn failed, with the reason the provider gave (redacted) |
+| `done` | `{"text", "session_id", "set_aside", "model", "usage"}` | last event of a successful turn |
+
+**A turn that may call a tool is not streamed word by word.** The reply arrives whole, the tools
+run, and the answer is emitted after them. Streaming a tool turn means carrying tool-call deltas
+through the stream and holding the turn open across several model calls, which is a separate
+change; until it exists this is the honest order - tools work, and the words arrive at the end of
+the turn rather than during it. The tool calls themselves are visible as they happen, one `log`
+event with `event: tool_call` per call, so a turn that runs a tool is not silent.
+
+A turn may try at most `MAX_FALLBACKS` (3) other models before it gives up and says so; each
+switch is a `notice` and a `model_fallback` row in the run log.

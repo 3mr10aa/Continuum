@@ -1,0 +1,1383 @@
+//! النواة: the model page, and the state one page needs to stay itself.
+//!
+//! The page is a viewer of one canonical model, and this module is everything behind
+//! it: the model as the file carries it, the scene the solid view draws, the plan at
+//! one level, which levels are switched off, what a press landed on, and the record
+//! of what has been read. It holds no window and no network; main.rs does both, so
+//! this can be read and tested on its own.
+
+pub mod geom;
+pub mod model_json;
+pub mod raster;
+
+use geom::{Camera, Model, PlanShape};
+
+/// The demo project, shipped with the shell and marked as what it is. It is the only
+/// model that opens without a file on the machine, and its own note says it is
+/// demonstration data, not a measurement.
+pub const DEMO_JSON: &str = include_str!("../../assets/demo.json");
+
+#[derive(Clone, Debug, Default)]
+pub struct LevelRow {
+    pub name: String,
+    pub elev: String,
+    pub active: bool,
+    pub on: bool,
+}
+
+/// One line in the record list, the history list or the details panel.
+#[derive(Clone, Debug, Default)]
+pub struct Row {
+    /// 0 = a level's heading, 1 = an element, 2 = a field of an element.
+    pub kind: i32,
+    pub a: String,
+    pub b: String,
+    pub c: String,
+    /// A colour family for the swatch: 0 none, 1 wall, 2 column, 3 opening, 4 beam,
+    /// 5 stair, 6 foundation, 7 room, 8 level.
+    pub tint: i32,
+}
+
+pub struct Core {
+    pub loaded: bool,
+    pub demo: bool,
+    pub name: String,
+    pub path: String,
+    pub synced: String,
+    pub status: String,
+    /// What the last frame was drawn at: QUALITY settled, DRAG while moving. The page
+    /// says which one, so a softer frame is never a mystery.
+    pub ss_used: usize,
+    /// A refusal or a failure as the page shows it: the sentence in Arabic, and the
+    /// engine's own words under it, because the engine's reason is the fact.
+    pub note: String,
+    pub note_detail: String,
+    pub model: Option<Model>,
+    pub scene: Option<geom::Scene>,
+    pub plan: Vec<PlanShape>,
+    pub plan_level: String,
+    pub levels: Vec<(String, String, f32)>,
+    pub hidden: Vec<bool>,
+    pub mode_3d: bool,
+    pub solid: bool,
+    pub details: bool,
+    pub profile: bool,
+    pub clock: bool,
+    pub picked: Option<String>,
+    pub cam: Camera,
+    pub plan_zoom: f32,
+    pub pan: [f32; 2],
+    pub hover: Option<usize>,
+    pub dragging: bool,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub zoom: f32,
+    /// The point the solid view looks at. It starts as the model's centre and moves
+    /// when a zoom is taken at the cursor, which is what keeps the point under the
+    /// pointer still. It is clamped to the model's own box, so a zoom cannot walk the
+    /// view off the building and leave it in a corner.
+    pub pivot3d: [f32; 3],
+    pub verify_errors: usize,
+    pub verify_warnings: usize,
+    pub view: (u32, u32),
+    pub labels: Vec<raster::Label>,
+    pub history: Vec<Row>,
+    /// The plan's own centre and size, so a press can be answered in millimetres.
+    pub plan_center: [f32; 2],
+    pub plan_extents: [f32; 2],
+    pub plan_span: f32,
+    /// Where the press started, whether it has moved, and which button it was: a
+    /// press that never moved is a click, and a click names an element.
+    pub press: Option<[f32; 2]>,
+    pub moved: bool,
+    pub panning: bool,
+    /// The element each record row opens, so a row press names an element.
+    pub row_ids: Vec<Option<String>>,
+    /// What the reader could not name, as the engine answered: one row per key, with
+    /// its layer, its type and how many of it the drawing carries.
+    pub unknown: Vec<serde_json::Value>,
+    /// The key being defined, empty when no form is open, and the words typed so far.
+    pub def_key: String,
+    pub def_term: String,
+    pub def_kind: String,
+}
+
+impl Default for Core {
+    fn default() -> Self {
+        Self {
+            loaded: false,
+            demo: false,
+            name: String::new(),
+            path: String::new(),
+            synced: String::new(),
+            status: String::new(),
+            ss_used: raster::QUALITY,
+            note: String::new(),
+            note_detail: String::new(),
+            model: None,
+            scene: None,
+            plan: Vec::new(),
+            plan_level: String::new(),
+            levels: Vec::new(),
+            hidden: Vec::new(),
+            mode_3d: true,
+            solid: true,
+            details: false,
+            profile: false,
+            clock: false,
+            picked: None,
+            cam: Camera {
+                target: [0.0; 3],
+                distance: 20000.0,
+                yaw: -1.05,
+                pitch: 0.55,
+                fov_deg: 42.0,
+            },
+            plan_zoom: 1.0,
+            pan: [0.0, 0.0],
+            hover: None,
+            dragging: false,
+            yaw: 0.0,
+            pitch: 0.0,
+            zoom: 1.0,
+            pivot3d: [0.0, 0.0, 0.0],
+            verify_errors: 0,
+            verify_warnings: 0,
+            view: (900, 520),
+            labels: Vec::new(),
+            history: Vec::new(),
+            plan_center: [0.0; 2],
+            plan_extents: [1.0; 2],
+            plan_span: 1.0,
+            press: None,
+            moved: false,
+            panning: false,
+            row_ids: Vec::new(),
+            unknown: Vec::new(),
+            def_key: String::new(),
+            def_term: String::new(),
+            def_kind: "other".to_string(),
+        }
+    }
+}
+
+impl Core {
+    /// The demo, opened by entering the page with nothing loaded. Its note is carried
+    /// into the status line so the page never presents it as a real drawing.
+    pub fn load_demo(&mut self) -> Result<(), String> {
+        let value: serde_json::Value =
+            serde_json::from_str(DEMO_JSON).map_err(|e| format!("demo: {e}"))?;
+        self.load_value(&value, "تجريبي", "", true)?;
+        self.history = demo_history(&value);
+        Ok(())
+    }
+
+    pub fn load_file(&mut self, value: &serde_json::Value) -> Result<(), String> {
+        let name = value
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let path = value
+            .get("path")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let model = value.get("model").cloned().unwrap_or(serde_json::Value::Null);
+        let at = value
+            .get("read_at")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let verify = value.get("verify").cloned().unwrap_or(serde_json::Value::Null);
+        self.load_value(&model, &name, &path, false)?;
+        self.unknown = value
+            .get("unknown")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        self.def_key.clear();
+        self.synced = at;
+        self.verify_errors = verify.get("errors").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+        self.verify_warnings = verify.get("warnings").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+        Ok(())
+    }
+
+    fn load_value(&mut self, value: &serde_json::Value, name: &str, path: &str, demo: bool) -> Result<(), String> {
+        let model = model_json::parse(value)?;
+        let scene = geom::build_scene(&model);
+        if scene.indices.is_empty() {
+            return Err("النموذج وصل فاضي: مفيش حوائط ولا أعمدة".to_string());
+        }
+        self.name = if name.is_empty() { "نموذج".to_string() } else { name.to_string() };
+        self.path = path.to_string();
+        self.demo = demo;
+        // The lowest level by elevation is the one the plan opens on.
+        self.plan_level = model
+            .levels
+            .iter()
+            .min_by(|a, b| a.elevation.partial_cmp(&b.elevation).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|l| l.id.clone())
+            .unwrap_or_default();
+        self.plan = geom::build_plan(&model, &self.plan_level);
+        self.plan_center = [scene.center()[0], scene.center()[1]];
+        self.plan_span = scene.span().max(1.0);
+        self.plan_extents = [
+            (scene.bbox_max[0] - scene.bbox_min[0]).max(1.0),
+            (scene.bbox_max[1] - scene.bbox_min[1]).max(1.0),
+        ];
+        self.levels = model
+            .levels
+            .iter()
+            .map(|l| (l.id.clone(), l.name.clone(), l.elevation))
+            .collect();
+        self.hidden = vec![false; self.levels.len()];
+        self.cam = Camera::for_scene(&scene);
+        self.pivot3d = self.cam.target;
+        self.yaw = 0.0;
+        self.pitch = 0.0;
+        self.zoom = 1.0;
+        self.pan = [0.0, 0.0];
+        self.plan_zoom = 1.0;
+        self.hover = None;
+        self.picked = None;
+        self.profile = false;
+        self.clock = false;
+        self.details = false;
+        self.status = format!(
+            "{} حائط · {} فتحة · {} عمود · {} كمرة · {} سلم · {} أساس · {} غرفة",
+            model.walls.len(),
+            model.openings.len(),
+            model.columns.len(),
+            model.beams.len(),
+            model.stairs.len(),
+            model.foundations.len(),
+            model.rooms.len()
+        );
+        self.verify_errors = 0;
+        self.verify_warnings = 0;
+        self.scene = Some(scene);
+        self.model = Some(model);
+        self.loaded = true;
+        Ok(())
+    }
+
+
+
+    /// The level's own outline and its voids, in the model's millimetres: the ring
+    /// the geometry kernel extrudes. The outline is the walls' footprint with the
+    /// same margin the plate is drawn with, and every stair is a hole through it.
+    pub fn level_ring(&self) -> (Vec<[f32; 2]>, Vec<Vec<[f32; 2]>>) {
+        let Some(m) = &self.model else { return (Vec::new(), Vec::new()) };
+        let on = |l: &str| l == self.plan_level;
+        let (mut x0, mut y0, mut x1, mut y1) =
+            (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+        for w in m.walls.iter().filter(|w| on(&w.level)) {
+            for p in [w.start, w.end] {
+                x0 = x0.min(p[0]);
+                y0 = y0.min(p[1]);
+                x1 = x1.max(p[0]);
+                y1 = y1.max(p[1]);
+            }
+        }
+        if !x0.is_finite() || x1 <= x0 {
+            return (Vec::new(), Vec::new());
+        }
+        let margin = 400.0;
+        let ring = vec![
+            [x0 - margin, y0 - margin],
+            [x1 + margin, y0 - margin],
+            [x1 + margin, y1 + margin],
+            [x0 - margin, y1 + margin],
+        ];
+        let mut holes = Vec::new();
+        for st in m.stairs.iter().filter(|st| on(&st.level)) {
+            let (a, b, c, d) = (st.boundary[0], st.boundary[1], st.boundary[2], st.boundary[3]);
+            if (c - a).abs() > 1.0 && (d - b).abs() > 1.0 {
+                holes.push(vec![[a, b], [c, b], [c, d], [a, d]]);
+            }
+        }
+        (ring, holes)
+    }
+
+    /// The solid the kernel answered with: its mesh, in the page's own scene.
+    pub fn load_mesh_json(&mut self, value: &serde_json::Value) -> Result<(), String> {
+        let mesh = value.get("mesh").ok_or_else(|| "the answer carried no mesh".to_string())?;
+        let verts: Vec<[f32; 3]> = mesh
+            .get("vertices")
+            .and_then(|v| v.as_array())
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(|r| {
+                        let a = r.as_array()?;
+                        Some([a.first()?.as_f64()? as f32, a.get(1)?.as_f64()? as f32, a.get(2)?.as_f64()? as f32])
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let faces: Vec<Vec<usize>> = mesh
+            .get("faces")
+            .and_then(|v| v.as_array())
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(|r| {
+                        let a = r.as_array()?;
+                        Some(a.iter().filter_map(|i| i.as_u64().map(|n| n as usize)).collect())
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let scene = geom::scene_from_faces(&verts, &faces, [0.62, 0.78, 0.95]);
+        if scene.indices.is_empty() {
+            return Err("the kernel's mesh carried no faces".to_string());
+        }
+        let part = value.get("part").cloned().unwrap_or(serde_json::Value::Null);
+        let features = value.get("features").cloned().unwrap_or(serde_json::Value::Null);
+        self.levels = vec![("S".to_string(), "solid".to_string(), scene.bbox_min[2])];
+        self.hidden = vec![false];
+        self.cam = Camera::for_scene(&scene);
+        self.pivot3d = self.cam.target;
+        self.yaw = 0.0;
+        self.pitch = 0.0;
+        self.zoom = 1.0;
+        self.pan = [0.0, 0.0];
+        self.mode_3d = true;
+        self.profile = false;
+        self.clock = false;
+        let volume = part.get("volume_mm3").and_then(|v| v.as_f64()).unwrap_or(0.0) / 1e9;
+        let thin = features.get("wall_min").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        self.status = format!(
+            "سوليد: {:.2} م³ · أقل سماكة {:.0} مم · {} مثلث",
+            volume,
+            thin,
+            scene.triangles()
+        );
+        self.scene = Some(scene);
+        self.loaded = true;
+        Ok(())
+    }
+
+    /// A solid from the geometry kernel, shown in the same view as the model. It
+    /// replaces the scene and leaves the model alone: the drawing stays what the file
+    /// said, and the solid is what the kernel made of it.
+    pub fn load_mesh_obj(&mut self, text: &str) -> Result<(), String> {
+        let scene = geom::scene_from_obj(text, [0.62, 0.78, 0.95]);
+        if scene.indices.is_empty() {
+            return Err("the kernel's mesh carried no faces".to_string());
+        }
+        self.levels = vec![("S".to_string(), "solid".to_string(), scene.bbox_min[2])];
+        self.hidden = vec![false];
+        self.cam = Camera::for_scene(&scene);
+        self.pivot3d = self.cam.target;
+        self.yaw = 0.0;
+        self.pitch = 0.0;
+        self.zoom = 1.0;
+        self.pan = [0.0, 0.0];
+        self.mode_3d = true;
+        self.profile = false;
+        self.clock = false;
+        self.status = format!("{} مثلث من الـkernel", scene.triangles());
+        self.scene = Some(scene);
+        self.loaded = true;
+        Ok(())
+    }
+
+    pub fn level_rows(&self) -> Vec<LevelRow> {
+        self.levels
+            .iter()
+            .enumerate()
+            .map(|(i, (id, name, elev))| LevelRow {
+                name: name.clone(),
+                elev: format!("{:.2} م", elev / 1000.0),
+                active: *id == self.plan_level,
+                on: !self.hidden.get(i).copied().unwrap_or(false),
+            })
+            .collect()
+    }
+
+    pub fn set_level(&mut self, i: usize) {
+        let Some((id, _, _)) = self.levels.get(i).cloned() else { return };
+        self.plan_level = id.clone();
+        if let Some(m) = &self.model {
+            self.plan = geom::build_plan(m, &id);
+        }
+        self.plan_zoom = 1.0;
+        self.pan = [0.0, 0.0];
+    }
+
+    pub fn toggle_eye(&mut self, i: usize) {
+        if let Some(h) = self.hidden.get_mut(i) {
+            *h = !*h;
+        }
+    }
+
+    /// Every element the model carries, by level, with its number, its kind and its
+    /// own type. A row opens that element's fields.
+    pub fn profile_rows(&mut self) -> Vec<Row> {
+        self.row_ids.clear();
+        let Some(m) = &self.model else { return Vec::new() };
+        let mut out = Vec::new();
+        for (i, (id, name, elev)) in self.levels.iter().enumerate() {
+            let here = m.elements.iter().filter(|e| &e.level == id).count();
+            if here == 0 && self.hidden.get(i).copied().unwrap_or(false) {
+                continue;
+            }
+            out.push(Row {
+                kind: 0,
+                a: name.clone(),
+                b: format!("{:.2} م", elev / 1000.0),
+                c: format!("{here}"),
+                tint: 8,
+            });
+            self.row_ids.push(None);
+            for e in m.elements.iter().filter(|e| &e.level == id) {
+                out.push(Row {
+                    kind: 1,
+                    a: e.id.clone(),
+                    b: e.kind_ar.clone(),
+                    c: e.kind_en.clone(),
+                    tint: tint_of(&e.kind_en),
+                });
+                self.row_ids.push(Some(e.id.clone()));
+            }
+        }
+        // What the reader could not name is listed, not dropped: one row per key, with
+        // the count and whatever a person has already called it.
+        if !self.unknown.is_empty() {
+            let named = self.unknown.iter().filter(|u| u.get("defined").and_then(|d| d.as_bool()).unwrap_or(false)).count();
+            out.push(Row {
+                kind: 0,
+                a: "غير معروف".to_string(),
+                b: format!("{} مجموعة · {} معمّلة", self.unknown.len(), named),
+                c: String::new(),
+                tint: 9,
+            });
+            self.row_ids.push(None);
+            for (i, u) in self.unknown.iter().enumerate() {
+                let key = u.get("key").and_then(|v| v.as_str()).unwrap_or("");
+                let term = u.get("term").and_then(|v| v.as_str()).unwrap_or("");
+                let count = u.get("count").and_then(|v| v.as_u64()).unwrap_or(0);
+                out.push(Row {
+                    kind: 1,
+                    a: if term.is_empty() { key.to_string() } else { format!("{term} · {key}") },
+                    b: if term.is_empty() { "غير معروف".to_string() } else { u.get("kind_ar").and_then(|v| v.as_str()).unwrap_or("").to_string() },
+                    c: format!("{count}"),
+                    tint: 9,
+                });
+                self.row_ids.push(Some(format!("unknown#{i}")));
+            }
+        }
+
+        // Elements on no level (a foundation with a level the file forgot) are not
+        // dropped: they are listed under their own heading rather than lost.
+        let loose: Vec<_> = m
+            .elements
+            .iter()
+            .filter(|e| !self.levels.iter().any(|(id, _, _)| id == &e.level))
+            .collect();
+        if !loose.is_empty() {
+            out.push(Row { kind: 0, a: "بلا مستوى".to_string(), b: String::new(), c: format!("{}", loose.len()), tint: 8 });
+            self.row_ids.push(None);
+            for e in loose {
+                out.push(Row {
+                    kind: 1,
+                    a: e.id.clone(),
+                    b: e.kind_ar.clone(),
+                    c: e.kind_en.clone(),
+                    tint: tint_of(&e.kind_en),
+                });
+            }
+        }
+        out
+    }
+
+
+    /// The dimensions table: every element on the level the plan is drawn at, with the
+    /// measurements the model actually carries. Nothing here is read from a dimension
+    /// entity, because our reader does not read them yet; these are measured from the
+    /// geometry, and the table says so in its heading.
+    pub fn dimension_rows(&mut self) -> Vec<Row> {
+        self.row_ids.clear();
+        let Some(m) = &self.model else { return Vec::new() };
+        let level = self.plan_level.clone();
+        let mut out: Vec<Row> = Vec::new();
+        let m2 = |v: f32| v / 1000.0;
+        let mut push = |kind: &str, id: &str, text: String, note: String| {
+            out.push(Row { kind: 1, a: format!("{kind} {id}"), b: text, c: note, tint: 0 });
+        };
+        for w in m.walls.iter().filter(|w| w.level == level) {
+            let len = ((w.end[0] - w.start[0]).powi(2) + (w.end[1] - w.start[1]).powi(2)).sqrt();
+            push("حيطة", &w.id,
+                 format!("{:.2} × {:.2} × {:.2} م", m2(len), m2(w.thickness), m2(w.height)),
+                 "طول × سماكة × ارتفاع".to_string());
+        }
+        for c in m.columns.iter().filter(|c| c.level == level) {
+            push("عمود", &c.id,
+                 format!("{:.2} × {:.2} × {:.2} م", m2(c.width), m2(c.depth), m2(c.height)),
+                 "عرض × عمق × ارتفاع".to_string());
+        }
+        for o in m.openings.iter() {
+            let host = m.walls.iter().find(|w| w.id == o.host);
+            if host.map(|w| w.level != level).unwrap_or(true) {
+                continue;
+            }
+            push(if o.kind == "door" { "باب" } else { "شباك" }, &o.id,
+                 format!("{:.2} × {:.2} م", m2(o.width), m2(o.height)),
+                 format!("منسوب العتب {:.2} م", m2(o.sill)));
+        }
+        for r in m.rooms.iter().filter(|r| r.level == level) {
+            let a = geom::polygon_area(&r.boundary) / 1_000_000.0;
+            push("غرفة", &r.id, format!("{a:.2} م²"), if r.name.is_empty() { r.number.clone() } else { r.name.clone() });
+        }
+        for st in m.stairs.iter().filter(|s| s.level == level) {
+            let rise = if st.rise > 1.0 { st.rise } else { m.elevation(&st.to_level) - m.elevation(&st.level) };
+            push("سلم", &st.id,
+                 format!("{:.2} م ارتفاع · {} درجة", m2(rise.max(0.0)), st.steps),
+                 format!("نائمة {:.0} مم · قائمة {:.0} مم", st.tread, st.riser));
+        }
+        for b in m.beams.iter().filter(|b| b.level == level) {
+            let span = ((b.end[0] - b.start[0]).powi(2) + (b.end[1] - b.start[1]).powi(2)).sqrt();
+            push("كمرة", &b.id,
+                 format!("{:.2} × {:.2} × {:.2} م", m2(span), m2(b.width), m2(b.depth)),
+                 "بحر × عرض × عمق".to_string());
+        }
+        for f in m.foundations.iter().filter(|f| f.level == level) {
+            let (w, d) = ((f.boundary[2] - f.boundary[0]).abs(), (f.boundary[3] - f.boundary[1]).abs());
+            push("أساس", &f.id,
+                 format!("{:.2} × {:.2} × {:.2} م", m2(w), m2(d), m2(f.thickness)),
+                 "طول × عرض × سماكة".to_string());
+        }
+        for _ in &out {
+            self.row_ids.push(None);
+        }
+        out
+    }
+
+    pub fn element(&self, id: &str) -> Option<&geom::ElementRec> {
+        self.model.as_ref()?.elements.iter().find(|e| e.id == id)
+    }
+
+    /// The panel for one element: its own fields, in the order the file carries them,
+    /// so a type that lands in the format later needs no new UI code.
+    pub fn detail_rows(&self) -> Vec<Row> {
+        let Some(id) = self.picked.as_deref() else { return Vec::new() };
+        let Some(e) = self.element(id) else { return Vec::new() };
+        let mut out = vec![Row {
+            kind: 0,
+            a: format!("{} {}", e.kind_ar, e.id),
+            b: e.level.clone(),
+            c: e.kind_en.clone(),
+            tint: tint_of(&e.kind_en),
+        }];
+        if let Some(obj) = e.data.as_object() {
+            for (k, v) in obj {
+                if k == "id" {
+                    continue;
+                }
+                let text = match v {
+                    serde_json::Value::String(s) => s.clone(),
+                    serde_json::Value::Array(a) => a
+                        .iter()
+                        .map(|x| match x {
+                            serde_json::Value::Number(n) => n.to_string(),
+                            serde_json::Value::String(s) => s.clone(),
+                            other => other.to_string(),
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" · "),
+                    other => other.to_string(),
+                };
+                out.push(Row {
+                    kind: 2,
+                    a: key_label(k),
+                    b: text,
+                    c: String::new(),
+                    tint: 0,
+                });
+            }
+        }
+        out
+    }
+
+    pub fn pick(&mut self, x: f32, y: f32) {
+        if self.profile || self.clock {
+            return;
+        }
+        let (w, h) = self.view;
+        if self.mode_3d {
+            let cam = self.live_camera();
+            let elevs: Vec<f32> = self.levels.iter().map(|(_, _, e)| *e).collect();
+            let hidden = self.hidden_indexes();
+            let Some(scene) = self.scene.as_ref() else { return };
+            let args = raster::SolidArgs {
+                ss: self.ss_used,
+                zoom: self.zoom,
+                target: self.pivot3d,
+                scene,
+                cam: &cam,
+                elevs: &elevs,
+                hidden: &hidden,
+                solid: self.solid,
+                dragging: self.dragging,
+            };
+            self.picked = raster::pick_solid(&args, x, y, w, h);
+        } else {
+            let args = self.plan_args();
+            self.picked = raster::pick_plan(&args, x, y, w, h)
+                .and_then(|i| self.plan.get(i).map(|s| s.id.clone()))
+                .filter(|id| !id.is_empty() && id != "slab");
+        }
+    }
+
+    fn plan_args(&self) -> raster::PlanArgs<'_> {
+        raster::PlanArgs {
+            ss: self.ss_used,
+            shapes: &self.plan,
+            center: self.plan_center,
+            span: self.plan_span,
+            extents: self.plan_extents,
+            zoom: self.plan_zoom,
+            pan: self.pan,
+            hover: self.hover,
+            details: if self.details { 1.0 } else { 0.0 },
+        }
+    }
+
+    fn hidden_indexes(&self) -> Vec<usize> {
+        self.hidden
+            .iter()
+            .enumerate()
+            .filter(|(_, off)| **off)
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    pub fn frame(&mut self) -> Option<raster::Frame> {
+        let (w, h) = self.view;
+        if w < 8 || h < 8 {
+            return None;
+        }
+        if !self.loaded || self.profile || self.clock {
+            return None;
+        }
+        // A frame the person is dragging is drawn at the drag factor and settles back to
+        // full quality the moment the button is released: the same picture, a quarter of
+        // the pixel work, and the sharp one is the one that stays on screen.
+        self.ss_used = if self.dragging { raster::DRAG } else { raster::QUALITY };
+        if self.mode_3d {
+            let cam = self.live_camera();
+            let elevs: Vec<f32> = self.levels.iter().map(|(_, _, e)| *e).collect();
+            let hidden = self.hidden_indexes();
+            let scene = self.scene.as_ref()?;
+            let args = raster::SolidArgs {
+                ss: self.ss_used,
+                zoom: self.zoom,
+                target: self.pivot3d,
+                scene,
+                cam: &cam,
+                elevs: &elevs,
+                hidden: &hidden,
+                solid: self.solid,
+                dragging: self.dragging,
+            };
+            Some(raster::solid_frame(w, h, &args))
+        } else {
+            let args = self.plan_args();
+            let (frame, labels) = raster::plan_frame(w, h, &args);
+            self.labels = labels;
+            Some(frame)
+        }
+    }
+
+    /// The solid view's own camera deltas: a drag turns, the middle button pans, and
+    /// ctrl with the wheel zooms. The rule is the iced renderer's, unchanged.
+    pub fn orbit(&mut self, dx: f32, dy: f32) {
+        self.yaw -= dx * 0.008;
+        self.pitch = (self.pitch + dy * 0.008).clamp(-1.45, 1.45);
+    }
+
+    pub fn pan_by(&mut self, dx: f32, dy: f32) {
+        self.pan[0] += dx;
+        self.pan[1] += dy;
+    }
+
+    pub fn zoom_by(&mut self, steps: f32) {
+        self.zoom_3d(steps, None);
+    }
+
+    /// The solid view's zoom: a step toward or away from the model, and, when the pointer
+    /// is over the view, taken at the pointer rather than at the middle of the screen.
+    ///
+    /// Two limits, because a zoom that can pass through the model or leave it entirely is
+    /// worse than no zoom. The eye never comes closer than half the distance that fits the
+    /// model to the window, nor inside the model's own box, and never further than eight
+    /// times the fitted distance. The pivot never leaves the model's box, so zooming at a corner of the
+    /// screen cannot walk the view off the building.
+    pub fn zoom_3d(&mut self, steps: f32, at: Option<[f32; 2]>) {
+        if !self.mode_3d {
+            self.plan_zoom = (self.plan_zoom * 0.88f32.powf(steps)).clamp(0.2, 40.0);
+            return;
+        }
+        let Some(scene) = self.scene.as_ref() else { return };
+        let (w, h) = self.view;
+        if w < 8 || h < 8 {
+            return;
+        }
+        let mut cam = self.live_camera();
+        cam.fit(scene, w as f32, h as f32);
+        let fitted = cam.distance.max(1.0);
+        cam.target = self.pivot3d;
+        // How far the eye has to be to be outside the model's own box, along the
+        // direction it is looking from. Beyond this line the camera is inside the
+        // building, looking at the backs of the walls it just crossed.
+        let exit = {
+            let eye = cam.eye();
+            let mut d = [
+                eye[0] - self.pivot3d[0],
+                eye[1] - self.pivot3d[1],
+                eye[2] - self.pivot3d[2],
+            ];
+            let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-6);
+            for v in d.iter_mut() {
+                *v /= len;
+            }
+            let mut t = f32::INFINITY;
+            for i in 0..3 {
+                if d[i].abs() < 1e-6 {
+                    continue;
+                }
+                let bound = if d[i] > 0.0 { scene.bbox_max[i] } else { scene.bbox_min[i] };
+                let hit = (bound - self.pivot3d[i]) / d[i];
+                if hit > 0.0 {
+                    t = t.min(hit);
+                }
+            }
+            if t.is_finite() { t } else { fitted }
+        };
+        // Two floors on how close the eye may come: half the distance that fits the model
+        // to the window, and outside the model's own box with a margin. The first is the
+        // limit the picture sets - closer than that the see-through plates fill the frame
+        // and the model stops reading as a model - and the second is the limit the
+        // geometry sets. Whichever is further away wins.
+        let min = (fitted * 0.5).max(exit * 1.05).max(200.0);
+        let max = (fitted * 8.0).max(min * 2.0);
+        let before = (fitted * self.zoom).clamp(min, max);
+        let after = (before * 0.88f32.powf(steps)).clamp(min, max);
+        if let Some([x, y]) = at {
+            // The point under the pointer keeps its place: the pivot moves toward it by
+            // the fraction of the distance the step took away, measured along the
+            // camera's own screen axes.
+            let ndc = [(x / w as f32) * 2.0 - 1.0, 1.0 - (y / h as f32) * 2.0];
+            let k = (1.0 - after / before).clamp(-1.0, 1.0);
+            let (right, up) = cam.right_up();
+            let half = (cam.fov_deg.to_radians() * 0.5).tan() * before;
+            let aspect = w as f32 / h as f32;
+            let (bx, by) = (ndc[0].clamp(-1.0, 1.0), ndc[1].clamp(-1.0, 1.0));
+            for i in 0..3 {
+                self.pivot3d[i] += (right[i] * bx * half * aspect + up[i] * by * half) * k;
+                // The pivot may walk toward what is under the pointer, but only inside the
+                // middle of the model: held against a corner it stops there, so the view
+                // keeps the building in it instead of sliding off to one end.
+                let span = (scene.bbox_max[i] - scene.bbox_min[i]).max(0.0);
+                let lo = scene.bbox_min[i] + span * 0.35;
+                let hi = scene.bbox_max[i] - span * 0.35;
+                self.pivot3d[i] = self.pivot3d[i].clamp(lo.min(hi), hi.max(lo));
+            }
+        }
+        self.zoom = (after / fitted).clamp(min / fitted, max / fitted);
+    }
+
+    /// The camera the solid view draws with, deltas applied on top of the fit.
+    pub fn live_camera(&self) -> Camera {
+        let mut c = self.cam.clone();
+        c.yaw += self.yaw;
+        c.pitch = (c.pitch + self.pitch).clamp(-1.45, 1.45);
+        c.distance = (c.distance * self.zoom).clamp(200.0, 400_000.0);
+        // A pan is in screen pixels and moves the target along the camera's own axes.
+        if self.pan != [0.0, 0.0] {
+            let (sy, cy) = (c.yaw.sin(), c.yaw.cos());
+            let (sp, cp) = (c.pitch.sin(), c.pitch.cos());
+            let dir = [cp * cy, cp * sy, sp];
+            let f = [-dir[0], -dir[1], -dir[2]];
+            let mut right = [f[1], -f[0], 0.0];
+            let rl = (right[0] * right[0] + right[1] * right[1]).sqrt().max(1e-6);
+            right = [right[0] / rl, right[1] / rl, 0.0];
+            let up = [
+                right[1] * f[2] - right[2] * f[1],
+                right[2] * f[0] - right[0] * f[2],
+                right[0] * f[1] - right[1] * f[0],
+            ];
+            let k = c.distance * 0.0016;
+            for i in 0..3 {
+                c.target[i] -= right[i] * self.pan[0] * k;
+                c.target[i] += up[i] * self.pan[1] * k;
+            }
+        }
+        c
+    }
+}
+
+fn tint_of(kind_en: &str) -> i32 {
+    match kind_en {
+        "Wall" => 1,
+        "Column" => 2,
+        "Opening" => 3,
+        "Beam" => 4,
+        "Stair" => 5,
+        "Foundation" => 6,
+        "Room" => 7,
+        "Level" => 8,
+        _ => 0,
+    }
+}
+
+/// The demo's own events, which the clock tab shows while the demo is open and only
+/// then: they are part of the demo file, and labelled as demonstration data.
+fn demo_history(value: &serde_json::Value) -> Vec<Row> {
+    let mut lines: Vec<(String, Row)> = Vec::new();
+    if let Some(events) = value.get("events").and_then(|v| v.as_array()) {
+        for ev in events {
+            let at = ev.get("at").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            lines.push((at.clone(), Row {
+                kind: 1,
+                a: ev.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                b: history_time(&at),
+                c: ev.get("model").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                tint: 0,
+            }));
+        }
+    }
+    group_by_day(lines)
+}
+
+
+/// The day a history line belongs to, from the time it carries: the date part of an ISO
+/// stamp, or nothing when the stamp is not one. Grouping by a date we can read is what
+/// makes the clock tab a history rather than a list.
+fn history_day(at: &str) -> Option<(i32, u32, u32)> {
+    let date = at.get(0..10)?;
+    let mut parts = date.split('-');
+    let y = parts.next()?.parse::<i32>().ok()?;
+    let m = parts.next()?.parse::<u32>().ok()?;
+    let d = parts.next()?.parse::<u32>().ok()?;
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    Some((y, m, d))
+}
+
+/// The clock time of a line, since the day is already in the heading above it. An ISO
+/// stamp gives its hours and minutes; anything else is left as it came.
+fn history_time(at: &str) -> String {
+    match at.get(11..16) {
+        Some(t) if t.as_bytes().get(2) == Some(&b':') => t.to_string(),
+        _ => at.to_string(),
+    }
+}
+
+/// A day as a person reads it: the number, the month by its Arabic name, the year.
+fn history_day_label(day: (i32, u32, u32)) -> String {
+    const MONTHS: [&str; 12] = [
+        "يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو",
+        "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر",
+    ];
+    let (y, m, d) = day;
+    format!("{d} {} {y}", MONTHS[(m as usize - 1).min(11)])
+}
+
+/// Lines in the order they arrive, newest first, gathered under the day they happened on:
+/// one heading per day with the count of what happened in it, and that day's lines under
+/// it. A line whose time cannot be read is kept, at the end, under no heading at all,
+/// rather than dropped.
+fn group_by_day(lines: Vec<(String, Row)>) -> Vec<Row> {
+    let mut out: Vec<Row> = Vec::new();
+    let mut current: Option<(i32, u32, u32)> = None;
+    let mut pending: Vec<(String, Row)> = Vec::new();
+    let mut dated: Vec<((i32, u32, u32), Vec<Row>)> = Vec::new();
+    for (at, row) in lines {
+        match history_day(&at) {
+            Some(day) => {
+                if dated.last().map(|(d, _)| *d) != Some(day) {
+                    dated.push((day, Vec::new()));
+                }
+                dated.last_mut().unwrap().1.push(row);
+            }
+            None => pending.push((at, row)),
+        }
+    }
+    for (day, rows) in dated {
+        let n = rows.len();
+        out.push(Row {
+            kind: 0,
+            a: history_day_label(day),
+            b: if n == 1 { "قراءة واحدة".to_string() } else { format!("{n} قراءات") },
+            c: String::new(),
+            tint: 0,
+        });
+        out.extend(rows);
+    }
+    for (_, row) in pending {
+        out.push(row);
+    }
+    let _ = &mut current;
+    out
+}
+
+/// A key as a person reads it: the canonical names first, then the file's own.
+fn key_label(k: &str) -> String {
+    match k {
+        "start" => "البداية".into(),
+        "end" => "النهاية".into(),
+        "thickness" => "السماكة".into(),
+        "height" => "الارتفاع".into(),
+        "level" => "المستوى".into(),
+        "center" => "المركز".into(),
+        "width" => "العرض".into(),
+        "depth" => "العمق".into(),
+        "host" => "الحيطة الحاملة".into(),
+        "offset" => "الإزاحة".into(),
+        "sill" => "منسوب العتب".into(),
+        "kind" => "النوع".into(),
+        "boundary" => "الحدود".into(),
+        "top_elevation" => "منسوب الأعلى".into(),
+        "top_offset" => "إزاحة الأعلى".into(),
+        "to_level" => "المستوى الأعلى".into(),
+        "direction" => "الاتجاه".into(),
+        "riser" => "القائمة".into(),
+        "tread" => "النائمة".into(),
+        "steps" => "عدد الدرجات".into(),
+        "rise" => "الارتفاع الكلي".into(),
+        "name" => "الاسم".into(),
+        "number" => "الرقم".into(),
+        "elevation" => "المنسوب".into(),
+        "source" => "المصدر".into(),
+        "segments" => "القطاعات".into(),
+        "layer" => "الطبقة".into(),
+        "block" => "البلوك".into(),
+        "insert" => "نقطة الإدراج".into(),
+        "area" => "المساحة".into(),
+        "color" => "اللون".into(),
+        "code" => "الكود".into(),
+        other => other.into(),
+    }
+}
+
+
+/// The page's own journal: one line per model opened, beside the shell's other data.
+/// The demo is not journalled - its events travel inside the demo file - so a real
+/// model's journal is only ever what this page actually did with a real file.
+pub fn journal_path() -> Option<std::path::PathBuf> {
+    std::env::var("PROTO_SESSION")
+        .ok()
+        .and_then(|p| std::path::Path::new(&p).parent().map(|d| d.join("core-history.jsonl")))
+        .or_else(|| {
+            std::env::var("CONTINUUM_DATA_DIR")
+                .ok()
+                .map(|d| std::path::Path::new(&d).join("core-history.jsonl"))
+        })
+}
+
+impl Core {
+    /// Write this read into the journal at `path`. A demo is not a read of a file, so
+    /// it writes nothing and says so by answering None.
+    pub fn journal_note_to(&self, path: &std::path::Path) -> Option<std::path::PathBuf> {
+        if self.demo || self.path.is_empty() {
+            return None;
+        }
+        use std::io::Write;
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).ok()?;
+        let line = serde_json::json!({
+            "at": self.synced,
+            "name": self.name,
+            "path": self.path,
+            "elements": self.model.as_ref().map(|m| m.elements.len()).unwrap_or(0),
+        });
+        writeln!(f, "{}", line).ok()?;
+        Some(path.to_path_buf())
+    }
+
+    /// The journal as the clock tab shows it: this model's own reads, newest first. A
+    /// model with no line yet says so instead of borrowing another model's history.
+    pub fn journal_load_from(&mut self, path: &std::path::Path) {
+        let mut lines: Vec<(String, Row)> = Vec::new();
+        if let Ok(text) = std::fs::read_to_string(path) {
+            for line in text.lines().rev() {
+                if lines.len() >= 50 {
+                    break;
+                }
+                let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+                if v.get("path").and_then(|x| x.as_str()).unwrap_or("") != self.path {
+                    continue;
+                }
+                let at = v.get("at").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                lines.push((at.clone(), Row {
+                    kind: 1,
+                    a: format!("قراءة {}", v.get("name").and_then(|x| x.as_str()).unwrap_or("")),
+                    b: history_time(&at),
+                    c: format!("{} عنصر", v.get("elements").and_then(|x| x.as_u64()).unwrap_or(0)),
+                    tint: 0,
+                }));
+            }
+        }
+        let mut rows = group_by_day(lines);
+        if rows.is_empty() {
+            rows.push(Row {
+                kind: 1,
+                a: "مفيش قراءات مسجّلة للموديل ده".to_string(),
+                b: String::new(),
+                c: String::new(),
+                tint: 0,
+            });
+        }
+        self.history = rows;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The demo is the one model that opens with no file on the machine, so the page
+    /// has to draw it: walls, the plate, the record, the history.
+    #[test]
+    fn the_demo_opens_and_builds_a_scene() {
+        let mut c = Core::default();
+        c.load_demo().expect("the demo must open");
+        assert!(c.loaded && c.demo);
+        assert_eq!(c.levels.len(), 3, "three levels: ground, first, roof");
+        assert!(!c.plan.is_empty(), "the plan has shapes at the lowest level");
+        let scene = c.scene.as_ref().unwrap();
+        assert!(scene.triangles() > 0);
+        assert!(!scene.quad_ids.is_empty(), "every quad can name its element");
+        // The record lists every element, not just the walls.
+        let rows = c.profile_rows();
+        assert!(rows.iter().any(|r| r.kind == 1 && r.b == "كمرة"));
+        assert!(rows.iter().any(|r| r.kind == 1 && r.b == "سلم"));
+        assert!(rows.iter().any(|r| r.kind == 1 && r.b == "أساس"));
+        assert!(rows.iter().any(|r| r.kind == 1 && r.b == "غرفة"));
+        // The history is the demo's own events, and says so.
+        assert!(!c.history.is_empty());
+    }
+
+    /// What one frame of the Core page costs, measured rather than guessed.
+    ///
+    /// A pan changes the camera and nothing else, so the cost of a pan is the cost of the
+    /// frame the page draws on every pointer move. Both cases are measured because they are
+    /// now different: a frame drawn while the person is dragging is drawn at one sample per
+    /// pixel each way, and the frame the release leaves on screen goes back to two.
+    ///
+    /// The number is the rasteriser alone. Rebuilding the page's four list models and
+    /// uploading the image are counted in the report rather than timed here. It asserts that
+    /// a frame comes out, not how long it took, because a timing assertion on a shared
+    /// runner fails for reasons that are not the code's.
+    #[test]
+    fn frame_cost_in_the_plan_and_solid_views() {
+        const N: usize = 30;
+        fn cost(c: &mut Core, three_d: bool, dragging: bool) -> f64 {
+            c.mode_3d = three_d;
+            c.dragging = dragging;
+            let _ = c.frame();
+            let t = std::time::Instant::now();
+            for _ in 0..N {
+                if three_d {
+                    c.orbit(2.0, 1.0);
+                } else {
+                    c.pan_by(2.0, 1.0);
+                }
+                let _ = c.frame();
+            }
+            t.elapsed().as_secs_f64() * 1000.0 / N as f64
+        }
+        let mut c = Core::default();
+        c.load_demo().expect("the demo must open");
+        c.view = (1000, 600);
+        let plan_settled = cost(&mut c, false, false);
+        let plan_drag = cost(&mut c, false, true);
+        let solid_settled = cost(&mut c, true, false);
+        let solid_drag = cost(&mut c, true, true);
+        println!(
+            "FRAMECOST plan settled {plan_settled:.1} ms  plan drag {plan_drag:.1} ms  solid settled {solid_settled:.1} ms  solid drag {solid_drag:.1} ms  view {}x{} = {} px",
+            c.view.0, c.view.1, c.view.0 as usize * c.view.1 as usize
+        );
+        assert!(plan_settled.is_finite() && solid_drag.is_finite());
+    }
+
+    #[test]
+    fn an_empty_model_is_refused_rather_than_drawn() {
+        let mut c = Core::default();
+        let empty = serde_json::json!({"schema": "continuum/model-1", "units": "mm", "levels": []});
+        assert!(c.load_value(&empty, "x", "", false).is_err());
+    }
+
+    #[test]
+    fn a_press_in_the_plan_names_an_element() {
+        let mut c = Core::default();
+        c.load_demo().unwrap();
+        c.mode_3d = false;
+        c.view = (900, 520);
+        // The plan's own centre is inside a wall of the demo's ground floor.
+        c.pick(450.0, 260.0);
+        // Whatever it is, a press must not name nothing when it lands on a wall; the
+        // centre of a closed plan is the courtyard, so this only asserts the answer
+        // is either an element or empty, never a panic and never a made-up id.
+        if let Some(id) = &c.picked {
+            assert!(c.element(id).is_some(), "a picked id must be an element: {id}");
+        }
+    }
+
+    /// CORE_DUMP=1 with CORE_OBJ=<file> renders a kernel mesh through the same view,
+    /// so the geometry the kernel produced can be looked at rather than assumed.
+    #[test]
+    fn dump_a_kernel_solid() {
+        let Ok(path) = std::env::var("CORE_OBJ") else { return };
+        let Ok(text) = std::fs::read_to_string(&path) else { return };
+        let mut c = Core::default();
+        c.load_mesh_obj(&text).expect("the mesh must load");
+        c.view = (900, 520);
+        let f = c.frame().expect("a frame");
+        let mut out = format!("P6\n{} {}\n255\n", f.width, f.height).into_bytes();
+        for px in f.rgba.chunks(4) {
+            let a = px[3] as f32 / 255.0;
+            let bg = [10.0f32, 15.0, 22.0];
+            for i in 0..3 {
+                let v = px[i] as f32 * a + bg[i] * (1.0 - a);
+                out.push(v.round().clamp(0.0, 255.0) as u8);
+            }
+        }
+        std::fs::write("/tmp/core-kernel.ppm", out).unwrap();
+    }
+
+    /// CORE_DUMP=1 writes the two views as PPM beside the test, so the drawing can be
+    /// looked at rather than assumed. Off by default: a test writes no files.
+    #[test]
+    fn dump_the_two_views_for_a_look() {
+        if std::env::var("CORE_DUMP").is_err() {
+            return;
+        }
+        let mut c = Core::default();
+        c.load_demo().unwrap();
+        c.view = (900, 520);
+        for (name, three) in [("plan", false), ("solid", true)] {
+            c.mode_3d = three;
+            c.details = !three;
+            let f = c.frame().expect("a frame");
+            let mut out = format!("P6\n{} {}\n255\n", f.width, f.height).into_bytes();
+            for px in f.rgba.chunks(4) {
+                let a = px[3] as f32 / 255.0;
+                // The page's own backdrop, so the picture is what the window shows.
+                let bg = [10.0f32, 15.0, 22.0];
+                for i in 0..3 {
+                    let v = px[i] as f32 * a + bg[i] * (1.0 - a);
+                    out.push(v.round().clamp(0.0, 255.0) as u8);
+                }
+            }
+            std::fs::write(format!("/tmp/core-{name}.ppm"), out).unwrap();
+        }
+    }
+
+    #[test]
+    fn the_journal_is_the_models_own_reads_and_nothing_else() {
+        let mut c = Core::default();
+        c.load_demo().unwrap();
+        let value: serde_json::Value = serde_json::from_str(DEMO_JSON).unwrap();
+        c.load_value(&value, "خطة", "/tmp/plan-a.dxf", false).unwrap();
+        c.synced = "2026-12-16T18:00:00Z".to_string();
+        let dir = std::env::temp_dir().join(format!("core-journal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("core-history.jsonl");
+        assert!(c.journal_note_to(&file).is_some(), "a real read is written");
+        // A second model's read goes in the same file and stays out of this one's list.
+        let mut other = Core::default();
+        other.load_value(&value, "خطة ب", "/tmp/plan-b.dxf", false).unwrap();
+        other.synced = "2026-12-16T18:05:00Z".to_string();
+        other.journal_note_to(&file).unwrap();
+        c.journal_load_from(&file);
+        let reads: Vec<&Row> = c.history.iter().filter(|r| r.kind == 1).collect();
+        assert_eq!(reads.len(), 1, "only this model's own read");
+        assert!(reads[0].a.contains("خطة"));
+        // A model that was never read says so rather than showing someone else's reads.
+        let mut fresh = Core::default();
+        fresh.load_value(&value, "خطة ج", "/tmp/plan-c.dxf", false).unwrap();
+        fresh.journal_load_from(&file);
+        assert_eq!(fresh.history.len(), 1);
+        assert!(fresh.history[0].a.contains("مفيش قراءات"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A person clicking around writes nothing: the demo is not a read of a file, so it
+    /// puts no line in the journal and does not even create the file.
+    #[test]
+    fn a_demo_writes_no_journal_line() {
+        let mut c = Core::default();
+        c.load_demo().unwrap();
+        let dir = std::env::temp_dir().join(format!("core-journal-demo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("core-history.jsonl");
+        assert!(c.journal_note_to(&file).is_none(), "a demo is not a read");
+        assert!(!file.exists(), "and it does not create the file either");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The cap is on the read, not on the file: every read stays in the journal, and the
+    /// clock tab shows the newest fifty of this model's own, newest first.
+    #[test]
+    fn the_clock_tab_reads_the_newest_fifty_of_sixty() {
+        let dir = std::env::temp_dir().join(format!("core-journal-cap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("core-history.jsonl");
+        let mut text = String::new();
+        for i in 1..=60 {
+            text.push_str(&format!(
+                "{{\"at\":\"2026-12-16T18:{:02}:00Z\",\"name\":\"خطة\",\"path\":\"/tmp/p.dxf\",\"elements\":{}}}\n",
+                i % 60, i
+            ));
+        }
+        std::fs::write(&file, &text).unwrap();
+        let mut c = Core::default();
+        let value: serde_json::Value = serde_json::from_str(DEMO_JSON).unwrap();
+        c.load_value(&value, "خطة", "/tmp/p.dxf", false).unwrap();
+        c.journal_load_from(&file);
+        let reads: Vec<&Row> = c.history.iter().filter(|r| r.kind == 1).collect();
+        assert_eq!(reads.len(), 50, "the newest fifty, no more");
+        assert_eq!(reads[0].c, "60 عنصر", "newest first");
+        assert_eq!(reads[49].c, "11 عنصر", "and the fiftieth back is the eleventh read");
+        // The file itself is untouched: the cap is a read cap, not a pruner.
+        let kept = std::fs::read_to_string(&file).unwrap().lines().count();
+        assert_eq!(kept, 60, "every line the journal wrote is still there");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A drag frame is the cheaper frame, and it is the same size image: the page swaps
+    /// one bitmap for another, so nothing on screen moves or rescales when the factor
+    /// changes. The settled frame keeps the quality it had.
+    #[test]
+    fn a_drag_frame_is_cheaper_and_the_same_size() {
+        let mut c = Core::default();
+        c.load_demo().unwrap();
+        c.view = (400, 300);
+        let settled = c.frame().expect("a settled frame");
+        assert_eq!(c.ss_used, raster::QUALITY, "settled frames are full quality");
+        c.dragging = true;
+        let moving = c.frame().expect("a drag frame");
+        assert_eq!(c.ss_used, raster::DRAG, "a drag frame is drawn at the drag factor");
+        assert_eq!((moving.width, moving.height), (settled.width, settled.height),
+                   "the image the page shows does not change size");
+        assert_eq!(moving.rgba.len(), settled.rgba.len());
+        assert_ne!(moving.rgba, settled.rgba, "the drag frame is the softer one");
+        // And the release puts the sharp frame back.
+        c.dragging = false;
+        let again = c.frame().expect("a settled frame again");
+        assert_eq!(c.ss_used, raster::QUALITY);
+        assert_eq!(again.rgba, settled.rgba, "the settled frame is exactly what it was");
+    }
+
+    /// The solid view's zoom stops at both ends: close enough to be inside a room, never
+    /// through the model, and never so far that the building is a dot in the corner.
+    #[test]
+    fn the_solid_zoom_stops_at_both_ends() {
+        let mut c = Core::default();
+        c.load_demo().unwrap();
+        c.view = (900, 520);
+        c.mode_3d = true;
+        let fitted = {
+            let scene = c.scene.as_ref().unwrap();
+            let mut cam = c.live_camera();
+            cam.fit(scene, 900.0, 520.0);
+            cam.distance
+        };
+        let start = c.zoom;
+        for _ in 0..80 {
+            c.zoom_3d(1.0, None);
+        }
+        let closest = fitted * c.zoom;
+        assert!(closest >= fitted * 0.5 - 1.0, "the eye stops at half the fitted distance: {closest} against {}", fitted * 0.5);
+        assert!(c.zoom < start, "zooming in does come closer");
+        for _ in 0..200 {
+            c.zoom_3d(-1.0, None);
+        }
+        let furthest = fitted * c.zoom;
+        assert!(furthest <= fitted * 8.0 + 1.0, "and never further than eight times the fitted view: {furthest}");
+        assert!(furthest > fitted, "zooming out does go further away");
+    }
+
+    /// A zoom taken at a corner of the view cannot walk the pivot off the building: the
+    /// pivot is clamped to the model's own box, so the view cannot end up in empty space.
+    #[test]
+    fn a_zoom_at_the_cursor_keeps_its_pivot_on_the_model() {
+        let mut c = Core::default();
+        c.load_demo().unwrap();
+        c.view = (900, 520);
+        c.mode_3d = true;
+        let (min, max) = {
+            let s = c.scene.as_ref().unwrap();
+            (s.bbox_min, s.bbox_max)
+        };
+        for _ in 0..40 {
+            c.zoom_3d(1.0, Some([895.0, 8.0]));
+        }
+        for i in 0..3 {
+            assert!(
+                c.pivot3d[i] >= min[i] - 0.01 && c.pivot3d[i] <= max[i] + 0.01,
+                "the pivot stays on the model: {:?} inside {:?}..{:?}", c.pivot3d, min, max
+            );
+        }
+    }
+
+    /// The zoom reaches the picture: the solid frame is drawn at the zoom the page has.
+    #[test]
+    fn the_zoom_reaches_the_frame() {
+        let mut c = Core::default();
+        c.load_demo().unwrap();
+        c.view = (400, 300);
+        c.mode_3d = true;
+        c.zoom = 1.0;
+        let near = c.frame().expect("a frame at the fitted view");
+        for _ in 0..8 {
+            c.zoom_3d(-1.0, None);
+        }
+        let far = c.frame().expect("a frame zoomed out");
+        assert_ne!(near.rgba, far.rgba, "the solid frame is drawn at the zoom the page has");
+    }
+
+    /// The clock tab is a history, not a list: the reads gather under the day they
+    /// happened on, newest day first, each day carrying how many reads it holds.
+    #[test]
+    fn the_history_gathers_under_the_day_it_happened() {
+        let dir = std::env::temp_dir().join(format!("core-journal-days-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("core-history.jsonl");
+        let mut text = String::new();
+        for (at, name) in [
+            ("2026-12-14T09:00:00Z", "خطة"),
+            ("2026-12-15T09:00:00Z", "خطة"),
+            ("2026-12-15T17:00:00Z", "خطة"),
+            ("2026-12-16T08:00:00Z", "خطة"),
+        ] {
+            text.push_str(&format!(
+                "{{\"at\":\"{at}\",\"name\":\"{name}\",\"path\":\"/tmp/p.jsonl.dxf\",\"elements\":9}}\n"
+            ));
+        }
+        std::fs::write(&file, &text).unwrap();
+        let mut c = Core::default();
+        let value: serde_json::Value = serde_json::from_str(DEMO_JSON).unwrap();
+        c.load_value(&value, "خطة", "/tmp/p.jsonl.dxf", false).unwrap();
+        c.journal_load_from(&file);
+        let heads: Vec<&Row> = c.history.iter().filter(|r| r.kind == 0).collect();
+        assert_eq!(heads.len(), 3, "one heading per day");
+        assert_eq!(heads[0].a, "16 ديسمبر 2026", "the newest day first");
+        assert_eq!(heads[1].a, "15 ديسمبر 2026");
+        assert_eq!(heads[1].b, "2 قراءات", "and each day says how many reads it holds");
+        assert_eq!(heads[2].a, "14 ديسمبر 2026");
+        // every read sits under its own day: three reads on the 15th, one each side
+        let order: Vec<String> = c.history.iter().map(|r| r.a.clone()).collect();
+        let fifteen = order.iter().position(|t| t == "15 ديسمبر 2026").unwrap();
+        assert_eq!(order[fifteen + 1], "قراءة خطة", "the day's reads follow its heading");
+        assert_eq!(order.len(), 3 + 4, "three headings and four reads");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

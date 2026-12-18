@@ -10,6 +10,14 @@ class Settings(BaseSettings):
     data_dir: Path = Path("./data")
     workspace_roots: str = "./workspace"
     max_tool_steps: int = Field(default=12, ge=1, le=100)
+    # Code mode's budget, and it is a setting rather than a number in the source for a reason:
+    # a program the model writes has to be stoppable, and a budget a person cannot raise is the
+    # kind of ceiling the owner has banned. When one of these trips, the answer says which one
+    # it was, what it was set to, and that it can be raised here.
+    code_mode_timeout_seconds: float = Field(default=10.0, gt=0, le=600)
+    code_mode_memory_mb: int = Field(default=256, ge=64, le=8192)
+    code_mode_max_calls: int = Field(default=60, ge=1, le=10000)
+    code_mode_max_output: int = Field(default=24000, ge=1000, le=1_000_000)
     agent_model: str = ""
     # The knowledge hub, by public link. It lives here and nowhere else: not in a client bundle,
     # not in a log line, not in an error message. `hub.redact()` strips it before anything is
@@ -20,6 +28,36 @@ class Settings(BaseSettings):
     hub_budget_seconds: float = 8.0
     agent_base_url: str = "http://127.0.0.1:11434"
     agent_timeout_seconds: float = Field(default=60, gt=0, le=300)
+    # The local model: the app answers with no key at all on the machine it runs on.
+    # `local_autostart` fetches the pinned weights in the background at start-up and starts
+    # nothing, so no RAM is held until a question is actually asked; `local_idle_seconds`
+    # gives the memory back when the app has been quiet for a while.
+    local_model: str = "qwen3-0.6b-q4_k_m"
+    local_models_dir: Path = Path("./data/models")
+    local_llama_dir: Path = Path("./data/llama/b13269")
+    local_llama_binary: str = ""
+    local_threads: int = Field(default=0, ge=0, le=64)
+    local_context: int = Field(default=0, ge=0, le=32768)
+    local_gpu_layers: int = Field(default=0, ge=0, le=200)
+    local_allow_download: bool = True
+    # Nothing downloads until a tier is chosen. The person's own instruction, and the
+    # reason the Local model row exists: a start-up fetch of 378 MB is the opposite of
+    # it, and it is the first thing they would meet. Choosing a tier asks
+    # /v1/local/prepare, and that is what fetches.
+    local_autostart: bool = False
+    # Where the whisper.cpp executable sits. The installer puts it beside the app; a
+    # build without it refuses voice with backend_not_built rather than failing silently.
+    voice_binary_path: Path = Path("./voice/whisper-cli.exe")
+    # Where the Metro engine lives: metro.exe, onnxruntime.dll, the exported model and the
+    # piece vocabulary, all in one folder beside the app.
+    voice_metro_path: Path = Path("./voice/metro")
+    # Empty means <data>/voice_models.json. Set it to put the list somewhere else.
+    voice_registry_path: Path | None = None
+    # The glossary applied to a transcript after the recogniser, so his technical terms come
+    # back as themselves. One switch: the measurement that decides it needs both runs.
+    voice_terms_correct: bool = True
+    local_start_timeout_seconds: float = Field(default=180.0, gt=0, le=600)
+    local_idle_seconds: float = Field(default=600.0, ge=0, le=86400)
     vector_backend: str = "chroma"
     chroma_path: Path = Path("./data/vectorstore/chroma")
     lancedb_path: Path = Path("./data/vectorstore/lancedb")

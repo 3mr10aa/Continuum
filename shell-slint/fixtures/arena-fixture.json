@@ -1,0 +1,725 @@
+{
+ "_fixture": {
+  "source": "a run recorded through the engine's own /v1/runs on 16 Dec 2026, against a LOCAL STUB PROVIDER on 127.0.0.1. The five answers are stub answers, not a model's: the stub is an OpenAI-compatible stand-in written for this frame, and the judge's verdict and the score table come from that same stub.",
+  "proves": "the layout, the strings the engine returned, and the card structure: five cards with their letter, number, name, measured line, answer and verdict; the judge's panel with its counts, reasons, winner and score table; the verdict button; the ask-the-models capsule.",
+  "does_not_prove": "that a model answered, or that the engine runs. The engine side is proven separately and does not need a photograph."
+ },
+ "run": {
+  "run_id": "20261216T112110-4b1298-8bae",
+  "status": "awaiting_approval",
+  "models": [
+   {
+    "name": "P1/stub-a",
+    "started_at": "2026-12-16T11:21:10+0200",
+    "finished_at": "2026-12-16T11:21:10+0200",
+    "output": "السبب الأرجح في الطبقة السفلية نفسها: السماكة فيها متفاوتة بنحو ٦ مم على ١٤ نقطة قياس، وده أكبر من المسموح في المواصفة. الحل المقترح: إعادة تسوية الطبقة السفلية، ثم صب جديد بخلطة أقل ماءً، مع رشّ ماء للعلاج سبعة أيام.",
+    "artifact_path": "",
+    "error": null
+   },
+   {
+    "name": "P2/stub-b",
+    "started_at": "2026-12-16T11:21:10+0200",
+    "finished_at": "2026-12-16T11:21:10+0200",
+    "output": "العرق ١١ في التحديد هو أول ما أراجعه، لأن توزّع النتوء كله يتبع خط الصب. لو العدّاد مضبوط، فإحنا مش بنقيس السماكة الحقيقية والتشخيص كله تخمين. أرفض الحكم قبل معايرة الجهاز وعدد القراءات.",
+    "artifact_path": "",
+    "error": null
+   },
+   {
+    "name": "P3/stub-c",
+    "started_at": "2026-12-16T11:21:10+0200",
+    "finished_at": "2026-12-16T11:21:10+0200",
+    "output": "السبب الأقرب: تفاوت في الرصّ مش في الخلطة. المكان اللي فيه النتوء هو نفسه اللي اتصبّ فيه آخر النهار، فالتأخر في التسوية أرجح من أي سبب تاني. أنصح بإعادة القياس على ٣ مقاطع عرضية قبل أي إصلاح.",
+    "artifact_path": "",
+    "error": null
+   },
+   {
+    "name": "P4/stub-d",
+    "started_at": "2026-12-16T11:21:10+0200",
+    "finished_at": "2026-12-16T11:21:10+0200",
+    "output": "المسألة بيانات مش رأي: قارن قراءات الجهاز بتاريخ الصب. لو القراءات متسقة والسماكة متغيرة، السبب في التنفيذ؛ ولو القراءات نفسها مضطربة، السبب في الجهاز أو في طريقة القياس.",
+    "artifact_path": "",
+    "error": null
+   },
+   {
+    "name": "P5/stub-e",
+    "started_at": "2026-12-16T11:21:10+0200",
+    "finished_at": "2026-12-16T11:21:10+0200",
+    "output": "الخلطة نفسها عليها شك: نسبة الماء للأسمنت عالية، وده يفسّر الانكماش والتشققات مع النتوء. الحل: تقليل الماء وإضافة ملدّن، ومراجعة زمن الصب في الحرارة العالية.",
+    "artifact_path": "",
+    "error": null
+   }
+  ],
+  "table": [
+   {
+    "model": "P1/stub-a",
+    "status": 200,
+    "started_at": "2026-12-16T11:21:10+0200",
+    "finished_at": "2026-12-16T11:21:10+0200",
+    "latency_ms": 8,
+    "tokens": {
+     "prompt_tokens": 180,
+     "completion_tokens": 120,
+     "total_tokens": 300
+    },
+    "artifact_path": "",
+    "reviews_received": 4,
+    "review_average": 9.0,
+    "critiques": [
+     {
+      "reviewer": "P2/stub-b",
+      "score": 9,
+      "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+      "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ."
+     },
+     {
+      "reviewer": "P3/stub-c",
+      "score": 9,
+      "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+      "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ."
+     },
+     {
+      "reviewer": "P4/stub-d",
+      "score": 9,
+      "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+      "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ."
+     },
+     {
+      "reviewer": "P5/stub-e",
+      "score": 9,
+      "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+      "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ."
+     }
+    ],
+    "strengths": [
+     "قراءة واضحة للسبب وربطها بالقياس."
+    ],
+    "weaknesses": [
+     "محتاجة تحقق ميداني قبل التنفيذ."
+    ],
+    "error": null
+   },
+   {
+    "model": "P2/stub-b",
+    "status": 200,
+    "started_at": "2026-12-16T11:21:10+0200",
+    "finished_at": "2026-12-16T11:21:10+0200",
+    "latency_ms": 2,
+    "tokens": {
+     "prompt_tokens": 180,
+     "completion_tokens": 120,
+     "total_tokens": 300
+    },
+    "artifact_path": "",
+    "reviews_received": 4,
+    "review_average": 8.25,
+    "critiques": [
+     {
+      "reviewer": "P1/stub-a",
+      "score": 9,
+      "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+      "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ."
+     },
+     {
+      "reviewer": "P3/stub-c",
+      "score": 8,
+      "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+      "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ."
+     },
+     {
+      "reviewer": "P4/stub-d",
+      "score": 8,
+      "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+      "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ."
+     },
+     {
+      "reviewer": "P5/stub-e",
+      "score": 8,
+      "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+      "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ."
+     }
+    ],
+    "strengths": [
+     "قراءة واضحة للسبب وربطها بالقياس."
+    ],
+    "weaknesses": [
+     "محتاجة تحقق ميداني قبل التنفيذ."
+    ],
+    "error": null
+   },
+   {
+    "model": "P3/stub-c",
+    "status": 200,
+    "started_at": "2026-12-16T11:21:10+0200",
+    "finished_at": "2026-12-16T11:21:10+0200",
+    "latency_ms": 2,
+    "tokens": {
+     "prompt_tokens": 180,
+     "completion_tokens": 120,
+     "total_tokens": 300
+    },
+    "artifact_path": "",
+    "reviews_received": 4,
+    "review_average": 7.5,
+    "critiques": [
+     {
+      "reviewer": "P1/stub-a",
+      "score": 8,
+      "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+      "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ."
+     },
+     {
+      "reviewer": "P2/stub-b",
+      "score": 8,
+      "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+      "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ."
+     },
+     {
+      "reviewer": "P4/stub-d",
+      "score": 7,
+      "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+      "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ."
+     },
+     {
+      "reviewer": "P5/stub-e",
+      "score": 7,
+      "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+      "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ."
+     }
+    ],
+    "strengths": [
+     "قراءة واضحة للسبب وربطها بالقياس."
+    ],
+    "weaknesses": [
+     "محتاجة تحقق ميداني قبل التنفيذ."
+    ],
+    "error": null
+   },
+   {
+    "model": "P4/stub-d",
+    "status": 200,
+    "started_at": "2026-12-16T11:21:10+0200",
+    "finished_at": "2026-12-16T11:21:10+0200",
+    "latency_ms": 3,
+    "tokens": {
+     "prompt_tokens": 180,
+     "completion_tokens": 120,
+     "total_tokens": 300
+    },
+    "artifact_path": "",
+    "reviews_received": 4,
+    "review_average": 6.75,
+    "critiques": [
+     {
+      "reviewer": "P1/stub-a",
+      "score": 7,
+      "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+      "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ."
+     },
+     {
+      "reviewer": "P2/stub-b",
+      "score": 7,
+      "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+      "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ."
+     },
+     {
+      "reviewer": "P3/stub-c",
+      "score": 7,
+      "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+      "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ."
+     },
+     {
+      "reviewer": "P5/stub-e",
+      "score": 6,
+      "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+      "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ."
+     }
+    ],
+    "strengths": [
+     "قراءة واضحة للسبب وربطها بالقياس."
+    ],
+    "weaknesses": [
+     "محتاجة تحقق ميداني قبل التنفيذ."
+    ],
+    "error": null
+   },
+   {
+    "model": "P5/stub-e",
+    "status": 200,
+    "started_at": "2026-12-16T11:21:10+0200",
+    "finished_at": "2026-12-16T11:21:10+0200",
+    "latency_ms": 5,
+    "tokens": {
+     "prompt_tokens": 180,
+     "completion_tokens": 120,
+     "total_tokens": 300
+    },
+    "artifact_path": "",
+    "reviews_received": 4,
+    "review_average": 6.0,
+    "critiques": [
+     {
+      "reviewer": "P1/stub-a",
+      "score": 6,
+      "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+      "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ."
+     },
+     {
+      "reviewer": "P2/stub-b",
+      "score": 6,
+      "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+      "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ."
+     },
+     {
+      "reviewer": "P3/stub-c",
+      "score": 6,
+      "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+      "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ."
+     },
+     {
+      "reviewer": "P4/stub-d",
+      "score": 6,
+      "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+      "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ."
+     }
+    ],
+    "strengths": [
+     "قراءة واضحة للسبب وربطها بالقياس."
+    ],
+    "weaknesses": [
+     "محتاجة تحقق ميداني قبل التنفيذ."
+    ],
+    "error": null
+   }
+  ],
+  "arena": {
+   "settings": {
+    "blinded": true,
+    "batched": true
+   },
+   "calls": 11,
+   "reviews": [
+    {
+     "reviewer": "P1/stub-a",
+     "reviewer_key": "p1/stub-a",
+     "target": "P2/stub-b",
+     "label": "Answer 2",
+     "score": 9,
+     "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+     "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ.",
+     "mode": "batched",
+     "blinded": true,
+     "started_at": "2026-12-16T11:21:10+0200",
+     "finished_at": "2026-12-16T11:21:10+0200",
+     "latency_ms": 3,
+     "raw": "{\"reviews\": [{\"answer\": \"Answer 2\", \"score\": 9, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 3\", \"score\": 8, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 4\", \"score\": 7, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 5\", \"score\": 6, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}]}",
+     "error": null
+    },
+    {
+     "reviewer": "P1/stub-a",
+     "reviewer_key": "p1/stub-a",
+     "target": "P3/stub-c",
+     "label": "Answer 3",
+     "score": 8,
+     "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+     "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ.",
+     "mode": "batched",
+     "blinded": true,
+     "started_at": "2026-12-16T11:21:10+0200",
+     "finished_at": "2026-12-16T11:21:10+0200",
+     "latency_ms": 3,
+     "raw": "{\"reviews\": [{\"answer\": \"Answer 2\", \"score\": 9, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 3\", \"score\": 8, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 4\", \"score\": 7, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 5\", \"score\": 6, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}]}",
+     "error": null
+    },
+    {
+     "reviewer": "P1/stub-a",
+     "reviewer_key": "p1/stub-a",
+     "target": "P4/stub-d",
+     "label": "Answer 4",
+     "score": 7,
+     "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+     "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ.",
+     "mode": "batched",
+     "blinded": true,
+     "started_at": "2026-12-16T11:21:10+0200",
+     "finished_at": "2026-12-16T11:21:10+0200",
+     "latency_ms": 3,
+     "raw": "{\"reviews\": [{\"answer\": \"Answer 2\", \"score\": 9, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 3\", \"score\": 8, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 4\", \"score\": 7, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 5\", \"score\": 6, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}]}",
+     "error": null
+    },
+    {
+     "reviewer": "P1/stub-a",
+     "reviewer_key": "p1/stub-a",
+     "target": "P5/stub-e",
+     "label": "Answer 5",
+     "score": 6,
+     "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+     "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ.",
+     "mode": "batched",
+     "blinded": true,
+     "started_at": "2026-12-16T11:21:10+0200",
+     "finished_at": "2026-12-16T11:21:10+0200",
+     "latency_ms": 3,
+     "raw": "{\"reviews\": [{\"answer\": \"Answer 2\", \"score\": 9, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 3\", \"score\": 8, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 4\", \"score\": 7, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 5\", \"score\": 6, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}]}",
+     "error": null
+    },
+    {
+     "reviewer": "P2/stub-b",
+     "reviewer_key": "p2/stub-b",
+     "target": "P1/stub-a",
+     "label": "Answer 1",
+     "score": 9,
+     "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+     "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ.",
+     "mode": "batched",
+     "blinded": true,
+     "started_at": "2026-12-16T11:21:10+0200",
+     "finished_at": "2026-12-16T11:21:10+0200",
+     "latency_ms": 3,
+     "raw": "{\"reviews\": [{\"answer\": \"Answer 1\", \"score\": 9, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 3\", \"score\": 8, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 4\", \"score\": 7, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 5\", \"score\": 6, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}]}",
+     "error": null
+    },
+    {
+     "reviewer": "P2/stub-b",
+     "reviewer_key": "p2/stub-b",
+     "target": "P3/stub-c",
+     "label": "Answer 3",
+     "score": 8,
+     "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+     "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ.",
+     "mode": "batched",
+     "blinded": true,
+     "started_at": "2026-12-16T11:21:10+0200",
+     "finished_at": "2026-12-16T11:21:10+0200",
+     "latency_ms": 3,
+     "raw": "{\"reviews\": [{\"answer\": \"Answer 1\", \"score\": 9, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 3\", \"score\": 8, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 4\", \"score\": 7, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 5\", \"score\": 6, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}]}",
+     "error": null
+    },
+    {
+     "reviewer": "P2/stub-b",
+     "reviewer_key": "p2/stub-b",
+     "target": "P4/stub-d",
+     "label": "Answer 4",
+     "score": 7,
+     "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+     "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ.",
+     "mode": "batched",
+     "blinded": true,
+     "started_at": "2026-12-16T11:21:10+0200",
+     "finished_at": "2026-12-16T11:21:10+0200",
+     "latency_ms": 3,
+     "raw": "{\"reviews\": [{\"answer\": \"Answer 1\", \"score\": 9, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 3\", \"score\": 8, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 4\", \"score\": 7, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 5\", \"score\": 6, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}]}",
+     "error": null
+    },
+    {
+     "reviewer": "P2/stub-b",
+     "reviewer_key": "p2/stub-b",
+     "target": "P5/stub-e",
+     "label": "Answer 5",
+     "score": 6,
+     "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+     "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ.",
+     "mode": "batched",
+     "blinded": true,
+     "started_at": "2026-12-16T11:21:10+0200",
+     "finished_at": "2026-12-16T11:21:10+0200",
+     "latency_ms": 3,
+     "raw": "{\"reviews\": [{\"answer\": \"Answer 1\", \"score\": 9, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 3\", \"score\": 8, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 4\", \"score\": 7, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 5\", \"score\": 6, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}]}",
+     "error": null
+    },
+    {
+     "reviewer": "P3/stub-c",
+     "reviewer_key": "p3/stub-c",
+     "target": "P1/stub-a",
+     "label": "Answer 1",
+     "score": 9,
+     "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+     "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ.",
+     "mode": "batched",
+     "blinded": true,
+     "started_at": "2026-12-16T11:21:10+0200",
+     "finished_at": "2026-12-16T11:21:10+0200",
+     "latency_ms": 3,
+     "raw": "{\"reviews\": [{\"answer\": \"Answer 1\", \"score\": 9, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 2\", \"score\": 8, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 4\", \"score\": 7, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 5\", \"score\": 6, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}]}",
+     "error": null
+    },
+    {
+     "reviewer": "P3/stub-c",
+     "reviewer_key": "p3/stub-c",
+     "target": "P2/stub-b",
+     "label": "Answer 2",
+     "score": 8,
+     "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+     "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ.",
+     "mode": "batched",
+     "blinded": true,
+     "started_at": "2026-12-16T11:21:10+0200",
+     "finished_at": "2026-12-16T11:21:10+0200",
+     "latency_ms": 3,
+     "raw": "{\"reviews\": [{\"answer\": \"Answer 1\", \"score\": 9, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 2\", \"score\": 8, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 4\", \"score\": 7, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 5\", \"score\": 6, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}]}",
+     "error": null
+    },
+    {
+     "reviewer": "P3/stub-c",
+     "reviewer_key": "p3/stub-c",
+     "target": "P4/stub-d",
+     "label": "Answer 4",
+     "score": 7,
+     "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+     "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ.",
+     "mode": "batched",
+     "blinded": true,
+     "started_at": "2026-12-16T11:21:10+0200",
+     "finished_at": "2026-12-16T11:21:10+0200",
+     "latency_ms": 3,
+     "raw": "{\"reviews\": [{\"answer\": \"Answer 1\", \"score\": 9, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 2\", \"score\": 8, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 4\", \"score\": 7, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 5\", \"score\": 6, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}]}",
+     "error": null
+    },
+    {
+     "reviewer": "P3/stub-c",
+     "reviewer_key": "p3/stub-c",
+     "target": "P5/stub-e",
+     "label": "Answer 5",
+     "score": 6,
+     "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+     "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ.",
+     "mode": "batched",
+     "blinded": true,
+     "started_at": "2026-12-16T11:21:10+0200",
+     "finished_at": "2026-12-16T11:21:10+0200",
+     "latency_ms": 3,
+     "raw": "{\"reviews\": [{\"answer\": \"Answer 1\", \"score\": 9, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 2\", \"score\": 8, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 4\", \"score\": 7, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 5\", \"score\": 6, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}]}",
+     "error": null
+    },
+    {
+     "reviewer": "P4/stub-d",
+     "reviewer_key": "p4/stub-d",
+     "target": "P1/stub-a",
+     "label": "Answer 1",
+     "score": 9,
+     "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+     "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ.",
+     "mode": "batched",
+     "blinded": true,
+     "started_at": "2026-12-16T11:21:10+0200",
+     "finished_at": "2026-12-16T11:21:10+0200",
+     "latency_ms": 3,
+     "raw": "{\"reviews\": [{\"answer\": \"Answer 1\", \"score\": 9, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 2\", \"score\": 8, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 3\", \"score\": 7, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 5\", \"score\": 6, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}]}",
+     "error": null
+    },
+    {
+     "reviewer": "P4/stub-d",
+     "reviewer_key": "p4/stub-d",
+     "target": "P2/stub-b",
+     "label": "Answer 2",
+     "score": 8,
+     "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+     "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ.",
+     "mode": "batched",
+     "blinded": true,
+     "started_at": "2026-12-16T11:21:10+0200",
+     "finished_at": "2026-12-16T11:21:10+0200",
+     "latency_ms": 3,
+     "raw": "{\"reviews\": [{\"answer\": \"Answer 1\", \"score\": 9, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 2\", \"score\": 8, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 3\", \"score\": 7, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 5\", \"score\": 6, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}]}",
+     "error": null
+    },
+    {
+     "reviewer": "P4/stub-d",
+     "reviewer_key": "p4/stub-d",
+     "target": "P3/stub-c",
+     "label": "Answer 3",
+     "score": 7,
+     "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+     "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ.",
+     "mode": "batched",
+     "blinded": true,
+     "started_at": "2026-12-16T11:21:10+0200",
+     "finished_at": "2026-12-16T11:21:10+0200",
+     "latency_ms": 3,
+     "raw": "{\"reviews\": [{\"answer\": \"Answer 1\", \"score\": 9, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 2\", \"score\": 8, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 3\", \"score\": 7, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 5\", \"score\": 6, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}]}",
+     "error": null
+    },
+    {
+     "reviewer": "P4/stub-d",
+     "reviewer_key": "p4/stub-d",
+     "target": "P5/stub-e",
+     "label": "Answer 5",
+     "score": 6,
+     "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+     "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ.",
+     "mode": "batched",
+     "blinded": true,
+     "started_at": "2026-12-16T11:21:10+0200",
+     "finished_at": "2026-12-16T11:21:10+0200",
+     "latency_ms": 3,
+     "raw": "{\"reviews\": [{\"answer\": \"Answer 1\", \"score\": 9, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 2\", \"score\": 8, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 3\", \"score\": 7, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 5\", \"score\": 6, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}]}",
+     "error": null
+    },
+    {
+     "reviewer": "P5/stub-e",
+     "reviewer_key": "p5/stub-e",
+     "target": "P1/stub-a",
+     "label": "Answer 1",
+     "score": 9,
+     "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+     "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ.",
+     "mode": "batched",
+     "blinded": true,
+     "started_at": "2026-12-16T11:21:10+0200",
+     "finished_at": "2026-12-16T11:21:10+0200",
+     "latency_ms": 3,
+     "raw": "{\"reviews\": [{\"answer\": \"Answer 1\", \"score\": 9, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 2\", \"score\": 8, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 3\", \"score\": 7, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 4\", \"score\": 6, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}]}",
+     "error": null
+    },
+    {
+     "reviewer": "P5/stub-e",
+     "reviewer_key": "p5/stub-e",
+     "target": "P2/stub-b",
+     "label": "Answer 2",
+     "score": 8,
+     "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+     "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ.",
+     "mode": "batched",
+     "blinded": true,
+     "started_at": "2026-12-16T11:21:10+0200",
+     "finished_at": "2026-12-16T11:21:10+0200",
+     "latency_ms": 3,
+     "raw": "{\"reviews\": [{\"answer\": \"Answer 1\", \"score\": 9, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 2\", \"score\": 8, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 3\", \"score\": 7, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 4\", \"score\": 6, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}]}",
+     "error": null
+    },
+    {
+     "reviewer": "P5/stub-e",
+     "reviewer_key": "p5/stub-e",
+     "target": "P3/stub-c",
+     "label": "Answer 3",
+     "score": 7,
+     "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+     "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ.",
+     "mode": "batched",
+     "blinded": true,
+     "started_at": "2026-12-16T11:21:10+0200",
+     "finished_at": "2026-12-16T11:21:10+0200",
+     "latency_ms": 3,
+     "raw": "{\"reviews\": [{\"answer\": \"Answer 1\", \"score\": 9, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 2\", \"score\": 8, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 3\", \"score\": 7, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 4\", \"score\": 6, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}]}",
+     "error": null
+    },
+    {
+     "reviewer": "P5/stub-e",
+     "reviewer_key": "p5/stub-e",
+     "target": "P4/stub-d",
+     "label": "Answer 4",
+     "score": 6,
+     "strengths": "قراءة واضحة للسبب وربطها بالقياس.",
+     "weaknesses": "محتاجة تحقق ميداني قبل التنفيذ.",
+     "mode": "batched",
+     "blinded": true,
+     "started_at": "2026-12-16T11:21:10+0200",
+     "finished_at": "2026-12-16T11:21:10+0200",
+     "latency_ms": 3,
+     "raw": "{\"reviews\": [{\"answer\": \"Answer 1\", \"score\": 9, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 2\", \"score\": 8, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 3\", \"score\": 7, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}, {\"answer\": \"Answer 4\", \"score\": 6, \"strengths\": \"قراءة واضحة للسبب وربطها بالقياس.\", \"weaknesses\": \"محتاجة تحقق ميداني قبل التنفيذ.\"}]}",
+     "error": null
+    }
+   ],
+   "label_maps": {
+    "answers": {
+     "Answer 1": "P1/stub-a",
+     "Answer 2": "P2/stub-b",
+     "Answer 3": "P3/stub-c",
+     "Answer 4": "P4/stub-d",
+     "Answer 5": "P5/stub-e"
+    },
+    "reviewers": {
+     "p2/stub-b": "Reviewer A",
+     "p3/stub-c": "Reviewer B",
+     "p5/stub-e": "Reviewer C",
+     "p4/stub-d": "Reviewer D",
+     "p1/stub-a": "Reviewer E"
+    },
+    "reviews": [
+     {
+      "phase": "review",
+      "reviewer": "P1/stub-a",
+      "mode": "batched",
+      "map": {
+       "Answer 2": "P2/stub-b",
+       "Answer 3": "P3/stub-c",
+       "Answer 4": "P4/stub-d",
+       "Answer 5": "P5/stub-e"
+      }
+     },
+     {
+      "phase": "review",
+      "reviewer": "P2/stub-b",
+      "mode": "batched",
+      "map": {
+       "Answer 1": "P1/stub-a",
+       "Answer 3": "P3/stub-c",
+       "Answer 4": "P4/stub-d",
+       "Answer 5": "P5/stub-e"
+      }
+     },
+     {
+      "phase": "review",
+      "reviewer": "P3/stub-c",
+      "mode": "batched",
+      "map": {
+       "Answer 1": "P1/stub-a",
+       "Answer 2": "P2/stub-b",
+       "Answer 4": "P4/stub-d",
+       "Answer 5": "P5/stub-e"
+      }
+     },
+     {
+      "phase": "review",
+      "reviewer": "P4/stub-d",
+      "mode": "batched",
+      "map": {
+       "Answer 1": "P1/stub-a",
+       "Answer 2": "P2/stub-b",
+       "Answer 3": "P3/stub-c",
+       "Answer 5": "P5/stub-e"
+      }
+     },
+     {
+      "phase": "review",
+      "reviewer": "P5/stub-e",
+      "mode": "batched",
+      "map": {
+       "Answer 1": "P1/stub-a",
+       "Answer 2": "P2/stub-b",
+       "Answer 3": "P3/stub-c",
+       "Answer 4": "P4/stub-d"
+      }
+     }
+    ]
+   },
+   "ranking": [
+    "P1/stub-a",
+    "P2/stub-b",
+    "P3/stub-c",
+    "P4/stub-d",
+    "P5/stub-e"
+   ],
+   "strongest": "P1/stub-a",
+   "judge": {
+    "model": "P1/stub-a",
+    "from_contestants": true,
+    "winner": "P1/stub-a",
+    "winner_label": "Answer 1",
+    "reasons": "أربع إجابات رجّحت الطبقة السفلية، وواحدة رفضت الحكم قبل معايرة الجهاز. الأقرب للفوز هي اللي ربطت السبب بالقياس وقالت الحل في خطوة واحدة.",
+    "ranking": [
+     "P1/stub-a",
+     "P2/stub-b",
+     "P3/stub-c",
+     "P4/stub-d",
+     "P5/stub-e"
+    ],
+    "started_at": "2026-12-16T11:21:10+0200",
+    "finished_at": "2026-12-16T11:21:10+0200",
+    "raw": "{\"winner\": \"Answer 1\", \"reasons\": \"أربع إجابات رجّحت الطبقة السفلية، وواحدة رفضت الحكم قبل معايرة الجهاز. الأقرب للفوز هي اللي ربطت السبب بالقياس وقالت الحل في خطوة واحدة.\", \"ranking\": [\"Answer 1\", \"Answer 2\", \"Answer 3\", \"Answer 4\", \"Answer 5\"]}"
+   },
+   "executed": null
+  },
+  "purpose": "run",
+  "created_at": "2026-12-16T11:21:10+0200"
+ }
+}

@@ -112,13 +112,22 @@ class SurfaceTests(unittest.TestCase):
         content = self.caller.seen[-1]["messages"][-1]["content"]
         self.assertTrue(any("notes.txt" in part.get("text", "") for part in content if part["type"] == "text"))
 
-    def test_an_unsupported_attachment_kind_is_refused_by_name(self):
+    def test_an_unsupported_attachment_is_set_aside_by_name_and_the_message_goes(self):
+        # It used to refuse the whole message with a 400: one unusable file took the
+        # person's question with it. The file is now named in the reply instead, and the
+        # question is answered without it.
         status, body = self.raw("POST", "/v1/chat", {
             "model": {"provider": self.provider, "base_url": "http://127.0.0.1:9", "model": "m"},
             "message": "hi",
             "attachments": [{"kind": "video", "name": "clip.mp4"}]})
-        self.assertEqual(status, 400)
-        self.assertIn("video", body)
+        self.assertEqual(status, 200)
+        done = [json.loads(line[len("data: "):]) for line in body.splitlines()
+                if line.startswith("data: ") and '"done"' in line]
+        self.assertTrue(done, "the reply still finishes")
+        set_aside = done[-1].get("set_aside") or []
+        self.assertEqual([row["name"] for row in set_aside], ["clip.mp4"])
+        self.assertEqual(set_aside[0]["reason"], "unsupported_kind")
+        self.assertIn("video", set_aside[0]["said"])
 
     def test_more_than_ten_attachments_is_refused(self):
         items = [{"kind": "text", "name": f"n{i}.txt", "text": "x"} for i in range(11)]
@@ -129,7 +138,7 @@ class SurfaceTests(unittest.TestCase):
 
     def test_attachment_helper_leaves_plain_messages_alone(self):
         messages = [{"role": "user", "content": "hello"}]
-        self.assertEqual(_with_attachments(messages, []), messages)
+        self.assertEqual(_with_attachments(messages, []), (messages, []))
 
     # -- SSE ---------------------------------------------------------------
     def test_the_stream_carries_a_log_event_before_done(self):
@@ -154,6 +163,41 @@ class SurfaceTests(unittest.TestCase):
         _code, raw = self.raw("GET", "/v1/providers")
         row = next(r for r in json.loads(raw)["providers"] if r["id"] == self.provider)
         self.assertEqual(row["key_state"]["state"], "verified")
+
+    # -- the arena's automatic card ----------------------------------------
+    def test_an_automatic_card_is_filled_by_the_engines_own_rule(self):
+        """A card that names no model is the engine's choice, not the shell's.
+
+        The shell used to take the first id the provider listed, which is not the same
+        thing as the one that works: a provider lists ids it refuses. The engine's rule -
+        the one /v1/chat already uses - is a model that has answered, then one nobody has
+        tried, and never one recorded as refused.
+        """
+        self.gate.grant("automation.model_call", user_words="automatic")
+        self.app.provider_models = lambda _p: {
+            "models": [{"id": "refused-model"}, {"id": "works-model"}]}
+        self.app.data_dir = self.root / "data"
+        self.app.data_dir.mkdir(parents=True, exist_ok=True)
+        (self.app.data_dir / "model_health.json").write_text(json.dumps({self.provider: {
+            "refused-model": {"ok": False, "status": 404},
+            "works-model": {"ok": True, "status": 200}}}), encoding="utf-8")
+        status, body = self.raw("POST", "/v1/runs", {
+            "models": [{"name": "one", "provider": self.provider,
+                        "base_url": "http://127.0.0.1:9/v1", "model": ""}],
+            "messages": [{"role": "user", "content": "q"}]})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(self.caller.seen[-1]["model"], "works-model",
+                         "an automatic card must run the model the engine would pick")
+
+    def test_an_automatic_card_with_no_model_left_is_refused_by_name(self):
+        self.gate.grant("automation.model_call", user_words="automatic")
+        self.app.provider_models = lambda _p: {"models": []}
+        status, body = self.raw("POST", "/v1/runs", {
+            "models": [{"name": "one", "provider": self.provider,
+                        "base_url": "http://127.0.0.1:9/v1", "model": ""}],
+            "messages": [{"role": "user", "content": "q"}]})
+        self.assertEqual(status, 409, body)
+        self.assertIn("no_auto_model", body)
 
     # -- session file ------------------------------------------------------
     def test_the_session_file_is_owner_only_on_posix(self):

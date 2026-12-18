@@ -55,7 +55,8 @@ class KeyStateRegistry:
 
     # -- writing -----------------------------------------------------------
     def record(self, provider: str, *, state: str, status=None, error_code: str = "",
-               latency_ms=None, generation=None, evidence: dict | None = None) -> dict:
+               latency_ms=None, generation=None, evidence: dict | None = None,
+               message: str = "") -> dict:
         if state not in STATES:
             raise ValueError(f"unknown key state {state!r}")
         if state == "verified" and not (evidence or {}).get("answered"):
@@ -64,13 +65,16 @@ class KeyStateRegistry:
             raise ValueError("verified is recorded only from a call that came back answered")
         row = {"state": state, "last_checked_at": self._clock(), "last_status": status,
                "last_error_code": error_code or "", "latency_ms": latency_ms,
-               "generation": generation}
+               "generation": generation,
+               # The provider's own line, already redacted by the caller. Empty when the
+               # provider said nothing, which is a fact too: an empty line is not a message.
+               "last_message": str(message or "")[:240]}
         self._rows[provider] = row
         self._save()
         return row
 
     def record_check(self, provider: str, *, status=None, error_code: str = "",
-                     latency_ms=None) -> dict:
+                     latency_ms=None, message: str = "") -> dict:
         """A check proves the key authenticates. It does not prove a completion was produced.
 
         The two facts are different, so a check that answers records `key_authenticated` - which
@@ -89,7 +93,8 @@ class KeyStateRegistry:
             if state == "verified":
                 state = "unreachable"
         return self.record(provider, state=state, status=status, error_code=error_code,
-                           latency_ms=latency_ms, evidence={"answered": state == "verified"})
+                           latency_ms=latency_ms, message=message,
+                           evidence={"answered": state == "verified"})
 
     def record_call(self, provider: str, *, answered: bool = False, status=None,
                     error_code: str = "", latency_ms=None, generation=None) -> dict:
@@ -119,11 +124,13 @@ class KeyStateRegistry:
     def state(self, provider: str, *, has_key: bool) -> dict:
         if not has_key:
             return {"state": "not_configured", "last_checked_at": None, "last_status": None,
-                    "last_error_code": "", "latency_ms": None, "generation": None}
+                    "last_error_code": "", "latency_ms": None, "generation": None,
+                    "last_message": ""}
         row = self._rows.get(provider)
         if row is None:
             return {"state": "stored_unverified", "last_checked_at": None, "last_status": None,
-                    "last_error_code": "", "latency_ms": None, "generation": None}
+                    "last_error_code": "", "latency_ms": None, "generation": None,
+                    "last_message": ""}
         return dict(row)
 
     def is_verified(self, provider: str) -> bool:
@@ -150,3 +157,52 @@ class KeyStateRegistry:
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(self._rows, ensure_ascii=False, indent=1), encoding="utf-8")
         tmp.replace(self.path)
+
+
+# The rungs a provider climbs, in order, before anything may call it usable. The
+# point of naming them is that "the provider is working" is the seventh rung and not
+# the first: a registered provider, a page that sells a key, an endpoint, a stored key,
+# an authenticated key and a listed model are all things that exist before a single
+# completion has come back. Only `answered` is a real reply.
+LADDER = ("registered", "key_page", "endpoint", "key_stored", "authenticated",
+          "models", "answered", "down", "unsupported")
+
+USABLE_STATE = "answered"
+
+
+def ladder_state(*, registered=True, needs_key=False, has_endpoint=False, has_key=False,
+                 key_state="not_configured", models_listed=False, answered=False,
+                 down=False, supported=True) -> dict:
+    """Which rung a provider is on, with the evidence that put it there.
+
+    `usable` is true only on `answered`: a key that authenticated and a model list
+    that came back are evidence that the provider is reachable, not that it can
+    produce an answer, and calling either of them "working" is how a dead provider
+    gets shown to a person as a live one.
+    """
+    if not supported:
+        return {"state": "unsupported", "usable": False,
+                "why": "this provider is not supported here"}
+    if down:
+        return {"state": "down", "usable": False,
+                "why": "the provider is temporarily down"}
+    if not registered:
+        return {"state": "registered", "usable": False, "why": "nothing is configured for it yet"}
+    if needs_key and not has_key:
+        return {"state": "key_page", "usable": False,
+                "why": "it needs a key and none is stored"}
+    if not has_endpoint:
+        return {"state": "endpoint", "usable": False, "why": "no endpoint is set"}
+    if not has_key:
+        return {"state": "key_stored", "usable": False, "why": "no key is stored"}
+    if answered and key_state == "verified":
+        return {"state": "answered", "usable": True,
+                "why": "a completion came back from it"}
+    if models_listed:
+        return {"state": "models", "usable": False,
+                "why": "it lists models and no completion has come back yet"}
+    if key_state == "key_authenticated":
+        return {"state": "authenticated", "usable": False,
+                "why": "the key authenticated and nothing has answered yet"}
+    return {"state": "key_stored", "usable": False,
+            "why": "the key is stored and has not been exercised"}

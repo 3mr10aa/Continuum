@@ -1,0 +1,117 @@
+# requirements-lock-win.txt
+# The engine's runtime closure, pinned to the exact versions this build was verified on
+# (d3e964fa: 321 passed + 1 skipped in both orders, and the real arena run).
+#
+# Several distributions are compiled; each needs a cp312 (or abi3) win_amd64 wheel, and
+# `--only-binary=:all:` below makes a missing one fail by name instead of building from source:
+#   pydantic-core  (pydantic's Rust core)
+#   rpds-py        (jsonschema's Rust persistent data structures)
+#   regex          (pydantic's pattern engine)
+#   pillow, pypdfium2, cryptography, cffi, primp  (added with the document and search tools)
+# The other 42 are pure Python (py3-none-any).
+#
+# Do not loosen mcp: PyPI now resolves a bare `mcp` to 2.3.0, and this build was tested on 1.30.0.
+#
+# The command that produced and verified this list (run it from an empty folder):
+#
+#   pip download --only-binary=:all: --platform win_amd64 --python-version 3.12 \
+#       --implementation cp --abi cp312 --no-deps -d winwheels -r requirements-lock-win.txt
+#
+# --only-binary=:all: is the point of the command: a package with no wheel fails by name instead of
+# silently building from source on the build machine.
+#
+# The document path. knowledge/ingestion.py reads a PDF with pypdf and a DOCX with
+# python-docx, and the packaged engine serves knowledge_ingest, so these three are part of
+# what this build offers - without them the tool answers "Install the 'documents' extra",
+# which is a sentence a frozen package can never satisfy. lxml is python-docx's compiled
+# dependency and needs its cp312 win_amd64 wheel (verified: 4.1 MB, lxml-6.2.1-cp312-cp312-win_amd64).
+
+mcp==1.30.0
+httpx==0.28.1
+pydantic==2.14.4
+pydantic-settings==2.15.0
+pydantic-core==2.50.5          # compiled: cp312-cp312-win_amd64 wheel required
+annotated-types==0.8.0
+typing-extensions==4.16.0
+typing-inspection==0.4.5
+anyio==4.16.0
+idna==3.3
+sniffio==1.3.1
+certifi==2026.10.23
+httpcore==1.0.9
+h11==0.16.0
+httpx-sse==0.4.3
+starlette==1.7.0
+sse-starlette==3.5.1
+uvicorn==0.54.0
+click==8.5.1
+python-multipart==0.0.32
+jsonschema==4.26.0
+jsonschema-specifications==2025.9.1
+referencing==0.37.0
+rpds-py==0.30.0          # compiled: cp312-cp312-win_amd64 wheel required
+attrs==26.1.0
+pygments==2.21.0
+rich==15.0.0
+markdown-it-py==4.3.0
+mdurl==0.1.2
+python-dotenv==1.2.4
+six==1.16.0
+python-dateutil==2.9.0.post0
+rfc3339-validator==0.1.4
+rfc3986-validator==0.1.1
+uri-template==1.3.0
+webcolors==25.10.0
+fqdn==1.6.0
+isoduration==20.11.0
+jsonpointer==3.12
+regex==2026.9.29          # compiled: cp312-cp312-win_amd64 wheel required
+lark==1.3.1
+arrow==1.4.0
+exceptiongroup==1.3.1
+tabulate==0.10.0
+tzdata==2026.6
+
+# Windows-only dependencies. A Linux-generated lock cannot see these, which is how
+# pywin32 was missed twice: mcp/os/win32/utilities.py imports pywintypes, win32api,
+# win32con and win32job unconditionally when sys.platform == "win32", so the engine
+# dies with ModuleNotFoundError before it publishes a session.
+pywin32==312 ; sys_platform == "win32"
+# mcp/client/auth/extensions/client_credentials.py does `import jwt`; without pyjwt that
+# module raises ModuleNotFoundError when the client loads its auth extensions.
+pyjwt==2.15.1 ; sys_platform == "win32"
+pypdf==6.21.4
+python-docx==1.2.0
+lxml==6.2.1          # compiled: cp312-cp312-win_amd64 wheel required
+
+# The unified program's document inputs and web_search's only backend. Both are tools this build
+# offers, and a frozen payload can never satisfy an "Install the '...' extra" sentence, so the
+# libraries ship rather than the refusal. pdfplumber reads a PDF's pages, on pdfminer.six, with
+# pypdfium2 to render a page and Pillow for its images and for knowledge's image ingestion;
+# cryptography is pdfminer's for an encrypted file. ddgs is web_search's backend and primp is the
+# HTTP client it uses.
+pdfplumber==0.11.11
+pdfminer.six==20260107
+pypdfium2==5.15.2
+pillow==13.0.0
+cryptography==51.0.1
+cffi==2.1.1
+pycparser==3.12
+charset-normalizer==3.5.3
+ddgs==9.16.1
+primp==2.0.2
+# web_fetch is a registered tool and its body imports bs4 to turn a page into text. Without it the
+# tool falls back to stripping tags with a regex, which is not what its description says it does.
+beautifulsoup4==4.15.0
+soupsieve==4.1.5
+# IFC as a source for the unified program: the file a person already has, read by IfcOpenShell in
+# its own process (ifc_worker.py) and never linked, which is why LGPL-3.0-or-later is fine here.
+# Its own dependencies: shapely for the geometry, isodate and pyparsing for the schema. numpy is
+# below because ifcopenshell imports it at import time - the payload had ifcopenshell and not
+# numpy, and the import check said so in one line: "ifcopenshell: will not import -
+# ModuleNotFoundError: No module named 'numpy'". The pin is the one the runner's mel checks use.
+ifcopenshell==0.9.0.post1
+shapely==2.2.0
+isodate==0.7.2
+pyparsing==3.3.4
+numpy==2.2.1

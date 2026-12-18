@@ -1,6 +1,6 @@
 # Third-party sources
 
-This project is licensed under the GNU General Public License, version 3 (see LICENSE). This file records every
+This project is licensed under the GNU General Public License, version 3 or any later version (see LICENSE). This file records every
 third-party source we have read or used, its licence as read at the commit, and what the licence allows us to do
 with it now that the project is GPL-3.0.
 
@@ -13,7 +13,20 @@ used here to check our work and is never required on his machine. **not used** m
 
 ## A. Inside the shipped application
 
-Empty today. Every entry here must also appear in section F once the build inventory lands.
+| # | Component | What ships | Version / identity | Licence | Copyright line | Where the licence is read from |
+|---|-----------|-----------|--------------------|---------|----------------|--------------------------------|
+| S1 | whisper.cpp runner | `voice\whisper-cli.exe` with `whisper.dll`, `ggml.dll`, `ggml-base.dll` and the `ggml-cpu-*.dll` family: the program the engine calls to turn a WAV into text | ggml-org/whisper.cpp release b5907, x64 Windows build | MIT | Copyright (c) 2023-2026 The ggml authors | `LICENSE` at the root of ggml-org/whisper.cpp: "MIT License", first line of the copyright block |
+| S2 | Whisper large-v3-turbo, q5_0 quantised | `models\ggml-large-v3-turbo-q5_0-394221709cd5.bin`, 574,041,195 bytes, sha256 394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2: the speech model itself | OpenAI Whisper large-v3-turbo weights, converted to ggml and quantised by the ggml authors; file `ggml-large-v3-turbo-q5_0.bin` in ggerganov/whisper.cpp, shipped here under a name that carries the first 12 hex of its sha256 | MIT | The model card at openai/whisper-large-v3-turbo states `license: mit`; the conversion is distributed in ggerganov/whisper.cpp, whose card states `license: mit`, and the conversion code itself carries "Copyright (c) 2023-2026 The ggml authors" | Hugging Face model card metadata for both repositories, read 15 Dec 2026 |
+
+Both are MIT, which enters a GPL-3.0 work without a condition beyond keeping the notice: the
+notices are in `NOTICE`, the whole file is installed beside the program and shown by the
+installer before it writes anything.
+
+Everything else that ships is in section F: the Python runtime, the 50 Python packages, the
+native libraries, the two Rust interfaces and the installer engine, each with the version and
+the licence its own package states.
+
+Every entry here must also appear in section F once the build inventory lands.
 
 ## B. Development-only instruments
 
@@ -71,9 +84,54 @@ Empty today. Every entry here must also appear in section F once the build inven
 
 ## F. Packages distributed in the build
 
-Empty on purpose. The installer lane is inventorying the shipped build package by package, with versions and
-licences read from the installed tree; it lands here when it comes back. A credits file that lists the repositories
-we read but not the packages we ship is telling half the story.
+The inventory is taken from the shipped installer of 0.3.3 and is being folded in here. What it
+found, in summary, so this file does not read as if the shipped side were empty:
+
+- Python 3.12.10 embeddable runtime, PSF-2.0, `py\LICENSE.txt` ships. It also carries OpenSSL 3
+  (Apache-2.0), SQLite (public domain), libffi (MIT), expat (MIT), Unicode data (Unicode-3.0) and
+  mpdecimal (BSD-2), and its own licence file names only the PSF terms, libffi and bzip2. OpenSSL's
+  Apache-2.0 text is the one with a written obligation to travel and does not ship yet.
+- 50 Python packages from `engine/requirements-lock-win.txt`. All permissive except certifi and fqdn,
+  which are MPL-2.0 (file-level, unmodified, notices ship in their `dist-info`). Every one of the 50
+  ships its licence text.
+- One Rust interface ships: `continuum-ui.exe` (Slint). Its `shell-slint/Cargo.lock` resolves 576
+  packages (527 distinct crate names; the rest are second versions of the same name), all permissive
+  except the Slint family, which is why the project is GPL-3.0. The Windows build compiles the
+  packages that apply to Windows, so 576 is what the lock names rather than what ends up in the
+  binary. The earlier interface (`continuum-shell.exe`, iced, 540 packages in `shell/Cargo.lock`) is
+  still in the source repository but is no longer built into or shipped with this installer, so it is
+  not part of this list. No crate licence text ships: the binary is stripped and there is no LICENSES
+  folder.
+- Inno Setup 6.7.0 as the installer engine, and the three MSVC runtime DLLs beside the exe.
+
+The full table, package by package with version and copyright line, is attached to the installer
+lane's report and lands here next.
+
+## F1. Provider marks on the keys page
+
+The keys page draws each provider's own mark. The files came from **models.dev**, sent as a package
+of 349 SVGs on 17 December 2026, and they are the providers' own marks: trademarks of their owners,
+not licensed assets. No licence is claimed for them and they are not described as open or free to
+reuse. Where a provider has no usable mark - 104 of them - the page draws the provider's initial on a
+colour derived from its id, and `shell-slint/assets/providers/SOURCES.json` names every one of them
+and every file that was rejected with the reason.
+
+## F2. The geometry kernel shipped in the payload
+
+Sculta, the pure-Rust polyhedral modeller behind «اعمل سوليد», is a separate program rather than a
+library, so no kernel code is linked into this tree. The build ships upstream's own release artifact,
+unmodified:
+
+- **Sculta v0.4.7**, GPL-3.0-or-later. Upstream: https://github.com/wrong-nebula/sculta
+- Commit `72f85d57e766fcaab7cf7d23e638c77cd653566a`, asset `sculta-windows-x86_64.zip`,
+  sha256 `e3219806d314595138a8cba5ab9cbee6c8dc3f2d212ceaa5bbff75808eb30eea`.
+- Installed at `{app}\sculta\sculta.exe`, with upstream's `LICENSE` beside it and `SOURCE.md` naming
+  the version, the commit, the asset and its digest.
+- The corresponding source is the upstream repository at that tag. Because the binary is upstream's
+  artifact with no modification, there is no diff to publish; if that ever changes, the diff ships
+  with this file and `native/sculta/SOURCE.md` says where.
+- The About page names the kernel, its version and its licence, and carries a control that opens the
+  upstream repository.
 
 ## G. Corrections this file has made to itself
 

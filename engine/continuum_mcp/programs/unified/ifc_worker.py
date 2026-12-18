@@ -1,0 +1,198 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""IfcOpenShell in its own process: the LGPL reader is called, never linked.
+
+    python -m unified_bim.ifc_worker --file model.ifc --out record.json
+
+One JSON record and one exit code, the contract's six: 0 read, 2 refused or unreadable,
+3 read but partial, 4 the reader is not installed, 5 the reader failed, 6 it timed out.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+MAPPING = {  # IFC entity -> the package's category
+    "IFCWALL": "wall", "IFCWALLSTANDARDCASE": "wall", "IFCCOLUMN": "column", "IFCBEAM": "beam",
+    "IFCDOOR": "door", "IFCWINDOW": "window", "IFCSLAB": "slab", "IFCSPACE": "space",
+    "IFCDUCTSEGMENT": "duct", "IFCPIPESEGMENT": "pipe", "IFCCABLECARRIERSEGMENT": "tray",
+    "IFCFOOTING": "foundation", "IFCSTAIR": "stair", "IFCMEMBER": "beam", "IFCPLATE": "slab",
+}
+
+
+def _points_of(curve):
+    kind = curve.is_a().upper()
+    if kind == "IFCPOLYLINE":
+        return [(p.Coordinates[0], p.Coordinates[1]) for p in curve.Points]
+    if kind == "IFCINDEXEDPOLYCURVE":
+        return [(p[0], p[1]) for p in curve.Points.CoordList]
+    return []
+
+
+def _bbox_footprint(points, z0, z1):
+    xs = [p[0] for p in points]
+    ys = [p[1] for p in points]
+    return {"footprint": [[min(xs), min(ys)], [max(xs), min(ys)], [max(xs), max(ys)], [min(xs), max(ys)],
+                          [min(xs), min(ys)]],
+            "z0": round(z0, 1), "z1": round(z1, 1), "method": "bounding box of the solid"}
+
+
+def _item_geometry(item, depth=0):
+    """One representation item -> a plan footprint, or (None, the kind that defeated us)."""
+    if depth > 4:
+        return None, "nested deeper than 4 levels"
+    kind = item.is_a().upper()
+    if kind in ("IFCBOOLEANRESULT", "IFCBOOLEANCLIPPINGRESULT"):
+        return _item_geometry(item.FirstOperand, depth + 1)  # the void only subtracts
+    if kind == "IFCMAPPEDITEM":
+        source = item.MappingSource
+        target = item.MappingTarget
+        inner, why = _item_geometry(source.MappedRepresentation.Items[0], depth + 1)
+        if not inner:
+            return None, why
+        offset = getattr(target, "Transform", None)  # a 4x4 when the mapping carries one
+        if offset and len(offset) >= 12:
+            tx, ty, tz = offset[3], offset[7], offset[11]
+        else:
+            origin = getattr(target, "LocalOrigin", None)
+            coordinates = getattr(origin, "Coordinates", None) or (0.0, 0.0, 0.0)
+            tx, ty, tz = coordinates[0], coordinates[1], coordinates[2]
+        return {"footprint": [[p[0] + tx, p[1] + ty] for p in inner["footprint"]],
+                "z0": round(inner["z0"] + tz, 1), "z1": round(inner["z1"] + tz, 1),
+                "method": "mapped item: " + inner["method"]}, None
+    if kind == "IFCEXTRUDEDAREASOLID":
+        profile = item.SweptArea
+        profile_kind = profile.is_a().upper()
+        if profile_kind in ("IFCARBITRARYCLOSEDPROFILEDEF", "IFCARBITRARYPROFILEDEFWITHVOIDS"):
+            points = _points_of(profile.OuterCurve)
+        elif profile_kind == "IFCRECTANGLEPROFILEDEF":
+            x, y = profile.XDim / 2.0, profile.YDim / 2.0
+            points = [(-x, -y), (x, -y), (x, y), (-x, y), (-x, -y)]
+        elif profile_kind == "IFCCIRCLEPROFILEDEF":
+            import math
+            r = float(profile.Radius)
+            points = [(r * math.cos(2 * math.pi * i / 16), r * math.sin(2 * math.pi * i / 16)) for i in range(16)]
+        else:
+            return None, f"profile {profile.is_a()}"
+        if len(points) < 3:
+            return None, f"profile {profile.is_a()} with {len(points)} points"
+        origin = item.Position.Location.Coordinates if item.Position else (0, 0, 0)
+        return {"footprint": [[p[0] + origin[0], p[1] + origin[1]] for p in points],
+                "z0": round(origin[2], 1), "z1": round(origin[2] + float(item.Depth), 1),
+                "method": "extruded profile"}, None
+    if kind in ("IFCFACETEDBREP", "IFCADVANCEDBREP", "IFCMANIFOLDSOLIDBREP", "IFCPOLYGONALFACESET",
+                "IFCSHELLBASEDSURFACEMODEL", "IFCFACETEDBREPWITHVOIDS"):
+        points = []
+        shell = getattr(item, "Outer", None)
+        for face in getattr(shell, "CfsFaces", None) or []:
+            for bound in getattr(face, "Bounds", None) or []:
+                for vertex in getattr(getattr(bound, "Bound", None), "Polygon", None) or []:
+                    points.append(tuple(vertex.Coordinates))
+        for face in getattr(item, "Faces", None) or []:
+            for loop in getattr(face, "Bounds", None) or []:
+                for vertex in getattr(loop, "Bound", None).Polygon if getattr(loop, "Bound", None) else []:
+                    points.append(tuple(vertex.Coordinates))
+        if not points:
+            return None, f"{item.is_a()} with no readable vertices"
+        zs = [p[2] for p in points]
+        return _bbox_footprint([(p[0], p[1]) for p in points], min(zs), max(zs)), None
+    if kind == "IFCSWEPTDISKSOLID":
+        points = _points_of(item.Directrix)
+        if not points:
+            return None, f"{item.is_a()} with no readable centreline"
+        radius = float(getattr(item, "Radius", 0) or 0)
+        zs = [0.0]
+        return {"footprint": [[p[0] - radius, p[1] - radius] for p in points[:1]] +
+                             [[p[0] + radius, p[1] + radius] for p in points[-1:]],
+                "z0": round(min(zs), 1), "z1": round(max(zs) + 2 * radius, 1), "method": "swept disk"}, None
+    return None, item.is_a()
+
+
+def _footprint(product):
+    """The product's plan outline and its two elevations, whatever kind of solid it is."""
+    representation = getattr(product, "Representation", None)
+    if not representation:
+        return None
+    defeated = []
+    for rep in representation.Representations:
+        for item in rep.Items:
+            built, why = _item_geometry(item)
+            if built:
+                built["representation"] = item.is_a()
+                return built
+            defeated.append(why)
+    if defeated:
+        return {"defeated": sorted(set(defeated))}
+    return None
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="unified_bim.ifc_worker")
+    parser.add_argument("--file", required=True)
+    parser.add_argument("--out", required=True)
+    args = parser.parse_args(argv)
+    record = {"status": "ok", "exit_code": 0, "file": Path(args.file).name}
+    try:
+        import ifcopenshell
+    except ImportError:
+        record.update({"status": "reader_not_installed", "exit_code": 4,
+                       "reason": "IfcOpenShell is not installed in this interpreter"})
+        Path(args.out).write_text(json.dumps(record), encoding="utf-8")
+        return 4
+    try:
+        model = ifcopenshell.open(args.file)
+    except Exception as exc:  # noqa: BLE001 - any failure to open is a refusal, with the reason
+        record.update({"status": "refused", "exit_code": 2, "reason": f"{type(exc).__name__}: {exc}"})
+        Path(args.out).write_text(json.dumps(record), encoding="utf-8")
+        return 2
+    text = Path(args.file).read_text(encoding="utf-8", errors="replace")
+    types, products = {}, []
+    for entity in model:
+        name = entity.is_a().upper()
+        types[name] = types.get(name, 0) + 1
+    for product in model.by_type("IfcProduct"):
+        kind = product.is_a().upper()
+        category = MAPPING.get(kind)
+        if not category:
+            continue
+        try:
+            built = _footprint(product)
+        except Exception as exc:  # noqa: BLE001 - one bad product must not lose the file
+            built = {"defeated": [f"{type(exc).__name__}: {exc}"]}
+        storey = ""
+        for rel in getattr(product, "ContainedInStructure", []) or []:
+            storey = getattr(rel.RelatingStructure, "Name", "") or ""
+        entry = {"type": kind, "guid": product.GlobalId, "name": product.Name or "",
+                 "category": category, "storey": storey}
+        if built and "footprint" in built:
+            entry.update(built)
+        elif built and "defeated" in built:
+            entry["defeated"] = built["defeated"]
+        products.append(entry)
+    record.update({"records": {"in_file": sum(1 for line in text.splitlines() if line.startswith("#")),
+                               "read": len(list(model))},
+                   "types": types, "products": products,
+                   "notes": [f"{sum(1 for p in products if 'footprint' not in p)} products have no geometry this "
+                             "reader can turn into a plan outline; each names the representation that defeated it"]})
+    Path(args.out).write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+    return 0
+
+
+def _guard(argv=None) -> int:
+    """Any failure still writes a record and returns a number: 5 is "the reader failed"."""
+    try:
+        return main(argv)
+    except Exception as exc:  # noqa: BLE001
+        import traceback
+        target = Path(argv[argv.index("--out") + 1]) if argv and "--out" in argv else None
+        record = {"status": "reader_failed", "exit_code": 5,
+                  "reason": f"{type(exc).__name__}: {exc}",
+                  "traceback": traceback.format_exc()[-2000:]}
+        if target:
+            target.write_text(json.dumps(record), encoding="utf-8")
+        return 5
+
+
+if __name__ == "__main__":
+    sys.exit(_guard(sys.argv[1:]))

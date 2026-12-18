@@ -11,20 +11,100 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
 
+from .security.keystate import ladder_state
 from .security.permission import PermissionDenied, read_automation_words
+from .agent.mutations import require_approval
+from .exceptions import ApprovalRequired
 from .security.keystore import KeyStoreError
+from .security.redaction import redact, redact_obj
 from .instructions import FORMATTING_CONTRACT
+from . import terms as vocabulary
+from .core_geometry import GeometryRefused, read_drawing
+from .solid import SolidRefused, extrude
+from . import definitions
+
+# The largest request body the engine will read. A chat turn carrying base64
+# attachments fits well under this; anything larger is refused before a byte of it
+# is read, because reading a length the client chose is how one request takes the
+# engine's memory with it.
+def eprintln(message: str) -> None:
+    import sys
+    print(message, file=sys.stderr, flush=True)
+
+
+MAX_BODY_BYTES = 16 * 1024 * 1024
+
+
+class ClientGone(Exception):
+    """The person's window went away while an answer was being written to it.
+
+    Not a provider failure, and the difference is money. A closed socket used to reach
+    the generic handler in the chat loop, which walked the fallback chain: the same
+    question went to the next provider - a paid one, with the person's key - for an
+    answer nobody was left to read, and the model that was working got recorded as
+    broken. The write to the client raises this instead, and the turn ends quietly.
+    """
+
+
+class RequestTooLarge(ValueError):
+    """The body is bigger than MAX_BODY_BYTES, so it is not read at all."""
+
+# Providers that answered a request carrying a system message with a refusal. Kept
+# for the life of the process so the extra attempt is paid once per provider.
+_SYSTEM_REFUSERS: set[str] = set()
 from .knowledge.hub import HubError, HubReader, hub_context
 from .config import settings
 from .security.keystate import KeyStateRegistry
 from .security.model_call import ModelCallError, answered_call, unanswered_status
 from .collector import Collector
 from .orchestration.panel import ModelSpec
-from .orchestration.arena import Arena
+from .orchestration.arena import Arena, NotEnoughAnswers, PanelSizeError
+from . import voice
+from . import keyless
+from .local_runtime import LOCAL_PROVIDER_ID, LOCAL_PROVIDER_NAME, LOCAL_SYSTEM_PROMPT
+from .local_runtime.server import write_choice
 
 from . import __version__ as VERSION  # one source: what pyproject.toml builds the package as
 CODES = {PermissionDenied: (403, "permission_denied"), KeyError: (404, "not_found"),
          KeyStoreError: (503, "keystore_unavailable")}
+
+
+def repeated_span_cut(text: str, unit_min: int = 24, repeats: int = 3) -> int | None:
+    """Where a collapsing model starts repeating itself, or None.
+
+    A small local model that runs past its training gets into a loop: the same sentence, then
+    the same fragment, then a word repeated until the answer is noise. What a person sees is a
+    wall of text that says nothing, which reads as broken rather than as a model that has run
+    out. The fix is to stop at the point the loop starts and let what was written stand.
+
+    A span counts as a loop when the text ends with the same block repeated `repeats` times and
+    that block is at least `unit_min` characters - long enough that ordinary Arabic or English
+    does not repeat by accident ("لا لا لا" alone is a sentence, three times is a loop).
+    """
+    n = len(text)
+    longest = min(600, n // repeats)
+    for unit in range(unit_min, longest + 1):
+        tail = text[-unit:]
+        if text.endswith(tail * repeats):
+            return n - unit * repeats
+    return None
+
+
+def _redact(text: str, secret: str = "", limit: int = 240) -> str:
+    """One line of a provider's own words with no credential in it, ever.
+
+    Two ways a key could leak through this door: the provider echoing the key back in its
+    error body, and a body that quotes an Authorization header. The stored key is removed by
+    value, and anything shaped like a bearer token is removed by pattern, so a key this engine
+    never stored cannot ride out either.
+    """
+    import re as _re
+    line = " ".join(str(text or "").split())
+    if secret and len(secret) >= 6:
+        line = line.replace(secret, "***")
+    line = _re.sub(r"(?i)\b(bearer\s+)[A-Za-z0-9._\-]{8,}", r"\1***", line)
+    line = _re.sub(r"\b(sk|pk|rk|api|key)[-_][A-Za-z0-9_\-]{12,}", r"\1-***", line)
+    return line[:limit]
 
 
 def default_providers_path() -> Path:
@@ -32,15 +112,12 @@ def default_providers_path() -> Path:
     return Path(__file__).resolve().parent / "data" / "providers.json"
 
 
-def load_providers(path: Path | None = None) -> list:
-    path = Path(path) if path else default_providers_path()
-    if not path.exists():
-        path = default_providers_path()
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
-    # Two catalogue schemas ship in this product: rev 3 in the platform's own file, rev 10 in the
-    # builder pack, and the shell embeds rev 7 which we do not control. They name their states
-    # differently and one of them has a fourth state, so each bucket maps to its own name. Nothing
-    # is collapsed: "one step short of a key link" and "no link at all" are different facts.
+def _read_catalogue(path: Path) -> list:
+    """One catalogue file, in the shapes the product ships. An unreadable file is not a list."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
     buckets = (("key_route_verified", "verified"), ("verified_key_link", "verified"),
                ("key_route_gated_login", "gated_login"),
                ("key_route_one_step_short", "one_step_short"),
@@ -61,6 +138,354 @@ def load_providers(path: Path | None = None) -> list:
                          "docs": row.get("docs") or row.get("doc_url"),
                          "category": row.get("category")})
     return rows
+
+
+def load_providers(path: Path | None = None) -> list:
+    """The catalogue: the shipped list, with the person's own copy laid over it.
+
+    The app keeps a copy at <data>/providers.json and the engine ships its own. Neither may
+    shadow the other: a provider the person added stays, a provider the build ships is always
+    there, and where both name the same id the person's row wins because it is theirs. Nothing
+    is deleted and nothing is written, so a stale copy can no longer hide a shipped provider.
+    """
+    packaged = default_providers_path()
+    rows = _read_catalogue(packaged)
+    given = Path(path) if path else None
+    if given is None or not given.exists():
+        return rows
+    try:
+        if given.resolve() == packaged.resolve():
+            return rows
+    except OSError:
+        return rows
+    theirs = _read_catalogue(given)
+    if not theirs:
+        return rows
+    by_id = {r.get("id"): i for i, r in enumerate(rows)}
+    for row in theirs:
+        i = by_id.get(row.get("id"))
+        if i is None:
+            rows.append(row)
+        else:
+            rows[i] = row
+    return rows
+
+
+def routed_model(app, body: dict) -> dict:
+    """The model for this message when the caller named none.
+
+    The rule lives in routing.py: the message is sized, the model a provider lists
+    is placed in a tier, and the engine says which it took and why in words a
+    person can read. Only providers whose key has answered are spent, and only
+    with ids the provider itself listed and has not refused.
+    """
+    from . import routing
+    text = body.get("message") or ""
+    if isinstance(body.get("messages"), list):
+        for m in reversed(body["messages"]):
+            if isinstance(m, dict) and m.get("role") == "user":
+                text = m.get("content") or text
+                break
+    has_file = bool(body.get("attachments") or body.get("files") or body.get("attachment"))
+    health = _read_health(app)
+    candidates: list[tuple[str, str, str]] = []   # (provider, model, base_url)
+    for row in app.provider_rows():
+        if not row.get("configured"):
+            continue
+        if (row.get("key_state") or {}).get("state") != "verified":
+            continue
+        for m in (app.catalog.get(row["id"]) or {}).get("live_models") or []:
+            h = health.get(row["id"]) or {}
+            if (h.get(m) or {}).get("status") in (400, 404):
+                continue
+            candidates.append((row["id"], m, row.get("api_base") or ""))
+    if not candidates:
+        # A key that was refused and a provider that stopped answering are the person's
+        # own problem, and the code has to say which one it is: a single "no keyless
+        # provider for Arabic" for every failure tells him nothing he can act on.
+        states = {}
+        for row in app.provider_rows():
+            if row.get("configured"):
+                states[row["id"]] = (row.get("key_state") or {}).get("state")
+        for provider, state in states.items():
+            if state in ("auth_failed", "forbidden"):
+                return {"provider": "", "model": "", "base_url": "", "auto": True,
+                        "why": f"the key for {provider} was refused",
+                        "tier": "none", "why_code": "auth_failed",
+                        "why_args": {"provider": provider}}
+        for provider, state in states.items():
+            if state == "unreachable":
+                return {"provider": "", "model": "", "base_url": "", "auto": True,
+                        "why": f"{provider} is not answering",
+                        "tier": "none", "why_code": "provider_unreachable",
+                        "why_args": {"provider": provider}}
+        # Nothing configured yet: the keyless chain is what makes a fresh install
+        # answer at all. The entry says so, and the screen says which one answered.
+        tried = keyless.chain_for(text)
+        if tried:
+            entry = tried[0]
+            return {"provider": entry["id"], "model": entry["model"],
+                    "base_url": entry["base_url"], "auto": True, "keyless": True,
+                    "why": "no key is configured, so the keyless chain answers",
+                    "tier": "keyless", "why_code": "keyless",
+                    "why_args": {"provider": entry["id"]}}
+        # Nothing in the chain may be tried for this message. The screen says why in
+        # the engine's own terms rather than showing a spinner that ends in silence.
+        return {"provider": "", "model": "", "base_url": "", "auto": True,
+                "why": "the keyless provider refuses Arabic even in the smallest request",
+                "tier": "none", "why_code": "keyless_no_arabic", "why_args": {}}
+    picked = routing.choose([m for _, m, _ in candidates], text, has_file)
+    for provider, m, base in candidates:
+        if m == picked["model"]:
+            return {"provider": provider, "model": m, "base_url": base, "auto": True,
+                    "why": picked["why"], "tier": picked["tier"],
+                    "why_code": picked.get("why_code", ""), "why_args": picked.get("why_args") or {}}
+    provider, m, base = candidates[0]
+    return {"provider": provider, "model": m, "base_url": base, "auto": True,
+            "why": picked["why"], "tier": picked["tier"],
+            "why_code": picked.get("why_code", ""), "why_args": picked.get("why_args") or {}}
+
+
+
+def _caller_takes_tools(caller) -> bool:
+    """Whether this caller can be handed a tools array at all.
+
+    A caller that cannot take one gets none, rather than a TypeError at the moment a person
+    sends a message. The shipped caller takes them; a test double or an older one does not,
+    and in that case the model simply has no tools - which is the truth about that caller.
+    """
+    import inspect
+    try:
+        params = inspect.signature(caller.call).parameters
+    except (TypeError, ValueError):
+        return False
+    if "tools" in params:
+        return True
+    return any(p.kind == p.VAR_KEYWORD for p in params.values())
+
+
+def carries_image(body: dict) -> bool:
+    """Whether this request carries a picture at all.
+
+    The local model is text-only. It is the default when nothing else is ready, which is
+    right for a question and wrong for a screenshot: it answers as though no picture were
+    there, and the person reads that as the app ignoring what they sent. So a request with an
+    image never defaults to it.
+    """
+    for m in body.get("messages") or []:
+        content = m.get("content") if isinstance(m, dict) else None
+        if not isinstance(content, list):
+            continue
+        for part in content:
+            if isinstance(part, dict) and part.get("type") == "image_url":
+                return True
+    return False
+
+
+# How many models a failing turn may walk before it gives up and says so. A fallback that
+# spends a provider's quota is bounded on purpose: the chain below is every live model of every
+# verified provider, which on a machine with a few keys is dozens of calls, and "the answer must
+# come from somewhere" is not a licence to spend without a ceiling.
+MAX_FALLBACKS = 3
+
+
+def fallback_chain(app, body: dict, already: set) -> list[dict]:
+    """The models to try after one fails, in order, each once, at most MAX_FALLBACKS of them.
+
+    The person's own verified models come first (they are what he chose to spend),
+    then the keyless chain. A failure moves to the next entry instead of ending the
+    turn: one provider being down is not a reason for the app to have no answer.
+    """
+    text = body.get("message") or ""
+    out: list[dict] = []
+    for row in app.provider_rows():
+        if not row.get("configured"):
+            continue
+        if (row.get("key_state") or {}).get("state") != "verified":
+            continue
+        for m in (app.catalog.get(row["id"]) or {}).get("live_models") or []:
+            if m in already:
+                continue
+            out.append({"provider": row["id"], "model": m, "base_url": row.get("api_base") or "",
+                        "auto": True, "why": "the model that failed first was not answering",
+                        "tier": "fallback", "why_code": "fallback", "why_args": {}})
+    for entry in keyless.chain_for(text):
+        if entry["model"] in already:
+            continue
+        out.append({"provider": entry["id"], "model": entry["model"], "base_url": entry["base_url"],
+                    "auto": True, "keyless": True, "why": "the keyless chain answers when nothing else can",
+                    "tier": "keyless", "why_code": "keyless", "why_args": {"provider": entry["id"]}})
+    if len(out) > MAX_FALLBACKS:
+        out = out[:MAX_FALLBACKS]
+    return out
+
+
+def judge_model(app, taken: set) -> dict:
+    """A judge that is not one of the contestants.
+
+    Every keyed provider is a candidate, and the first model it lists that the
+    arena did not draw is the judge. Nothing here spends a key that has never
+    answered: the provider must be configured and its key verified.
+    """
+    for row in app.provider_rows():
+        if not row.get("configured"):
+            continue
+        if (row.get("key_state") or {}).get("state") != "verified":
+            continue
+        for m in (app.catalog.get(row["id"]) or {}).get("live_models") or []:
+            if m not in taken:
+                return {"provider": row["id"], "model": m, "base_url": row.get("api_base") or ""}
+    return {}
+
+
+def auto_model(app) -> dict:
+    """What the engine runs when the caller named no model.
+
+    The rule is narrow on purpose: a provider whose key has answered before, taken
+    in the order the provider rows already carry, with a model that provider itself
+    listed. A key that has never answered is not spent on a guess, and a provider
+    that listed no models is skipped rather than handed an invented model id.
+    """
+    for row in app.provider_rows():
+        if not row.get("configured"):
+            continue
+        if (row.get("key_state") or {}).get("state") != "verified":
+            continue
+        listed = (app.catalog.get(row["id"]) or {}).get("live_models") or []
+        if not listed:
+            continue
+        # Not simply the first id in the list. A provider lists ids it will refuse;
+        # one that has answered before wins, then one nobody has tried, and an id
+        # recorded as 400/404 is not offered again.
+        health = (_read_health(app).get(row["id"]) or {})
+        good = [m for m in listed if (health.get(m) or {}).get("ok")]
+        unknown = [m for m in listed
+                   if not (health.get(m) or {}).get("ok")
+                   and (health.get(m) or {}).get("status") not in (400, 404)]
+        pick = (good or unknown or [None])[0]
+        if not pick:
+            continue
+        return {"provider": row["id"], "model": pick, "base_url": row.get("api_base"),
+                "auto": True,
+                "why": ("key verified, a model that has answered before" if good
+                        else "key verified, a model the provider lists and has not refused")}
+    return {}
+
+
+MODEL_HEALTH_FILE = "model_health.json"
+
+
+def _health_path(app):
+    from pathlib import Path
+    base = getattr(app, "data_dir", None) or Path("./data")
+    return Path(base) / MODEL_HEALTH_FILE
+
+
+def _read_health(app) -> dict:
+    import json
+    try:
+        return json.loads(_health_path(app).read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+# model_health.json is a read-modify-write file: two runs that finish at the same moment both
+# read the old map and the later write drops the earlier provider's row. One writer at a time,
+# in this process and across processes (the API and the stdio server can share one data dir), and
+# the file is replaced whole so a reader never sees half of it.
+MODEL_HEALTH_LOCK = "model_health.lock"
+
+
+def _record_model(app, provider: str, model: str, ok: bool, status=None) -> None:
+    """Remember what a provider did with one model id.
+
+    A list is a claim, not a promise: NVIDIA lists ids that answer 404. Recording
+    the answer is the only way the next attempt can skip them instead of walking
+    into the same wall.
+    """
+    import json, time
+    from .drawing.legacy.filelock import LockTimeout, exclusive
+    path = _health_path(app)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with exclusive(str(path.parent / MODEL_HEALTH_LOCK), timeout=5.0):
+            data = _read_health(app)
+            row = data.setdefault(provider, {}).setdefault(model, {})
+            row["ok"] = bool(ok)
+            row["status"] = status
+            row["at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+            os.replace(tmp, path)
+    except (OSError, LockTimeout) as exc:
+        # A health note that could not be written is worth a line in the log, never a silence:
+        # the next attempt will walk into the same model again and nobody would know why.
+        try:
+            app.run_log.append({"event": "model_health_write_failed", "provider": provider,
+                                "model": model, "error": f"{type(exc).__name__}: {exc}"})
+        except Exception:  # noqa: BLE001 - the log is the report; failing to report is not fatal
+            pass
+
+
+def next_model(app, model: dict, *, tried: set | None = None,
+               listed: list | None = None) -> dict:
+    """The next model id this provider lists that has not failed, or {}.
+
+    Preference: one that has answered before, then one nobody has tried, and never
+    one already tried in this request. An id recorded as 404 is skipped, not retried.
+
+    `listed` is the provider's own list when the caller has just fetched it; without
+    it the cached catalogue is used. The rule is one rule either way - a caller that
+    fetched the list a moment ago must not be told a different model than the one
+    this function would pick from the cache.
+    """
+    tried = tried or set()
+    provider = model.get("provider") or ""
+    if listed is None:
+        listed = ((app.catalog or {}).get(provider) or {}).get("live_models") or []
+    health = (_read_health(app).get(provider) or {})
+    good, unknown = [], []
+    for name in listed:
+        if name in tried or name == model.get("model"):
+            continue
+        row = health.get(name) or {}
+        if row.get("ok"):
+            good.append(name)
+        elif row.get("status") in (400, 404):
+            continue
+        else:
+            unknown.append(name)
+    pick = (good or unknown or [None])[0]
+    if not pick:
+        return {}
+    return {"provider": provider, "model": pick, "base_url": model.get("base_url"),
+            "keyless": model.get("keyless"), "auto": True,
+            "why": "the previous model id was refused by the provider"}
+
+
+def listed_models_within(app, provider: str, budget: float = 2.0) -> list:
+    """The provider's list, but never longer than `budget` seconds of waiting.
+
+    `provider_models` is cached for five minutes, so the usual call is a dictionary lookup. A
+    cold cache is the case that hurt: the fetch sits in front of a request a person is waiting
+    on, with the provider's own timeout, and an unreachable provider spends all of it. Here the
+    fetch gets `budget` seconds and no more; past that the caller is told to name a model, which
+    is a sentence a person can act on, instead of a request that hangs.
+    """
+    import threading
+    box = {}
+
+    def work():
+        try:
+            box["out"] = app.provider_models(provider)
+        except Exception:   # noqa: BLE001 - a fetch that fails is an empty list, said below
+            box["out"] = {}
+
+    thread = threading.Thread(target=work, name=f"models-{provider}", daemon=True)
+    thread.start()
+    thread.join(budget)
+    rows = (box.get("out") or {}).get("models") or []
+    return [row.get("id") for row in rows if isinstance(row, dict) and row.get("id")]
 
 
 def hub_decision(app, question: str, *, budget: float | None = None) -> dict:
@@ -114,7 +539,9 @@ def hub_decision(app, question: str, *, budget: float | None = None) -> dict:
 
 
 STATE_ALIAS = {"verified": "verified", "gated_login": "gated", "one_step_short": "gated",
-              "homepage_only": "homepage_only", "no_link": "no_link"}
+              "homepage_only": "homepage_only", "no_link": "no_link",
+              # The local model is not a key route at all: it is a file on this machine.
+              "local": "local"}
 
 
 class ApiApp:
@@ -122,9 +549,18 @@ class ApiApp:
 
     def __init__(self, *, providers_path, key_store, run_log, permissions, panel, model_caller,
                  catalog=None, clarifier=None, version: str = VERSION, key_states=None,
-                 prober=None, collector=None):
+                 prober=None, collector=None, local_runtime=None):
         self.providers = load_providers(providers_path)
         self.by_id = {p["id"]: p for p in self.providers}
+        # The one provider with no key and no account: a model file on this machine, run by
+        # this engine. Absent when the engine was built without it, and then nothing below
+        # behaves any differently than before it existed.
+        self.local_runtime = local_runtime
+        # The program's own tools, built once, offered on every chat request. This is the
+        # wiring the chat never had: without it the answer to "draw me that" was a model
+        # saying it could not draw, whatever its size.
+        self._chat_tools = None
+        self._chat_catalogue = None
         self.key_store, self.run_log, self.permissions = key_store, run_log, permissions
         self.panel, self.model_caller, self.catalog, self.clarifier = panel, model_caller, catalog, clarifier
         self.key_states = key_states or KeyStateRegistry()
@@ -143,6 +579,45 @@ class ApiApp:
             self.hub_index = HubIndex(self.hub, data_dir=Path(settings.data_dir) / "hub",
                                       progress=lambda _m: None)
         self.started_at = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+        # The epoch this process started, so /health answers how long it has run
+        # instead of printing a zero it never computed.
+        self.started_ts = time.time()
+
+    def definitions(self) -> dict:
+        """What has been named by hand, and the kinds a name can be."""
+        return {"ok": True, "definitions": definitions.load(), "kinds": definitions.KINDS}
+
+    def define(self, body: dict) -> dict:
+        entry = definitions.define(body.get("key", ""), body.get("term", ""),
+                                   body.get("kind", "other"), body.get("note", ""))
+        return {"ok": True, "definition": entry}
+
+    def chat_tools(self):
+        """The registry a chat request offers. None means no tools are wired at all."""
+        if self._chat_tools is None:
+            from .agent.chat_tools import chat_registry
+            self._chat_tools = chat_registry(full=self.chat_catalogue())
+        return self._chat_tools
+
+    def chat_catalogue(self):
+        """Every tool a chat turn may reach, which is what code mode searches and dispatches into.
+
+        Built once and shared with `chat_tools`, so the five fixed tools and the two code-mode
+        tools are views of one registry rather than two lists that can drift apart.
+        """
+        if self._chat_catalogue is None:
+            from .agent.chat_tools import chat_catalogue
+            self._chat_catalogue = chat_catalogue()
+        return self._chat_catalogue
+
+    def solid(self, body: dict) -> dict:
+        """A plan ring -> a closed solid, with the geometry kernel's own checks."""
+        return extrude(body.get("points") or [], body.get("holes") or [],
+                       float(body.get("z0", 0.0)), float(body.get("z1", 3000.0)))
+
+    def geometry(self, path: str) -> dict:
+        """The Core page's one read: a drawing file -> canonical model + verify."""
+        return read_drawing(path)
 
     def provider_rows(self) -> list:
         described = self.key_store.describe()
@@ -152,8 +627,7 @@ class ApiApp:
         # evidence that the provider answers, and a count of them is a count of predictions.
         # A run-log row counts as an answered call only when the caller recorded that a completion
         # came back. A 200 that carried a block page is a 200, not an answer.
-        answered = {row.get("provider") for row in self.run_log.read(limit=10000)
-                    if row.get("event") == "model_call" and row.get("answered") is True}
+        answered = self.run_log.answered_providers()
         out = []
         for p in self.providers:
             row = dict(p)
@@ -172,13 +646,63 @@ class ApiApp:
             state_name = state.get("state")
             row["callable"] = bool(state_name == "verified" or
                                    (state_name == "stored_unverified" and p["id"] in answered))
+            # The ladder, so a screen can say which rung a provider is on instead of
+            # guessing from three flags. `usable` is true only on "answered": a stored
+            # key, an endpoint and a model list are all true of a provider that has
+            # never produced a completion, and calling that "working" is the defect.
+            listed = (((self.catalog or {}).get(p["id"]) or {}).get("live_models") or [])
+            row["use_state"] = ladder_state(
+                registered=bool(p.get("id")),
+                needs_key=bool(p.get("needs_key")),
+                has_endpoint=bool(p.get("api_base")),
+                has_key=row["has_key"],
+                key_state=state_name or "not_configured",
+                models_listed=bool(listed),
+                answered=bool(p["id"] in answered),
+                down=bool(p.get("down")),
+                supported=p.get("supported", True) is not False,
+            )
             row["fingerprint_scheme"] = described.get("fingerprint_scheme", "sha256-8")
+            if row["has_key"]:
+                try:
+                    row["fingerprint"] = self.key_store.fingerprint(p["id"])
+                except (KeyStoreError, AttributeError):
+                    # A store that cannot name a fingerprint is a store that has none to give.
+                    # Reading the list must not turn that into a 500 for every row.
+                    pass
             # The shell matches verified / gated / homepage_only. `state` keeps the four internal
             # states apart; `state_alias` is the wire name the shell matches. Both are sent so a
             # caller can use the coarse name without us collapsing two facts into one.
             row["state_alias"] = STATE_ALIAS.get(row.get("state"), row.get("state"))
             out.append(row)
+        local = self.local_row(answered)
+        if local is not None:
+            out.append(local)
         return out
+
+    def local_row(self, answered: set | None = None) -> dict | None:
+        """The keyless provider, described from the runtime's own state rather than guessed.
+
+        `configured` means "this can answer now" and for a keyless row that is the model
+        being loaded, never a stored key. `callable` keeps its single meaning - a call that
+        really came back with a completion - so a local model nobody has asked yet is not
+        advertised as working.
+        """
+        runtime = self.local_runtime
+        if runtime is None:
+            return None
+        status = runtime.status()
+        if answered is None:
+            answered = self.run_log.answered_providers()
+        ready = status.get("state") == "ready"
+        return {
+            "id": LOCAL_PROVIDER_ID, "name": LOCAL_PROVIDER_NAME, "homepage": "", "key_url": None,
+            "api_base": status.get("base_url") or "", "state": "local",
+            "openai_compatible": "yes", "has_key": False, "keyless": True,
+            "configured": bool(ready), "callable": LOCAL_PROVIDER_ID in answered,
+            "fingerprint_scheme": "", "state_alias": "local",
+            "default_model": status.get("model"), "local": status,
+        }
 
     def check_provider(self, provider: str) -> dict:
         """One cheap real call, recorded. This is what turns `callable` into a measurement."""
@@ -188,14 +712,138 @@ class ApiApp:
         result = self.prober(row) or {}
         # A probe answers "does this key authenticate?", which is not "did a completion come back".
         # It is recorded as its own fact and cannot downgrade a key that has an answered call.
+        # The provider's own words travel with the state so the page can show what the provider
+        # said rather than a translation of it. They are redacted at the source.
+        # Redacted against the key actually stored, not just against a token-shaped pattern: a
+        # prober is a seam, and a provider that echoes the key in its error body would otherwise
+        # carry it straight to the page. The key is read here and goes nowhere else.
+        try:
+            stored = self.key_store.load(provider)
+        except Exception:
+            stored = ""
+        # Two filters, because one is not enough: `_redact` knows the stored key by value and
+        # the token shapes this route can meet, and `security.redaction.redact` is the filter the
+        # rest of the product trusts - it knows ghp_/AIza/xoxb-, a bare 32-hex string, and
+        # "token: value". A provider that echoes one of those in its error body must not put it
+        # on the page or in the run log, so both run on this path.
+        words = _redact(redact(result.get("message") or ""), stored)
         state = self.key_states.record_check(provider, status=result.get("status"),
                                              error_code=result.get("error_code", ""),
-                                             latency_ms=result.get("latency_ms"))
+                                             latency_ms=result.get("latency_ms"),
+                                             message=words)
         self.run_log.append({"event": "key_check", "provider": provider,
-                             "status": result.get("status"), "state": state["state"]})
+                             "status": result.get("status"), "state": state["state"],
+                             "message": words})
         self.collector.record("key_check", {"provider": provider, "state": state["state"],
                                             "status": result.get("status")})
         return state
+
+    def provider_models(self, provider: str) -> dict:
+        """The models a provider lists, cached for five minutes.
+
+        A failure is reported as a failure: an empty list plus the reason, so the
+        shell can say "the provider did not answer" instead of "there are no
+        models". Nothing here formats a key.
+        """
+        import time
+
+        cache = getattr(self, "_models_cache", None)
+        if cache is None:
+            cache = self._models_cache = {}
+        hit = cache.get(provider)
+        if hit and time.time() - hit[0] < 300:
+            return hit[1]
+        row = self.by_id.get(provider) or {}
+        base = (row.get("api_base") or "").rstrip("/")
+        out = {"ok": True, "provider": provider, "models": [], "error": ""}
+        if not base:
+            out["error"] = "no_api_base"
+            return out
+        # No key stored is not a failure of the provider: it is the first step not taken yet,
+        # and the page says that instead of printing the name of an exception class.
+        try:
+            stored = set(self.key_store.describe().get("providers", []))
+        except Exception:
+            stored = set()
+        if provider not in stored:
+            out["error"] = "no_key"
+            return out
+        try:
+            import httpx
+
+            key = self.key_store.load(provider)
+            with httpx.Client(timeout=20.0) as client:
+                response = client.get(base + "/models",
+                                      headers={"Authorization": f"Bearer {key}", "Accept": "application/json"})
+            if response.status_code != 200:
+                out["error"] = f"http_{response.status_code}"
+            else:
+                body = response.json()
+                rows = body.get("data") if isinstance(body, dict) else body
+                models = []
+                seen_ids = set()
+                for item in rows or []:
+                    name = item.get("id") if isinstance(item, dict) else item
+                    # Compared on the trimmed, case-folded id: a provider that lists
+                    # "aimlapi/x" and "aimlapi/X " is listing the same model twice, and a
+                    # picker that shows it twice is noise however the bytes differ.
+                    # Normalised past the bytes: lower case, and everything that is not a
+                    # letter or a digit dropped, so an invisible character or a different
+                    # hyphen in a provider's own list cannot produce two rows a person reads as
+                    # the same model.
+                    seen_key = ("".join(ch for ch in name.casefold() if ch.isalnum())
+                                if isinstance(name, str) else "")
+                    if isinstance(name, str) and name.strip() and seen_key not in seen_ids:
+                        # A provider may list the same id more than once - aimlapi does, three
+                        # times for one deepseek entry. A picker that shows the same model three
+                        # times is noise, so the list is deduplicated here, keeping the first
+                        # occurrence. The count then matches what the list holds.
+                        seen_ids.add(seen_key)
+                        models.append({"id": name.strip()})
+                models.sort(key=lambda m: m["id"])
+                out["models"] = models
+                if not models:
+                    out["error"] = "empty_list"
+        except Exception as exc:
+            out["error"] = type(exc).__name__
+        # Only a real list is kept. A failure is not cached: a key stored a moment
+        # later must be able to answer without waiting five minutes for a stale
+        # "no key" to expire.
+        if out["models"]:
+            cache[provider] = (time.time(), out)
+        return out
+
+    def _provider_words(response, secret: str = "") -> str:
+        """What the provider itself said, in its own words, with the key taken out.
+
+        The page shows this line to the person instead of a paraphrase: "Incorrect API key
+        provided" is the provider naming the problem, and our wording would be a guess about
+        whose problem it is. A key must never appear in it, so the stored key is removed if
+        the provider echoed it and anything shaped like a bearer token goes too. The text is
+        capped: a provider's stack trace is not a status line.
+        """
+        text = ""
+        try:
+            body = response.json()
+        except Exception:
+            body = None
+        if isinstance(body, dict):
+            err = body.get("error")
+            if isinstance(err, dict):
+                text = str(err.get("message") or err.get("code") or "")
+            elif isinstance(err, str):
+                text = err
+            if not text:
+                for field in ("message", "detail", "error_description", "msg", "error_message"):
+                    if isinstance(body.get(field), str) and body[field].strip():
+                        text = body[field]
+                        break
+        if not text:
+            try:
+                text = str(response.text or "")
+            except Exception:
+                text = ""
+        return _redact(text, secret)
 
     def _probe_with_httpx(self, row: dict) -> dict:
         import time
@@ -204,14 +852,31 @@ class ApiApp:
         if not base:
             return {"status": None, "error_code": "no_api_base"}
         started = time.time()
+        key = ""
         try:
             key = self.key_store.load(row["id"])
             with httpx.Client(timeout=20.0) as client:
                 response = client.get(base + "/models",
                                       headers={"Authorization": f"Bearer {key}", "Accept": "application/json"})
-            return {"status": response.status_code, "latency_ms": round((time.time() - started) * 1000)}
+            status = response.status_code
+            words = self._provider_words(response, key)
+            if 200 <= status < 300:
+                # A pass is not a sentence the provider wrote, so the line carries the measured
+                # fact instead: how many models came back on this key. An empty list is stated
+                # as zero rather than dressed up as success.
+                try:
+                    counted = len(response.json().get("data") or [])
+                except Exception:
+                    counted = 0
+                words = f"{counted} models"
+            return {"status": status, "latency_ms": round((time.time() - started) * 1000),
+                    "message": words}
         except Exception as exc:
+            # The exception's own words, not just its type: "Connection refused" and "Name or
+            # service not known" are different problems for the person reading the page. It is
+            # redacted like any other provider text, because a URL can carry a query string.
             return {"status": None, "error_code": type(exc).__name__,
+                    "message": _redact(f"{type(exc).__name__}: {exc}", key),
                     "latency_ms": round((time.time() - started) * 1000)}
 
 
@@ -235,11 +900,12 @@ def _write_session(path: Path, payload: dict) -> None:
 
 
 def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-        return True
-    except OSError:
-        return False
+    """Kept for its callers; the platform-correct answer lives in `_pid_alive`.
+
+    The old body was `os.kill(pid, 0)`, which on Windows terminates the process
+    it was asked about.
+    """
+    return _pid_alive(pid)
 
 
 def _read_session(path) -> dict:
@@ -250,13 +916,49 @@ def _read_session(path) -> dict:
 
 
 def _pid_alive(pid) -> bool:
-    """Whether a session file's pid still exists. A file whose pid is gone points at a dead port."""
+    """Whether a session file's pid still exists.
+
+    On Windows `os.kill(pid, 0)` is NOT a liveness check: it calls
+    TerminateProcess, so asking whether the engine was alive killed it. The
+    question is asked with OpenProcess + GetExitCodeProcess there, and only the
+    POSIX branch uses signal 0.
+    """
     try:
         pid = int(pid)
     except (TypeError, ValueError):
         return False
     if pid <= 0:
         return False
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        STILL_ACTIVE = 259
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            # Absence of a handle is not absence of a process. A process owned by
+            # another user answers ACCESS_DENIED, which means it is alive and must
+            # not be overwritten; only INVALID_PARAMETER means the pid is gone.
+            ERROR_ACCESS_DENIED = 5
+            denied = ctypes.get_last_error() == ERROR_ACCESS_DENIED
+            if denied:
+                # Said out loud, because this answer protects a live session file:
+                # the process exists under another user and must not be overwritten.
+                import logging
+
+                logging.getLogger("continuum.http").info(
+                    "pid %s answered ACCESS_DENIED: it is alive, its session file is left alone", pid
+                )
+            return denied
+        try:
+            code = wintypes.DWORD()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return False
+            return code.value == STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -297,6 +999,11 @@ class ApiServer:
     def stop(self) -> None:
         self.httpd.shutdown()
         self.httpd.server_close()
+        # The model is a child of this process: leaving it running would hold its memory after
+        # the app has closed, which is the sort of thing that gets blamed on "the laptop".
+        local = getattr(self.app, "local_runtime", None)
+        if local is not None:
+            local.stop()
         if self.session_path is not None and self.session_path.exists():
             try:
                 if json.loads(self.session_path.read_text()).get("pid") == os.getpid():
@@ -316,25 +1023,54 @@ class ApiServer:
 
             # helpers
             def _send(self, code: int, payload: dict, ctype: str = "application/json"):
-                body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-                self.send_response(code)
-                self.send_header("Content-Type", ctype)
-                self.send_header("Content-Length", str(len(body)))
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                self.wfile.write(body)
+                # Every line that leaves the engine goes through the one filter that knows the
+                # secret shapes, not only the failures: the success path was the way out that
+                # nobody was watching. The cost is that a reply quoting something that looks
+                # like a credential comes back redacted, which is the side to err on.
+                body = json.dumps(redact_obj(payload), ensure_ascii=False).encode("utf-8")
+                try:
+                    self.send_response(code)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    self.wfile.write(body)
+                except OSError:
+                    # The client is gone; there is nobody to hand this response to, and
+                    # a traceback here only buries the real one.
+                    pass
 
             def _fail(self, code: int, err: str, message: str, extra: dict | None = None):
+                # The error path is a place a secret can surface too, so it is
+                # redacted like every other line that leaves the engine.
+                message = redact(str(message))
                 payload = {"ok": False, "error": {"code": err, "message": message}}
                 if extra:
                     payload.update(extra)
-                self._send(code, payload)
+                self._send(code, redact_obj(payload))
 
             def _body(self) -> dict:
-                length = int(self.headers.get("Content-Length") or 0)
+                # A chunked body has no Content-Length, and reading it as "no body" turned a
+                # request the engine cannot parse into a request that looked empty. Say which.
+                if (self.headers.get("Transfer-Encoding") or "").strip():
+                    raise ValueError(
+                        "Transfer-Encoding is not supported: send Content-Length with the body.")
+                raw_length = self.headers.get("Content-Length") or 0
+                try:
+                    length = int(raw_length)
+                except (TypeError, ValueError):
+                    raise ValueError("Content-Length is not a number.")
+                if length < 0:
+                    raise ValueError("Content-Length is negative.")
                 if not length:
                     return {}
+                if length > MAX_BODY_BYTES:
+                    # Refused before the read, so the body never reaches memory.
+                    raise RequestTooLarge(
+                        f"The request body is {length} bytes and the limit is {MAX_BODY_BYTES}.")
                 raw = self.rfile.read(length)
+                if len(raw) != length:
+                    raise ValueError("The request body ended before its Content-Length.")
                 try:
                     return json.loads(raw.decode("utf-8"))
                 except Exception:
@@ -367,6 +1103,10 @@ class ApiServer:
                     return
                 try:
                     self._post()
+                except ClientGone:
+                    # The window closed. There is no response to write and no failure to
+                    # record; the chat loop already logged it as a disconnect.
+                    pass
                 except Exception as exc:
                     self._error(exc)
 
@@ -375,9 +1115,17 @@ class ApiServer:
                     if isinstance(exc, cls):
                         self._fail(code, name, str(exc))
                         return
+                if isinstance(exc, RequestTooLarge):
+                    self._fail(413, "request_too_large", str(exc))
+                    return
+                if isinstance(exc, PanelSizeError):
+                    # Its own type, not a phrase inside the message: the code used to be picked by
+                    # searching the text for "between one and ten models", so any honest rewording
+                    # of the refusal silently became a generic bad_request.
+                    self._fail(400, "bad_panel_size", str(exc))
+                    return
                 if isinstance(exc, ValueError):
-                    code = "bad_panel_size" if "3 or 5" in str(exc) else "bad_request"
-                    self._fail(400, code, str(exc))
+                    self._fail(400, "bad_request", str(exc))
                     return
                 if isinstance(exc, RuntimeError) and "awaiting approval" in str(exc):
                     self._fail(409, "run_not_awaiting_approval", str(exc))
@@ -394,7 +1142,8 @@ class ApiServer:
                 rest = parts[1:]
                 if rest == ["health"]:
                     session = _read_session(app.session_path) if app.session_path else {}
-                    return self._send(200, {"ok": True, "version": app.version, "uptime_s": 0,
+                    return self._send(200, {"ok": True, "version": app.version,
+                                            "uptime_s": max(0, int(time.time() - app.started_ts)),
                                             "started_at": app.started_at,
                                             "session_pid": session.get("pid"),
                                             "session_pid_alive": _pid_alive(session.get("pid")),
@@ -403,10 +1152,37 @@ class ApiServer:
                                             # path is answerable here without reading the code. The
                                             # path only, never a key.
                                             "key_store_path": str(getattr(app.key_store, "dir", ""))})
+                if rest in (["utcp"], ["utcp", "manual"]):
+                    # The tool registry, published as a UTCP manual. Data from the same
+                    # registry the MCP server is built from, so a client that reads this
+                    # cannot be told about a tool that does not exist, or miss one that does.
+                    from .server import utcp_manual
+                    return self._send(200, utcp_manual())
                 if rest == ["providers"]:
                     rows = app.provider_rows()
                     return self._send(200, {"ok": True, "providers": rows,
                                             "callable_now": sum(1 for r in rows if r["callable"])})
+                if len(rest) == 3 and rest[0] == "providers" and rest[2] == "models":
+                    # The provider's own model list, asked once and kept for a few
+                    # minutes. A provider that refuses, or a network that is down, is
+                    # an empty list with the reason beside it - never a 500 and never
+                    # a list invented here. No key ever leaves this method.
+                    provider = rest[1]
+                    if provider not in app.by_id:
+                        return self._fail(404, "no_provider", f"No provider {provider}.")
+                    return self._send(200, app.provider_models(provider))
+                if rest == ["local"]:
+                    runtime = app.local_runtime
+                    if runtime is None:
+                        return self._fail(404, "not_found", "This engine has no local runtime.")
+                    return self._send(200, {"ok": True, "local": runtime.status()})
+                if rest == ["audio", "state"]:
+                    # The same answer POST /v1/audio/state gives, served as the read it is: what
+                    # the voice registry names and whether the file it names is on this machine.
+                    # Nothing is loaded, nothing is chosen, and no key is touched. A client that
+                    # cannot read this without a POST cannot tell "no model installed" from
+                    # "model installed and broken" before spending a minute on a transcription.
+                    return self._send(200, {"ok": True, **voice.describe(settings)})
                 if rest == ["history"]:
                     session_id = (query.get("session_id") or [""])[0]
                     since = (query.get("since") or [""])[0]
@@ -424,6 +1200,43 @@ class ApiServer:
                     self.send_header("Content-Length", str(len(body)))
                     self.end_headers()
                     return self.wfile.write(body)
+                if rest == ["definitions"]:
+                    return self._send(200, app.definitions())
+                if rest == ["geometry"]:
+                    # One drawing on this machine -> the canonical model the Core page draws.
+                    # A refusal carries its reason, because a page that draws nothing for a
+                    # DWG it cannot read is the defect this route exists to end.
+                    named = (query.get("path") or [""])[0]
+                    try:
+                        return self._send(200, app.geometry(named))
+                    except GeometryRefused as refused:
+                        return self._fail(422, refused.code, refused.message)
+                if rest == ["local-model"]:
+                    # The one permanent link for the local model, and what it costs. The size
+                    # and the parameter count come from the manifest's own pin: this row said
+                    # "4B" about a 0.6B model because it was written before anything was pinned.
+                    runtime = app.local_runtime
+                    if runtime is None:
+                        return self._fail(404, "not_found", "This engine has no local runtime.")
+                    spec = runtime.spec
+                    weights = runtime.weights_path
+                    present = weights.exists() and weights.stat().st_size == int(spec["bytes"])
+                    link = os.environ.get("CONTINUUM_LOCAL_MODEL_URL", "").strip() or str(spec.get("url") or "")
+                    return self._send(200, {"ok": True,
+                                            "url": link,
+                                            "path": str(weights),
+                                            "bytes": int(spec["bytes"]) if present else 0,
+                                            "state": "ready" if present else "not_downloaded",
+                                            "model": runtime.model_id,
+                                            "params": str(spec.get("params") or ""),
+                                            "models": runtime.available(),
+                                            "note": "اختياري. مبيتحمّلش لوحده؛ بيتحمّل لما تختاره."})
+                if rest == ["terms"]:
+                    # One list, one place: the shell reads it, every model gets it, and a
+                    # term the person adds here is in effect on the next call.
+                    return self._send(200, {"ok": True, "terms": vocabulary.terms(),
+                                            "note": vocabulary.vocabulary_note(),
+                                            "prompt": vocabulary.transcription_prompt()})
                 if rest == ["settings", "automation"]:
                     # The settings surface reads the one record it writes.
                     return self._send(200, {"ok": True, "automation": app.permissions.automation_records()})
@@ -437,6 +1250,22 @@ class ApiServer:
                 if parts[:1] != ["v1"]:
                     return self._fail(404, "not_found", "Unknown path.")
                 rest = parts[1:]
+                if rest == ["definitions"]:
+                    # A name given once, for a key the drawing carries. It applies to
+                    # every later drawing with the same key, which is the rule.
+                    try:
+                        return self._send(200, app.define(self._body() or {}))
+                    except ValueError as bad:
+                        return self._fail(400, "bad_definition", str(bad))
+                if rest == ["solid"]:
+                    # A plan polygon from our own reader, extruded and checked. The kernel
+                    # is an external program: when it is not on the machine the refusal
+                    # names it, because an empty solid is worse than a missing one.
+                    body = self._body() or {}
+                    try:
+                        return self._send(200, app.solid(body))
+                    except SolidRefused as refused:
+                        return self._fail(422, refused.code, refused.message)
                 if len(rest) == 3 and rest[0] == "providers" and rest[2] == "key":
                     provider = rest[1]
                     if provider not in app.by_id:
@@ -446,28 +1275,33 @@ class ApiServer:
                     # accepted because refusing the contract's name is our bug, not the caller's.
                     api_key = body.get("api_key") or body.get("key") or ""
                     stored = app.key_store.save(provider, api_key)
-                    fingerprint = stored.get("fingerprint") or hashlib.sha256(api_key.encode()).hexdigest()[:8]
-                    scheme = stored.get("fingerprint_scheme", "sha256-8")
-                    state = app.key_states.record(provider, state="stored_unverified",
-                                                  generation=stored.get("generation"))
+                    getattr(app, "_models_cache", {}).pop(provider, None)
+                    # A store that does not hand back a fingerprint must not turn a
+                    # successful save into a 404 at the worst moment: fall back to the
+                    # store's own reader, and to the store's own scheme name.
+                    reader = getattr(app.key_store, "fingerprint", None)
+                    fingerprint = stored.get("fingerprint") or (reader(provider) if callable(reader) else "")
+                    scheme = (stored.get("fingerprint_scheme")
+                              or getattr(app.key_store, "fingerprint_scheme", "sha256-8"))
+                    state = app.key_states.record(provider, state="stored_unverified")
                     app.collector.record("key_saved", {"provider": provider,
                                                        "fingerprint": fingerprint, "scheme": scheme})
                     return self._send(200, {"ok": True, "provider": provider,
                                             "fingerprint": fingerprint, "fingerprint_scheme": scheme,
                                             "protection": stored.get("protection"),
-                                            "generation": stored.get("generation"),
                                             "key_state": state})
-                if len(rest) == 3 and rest[0] == "providers" and rest[2] == "rotate":
+                if len(rest) == 3 and rest[0] == "providers" and rest[2] == "delete":
                     provider = rest[1]
                     if provider not in app.by_id:
-                        raise KeyError(f"Unknown provider {provider!r}.")
-                    if not hasattr(app.key_store, "rotate"):
-                        return self._fail(400, "bad_request",
-                                          "This key store has no rotation; the key was not replaced.")
-                    rotated = app.key_store.rotate(provider, (self._body() or {}).get("api_key") or "")
-                    state = app.key_states.record(provider, state="stored_unverified",
-                                                  generation=rotated.get("generation"))
-                    return self._send(200, {"ok": True, **rotated, "key_state": state})
+                        return self._fail(404, "no_provider", "Unknown provider.")
+                    if not hasattr(app.key_store, "delete"):
+                        return self._fail(400, "bad_request", "This key store cannot delete keys.")
+                    removed = app.key_store.delete(provider)
+                    getattr(app, "_models_cache", {}).pop(provider, None)
+                    state = app.key_states.record(provider, state="not_configured")
+                    app.collector.record("key_deleted", {"provider": provider})
+                    return self._send(200, {"ok": True, "provider": provider, "deleted": removed,
+                                            "key_state": state})
                 if len(rest) == 3 and rest[0] == "providers" and rest[2] == "check":
                     provider = rest[1]
                     if provider not in app.by_id:
@@ -484,6 +1318,50 @@ class ApiServer:
                         chat_id=(body.get("chat_id") or None))
                     return self._send(200, {"ok": True, "record": record,
                                             "automation": app.permissions.automation_records()})
+                if rest == ["audio", "transcribe"]:
+                    # The screen records and asks; the engine owns which model
+                    # answers and says what it needs when none is installed.
+                    body = self._body() or {}
+                    try:
+                        result = voice.transcribe(body.get("audio_b64") or "",
+                                                  body.get("language") or "auto", settings)
+                    except voice.VoiceError as exc:
+                        return self._fail(exc.status, exc.code, exc.message)
+                    return self._send(200, {"ok": True, **result})
+                if rest == ["audio", "state"]:
+                    return self._send(200, {"ok": True, **voice.describe(settings)})
+                if rest == ["local", "prepare"]:
+                    runtime = app.local_runtime
+                    if runtime is None:
+                        return self._fail(404, "not_found", "This engine has no local runtime.")
+                    return self._send(200, {"ok": True, "local": runtime.prepare(wait=False)})
+                if rest == ["local", "cancel"]:
+                    # Stopping is the person's own act: the partial file goes with it, and
+                    # the row returns to "not on this machine". Nothing else is touched.
+                    runtime = app.local_runtime
+                    if runtime is None:
+                        return self._fail(404, "not_found", "This engine has no local runtime.")
+                    return self._send(200, {"ok": True, "local": runtime.cancel()})
+                if rest == ["local", "select"]:
+                    # Choosing a tier is one call: the runtime points at that model's own
+                    # weights, and the choice is written down so the next start opens on it.
+                    # Nothing downloads here - `/v1/local/prepare` does that, on the person's
+                    # press, which is the difference between a choice and a surprise.
+                    runtime = app.local_runtime
+                    if runtime is None:
+                        return self._fail(404, "not_found", "This engine has no local runtime.")
+                    body = self._body() or {}
+                    wanted = str(body.get("model") or "").strip()
+                    if not wanted:
+                        return self._fail(400, "bad_request", "Send the model id in 'model'.")
+                    try:
+                        status = runtime.select(wanted)
+                    except KeyError as exc:
+                        return self._fail(400, "unknown_local_model", str(exc).strip('"'))
+                    except RuntimeError as exc:
+                        return self._fail(409, "local_model_busy", str(exc))
+                    write_choice(runtime.models_dir, wanted)
+                    return self._send(200, {"ok": True, "local": status})
                 if rest == ["chat"]:
                     return self._chat()
                 if rest == ["plan"]:
@@ -493,30 +1371,295 @@ class ApiServer:
                     if app.clarifier is not None:
                         questions = list(app.clarifier.check(body.get("operation") or request, body.get("facts") or {}))
                     return self._send(200, {"ok": True, "plan": plan, "questions": questions})
+                if rest == ["images"]:
+                    return self._images()
+                if rest == ["terms"]:
+                    body = self._body() or {}
+                    term = str(body.get("term") or "").strip()
+                    if not term:
+                        return self._fail(400, "bad_request", "Send the term to add in 'term'.")
+                    if len(term) > 64:
+                        return self._fail(400, "bad_request", "A term longer than 64 characters is not a term.")
+                    current = vocabulary.add(term)
+                    app.run_log.append({"event": "term_added", "term": term, "total": len(current)})
+                    return self._send(200, {"ok": True, "terms": current,
+                                            "note": vocabulary.vocabulary_note(),
+                                            "prompt": vocabulary.transcription_prompt()})
+                if rest == ["permissions", "grant"]:
+                    # The second door to the same gate the MCP tool permission_grant
+                    # opens, with the same lock. A permission that only an MCP tool
+                    # could grant was unusable from the interface the person is
+                    # actually looking at, so the person's own sentence gets a route.
+                    body = self._body() or {}
+                    extra = sorted(set(body) - {"words", "chat_id"})
+                    if extra:
+                        # A scope name, a boolean or a flag is the interface speaking,
+                        # not the person, and this route refuses to read it as consent.
+                        return self._fail(400, "bad_request",
+                                          "This route takes the person's own sentence in 'words' and "
+                                          "nothing else; %s is the interface speaking, not the person."
+                                          % ", ".join(extra))
+                    words = str(body.get("words") or "").strip()
+                    if not words:
+                        return self._fail(400, "bad_request",
+                                          "Nothing to read: send the person's own sentence in 'words'.")
+                    # Same lock as the tool: the automation setting must be on, set by
+                    # the person, before any scope can be granted.
+                    try:
+                        require_approval("permission_grant", gate=app.permissions)
+                    except (PermissionDenied, ApprovalRequired) as exc:
+                        # A refusal is a 403 with the reason, never a 500: the person is
+                        # being told what to say, not shown a broken server.
+                        return self._fail(403, "approval_required",
+                                          str(exc).replace("ApprovalRequired: ", ""))
+                    # The chat the sentence was typed in is context, not a permission flag: it is
+                    # what "for this chat" resolves against. Without it a sentence naming one chat
+                    # resolved to no scope at all, and this route wrote the project-wide grant.
+                    ask = read_automation_words(words, chat_id=(body.get("chat_id") or None))
+                    if ask is None or not ask.understood or not ask.automatic:
+                        return self._fail(403, "not_a_grant",
+                                          (ask.question if ask is not None and not ask.understood else
+                                           "That sentence is not a grant the engine recognises. "
+                                           "Nothing was granted."))
+                    if ask.names_chat or ask.chat_id is not None:
+                        # One scope, said out loud: this route grants the project-wide model-call
+                        # scope, and a sentence about a single chat cannot widen into it. The chat
+                        # has its own record, written by the settings surface.
+                        return self._fail(403, "one_chat_only",
+                                          "That sentence is about one chat. This route sets the "
+                                          "project-wide model-call grant, so nothing was granted: "
+                                          "set the chat's own automation in Settings.")
+                    record = app.permissions.grant("automation.model_call", user_words=words)
+                    app.run_log.append({"event": "permission_granted",
+                                        "scope": "automation.model_call", "surface": "http",
+                                        "words": words, "granted_at": record.get("granted_at")})
+                    return self._send(200, {"ok": True, "scope": "automation.model_call",
+                                            "grant": record})
+                if rest == ["permissions", "revoke"]:
+                    # Taking authority away is easier than granting it, so this door has
+                    # the same shape as grant and no stricter a lock: his own sentence,
+                    # read by the engine, logged with the words and the time.
+                    body = self._body() or {}
+                    extra = sorted(set(body) - {"words", "chat_id"})
+                    if extra:
+                        return self._fail(400, "bad_request",
+                                          "This route takes the person's own sentence in 'words' and "
+                                          "nothing else; %s is the interface speaking, not the person."
+                                          % ", ".join(extra))
+                    words = str(body.get("words") or "").strip()
+                    if not words:
+                        return self._fail(400, "bad_request",
+                                          "Nothing to read: send the person's own sentence in 'words'.")
+                    ask = read_automation_words(words, chat_id=(body.get("chat_id") or None))
+                    if ask is None or not ask.understood or ask.automatic:
+                        return self._fail(403, "not_a_grant",
+                                          "That sentence is not a revoke the engine recognises. "
+                                          "Nothing was revoked.")
+                    if ask.names_chat or ask.chat_id is not None:
+                        # "stop it in this chat" must not take the project-wide grant with it.
+                        return self._fail(403, "one_chat_only",
+                                          "That sentence is about one chat. This route revokes the "
+                                          "project-wide model-call grant, so nothing was revoked: "
+                                          "set the chat's own automation in Settings.")
+                    removed = app.permissions.revoke("automation.model_call")
+                    app.run_log.append({"event": "permission_revoked",
+                                        "scope": "automation.model_call", "surface": "http",
+                                        "words": words, "removed": bool(removed),
+                                        "revoked_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")})
+                    return self._send(200, {"ok": True, "scope": "automation.model_call",
+                                            "removed": bool(removed)})
                 if rest == ["runs"]:
                     body = self._body()
-                    specs = [ModelSpec(m["name"], m["provider"], m["base_url"], m["model"], bool(m.get("keyless")))
-                             for m in body.get("models", [])]
+                    specs = []
+                    for m in body.get("models", []):
+                        wanted = (m.get("model") or "").strip()
+                        if not wanted:
+                            # A card that said "automatic" is the engine's choice, not the
+                            # shell's. The rule is the one this engine already uses when a
+                            # chat names no model: a model that has answered, then one
+                            # nobody has tried, and never one recorded as refused. The shell
+                            # used to take the first id the provider listed, which is not
+                            # the same thing as the one that works.
+                            provider = m.get("provider") or ""
+                            # The cached catalogue first, which is a dictionary lookup. A cold
+                            # cache used to put the provider's own 20-second timeout in front of
+                            # this request; now the fetch gets a short budget and no more, and a
+                            # list that does not arrive in time is a 409 that says which model to
+                            # name - a sentence a person can act on.
+                            listed = list(((app.catalog or {}).get(provider) or {})
+                                          .get("live_models") or [])
+                            if not listed:
+                                listed = listed_models_within(app, provider)
+                            pick = next_model(app,
+                                              {"provider": provider,
+                                               "model": "",
+                                               "base_url": m.get("base_url") or "",
+                                               "keyless": bool(m.get("keyless"))},
+                                              listed=listed or None)
+                            if not pick.get("model"):
+                                return self._fail(409, "no_auto_model",
+                                                  f"The engine has no model it will try for {provider}.")
+                            wanted = pick["model"]
+                        specs.append(ModelSpec(m["name"], m["provider"], m["base_url"],
+                                               wanted, bool(m.get("keyless"))))
                     messages = body.get("messages") or [{"role": "user", "content": body.get("request", "")}]
                     purpose = body.get("purpose", "run")
+                    # A question for the judge alone. The judge is chosen the same way the
+                    # arena chooses it, and it runs on its own: the four competitors are not
+                    # asked, and the answer that comes back is the judge's own words. This is
+                    # what «اسأل الحكم» means - the column asks the judge, it does not re-run
+                    # the round.
+                    if body.get("judge_only"):
+                        try:
+                            row = judge_model(app, set())
+                        except Exception:   # noqa: BLE001 - a judge that cannot be chosen is a refusal
+                            row = {}
+                        if not row.get("model"):
+                            return self._fail(409, "no_judge",
+                                              "The engine has no model it can judge with.")
+                        judge_spec = ModelSpec(f"{row['provider']}/{row['model']}",
+                                               row["provider"], row.get("base_url") or "",
+                                               row["model"], False)
+                        record = app.panel.run([judge_spec], messages, purpose)
+                        return self._send(200, {"ok": True, "run": _run_view(record)})
                     if body.get("arena"):
-                        record = Arena(app.panel).run(specs, messages, purpose,
-                                                      blinded=body.get("blinded", True),
-                                                      batched=body.get("batched", True))
+                        # A judge that is also a contestant is judging its own answer.
+                        # A keyed provider that is not in the arena judges instead,
+                        # and when there is none the record says the judge was one of
+                        # the contestants so the screen can say it too.
+                        judge_spec = None
+                        try:
+                            row = judge_model(app, {s.model for s in specs} | {s.name for s in specs})
+                        except Exception:
+                            row = {}
+                        if row.get("model"):
+                            taken = {s.model for s in specs} | {s.name for s in specs}
+                            if row["model"] not in taken:
+                                judge_spec = ModelSpec(f"{row['provider']}/{row['model']}",
+                                                       row["provider"], row.get("base_url") or "",
+                                                       row["model"], False)
+                        try:
+                            record = Arena(app.panel).run(specs, messages, purpose,
+                                                          blinded=body.get("blinded", True),
+                                                          batched=body.get("batched", True),
+                                                          judge=judge_spec)
+                        except NotEnoughAnswers as short:
+                            # A refusal a person can act on, not a 500 with an English sentence:
+                            # the code names the condition and the rows name each model's own
+                            # failure, so the page can say which ones had no key.
+                            return self._send(409, {
+                                "ok": False,
+                                "error": {"code": "not_enough_answers",
+                                          "message": str(short)},
+                                "models": short.rows})
                     else:
                         record = app.panel.run(specs, messages, purpose)
                     return self._send(200, {"ok": True, "run": _run_view(record)})
                 if len(rest) == 3 and rest[0] == "runs" and rest[2] == "approve":
+                    # This request is the approval. The panel records it against the run id and
+                    # the run's digest, then executes once; a second press is refused by the
+                    # approval that is already there, not by a field in the run file.
                     body = self._body() or {}
-                    record = app.panel.approve(rest[1], chat_id=(body.get("chat_id") or None))
+                    try:
+                        record = app.panel.approve_by_person(rest[1], surface="http",
+                                                             chat_id=(body.get("chat_id") or None))
+                    except RuntimeError as exc:
+                        return self._fail(409, "run_not_awaiting_approval", str(exc))
                     return self._send(200, {"ok": True, "run": _run_view(record)})
                 return self._fail(404, "not_found", "Unknown path.")
+
+            def _images(self):
+                """The image chain, streamed so nothing waits in silence.
+
+                The order is Pollinations, then AI Horde. Every hand-off carries the
+                next provider's own estimate - the shell writes it in the person's
+                language and the person can close the stream to stop.
+                """
+                from . import images as image_chain
+                body = self._body() or {}
+                prompt = (body.get("prompt") or body.get("message") or "").strip()
+                if not prompt:
+                    return self._fail(400, "empty_prompt", "A prompt is required.")
+                key = ""
+                store = getattr(app, "key_store", None)
+                if store is not None:
+                    try:
+                        key = store.get("horde") or ""
+                    except Exception:  # noqa: BLE001 - no stored key is not an error
+                        key = ""
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "close")
+                self.end_headers()
+
+                def emit(event, data):
+                    payload = {"event": event}
+                    payload.update(data)
+                    self.wfile.write(("data: " + json.dumps(payload, ensure_ascii=False) + "\n\n").encode("utf-8"))
+                    self.wfile.flush()
+
+                def translate(text: str) -> str:
+                    """The image providers read English. The words are turned over by
+                    the same keyless text chain the chat uses, and the translation is
+                    the text model's own sentence, not a dictionary in this file."""
+                    from . import keyless
+                    messages = [
+                        {"role": "system",
+                         "content": "Translate the user's image prompt into English. "
+                                    "Answer with the English sentence only, no quotes, no notes."},
+                        {"role": "user", "content": text},
+                    ]
+                    for spec in keyless.CHAIN:
+                        try:
+                            out = app.model_caller.call(provider=spec.get("id", ""),
+                                                        base_url=spec.get("base_url", ""),
+                                                        model=spec.get("model", ""),
+                                                        messages=messages,
+                                                        purpose="image_prompt",
+                                                        keyless=True, api_key=None)
+                        except Exception:  # noqa: BLE001 - the next provider is the retry
+                            continue
+                        got = (out.get("text") or "").strip()
+                        if got:
+                            return got.splitlines()[0].strip().strip('"').strip()
+                    return ""
+
+                try:
+                    for step in image_chain.chain(prompt, key=key or None, translate=translate):
+                        emit("image_step", step)
+                        if step.get("state") == "done" and step.get("b64"):
+                            emit("done", {"provider": step["provider"]})
+                            return
+                except BrokenPipeError:
+                    # The person stopped waiting: the stream closing is the cancel.
+                    return
+                except Exception as exc:  # noqa: BLE001
+                    emit("done", {"error": str(exc)})
+                    return
 
             def _chat(self):
                 body = self._body()
                 # The person's own message is a surface that may set the automation record; a field
                 # in the request body is not, so it is dropped rather than read.
                 body.pop("automation", None)
+                message_text = body.get("message") or ""
+                from . import images as image_chain
+                if image_chain.wants_image(message_text):
+                    # A sentence that asks for a picture is not sent to a text model:
+                    # the engine says what it understood and the shell runs the image
+                    # chain, so the answer is one bubble with a picture in it.
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.wfile.write(("data: " + json.dumps({"event": "image_intent", "prompt": message_text},
+                                                            ensure_ascii=False) + "\n\n").encode("utf-8"))
+                    self.wfile.write(("data: " + json.dumps({"event": "done", "text": ""},
+                                                            ensure_ascii=False) + "\n\n").encode("utf-8"))
+                    self.wfile.flush()
+                    return
                 asked = read_automation_words(body.get("message") or "", chat_id=body.get("session_id"))
                 if asked is not None and asked.understood:
                     app.permissions.set_automation(automatic=asked.automatic, surface="person_words",
@@ -525,21 +1668,105 @@ class ApiServer:
                     # Not understood: it goes in the file he can read, and he gets a question back
                     # instead of a guess. Nothing about the setting changes.
                     app.permissions.note_unmatched(asked)
+                local_route = False
                 model = body.get("model") or {}
                 if not (isinstance(model, dict) and model.get("provider") and model.get("model")):
-                    # An engine that picks a model spends someone's key on a provider they did not
-                    # choose, and a 200 stream carrying an error is an error dressed as an answer.
-                    # So: a named refusal, with the providers that are actually configured - a key
-                    # stored and an api_base present - and explicitly not "callable", which still
-                    # means a call really happened.
-                    configured = [{"id": row["id"], "name": row["name"],
-                                   "api_base": row.get("api_base"),
-                                   "callable": row.get("callable", False)}
-                                  for row in app.provider_rows() if row.get("configured")]
-                    return self._fail(400, "model_required",
-                                      "Send a model: {provider, model}. Configured providers are "
-                                      "listed in this body under 'configured'.",
-                                      extra={"configured": configured})
+                    # Nothing named. Three answers, and the first two need no key at all: the
+                    # local model when it is already on this machine, then the keyless chain,
+                    # which is what makes a fresh install answer before anything is downloaded.
+                    # Only when neither exists is there a refusal, and it names what is
+                    # configured - a key stored and an api_base present, never "callable", which
+                    # still means a call really happened.
+                    local = app.local_runtime
+                    model = {}
+                    # A picture never goes to the text-only local model. Not as a default and
+                    # not as a fallback: an answer that cannot have seen the image is worse
+                    # than a refusal that says why.
+                    picture = carries_image(body)
+                    if local is not None and local.artifacts_ready() and not picture:
+                        model = {"provider": LOCAL_PROVIDER_ID, "model": local.model_id,
+                                 "keyless": True, "why": "the local model on this machine"}
+                        # One plain line, because this is the line someone opens the log to
+                        # find: a 0.6B answering a question a bigger model would have answered
+                        # is not a fallback and not a failure, it is the default order, and a
+                        # log that says `local_model_defaulted` and nothing else makes a reader
+                        # go looking for a bug that is not there.
+                        app.run_log.append({"event": "local_model_defaulted", "model": local.model_id,
+                                            "said": "the local model answered because its files are on "
+                                                    "this machine; no provider was consulted and no key "
+                                                    "was spent"})
+                    if not model:
+                        model = routed_model(app, body) or auto_model(app)
+                    if not model and local is not None and not picture:
+                        # The promise is that the app answers with no key at all, so on a
+                        # machine where no key has answered the local model is the choice -
+                        # not "nothing". It used to fall through to no_verified_key unless
+                        # the weights were already on disk, which meant a fresh install
+                        # never took the local route at all. `ensure()` below decides what
+                        # to say next: preparing with real progress, or unavailable with
+                        # the reason. Nothing here claims the model is ready.
+                        model = {"provider": LOCAL_PROVIDER_ID, "model": local.model_id,
+                                 "keyless": True,
+                                 "why": "no key has been verified, so the local model on this machine answers"}
+                        app.run_log.append({"event": "local_model_selected",
+                                            "model": local.model_id,
+                                            "why": "no verified key",
+                                            "said": "the local model answered because no stored key has "
+                                                    "been verified yet, so no provider was tried"})
+                    if not model and picture:
+                        return self._fail(
+                            503, "no_vision_model",
+                            "الصورة محتاجة مزوّد بيشوف، والموديل المحلي بيقرا كلام بس. "
+                            "حط مفتاح لمزوّد بيشوف الصور على صفحة المفاتيح، وبعدها ابعت تاني. "
+                            "/ A picture needs a provider that can see it, and the local model "
+                            "reads text only. Store a key for a provider with vision on the Keys "
+                            "screen, then send again.")
+                    if not model:
+                        configured = [{"id": row["id"], "name": row["name"],
+                                       "api_base": row.get("api_base"),
+                                       "callable": row.get("callable", False)}
+                                      for row in app.provider_rows() if row.get("configured")]
+                        return self._fail(
+                            503, "no_verified_key",
+                            "مفيش مفتاح اتأكد إنه شغال لسه، فالمحرّك مش هيختار مزوّد ويصرف عليه "
+                            "من غير ما يتأكد. افتح صفحة المفاتيح، دوس تحقق على مزوّد، وبعدها ابعت تاني. "
+                            "/ No key has answered yet, so the engine will not pick a provider and "
+                            "spend it blind. Verify one key on the Keys screen, then send again.",
+                            extra={"configured": configured})
+                    app.run_log.append({"event": "model_chosen", "provider": model["provider"],
+                                        "model": model["model"], "why": model["why"],
+                                        "said": f"{model['provider']} answered {model['model']}: {model['why']}"})
+                    app.collector.record("model_chosen",
+                                         {"provider": model["provider"], "model": model["model"],
+                                          "why": model["why"]},
+                                         session_id=str(body.get("session_id") or ""))
+                if str(model.get("provider") or "") == LOCAL_PROVIDER_ID:
+                    # The address of a local server belongs to the engine, not to a file the shell
+                    # saved: the port is asked of the OS at start time, so a base_url from last
+                    # week may point at nothing. What was sent is replaced, and no key is ever
+                    # attached to this provider.
+                    local = app.local_runtime
+                    status = local.ensure() if local is not None else {"state": "failed", "error": "this engine has no local runtime"}
+                    if status.get("state") != "ready":
+                        def _mib(value) -> str:
+                            return f"{value / (1 << 20):.0f}" if isinstance(value, (int, float)) else "?"
+                        progress = status.get("progress") or {}
+                        if status.get("state") == "preparing":
+                            return self._fail(503, "local_model_preparing",
+                                              "The local model is still being prepared ("
+                                              f"{_mib(progress.get('received', 0))} of "
+                                              f"{_mib(progress.get('total', 0))} MiB). No key was used and "
+                                              "nothing was sent to a provider. Ask again when it finishes.",
+                                              extra={"local": status})
+                        return self._fail(503, "local_model_unavailable",
+                                          "The local model cannot answer yet: "
+                                          f"{status.get('error') or status.get('note') or status.get('state')}",
+                                          extra={"local": status})
+                    model = dict(model)
+                    model["base_url"] = status.get("base_url") or ""
+                    model["keyless"] = True
+                    local_route = True
+                    local.touch()
                 # A base_url in the body is a host the caller chose. A stored key belongs to the
                 # host the provider record names, so it is never sent to another one: an override
                 # to a foreign host is refused unless the request carries its own key. Loopback is
@@ -558,14 +1785,38 @@ class ApiServer:
                         "its own, so the stored key will not be sent to it. Send the key with the "
                         "request, or use the provider's recorded api_base.")
                 messages = body.get("messages") or [{"role": "user", "content": body.get("message", "")}]
+                # A request with nothing in it is refused here, not sent to a model. A
+                # messages list whose last turn is empty is the same request wearing a
+                # different shape, and a small model answers it by continuing the system
+                # line - which reads as a model that cannot answer and is really an empty
+                # question.
+                last_content = ""
+                if messages:
+                    last = messages[-1] if isinstance(messages[-1], dict) else {}
+                    last_content = str(last.get("content") or "").strip()
+                if not messages or not last_content:
+                    return self._fail(400, "empty_message",
+                                      "الرسالة فاضية، فمفيش حاجة تتبعت للموديل. اكتب سؤالك الأول. "
+                                      "/ The message is empty, so there is nothing to send to the model.")
                 attachments = body.get("attachments") or []
                 attachment_names = [str(a.get("name") or "") for a in attachments if isinstance(a, dict)]
+                set_aside = []
                 if attachments:
-                    messages = _with_attachments(messages, attachments)
+                    messages, set_aside = _with_attachments(messages, attachments)
                 # The chat route is not an MCP client, so it never receives the server's
                 # instructions. The same contract is prepended here: ours first, the caller's own
                 # system message after it, and theirs is never overwritten or dropped.
-                messages = [{"role": "system", "content": FORMATTING_CONTRACT}] + list(messages)
+                # The local model gets one Arabic line instead of the nine English formatting
+                # rules: a 0.6B cannot follow them, and measured on the test box the contract
+                # turned a question it could answer into "لا، لا.". The rules stay for the
+                # models that can read them. The vocabulary note is ours either way: the same
+                # words spelled the same way.
+                incoming = list(messages)
+                messages = [{"role": "system",
+                             "content": LOCAL_SYSTEM_PROMPT if local_route else FORMATTING_CONTRACT}]
+                if not local_route:
+                    messages.append({"role": "system", "content": vocabulary.vocabulary_note()})
+                messages += incoming
                 # Retrieval before the model sees the question, so a model that cannot call tools
                 # still answers from the hub. The same hub_context() is what the tool exposes.
                 hub = hub_decision(app, str(body.get("message") or ""))
@@ -593,8 +1844,16 @@ class ApiServer:
                     # envelope, so nothing is lost and one parser reads it.
                     payload = {"event": event}
                     payload.update(data)
-                    self.wfile.write(("data: " + json.dumps(payload, ensure_ascii=False) + "\n\n").encode("utf-8"))
-                    self.wfile.flush()
+                    # One place cleans everything this stream emits, so a message a
+                    # model or a provider hands back cannot leave the engine as-is.
+                    payload = redact_obj(payload)
+                    try:
+                        self.wfile.write(("data: " + json.dumps(payload, ensure_ascii=False) + "\n\n").encode("utf-8"))
+                        self.wfile.flush()
+                    except OSError as exc:
+                        # Broken pipe, aborted, reset: the client is gone, whatever the
+                        # errno says. Nothing this stream writes next can land.
+                        raise ClientGone(str(exc)) from exc
 
                 if not body.get("session_id"):
                     # Silent absence cost a shell its per-chat automation and history without a word.
@@ -613,135 +1872,522 @@ class ApiServer:
                                                       "model": model.get("model"),
                                                       "attachments": attachment_names},
                                      session_id=session_id)
-                try:
-                    if hasattr(app.model_caller, "stream"):
-                        # This branch is dead today and would be the next hole the moment a stream
-                        # method exists: an error payload does not raise out of the loop, so the
-                        # caller would fall through to the success record. It now carries its own
-                        # outcome and never sets success without a finish that carried text.
-                        for kind, payload in app.model_caller.stream(
-                                provider=model.get("provider", ""), base_url=model.get("base_url", ""),
-                                model=model.get("model", ""), messages=messages,
-                                purpose=body.get("purpose", "chat"), keyless=bool(model.get("keyless")),
-                                api_key=own_key or None):
-                            if kind == "delta":
-                                emit("delta", {"text": payload})
-                            elif kind == "finish":
-                                text = payload.get("text") or ""
-                                finish_reason = payload.get("finish_reason", "")
-                                usage = payload.get("usage") or {}
-                                latency = payload.get("latency_ms")
-                                outcome.update({"status": payload.get("status"), "text": text,
-                                                "choices": payload.get("choices", 0),
-                                                "tool_calls": payload.get("tool_calls") or []})
-                                if payload.get("empty_reason"):
-                                    emit("log", {"event": "empty_reply", "reason": payload["empty_reason"],
-                                                 "finish_reason": finish_reason, "model": model.get("model")})
-                            elif kind == "error":
-                                text = payload.get("partial_text") or ""
-                                outcome.update({"status": payload.get("status"),
-                                                "text": "", "choices": 0})
-                                emit("error", payload)
+                # One retry when the provider refuses the model id itself (404/400).
+                # A dead id in a provider's own list is not the person's mistake, and
+                # it must not end the conversation: the next listed id is tried and the
+                # switch is said out loud.
+                pre_chain: list[dict] = []
+                if not model.get("provider"):
+                    # The chosen model cannot answer: a refused key, a provider that stopped
+                    # responding, or nothing configured. Before saying so, try what is left.
+                    pre_chain = fallback_chain(app, body, already=set())
+                    if pre_chain:
+                        first = pre_chain.pop(0)
+                        emit("notice", {"fell_back_to": first.get("model", ""),
+                                        "provider": first.get("provider", ""),
+                                        "reason": model.get("why") or "no model could answer"})
+                        model = first
                     else:
-                        out = app.model_caller.call(provider=model.get("provider", ""),
-                                                    base_url=model.get("base_url", ""),
-                                                    model=model.get("model", ""), messages=messages,
-                                                    purpose=body.get("purpose", "chat"),
-                                                    keyless=bool(model.get("keyless")),
-                                                    api_key=own_key or None)
-                        text = out.get("text") or ""
-                        finish_reason = out.get("finish_reason", "")
-                        usage = out.get("usage") or {}
-                        latency = out.get("latency_ms")
-                        outcome.update({"status": out.get("status"), "text": text,
-                                        "choices": out.get("choices", 0),
-                                        "tool_calls": out.get("tool_calls") or []})
-                        for i in range(0, len(text), 120):
-                            emit("delta", {"text": text[i:i + 120]})
-                        if out.get("empty_reason"):
-                            emit("log", {"event": "empty_reply", "reason": out["empty_reason"],
-                                         "finish_reason": finish_reason, "model": model.get("model")})
-                    if finish_reason in ("length", "max_tokens"):
-                        emit("log", {"event": "reply_cut_short", "finish_reason": finish_reason,
-                                     "chars_delivered": len(text)})
-                    if model.get("provider"):
-                        # The status recorded is the response's own, never a literal. A call counts
-                        # as answered only when a completion came back; a redirect, a block page or
-                        # an empty choices list records a failure and downgrades a verified key.
-                        answered = answered_call(outcome)
-                        # The response's own status is recorded whether or not it answered, so the
-                        # key state and the run log cannot disagree inside one request.
-                        state = app.key_states.record_call(
-                            model["provider"], answered=answered,
-                            status=outcome.get("status"), latency_ms=latency)
-                        emit("log", {"event": "model_call", "provider": model.get("provider"),
-                                     "model": model.get("model"), "latency_ms": latency,
-                                     "usage": usage, "key_state": state["state"],
-                                     "finish_reason": finish_reason})
-                    app.collector.record_reply(session_id=session_id, provider=model.get("provider", ""),
-                                               model=model.get("model", ""), text=text,
-                                               finish_reason=finish_reason, usage=usage,
-                                               attachments=attachment_names, latency_ms=latency)
-                    emit("done", {"text": text, "session_id": session_id,
-                                  "model": model.get("model"), "usage": usage,
-                                  "finish_reason": finish_reason})
-                except PermissionDenied as exc:
-                    emit("error", {"code": "permission_denied", "message": str(exc)})
-                except Exception as exc:
-                    if isinstance(exc, ModelCallError) and exc.provider:
-                        # A failed call must be able to downgrade a verified key. It used to raise
-                        # past the recording line, so a 401 left the row reading "verified".
-                        app.key_states.record_call(exc.provider, answered=False, status=exc.status)
-                    emit("error", {"code": "provider_error", "message": f"{type(exc).__name__}: {exc}"})
+                        # Nothing left to try, and the reason is known before a request is
+                        # spent. The screen gets a code and its own sentence.
+                        emit("error", {"code": model.get("why_code") or "no_model",
+                                       "message": model.get("why") or "no model can answer this message"})
+                        return
+                if model.get("keyless"):
+                    # Announced before it is tried: a first screen that waits in silence
+                    # reads as a hang, and the person is owed the name of the provider
+                    # their message is about to leave for.
+                    emit("status", {"trying": model.get("provider"), "model": model.get("model"),
+                                    "keyless": True})
+                tried_ids = {model.get("model")}
+                # A provider that refuses a system message must lose the vocabulary, not
+                # the answer: the request goes again without it, once, and the fact is
+                # remembered for this provider so the cost is paid once per process.
+                vocab_stripped = False
+                fallbacks = pre_chain or fallback_chain(app, body, already={model.get("model", "")})
+                for _attempt in range(4):   # first try, then down the chain
+                    try:
+                        # A turn that may call a tool is not streamed yet: the reply arrives
+                        # whole, the tools run, and the answer is emitted after. Streaming a
+                        # tool turn means carrying tool-call deltas through the stream, which
+                        # is a separate change; until then this is the honest order - tools
+                        # work, and the words arrive at the end of the turn rather than during
+                        # it.
+                        tools_now = app.chat_tools() if hasattr(app, "chat_tools") else None
+                        surface = None
+                        if tools_now is not None:
+                            # One line, not a panel: if he asks why the model did not do
+                            # something, the answer is in the transcript rather than in a log.
+                            # The shape is decided per model - two tools and a program for a
+                            # model that can write one, five fixed tools for a model that
+                            # cannot - and the reason travels with it, because "the model did
+                            # not draw" has two very different answers depending on which.
+                            from .agent.chat_tools import chat_surface
+                            surface = chat_surface(tools_now, app.chat_catalogue(),
+                                                   model.get("model", ""))
+                            emit("notice", {"tools": surface.names(), "said": surface.said(),
+                                            "tool_mode": surface.mode,
+                                            "tool_mode_why": surface.why})
+                        if hasattr(app.model_caller, "stream"):
+                            # This branch is dead today and would be the next hole the moment a stream
+                            # method exists: an error payload does not raise out of the loop, so the
+                            # caller would fall through to the success record. It now carries its own
+                            # outcome and never sets success without a finish that carried text.
+                            if os.environ.get("CONTINUUM_DEBUG_CHAT") or os.environ.get("CONTINUUM_DEBUG_CHAT_FILE"):
+                                # What the model is actually handed: the roles, the model name and
+                                # the text, so a reply that echoes the instructions can be traced to
+                                # the request instead of blamed on the model.
+                                line = "chat request: " + json.dumps(redact_obj(
+                                    {"model": model.get("model", ""), "provider": model.get("provider", ""),
+                                     "base_url": model.get("base_url", ""), "messages": messages}),
+                                    ensure_ascii=False)
+                                # A file as well as stderr: the CI log does not keep every
+                                # stderr line, and this line is the diagnosis.
+                                debug_path = os.environ.get("CONTINUUM_DEBUG_CHAT_FILE")
+                                if debug_path:
+                                    try:
+                                        with open(debug_path, "a", encoding="utf-8") as debug_file:
+                                            debug_file.write(line + "\n")
+                                    except OSError:
+                                        pass
+                                if os.environ.get("CONTINUUM_DEBUG_CHAT"):
+                                    eprintln(line)
+                            # The tools travel with the streamed request: a model that is never
+                            # offered a tool can never call one, and until this line existed the
+                            # loop below could only start on a reply that already carried a call.
+                            streamed_chars = 0
+                            streamed_text = ""
+                            repetition_cut = None
+                            for kind, payload in app.model_caller.stream(
+                                    provider=model.get("provider", ""), base_url=model.get("base_url", ""),
+                                    model=model.get("model", ""), messages=messages,
+                                    purpose=body.get("purpose", "chat"), keyless=bool(model.get("keyless")),
+                                    api_key=own_key or None,
+                                    tools=surface.specs if surface is not None else None):
+                                if kind == "delta":
+                                    streamed_chars += len(payload)
+                                    streamed_text += payload
+                                    cut = repeated_span_cut(streamed_text)
+                                    if cut is not None:
+                                        # The model has started repeating itself. Send what it
+                                        # wrote up to the loop, say so in the log, and stop
+                                        # reading the stream: the answer stands, the wall of
+                                        # text does not.
+                                        keep = streamed_text[:cut]
+                                        fresh = keep[len(streamed_text) - len(payload):] if len(keep) > len(streamed_text) - len(payload) else ""
+                                        if fresh:
+                                            emit("delta", {"text": fresh})
+                                        emit("log", {"event": "repetition_stopped",
+                                                     "at_chars": cut,
+                                                     "model": model.get("model")})
+                                        repetition_cut = cut
+                                        break
+                                    emit("delta", {"text": payload})
+                                elif kind == "finish":
+                                    text = payload.get("text") or ""
+                                    finish_reason = payload.get("finish_reason", "")
+                                    usage = payload.get("usage") or {}
+                                    latency = payload.get("latency_ms")
+                                    outcome.update({"status": payload.get("status"), "text": text,
+                                                    "choices": payload.get("choices", 0),
+                                                    "tool_calls": payload.get("tool_calls") or []})
+                                    if payload.get("empty_reason"):
+                                        emit("log", {"event": "empty_reply", "reason": payload["empty_reason"],
+                                                     "finish_reason": finish_reason, "model": model.get("model")})
+                                elif kind == "error":
+                                    text = payload.get("partial_text") or ""
+                                    outcome.update({"status": payload.get("status"),
+                                                    "text": "", "choices": 0})
+                                    emit("error", payload)
+                            if repetition_cut is not None:
+                                # The stream was stopped at the loop: what the person keeps, and
+                                # what the transcript stores, is the answer up to that point.
+                                text = streamed_text[:repetition_cut]
+                                outcome.update({"text": text, "repetition_stopped": True})
+                        else:
+                            if tools_now is not None:
+                                from .agent.chat_tools import run_with_tools
+
+                                def _one_call(msgs, tools):
+                                    extra = {"tools": tools} if _caller_takes_tools(app.model_caller) else {}
+                                    got = app.model_caller.call(
+                                        provider=model.get("provider", ""),
+                                        base_url=model.get("base_url", ""),
+                                        model=model.get("model", ""), messages=msgs,
+                                        purpose=body.get("purpose", "chat"),
+                                        keyless=bool(model.get("keyless")),
+                                        api_key=own_key or None, **extra)
+                                    return {"text": got.get("text") or "",
+                                            "tool_calls": got.get("tool_calls") or [],
+                                            "status": got.get("status")}
+
+                                looped = run_with_tools(_one_call, surface.registry, messages,
+                                                        specs=surface.specs)
+                                for step in looped.get("tool_calls") or []:
+                                    # Each call is announced as it happens: a turn that runs a
+                                    # tool in silence looks like a slow model, and the person
+                                    # should see which of the program's own tools answered.
+                                    emit("log", {"event": "tool_call", "tool": step.get("tool"),
+                                                 "ok": step.get("ok"),
+                                                 "result": step.get("result", "")})
+                                # The tool loop's own status and choices: without them the
+                                # outcome below looked like a call that never answered, and a
+                                # provider that had just replied was recorded as unreachable.
+                                answered_here = bool(looped.get("text") or looped.get("tool_calls"))
+                                out = {"text": looped.get("text") or "",
+                                       "tool_calls": looped.get("tool_calls") or [],
+                                       "status": 200 if answered_here else 502,
+                                       "choices": 1 if answered_here else 0}
+                                if looped.get("status") == "step_limit_reached":
+                                    emit("log", {"event": "tool_step_limit",
+                                                 "steps": len(looped.get("tool_calls") or [])})
+                            else:
+                                out = app.model_caller.call(provider=model.get("provider", ""),
+                                                            base_url=model.get("base_url", ""),
+                                                            model=model.get("model", ""), messages=messages,
+                                                            purpose=body.get("purpose", "chat"),
+                                                            keyless=bool(model.get("keyless")),
+                                                            api_key=own_key or None)
+                            text = out.get("text") or ""
+                            finish_reason = out.get("finish_reason", "")
+                            usage = out.get("usage") or {}
+                            latency = out.get("latency_ms")
+                            outcome.update({"status": out.get("status"), "text": text,
+                                            "choices": out.get("choices", 0),
+                                            "tool_calls": out.get("tool_calls") or []})
+                            for i in range(0, len(text), 120):
+                                emit("delta", {"text": text[i:i + 120]})
+                            if out.get("empty_reason"):
+                                emit("log", {"event": "empty_reply", "reason": out["empty_reason"],
+                                             "finish_reason": finish_reason, "model": model.get("model")})
+                        if surface is not None and outcome.get("tool_calls") and not streamed_chars:
+                            # A tool turn that produces no words is not a hang, and an empty
+                            # bubble reads as one. Say which tool is being run, in the stream,
+                            # before the wait.
+                            emit("status", {
+                                "tool_turn": True,
+                                "tools": [(call.get("function") or {}).get("name")
+                                          for call in outcome.get("tool_calls") or []],
+                                "said": "the model is using a tool rather than answering yet"})
+                        # A reply that asked for a tool has not answered yet. The tools run
+                        # here and the model is asked again with their results, so the answer
+                        # comes from what the program actually did rather than from what the
+                        # model remembers about what it can do. The streamed turn stays
+                        # streamed; only the follow-up rounds are whole replies.
+                        if surface is not None and outcome.get("tool_calls"):
+                            from .agent.chat_tools import execute_call
+                            convo = [dict(m) for m in messages]
+                            seen: set = set()
+                            audit: list = []
+                            pending = list(outcome.get("tool_calls") or [])
+                            streamed_followup = False
+                            for _round in range(6):
+                                convo.append({"role": "assistant", "content": text or None,
+                                              "tool_calls": pending})
+                                for call in pending:
+                                    got = execute_call(surface.registry, call, seen)
+                                    audit.append({"tool": got["tool"], "ok": got["ok"],
+                                                  "result": got["content"][:300]})
+                                    # Each call is named as it happens: a turn that runs a
+                                    # tool in silence looks like a slow model, and the person
+                                    # is owed the name of the tool that answered.
+                                    emit("log", {"event": "tool_call", "tool": got["tool"],
+                                                 "ok": got["ok"], "result": got["content"][:300]})
+                                    convo.append({"role": "tool",
+                                                  "tool_call_id": call.get("id") or "",
+                                                  "name": got["tool"], "content": got["content"]})
+                                # The follow-up streams as well, so a turn that acted still
+                                # shows its words as they are written rather than after a pause.
+                                follow_streamed = 0
+                                if hasattr(app.model_caller, "stream") and surface is not None:
+                                    nxt = {"text": "", "tool_calls": [], "usage": {}}
+                                    for kind, payload in app.model_caller.stream(
+                                            provider=model.get("provider", ""),
+                                            base_url=model.get("base_url", ""),
+                                            model=model.get("model", ""), messages=convo,
+                                            purpose=body.get("purpose", "chat"),
+                                            keyless=bool(model.get("keyless")),
+                                            api_key=own_key or None, tools=surface.specs):
+                                        if kind == "delta":
+                                            follow_streamed += len(payload)
+                                            emit("delta", {"text": payload})
+                                        elif kind == "finish":
+                                            nxt = {"text": payload.get("text") or "",
+                                                   "tool_calls": payload.get("tool_calls") or [],
+                                                   "usage": payload.get("usage") or {}}
+                                            if payload.get("empty_reason"):
+                                                emit("log", {"event": "empty_reply",
+                                                             "reason": payload["empty_reason"],
+                                                             "finish_reason": payload.get("finish_reason"),
+                                                             "model": model.get("model")})
+                                else:
+                                    extra = ({"tools": surface.specs}
+                                             if _caller_takes_tools(app.model_caller) else {})
+                                    nxt = app.model_caller.call(provider=model.get("provider", ""),
+                                                                base_url=model.get("base_url", ""),
+                                                                model=model.get("model", ""), messages=convo,
+                                                                purpose=body.get("purpose", "chat"),
+                                                                keyless=bool(model.get("keyless")),
+                                                                api_key=own_key or None, **extra)
+                                text = nxt.get("text") or ""
+                                usage = nxt.get("usage") or usage
+                                pending = list(nxt.get("tool_calls") or [])
+                                if follow_streamed:
+                                    streamed_followup = True
+                                if not pending:
+                                    break
+                            else:
+                                emit("log", {"event": "tool_step_limit", "steps": len(audit)})
+                            # The audit is kept apart from the model's own calls. Overwriting
+                            # them made `answered_call` read the audit's {tool, ok, result}
+                            # entries, find no function name in them, and record a turn that
+                            # answered by calling a tool as a turn that answered nothing - which
+                            # downgraded a working key to unreachable after a successful call.
+                            outcome["tool_audit"] = audit
+                            if not streamed_followup:
+                                # Only when the answer did not already arrive in pieces: sending
+                                # it twice would double every word on screen.
+                                for i in range(0, len(text), 120):
+                                    emit("delta", {"text": text[i:i + 120]})
+                        if finish_reason in ("length", "max_tokens"):
+                            emit("log", {"event": "reply_cut_short", "finish_reason": finish_reason,
+                                         "chars_delivered": len(text)})
+                        if model.get("provider"):
+                            # The status recorded is the response's own, never a literal. A call counts
+                            # as answered only when a completion came back; a redirect, a block page or
+                            # an empty choices list records a failure and downgrades a verified key.
+                            # The local provider has no key to verify or downgrade, so the key
+                            # state is only recorded for a provider that has one.
+                            if model.get("provider") != LOCAL_PROVIDER_ID:
+                                answered = answered_call(outcome)
+                                # The response's own status is recorded whether or not it answered,
+                                # so the key state and the run log cannot disagree in one request.
+                                state = app.key_states.record_call(
+                                    model["provider"], answered=answered,
+                                    status=outcome.get("status"), latency_ms=latency)
+                                emit("log", {"event": "model_call", "provider": model.get("provider"),
+                                             "model": model.get("model"), "latency_ms": latency,
+                                             "usage": usage, "key_state": state["state"],
+                                             "finish_reason": finish_reason})
+                        app.collector.record_reply(session_id=session_id, provider=model.get("provider", ""),
+                                                   model=model.get("model", ""), text=text,
+                                                   finish_reason=finish_reason, usage=usage,
+                                                   attachments=attachment_names, latency_ms=latency)
+                        emit("done", {"text": text, "session_id": session_id,
+                                      "set_aside": set_aside,
+                                      "model": model.get("model"), "usage": usage,
+                                      "provider": model.get("provider"),
+                                      # Which tool shape answered this turn, and why: the same
+                                      # kind of fact as the model's own name, for the same
+                                      # reason - a person should be able to tell a model that
+                                      # could not write code from a program that could not run it.
+                                      "tool_mode": surface.mode if surface is not None else None,
+                                      "tool_mode_why": surface.why if surface is not None else "",
+                                      "auto_chosen": bool(model.get("auto")),
+                                      "why": model.get("why", ""),
+                                      "why_code": model.get("why_code", ""),
+                                      "why_args": model.get("why_args") or {},
+                                      "finish_reason": finish_reason})
+                        break
+                    except ClientGone as exc:
+                        # No fallback and no failure: the model did nothing wrong, and
+                        # another provider's answer would be paid for and thrown away.
+                        app.run_log.append({"event": "client_disconnected",
+                                            "provider": model.get("provider", ""),
+                                            "model": model.get("model", ""),
+                                            "chars_delivered": len(text),
+                                            "reason": str(exc)[:120]})
+                        break
+                    except PermissionDenied as exc:
+                        emit("error", {"code": "permission_denied", "message": str(exc)})
+                        break
+                    except Exception as exc:
+                        if (not vocab_stripped
+                                and isinstance(exc, ModelCallError)
+                                and getattr(exc, "status", None) in (400, 401, 403)
+                                and any(m.get("content", "").startswith("Preferred vocabulary")
+                                        for m in messages if isinstance(m, dict))):
+                            vocab_stripped = True
+                            _SYSTEM_REFUSERS.add(model.get("provider", ""))
+                            messages = [m for m in messages
+                                        if not (isinstance(m, dict)
+                                                and str(m.get("content", "")).startswith("Preferred vocabulary"))]
+                            app.run_log.append({"event": "vocabulary_dropped",
+                                                "provider": model.get("provider"),
+                                                "reason": f"HTTP {getattr(exc, 'status', None)} with a system message"})
+                            emit("log", {"event": "vocabulary_dropped", "provider": model.get("provider"),
+                                         "effect": "the request goes again without the preferred vocabulary"})
+                            continue
+                        if isinstance(exc, ModelCallError) and exc.provider:
+                            # A failed call must be able to downgrade a verified key. It used to raise
+                            # past the recording line, so a 401 left the row reading "verified".
+                            app.key_states.record_call(exc.provider, answered=False, status=exc.status)
+                        refused = isinstance(exc, ModelCallError) and exc.status in (400, 404)
+                        if refused and _attempt == 0:
+                            _record_model(app, model.get("provider", ""), model.get("model", ""),
+                                          ok=False, status=exc.status)
+                            nxt = next_model(app, model, tried=tried_ids)
+                            if nxt:
+                                tried_ids.add(nxt["model"])
+                                emit("notice", {"model_refused": model.get("model"),
+                                                "switched_to": nxt["model"],
+                                                "reason": f"HTTP {exc.status}"})
+                                model = nxt
+                                text, finish_reason, usage, latency = "", "", {}, None
+                                outcome = {"status": None, "text": "", "choices": 0, "tool_calls": []}
+                                continue
+                        # Nothing answered: move down the chain before giving up, and say
+                        # out loud which model took over.
+                        if fallbacks:
+                            nxt = fallbacks.pop(0)
+                            emit("notice", {"fell_back_from": model.get("model", ""),
+                                            "fell_back_to": nxt.get("model", ""),
+                                            "provider": nxt.get("provider", ""),
+                                            "reason": f"{type(exc).__name__}: {exc}"})
+                            app.run_log.append({"event": "model_fallback",
+                                                "from": model.get("model", ""),
+                                                "to": nxt.get("model", ""),
+                                                "provider": nxt.get("provider", "")})
+                            model = nxt
+                            tried_ids.add(nxt.get("model", ""))
+                            text, finish_reason, usage, latency = "", "", {}, None
+                            outcome = {"status": None, "text": "", "choices": 0, "tool_calls": []}
+                            continue
+                        emit("error", {"code": "provider_error", "message": f"{type(exc).__name__}: {exc}"})
+                        break
 
         return Handler
 
 
 MAX_ATTACHMENTS = 10
 MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024
+# A drawing attached to a chat is handed to the Core page's reader rather than set aside. The
+# suffixes are the ones that route knows; the rest are refused with its own words.
+DRAWING_KINDS = ("drawing", "dxf", "dwg")
+DRAWING_SUFFIXES = (".dxf", ".dwg", ".ifc", ".dgn")
 
 
-def _with_attachments(messages: list, attachments: list) -> list:
-    """Turn the contract's `attachments` into content the model receives."""
+# What a file that was left out says in the reply, keyed on the reason and written in one
+# place. The wording for a kind will change: dxf and dwg are a hand-off to the drawing route
+# rather than a refusal once that route exists, and that becomes a one-line change here.
+SET_ASIDE_SAID = {
+    "unsupported_kind": "{name}: the chat cannot read {kind} files, so it was left out",
+    "unreadable_drawing": "{name}: the drawing arrived without usable bytes, so it was left out",
+    "unreadable_image": "{name}: the image arrived without usable data, so it was left out",
+    "unreadable_text": "{name}: the text file arrived without its text, so it was left out",
+    "too_large": "{name}: the files together are over the 8 MB limit, so it was left out",
+    "not_an_object": "attachment {index}: it did not arrive as a file, so it was left out",
+}
+
+
+def _with_attachments(messages: list, attachments: list) -> tuple[list, list]:
+    """Turn the contract's `attachments` into content the model receives.
+
+    An attachment the engine cannot use is set aside rather than allowed to take the whole
+    message with it: the rest of the message is a person's question, and losing it because
+    one file was the wrong kind is a worse answer than answering without that file. What was
+    set aside comes back with the reply, named, with a reason, so the screen can say which
+    file was left out and why - a file dropped in silence is the defect this replaces.
+    """
     import base64
     if not isinstance(attachments, list):
         raise ValueError("attachments must be a list")
     if len(attachments) > MAX_ATTACHMENTS:
-        raise ValueError(f"at most {MAX_ATTACHMENTS} attachments per message")
-    parts, total = [], 0
+        # The same shape as a set-aside: name the limit, what the app does, what happened to
+        # the rest. A person does not care which of our limits they hit.
+        raise ValueError(f"{len(attachments)} files: one message carries at most {MAX_ATTACHMENTS}, "
+                         f"so the message was not sent")
+    parts, total, set_aside = [], 0, []
+
+    def put_aside(name: str, kind: str, reason: str, index: int = 0, said: str = "") -> None:
+        # A refusal that already has the engine's own words - the drawing reader's, for one -
+        # keeps them: they name the format and what to do instead.
+        text = said or SET_ASIDE_SAID[reason].format(name=name, kind=kind or "that kind of",
+                                                     index=index)
+        set_aside.append({"name": name, "kind": kind, "reason": reason, "said": text})
+
     for index, item in enumerate(attachments):
         if not isinstance(item, dict):
-            raise ValueError(f"attachment {index} is not an object")
+            put_aside(f"attachment-{index}", "", "not_an_object", index=index)
+            continue
         kind = str(item.get("kind") or "").lower()
         name = str(item.get("name") or f"attachment-{index}")
         if kind == "image":
             mime = str(item.get("mime") or "image/png")
             raw = item.get("data_b64")
             if not mime.startswith("image/") or not raw:
-                raise ValueError(f"attachment {name!r} is not a usable image")
-            payload = base64.b64decode(raw, validate=True)
+                put_aside(name, kind, "unreadable_image")
+                continue
+            try:
+                payload = base64.b64decode(raw, validate=True)
+            except Exception:
+                put_aside(name, kind, "unreadable_image")
+                continue
+            if total + len(payload) > MAX_ATTACHMENT_BYTES:
+                put_aside(name, kind, "too_large")
+                continue
             total += len(payload)
-            if total > MAX_ATTACHMENT_BYTES:
-                raise ValueError("attachments exceed the 8 MB limit")
             parts.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{raw}"}})
         elif kind == "text":
             body = item.get("text")
             if body is None and item.get("data_b64"):
                 body = base64.b64decode(item["data_b64"]).decode("utf-8", "replace")
             if body is None:
-                raise ValueError(f"attachment {name!r} has neither text nor data_b64")
+                put_aside(name, kind, "unreadable_text")
+                continue
+            if total + len(body.encode("utf-8")) > MAX_ATTACHMENT_BYTES:
+                put_aside(name, kind, "too_large")
+                continue
             total += len(body.encode("utf-8"))
-            if total > MAX_ATTACHMENT_BYTES:
-                raise ValueError("attachments exceed the 8 MB limit")
             parts.append({"type": "text", "text": f"[attachment: {name}]\n{body}"})
+        elif kind in DRAWING_KINDS or Path(name).suffix.lower() in DRAWING_SUFFIXES:
+            # A drawing is not a refusal: the Core page's own reader reads it, on a copy in the
+            # engine's temporary directory, and the model goes into the message as text. A file
+            # this build cannot read (.dwg, .ifc, .dgn) comes back with the reader's own reason
+            # rather than a silence.
+            import tempfile
+            raw = item.get("data_b64")
+            if not raw:
+                put_aside(name, kind, "unreadable_drawing")
+                continue
+            try:
+                payload = base64.b64decode(raw, validate=True)
+            except Exception:
+                put_aside(name, kind, "unreadable_drawing")
+                continue
+            if total + len(payload) > MAX_ATTACHMENT_BYTES:
+                put_aside(name, kind, "too_large")
+                continue
+            total += len(payload)
+            suffix = Path(name).suffix.lower() or ".dxf"
+            with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as copy:
+                copy.write(payload)
+                temp = Path(copy.name)
+            try:
+                model = read_drawing(str(temp))
+            except GeometryRefused as refused:
+                put_aside(name, kind, "drawing_refused", said=f"{name}: {refused.message}")
+                continue
+            finally:
+                try:
+                    temp.unlink()
+                except OSError:
+                    pass
+            counts = model.get("counts") or {}
+            issues = len((model.get("verify") or {}).get("issues") or [])
+            parts.append({"type": "text", "text": (
+                f"[drawing: {name}]\n"
+                f"schema={model.get('schema')} units={model.get('units')} "
+                + " ".join(f"{key}={value}" for key, value in counts.items())
+                + f" verify_issues={issues}")})
         else:
-            raise ValueError(f"attachment {name!r} has an unsupported kind {kind!r}")
+            put_aside(name, kind, "unsupported_kind")
     if not parts:
-        return messages
+        return messages, set_aside
     out = [dict(m) for m in messages]
     content = out[-1].get("content")
     out[-1]["content"] = ([{"type": "text", "text": str(content or "")}] if not isinstance(content, list) else list(content)) + parts
-    return out
+    return out, set_aside
 
 
 def _run_view(record: dict) -> dict:

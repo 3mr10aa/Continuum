@@ -306,7 +306,16 @@ class FormattingContractTests(unittest.TestCase):
                 response.read()
             sent = fake.seen[-1]["messages"]
         self.assertEqual(sent[0]["content"], FORMATTING_CONTRACT, "ours is not first")
-        self.assertEqual(sent[1], theirs, "the caller's own system message was changed or dropped")
+        # ed55ea3 "Terms: one list in one place, sent to every model" put the vocabulary
+        # note in as a second system message of ours, between the contract and the
+        # caller's own. What this test is for is the caller's message surviving intact,
+        # not the index it lands on, so it asks that question directly.
+        self.assertIn(theirs, sent, "the caller's own system message was changed or dropped")
+        theirs_at = sent.index(theirs)
+        self.assertTrue(all(m.get("role") == "system" for m in sent[:theirs_at]),
+                        "our own system messages come first, then theirs")
+        self.assertEqual(sum(1 for m in sent if m.get("role") == "system" and m is not theirs
+                             and m.get("content") != theirs.get("content")), theirs_at)
 
 
 class RealStreamingTests(unittest.TestCase):

@@ -7,6 +7,26 @@ latency, the token counts and the HTTP status - never the key.
 from __future__ import annotations
 import json, time
 
+
+# What every call asks for, explicitly. The server's own defaults decided this before and
+# the request was not deterministic: the 0.6B answered a correct chat request with the tail
+# of its system line ("بالعربية وباختصار.") because nothing in the request pinned the
+# sampling. These are the numbers the local model was measured with - greedy, no nucleus
+# cut, and a cap that stops a model which never emits an end token.
+SAMPLING = {"temperature": 0, "top_p": 1, "max_tokens": 512}
+
+# The engine's own server. It is the one whose streamed replies arrive with no token
+# counts unless the request spells out that it wants them, and a counter that reads 0
+# for a reply that used 62 tokens is a number the screen cannot show. A test holds this
+# equal to the local runtime's own id, so the two cannot drift apart.
+STREAM_USAGE_PROVIDER = "continuum-local"
+
+
+def sampling_for(messages: list) -> dict:
+    """The sampling block for one call. Nothing here depends on the provider."""
+    return dict(SAMPLING)
+
+
 class ModelCallError(RuntimeError):
     """A call that did not come back answered. Carries the status so a caller can record it."""
 
@@ -53,13 +73,57 @@ def unanswered_status(result: dict):
         return None
     return status if status >= 400 else None
 
+def _absorb_tool_deltas(store: list, deltas: list) -> None:
+    """Keep tool-call fragments in one slot per index, in arrival order.
+
+    A streamed tool call arrives in pieces: the id and the name in one chunk, the arguments a few
+    characters at a time. Appending the fragments would produce a dozen half-calls; a slot per
+    index is what makes one call out of them. `store` is a list indexed by the provider's own
+    index, which is the shape every provider here uses.
+    """
+    for delta in deltas or []:
+        if not isinstance(delta, dict):
+            continue
+        try:
+            index = int(delta.get("index") or 0)
+        except (TypeError, ValueError):
+            index = 0
+        while len(store) <= index:
+            store.append({"index": len(store), "id": "", "type": "function",
+                          "function": {"name": "", "arguments": ""}})
+        slot = store[index]
+        if delta.get("id"):
+            slot["id"] = str(delta["id"])
+        if delta.get("type"):
+            slot["type"] = str(delta["type"])
+        function = delta.get("function") or {}
+        if function.get("name"):
+            slot["function"]["name"] = (slot["function"]["name"] + str(function["name"]))[:120]
+        if function.get("arguments") is not None:
+            slot["function"]["arguments"] += str(function["arguments"])
+
+
+def _assemble_tool_calls(store: list) -> list:
+    """The assembled calls, in index order, with the fragments joined into one argument string."""
+    out = []
+    for slot in store:
+        name = (slot.get("function") or {}).get("name") or ""
+        if not name:
+            continue
+        out.append({"id": slot.get("id") or "", "type": slot.get("type") or "function",
+                    "function": {"name": name,
+                                 "arguments": (slot.get("function") or {}).get("arguments") or ""}})
+    return out
+
+
 class ModelCaller:
     def __init__(self, keystore, runlog, *, timeout: float = 60.0):
         self.keystore, self.runlog, self.timeout = keystore, runlog, timeout
 
     def call(self, *, provider: str, base_url: str, model: str, messages: list,
              api_key: str | None = None, path: str = "/chat/completions",
-             extra_headers: dict | None = None, purpose: str = "", keyless: bool = False) -> dict:
+             extra_headers: dict | None = None, purpose: str = "", keyless: bool = False,
+             max_tokens: int | None = None, tools: list | None = None) -> dict:
         import httpx
         headers = {"Content-Type": "application/json"}
         if not keyless:
@@ -70,9 +134,25 @@ class ModelCaller:
         url = base_url.rstrip("/") + path
         started = time.time()
         status, body, error = None, {}, None
+        request_body = {"model": model, "messages": messages, **sampling_for(messages)}
+        # The program's own tools, when the caller has a registry to offer. Omitted entirely
+        # rather than sent empty: a provider that sees "tools": [] may answer as though tools
+        # were available and it chose none, and the tool_calls read below already exists for
+        # the reply that carries one.
+        if tools:
+            request_body["tools"] = tools
+            request_body["tool_choice"] = "auto"
+        # One call can need more room than the chat default: a reviewer scoring seven answers, or a
+        # judge ranking eight, writes more than a chat turn and was being cut off mid-reply, which
+        # then read as a model that would not answer.
+        if max_tokens is not None:
+            request_body["max_tokens"] = int(max_tokens)
+        # The budget actually sent, recorded with the call. A run log that omits it cannot show
+        # that a truncated reply was a budget and not a model refusing to answer.
+        sent_max_tokens = request_body.get("max_tokens")
         try:
             with httpx.Client(timeout=self.timeout) as client:
-                response = client.post(url, headers=headers, json={"model": model, "messages": messages})
+                response = client.post(url, headers=headers, json=request_body)
                 status = response.status_code
                 try: body = response.json()
                 except Exception: body = {"raw": response.text[:400]}
@@ -81,7 +161,10 @@ class ModelCaller:
         except Exception as exc:
             error = f"{type(exc).__name__}"
         latency_ms = round((time.time() - started) * 1000)
-        usage = (body or {}).get("usage") or {}
+        # A body that is not an object is not a reply. Some gateways answer a refusal with a JSON
+        # *list* (Gemini's free-tier 403 is one), and `(body or {}).get` raised AttributeError, so
+        # a provider saying no arrived as an engine crash instead of a recorded error.
+        usage = body.get("usage") or {} if isinstance(body, dict) else {}
         text = ""
         try:
             text = body["choices"][0]["message"]["content"] or ""
@@ -89,6 +172,15 @@ class ModelCaller:
             text = ""
         if not isinstance(text, str):   # a tool-call reply carries null content
             text = ""
+        if not text.strip():
+            # Some gateways put the answer in `reasoning` and leave `content`
+            # empty. Reading only `content` showed an empty reply as a reply.
+            try:
+                alt = body["choices"][0]["message"].get("reasoning") or ""
+                if isinstance(alt, str) and alt.strip():
+                    text = alt
+            except Exception:
+                pass
         choices = body.get("choices") if isinstance(body, dict) else None
         choices_count = len(choices) if isinstance(choices, list) else 0
         tool_calls = []
@@ -113,6 +205,7 @@ class ModelCaller:
             "total_tokens": usage.get("total_tokens"),
             "error": error,
             "reply_chars": len(text or ""),
+            "max_tokens": sent_max_tokens,
         }
         self.runlog.append(record)
         if error:
@@ -123,12 +216,19 @@ class ModelCaller:
 
     def stream(self, *, provider: str, base_url: str, model: str, messages: list,
                api_key: str | None = None, path: str = "/chat/completions",
-               extra_headers: dict | None = None, purpose: str = "", keyless: bool = False):
+               extra_headers: dict | None = None, purpose: str = "", keyless: bool = False,
+               tools: list | None = None):
         """Yield ("delta", text) as each piece arrives, then ("finish", outcome).
 
         A real stream, not a reply cut into pieces afterwards: the person sees the first words
         while the model is still generating. The finish payload carries the same fields the
         non-streaming path returns, so the caller judges "answered" the same way in both.
+
+        `tools` is the same array `call()` takes, and the tool calls a streamed reply makes are
+        assembled here from their fragments: a stream sends a call in pieces - the id and name in
+        one chunk, the arguments a few characters at a time - so they are accumulated by index and
+        only the assembled call is handed back. Without this the tool loop could never start on
+        the path the chat actually uses.
         """
         import httpx
         headers = {"Content-Type": "application/json"}
@@ -140,10 +240,19 @@ class ModelCaller:
         url = base_url.rstrip("/") + path
         started = time.time()
         status, pieces, finish_reason, usage, tool_calls = None, [], "", {}, []
+        payload = {"model": model, "messages": messages, "stream": True, **sampling_for(messages)}
+        if tools:
+            payload["tools"] = tools
+            payload["tool_choice"] = "auto"
+        if provider == STREAM_USAGE_PROVIDER:
+            # The token counts travel in the last chunk only when the request asks for
+            # them. Sent to the engine's own server, which supports it; a hosted gateway
+            # that would refuse the field is left exactly as it was until one is measured
+            # refusing it.
+            payload["stream_options"] = {"include_usage": True}
         try:
             with httpx.Client(timeout=self.timeout) as client:
-                with client.stream("POST", url, headers=headers,
-                                   json={"model": model, "messages": messages, "stream": True}) as response:
+                with client.stream("POST", url, headers=headers, json=payload) as response:
                     status = response.status_code
                     if status >= 400:
                         self.runlog.append({"event": "model_call", "answered": False,
@@ -202,7 +311,7 @@ class ModelCaller:
                             pieces.append(piece)
                             yield ("delta", piece)
                         if delta.get("tool_calls"):
-                            tool_calls.extend(delta["tool_calls"])
+                            _absorb_tool_deltas(tool_calls, delta["tool_calls"])
                         if choice.get("finish_reason"):
                             finish_reason = choice["finish_reason"]
         except ModelCallError:
@@ -215,9 +324,14 @@ class ModelCaller:
                                  status=status, provider=provider, model=model) from exc
         text = "".join(pieces)
         latency_ms = round((time.time() - started) * 1000)
+        assembled = _assemble_tool_calls(tool_calls)
         outcome = {"provider": provider, "model": model, "latency_ms": latency_ms, "usage": usage,
-                   "text": text, "status": status, "choices": 1 if (text or tool_calls) else 0,
-                   "tool_calls": tool_calls, "finish_reason": finish_reason}
+                   "text": text, "status": status, "choices": 1 if (text or assembled) else 0,
+                   "tool_calls": assembled, "finish_reason": finish_reason}
+        if finish_reason == "tool_calls" and not assembled:
+            # The provider said it was sending tool calls and sent none. Saying so is the only
+            # honest answer: a caller that retries this silently loops for ever.
+            outcome["empty_reason"] = "tool_calls_announced_but_none_arrived"
         outcome["answered"] = answered_call(outcome)
         self.runlog.append({"event": "model_call", "answered": outcome["answered"],
                             "provider": provider, "model": model, "purpose": purpose,

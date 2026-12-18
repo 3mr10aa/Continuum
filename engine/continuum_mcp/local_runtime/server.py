@@ -1,0 +1,565 @@
+"""The local model as a process the engine owns: one llama-server, on loopback, no key.
+
+Three failures this exists to prevent.
+
+1. A port that belongs to somebody else. The port is asked of the operating system,
+   never taken from a constant, and a server that cannot bind is retried on a new one.
+2. A model left running after the app closed. The child is terminated on stop, and a
+   lock file lets the next engine adopt a server it did not spawn instead of starting
+   a second one that holds the same 900 MiB of RAM.
+3. A start that fails in silence. Every state carries the sentence that explains it,
+   and a failure carries the last line the server itself wrote.
+
+What this is not: a general-purpose process manager. One model, one child, loopback
+only, and no key anywhere on the path.
+"""
+from __future__ import annotations
+
+import json
+import os
+import socket
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+from .fetch import ArtefactError, download, extract
+from .manifest import (DEFAULT_MODEL, LLAMA_BUILD, LLAMA_RELEASE, MODELS,
+                       asset_for_this_platform, model_rows, model_spec)
+
+LOCAL_PROVIDER_ID = "continuum-local"
+LOCAL_PROVIDER_NAME = "Continuum Local (no key)"
+
+
+class Cancelled(ArtefactError):
+    """The person stopped the download. Nothing is wrong with the machine, so it is not a
+    failure: the tier goes back to "not on this machine" and the half-file is removed."""
+
+
+def choice_path(models_dir) -> Path:
+    """Where the chosen tier is kept: beside the runtime's own state, not among the weights."""
+    return Path(models_dir).parent / "local_runtime" / "choice.json"
+
+
+def read_choice(models_dir, default: str = DEFAULT_MODEL) -> str:
+    """The tier this machine chose, or the default when nothing valid was ever chosen.
+
+    A choice naming a model this build does not pin is not a reason to refuse to start the
+    engine: the app falls back to the default and the screen shows which one is loaded.
+    """
+    try:
+        data = json.loads(choice_path(models_dir).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return default
+    model = str(data.get("model") or "")
+    return model if model in MODELS else default
+
+
+def write_choice(models_dir, model_id: str) -> None:
+    """Remember the choice across restarts, written whole or not at all."""
+    path = choice_path(models_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"model": model_id}), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _default_threads() -> int:
+    """A cap, not the core count: past four threads a small model gets slower, and this
+    app may be sharing the machine with the person's real work."""
+    return max(1, min(4, os.cpu_count() or 1))
+
+
+
+def server_argv(binary: str, weights, model_id: str, port: int, context: int,
+                threads: int, gpu_layers: int, chat_template_kwargs: dict | None) -> list[str]:
+    """The command line for llama-server, with every path absolute.
+
+    The child is started with its cwd set to the binary's own directory, because that is
+    where the Windows build keeps its DLLs. A weights path relative to the engine's
+    directory then points at nothing: llama-server said "failed to load model from
+    data\models\Qwen3-0.6B-Q4_K_M.gguf" about a file that was there, 396,705,472 bytes,
+    with the manifest's sha256. The path is resolved here instead.
+    """
+    argv = [binary, "-m", str(Path(weights).resolve()), "-c", str(context), "-t", str(threads),
+            "-ngl", str(gpu_layers), "--host", "127.0.0.1", "--port", str(port),
+            # --jinja makes the server build the prompt with the chat template the GGUF
+            # carries (tokenizer.chat_template: 4905 characters, <|im_start|>system).
+            # Without it the messages are laid out by the server's own fallback, and a
+            # 0.6B handed "system ... user ..." as flat text answers by continuing the
+            # system line: measured twice on windows-latest, "بالعربية وباختصار." then
+            # "بالعربية، جدول كميات للخرسانة." - the request was right both times.
+            "--jinja",
+            "--no-webui", "-np", "1", "-a", model_id,
+            # A cap, so a model that never emits an end token cannot write until the
+            # context is full while the person watches a cursor blink, and greedy
+            # decoding because that is how this model was measured: at the server's
+            # default 0.8 it wanders off the question.
+            "-n", "512", "--temp", "0"]
+    if chat_template_kwargs:
+        argv += ["--chat-template-kwargs", json.dumps(chat_template_kwargs)]
+    return argv
+
+
+class LocalRuntime:
+    """Owns the weights, the binary and the child process. Safe to call from any thread."""
+
+    def __init__(self, *, models_dir: Path, llama_dir: Path, model: str = DEFAULT_MODEL,
+                 binary: str = "", threads: int = 0, context: int = 0, gpu_layers: int = 0,
+                 allow_download: bool = True, start_timeout: float = 180.0,
+                 idle_seconds: float = 600.0, runlog=None):
+        self.models_dir = Path(models_dir)
+        self.llama_dir = Path(llama_dir)
+        self.model_id = model
+        self.spec = model_spec(model)  # an unknown id raises with the list of the ones that exist
+        self.binary_override = binary
+        self.threads = threads or _default_threads()
+        self.context = context or int(self.spec.get("context") or 2048)
+        self.gpu_layers = gpu_layers
+        self.allow_download = allow_download
+        self.start_timeout = start_timeout
+        self.idle_seconds = idle_seconds
+        self.runlog = runlog
+        self.runtime_dir = self.models_dir.parent / "local_runtime"
+        self.log_path = self.runtime_dir / "server.log"
+        self.state_path = self.runtime_dir / "state.json"
+        self._lock = threading.RLock()
+        self._prepare_thread: threading.Thread | None = None
+        self._watch_thread: threading.Thread | None = None
+        self._proc: subprocess.Popen | None = None
+        self._log_handle = None
+        self._pid: int | None = None
+        self._port: int | None = None
+        self._base_url = ""
+        self._state = "absent"
+        self._error = ""
+        self._note = ""
+        self._progress = {"received": 0, "total": 0}
+        self._cancel = threading.Event()
+        self._last_used = 0.0
+
+    # ---- what a caller asks ------------------------------------------------
+    @property
+    def base_url(self) -> str:
+        return self._base_url
+
+    def ready(self) -> bool:
+        return self._state == "ready" and bool(self._base_url)
+
+    def artifacts_ready(self) -> bool:
+        """Both pieces are on this machine: the binary and the weights. Nothing is loaded yet."""
+        return bool(self.binary_path) and self._weights_ok()
+
+    def touch(self) -> None:
+        self._last_used = time.time()
+
+    def available(self) -> list[dict]:
+        """Every tier this build can run, and which of them is on this machine already.
+
+        The screen reads this instead of keeping its own list: there is one place a model is
+        pinned, and one place the person picks from.
+        """
+        return model_rows(self.models_dir, self.model_id)
+
+    def select(self, model_id: str) -> dict:
+        """Point the runtime at another tier and say what the machine still needs.
+
+        One child holds one set of weights, so a server that is up is stopped first: the next
+        question starts the chosen model. A download already in flight is not abandoned
+        halfway - two weights files arriving at once is two 400 MiB writes and a state
+        nobody can read, so the person is told to let it finish instead.
+        """
+        spec = model_spec(model_id)  # an unknown id raises with the list of the ones that exist
+        with self._lock:
+            if self._state == "preparing":
+                raise RuntimeError("the model that is downloading has to finish first")
+            if model_id == self.model_id:
+                return self.status()
+        self.stop()  # a running server holds the old weights
+        with self._lock:
+            self.model_id = model_id
+            self.spec = spec
+            self.context = int(spec.get("context") or self.context or 2048)
+            self._error = ""
+            self._cancel.clear()
+            self._progress = {"received": 0, "total": 0}
+            on_disk = self._weights_ok()
+            self._state = "stopped" if on_disk else "absent"
+            # The card prints this line as it is, so it is the product's own language: the
+            # interface is Arabic, and an English sentence in a Settings row is the defect
+            # Amr named on 15 Dec. The model's own name stays Latin because it is a file name.
+            mib = int(spec["bytes"]) / (1 << 20)
+            self._note = (f"{spec['display']} جاهز على القرص ({mib:.0f} ميجا)"
+                          if on_disk else
+                          f"{spec['display']} مش على الجهاز لسه؛ بيتحمّل لما تختاره")
+            self._write_state()
+            self._record("local_model_selected", {"model": model_id, "downloaded": on_disk})
+            return self.status()
+
+    def status(self) -> dict:
+        with self._lock:
+            return {
+                "provider": LOCAL_PROVIDER_ID,
+                "state": self._state,
+                "model": self.model_id,
+                "display": self.spec.get("display", self.model_id),
+                "base_url": self._base_url,
+                "port": self._port,
+                "pid": self._pid,
+                "threads": self.threads,
+                "context": self.context,
+                "weights_bytes": int(self.spec.get("bytes") or 0),
+                "weights_path": str(self.weights_path),
+                "weights_present": self.weights_path.exists(),
+                "binary": self.binary_path or "",
+                "models": self.available(),
+                "progress": dict(self._progress),
+                "error": self._error,
+                "note": self._note,
+                "measured": self.spec.get("measured", {}),
+                "last_used": self._last_used,
+                "idle_seconds": self.idle_seconds,
+            }
+
+    # ---- artefacts ---------------------------------------------------------
+    @property
+    def weights_path(self) -> Path:
+        return self.models_dir / str(self.spec["file"])
+
+    @property
+    def binary_path(self) -> str:
+        if self.binary_override:
+            return self.binary_override
+        asset = asset_for_this_platform()
+        if asset is None:
+            return ""
+        found = sorted(self.llama_dir.rglob(asset["binary"]))
+        return str(found[0]) if found else ""
+
+    def _weights_ok(self) -> bool:
+        """Size only on the fast path. The hash is checked once, when the file is written;
+        re-hashing 378 MiB on every app start is a disk read the person did not ask for."""
+        path = self.weights_path
+        return path.exists() and path.stat().st_size == int(self.spec["bytes"])
+
+    def _ensure_binary(self) -> str:
+        existing = self.binary_path
+        if existing:
+            return existing
+        asset = asset_for_this_platform()
+        if asset is None:
+            raise ArtefactError(f"No pinned llama.cpp build for this platform ({os.name}).")
+        if not self.allow_download:
+            raise ArtefactError("The llama.cpp runtime is not on this machine and downloads are turned off.")
+        url = LLAMA_RELEASE.format(build=LLAMA_BUILD, asset=asset["asset"])
+        archive = self.runtime_dir / asset["asset"]
+        download(url, archive, expected_bytes=asset["bytes"], expected_sha256=asset["sha256"],
+                 progress=self._progress_from(f"llama.cpp {LLAMA_BUILD}"))
+        binary = extract(archive, self.llama_dir, binary_name=asset["binary"])
+        archive.unlink(missing_ok=True)
+        self._record("local_runtime_binary", {"build": LLAMA_BUILD, "binary": str(binary)})
+        return str(binary)
+
+    def _ensure_weights(self) -> Path:
+        if self._weights_ok():
+            return self.weights_path
+        if not self.allow_download:
+            raise ArtefactError(f"{self.spec['file']} is not on this machine and downloads are turned off.")
+        download(str(self.spec["url"]), self.weights_path, expected_bytes=int(self.spec["bytes"]),
+                 expected_sha256=str(self.spec["sha256"]), progress=self._progress_from(str(self.spec["display"])))
+        self._record("local_runtime_weights", {"model": self.model_id, "bytes": int(self.spec["bytes"]),
+                                               "sha256": self.spec["sha256"]})
+        return self.weights_path
+
+    def _progress_from(self, label: str):
+        def report(received: int, total: int) -> None:
+            with self._lock:
+                if self._cancel.is_set():
+                    # Raised inside the download's own loop, so the file stops arriving
+                    # immediately instead of at the end of a gigabyte.
+                    raise Cancelled("cancelled by the person")
+                self._progress = {"received": received, "total": total}
+                self._note = f"{label}: {received / (1 << 20):.0f} of {total / (1 << 20):.0f} MiB"
+        return report
+
+    def prepare(self, *, wait: bool = False) -> dict:
+        """Get the binary and the weights onto the machine. Downloads in the background by
+        default: a 378 MiB fetch must not hold the caller's request open."""
+        with self._lock:
+            if self._weights_ok() and self.binary_path:
+                # Only a state that says nothing about a running server may be rewritten here.
+                # Asking to prepare while the model is answering must not make it look stopped.
+                if self._state in ("absent", "preparing", "failed"):
+                    self._state, self._note = "stopped", "the model is on this machine; it is not running"
+                return self.status()
+            if self._state == "preparing" and self._prepare_thread and self._prepare_thread.is_alive():
+                if not wait:
+                    return self.status()
+            else:
+                self._cancel.clear()
+                self._state, self._error = "preparing", ""
+                self._prepare_thread = threading.Thread(target=self._prepare_worker, name="continuum-local-prepare",
+                                                        daemon=True)
+                self._prepare_thread.start()
+                if not wait:
+                    return self.status()
+        if wait:
+            self._prepare_thread.join()
+        return self.status()
+
+    def _prepare_worker(self) -> None:
+        try:
+            self._ensure_binary()
+            self._ensure_weights()
+            with self._lock:
+                self._state = "stopped"
+                self._note = f"{self.spec['display']} is ready on disk ({self.spec['bytes'] / (1 << 20):.0f} MiB)"
+        except Cancelled:
+            with self._lock:
+                self._state = "stopped" if self._weights_ok() else "absent"
+                self._error = ""
+                self._note = "اتلغى التحميل، والملف الناقص اتشال"
+                self._progress = {"received": 0, "total": 0}
+                self._drop_partial()
+            self._record("local_runtime_cancelled", {"model": self.model_id})
+        except Exception as exc:  # noqa: BLE001 - the sentence is the product here
+            with self._lock:
+                self._state, self._error = "failed", f"{type(exc).__name__}: {exc}"
+            self._record("local_runtime_failed", {"stage": "prepare", "error": self._error})
+
+    def _drop_partial(self) -> None:
+        """The half-file of a download the person stopped. Removed, so the next press starts
+        from nothing instead of resuming bytes nobody can vouch for."""
+        weights = self.weights_path
+        for path in (weights.with_suffix(weights.suffix + ".part"),
+                     weights.with_suffix(weights.suffix + ".rejected")):
+            try:
+                path.unlink()
+            except OSError:
+                pass
+
+    def cancel(self) -> dict:
+        """Stop the download the person started, and leave nothing of it behind.
+
+        The worker is asked, not killed: the progress callback raises at its next tick, the
+        partial file is removed, and the tier goes back to "not on this machine" - the same
+        state the row was in before the press. Cancelling when nothing is downloading is a
+        no-op that answers with the current state, not an error.
+        """
+        with self._lock:
+            if self._state != "preparing":
+                return self.status()
+            self._cancel.set()
+            thread = self._prepare_thread
+        if thread is not None and thread.is_alive():
+            thread.join(20)
+        with self._lock:
+            if self._state == "preparing":
+                # The worker is still inside a hash or a write it cannot interrupt; say so
+                # rather than claim a state the disk does not have.
+                self._note = "بيتوقف…"
+                return self.status()
+            self._state = "stopped" if self._weights_ok() else "absent"
+            self._error = ""
+            self._note = "اتلغى التحميل، والملف الناقص اتشال"
+            self._progress = {"received": 0, "total": 0}
+            self._drop_partial()
+            self._record("local_runtime_cancelled", {"model": self.model_id})
+            return self.status()
+
+    # ---- the child ---------------------------------------------------------
+    def ensure(self) -> dict:
+        """Ready to answer: artefacts present, one server listening. Idempotent."""
+        with self._lock:
+            if self.ready() and self._health():
+                self.touch()
+                return self.status()
+            if not (self._weights_ok() and self.binary_path):
+                status = self.prepare(wait=False)
+                if status["state"] != "stopped":
+                    return status  # still downloading: the caller says so, it does not wait
+        self.prepare(wait=True)
+        with self._lock:
+            if not (self._weights_ok() and self.binary_path):
+                return self.status()
+            return self._start_locked()
+
+    def _free_port(self) -> int:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.bind(("127.0.0.1", 0))
+            return int(probe.getsockname()[1])
+
+    def _health(self, port: int | None = None) -> bool:
+        import httpx
+        port = port or self._port
+        if not port:
+            return False
+        try:
+            with httpx.Client(timeout=2.0) as client:
+                response = client.get(f"http://127.0.0.1:{port}/health")
+            return response.status_code == 200
+        except Exception:
+            return False
+
+    def _tail(self, lines: int = 6) -> str:
+        try:
+            text = self.log_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return ""
+        kept = [line for line in text.splitlines() if line.strip()][-lines:]
+        return " | ".join(kept)
+
+    def _start_locked(self) -> dict:
+        reclaimed = self._reclaim()
+        if reclaimed:
+            return self.status()
+        binary, weights = self.binary_path, self.weights_path
+        for attempt in range(2):
+            port = self._free_port()
+            argv = server_argv(binary, weights, self.model_id, port, self.context,
+                               self.threads, self.gpu_layers, self.spec.get("chat_template_kwargs"))
+            self.runtime_dir.mkdir(parents=True, exist_ok=True)
+            self._log_handle = open(self.log_path, "ab")
+            self._log_handle.write(f"\n=== {time.strftime('%Y-%m-%dT%H:%M:%S%z')} {' '.join(argv)}\n".encode())
+            self._log_handle.flush()
+            popen_kwargs = {"cwd": str(Path(binary).parent), "stdout": self._log_handle,
+                            "stderr": subprocess.STDOUT, "stdin": subprocess.DEVNULL}
+            if os.name == "nt":
+                # No console window may flash over the app when the model starts.
+                popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+            self._state = "starting"
+            self._proc = subprocess.Popen(argv, **popen_kwargs)
+            self._pid, self._port = self._proc.pid, port
+            self._base_url = f"http://127.0.0.1:{port}/v1"
+            deadline = time.time() + self.start_timeout
+            while time.time() < deadline:
+                if self._proc.poll() is not None:
+                    break
+                if self._health(port):
+                    self._state = "ready"
+                    self._error = ""
+                    self._note = (f"{self.spec['display']} answering on 127.0.0.1:{port}, "
+                                  f"{self.threads} thread(s), context {self.context}")
+                    self.touch()
+                    self._write_state()
+                    self._record("local_runtime_started", {"model": self.model_id, "port": port,
+                                                           "threads": self.threads,
+                                                           "context": self.context})
+                    self._start_watchdog()
+                    return self.status()
+                time.sleep(0.2)
+            tail = self._tail()
+            self._stop_child()
+            self._state = "failed"
+            self._error = (f"llama-server did not answer within {int(self.start_timeout)}s "
+                           f"(attempt {attempt + 1}). Last line: {tail}")
+            self._record("local_runtime_failed", {"stage": "start", "error": self._error})
+            if "address already in use" not in tail.lower():
+                break
+        return self.status()
+
+    def _write_state(self) -> None:
+        try:
+            self.runtime_dir.mkdir(parents=True, exist_ok=True)
+            self.state_path.write_text(json.dumps({"pid": self._pid, "port": self._port,
+                                                   "base_url": self._base_url, "model": self.model_id}),
+                                       encoding="utf-8")
+        except OSError:
+            pass
+
+    def _reclaim(self) -> bool:
+        """Adopt a server an earlier engine left running, or clear a lock that points nowhere.
+        A second llama-server on the same weights is 900 MiB the person paid for twice."""
+        try:
+            state = json.loads(self.state_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        pid, port, model = state.get("pid"), state.get("port"), state.get("model")
+        if not (isinstance(port, int) and pid and model == self.model_id):
+            self.state_path.unlink(missing_ok=True)
+            return False
+        alive = False
+        try:
+            os.kill(int(pid), 0)
+            alive = True
+        except OSError:
+            alive = False
+        if alive and self._health(port):
+            self._pid, self._port = int(pid), port
+            self._base_url = f"http://127.0.0.1:{port}/v1"
+            self._state = "ready"
+            self._note = f"adopted the server an earlier run left on 127.0.0.1:{port}"
+            self.touch()
+            self._record("local_runtime_adopted", {"pid": pid, "port": port})
+            self._start_watchdog()
+            return True
+        self.state_path.unlink(missing_ok=True)
+        return False
+
+    def _start_watchdog(self) -> None:
+        if not self.idle_seconds or (self._watch_thread and self._watch_thread.is_alive()):
+            return
+        self._watch_thread = threading.Thread(target=self._watch, name="continuum-local-idle", daemon=True)
+        self._watch_thread.start()
+
+    def _watch(self) -> None:
+        while True:
+            time.sleep(30)
+            with self._lock:
+                if self._state != "ready":
+                    return
+                if self.idle_seconds and self._last_used and time.time() - self._last_used > self.idle_seconds:
+                    self._stop_child()
+                    self._state = "stopped"
+                    self._note = (f"stopped after {int(self.idle_seconds)}s idle: the model's memory "
+                                  "goes back to the machine")
+                    self._record("local_runtime_idle_stop", {"model": self.model_id})
+                    return
+
+    def _stop_child(self) -> None:
+        proc = self._proc
+        self._proc = None
+        if proc is not None and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
+        elif self._pid and self._proc is None:
+            try:
+                os.kill(int(self._pid), 15)
+            except OSError:
+                pass
+        if self._log_handle is not None:
+            try:
+                self._log_handle.close()
+            except OSError:
+                pass
+            self._log_handle = None
+        self._pid = self._port = None
+        self._base_url = ""
+        self.state_path.unlink(missing_ok=True)
+
+    def stop(self) -> None:
+        with self._lock:
+            self._stop_child()
+            if self._state == "ready":
+                self._state = "stopped"
+                self._note = "stopped on request"
+
+    def warm(self) -> dict:
+        """Bring the artefacts onto the machine without starting anything: no RAM is held
+        until the person actually asks a question."""
+        return self.prepare(wait=False)
+
+    def _record(self, event: str, payload: dict) -> None:
+        if self.runlog is None:
+            return
+        try:
+            self.runlog.append({"event": event, **payload})
+        except Exception:
+            pass

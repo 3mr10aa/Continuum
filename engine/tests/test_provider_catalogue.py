@@ -54,8 +54,11 @@ class CatalogueTests(unittest.TestCase):
                "homepage_only_listed": [{"id": "c", "display_name": "C"}]}
         with tempfile.TemporaryDirectory() as tmp:
             rows = load_providers(write(tmp, old))
-        self.assertEqual([row["state"] for row in rows], ["verified", "gated_login", "homepage_only"])
-        self.assertEqual(rows[0]["key_url"], "https://a/keys")
+        # The person's file is laid over the shipped 446 rows by design, so the assertion is
+        # about the three rows this file wrote, in its order, not about the whole list.
+        ours = [row for row in rows if row["id"] in {"a", "b", "c"}]
+        self.assertEqual([row["state"] for row in ours], ["verified", "gated_login", "homepage_only"])
+        self.assertEqual(ours[0]["key_url"], "https://a/keys")
 
     def test_a_rev_ten_key_link_carries_its_url_not_the_whole_evidence_object(self):
         rows = load_providers(SHIPPED)
@@ -75,7 +78,10 @@ class CatalogueTests(unittest.TestCase):
                 "something_new": [{"id": "b", "display_name": "B"}]}
         with tempfile.TemporaryDirectory() as tmp:
             rows = load_providers(write(tmp, data))
-        self.assertEqual([row["id"] for row in rows], ["a"])
+        # "something_new" is not a state this build knows, so it adds no row; the shipped rows
+        # are still there, which is the other half of the same rule.
+        ours = [row["id"] for row in rows if row["id"] in {"a", "b"}]
+        self.assertEqual(ours, ["a"])
 
 
 if __name__ == "__main__":  # pragma: no cover

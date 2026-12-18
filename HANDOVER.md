@@ -291,7 +291,9 @@ in this repository. The 2026-12-07 run against that supplied vocabulary passed 1
    one and 24 hours from first receipt on another. Fetch and store; never hold a link.
 2. **That link is a credential.** It carries `X-Amz-Security-Token` and
    `X-Amz-Signature`; storing it raw puts a live token in a record. Redact at the
-   write, not after.
+   write, not after. Since 2026-12-09 a stored URL keeps scheme, host and path and
+   drops the query whole, marked `?[query stripped]`, because a redacted value still
+   left a live-shaped link in the record.
 3. **Design Automation does not issue output links.** The caller mints the signed
    PUT URL, with a short life; a job that outlives its link fails at download for a
    reason unrelated to the drawing.
@@ -310,32 +312,53 @@ in this repository. The 2026-12-07 run against that supplied vocabulary passed 1
 9. **The corpus stays internal.** The brief's 11.2: it is not bundled, shipped or
    published with any product, and this form carries none of it. The resolver takes
    the vocabulary path on the command line and refuses with `no_corpus` without it.
+10. **A GitHub workflow started by hand must exist on the default branch.** A
+   `workflow_dispatch` only finds a workflow file that is on the default branch, so a
+   separate one-off workflow on a side branch can only ever be started by a push - and
+   on a shared branch every lane's push then runs it. Fold the step into an existing
+   dispatchable workflow behind an input instead.
+11. **One fact, one home.** A model's name, its size and its hash are known in exactly
+   one place - the registry the engine reads, `data/voice_models.json` - and anything else
+   that needs them reads them there or derives them from the hash. A copy of that fact in a
+   launcher, a check or a document goes stale without anything noticing: on 2026-12-15 a
+   launcher and an interface each carried their own copy of a model's filename and went on
+   looking for a file the build had renamed an hour earlier, so both would have offered to
+   download 574 MB that was already on disk.
+12. **Parse a PowerShell script before pushing it.** `"--- $f: not written ---"` is not a
+   string: inside double quotes PowerShell reads `$f:` as a scope-qualified variable and
+   refuses the entire script, so a step can die in one second without running a line. On
+   2026-12-15 that cost three twenty-minute builds. Use `${f}`, and parse every `run:` block
+   with the PowerShell parser before the push rather than after the run.
+13. **A step that never ran is not a step that failed.** Three builds that night were reported
+   red at the same step and none of them had executed a line of it. Before calling a step
+   failed, say whether its own code ran: a red mark and an unexecuted step look identical on a
+   run summary and mean opposite things, and a week of retries against one is not evidence.
+14. **A number belongs to the commit that produced it.** Two transcripts of the same clip,
+   36.6 s on e40d47e and 38.6 s on the 8a90cd6 build, are both real and are not
+   interchangeable. Quote a measurement with the build it came from, and never carry one into
+   a report about a different build, even when it is the better number.
 
-## Build order for the next model
+15. **`Test-Path` reads `[` and `]` as wildcards.** A payload path such as
+   `py\Lib\site-packages\docx\templates\default-docx-template\[Content_Types].xml` tests as
+   missing while the file sits in the install, because PowerShell matches the brackets as a
+   character class. On 2026-12-15 that reported a shipped file as dropped. Any path that came
+   from the payload is tested with `-LiteralPath`, and a check that names files must be able to
+   name the ones that are really there.
+16. **The payload is exactly what ships, so nothing of the workflow travels in it.** CHECK 7
+   runs its harness from inside `package\engine\scripts` because it needs the packaged
+   interpreter and the packaged modules, and no `[Files]` line names that folder, so the file
+   was in the payload and not in the install. The clean step removes it: a build-only file in
+   the payload is a file the install check will rightly demand be installed, and shipping a
+   harness is not shipping the product.
 
-1. Induce one failure deliberately (a wrong command in the LISP) and confirm the
-   record shows `service_state: success` with `operation_verdict: failed` and a
-   defect. That is the case the brief says it will judge, and it is the one path
-   still only exercised offline.
-2. Take the same client to one more engine, Revit or Fusion, and record what
-   breaks. Everything about those families is a listing until then, and everything
-   about Inventor and 3ds Max is documentation plus an absence.
-3. Build the mass-report DLL against AutoCAD 2026 managed references, upload the
-   AppBundle, and run one WorkItem on a drawing with a single 100 mm box. Expect
-   `volume: 1000000` in `mass-report.json`. That closes item 3.
-4. Then the platform work this package is the base of: one interface across
-   products, session management, one shape for data and reports, one error and
-   recovery vocabulary. Use the official servers where they reach and adapters
-   where they do not.
-5. Only then extend the resolution layer: the phrase layer covers one product per
-   product, and coverage against a real command list is unmeasured (the brief's D2).
+17. **A process is not a window.** A shell can be running with nothing a person could see, so
+   "the shortcut started something" and "a window opened" are different facts. On 2026-12-15 the
+   launch checks counted shell processes and the health endpoint and the report said a window
+   appeared; nothing had asserted it. A visible top-level window is `MainWindowHandle`, and that
+   is what the check now requires.
+18. **A stopwatch around a process measures the person's wait, not the work.** `& exe | Out-String`
+   times start, model load, transcription and exit together. That is the right number to quote to
+   a person and the wrong number to call a latency or to compare with a narrower measurement. Two
+   numbers measured differently are two facts, not a regression.
 
-## The weakest part
 
-The mass report: it is the only one of the three asks that is still a design, and
-the one assumption it rests on (that a .NET command loads in the core console
-through `/al`) is unmeasured here and not stated in any page I could read today.
-Second weakest, and more consequential for the platform: every engine but AutoCAD.
-The package has one measured AutoCAD run and nothing else, so any claim about Revit,
-Fusion, Inventor or 3ds Max in a document that builds on this one is a listing or a
-documentation claim, never a measurement.

@@ -1,0 +1,19 @@
+# Binaries are not text: a line-ending conversion on these would corrupt the
+# file that include_bytes! puts straight into the binary.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ttf binary
+*.otf binary
+*.rgba binary
+*.ico binary
+*.bin binary
+*.wgsl text eol=lf
+*.json text eol=lf
+*.rs text eol=lf
+*.toml text eol=lf
+*.lock text eol=lf
+*.md text eol=lf
+*.tsv text eol=lf
+*.py text eol=lf
+*.sh text eol=lf

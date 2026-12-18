@@ -1,0 +1,173 @@
+"""What the local model is, pinned to the byte.
+
+A model that arrives from the internet is a supply-chain hole with a chat box on
+top of it: whoever answers the download request decides what runs on the person's
+machine. So every artefact here is pinned by name, by size and by sha256, and a
+mismatch is a refusal rather than a warning. The numbers below are measured, not
+chosen - one core, 1.9 GiB, CPU only - and the caveat travels with them: on a
+4-to-8-core laptop the same model is several times faster than the tok/s figure.
+
+Two builds of llama.cpp are listed, one per platform this product runs on. The
+Windows asset is the CPU build on purpose: it runs on a machine with no usable
+GPU, which is the promise the local route makes.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+LLAMA_BUILD = "b13269"
+LLAMA_RELEASE = "https://github.com/ggml-org/llama.cpp/releases/download/{build}/{asset}"
+
+# `binary` is the name to look for inside the archive; the archive puts it in the
+# root for Windows and under the build directory for Linux, so the extractor
+# searches instead of assuming a path.
+LLAMA_ASSETS: dict[str, dict] = {
+    "windows-x86_64": {
+        "asset": "llama-b13269-bin-win-cpu-x64.zip",
+        "bytes": 27236400,
+        "sha256": "a3e2427a5b3ad338328836e5a1567b3b93a0ac03a80551a3dc129255c45e5a8a",
+        "binary": "llama-server.exe",
+        "archive": "zip",
+    },
+    "linux-x86_64": {
+        "asset": "llama-b13269-bin-ubuntu-x64.tar.gz",
+        "bytes": 24235618,
+        "sha256": "b959b714177c61bd86e0bb227c930513e592ca2d27b84b35dbc81bf879e02bd4",
+        "binary": "llama-server",
+        "archive": "tar.gz",
+    },
+}
+
+# `chat_template_kwargs` is not decoration: Qwen3 spends its budget on a reasoning
+# trace unless thinking is turned off, and a 0.6B model has no budget to spare.
+MODELS: dict[str, dict] = {
+    "qwen3-0.6b-q4_k_m": {
+        "display": "Qwen3 0.6B",
+        "params": "0.6B",
+        "quant": "Q4_K_M",
+        "tier": "amateur",
+        "url": "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf",
+        "file": "Qwen3-0.6B-Q4_K_M.gguf",
+        "bytes": 396705472,
+        "sha256": "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a",
+        "context": 2048,
+        "chat_template_kwargs": {"enable_thinking": False},
+        "measured": {"peak_rss_mib": 909, "load_seconds": 1.0, "tokens_per_second_one_core": 22.0,
+                     "arabic_quality_5": 3.5},
+        "note": "the default: 378 MiB on disk, 909 MiB peak RAM, 22 tok/s on one core",
+    },
+    "qwen3-1.7b-q4_k_m": {
+        "display": "Qwen3 1.7B",
+        "params": "1.7B",
+        "quant": "Q4_K_M",
+        "tier": "professional",
+        "url": "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf",
+        "file": "Qwen3-1.7B-Q4_K_M.gguf",
+        "bytes": 1107409472,
+        "sha256": "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897",
+        "context": 2048,
+        "chat_template_kwargs": {"enable_thinking": False},
+        "measured": {"peak_rss_mib": 1798, "load_seconds": 2.5, "tokens_per_second_one_core": 8.4,
+                     "arabic_quality_5": 4.0},
+        "note": "the optional download: better Arabic, 1.05 GiB on disk, 1798 MiB peak RAM, 8.4 tok/s on one core",
+    },
+}
+
+DEFAULT_MODEL = "qwen3-0.6b-q4_k_m"
+
+# What the picker calls each tier, in the order it shows them. The id is what the engine
+# stores and the manifest pins; these two labels are what the screen says. A model whose
+# tier has no label yet still appears - under its own display name - because a model the
+# engine can run is a choice the person is allowed to see, not a secret.
+TIER_LABELS: dict[str, dict] = {
+    "amateur": {"ar": "مبتدئ", "en": "Amateur"},
+    "professional": {"ar": "محترف", "en": "Professional"},
+}
+
+
+def model_rows(models_dir: Path | None = None, selected: str = DEFAULT_MODEL) -> list[dict]:
+    """Every tier this build can run: what it costs, and whether it is on this machine.
+
+    The screen is built from this list and from nothing else, so a bigger model is one new
+    entry in MODELS: it then appears in the same list, says its own size in bytes and MiB,
+    and downloads when it is chosen. No screen has to learn about it.
+
+    `downloaded` is the size check the runtime itself trusts on the fast path - the sha256
+    is verified once, when the file is written, not on every poll of this list.
+    """
+    rows: list[dict] = []
+    for model_id, spec in MODELS.items():
+        present = False
+        if models_dir is not None:
+            path = Path(models_dir) / str(spec["file"])
+            try:
+                present = path.exists() and path.stat().st_size == int(spec["bytes"])
+            except OSError:
+                present = False
+        labels = TIER_LABELS.get(str(spec.get("tier", "")), {})
+        size = int(spec.get("bytes") or 0)
+        rows.append({
+            "id": model_id,
+            "tier": str(spec.get("tier", "")),
+            "tier_ar": labels.get("ar", ""),
+            "tier_en": labels.get("en", ""),
+            "display": spec.get("display", model_id),
+            "params": spec.get("params", ""),
+            "quant": spec.get("quant", ""),
+            "bytes": size,
+            "mib": round(size / (1 << 20)),
+            "downloaded": present,
+            "selected": model_id == selected,
+            "measured": spec.get("measured", {}),
+            "note": spec.get("note", ""),
+        })
+    return rows
+
+# The one system line the local route sends. Not the English formatting contract the hosted
+# models get: measured on the test box, that contract pushed the 0.6B into a degenerate reply
+# ("لا، لا.") to a question it answered coherently under this line. A 0.6B cannot follow a list
+# of nine formatting rules, and pretending it can costs the answer.
+#
+# What is left is one instruction, and it is the one that was measured to answer. What is
+# actually established, and no more than this: with the old line the model gave a poor
+# reply, and with this line it answers. Measured on windows-latest, run 49438242121 and
+# run 49440192471, same question and same sampling:
+#   "أنت مساعد هندسي. أجب بالعربية وباختصار."  -> a poor reply about a table, not an answer
+#   "أنت مساعد هندسي. أجب بالعربية."            -> the same poor reply
+#   "أنت مساعد هندسي."                          -> a table with rows in it
+#   "أجب بالعربية."                             -> a table with rows in it
+#   no system line at all                       -> a table with rows in it
+# The line says the language because the product is Arabic. Why the shorter line answers
+# is not established: an independent run of the same weights on Linux gave a poor reply
+# rather than a copy for the old line, so "the model copies what it is told" is a guess
+# and is not written here as a cause.
+LOCAL_SYSTEM_PROMPT = "أجب بالعربية."
+
+# The 135M and 270M models are not offered here on purpose. Measured: the 135M one
+# repeats the question back, and the 270M one is fluent and says almost nothing
+# true. A model that cannot answer is worse than no model, because it looks like one.
+
+
+def platform_key() -> str:
+    """The one string the asset table is keyed by: what this process can run."""
+    import platform
+    system = platform.system().lower()
+    machine = platform.machine().lower()
+    if machine in ("amd64", "x86_64"):
+        machine = "x86_64"
+    elif machine in ("arm64", "aarch64"):
+        machine = "arm64"
+    return f"{system}-{machine}"
+
+
+def asset_for_this_platform() -> dict | None:
+    return LLAMA_ASSETS.get(platform_key())
+
+
+def model_spec(model_id: str | None = None) -> dict:
+    model_id = model_id or DEFAULT_MODEL
+    if model_id not in MODELS:
+        raise KeyError(f"Unknown local model {model_id!r}. Known: {', '.join(sorted(MODELS))}.")
+    spec = dict(MODELS[model_id])
+    spec["id"] = model_id
+    return spec

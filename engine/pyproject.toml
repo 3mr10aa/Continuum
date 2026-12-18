@@ -1,10 +1,14 @@
+[tool.setuptools.dynamic]
+# The one place a version is written is version.txt.
+version = {file = "version.txt"}
+
 [build-system]
 requires = ["setuptools>=68", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "continuum-unified-mcp"
-version = "0.2.0"
+dynamic = ["version"]
 description = "Unified MCP server with APS auth, multimodal local RAG, safe web fetching, and a constrained local tool agent."
 readme = "README.md"
 requires-python = ">=3.10"

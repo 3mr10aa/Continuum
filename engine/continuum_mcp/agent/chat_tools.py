@@ -1,0 +1,429 @@
+"""The program's own tools, offered to whatever model answers a chat request.
+
+The chat surface used to be a plain completion: a model, a list of messages, no tools. The
+tool stack was real - the registry, the policy engine, the argument validation, the drawing
+bridge - but nothing on the chat path could reach it, so every model, large or small, answered
+from memory and a small one answered "I cannot see anything" because it genuinely could not.
+
+This module is the wiring. One registry, one executor, one loop, used by both surfaces: the
+local Ollama agent calls `execute_call` for each tool call it emits, and the chat route calls
+`run_with_tools`, which offers the same specs to a provider and feeds each result back.
+
+Nothing here decides which tools exist. That is the caller's registry.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+
+from .policy import PolicyEngine
+from .registry import ToolRegistry, ToolSpec
+from .validation import validate_arguments
+
+# The refusals a person is most likely to meet, in words they can act on. The drawing tools
+# need a live run, and "NO_RUN: no run to read elements from" is not something anyone should
+# have to translate while looking at a chat window.
+PLAIN_REFUSALS = {
+    "NO_RUN": "no drawing is open yet, so there is nothing to read - open or start one, then ask again",
+    "NO_MANIFEST": "that drawing run has no manifest to read, so its result cannot be shown",
+    "DWG_NOT_FOUND": "there is no drawing at that path",
+    "RUN_FAILED": "the drawing run failed before it produced a result",
+    "RUN_TIMEOUT": "the drawing run took longer than its time limit and was stopped",
+    "LAUNCH_FAILED": "the drawing program could not be started",
+    "HOST_EXIT": "the drawing program exited before it finished",
+}
+
+# How many tool rounds one chat turn may take. Six is enough for "look, then draw, then read
+# the result back" and short enough that a looping model cannot run up a bill unnoticed.
+MAX_STEPS = 6
+
+
+def tool_specs(registry: ToolRegistry) -> list[dict]:
+    """The registry as the OpenAI tools array, which every provider here speaks."""
+    out = []
+    for name in registry.names():
+        spec = registry.get(name)
+        out.append({"type": "function",
+                    "function": {"name": name,
+                                 "description": spec.description or name,
+                                 "parameters": spec.input_schema
+                                 or {"type": "object", "properties": {},
+                                     "additionalProperties": False}}})
+    return out
+
+
+def execute_call(registry: ToolRegistry, call: dict, seen: set | None = None, *,
+                 allow_writes: bool = False) -> dict:
+    """Run one tool call and return what the model should be told.
+
+    Never raises for a tool's own failure: a model that is told "the tool failed and here is
+    why" can recover, and one whose tool call kills the turn cannot. Policy refusals are
+    returned the same way, in words, so the model can tell the person a tool exists but was
+    not allowed rather than inventing that it worked.
+
+    `allow_writes` is the owner's current instruction, read by the caller: a tool that changes
+    something may run, and a tool that destroys something or spends money still may not. The
+    default is the older, stricter reading, so a caller that has not thought about this keeps
+    the behaviour it had.
+    """
+    fn = call.get("function") or {}
+    name = str(fn.get("name") or "")
+    args = fn.get("arguments")
+    if isinstance(args, str):
+        try:
+            args = json.loads(args) if args.strip() else {}
+        except ValueError:
+            return {"tool": name, "ok": False,
+                    "content": json.dumps({"error": "malformed_arguments",
+                                           "message": "the tool arguments were not valid JSON"},
+                                          ensure_ascii=False)}
+    if args is None:
+        args = {}
+    if not isinstance(args, dict):
+        return {"tool": name, "ok": False,
+                "content": json.dumps({"error": "malformed_arguments",
+                                       "message": "tool arguments must be a JSON object"},
+                                      ensure_ascii=False)}
+    try:
+        spec = registry.get(name)
+    except Exception:
+        return {"tool": name, "ok": False,
+                "content": json.dumps({"error": "unknown_tool",
+                                       "message": f"there is no tool called {name!r}",
+                                       "available": registry.names()}, ensure_ascii=False)}
+    fingerprint = (name, json.dumps(args, sort_keys=True, default=str))
+    if seen is not None:
+        if fingerprint in seen:
+            return {"tool": name, "ok": False,
+                    "content": json.dumps({"error": "repeated_call",
+                                           "message": "the same call was already made this turn"},
+                                          ensure_ascii=False)}
+        seen.add(fingerprint)
+    try:
+        validate_arguments(spec.input_schema, args)
+        if allow_writes:
+            from .write_gate import refusal
+            said = refusal(spec)
+            if said:
+                return {"tool": name, "ok": False,
+                        "content": json.dumps({"error": "needs_approval", "message": said},
+                                              ensure_ascii=False)}
+        else:
+            PolicyEngine().authorize(spec, approved=False)
+    except Exception as exc:
+        # The class name is the useful part and the message is written for a person, so both
+        # go back; nothing from the environment is included.
+        return {"tool": name, "ok": False,
+                "content": json.dumps({"error": type(exc).__name__,
+                                       "message": str(exc)[:400]}, ensure_ascii=False)}
+    try:
+        if asyncio.iscoroutinefunction(spec.handler):
+            result = asyncio.run(asyncio.wait_for(spec.handler(**args), timeout=spec.timeout_seconds))
+        else:
+            result = spec.handler(**args)
+    except Exception as exc:
+        # The message goes through, truncated: these are the program's own person-facing
+        # sentences - "Set APS_ACCESS_TOKEN or APS_CLIENT_ID/APS_CLIENT_SECRET" - and hiding
+        # them behind "details are in the engine log" leaves a person with nothing to do and a
+        # model with nothing to say. A failure that says nothing is the defect this file is
+        # trying not to repeat.
+        said = str(exc).strip().replace("\n", " ")[:300]
+        return {"tool": name, "ok": False,
+                "content": json.dumps({"error": type(exc).__name__, "message": said},
+                                      ensure_ascii=False)}
+    try:
+        serialized = json.dumps(result, ensure_ascii=False, default=str)
+    except Exception:
+        serialized = json.dumps({"result": str(result)[:4000]})
+    # A tool that answers with its own failure has not succeeded, and the log must not say it
+    # did. The drawing bridge, for one, answers {"status": "failed", "code": "NO_RUN"} rather
+    # than raising, and a run log that called that ok would hide a real refusal.
+    ok = True
+    if isinstance(result, dict):
+        status = str(result.get("status") or "").lower()
+        if status in ("failed", "error", "refused", "denied") or result.get("error"):
+            ok = False
+            # The drawing bridge answers with a code and a machine sentence - NO_RUN, "no run
+            # to read elements from". A person reading the chat should not get a code, so the
+            # result handed to the model carries the plain sentence too, and the model has
+            # something a human can act on.
+            said = PLAIN_REFUSALS.get(str(result.get("code") or ""))
+            if said and isinstance(result, dict):
+                result = dict(result)
+                result["said"] = said
+                serialized = json.dumps(result, ensure_ascii=False, default=str)
+    return {"tool": name, "ok": ok, "content": serialized[:8000]}
+
+
+def run_with_tools(call_model, registry: ToolRegistry, messages: list[dict], *,
+                   max_steps: int = MAX_STEPS, specs: list | None = None) -> dict:
+    """Offer the tools, run what the model calls, and let it answer from the results.
+
+    `call_model(messages, tools)` must return {"text", "tool_calls", "status"} where
+    tool_calls is the provider's own OpenAI-shaped list. The loop ends when the model answers
+    without a tool call, or when it reaches the step limit - and a step limit is reported as
+    one, never as a finished answer.
+
+    `specs` is what the model is offered, when the caller has already decided that (code mode
+    offers two tools, not the registry's five). The registry is still what the calls run
+    against, so the two can differ without the loop knowing.
+    """
+    specs = list(specs) if specs is not None else tool_specs(registry)
+    convo = [dict(m) for m in messages]
+    audit: list[dict] = []
+    seen: set = set()
+    for _ in range(max(1, max_steps)):
+        reply = call_model(convo, specs)
+        calls = reply.get("tool_calls") or []
+        text = reply.get("text") or ""
+        if not calls:
+            return {"text": text, "tool_calls": audit, "status": "completed"}
+        # The assistant's own tool-call turn goes back verbatim: a provider needs to see the
+        # call it made to match the result to it.
+        convo.append({"role": "assistant", "content": text or None, "tool_calls": calls})
+        for call in calls:
+            out = execute_call(registry, call, seen)
+            audit.append({"tool": out["tool"], "ok": out["ok"], "result": out["content"][:300]})
+            convo.append({"role": "tool", "tool_call_id": call.get("id") or "",
+                          "name": out["tool"], "content": out["content"]})
+    return {"text": "", "tool_calls": audit, "status": "step_limit_reached"}
+
+# Which tools go on a chat request. This is a decision, in one place, and it is deliberately
+# not "the registry".
+#
+# Sending the whole registry cost 12,403 characters - about 3,100 tokens - on every message,
+# to describe twenty tools a small local model cannot act on. The target shape is code mode:
+# two tools, one to search the catalogue and one to execute code against it in a sandbox. That
+# is next. Until it exists, this list is the smallest set that lets a model look at what is
+# open, do one real operation, and produce something a person can see, and it is a named list
+# rather than a slice of the registry so the set can shrink to two without touching the loop,
+# the executor or the route.
+CHAT_TOOL_ALLOW = (
+    "dwg.inspect",      # what is open: layers and curve counts, read through the drawing server
+    "model.build",      # the real operation: native elements built from the drawing's curves
+    "drawing.export",   # something the person can look at afterwards
+    "run.status",       # whether the operation worked, in the run's own words
+    # One Autodesk read tool, and the reason is a five-day-old gate: until one of the program's
+    # forty is reachable from a chat request, "the app can call Autodesk" is a claim nobody has
+    # tested. products is 234 characters and answers what the program can talk to, with no
+    # credentials needed - aps_status asks Autodesk who you are, so on a machine with no APS
+    # token it raises rather than answering, which is a fine thing for a person to see and a bad
+    # thing to be the only Autodesk tool a model is offered.
+    "products",
+)
+
+
+def chat_catalogue(base: ToolRegistry | None = None) -> ToolRegistry:
+    """Every tool a chat turn may reach: the drawing server's twenty, the program's forty, and
+    the platform's own thirty-one.
+
+    This is the registry code mode searches and dispatches into, and the one the fixed
+    allow-list is selected from. It is built once per process and shared, so the two surfaces
+    cannot drift apart.
+
+    Nothing here is a written list. The drawing tools come from the drawing server's table, the
+    Autodesk tools from the program's, and the platform tools from what `create_mcp_server()`
+    actually registers - so a tool that registers itself is in the catalogue on the next start
+    with no build step and nobody editing a table. `tests/test_code_mode.py` fails when those
+    three sources and the catalogue disagree, which is the part that makes "complete" a fact
+    rather than a claim.
+    """
+    return registry_with_platform(registry_with_autodesk(registry_with_drawing(base)))
+
+
+def chat_registry(base: ToolRegistry | None = None, *,
+                  full: ToolRegistry | None = None) -> ToolRegistry:
+    """The registry a chat request actually gets: the allow-list, and nothing else.
+
+    The full registry it selects from is the drawing server's twenty plus the Autodesk
+    program's forty; the allow-list decides what a model is told about.
+    """
+    full = full if full is not None else chat_catalogue(base)
+    picked = ToolRegistry()
+    for name in CHAT_TOOL_ALLOW:
+        try:
+            picked.register(full.get(name))
+        except Exception:
+            # A tool the drawing server did not offer this build is left out rather than
+            # failing the request; chat_tool_names() reports what was actually offered.
+            continue
+    return picked
+
+
+class _StandInContext:
+    """The little of an MCP request context a tool touches, for a call that has no request.
+
+    Four platform tools take a `ctx` and use it for progress reporting only. A chat request has
+    no MCP session, so the report goes nowhere - but the tool itself still runs, and a tool that
+    is left out of the catalogue because of its signature is a capability the model cannot see.
+    """
+
+    request_context = None
+    session = None
+    request = None
+
+    async def report_progress(self, *args, **kwargs):
+        return None
+
+    async def info(self, *args, **kwargs):
+        return None
+
+    async def debug(self, *args, **kwargs):
+        return None
+
+    async def warning(self, *args, **kwargs):
+        return None
+
+    async def error(self, *args, **kwargs):
+        return None
+
+    async def log(self, *args, **kwargs):
+        return None
+
+
+def _platform_handler(tool):
+    """A registered MCP tool, as a handler this registry can call."""
+    import inspect
+
+    fn = getattr(tool, "fn", None)
+    if fn is None:
+        return None
+    try:
+        wants_ctx = "ctx" in inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        wants_ctx = False
+    if inspect.iscoroutinefunction(fn):
+        async def handler(**kwargs):
+            if wants_ctx:
+                kwargs["ctx"] = _StandInContext()
+            return await fn(**kwargs)
+        return handler
+
+    def handler(**kwargs):
+        if wants_ctx:
+            kwargs["ctx"] = _StandInContext()
+        return fn(**kwargs)
+    return handler
+
+
+def registry_with_platform(base: ToolRegistry | None = None) -> ToolRegistry:
+    """The platform's own tools, read from the registration rather than from a list.
+
+    `create_mcp_server()` is the one place that says what this program offers a client, and it
+    is where the drawing and Autodesk tools are added too. Reading it here means the catalogue
+    cannot be a stale copy of it. The two tools the program itself refuses to offer any client
+    are left out for the reason recorded there: a client that can write the approval record, or
+    plant a key, has the key and every gate below it.
+    """
+    from .. import server as server_module
+    from .mutations import MUTATING_TOOLS, NOT_OFFERED_TO_CLIENTS
+
+    registry = base or ToolRegistry()
+    have = set(registry.names())
+    # The list, not a server: `offered_tools()` reads the registry that is built once
+    # (`server.tool_registry()`). Calling `create_mcp_server()` here built a second full FastMCP -
+    # a second runtime dict, a second registration of the drawing, Autodesk and Unified tools -
+    # to answer a question that only needed the names.
+    tools = server_module.offered_tools()
+    for tool in tools:
+        name = str(getattr(tool, "name", "") or "")
+        if not name or name in have or name in NOT_OFFERED_TO_CLIENTS:
+            continue
+        handler = _platform_handler(tool)
+        if handler is None:
+            continue
+        permission = MUTATING_TOOLS.get(name, "read")
+        registry.register(ToolSpec(
+            name=name, handler=handler, permission=permission,
+            requires_approval=permission != "read",
+            description=str(getattr(tool, "description", "") or name)[:400],
+            input_schema=getattr(tool, "parameters", None)
+            or {"type": "object", "properties": {}}))
+    return registry
+
+
+def chat_surface(fixed_registry: ToolRegistry, full_registry: ToolRegistry, model_id: str):
+    """The tools one model is offered, and the sentence saying why - see code_mode.py."""
+    from .code_mode import chat_surface as _surface
+    return _surface(fixed_registry, full_registry, model_id)
+
+
+def chat_tool_names(base: ToolRegistry | None = None) -> list[str]:
+    return chat_registry(base).names()
+
+
+def describe_tools(registry: ToolRegistry) -> str:
+    """One line for the transcript: which tools the model had to work with."""
+    names = registry.names()
+    if not names:
+        return "no tools were offered"
+    return f"{len(names)} tools: " + ", ".join(names)
+
+
+def registry_with_drawing(base: ToolRegistry | None = None) -> ToolRegistry:
+    """The registry a chat request uses: the caller's own tools plus the drawing bridge.
+
+    The drawing tools are the reason the chat needed tools at all - a person asks for
+    something drawn and the answer is a model saying it cannot draw. They come from the
+    drawing server's own table and dispatch through its own handler, so the chat path runs
+    exactly the code the MCP surface runs rather than a copy of it.
+
+    A drawing tool that changes a document stays approval-gated: the chat surface has no
+    approval step yet, so such a tool refuses in words and the model can say why. Read-only
+    ones run.
+    """
+    from ..drawing import call_drawing_tool, drawing_tool_table
+
+    registry = base or ToolRegistry()
+    have = set(registry.names())
+    for spec in drawing_tool_table():
+        name = str(spec.get("name") or "")
+        if not name or name in have:
+            continue
+        schema = spec.get("inputSchema") or {"type": "object", "properties": {}}
+        # A tool whose name says it writes, deletes, saves or creates changes the document;
+        # everything else reads it. This is a naming rule on the drawing server's own verbs,
+        # and a tool it adds later is gated until it is looked at rather than the reverse.
+        writes = any(word in name for word in ("write", "create", "delete", "save", "apply",
+                                               "insert", "place", "update", "set_", "move"))
+        registry.register(ToolSpec(name=name,
+                                   handler=(lambda n: lambda **kw: call_drawing_tool(n, kw))(name),
+                                   permission="write" if writes else "read",
+                                   requires_approval=writes,
+                                   description=str(spec.get("description") or name)[:400],
+                                   input_schema=schema))
+    return registry
+
+def registry_with_autodesk(base: ToolRegistry | None = None) -> ToolRegistry:
+    """The Autodesk program's forty tools, on the same registry the chat already uses.
+
+    Until this existed, nothing in the application could call the Autodesk program: the module
+    carried a typed surface of forty functions, a dispatch and a confirmation gate, and no
+    registry anywhere contained one of them. The only consumer was the Core page, which imports
+    two of the program's modules directly.
+
+    The classification is the program's own, not a guess from the tool's name: gate.AUTODESK_TOOLS
+    maps every tool to "mutate" or "read", built from the program's own audit table, and a test
+    there fails if a tool is added without it. A mutating tool is approval-gated here, which
+    means it refuses in words on the chat surface until the chat has a way to answer a question -
+    the same behaviour the drawing write tools already have.
+    """
+    from ..programs.autodesk import gate
+
+    registry = base or ToolRegistry()
+    have = set(registry.names())
+    kinds = gate.AUTODESK_TOOLS
+    for spec in gate.tool_table():
+        name = str(spec.get("name") or "")
+        if not name or name in have:
+            continue
+        mutates = kinds.get(name, "mutate") == "mutate"
+        registry.register(ToolSpec(
+            name=name,
+            handler=(lambda n: lambda **kw: gate.dispatch(n, kw))(name),
+            permission="write" if mutates else "read",
+            requires_approval=mutates,
+            description=str(spec.get("description") or name)[:400],
+            input_schema=spec.get("inputSchema") or {"type": "object", "properties": {}},
+        ))
+    return registry

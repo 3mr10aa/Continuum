@@ -1,5 +1,5 @@
 """The /v1 surface: loopback only, bearer token, session.json, no key ever leaves the store."""
-import json, sys, tempfile, threading, unittest
+import json, sys, tempfile, threading, time, unittest
 import http.client
 from pathlib import Path
 
@@ -13,9 +13,18 @@ PROVIDERS = Path(__file__).resolve().parents[1] / "continuum_mcp" / "data" / "pr
 
 class FakeCaller:
     def __init__(self): self.seen = []
-    def call(self, *, provider, base_url, model, messages, purpose="", keyless=False, api_key=None):
+    def call(self, *, provider, base_url, model, messages, purpose="", keyless=False, api_key=None, max_tokens=None):
         self.seen.append({"provider": provider, "model": model, "messages": messages})
-        return {"provider": provider, "model": model, "status": 200, "text": f"answer from {model}",
+        prompt = messages[-1].get("content") if messages else ""
+        text = f"answer from {model}"
+        # The judge's contract is enforced now: a reply that is not the JSON verdict is asked
+        # again and then reported as a judge failure, so a stand-in that only ever answers prose
+        # would leave every run without a verdict. It answers in labels, as the real one must.
+        if isinstance(prompt, str) and "Decide which one wins" in prompt:
+            labels = [line[4:].strip() for line in prompt.splitlines() if line.startswith("### ")]
+            text = json.dumps({"winner": labels[0] if labels else "", "reasons": "stand-in verdict",
+                               "ranking": labels})
+        return {"provider": provider, "model": model, "status": 200, "text": text,
                 "usage": {"prompt_tokens": 3, "completion_tokens": 4, "total_tokens": 7}}
 
 class FakeClarifier:
@@ -92,37 +101,79 @@ class ApiTests(unittest.TestCase):
 
     def test_run_approve_cycle_through_http(self):
         models = [{"name": n, "provider": "p", "base_url": "http://x", "model": f"m-{n}"} for n in ("a", "b", "c")]
-        code, raw = self.req("POST", "/v1/runs", {"request": "draw a wall", "models": models, "arena": True})
+        # A panel run is automation and needs the grant; the arena runs by default (his decision,
+        # and Panel.run records the skip). Both halves are asserted so neither can drift.
+        code, raw = self.req("POST", "/v1/runs", {"request": "draw a wall", "models": models})
         self.assertEqual(code, 403)
         self.assertEqual(json.loads(raw)["error"]["code"], "permission_denied")
-        self.gate.grant("automation.model_call", user_words="automatic")
         code, raw = self.req("POST", "/v1/runs", {"request": "draw a wall", "models": models, "arena": True})
         payload = json.loads(raw)
-        self.assertEqual(code, 200)
+        self.assertEqual(code, 200, raw)
         run = payload["run"]
         self.assertEqual(run["status"], "awaiting_approval")
         self.assertIsNone(run["arena"]["executed"])
         self.assertTrue(all(m["started_at"] and m["finished_at"] and m["artifact_path"] == "" for m in run["models"]))
+        # The press is the approval: no setting, and it executes once.
         code, raw = self.req("POST", f"/v1/runs/{run['run_id']}/approve", {})
-        self.assertEqual(code, 403)
-        self.gate.set_automation(automatic=True, surface="settings")
-        code, raw = self.req("POST", f"/v1/runs/{run['run_id']}/approve", {})
-        self.assertEqual(code, 200)
+        self.assertEqual(code, 200, raw)
         self.assertEqual(json.loads(raw)["run"]["status"], "executed")
+        code, raw = self.req("POST", f"/v1/runs/{run['run_id']}/approve", {})
+        self.assertEqual(code, 409, raw)
         code, raw = self.req("GET", f"/v1/runs/{run['run_id']}")
         self.assertEqual(json.loads(raw)["run"]["decision"], f"executed {run['arena']['judge']['winner']}")
         code, raw = self.req("GET", "/v1/log")
         rows = [json.loads(line) for line in raw.strip().splitlines()]
         self.assertTrue(any(r.get("event") == "permission_denied" for r in rows))
+        self.assertTrue(any(r.get("event") == "run_approval_recorded" for r in rows))
         self.assertTrue(any(r.get("event") == "run_approved" for r in rows))
 
     def test_bad_panel_size_and_unknown_run(self):
+        # The rule changed by decision, in e450536 "Arena: accept four models, not only
+        # three or five": the arena takes one to ten models now (arena.py:149), so the
+        # two-model body this test used to refuse is legal and the refusal lives at the
+        # edges. The second half of the test - an unknown run is a 404 - is unchanged.
         self.gate.grant("automation.model_call", user_words="automatic")
-        models = [{"name": n, "provider": "p", "base_url": "http://x", "model": n} for n in ("a", "b")]
-        code, raw = self.req("POST", "/v1/runs", {"request": "x", "models": models, "arena": True})
+        two = [{"name": n, "provider": "p", "base_url": "http://x", "model": n} for n in ("a", "b")]
+        code, raw = self.req("POST", "/v1/runs", {"request": "x", "models": two, "arena": True})
+        self.assertNotEqual((code, json.loads(raw).get("error", {}).get("code")), (400, "bad_panel_size"),
+                            "two models are legal since e450536")
+        eleven = [{"name": f"m{i}", "provider": "p", "base_url": "http://x", "model": f"m{i}"}
+                  for i in range(11)]
+        code, raw = self.req("POST", "/v1/runs", {"request": "x", "models": eleven, "arena": True})
         self.assertEqual((code, json.loads(raw)["error"]["code"]), (400, "bad_panel_size"))
         code, raw = self.req("GET", "/v1/runs/nope")
         self.assertEqual((code, json.loads(raw)["error"]["code"]), (404, "not_found"))
+
+    def test_eight_models_through_the_http_surface(self):
+        """The count Amr asked for, over the endpoint the shell actually calls.
+
+        Eight models used to be refused before any call was made; the proof here is the
+        response itself - eight result rows, seventeen calls, and a label map with eight
+        answers, which is the number the judge reads.
+        """
+        self.gate.grant("automation.model_call", user_words="automatic")
+        models = [{"name": f"m{i}", "provider": "p", "base_url": "http://x", "model": f"m{i}"}
+                  for i in range(1, 9)]
+        code, raw = self.req("POST", "/v1/runs", {"request": "draw a wall", "models": models, "arena": True})
+        payload = json.loads(raw)
+        self.assertEqual(code, 200, raw[:400])
+        run = payload["run"]
+        self.assertEqual(len(run["models"]), 8)
+        self.assertEqual(run["arena"]["calls"], 17)
+        self.assertEqual(len(run["arena"]["label_maps"]["answers"]), 8)
+        self.assertEqual(len(run["table"]), 8)
+        self.assertEqual(run["status"], "awaiting_approval")
+
+    def test_a_panel_of_one_or_nine_is_refused_over_http(self):
+        """The surface the shell calls: eight is the ceiling and one is not a comparison."""
+        self.gate.grant("automation.model_call", user_words="automatic")
+        for count in (1, 9):
+            models = [{"name": f"m{i}", "provider": "p", "base_url": "http://x", "model": f"m{i}"}
+                      for i in range(count)]
+            code, raw = self.req("POST", "/v1/runs", {"request": "x", "models": models, "arena": True})
+            self.assertEqual((code, json.loads(raw)["error"]["code"]), (400, "bad_panel_size"),
+                             f"{count} models must be refused with bad_panel_size")
+            self.assertIn("between 2 and 8 models", json.loads(raw)["error"]["message"])
 
     def test_chat_streams_sse_events(self):
         self.gate.grant("automation.model_call", user_words="automatic")
@@ -135,3 +186,35 @@ class ApiTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BodyCapTests(ApiTests):
+    def test_bad_panel_size_and_unknown_run(self):
+        self.skipTest("covered by ApiTests; this class only adds the body-cap cases")
+
+    def test_a_body_over_the_cap_is_refused_before_it_is_read(self):
+        """The read used to take whatever Content-Length said, with no ceiling.
+
+        The request carries a Content-Length over MAX_BODY_BYTES and no body: if the
+        engine reads first and checks later, this call would block until the timeout.
+        A 413 that comes back at once is the proof the read never happened.
+        """
+        import continuum_mcp.http_api as api
+
+        conn = http.client.HTTPConnection("127.0.0.1", self.info["port"], timeout=5)
+        conn.putrequest("POST", "/v1/chat")
+        conn.putheader("Authorization", f"Bearer {self.token}")
+        conn.putheader("Content-Type", "application/json")
+        conn.putheader("Content-Length", str(api.MAX_BODY_BYTES + 1))
+        conn.endheaders()
+        started = time.time()
+        r = conn.getresponse()
+        body = json.loads(r.read().decode())
+        conn.close()
+        self.assertEqual(r.status, 413)
+        self.assertEqual(body["error"]["code"], "request_too_large")
+        self.assertLess(time.time() - started, 2.0)
+
+    def test_a_body_under_the_cap_still_goes_through(self):
+        code, raw = self.req("POST", "/v1/chat", {"message": "ping"})
+        self.assertEqual(code, 200)

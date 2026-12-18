@@ -12,7 +12,7 @@ from .adapters import PRODUCTS, resolve_engine
 from .aps import APS
 from .protocol import MCPServer, ToolError
 
-__version__ = "0.3.0"
+from . import __version__  # one source: tools/version.txt
 mcp = MCPServer("autodesk-unified", __version__)
 _aps: APS | None = None
 
@@ -160,7 +160,9 @@ def autocad_run_script(dwg_path: str, script: str, out_path: str, year=None):
         "result": {"verb": "put", "url": a.signed_url(bucket, f"{run.id}/out.dwg", "readwrite")}})["id"])
     if st["status"] != "success":
         lessons.record("autocad:script", f"{st['status']}: {st.get('reportTail', '')[-1500:]}", product="autocad")
-        raise ToolError(f"workitem {st['status']}")
+        raise ToolError(
+            f"the design automation workitem ended {st['status']}: "
+            f"{(st.get('reportTail') or '').strip()[-300:] or 'the service returned no report'}")
     Path(out_path).write_bytes(a.download(bucket, f"{run.id}/out.dwg"))
     return {"run": run.id, "saved": out_path}
 
@@ -334,7 +336,8 @@ def local_command(command: str):
 @mcp.tool("local_open", "Open an existing .dwg/.dxf READ-ONLY in live AutoCAD/Civil 3D.", {"path": S}, ["path"])
 def local_open(path: str):
     if Path(path).suffix.lower() not in (".dwg", ".dxf"):
-        raise ToolError("only .dwg/.dxf")
+        raise ToolError(
+            f"this opens .dwg and .dxf only; {Path(path).suffix or 'the path has no extension'} was given")
     return _local.call("/open", {"path": path})
 
 

@@ -1,0 +1,481 @@
+﻿<#
+  Continuum update check and apply.
+
+  Order of work, and why it is this order:
+    1. GET the release feed (latest.json) from this project's own releases.
+    2. GET the feed's signature (latest.json.sig) and verify it against the public key
+       written below. The signature covers the feed's exact bytes, so the version, the
+       download address and the SHA-256 that follow are the publisher's, not a stranger's.
+       A feed that does not verify is refused, and nothing is downloaded from it.
+    3. Compare that version with the installed one in version.txt.
+    4. When it is newer: download the installer, check its size and SHA-256 against the
+       signed feed, then run it silently and wait for it to finish.
+
+  Exit codes: 0 = nothing to do, 10 = an update was found (and applied with -Apply),
+              2 = an error, with the reason printed and logged.
+
+  -Check       look and report; download nothing.
+  -Apply       look, and if there is a newer version, install it.
+  -VerifyOnly  verify one manifest against one signature file and stop. The build uses
+               this to prove the signing key and this verifier agree.
+  -Force       ignore the six-hour throttle between checks.
+  -Quiet       progress goes to the log only.
+#>
+[CmdletBinding()]
+param(
+  [string]$AppDir = '',
+  [switch]$Check,
+  [switch]$Apply,
+  [switch]$VerifyOnly,
+  [string]$Manifest = '',
+  [string]$Signature = '',
+  [string]$ManifestFile = '',
+  [switch]$Force,
+  [switch]$Quiet,
+  # Empty by default, and resolved from the release list below. GitHub's /releases/latest/
+  # excludes prereleases by definition, and every build this project cuts is a prerelease, so
+  # a default pointing there made the check report "up to date" while a newer build existed -
+  # it never saw the release it should have compared against. -Feed still overrides, which is
+  # what the proof steps and any by-hand run use.
+  [string]$Feed = '',
+  [int]$Timeout = 900
+)
+
+$ErrorActionPreference = 'Stop'
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch { }
+
+# The setup replaces this folder's scripts, and it cannot delete a script that is still open.
+# So an update that is going to apply re-runs itself from a copy in the temp folder and lets
+# the copy do the work: by the time the setup writes to the folder, nothing there is open.
+# Arabic, written as UTF-8 bytes whatever the console code page is. Windows PowerShell 5.1
+# writes its host output in the console's OEM code page, so an Arabic sentence sent through
+# Write-Host reaches a pipe as question marks. The window reads these bytes as UTF-8.
+function Write-Utf8([string]$text) {
+  try {
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($text + "`r`n")
+    $stream = [Console]::OpenStandardOutput()
+    $stream.Write($bytes, 0, $bytes.Length)
+    $stream.Flush()
+  } catch {
+    Write-Host $text
+  }
+}
+
+if ($Apply -and -not $env:CONTINUUM_UPDATER_COPY) {
+  $tmpSelf = Join-Path $env:TEMP ("continuum-update-{0}.ps1" -f ([guid]::NewGuid().ToString('N')))
+  $argv = @()
+  foreach ($name in $PSBoundParameters.Keys) {
+    $value = $PSBoundParameters[$name]
+    if ($value -is [System.Management.Automation.SwitchParameter]) {
+      if ($value.IsPresent) { $argv += "-$name" }
+    } else {
+      $argv += "-$name"
+      $argv += [string]$value
+    }
+  }
+  $innerCode = 2
+  try {
+    Copy-Item $PSCommandPath $tmpSelf -Force
+    $env:CONTINUUM_UPDATER_COPY = '1'
+    $inner = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    & $inner -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $tmpSelf @argv
+    $innerCode = $LASTEXITCODE
+  } catch {
+    Write-Host "update: error $($_.Exception.Message)"
+    Write-Utf8 'التحديث ما اتمش، والنسخة اللي عندك شغالة زي ما هي.'
+  } finally {
+    Remove-Item Env:CONTINUUM_UPDATER_COPY -ErrorAction SilentlyContinue
+    Remove-Item $tmpSelf -Force -ErrorAction SilentlyContinue
+  }
+  exit $innerCode
+}
+
+# The public half of the update signing key. The private half is a repository secret and
+# exists only inside the build that signs latest.json. RSA-2048, PKCS#1 v1.5, SHA-256.
+$UpdatePublicModulus = 'B417793BE0D16331BF0E992DEA452A33D12505532A786EE8DD94466A757B7BA3990465BE8743FB63482FA7C326D6787AED6825F33DC615C0CE4B93CDB2A52934E2A6079D83763FF8291CCC790C1579BD7ED482F2555444D5A1517D6B115A78B1215E7E4BA11D7501EEF0771BE8A85A7296D2FD4A18D169E88B90B3BBEBDC37AAEB3B96E26E8BFEE2D785FD595BB409E66F86D902CEE212F36AE7AC5339BDD0F5346C46398AD9C12A59160262130DB97271771669BD697DB2940F77952E606790E77499ACF408E55F114A49DABB7FFBCA421B27FD46438BD4C48A1804CB39214E4709786874A60252F44F1EF4EEF4D8B91AAED0BC0917BDE87C92D76A8CB7C21D'
+$UpdatePublicExponent = '010001'
+
+$Script:LogFile = $null
+$Script:Quiet = [bool]$Quiet
+
+function Write-Note([string]$text) {
+  if (-not $Script:Quiet) { Write-Host $text }
+  if ($Script:LogFile) {
+    try { Add-Content -Path $Script:LogFile -Value ("{0}  {1}" -f (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'), $text) -Encoding utf8 } catch { }
+  }
+}
+
+function Set-LogFile([string]$dir) {
+  if (-not $dir) { return }
+  $logDir = Join-Path $dir 'data'
+  try {
+    if (-not (Test-Path $logDir)) { New-Item -ItemType Directory -Force -Path $logDir | Out-Null }
+    $Script:LogFile = Join-Path $logDir 'update.log'
+  } catch {
+    $Script:LogFile = Join-Path $env:TEMP 'continuum-update.log'
+  }
+}
+
+# Every process whose executable sits inside the app folder, and nothing else. A python.exe
+# installed anywhere else on this machine belongs to the person, not to this app, and is
+# never returned here: the update must not end someone else's work.
+function Get-RunningApp([string]$dir) {
+  $root = $dir.TrimEnd('\') + '\'
+  # {app}\updates holds the downloaded installers, and a setup running from there is the one
+  # that will do the work - not a copy of the app to close.
+  $updates = Join-Path $dir 'updates'
+  $found = @()
+  foreach ($proc in @(Get-Process -ErrorAction SilentlyContinue)) {
+    if ($proc.Id -eq $PID) { continue }
+    $path = $null
+    try { $path = $proc.Path } catch { $path = $null }
+    if (-not $path) { continue }
+    if (-not $path.StartsWith($root, 'OrdinalIgnoreCase')) { continue }
+    if ($path.StartsWith($updates, 'OrdinalIgnoreCase')) { continue }
+    $found += $proc
+  }
+  return $found
+}
+
+# Closes the running app politely first (the same request the window's close button makes),
+# waits, and only then ends what is left. Returns what it closed, so the caller knows
+# whether the app has to be opened again afterwards.
+function Close-RunningApp([string]$dir) {
+  $running = @(Get-RunningApp $dir)
+  if ($running.Count -eq 0) { return @() }
+  Write-Note ("update: {0} process(es) of the old version are running: {1}" -f $running.Count, (($running | ForEach-Object { "$($_.ProcessName) ($($_.Id))" }) -join ', '))
+  foreach ($proc in $running) {
+    try { if ($proc.MainWindowHandle -ne 0) { $null = $proc.CloseMainWindow() } } catch { }
+  }
+  $deadline = (Get-Date).AddSeconds(15)
+  while ((Get-Date) -lt $deadline -and @(Get-RunningApp $dir).Count -gt 0) { Start-Sleep -Milliseconds 500 }
+  foreach ($proc in @(Get-RunningApp $dir)) {
+    Write-Note ("update: {0} ({1}) did not close by itself, so it is being ended" -f $proc.ProcessName, $proc.Id)
+    try { Stop-Process -Id $proc.Id -Force -ErrorAction Stop } catch { Write-Note "update: could not end $($proc.Id): $($_.Exception.Message)" }
+  }
+  $deadline = (Get-Date).AddSeconds(15)
+  while ((Get-Date) -lt $deadline -and @(Get-RunningApp $dir).Count -gt 0) { Start-Sleep -Milliseconds 500 }
+  $left = @(Get-RunningApp $dir)
+  if ($left.Count -gt 0) {
+    throw ("the old version is still running ({0}), so its files cannot be replaced" -f (($left | ForEach-Object { "$($_.ProcessName) ($($_.Id))" }) -join ', '))
+  }
+  Write-Note 'update: the old version is closed, so the setup can replace its files'
+  return $running
+}
+
+# The one sentence a person reads when an update does not happen. Arabic, no English, no
+# file path: the log is where the detail lives, and the window is not a terminal.
+function Get-PlainReason([string]$msg) {
+  if ($msg -match 'still running') { return 'البرنامج القديم ما قفلش، فالمسطّب ما قدرش يستبدل ملفاته.' }
+  if ($msg -match 'exit 5|cancelled') { return 'المسطّب وقف قبل ما يكتب أي ملف.' }
+  if ($msg -match 'signature') { return 'توقيع التحديث مش صحيح، فما اتحمّلش أي حاجة.' }
+  if ($msg -match 'sha256|size mismatch') { return 'الملف اللي اتحمّل مش مطابق للتوقيع، فاترفض.' }
+  if ($msg -match 'could not fetch|404|proxy|network') { return 'ما قدرناش نوصل لسيرفر التحديث.' }
+  if ($msg -match 'did not finish within') { return 'التحديث خد وقت أطول من المسموح.' }
+  return 'حصل خطأ والتحديث ما كمّلش.'
+}
+
+function Convert-HexToBytes([string]$hex) {
+  $h = ($hex -replace '[^0-9a-fA-F]', '')
+  if ($h.Length -eq 0 -or ($h.Length % 2) -ne 0) { throw "not a hex string of whole bytes" }
+  $bytes = New-Object byte[] ($h.Length / 2)
+  for ($i = 0; $i -lt $bytes.Length; $i++) {
+    $bytes[$i] = [Convert]::ToByte($h.Substring($i * 2, 2), 16)
+  }
+  return $bytes
+}
+
+# True only when $Data's exact bytes were signed by the holder of the private key.
+# VerifyHash with the SHA-256 OID is the oldest RSA verify path in .NET, which is why it
+# is the one used: it behaves the same on Windows PowerShell 5.1 as on PowerShell 7.
+function Test-FeedSignature {
+  param([byte[]]$Data, [byte[]]$Signature)
+  $rsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider
+  $rsa.PersistKeyInCsp = $false
+  try {
+    $p = New-Object System.Security.Cryptography.RSAParameters
+    $p.Modulus = Convert-HexToBytes $UpdatePublicModulus
+    $p.Exponent = Convert-HexToBytes $UpdatePublicExponent
+    $rsa.ImportParameters($p)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try { $hash = $sha.ComputeHash($Data) } finally { $sha.Dispose() }
+    $oid = [System.Security.Cryptography.CryptoConfig]::MapNameToOID('SHA256')
+    return $rsa.VerifyHash($hash, $oid, $Signature)
+  } finally {
+    $rsa.Dispose()
+  }
+}
+
+# One URL, as bytes. WebClient and not HttpClient: Windows PowerShell 5.1 does not load
+# System.Net.Http by itself, so an HttpClient there fails with "cannot find type" on the
+# first machine that is not a build server - which is exactly the machine this runs on.
+function Get-RemoteBytes([string]$url, [int]$seconds) {
+  $wc = New-Object System.Net.WebClient
+  $wc.Headers['User-Agent'] = 'continuum-update'
+  try {
+    $task = $wc.DownloadDataTaskAsync($url)
+    if (-not $task.Wait($seconds * 1000)) { throw "no answer from $url within $seconds seconds" }
+    return $task.Result
+  } catch {
+    $inner = $_.Exception
+    while ($inner -and $inner.InnerException) { $inner = $inner.InnerException }
+    throw "could not fetch ${url}: $($inner.Message)"
+  } finally {
+    $wc.Dispose()
+  }
+}
+
+# One file, then a refusal unless the SHA-256 and the size match what the signed feed said.
+# Written as .part and renamed only after both checks pass, so a cut-off download can never
+# be left behind looking like an installer.
+function Save-RemoteFile([string]$url, [string]$dest, [string]$sha256, [long]$bytes) {
+  $part = "${dest}.part"
+  if (Test-Path $part) { Remove-Item $part -Force -ErrorAction SilentlyContinue }
+  $wc = New-Object System.Net.WebClient
+  $wc.Headers['User-Agent'] = 'continuum-update'
+  try {
+    Write-Note ("update: fetching {0} ({1} MB)" -f $url, [math]::Round($bytes / 1MB, 1))
+    $task = $wc.DownloadFileTaskAsync($url, $part)
+    if (-not $task.Wait(900000)) { throw "the download did not finish in 15 minutes" }
+  } catch {
+    $inner = $_.Exception
+    while ($inner -and $inner.InnerException) { $inner = $inner.InnerException }
+    Remove-Item $part -Force -ErrorAction SilentlyContinue
+    throw "could not download ${url}: $($inner.Message)"
+  } finally {
+    $wc.Dispose()
+  }
+  $got = (Get-FileHash -Path $part -Algorithm SHA256).Hash.ToLower()
+  $len = (Get-Item $part).Length
+  if ($bytes -gt 0 -and $len -ne $bytes) {
+    Remove-Item $part -Force -ErrorAction SilentlyContinue
+    throw ("size mismatch: the feed says {0} bytes, the download is {1}" -f $bytes, $len)
+  }
+  if ($got -ne $sha256) {
+    Remove-Item $part -Force -ErrorAction SilentlyContinue
+    throw ("sha256 mismatch: the feed says {0}, the download is {1}" -f $sha256, $got)
+  }
+  Move-Item -Force $part $dest
+  return $dest
+}
+
+function Get-Version([string]$text) {
+  $m = [regex]::Match($text, '\d+\.\d+(\.\d+)?')
+  if (-not $m.Success) { throw "no version number in '$text'" }
+  return [version]$m.Value
+}
+
+function Get-InstalledVersion([string]$dir) {
+  $f = Join-Path $dir 'version.txt'
+  if (-not (Test-Path $f)) { return [version]'0.0.0' }
+  return Get-Version ((Get-Content $f -Raw).Trim())
+}
+
+# The feed to read, found from the release list rather than from /releases/latest/.
+#
+# The list carries every release, prereleases included; /releases/latest/ carries only stable
+# ones. This project ships prereleases, so the second URL answered with nothing to compare
+# against and the check called the installed build current. The newest non-draft release wins,
+# by its tag as a version, and the feed is that release's own latest.json asset. Nothing about
+# trust moves: the feed is still verified against the key inside the app before anything is
+# downloaded, so a feed from anywhere else still fails.
+function Resolve-FeedUrl {
+  $api = 'https://api.github.com/repos/3mr10aa/Continuum/releases?per_page=40'
+  $headers = @{ 'User-Agent' = 'Continuum-update'; 'Accept' = 'application/vnd.github+json' }
+  $rels = $null
+  try {
+    $rels = Invoke-RestMethod -Uri $api -Headers $headers -TimeoutSec 30
+  } catch {
+    Write-Note ("update: could not read the release list ({0}); falling back to the latest stable feed" -f $_.Exception.Message)
+    return 'https://github.com/3mr10aa/Continuum/releases/latest/download/latest.json'
+  }
+  # Which channel this copy is on. A stable build is offered stable releases only: a
+  # prerelease exists to be proved before anyone is offered it, and the moment a stable copy
+  # could see a prerelease feed that promise is worth nothing. A build whose own version
+  # carries a prerelease marker is on the other channel and sees them.
+  $running = ''
+  try {
+    $vt = Join-Path $AppDir 'version.txt'
+    if (Test-Path $vt) { $running = (Get-Content $vt -Raw).Trim() }
+  } catch { $running = '' }
+  $allowPrerelease = ($running -match '-')
+  $best = $null
+  $bestVersion = $null
+  $newest = $null
+  $newestVersion = $null
+  foreach ($rel in @($rels)) {
+    if ($rel.draft) { continue }
+    if ($rel.prerelease -and -not $allowPrerelease) { continue }
+    if ($rel.tag_name -notmatch '^v(\d+)\.(\d+)\.(\d+)$') { continue }
+    $v = [version]$rel.tag_name.Substring(1)
+    if ($null -eq $newestVersion -or $v -gt $newestVersion) { $newestVersion = $v; $newest = $rel }
+    # A release is only usable if it carries the signed feed: the exe alone cannot be found or
+    # verified by an updater that starts from the feed.
+    if (-not (@($rel.assets) | Where-Object { $_.name -eq 'latest.json' })) { continue }
+    if ($null -eq $bestVersion -or $v -gt $bestVersion) { $bestVersion = $v; $best = $rel }
+  }
+  if (-not $best) {
+    Write-Note 'update: no release carries a signed feed; falling back to the latest stable feed'
+    return 'https://github.com/3mr10aa/Continuum/releases/latest/download/latest.json'
+  }
+  if ($newest -and $newestVersion -gt $bestVersion) {
+    # Said out loud rather than swallowed: a newer build exists and cannot be installed from
+    # here because its release carries no feed. Reporting "up to date" in that case is the one
+    # thing this check must never do.
+    Write-Note ("update: a newer release exists, {0}, but it carries no latest.json, so it cannot be installed automatically" -f $newest.tag_name)
+  }
+  $asset = @($best.assets) | Where-Object { $_.name -eq 'latest.json' } | Select-Object -First 1
+  Write-Note ("update: newest release with a feed is {0}{1}" -f $best.tag_name, $(if ($best.prerelease) { ' (prerelease)' } else { '' }))
+  return $asset.browser_download_url
+}
+
+function Read-Feed([byte[]]$bytes) {
+  $text = [System.Text.Encoding]::UTF8.GetString($bytes)
+  try { return ($text | ConvertFrom-Json) } catch { throw "the feed is not JSON: $($_.Exception.Message)" }
+}
+
+# ---- verify-only: the build's proof that the key and this verifier agree ---------------
+if ($VerifyOnly) {
+  if (-not $Manifest -or -not $Signature) { throw '-VerifyOnly needs -Manifest and -Signature' }
+  $data = [System.IO.File]::ReadAllBytes((Resolve-Path $Manifest).Path)
+  $sigText = (Get-Content $Signature -Raw).Trim()
+  $sig = [Convert]::FromBase64String($sigText)
+  if (Test-FeedSignature -Data $data -Signature $sig) {
+    Write-Host 'verify: signature valid'
+    exit 0
+  }
+  Write-Host 'verify: signature INVALID'
+  exit 2
+}
+
+if (-not $AppDir) { $AppDir = Split-Path -Parent $MyInvocation.MyCommand.Path }
+if (-not (Test-Path $AppDir)) { throw "the app folder does not exist: $AppDir" }
+Set-LogFile $AppDir
+
+$installed = Get-InstalledVersion $AppDir
+Write-Note "update: installed $installed"
+
+# Six hours between checks. A launch is not an excuse to ask GitHub a question, and an
+# update found now will still be there in an hour.
+$stateFile = Join-Path (Join-Path $AppDir 'data') 'update-state.json'
+if (-not $Force) {
+  if (Test-Path $stateFile) {
+    try {
+      $state = Get-Content $stateFile -Raw | ConvertFrom-Json
+      $last = [long]$state.last_check
+      $age = [int]([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $last)
+      if ($age -ge 0 -and $age -lt 21600) {
+        Write-Note ("update: checked {0} minutes ago, not asking again (use -Force)" -f [int]($age / 60))
+        Write-Note 'update: result up-to-date'
+        exit 0
+      }
+    } catch { }
+  }
+}
+
+try {
+  if ($ManifestFile) {
+    # A local manifest and its .sig, for the build's own tests of the failure paths. The
+    # signature is still required, so this is not a way in: it only moves where the bytes
+    # are read from.
+    Write-Note "update: manifest $ManifestFile (local)"
+    $feedBytes = [System.IO.File]::ReadAllBytes((Resolve-Path $ManifestFile).Path)
+    $sigBytes = [System.IO.File]::ReadAllBytes((Resolve-Path "${ManifestFile}.sig").Path)
+  } else {
+    if (-not $Feed) { $Feed = Resolve-FeedUrl }
+    Write-Note "update: feed $Feed"
+    $feedBytes = Get-RemoteBytes $Feed 20
+    $sigUrl = "${Feed}.sig"
+    $sigBytes = Get-RemoteBytes $sigUrl 20
+  }
+  $sigText = ([System.Text.Encoding]::ASCII.GetString($sigBytes)).Trim()
+  $sig = [Convert]::FromBase64String($sigText)
+  if (-not (Test-FeedSignature -Data $feedBytes -Signature $sig)) {
+    throw 'the feed failed its signature check - it is not from this project, and nothing was downloaded from it'
+  }
+  Write-Note 'update: signature verified (RSA-2048/SHA-256)'
+
+  $doc = Read-Feed $feedBytes
+  $latestText = [string]$doc.version
+  $latest = Get-Version $latestText
+  Write-Note "update: latest $latest"
+
+  $plat = $doc.platforms.'windows-x86_64'
+  if (-not $plat) { throw 'the feed carries no windows-x86_64 entry' }
+  $url = [string]$plat.url
+  $sha = ([string]$plat.sha256).ToLower()
+  $size = [long]$plat.size
+  $allowed = 'https://github.com/3mr10aa/Continuum/releases/download/'
+  if (-not $url.StartsWith($allowed)) { throw "the feed points at $url, which is not this project's releases" }
+  if ($sha -notmatch '^[0-9a-f]{64}$') { throw "the feed's sha256 is not a sha256: $sha" }
+
+  # A check happened and was answered; remember it whatever the answer was.
+  try {
+    $dir = Join-Path $AppDir 'data'
+    if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    @{ last_check = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); latest = $latestText } | ConvertTo-Json |
+      Set-Content -Path $stateFile -Encoding utf8
+  } catch { }
+
+  if ($latest -le $installed) {
+    Write-Note 'update: result up-to-date'
+    exit 0
+  }
+
+  Write-Note "update: result update-available $latest"
+  if (-not $Apply) { exit 10 }
+
+  $updatesDir = Join-Path $AppDir 'updates'
+  if (-not (Test-Path $updatesDir)) { New-Item -ItemType Directory -Force -Path $updatesDir | Out-Null }
+  $setup = Join-Path $updatesDir ("Continuum-Setup-{0}.exe" -f $latestText)
+  Write-Note "update: downloading $url"
+  Save-RemoteFile $url $setup $sha $size | Out-Null
+  Write-Note ("update: downloaded {0} ({1} bytes, sha256 ok)" -f $setup, (Get-Item $setup).Length)
+
+  $setupLog = Join-Path $updatesDir ("setup-{0}.log" -f $latestText)
+
+  # The app may be open while its own update arrives: whoever asked for the update is looking
+  # at the window. Windows will not replace a file that is running, and asking Windows' own
+  # Restart Manager to close the engine fails (it is a console program with no window), so
+  # the update closes the app itself before the setup runs.
+  $wasOpen = @(Close-RunningApp $AppDir)
+
+  # /RELAUNCH=1 tells the setup the app was open: it opens it again when it is done, silently,
+  # on the new version. The setup does that itself, so the window comes back even when the
+  # updater that ran was an older one that knows nothing about any of this.
+  $setupArgs = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS', "/LOG=$setupLog")
+  if ($wasOpen.Count -gt 0) { $setupArgs += '/RELAUNCH=1' }
+
+  Write-Note "update: applying $setup"
+  $p = Start-Process -FilePath $setup -PassThru -ArgumentList $setupArgs
+  if (-not $p.WaitForExit($Timeout * 1000)) {
+    throw "the installer did not finish within $Timeout seconds; see $setupLog"
+  }
+  if ($p.ExitCode -ne 0) {
+    # Inno's own log names the file or step that stopped it; a few lines of it here are worth
+    # more than an exit number nobody can act on.
+    foreach ($line in @(Get-Content $setupLog -Tail 12 -ErrorAction SilentlyContinue)) { Write-Note "update: setup log: $line" }
+    throw "the installer exited with $($p.ExitCode); see $setupLog"
+  }
+
+  $now = Get-InstalledVersion $AppDir
+  if ($now -ne $latest) {
+    throw "the installer finished but version.txt says $now, not $latest; see $setupLog"
+  }
+  Remove-Item $setup -Force -ErrorAction SilentlyContinue
+  Write-Note "update: applied $now"
+
+  # The setup opened the app again on the new version because it was open when the update
+  # began; nothing to start here.
+  if ($wasOpen.Count -gt 0) {
+    Write-Note 'update: the app was open, so the setup opens it again on the new version'
+  }
+  exit 10
+}
+catch {
+  Write-Note "update: error $($_.Exception.Message)"
+  # Last line, so it is the one left in front of the person: Arabic, no path, and written as
+  # UTF-8 so it survives the pipe to the window.
+  Write-Utf8 ("التحديث ما اتمش: {0} النسخة اللي عندك شغالة زي ما هي، والتفاصيل محفوظة في سجل التحديث جوه مجلد البرنامج." -f (Get-PlainReason $_.Exception.Message))
+  exit 2
+}

@@ -1,0 +1,112 @@
+# One job: build the Windows exe that ships, and hand it back.
+#
+# The crate lives in shell-slint/, so the build runs there and the artifact is
+# shell-slint/target/release/continuum-ui.exe. The older crate in shell/ is kept in the
+# repository but is no longer built here or anywhere in the release path.
+#
+# The build is deliberately the same shape as the release build in build-windows.yml: the
+# MSVC default dynamic C runtime, with the three CRT DLLs shipped beside the exe by the
+# installer. This workflow therefore does not assert static linking (an earlier version of
+# it did, against the crate that is no longer shipped); what it asserts instead is that the
+# exe asks for no CRT DLL beyond the three the installer copies.
+name: build-exe
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain (stable, MSVC host)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: shell-slint
+
+      - name: Build (release)
+        working-directory: shell-slint
+        run: cargo build --release
+
+      - name: Check the binary is a real PE32+ x86-64 Windows executable
+        shell: pwsh
+        run: |
+          $exe = 'shell-slint/target/release/continuum-ui.exe'
+          if (-not (Test-Path $exe)) { throw "no binary at $exe" }
+          $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path $exe))
+          $pe = [BitConverter]::ToInt32($bytes, 0x3C)
+          if ([System.Text.Encoding]::ASCII.GetString($bytes, $pe, 4) -ne "PE`0`0") { throw "$exe has no PE header" }
+          $machine = [BitConverter]::ToUInt16($bytes, $pe + 4)
+          if ($machine -ne 0x8664) { throw ("not x86-64: machine 0x{0:X4}" -f $machine) }
+          $magic = [BitConverter]::ToUInt16($bytes, $pe + 24)
+          if ($magic -ne 0x20B) { throw ("not PE32+: magic 0x{0:X4}" -f $magic) }
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          "continuum-ui.exe  $((Get-Item $exe).Length) bytes  sha256 $hash"
+
+      - name: Fail if the exe needs a CRT DLL the installer does not ship
+        # The installer copies msvcp140.dll, vcruntime140.dll and vcruntime140_1.dll beside the
+        # exe, which is the redistributable's app-local form. Anything else in the CRT family
+        # would be a missing-DLL dialog on a machine without the VC++ redistributable, so it
+        # fails here, by name, instead of at launch on a person's desktop.
+        shell: pwsh
+        run: |
+          $exe = 'shell-slint/target/release/continuum-ui.exe'
+          $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path $exe))
+          $text = [System.Text.Encoding]::Latin1.GetString($bytes)
+          $dlls = [regex]::Matches($text, '[A-Za-z0-9_\-\.]+\.dll') | ForEach-Object { $_.Value.ToLower() } | Sort-Object -Unique
+          # Only the VC++ runtime is ours to ship. The Universal CRT - api-ms-win-crt-*.dll
+          # and ucrtbase.dll - is part of Windows 10 and later, so an exe that imports those
+          # is not asking for anything the machine does not already have. The first version
+          # of this check counted them and failed a perfectly good build.
+          $shipped = @('msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll')
+          $crt = @($dlls | Where-Object { $_ -match '^(msvcp|vcruntime|concrt)' })
+          $extra = @($crt | Where-Object { $shipped -notcontains $_ })
+          "CRT DLLs the exe asks for: " + $(if ($crt.Count) { $crt -join ' ' } else { '(none - statically linked)' })
+          if ($extra.Count -gt 0) {
+            throw ("the exe needs CRT DLLs the installer does not ship: " + ($extra -join ', ') + " - add them to the copy list in build-windows.yml and to installer/continuum.iss, or find out what pulled them in")
+          }
+          "all DLL names in the file: " + ($dlls -join ' ')
+
+      - name: What one Core frame costs
+        # Item 5: the number, from the code that ships, on this runner's CPU. The test prints
+        # one line and asserts only that a frame comes out; a timing assertion on a shared
+        # runner would fail for reasons that are not the code's.
+        shell: pwsh
+        working-directory: shell-slint
+        run: |
+          $out = cargo test --release --quiet frame_cost_in_the_plan_and_solid_views -- --nocapture 2>&1 | Out-String
+          $lines = @($out -split "`r?`n" | Where-Object { $_ -match 'FRAMECOST' })
+          if ($lines.Count -eq 0) { throw "the frame-cost test printed nothing; the test did not run" }
+          foreach ($l in $lines) {
+            Write-Host $l
+            $l | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
+          # The drag frame is meant to be cheaper than the settled one, in both views. The
+          # test prints the four numbers; the assertion is here, because a claim about speed
+          # that nothing checks is how "three times faster" ends up in notes it never earned.
+          $m = [regex]::Match($lines[0], 'plan settled ([0-9.]+) ms\s+plan drag ([0-9.]+) ms\s+solid settled ([0-9.]+) ms\s+solid drag ([0-9.]+) ms')
+          if (-not $m.Success) { throw "the frame-cost line is not in the shape this check reads: $($lines[0])" }
+          $planS = [double]$m.Groups[1].Value; $planD = [double]$m.Groups[2].Value
+          $solidS = [double]$m.Groups[3].Value; $solidD = [double]$m.Groups[4].Value
+          if (-not ($planD -lt $planS)) { throw ("a drag frame in the plan is not cheaper than a settled one: {0} ms against {1} ms" -f $planD, $planS) }
+          if (-not ($solidD -lt $solidS)) { throw ("a drag frame in the solid view is not cheaper than a settled one: {0} ms against {1} ms" -f $solidD, $solidS) }
+          Write-Host ("drag is cheaper than settled: plan {0:N1} vs {1:N1} ms, solid {2:N1} vs {3:N1} ms" -f $planD, $planS, $solidD, $solidS)
+
+      - name: Upload the exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: continuum-ui
+          path: shell-slint/target/release/continuum-ui.exe
+          if-no-files-found: error
+          retention-days: 30

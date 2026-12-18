@@ -28,5 +28,37 @@ class RunLog:
                 if len(rows) >= limit: return rows
         return rows
 
+    def answered_providers(self) -> set:
+        """The providers whose call really came back, read once and kept.
+
+        `provider_rows()` asked this question of 10,000 rows on every GET /v1/providers, and
+        again for the local row: two full parses of the log per request, and a number that
+        grows with the log. The set is computed in one pass and kept until the log changes -
+        the files' (name, size, mtime) is the invalidation key, so a row appended by any
+        process is seen on the next read.
+        """
+        files = sorted(self.dir.glob("run-*.jsonl"))
+        stamp = tuple((path.name, path.stat().st_size, path.stat().st_mtime_ns) for path in files)
+        cached = getattr(self, "_answered", None)
+        if cached is not None and cached[0] == stamp:
+            return set(cached[1])
+        answered = set()
+        for path in files:
+            try:
+                for line in path.read_text(encoding="utf-8").splitlines():
+                    if not line.strip() or '"model_call"' not in line:
+                        continue
+                    try:
+                        row = json.loads(line)
+                    except Exception:
+                        continue
+                    if row.get("event") == "model_call" and row.get("answered") is True:
+                        answered.add(row.get("provider"))
+            except OSError:
+                continue
+        answered.discard(None)
+        self._answered = (stamp, answered)
+        return set(answered)
+
     def search(self, needle: str, limit: int = 50) -> list:
         return [r for r in self.read(limit=10000) if needle.lower() in json.dumps(r, ensure_ascii=False).lower()][-limit:]

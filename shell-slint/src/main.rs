@@ -1,0 +1,13586 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// The chat screen, wired: the engine answers, the list scrolls, the model line
+// comes from the engine's own `done` frame and from nowhere else.
+mod core;
+mod files;
+mod md;
+
+// Windows gives a window a real acrylic backdrop through one call in user32 that has no
+// header. It is resolved at run time, so nothing links against it and no crate is added.
+// When it is refused - an older Windows, a compositor that will not take it - the call
+// reports failure and the window keeps exactly the look it has today: transparent, with
+// the app's own panels over the desktop.
+#[cfg(windows)]
+mod acrylic {
+    use std::ffi::c_void;
+
+    type Hwnd = *mut c_void;
+
+    #[repr(C)]
+    struct AccentPolicy {
+        state: u32,
+        flags: u32,
+        gradient_color: u32,
+        animation_id: u32,
+    }
+
+    #[repr(C)]
+    struct CompositionAttribData {
+        attrib: u32,
+        data: *mut c_void,
+        size: usize,
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn EnumWindows(cb: extern "system" fn(Hwnd, isize) -> i32, lparam: isize) -> i32;
+        fn GetWindowThreadProcessId(hwnd: Hwnd, pid: *mut u32) -> u32;
+        fn IsWindowVisible(hwnd: Hwnd) -> i32;
+        fn GetWindowTextLengthW(hwnd: Hwnd) -> i32;
+        fn GetWindowTextW(hwnd: Hwnd, buf: *mut u16, max: i32) -> i32;
+        fn GetModuleHandleW(name: *const u16) -> *mut c_void;
+        fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcessId() -> u32;
+    }
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    /// The window this process owns and shows, by its title. The handle is never guessed:
+    /// it is the visible top-level window of this process whose caption is Continuum.
+    extern "system" fn find_cb(hwnd: Hwnd, lparam: isize) -> i32 {
+        let ctx = unsafe { &mut *(lparam as *mut (u32, Hwnd)) };
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+        if pid != ctx.0 || unsafe { IsWindowVisible(hwnd) } == 0 {
+            return 1;
+        }
+        let n = unsafe { GetWindowTextLengthW(hwnd) };
+        if n <= 0 {
+            return 1;
+        }
+        let mut buf = vec![0u16; (n + 1) as usize];
+        let got = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), n + 1) };
+        if got <= 0 {
+            return 1;
+        }
+        if String::from_utf16_lossy(&buf[..got as usize]).contains("Continuum") {
+            ctx.1 = hwnd;
+            return 0;
+        }
+        1
+    }
+
+    /// Ask the compositor for an acrylic backdrop: blurred desktop behind the window,
+    /// tinted by the app's own dark colour. Returns whether the call took it.
+    pub fn apply() -> bool {
+        let mut ctx: (u32, Hwnd) = (unsafe { GetCurrentProcessId() }, std::ptr::null_mut());
+        unsafe { EnumWindows(find_cb, &mut ctx as *mut _ as isize) };
+        let hwnd = ctx.1;
+        if hwnd.is_null() {
+            return false;
+        }
+        unsafe {
+            let user32 = GetModuleHandleW(wide("user32.dll").as_ptr());
+            if user32.is_null() {
+                return false;
+            }
+            let f = GetProcAddress(user32, b"SetWindowCompositionAttribute\0".as_ptr());
+            if f.is_null() {
+                return false;
+            }
+            let f: extern "system" fn(Hwnd, *mut CompositionAttribData) -> i32 = std::mem::transmute(f);
+            // ACCENT_ENABLE_ACRYLICBLURBEHIND = 4, WCA_ACCENT_POLICY = 19, and the
+            // gradient colour is AABBGGRR: #0c1016 at 55% so the blur is visible
+            // through it instead of the window going black.
+            let mut policy = AccentPolicy { state: 4, flags: 2, gradient_color: 0x8c16_100c, animation_id: 0 };
+            let mut data = CompositionAttribData {
+                attrib: 19,
+                data: &mut policy as *mut AccentPolicy as *mut c_void,
+                size: std::mem::size_of::<AccentPolicy>(),
+            };
+            f(hwnd, &mut data) != 0
+        }
+    }
+}
+
+use std::io::{BufRead, BufReader};
+use files::{att_of, b64, human_size, Att, MAX_ATT, MAX_ATT_BYTES};
+use slint::Model as _;
+use std::sync::mpsc;
+
+slint::slint! {
+    import { ScrollView } from "std-widgets.slint";
+
+    // A reply is drawn as rows of cells: a line of prose is one cell, a table row is one
+    // cell per column. Nothing here is styled beyond the bubble's own font and colour.
+    // One cell of a reply: its words, and where it sits in its table. A table is drawn as
+    // one grid, so a cell has to say its own row and column; prose is a block with no cells.
+    export struct Cell {
+        text: string,
+        row: int,
+        col: int,
+    }
+
+    // A line of prose (kind 0) or a whole table (kind 1). One grid per table is what lets a
+    // column take the width its content needs and lets the rows share one set of edges.
+    export struct Block {
+        kind: int,
+        text: string,
+        cells: [Cell],
+        cols: int,
+    }
+
+    // One file waiting to be sent with the next message. The name and the size are the
+    // file's own; the × removes it. Nothing here is decided by the screen but removal.
+    export struct Chip {
+        name: string,
+        size: string,
+    }
+
+    // One file in the projects folder: its name, its size, and what the file itself
+    // says about itself. A file that will not parse is a row too, with the reason.
+    export struct WRow {
+        name: string,
+        size: string,
+        note: string,
+    }
+
+    // One report the shell has already written: the title it gave itself and when.
+    export struct RRow {
+        title: string,
+        when: string,
+    }
+
+    // A sidebar entry: the screen it opens and its name in both languages. Only the
+    // five screens that exist are listed. A label with no screen behind it is a button
+    // that lies about being reachable, so there are none.
+    export struct Tab {
+        screen: int,
+        ar: string,
+        en: string,
+    }
+
+    // One file the person attached, as the transcript draws it: a thumbnail for an image,
+    // a named chip for a document or a recording. `thumb` is empty when the file is not an
+    // image or cannot be read, and the chip is drawn from the name alone.
+    export struct Pic {
+        name: string,
+        kind: string,
+        path: string,
+        thumb: image,
+    }
+
+    export struct Msg {
+        mine: bool,
+        text: string,
+        model: string,
+        tokens: int,
+        image: string,
+        picture: image,
+        blocks: [Block],
+        // What the engine left out of this message and why. Under the bubble, never on it:
+        // the bubble is the person's own words, and a mark there would read as theirs.
+        note: string,
+        // The files this message carried. The model received them; until now the transcript
+        // did not, which is why a person who attached a picture concluded it never arrived.
+        pics: [Pic],
+    }
+
+    // One line of the history column: either a day, or a conversation.
+    //
+    // A day is a row with nothing but a label in it, and a conversation carries its own
+    // title, the time of its last message, how many messages it holds, and whether it is
+    // the one open in the column beside it. The two are one list because the page draws
+    // them in one flow - a header, then the conversations of that day, then the next day -
+    // and a second list beside the first would have to be kept in step with it.
+    export struct Conv {
+        head: bool,
+        label: string,
+        id: string,
+        title: string,
+        when: string,
+        count: int,
+        sel: bool,
+        // The row asking whether it should be removed. Nothing is removed on one press:
+        // the row turns into the question, and the question has to be answered.
+        ask: bool,
+    }
+
+    // One tier of the local model, exactly as the engine lists it. Nothing here is a
+    // guess: the size, the name and whether it is the chosen one all come from /v1/local.
+    export struct TierRow {
+        id: string,
+        label: string,
+        size: string,
+        // Tokens per second, peak RAM and the Arabic score, in the engine's own measured
+        // numbers. Megabytes alone say how long the download is, not whether the model is
+        // worth having: these three are what the choice is actually about.
+        facts: string,
+        action: string,
+        selected: bool,
+    }
+
+    export struct KeyRow {
+        id: string,
+        label: string,
+        state: string,
+        callable: bool,
+        // What the provider itself said on the last check, already redacted by the engine.
+        // The row shows this line rather than a paraphrase of it.
+        detail: string,
+        // 0 nothing measured, 1 the provider answered, 2 the provider refused.
+        light: int,
+        // The provider's own icon file, shipped in the payload beside the shell, and whether
+        // this build has one. A provider with no usable mark keeps the letter mark, which is
+        // said out loud in the sources file rather than replaced with a drawn imitation.
+        has-mark: bool,
+        mark-image: image,
+        // Where a person gets a key for this provider, and what to call that link. Empty
+        // when the catalogue has no page for it: a control that opens nothing is worse than
+        // no control, so the row draws none.
+        site: string,
+        site-label: string,
+        // The first letter of the name, for the mark. There are no brand assets in this
+        // product and inventing a provider's logo would be a claim it did not make, so the
+        // mark is a letter on a colour derived from the id: the same provider is always the
+        // same colour, and nothing pretends to be a trademark.
+        mark: string,
+        tint: color,
+        // The store's own fingerprint: the first eight hex characters of the key's hash. The
+        // engine hands it out precisely so a person can tell one stored key from another; it
+        // is not the key and cannot be turned back into one. There is no copy control on it,
+        // because there is nothing on the row that could be copied.
+        fingerprint: string,
+        // Whether the store holds a key for this provider. It decides which controls the row
+        // offers: a row with no key gets one control, not three that answer "no key".
+        has-key: bool,
+        // How many models the merged data file attributes to this provider, and whether a list
+        // exists behind that number. 324 of 446 providers have a count and no list, and a
+        // control that opens onto nothing is the defect this flag removes.
+        models-count: int,
+        models-listed: bool,
+    }
+
+    export struct ModelRow {
+        label: string,
+        sub: string,
+        provider: string,
+        model: string,
+        base: string,
+        kind: string,
+        // The size axis this row's band belongs to, and where it sits on it: "gb" for a local
+        // tier's bytes on disk, "param" for a hosted model's parameter count. 9 means the row
+        // has no size at all - the two fixed entries and the keyless chain.
+        axis: string,
+        band: int,
+        // Whether this model is offered in the chat and the arena. Everything is on until a
+        // person unticks it, so an install that never opened this page behaves as before.
+        ticked: bool,
+    }
+
+    export struct LogRow {
+        event: string,
+        detail: string,
+    }
+
+    export struct Card {
+        name: string,
+        output: string,
+        error: string,
+        // The five parts the reference gives every card: a letter in its own colour,
+        // the card's number, the model, one line of measured facts, the answer, and
+        // the judge's average at the foot.
+        badge: string,
+        tone: int,
+        order: string,
+        meta: string,
+        verdict: string,
+        h: int,
+        full_h: int,
+    }
+
+    // One line of the judge's table: the model, the average its reviews gave it, and
+    // how many reviews that average came from. Nothing here is computed in the shell:
+    // the engine's table is the source, and an empty line says so rather than showing
+    // a zero.
+    export struct ScoreRow {
+        name: string,
+        avg: string,
+        got: string,
+    }
+
+    // The section marks, copied from the iced build's nav_icon() rather than
+    // invented: the same rounded rectangles at the same sizes, so the two builds
+    // show the same five drawings. Nothing here is a font glyph.
+    // The nine marks, drawn from the old rail's own geometry (shell-push src/rail.rs:
+    // a 24-unit box, stroked at 1.6, no fill). They were five rectangles and a
+    // catch-all three-line glyph for every kind above four, which made Arena, Log,
+    // Settings and About wear the same icon.
+    component NavMark inherits Path {
+        in property <int> kind: 0;
+        in property <color> tint: #ffffff;
+        width: 15px; height: 15px;
+        viewbox-width: 24; viewbox-height: 24;
+        stroke: tint; stroke-width: 1.6px; fill: transparent;
+        // chat: the bubble with its tail
+        commands: kind == 0 ? "M7 4 H17 A3 3 0 0 1 20 7 V13 A3 3 0 0 1 17 16 H12.5 L8 20 V16 H7 A3 3 0 0 1 4 13 V7 A3 3 0 0 1 7 4 Z"
+            // workspace: four tiles
+            : kind == 1 ? "M3.5 3.5 H10.5 V10.5 H3.5 Z M13.5 3.5 H20.5 V10.5 H13.5 Z M3.5 13.5 H10.5 V20.5 H3.5 Z M13.5 13.5 H20.5 V20.5 H13.5 Z"
+            // core: the hexagon
+            : kind == 2 ? "M12 2.8 L20.2 7.5 V16.9 L12 21.2 L3.8 16.9 V7.5 Z"
+            // reports: the document and its three lines
+            : kind == 3 ? "M7.6 3.4 H16.4 A2.6 2.6 0 0 1 19 6 V17.4 A2.6 2.6 0 0 1 16.4 20 H7.6 A2.6 2.6 0 0 1 5 17.4 V6 A2.6 2.6 0 0 1 7.6 3.4 Z M8.6 8.4 H15.4 M8.6 12 H15.4 M8.6 15.6 H12.8"
+            // keys: the key
+            : kind == 4 ? "M4.6 12 A3.4 3.4 0 1 1 11.4 12 A3.4 3.4 0 1 1 4.6 12 M11.4 12 H20.5 M17.4 12 V15 M20 12 V14.2"
+            // arena: three columns
+            : kind == 5 ? "M3.4 5.9 A1.7 1.7 0 0 1 5.1 4.2 H6.3 A1.7 1.7 0 0 1 8 5.9 V18.1 A1.7 1.7 0 0 1 6.3 19.8 H5.1 A1.7 1.7 0 0 1 3.4 18.1 Z M9.7 5.9 A1.7 1.7 0 0 1 11.4 4.2 H12.6 A1.7 1.7 0 0 1 14.3 5.9 V18.1 A1.7 1.7 0 0 1 12.6 19.8 H11.4 A1.7 1.7 0 0 1 9.7 18.1 Z M16 5.9 A1.7 1.7 0 0 1 17.7 4.2 H18.9 A1.7 1.7 0 0 1 20.6 5.9 V18.1 A1.7 1.7 0 0 1 18.9 19.8 H17.7 A1.7 1.7 0 0 1 16 18.1 Z"
+            // log: the clock
+            : kind == 6 ? "M12 3.6 A8.4 8.4 0 1 1 11.99 3.6 M12 7.4 V12 L15.3 13.9"
+            // settings: the sliders
+            : kind == 7 ? "M4 8.2 H13.6 M18.2 8.2 H20.5 M4 15.8 H7.2 M11.6 15.8 H20.5 M13.6 8.2 A2.2 2.2 0 1 1 18.2 8.2 A2.2 2.2 0 1 1 13.6 8.2 M7 15.8 A2.2 2.2 0 1 1 11.4 15.8 A2.2 2.2 0 1 1 7 15.8"
+            // about: the circled i
+            : "M12 3.4 A8.6 8.6 0 1 1 11.99 3.4 M12 11.2 V16.4 M12 7.9 A0.95 0.95 0 1 1 11.99 7.9";
+    }
+
+
+    // The transcript's own marks: copy, retry, edit. Drawn the way the navigation icons
+    // are - one 24-unit box, one 1.6 stroke, no fill, the same tint - so the window keeps
+    // one icon language rather than a second style beside the first. Nothing here is a
+    // glyph from a system font: a font glyph is a different weight on every machine.
+    component Glyph inherits Path {
+        in property <int> kind: 0;
+        // A brush, not a colour: the caller passes the page's own ink, which is a brush.
+        in property <brush> tint: #ffffff;
+        width: 15px; height: 15px;
+        viewbox-width: 24; viewbox-height: 24;
+        stroke: tint; stroke-width: 1.6px; fill: transparent;
+        // copy: the sheet in front, and the corner of the one behind it
+        // retry: a circle open at the top right, with a head on the open end
+        // edit: a pencil, its tip at the bottom left
+        commands: kind == 0 ? "M9 3 H19 A2 2 0 0 1 21 5 V15 A2 2 0 0 1 19 17 H9 A2 2 0 0 1 7 15 V5 A2 2 0 0 1 9 3 Z M5 7 V19 A2 2 0 0 0 7 21 H17"
+            : kind == 1 ? "M16 5.07 A8 8 0 1 1 12 4 M12 4 L8.5 7.5 M12 4 L12 7.5"
+            : kind == 2 ? "M4 20 L4.8 16.2 L16.4 4.6 H19.4 V7.6 L7.8 19.2 Z M15 6 L18 9"
+            : kind == 3 ? "M12 15 V3 M8 7 L12 3 L16 7 M5 13 V19 A2 2 0 0 0 7 21 H17 A2 2 0 0 0 19 19 V13"
+            : "M4 12.5 L9.5 18 L20 6";
+    }
+
+    // ---- النواة: the model page ----
+    export struct CoreLevel {
+        name: string,
+        elev: string,
+        active: bool,
+        on: bool,
+    }
+
+    // One line in the record, the history or an element's own fields.
+    export struct CoreRow {
+        head: bool,
+        a: string,
+        b: string,
+        c: string,
+        color: color,
+    }
+
+    export struct CoreChip {
+        code: string,
+        label: string,
+    }
+
+    export struct CoreLabel {
+        x: float,
+        y: float,
+        text: string,
+        w: float,
+    }
+
+    export component AppWindow inherits Window {
+        title: "Continuum";
+        // The product's own mark, the same one the exe resource carries, so the title bar
+        // and the taskbar show Continuum and not a generic window.
+        icon: @image-url("../icon-c.png");
+        // A still is taken by drawing the window into a bitmap (PrintWindow). A
+        // transparent window has nothing to draw there, so the picture came back black
+        // with a white strip where the surface ends. PROTO_OPAQUE paints an opaque
+        // surface for stills, the same flag the iced shell reads; on screen the window
+        // keeps its transparent background.
+        in property <bool> solid: false;
+        background: root.solid ? #0a0f16 : transparent;
+        // No fixed width or height: the window follows the size it is given, the person
+        // can resize it, and the layout is drawn for the width it actually has. A fixed
+        // 1600x1000 here is what made the window refuse to adjust on a smaller screen.
+        preferred-width: 1600px;
+        preferred-height: 1000px;
+        in property <image> bg;
+        // The nine screens the old interface carries, in its order. About is the ninth
+        // and wears the Info mark, the one the old rail defined and never showed.
+        in-out property <[Tab]> shown-tabs: [
+            { screen: 0, ar: "المحادثة", en: "Chat" },
+            { screen: 1, ar: "مساحة العمل", en: "Workspace" },
+            { screen: 2, ar: "النواة", en: "Core" },
+            { screen: 3, ar: "التقارير", en: "Reports" },
+            { screen: 4, ar: "المفاتيح", en: "Keys" },
+            { screen: 5, ar: "الساحة", en: "Arena" },
+            { screen: 6, ar: "السجل", en: "Log" },
+            { screen: 7, ar: "الإعدادات", en: "Settings" },
+            { screen: 8, ar: "حول", en: "About" },
+        ];
+        in-out property <string> rail-query;
+        callback rail_filter(string);
+        in property <[Tab]> tabs: [
+            { screen: 0, ar: "المحادثة", en: "Chat" },
+            { screen: 1, ar: "مساحة العمل", en: "Workspace" },
+            { screen: 2, ar: "النواة", en: "Core" },
+            { screen: 3, ar: "التقارير", en: "Reports" },
+            { screen: 4, ar: "المفاتيح", en: "Keys" },
+            { screen: 5, ar: "الساحة", en: "Arena" },
+            { screen: 6, ar: "السجل", en: "Log" },
+            { screen: 7, ar: "الإعدادات", en: "Settings" },
+            { screen: 8, ar: "حول", en: "About" },
+        ];
+        // The full-window tint is on by default and off only for the frame test that
+        // separates a gradient artefact from a surface one (PROTO_NO_OVERLAY=1).
+        in property <bool> overlay: true;
+        in property <[Msg]> messages;
+        // ---- the conversation history: a real column, its rows read off disk -------------
+        // Every conversation the person has had, newest first, grouped by the day of its
+        // last message. It is not a menu of sample names: each row is a file on disk, and
+        // the title is the first words of that conversation.
+        in property <[Conv]> convs;
+        in property <string> conv-count;
+        in-out property <string> conv-query;
+        in-out property <bool> conv-open: true;
+        in property <string> conv-sel;
+        // Where the column's own search field is, and what it is searching.
+        callback conv_filter(string);
+        callback conv_pick(string);
+        callback conv_new();
+        callback conv_delete(string);
+        callback conv_ask(string);
+        // Renaming: the row becomes a field, and the name it is given is appended to the
+        // conversation's own file as a title line - the file is never rewritten.
+        in-out property <string> conv-renaming;
+        in-out property <string> conv-rename-draft;
+        callback conv_rename_begin(string);
+        callback conv_rename_done(string);
+        callback conv_rename_cancel();
+        callback conv_cancel();
+        callback conv_toggle();
+        in property <string> status;
+        // The line that says what is happening, in the place the answer will be.
+        in property <string> pending;
+        // The name follows the interface language: the Latin word in English,
+        // the Arabic one in Arabic. It is one property so every place that shows
+        // the name shows the same thing.
+        in property <string> lang: "ar";
+        // Which way the app draws: "rtl", "ltr", or empty to follow the language - Arabic
+        // reads right to left and English left to right. This is its own setting, not a
+        // consequence of the language, because a person can read English and still want the
+        // rail on the right. Everything that sits at an edge follows this, not the language.
+        in-out property <string> dir: "";
+        property <bool> is-rtl: root.dir == "rtl" || (root.dir != "ltr" && root.lang != "en");
+        callback dir_pick(string);
+        // ---- النواة: one model, two views, one toolbar ----
+        in-out property <image> core-img;
+        in property <bool> core-has-model;
+        in property <bool> core-demo;
+        in property <string> core-name;
+        in property <string> core-sync;
+        in property <string> core-status;
+        in property <bool> core-3d: true;
+        in property <bool> core-solid: true;
+        in property <bool> core-details;
+        in property <bool> core-profile;
+        in property <bool> core-clock;
+        in property <bool> core-detail-open;
+        in property <[CoreLevel]> core-levels;
+        in property <[CoreRow]> core-rows;
+        in property <[CoreRow]> core-history;
+        in property <[CoreRow]> core-detail-rows;
+        in property <[CoreRow]> core-dim-rows;
+        in property <[CoreLabel]> core-labels;
+        // A press, a drag or a release on the drawing. kind: 1 down, 2 move, 3 up.
+        callback core_pointer(x: float, y: float, kind: int, button: int);
+        // The wheel, with where the pointer is: the 3D view zooms at the pointer.
+        callback core_wheel(dy: float, ctrl: bool, x: float, y: float);
+        callback core_double(x: float, y: float);
+        callback core_enter();
+        callback core_mode(bool);
+        callback core_flag(string);
+        callback core_level(int);
+        callback core_eye(int);
+        callback core_size(w: float, h: float);
+        callback core_row_pick(int);
+        callback core_fit();
+        callback core_solid_make();
+        // The zoom slider's own value, 0 far to 1 close, and the call that applies it. The
+        // wheel is unchanged; this is the same zoom for a person with no wheel.
+        in-out property <float> core-zoom: 0.5;
+        callback core_zoom_set(float);
+        in property <string> core-def-key;
+        in property <[CoreChip]> core-kind-chips;
+        in property <string> core-def-kind;
+        in-out property <string> core-def-term;
+        callback core_term_set(string);
+        callback core_kind_set(string);
+        callback core_def_save();
+        // The loader: a drawing comes in through the dialog or a drop, and the engine
+        // answers with a model, or with a refusal that names its own reason.
+        callback core_open_pick();
+        callback core_open(string);
+        callback core_drop(data-transfer);
+        // The refusal the page is showing, and the engine's own words under it.
+        in property <string> core-note;
+        in property <string> core-note-detail;
+        // What one frame costs: milliseconds, the rate that implies, and the sample factor
+        // in use. No console and no debug build. It is part of the details layer rather than
+        // a line on the drawing, so it is hidden until detail is asked for - the control for
+        // exactly this already exists, and a number in the corner of a drawing that cannot be
+        // turned off is a debug overlay by another name.
+        in property <string> core-perf;
+        property <string> app-name: root.lang == "en" ? "Continuum" : "كونتينيوم";
+
+        in-out property <string> draft;
+        // The one-line answer to "was it copied", shown under the conversation and cleared a
+        // moment later. A control that does something without saying so is a control a person
+        // presses twice.
+        in-out property <string> copy-note;
+        in-out property <int> screen: 0;
+        in property <[Card]> cards;
+        // The judge's panel and the page's own header, all of it read from the run the
+        // engine wrote: the counts, the reasons, the winner and the table.
+        in property <[ScoreRow]> scores;
+        in property <string> arena-head;
+        in property <string> judge-state;
+        in property <string> judge-head;
+        in property <string> judge-reasons;
+        in property <string> judge-winner;
+        // What the composer asks: "ask the five" is words, "ask 5" is a form.
+        in property <string> arena-ask: "اسأل الخمسة…";
+        // The row's geometry comes from the count the page holds, not from a fixed card
+        // width that assumes a number: five cards at a width chosen for five would be
+        // pushed under the rail on a narrow window, and a row that clips its own last card
+        // is a page telling the person there are four.
+        property <length> cards-area: root.col-w - 273px;
+        property <length> card-gap: 10px;
+        // One row of four, as his reference draws it: a card is the strip divided by four,
+        // whatever number of answers the run holds.
+        property <length> card-w: Math.max(140px, Math.min(360px,
+            (root.cards-area - 3 * root.card-gap) / 4));
+        in property <string> arena-status;
+        in property <string> arena-engine;
+        in-out property <bool> arena-details: false;
+        in-out property <bool> arena-granted: false;
+        in property <bool> arena-can-approve: false;
+        // How many models the engine lists for this install, beside the word الساحة.
+        in property <string> arena-count-text: "";
+        // More than one row of four: the swap control exists only when it does something.
+        in property <bool> arena-has-more: false;
+        // Which row of four is in front of him. A view over the same run, so swapping
+        // never throws away an answer that was already given.
+        in-out property <bool> arena-page-two: false;
+        // The verdict in words, and whether it is the judge's own decision or the review
+        // ranking standing in for one. The two are never drawn the same way.
+        in property <string> arena-verdict-line: "";
+        in property <bool> arena-verdict-real: false;
+        // The engine asked for permission. The send control says so and, pressed again,
+        // records the permission and runs the question it was holding.
+        in property <bool> arena-need-permission: false;
+        in property <[KeyRow]> keys;
+        in-out property <string> key-draft;
+        in property <string> key-status;
+        in-out property <string> key-sel;
+        // The search box, and the models the selected provider lists. Both are the engine's
+        // answers: the filter is applied to the engine's own table, and the model list is the
+        // provider's own catalogue read through the engine.
+        in-out property <string> key-filter;
+        in property <[ModelRow]> key-models;
+        // Which size band the list is filtered to: -1 is all of them. The axis is the
+        // quantity the band means - bytes for a local tier, parameters for a hosted model -
+        // and it is printed, because the same band number is a different claim on each.
+        in-out property <int> key-band: -1;
+        in property <string> key-size-axis: "";
+        // How many of the models in this list state no size at all. Visible, because it is
+        // the number that says how much of the list we actually know.
+        in property <string> key-unknown: "";
+        in property <string> key-ticked-note: "";
+        // How many of the provider's models the list is showing, said on the screen rather than
+        // only in the header: "5 من 6" is a fact a person can act on.
+        in property <string> key-shown-note: "";
+        in property <bool> key-all-ticked: true;
+        callback keys_band(int);
+        callback key_tick_model(string, string, bool);
+        callback key_tick_all(bool);
+        // Instrumentation: what the card actually receives when it is pressed.
+        callback card_press(float, float);
+        // The popup's own state. One provider at a time: pressing a row fills these and opens
+        // it, pressing outside closes it and the row is a row again.
+        // Which half of the list is showing: every provider, or the ones with a stored key.
+        // A filter over the same rows, not a second page - same marks, same press.
+        in-out property <bool> keys-saved-only;
+        in property <int> keys-saved-count;
+        in-out property <bool> key-pop;
+        in property <string> key-pop-name;
+        in property <string> key-pop-site;
+        in property <string> key-pop-fingerprint;
+        in property <bool> key-pop-has-key;
+        // What the engine last said about this provider's key, in the popup: a key that has
+        // never been verified is a fact a person needs before they debug a model.
+        in property <string> key-pop-state;
+        in property <string> key-pop-detail;
+        // Verified or not, drawn as a dot on the key field rather than as a sentence under it.
+        in property <bool> key-pop-verified;
+        in-out property <bool> key-pop-confirm-del;
+        // The provider's own mark for the popup, and a search over the models: 1,463 rows with
+        // no way in is a wall, not a list.
+        in property <image> key-pop-mark;
+        in-out property <string> key-model-filter;
+        callback keys_models_filter(string);
+        callback keys_saved_only_set(bool);
+        callback keys_pop(string);
+        in-out property <string> key-models-status;
+        callback keys_filter(string);
+        callback keys_models_load(string);
+        callback key_pick_model(string, string, string, string);
+        in property <[LogRow]> logs;
+        // One sentence about the old shell's keys, when there was anything to say: kept apart
+        // from the log rows because the page reloads those from the engine's files and would
+        // replace it.
+        in property <string> migrate-note;
+        in property <string> log-status;
+        callback keys_save(string, string);
+        callback keys_check(string);
+        callback keys_delete(string);
+        // Replace: the row asks, the engine side selects it and puts the paste field in reach.
+        // The markup cannot assign key-status itself - it is an in property from Rust.
+        callback keys_replace(string);
+        callback logs_load();
+        in property <string> auto-state;
+        in property <string> auto-words;
+        in property <string> auto-when;
+        in property <string> auto-note;
+        in property <string> local-state;
+        in-out property <[TierRow]> tiers;
+        // True while the engine says "preparing": the only state in which the row offers a
+        // stop, because a control that stops nothing is worse than no control.
+        in property <bool> local-busy: false;
+        callback local_pick(string);
+        callback local_cancel();
+        in property <string> local-url;
+        callback local_load();
+        in property <string> terms-count;
+        in-out property <string> term-draft;
+        in property <string> term-status;
+        callback terms_add(string);
+        callback settings_load();
+        // Where this install keeps its data, how big it is, and what is in it. The shell
+        // resolves the folder itself - the Logs page already reads the engine's own folder
+        // to tail its output - so this needs no route of the engine's to say where the
+        // files are.
+        in property <string> storage-path;
+        in property <string> storage-size;
+        in property <string> storage-facts;
+        in property <string> storage-status;
+        callback storage_load();
+        callback storage_open();
+        // The move and the clear, each one press and each one reported in the section while
+        // it runs and when it stops.
+        callback storage_move();
+        callback storage_clear();
+        // The clear asks twice: the first press arms it and says exactly what will go, the
+        // second does it. Nothing is deleted on a single press.
+        in-out property <bool> clear-armed: false;
+        // The full wipe, which he ordered and named himself: every one of the app's own files,
+        // two confirmations, and the exact list said before the second press and after it.
+        // It sits beside the clear and is not a bigger version of it - the clear takes session
+        // data, this takes the program.
+        callback storage_wipe();
+        in-out property <bool> wipe-armed: false;
+        // The list, in full, on one press: what a wipe would remove before it runs, and what it
+        // did remove after. His words are "names exactly what it deletes", and a count is not a
+        // name, so the names are always one press away.
+        callback storage_wipe_list();
+        // Which language the mic asks for. Shown in Settings and nowhere else: he called a
+        // switch beside the mic عك, and the choice belongs where a person looks for settings.
+        in-out property <string> voice-lang: "ar";
+        callback voice_lang_pick(string);
+        // The engine, above the chat where he asked for it: whether it is running, and one
+        // control that stops it or starts it.
+        in-out property <string> engine-state-line: "";
+        in-out property <bool> engine-up: false;
+        // A start is in flight: the button says so and is not pressable, the same shape the
+        // shell uses for any control that is not available right now.
+        in-out property <bool> engine-starting: false;
+        callback engine_refresh();
+        callback engine_toggle();
+        callback settings_revoke(string);
+        in-out property <bool> menu-open: false;
+        in-out property <bool> pick-open: false;
+        in property <[ModelRow]> model-rows;
+        in-out property <string> chosen-label: root.lang == "en" ? "Automatic" : "تلقائي";
+        in-out property <string> chosen-provider: "";
+        in-out property <string> chosen-model: "";
+        in-out property <string> chosen-base: "";
+        in-out property <string> chosen-kind: "auto";
+        callback pick_model(string, string, string, string, string);
+        in-out property <bool> auto-on: false;
+        in property <string> auto-revoke-status;
+        callback lang_pick(string);
+        in-out property <string> arena-draft;
+        in-out property <string> judge-draft;
+        // Where a press on the arena's or the judge's microphone answers. The chat's note line
+        // is drawn on the chat screen only, so routing those presses to it put their words and
+        // their failures in a box nobody on this page can see.
+        in-out property <string> arena-note;
+        in-out property <string> judge-note;
+        // What the judge answered a question put to it alone - not the verdict on a round.
+        in-out property <string> judge-answer;
+        callback judge_ask(string);
+        callback arena_mic();
+        callback judge_mic();
+        // The picture beside his name, once he has chosen one. Empty means he has not, and
+        // the pill draws exactly what it drew before.
+        in property <image> avatar;
+        in-out property <string> arena-words: "شغل الموافقة تلقائي";
+        callback arena_grant(string);
+        callback send(string);
+        callback msg_copy(string);
+        callback msg_retry(int);
+        callback msg_edit(int);
+        // The full path of the last export. It is not part of the sentence under the
+        // controls - a path is data, and a sentence made of data is unreadable - but it is
+        // one press away, on the line that names the file.
+        in-out property <string> export-path;
+        callback copy_path();
+        callback copy_all();
+        // The whole conversation as one file a person can open without us: the words, then the
+        // pictures, and a line that says how many pictures did not make it in.
+        callback share_all();
+        // The files waiting for the next message, and the two ways one arrives: the
+        // system dialog behind the + , and a file dropped on the window.
+        in-out property <[Chip]> chips;
+        in property <string> attach-note;
+        callback attach_pick();
+        callback chip_remove(int);
+        // The drop payload is opaque in Slint code: the area hands it here and the host
+        // reads the paths out of it.
+        callback drop_files(data-transfer);
+        callback mic();
+        // While a recording runs: the pill's own state, and the level the capture thread
+        // measured, 0.0 to 1.0. Both are written from Rust; the markup only draws them.
+        in-out property <bool> mic-on: false;
+        // His own picture, opened to look at rather than to replace. A press on the avatar
+        // shows it; a second press within the beat opens the chooser instead, because a
+        // person's photograph should feel like theirs and not like a button that replaces it.
+        in-out property <bool> avatar-open: false;
+        callback avatar_tap();
+        // What the meter draws. The capture thread reports a peak from 0 to 1 and a speaking
+        // voice sits near a tenth of that, so the raw number moved the bars by a pixel or two
+        // and the meter looked dead. Five times, clamped, and each bar has its own span below.
+        out property <float> level-now: min(1.0, root.mic-level * 5.0);
+        in-out property <float> mic-level: 0.0;
+        // Pressing a thumbnail opens the file with the system's own handler.
+        callback open_media(string);
+        callback arena_run(string);
+        callback arena_swap();
+        // Put the question to one model: the card that was pressed.
+        callback arena_ask_one(int, string);
+        // Pressing the picture in the account row chooses another one.
+        callback avatar_pick();
+        callback arena_approve();
+        // The workspace: the files in the projects folder, as the folder itself has them.
+        in-out property <[WRow]> workspace-rows;
+        in property <string> workspace-status;
+        // The reports: the files this shell has already written, newest first.
+        in-out property <[RRow]> report-rows;
+        in property <string> report-status;
+        in property <string> report-title;
+        in property <string> report-question;
+        in property <string> report-answer;
+        // About: the version the app is, the updater's own answer, and the developer block.
+        in property <string> about-version;
+        // The build's own facts, for the panel that carries them. The date is the payload's
+        // own build.txt, written by the same step that writes version.txt, and it is labelled
+        // as the publication date it is. When the payload carries no stamp the row is not
+        // drawn at all: a file's timestamp under the word "published" is a wrong date with a
+        // right name, which is worse than no row.
+        in property <string> about-built: "";
+        in property <bool> about-has-built: false;
+        // The geometry kernel this payload ships, read from its own version file beside the
+        // binary rather than typed here, and its licence, which travels with the source offer.
+        in property <string> about-kernel: "";
+        in property <bool> about-has-kernel: false;
+        // The running stack, read at start rather than typed here, and the day this copy was
+        // written to disk, which is the only date a payload can answer for.
+        in property <string> about-env: "";
+        in property <string> about-note;
+        // The developer block arrives rather than being there already: it starts a little low
+        // and clear, and rises into place when the page is opened. Driven from Rust so it
+        // replays every time the tab is pressed, not only on the first draw.
+        in-out property <bool> about-in: false;
+        in property <string> log-copied;
+        callback workspace_load();
+        callback reports_load();
+        callback report_pick(int);
+        callback about_load();
+        callback about_update();
+        callback open_link(string);
+        callback logs_copy();
+        in property <brush> ink: root.light ? #0b0f14 : #ffffff;
+        in property <brush> dim: root.light ? #5a616b : #ffffff9e;
+
+        // ---- the palette: one role per intention, both themes in one place -----------------
+        // The dark value is the one the app has today, so nothing below moves in dark; the
+        // light value holds the same relationship instead of inverting it - the page is the
+        // quietest surface, a card sits above the page, an edge is just visible against the
+        // card it borders, ink is the strongest value on screen. One expression per role
+        // means a page cannot read half a theme: it reads the role or it reads nothing.
+        in property <bool> light: false;
+        in property <brush> page: root.light ? (root.light-veil ? #ffffffc4 : #f7f8fa) : #0a0f16;
+        in property <brush> rail: root.light ? #ffffffef : #0c101696;
+        in property <brush> panel: root.light ? #ffffff : #0c1016a8;
+        in property <brush> fill-rest: root.light ? #00000008 : #ffffff10;
+        in property <brush> fill-hover: root.light ? #00000014 : #ffffff1a;
+        in property <brush> fill-strong: root.light ? #00000022 : #ffffff26;
+        in property <brush> hairline: root.light ? #0000001a : #ffffff1f;
+        in property <brush> hairline-strong: root.light ? #00000026 : #ffffff26;
+        in property <brush> edge-hover: root.light ? #0000003d : #ffffff3d;
+        // Ink, four steps. The light steps are darker as the surface is lighter, and the
+        // floor is ink-muted: 10px text needs 4.5:1 against the card it sits on.
+        in property <brush> ink-strong: root.light ? #0b0f14 : #ffffff;
+        in property <brush> ink-body: root.light ? #2a2f36 : #ffffffd6;
+        in property <brush> ink-dim: root.light ? #5a616b : #ffffff9e;
+        in property <brush> ink-muted: root.light ? #6b7280 : #ffffff73;
+        // A caption is small text, and small text is what decides a theme: in light it takes
+        // the running-text value rather than the quiet one, so the foot line keeps the strength
+        // it has in dark instead of fading to a whisper on a white card.
+        in property <brush> ink-caption: root.light ? #2a2f36 : #ffffff9e;
+        // A control that must look pressable on a light page: a white face with a visible edge,
+        // not a grey capsule on a grey page, which reads as disabled.
+        in property <brush> control-face: root.light ? #ffffff : #ffffff12;
+        // A pill or a button sitting on a card: a shade below the card in both themes.
+        in property <brush> control: root.light ? #f0f1f3 : #0c101680;
+        // Meaning, not decoration: the same three the app already uses, with a light value that
+        // keeps them legible on a white card rather than glowing on it.
+        in property <brush> good: root.light ? #1f7a45 : #8fe3a8;
+        in property <brush> warn: root.light ? #8a5a00 : #ffcf8a;
+        in property <brush> bad: root.light ? #b3261e : #ff8f8f;
+        in property <brush> bad-edge: root.light ? #b3261e99 : #ff8f8f99;
+        // The one control that acts. In dark it was 60% opaque, which measured 16.5 luma
+        // against a 29.1 page and read as an outline rather than a button; in light a
+        // grey circle on a near-white page read as disabled. Both are the same defect.
+        in property <brush> accent: root.light ? #2f5fd0 : #4a7ef0;
+        // A glyph drawn on the accent: white in both themes, because the accent is the
+        // one fill that is never a surface.
+        in property <brush> on-accent: #ffffff;
+        // A thumbnail chip, and the sheet that floats above everything.
+        in property <brush> chip: root.light ? #ffffff : #0c1016cc;
+        in property <brush> sheet: root.light ? #ffffffee : #05070bd9;
+        // The ends and the lit middle of a gradient rule.
+        in property <brush> rule: root.light ? #00000000 : #ffffff00;
+        in property <brush> glow: root.light ? #00000026 : #ffffff66;
+        // A panel on a light page needs an edge to read as a panel: the rail is 254.7 on a
+        // 247.9 page, which separates by 6.8 luma and nothing else.
+        in property <brush> rail-edge: root.light ? #00000026 : #ffffff1f;
+        in property <brush> shadow: root.light ? #0000001f : #00000000;
+        // Whether the light page keeps the blurred picture faintly behind it. Off is a plain
+        // light page; on is a designed look, and it is the owner's to choose.
+        in property <bool> light-veil: false;
+        // Which About hero is drawn: 0 restrained, 1 bolder. One property so both are the same
+        // page and the same frame size, and only the composition differs.
+        in property <int> about-variant: 1;
+
+        // system glass behind everything when the platform gives it; the picture
+        // is the fallback for a dull desktop, and the switch is one flag
+        Image { source: root.bg; x: 0; y: 0; width: parent.width; height: parent.height; }
+        // In light the blurred picture behind is not the page: a page is a surface, and a
+        // dark photograph under light cards made the title unreadable. The picture stays in
+        // dark, where it is the page.
+        if root.light : Rectangle {
+            x: 0; y: 0; width: parent.width; height: parent.height; background: page;
+        }
+        // The dark veil belongs to the dark theme: drawn over a light page it turned the page
+        // grey and made every white card sit on a disabled-looking screen.
+        if root.overlay && !root.light : Rectangle {
+            x: 0; y: 0; width: parent.width; height: parent.height;
+            background: @radial-gradient(circle at 720px 400px, #06080c59 0%, #06080c85 45%, #06080cd2 100%);
+        }
+
+        // ---- the history column -----------------------------------------------------------
+        // A real second column, not a sheet floating over the conversation: it sits beside
+        // the rail at the same y and the same height, with the same surface, the same edge,
+        // the same 16 radius and the same lit top edge, so the two read as one product. The
+        // conversation keeps its own column, which shrinks by exactly this width.
+        if root.screen == 0 && root.conv-open : Rectangle {
+            x: root.hist-x; y: 8px;
+            width: root.hist-w; height: 519px;
+            border-radius: 16px;
+            background: rail;
+            border-width: 1px; border-color: rail-edge;
+            // In light a panel needs its own shadow to read as a panel; in dark the same
+            // shadow would grey the page, so it is zero there, exactly as the rail does it.
+            drop-shadow-blur: root.light ? 22px : 0px;
+            drop-shadow-offset-y: root.light ? 6px : 0px;
+            drop-shadow-color: shadow;
+            clip: true;
+            Rectangle {
+                x: 1px; y: 1px; width: parent.width - 2px; height: 1px;
+                background: @linear-gradient(90deg, rule 0%, glow 22%, glow 78%, rule 100%);
+            }
+            // The word, the number of conversations, and the one control that starts another.
+            Text {
+                x: 10px; y: 0; height: 36px; width: parent.width - 84px;
+                vertical-alignment: center;
+                text: root.lang == "en" ? "Conversations" : "المحادثات";
+                color: ink; font-size: 13px;
+                horizontal-alignment: root.is-rtl ? right : left;
+            }
+            if root.conv-count != "" : Text {
+                x: root.is-rtl ? 40px : parent.width - 100px; y: 0; height: 36px; width: 52px;
+                vertical-alignment: center;
+                text: root.conv-count; color: root.dim; font-size: 10.5px;
+                horizontal-alignment: root.is-rtl ? left : right;
+            }
+            // New conversation: a plus, on the same face a small control takes here.
+            Rectangle {
+                x: root.is-rtl ? 8px : parent.width - 36px; y: 8px; width: 28px; height: 20px;
+                border-radius: 10px;
+                background: newc.has-hover ? fill-hover : fill-rest;
+                border-width: 1px; border-color: hairline;
+                Path {
+                    x: 8px; y: 4px; width: 12px; height: 12px;
+                    viewbox-width: 12; viewbox-height: 12;
+                    stroke: newc.has-hover ? root.ink : root.dim; stroke-width: 1.4px; fill: transparent;
+                    commands: "M6 1 V11 M1 6 H11";
+                }
+                newc := TouchArea {
+                    x: -4px; y: -6px; width: parent.width + 8px; height: parent.height + 12px;
+                    clicked => { root.conv_new(); }
+                }
+            }
+            // The same search field the rail carries: one control, drawn once, twice used.
+            Rectangle {
+                x: 10px; y: 36px; width: parent.width - 20px; height: 26px;
+                border-radius: 8px; background: fill-rest;
+                border-width: 1px; border-color: hairline;
+                TextInput {
+                    x: 8px; y: 0; width: parent.width - 16px; height: 26px;
+                    vertical-alignment: center;
+                    color: ink; font-size: 11.5px;
+                    horizontal-alignment: root.is-rtl ? right : left;
+                    single-line: true;
+                    text <=> root.conv-query;
+                    edited => { root.conv_filter(root.conv-query); }
+                }
+                if root.conv-query == "" : Text {
+                    x: 8px; y: 0; width: parent.width - 16px; height: 26px;
+                    vertical-alignment: center;
+                    text: root.lang == "en" ? "Search conversations" : "بحث في المحادثات";
+                    color: root.dim; font-size: 11px;
+                    horizontal-alignment: root.is-rtl ? right : left;
+                }
+            }
+            // The list: a day, its conversations, the next day. A row is 44 and a day is 24,
+            // the row's radius 10 and its padding the rail's own.
+            ScrollView {
+                x: 6px; y: 68px; width: parent.width - 12px; height: parent.height - 110px;
+                VerticalLayout {
+                    spacing: 1px;
+                    alignment: start;
+                    for c[i] in root.convs : Rectangle {
+                        height: c.head ? 24px : 44px;
+                        // A width the layout does not produce: the row is the panel's own
+                        // width less its two 6px insets, written here so the scroll view has
+                        // nothing to measure it from.
+                        width: root.hist-w - 24px;
+                        // The row's own press area comes first, so the two controls drawn
+                        // after it - the × and the two answers - sit above it and take their
+                        // own presses instead of the row swallowing them.
+                        // Two press areas, side by side and never overlapping: the row's
+                        // own, which opens the conversation, and the × at its edge, which
+                        // asks about removing it. Neither sits over the other, so a press
+                        // cannot be taken by the wrong one.
+                        crow := TouchArea {
+                            x: root.is-rtl ? 54px : 0px;
+                            width: parent.width - 54px;
+                            // While this row is being renamed its press area is off, so the
+                            // field inside it takes the click and the caret instead.
+                            enabled: root.conv-renaming != c.id;
+                            clicked => { if (!c.head && !c.ask) { root.conv_pick(c.id); } }
+                        }
+                        // The pencil sits beside the ×, each with its own area, and the row's
+                        // own press area starts after both.
+                        ren := TouchArea {
+                            x: root.is-rtl ? 30px : parent.width - 50px; y: 13px;
+                            width: 20px; height: 18px;
+                            enabled: !c.head && !c.ask && root.conv-renaming == "";
+                            clicked => { root.conv_rename_begin(c.id); }
+                        }
+                        border-radius: c.head ? 0px : 10px;
+                        background: c.sel ? fill-strong
+                            : ((crow.has-hover || del.has-hover || ren.has-hover) && !c.head ? fill-rest : transparent);
+                        // The conversation the column beside it is showing, marked on the
+                        // reading edge the way the rail marks the page that is open.
+                        if c.sel : Rectangle {
+                            x: root.is-rtl ? parent.width - 2px : 0px; y: 8px;
+                            width: 2px; height: parent.height - 16px;
+                            border-radius: 1px; background: accent;
+                        }
+                        // A conversation that is being removed asks first, in place, and the
+                        // question is answered with two words rather than by leaving the app.
+                        if c.head : Text {
+                            x: 4px; y: 0; height: 24px; width: parent.width - 8px;
+                            vertical-alignment: center;
+                            text: c.label; color: ink-muted; font-size: 10px;
+                            horizontal-alignment: root.is-rtl ? right : left;
+                        }
+                        if !c.head && !c.ask && root.conv-renaming != c.id : Text {
+                            x: 10px; y: 6px; height: 18px; width: parent.width - 20px;
+                            vertical-alignment: center;
+                            text: c.title; color: c.sel ? ink : ink-body; font-size: 12px;
+                            horizontal-alignment: root.is-rtl ? right : left;
+                            overflow: elide;
+                        }
+                        if !c.head && !c.ask && root.conv-renaming != c.id : Text {
+                            x: 10px; y: 24px; height: 14px; width: parent.width - 20px;
+                            vertical-alignment: center;
+                            text: c.when; color: ink-muted; font-size: 10px;
+                            horizontal-alignment: root.is-rtl ? right : left;
+                        }
+                        if !c.head && c.ask : Text {
+                            // The question keeps clear of the two answers drawn at the row's
+                            // far edge, so the words and the buttons never sit on each other.
+                            x: root.is-rtl ? 92px : 10px; y: 0; height: 44px; width: parent.width - 102px;
+                            vertical-alignment: center;
+                            text: root.lang == "en" ? "Delete this conversation?" : "تحذف المحادثة؟";
+                            color: ink; font-size: 11.5px;
+                            horizontal-alignment: root.is-rtl ? right : left;
+                        }
+                        if !c.head && c.ask : Rectangle {
+                            x: root.is-rtl ? 8px : parent.width - 38px; y: 12px; width: 34px; height: 20px;
+                            border-radius: 10px; background: bad-edge;
+                            Text {
+                                x: 0; y: 2px; width: parent.width;
+                                text: root.lang == "en" ? "Delete" : "احذف";
+                                color: on-accent; font-size: 9.5px; horizontal-alignment: center;
+                            }
+                            TouchArea { clicked => { root.conv_delete(c.id); } }
+                        }
+                        if !c.head && c.ask : Rectangle {
+                            x: root.is-rtl ? 48px : parent.width - 78px; y: 12px; width: 34px; height: 20px;
+                            border-radius: 10px; background: fill-rest;
+                            border-width: 1px; border-color: hairline;
+                            Text {
+                                x: 0; y: 2px; width: parent.width;
+                                text: root.lang == "en" ? "Keep" : "سيبها";
+                                color: ink-body; font-size: 9.5px; horizontal-alignment: center;
+                            }
+                            TouchArea { clicked => { root.conv_cancel(); } }
+                        }
+                        // The remove control appears on the row under the pointer, never on
+                        // every row at once: a column of × is a column that looks like a bin.
+                        if !c.head && !c.ask && root.conv-renaming != "" && root.conv-renaming == c.id : Rectangle {
+                            x: 6px; y: 0; width: parent.width - 12px; height: 44px;
+                            background: transparent;
+                            TextInput {
+                                // Clear of the two answers drawn at the row's far edge.
+                                x: root.is-rtl ? 56px : 6px; y: 9px;
+                                width: parent.width - 62px; height: 26px;
+                                vertical-alignment: center;
+                                color: ink; font-size: 12px;
+                                horizontal-alignment: root.is-rtl ? right : left;
+                                single-line: true;
+                                text <=> root.conv-rename-draft;
+                                accepted => { root.conv_rename_done(root.conv-rename-draft); }
+                            }
+                            Rectangle {
+                                x: root.is-rtl ? 6px : parent.width - 30px; y: 11px; width: 20px; height: 20px;
+                                border-radius: 10px; background: fill-rest;
+                                Text { x: 0; y: 0; width: parent.width; text: "✓"; color: good; font-size: 11px; horizontal-alignment: center; }
+                                TouchArea { clicked => { root.conv_rename_done(root.conv-rename-draft); } }
+                            }
+                            Rectangle {
+                                x: root.is-rtl ? 30px : parent.width - 54px; y: 11px; width: 20px; height: 20px;
+                                border-radius: 10px; background: fill-rest;
+                                Text { x: 0; y: -1px; width: parent.width; text: "×"; color: ink-muted; font-size: 12px; horizontal-alignment: center; }
+                                TouchArea { clicked => { root.conv_rename_cancel(); } }
+                            }
+                        }
+                        if !c.head && !c.ask && root.conv-renaming == "" && (crow.has-hover || ren.has-hover) : Rectangle {
+                            x: root.is-rtl ? 30px : parent.width - 50px; y: 13px; width: 20px; height: 18px;
+                            border-radius: 9px;
+                            background: ren.has-hover ? fill-strong : fill-rest;
+                            Path {
+                                x: 5px; y: 5px; width: 10px; height: 10px;
+                                viewbox-width: 10; viewbox-height: 10;
+                                stroke: ink-muted; stroke-width: 1.2px; fill: transparent;
+                                commands: "M1 9 L2.6 5.2 L7 0.8 L9.2 3 L4.8 7.4 Z";
+                            }
+                            TouchArea { clicked => { root.conv_rename_begin(c.id); } }
+                        }
+                        // The × press area is declared outside the condition below so the
+                        // row can ask whether the pointer is on it; it is enabled only on a
+                        // row that is neither a day nor already asking.
+                        del := TouchArea {
+                            x: root.is-rtl ? 6px : parent.width - 26px; y: 13px;
+                            width: 20px; height: 18px;
+                            enabled: !c.head && !c.ask;
+                            clicked => { root.conv_ask(c.id); }
+                        }
+                        if !c.head && !c.ask && (crow.has-hover || del.has-hover || ren.has-hover) : Rectangle {
+                            x: root.is-rtl ? 6px : parent.width - 26px; y: 13px; width: 20px; height: 18px;
+                            border-radius: 9px;
+                            background: del.has-hover ? fill-strong : fill-rest;
+                            Text {
+                                x: 0; y: -1px; width: parent.width;
+                                text: "×"; color: ink-muted; font-size: 12px; horizontal-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+            // The way the column folds away, at its foot: one row, the same height as a
+            // conversation, with a mark that says which way it will go.
+            Rectangle {
+                x: 6px; y: parent.height - 36px; width: parent.width - 12px; height: 28px;
+                border-radius: 10px;
+                // Opaque, so the list passes under the foot of the column instead of
+                // showing through the word that folds it away.
+                background: fold.has-hover ? fill-hover : rail;
+                Text {
+                    x: 10px; y: 0; height: 28px; width: parent.width - 34px;
+                    vertical-alignment: center;
+                    text: root.lang == "en" ? "Hide list" : "اخفِ القائمة";
+                    color: ink-muted; font-size: 10.5px;
+                    horizontal-alignment: root.is-rtl ? right : left;
+                }
+                Path {
+                    x: root.is-rtl ? 8px : parent.width - 20px; y: 10px; width: 12px; height: 8px;
+                    viewbox-width: 12; viewbox-height: 8;
+                    stroke: ink-muted; stroke-width: 1.3px; fill: transparent;
+                    commands: root.is-rtl ? "M1 1 L6 6 L11 1" : "M1 1 L6 6 L11 1";
+                }
+                fold := TouchArea { clicked => { root.conv_toggle(); } }
+            }
+        }
+        // With the column folded away there has to be a way back: the same mark, alone in
+        // the same place, and it opens the column again.
+        if root.screen == 0 && !root.conv-open : Rectangle {
+            x: root.hist-x; y: 8px; width: 28px; height: 28px;
+            border-radius: 14px;
+            background: openc.has-hover ? fill-hover : rail;
+            border-width: 1px; border-color: rail-edge;
+            Path {
+                x: 8px; y: 10px; width: 12px; height: 8px;
+                viewbox-width: 12; viewbox-height: 8;
+                stroke: openc.has-hover ? root.ink : root.dim; stroke-width: 1.3px; fill: transparent;
+                commands: "M1 1 L6 6 L11 1";
+            }
+            openc := TouchArea { clicked => { root.conv_toggle(); } }
+        }
+
+        // ---- the rail: the old app's own numbers, not approximations of them.
+        // From shell-push src/rail.rs, measured off the approved frame: panel 184 x 519
+        // at 8,8 with radius 16; header 36; search 26; nine rows of 38 with 2 between,
+        // radius 10, icon 15 with an 8 gap; a rule; the account row 32.
+        Rectangle {
+            // The rail is on the reading edge: right in a right-to-left layout, left in a
+            // left-to-right one. Everything inside it that sits at an edge follows the same
+            // flag, which is what makes the rows flip instead of only their words.
+            x: root.is-rtl ? parent.width - 8px - 184px : 8px; y: 8px;
+            width: 184px; height: 519px;
+            border-radius: 16px;
+            background: rail;
+            border-width: 1px; border-color: rail-edge;
+            // The shadow is what makes it a panel rather than a tinted half of the page; in
+            // dark it is zero, so the rail there is the pixel it always was.
+            drop-shadow-blur: root.light ? 22px : 0px;
+            drop-shadow-offset-y: root.light ? 6px : 0px;
+            drop-shadow-color: shadow;
+            Rectangle {
+                x: 1px; y: 1px; width: parent.width - 2px; height: 1px;
+                background: @linear-gradient(90deg, rule 0%, glow 22%, glow 78%, rule 100%);
+            }
+            Text {
+                x: 10px; y: 0px; height: 36px; width: parent.width - 20px;
+                vertical-alignment: center;
+                text: root.app-name; color: ink; font-size: 13px; horizontal-alignment: root.is-rtl ? right : left;
+            }
+            // The search the old rail carries, and it does something: it filters the nine
+            // rows as you type, because a field that searches nothing is decoration.
+            Rectangle {
+                x: 10px; y: 36px; width: parent.width - 20px; height: 26px;
+                border-radius: 8px; background: fill-rest;
+                border-width: 1px; border-color: hairline;
+                TextInput {
+                    x: 8px; y: 0px; width: parent.width - 16px; height: 26px;
+                    vertical-alignment: center;
+                    color: ink; font-size: 11.5px; horizontal-alignment: root.is-rtl ? right : left;
+                    single-line: true;
+                    text <=> root.rail-query;
+                    edited => { root.rail_filter(root.rail-query); }
+                }
+                // An empty field with no words in it does not say what it is.
+                if root.rail-query == "" : Text {
+                    x: 8px; y: 0px; width: parent.width - 16px; height: 26px;
+                    vertical-alignment: center;
+                    text: root.lang == "en" ? "Search" : "بحث…";
+                    color: root.dim; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left;
+                }
+            }
+            VerticalLayout {
+                x: 10px; y: 68px; width: parent.width - 20px;
+                spacing: 2px;
+                alignment: start;
+                for tab in root.shown-tabs : Rectangle {
+                    height: 38px;
+                    border-radius: 10px;
+                    // every entry here opens a screen; there are no labels left
+                    background: root.screen == tab.screen ? fill-hover : transparent;
+                    // The word starts after the mark, on whichever side the mark took. It used
+                    // to start at 9px in both directions while the mark was at 9px on the left
+                    // in one and on the right in the other, so the mark sat on the first letters
+                    // in English and the last ones in Arabic: pressing من الشمال moved the
+                    // symbols onto the words, and switching to English left them there.
+                    Text {
+                        x: root.is-rtl ? 35px : 32px; y: 0; height: 38px; vertical-alignment: center;
+                        width: root.is-rtl ? parent.width - 35px - 24px - 8px : parent.width - 32px - 31px - 4px;
+                        text: root.lang == "en" ? tab.en : tab.ar;
+                        color: root.screen == tab.screen ? ink : dim;
+                        font-size: 12px;
+                        horizontal-alignment: root.is-rtl ? right : left;
+                        overflow: elide;
+                    }
+                    // How many models there are, beside the word, on the far edge of
+                    // the row. The engine's number, not a constant: nothing here counts
+                    // anything the engine did not list.
+                    if tab.screen == 5 && root.arena-count-text != "" : Text {
+                        // The count sits at the far edge from the mark, not on top of it.
+                        x: root.is-rtl ? 9px : parent.width - 31px; y: 0; height: 38px; width: 22px;
+                        vertical-alignment: center;
+                        text: root.arena-count-text; color: root.screen == tab.screen ? ink : dim;
+                        font-size: 11px; horizontal-alignment: center;
+                    }
+                    NavMark {
+                        // the icon sits on the reading edge: right in Arabic, left in English
+                        x: !root.is-rtl ? 9px : parent.width - 9px - 15px; y: 11.5px;
+                        kind: tab.screen;
+                        tint: root.screen == tab.screen ? ink : dim;
+                    }
+                    TouchArea {
+                        clicked => {
+                            // the highlight follows the screen, and the screen is the tab
+                            root.screen = tab.screen;
+                            if (tab.screen == 1) { root.workspace_load(); }
+                            if (tab.screen == 3) { root.reports_load(); }
+                            if (tab.screen == 6) { root.logs_load(); }
+                            if (tab.screen == 7) { root.settings_load(); root.local_load(); root.terms_add(""); }
+                            if (tab.screen == 8) { root.about_load(); }
+                        }
+                    }
+                }
+            }
+            // a rule, then the account row, the way the old rail ends
+            Rectangle {
+                x: 10px; y: parent.height - 32px - 12px - 9px; width: parent.width - 20px; height: 1px;
+                background: fill-hover;
+            }
+            Rectangle {
+                x: 10px; y: parent.height - 32px - 12px; width: parent.width - 20px; height: 32px;
+                border-radius: 10px; background: fill-rest;
+                // The word is local in both languages: it names where the model runs, not a
+                // word to be translated.
+                Text {
+                    x: 10px; y: 0; height: 32px; width: parent.width - 20px; vertical-alignment: center;
+                    text: "amr · local"; color: ink; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left;
+                }
+                // The picture beside the name, once he has chosen one. Until then the pill
+                // looks exactly as it did, and the press target below still works.
+                if root.avatar.width > 0 : Rectangle {
+                    x: root.is-rtl ? parent.width - 26px - 6px : 6px; y: 4px; width: 24px; height: 24px;
+                    border-radius: 12px;
+                    clip: true;
+                    Image {
+                        x: 0; y: 0; width: parent.width; height: parent.height;
+                        source: root.avatar; image-fit: cover;
+                    }
+                }
+                // A press anywhere in the row's left end chooses another picture, from the
+                // gallery or the files, and whatever he picks becomes this avatar.
+                TouchArea {
+                    x: root.is-rtl ? parent.width - 40px : 0px; y: 0; width: 40px; height: parent.height;
+                    clicked => { root.avatar-tap(); }
+                }
+            }
+        }
+
+        // ---- the list the pill opens ----
+        // Automatic is the first row and not only the word in the pill, and choosing it
+        // clears provider, model and base together, so no stale model survives behind it.
+        // Declared here, after the chat and its composer: in this tree z-order is
+        // declaration order, and a sheet declared before the list it covers eats its presses.
+        if root.pick-open && root.screen == 0 : Rectangle {
+            x: 0; y: 0; width: parent.width; height: parent.height;
+            background: transparent;
+            TouchArea { clicked => { root.pick-open = false; } }
+            Rectangle {
+                x: root.is-rtl ? root.col-x + root.col-w - 340px : root.col-x;
+                y: 62px;
+                width: 340px;
+                height: min(400px, 16px + root.model-rows.length * 46px);
+                border-radius: 14px;
+                background: panel;
+                border-width: 1px; border-color: hairline-strong;
+                Rectangle {
+                    x: 1px; y: 1px; width: parent.width - 2px; height: 1px;
+                    background: @linear-gradient(90deg, rule 0%, glow 22%, glow 78%, rule 100%);
+                }
+                VerticalLayout {
+                    x: 8px; y: 8px; width: parent.width - 16px;
+                    spacing: 0px;
+                    for row in root.model-rows : Rectangle {
+                        height: 46px;
+                        border-radius: 10px;
+                        background: row-area.has-hover ? fill-hover : transparent;
+                        Text {
+                            x: 10px; y: 6px; width: parent.width - 20px; height: 16px;
+                            text: row.label; color: root.ink; font-size: 12px;
+                            horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                        }
+                        Text {
+                            x: 10px; y: 23px; width: parent.width - 20px; height: 14px;
+                            text: row.sub; color: root.dim; font-size: 10px;
+                            horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                        }
+                        // The one in force. Two ticks in a list would be a lie about what
+                        // answers, so the mark follows the stored pick exactly.
+                        if row.kind == root.chosen-kind && row.model == root.chosen-model : Path {
+                            x: root.is-rtl ? parent.width - 24px : 12px; y: 19px;
+                            width: 12px; height: 10px;
+                            viewbox-width: 12; viewbox-height: 10;
+                            stroke: accent; stroke-width: 1.8px; fill: transparent;
+                            commands: "M1 5 L4.5 8.5 L11 1.5";
+                        }
+                        row-area := TouchArea {
+                            clicked => {
+                                root.pick_model(row.label, row.provider, row.model, row.base, row.kind);
+                                root.pick-open = false;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // The picture, enlarged, on its own dimmed sheet. A press anywhere closes it; the
+        // sheet is inside the window so it needs no second window and no dialog.
+        if root.avatar-open && root.avatar.width > 0 : Rectangle {
+            x: 0; y: 0; width: parent.width; height: parent.height;
+            background: sheet;
+            animate opacity { duration: 160ms; }
+            Image {
+                width: min(parent.width - 160px, 520px);
+                height: self.width;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                source: root.avatar; image-fit: contain;
+            }
+            TouchArea { clicked => { root.avatar-open = false; } }
+        }
+
+        // ---- the column: centred in what the sidebar leaves ----
+        // left edge 24, right edge parent.width - 24 - 176 - 24; equal gaps.
+        // The history column takes its width out of the conversation column rather than
+        // sitting on top of it: a panel that covers the words is a panel a person closes.
+        // It is on the reading edge, beside the rail, which is where the applications he
+        // compares this to put their list, and it folds away to nothing.
+        property <length> hist-w: 252px;
+        property <length> hist-span: (root.conv-open && root.screen == 0) ? root.hist-w + 8px : 0px;
+        property <length> hist-x: root.is-rtl
+            ? root.width - 8px - 184px - 8px - root.hist-w
+            : 8px + 184px + 8px;
+        property <length> col-x: root.is-rtl ? 24px : 200px + root.hist-span;
+        property <length> col-w: root.width - 176px - 48px - root.hist-span;
+
+        // ---- what answers, above the chat ----
+        // He asked for both halves and got neither: automatic is the mode the app already
+        // opens on, and the control that says which one is answering - and lets him pick a
+        // model instead - was gone. It was not lost to a rewrite: `pick_model` and the row
+        // list were both still here, with nothing drawing them, because the button was
+        // removed when automatic became the default and the choice went out with it.
+        // This is that control back, in the same pill as the rest of the shell.
+        Rectangle {
+            visible: root.screen == 0 && !root.menu-open;
+            x: root.is-rtl ? root.col-x + root.col-w - 196px : root.col-x;
+            y: 26px;
+            width: 196px; height: 30px;
+            border-radius: 15px;
+            background: pick-area.has-hover ? fill-hover : control;
+            border-width: 1px; border-color: hairline;
+            // The word is readable without opening anything: it is the whole point of
+            // putting the control above the chat rather than inside a settings page.
+            Text {
+                x: root.is-rtl ? 12px : 30px; y: 0; height: parent.height;
+                vertical-alignment: center;
+                width: parent.width - 44px;
+                text: root.chosen-label; color: root.ink; font-size: 11.5px;
+                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+            }
+            Path {
+                x: root.is-rtl ? 8px : parent.width - 22px; y: 11px; width: 12px; height: 8px;
+                viewbox-width: 12; viewbox-height: 8;
+                stroke: root.dim; stroke-width: 1.3px; fill: transparent;
+                commands: "M1 1 L6 6 L11 1";
+            }
+            pick-area := TouchArea { clicked => { root.pick-open = !root.pick-open; } }
+        }
+        Rectangle {
+            visible: root.screen == 0 && !root.menu-open;
+            // The pill hugs its own content: the button and the state word sit next to each
+            // other with one small gap, and the pill is exactly as wide as the two of them.
+            // It used to be a fixed 230 with the word centred in a box twice its size, which
+            // put a hole between a state and the control that acts on it.
+            property <length> pill-w: 50px + engine-label.preferred-width;
+            // And it sits in the same cluster as the model picker, one gap away: in RTL the
+            // picker stays rightmost and this sits to its left; in LTR the other way round.
+            // Both are the same kind of fact - what is running, and what it will answer with.
+            x: root.is-rtl
+                ? root.col-x + root.col-w - 196px - 8px - self.pill-w
+                : root.col-x + 196px + 8px;
+            y: 26px; width: self.pill-w; height: 30px;
+            border-radius: 15px;
+            background: eng-area.has-hover ? fill-hover : transparent;
+            border-width: 1px; border-color: hairline;
+            engine-label := Text {
+                x: root.is-rtl ? 46px : 12px; y: 0; height: parent.height; vertical-alignment: center;
+                width: self.preferred-width;
+                text: root.engine-state-line;
+                color: root.engine-up || root.engine-starting ? root.dim : #e0b36a;
+                font-size: 10.5px; horizontal-alignment: root.is-rtl ? right : left;
+            }
+            Rectangle {
+                x: root.is-rtl ? 6px : parent.width - 40px; y: 5px; width: 34px; height: 20px;
+                border-radius: 10px;
+                // While the engine is starting the face says what is happening and is not pressable:
+                // a button reading «شغل» over a start already in flight reads as a broken button.
+                background: root.engine-starting ? #ffffff14 : (root.engine-up ? #ffffff22 : accent);
+                Text {
+                    x: 0; y: 3px; width: parent.width;
+                    text: root.engine-starting
+                        ? (root.lang == "en" ? "starting…" : "بيبدأ…")
+                        : (root.engine-up ? (root.lang == "en" ? "Stop" : "وقف") : (root.lang == "en" ? "Start" : "شغل"));
+                    color: root.engine-starting ? root.dim : root.ink;
+                    font-size: 9.5px; horizontal-alignment: center;
+                }
+            }
+            // Not pressable while a start is in flight: the control itself is disabled, not only
+            // the outcome of pressing it.
+            eng-area := TouchArea {
+                enabled: !root.engine-starting;
+                mouse-cursor: root.engine-starting ? not-allowed : pointer;
+                clicked => { root.engine_toggle(); }
+            }
+        }
+
+        ScrollView {
+            visible: root.screen == 0 && !root.menu-open;
+            x: root.col-x; y: 70px;
+            width: root.col-w;
+            height: parent.height - 190px;
+            VerticalLayout {
+                spacing: 14px;
+                alignment: start;
+                for m[i] in root.messages : Rectangle {
+                    // The row is as tall as what it holds. It used to be a fixed 100px,
+                    // so a long answer ran over the rows below it, and the model line -
+                    // drawn at a fixed 78px from the top - sat inside the answer where
+                    // nobody could read it. A layout gives the row its height, and the
+                    // line follows the last line of the reply. The layout does the work
+                    // rather than a fixed height.
+                    width: root.col-w - 20px;
+                    background: transparent;
+                    VerticalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        if m.mine : VerticalLayout {
+                            spacing: 4px;
+                            alignment: end;
+                            // What was attached, above the words it came with: a thumbnail
+                            // for a picture, a named chip for a document or a recording.
+                            // Sized here rather than by the file, so a tall photo cannot
+                            // break the row the way a fixed bubble height once did.
+                            if m.pics.length > 0 : HorizontalLayout {
+                                alignment: end;
+                                spacing: 6px;
+                                // Ten files are the engine's limit, and ten tiles of one
+                                // size would run out of the bubble and over the rail. The
+                                // tiles share what the bubble has, and stop shrinking at a
+                                // size where the name is still the point.
+                                for p in m.pics : Rectangle {
+                                    property <length> side: min(104px,
+                                        (470px - 6px * (m.pics.length - 1)) / max(1, m.pics.length));
+                                    width: side; height: side;
+                                    border-radius: 10px; background: chip;
+                                    border-width: 1px; border-color: hairline-strong;
+                                    if p.thumb.width > 0 : Image {
+                                        x: 4px; y: 4px;
+                                        width: parent.width - 8px; height: parent.height - 8px - min(22px, parent.height / 4);
+                                        source: p.thumb;
+                                        image-fit: cover;
+                                    }
+                                    if p.thumb.width <= 0 : Path {
+                                        // A page for a document, a wave for a recording:
+                                        // drawn, not a font glyph.
+                                        x: parent.width / 2 - parent.width * 0.11;
+                                        y: parent.height * 0.22;
+                                        width: parent.width * 0.22; height: parent.width * 0.26;
+                                        viewbox-width: 22; viewbox-height: 26;
+                                        stroke: root.dim; stroke-width: 1.4px; fill: transparent;
+                                        commands: p.kind == "audio"
+                                            ? "M1 13 H5 L9 8 V18 L5 13 H1 M13 9 A6 6 0 0 1 13 17 M16 6 A10 10 0 0 1 16 20"
+                                            : "M3 1 H13 L19 7 V25 H3 Z M13 1 V7 H19 M7 12 H15 M7 16 H15 M7 20 H12";
+                                    }
+                                    Text {
+                                        x: 5px; y: parent.height - min(22px, parent.height / 4) - 2px;
+                                        width: parent.width - 10px;
+                                        text: p.name; color: root.dim;
+                                        font-size: min(10px, parent.width / 4.5);
+                                        horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                                    }
+                                    TouchArea { clicked => { open_media(p.path); } }
+                                }
+                            }
+                            HorizontalLayout {
+                                alignment: end;
+                                // The bubble takes the width of what was written, up to 470,
+                                // and wraps beyond it. A fixed 470 made a five-word message a
+                                // wide empty box: the empty space sat inside the bubble instead
+                                // of outside it. preferred-width is the single-line width of
+                                // the text, which does not depend on the width it is given.
+                                Rectangle {
+                                    width: min(470px, body.preferred-width + 28px);
+                                    height: max(40px, body.preferred-height + 20px);
+                                    border-radius: 12px; background: fill-hover;
+                                    body := Text {
+                                        x: 14px; y: 10px; width: min(470px - 28px, self.preferred-width);
+                                        text: m.text; color: root.ink; font-size: 13px; wrap: word-wrap;
+                                    }
+                                }
+                            }
+                            // What the engine left out of this message, under the bubble
+                            // and not on it: the bubble is the person's own words, and a
+                            // mark there would read as something they wrote. It stays with
+                            // the message it belongs to, so scrolling back still shows it.
+                            if m.note != "" : Text {
+                                width: 470px;
+                                text: m.note; color: warn; font-size: 11px;
+                                wrap: word-wrap; horizontal-alignment: root.is-rtl ? right : left;
+                            }
+                        }
+                        // right-to-left: the answer reads from the same edge as the
+                        // question, one row at a time. The syntax the model writes -
+                        // pipes, asterisks, dashes - never reaches this point; md.rs
+                        // took it out and left rows of cells.
+                        // Every answer sits in one column of 720, whatever the model and
+                        // whatever the length: a short answer and a long one start at the same
+                        // edge and end at the same edge, so a conversation scrolls as a column
+                        // rather than a ragged staircase. The label and the controls hang from
+                        // that column, not from the text's own end.
+                        if !m.mine : HorizontalLayout {
+                            alignment: root.is-rtl ? end : start;
+                            VerticalLayout {
+                            width: 720px;
+                            spacing: 2px;
+                            alignment: start;
+                            // A reply is blocks in the order it was written. Prose keeps the
+                            // bubble's width. A table is one grid: a grid row takes the height
+                            // of its tallest cell - which a horizontal layout does not give,
+                            // and a long cell's text used to run over the row below it - and a
+                            // column takes the width its own content needs, with every row
+                            // sharing those edges.
+                            for b in m.blocks : VerticalLayout {
+                                spacing: 2px;
+                                if b.kind == 0 : Text {
+                                    text: b.text; color: root.ink; font-size: 13px;
+                                    wrap: word-wrap; vertical-alignment: top;
+                                    horizontal-alignment: root.is-rtl ? right : left;
+                                }
+                                if b.kind == 1 : GridLayout {
+                                    // This Slint's GridLayout takes no `columns`: a child's own
+                                    // row and col place it, and the grid is as wide as the
+                                    // highest col it is given.
+                                    spacing: 8px;
+                                    for c in b.cells : Text {
+                                        row: c.row; col: c.col;
+                                        text: c.text; color: root.ink; font-size: 13px;
+                                        wrap: word-wrap; vertical-alignment: top;
+                                        horizontal-alignment: root.is-rtl ? right : left;
+                                    }
+                                }
+                            }
+                            }
+                        }
+                        if !m.mine && m.image != "" : HorizontalLayout {
+                            alignment: end;
+                            Image {
+                                width: 240px; height: 240px;
+                                source: m.picture; image-fit: contain;
+                            }
+                        }
+                        if !m.mine && m.model != "" : HorizontalLayout {
+                            alignment: root.is-rtl ? end : start;
+                            Text {
+                                width: 720px;
+                                text: m.model + " · " + m.tokens + (root.lang == "en" ? " tokens" : " توكن");
+                                color: root.dim; font-size: 10px;
+                                horizontal-alignment: root.is-rtl ? right : left;
+                            }
+                        }
+                        // The controls under the message, on the side the message is on and
+                        // always drawn. They are marks, not words: the same 24-unit box and
+                        // the same stroke as the navigation icons, at one size, so the row
+                        // reads at a glance and the window keeps one icon language.
+                        // The bubble is 470 wide and sits at the reading edge; the controls
+                        // belong under its edge, not under the row's. A row is the whole
+                        // column, so aligning inside the row put them 400px away from the
+                        // message they act on. They are clustered inside a box of the
+                        // bubble's own width, hung from the same edge as the bubble.
+                        // In RTL both kinds hang from the right: the person's bubble and the
+                        // answer's text block both start there, and `start` is the window's left
+                        // edge whatever the direction - which is how an answer's controls ended
+                        // up 800px from the answer.
+                        HorizontalLayout {
+                            alignment: (m.mine || root.is-rtl) ? end : start;
+                            HorizontalLayout {
+                            width: m.mine ? 470px : 720px;
+                            alignment: (m.mine || root.is-rtl) ? end : start;
+                            spacing: 4px;
+                            Rectangle {
+                                width: 28px; height: 28px; border-radius: 14px;
+                                background: cp.pressed ? fill-strong : (cp.has-hover ? fill-hover : transparent);
+                                animate background { duration: 120ms; }
+                                Glyph {
+                                    x: (parent.width - 15px) / 2; y: (parent.height - 15px) / 2;
+                                    kind: 0; tint: cp.has-hover ? root.ink : root.dim;
+                                }
+                                cp := TouchArea { clicked => { root.msg_copy(m.text); } }
+                            }
+                            if m.mine : Rectangle {
+                                width: 28px; height: 28px; border-radius: 14px;
+                                background: ed.pressed ? fill-strong : (ed.has-hover ? fill-hover : transparent);
+                                animate background { duration: 120ms; }
+                                Glyph {
+                                    x: (parent.width - 15px) / 2; y: (parent.height - 15px) / 2;
+                                    kind: 2; tint: ed.has-hover ? root.ink : root.dim;
+                                }
+                                ed := TouchArea { clicked => { root.msg_edit(i); } }
+                            }
+                            if !m.mine : Rectangle {
+                                width: 28px; height: 28px; border-radius: 14px;
+                                background: rt.pressed ? fill-strong : (rt.has-hover ? fill-hover : transparent);
+                                animate background { duration: 120ms; }
+                                Glyph {
+                                    x: (parent.width - 15px) / 2; y: (parent.height - 15px) / 2;
+                                    kind: 1; tint: rt.has-hover ? root.ink : root.dim;
+                                }
+                                rt := TouchArea { clicked => { root.msg_retry(i); } }
+                            }
+                            }
+                        }
+                    }
+                }
+                if root.pending != "" : Rectangle {
+                    height: 24px;
+                    width: root.col-w - 20px;
+                    background: transparent;
+                    Text {
+                        x: 0; y: 2px; width: parent.width;
+                        text: root.pending; color: root.dim; font-size: 12px;
+                        horizontal-alignment: root.is-rtl ? right : left; wrap: no-wrap; overflow: elide;
+                    }
+                }
+            }
+        }
+
+        // the empty state: one quiet line, centred in the column
+        if root.messages.length == 0 && root.screen == 0 && !root.menu-open : Text {
+            x: root.col-x; y: parent.height / 2 - 30px;
+            width: root.col-w;
+            text: root.lang == "en" ? "Type a message, or ask about your project." : "اكتب رسالة، أو اسأل عن مشروعك.";
+            color: root.dim; font-size: 13px;
+            horizontal-alignment: center;
+        }
+
+        // ---- under the whole conversation: one control for all of it, and the line that
+        // says the last thing that happened. It sits above the composer, so it is in reach
+        // without scrolling to the end of the transcript.
+        if root.screen == 0 && !root.menu-open && root.messages.length > 0 : Rectangle {
+            x: root.col-x + (root.col-w - 520px) / 2;
+            y: composer.y - 30px;
+            width: 520px; height: 24px;
+            background: transparent;
+            // The whole conversation, in one press: the same copy mark as under a message,
+            // at the reading edge of the column. The line beside it says what happened,
+            // which is also how the mark explains itself the first time it is used.
+            Rectangle {
+                x: root.is-rtl ? parent.width - 28px : 0px; y: -2px;
+                width: 28px; height: 28px; border-radius: 14px;
+                background: ca.pressed ? fill-strong : (ca.has-hover ? fill-hover : transparent);
+                animate background { duration: 120ms; }
+                Glyph {
+                    x: (parent.width - 15px) / 2; y: (parent.height - 15px) / 2;
+                    kind: 0; tint: ca.has-hover ? root.ink : root.dim;
+                }
+                ca := TouchArea { clicked => { root.copy_all(); } }
+            }
+            // Beside it, the export: the same conversation as one file, which is what a person
+            // needs when the words have to leave the app - a bug report, a handover, a backup.
+            Rectangle {
+                x: root.is-rtl ? parent.width - 62px : 34px; y: -2px;
+                width: 28px; height: 28px; border-radius: 14px;
+                background: sa.pressed ? fill-strong : (sa.has-hover ? fill-hover : transparent);
+                animate background { duration: 120ms; }
+                Glyph {
+                    x: (parent.width - 15px) / 2; y: (parent.height - 15px) / 2;
+                    kind: 3; tint: sa.has-hover ? root.ink : root.dim;
+                }
+                sa := TouchArea { clicked => { root.share_all(); } }
+            }
+            // The line that says what happened. It names the folder in a word and the file in
+            // full, never elided: a person told "saved" who cannot read the name of the file has
+            // been told nothing. The full path is not in the sentence; pressing the line copies it.
+            if root.copy-note != "" : Rectangle {
+                x: root.is-rtl ? 0px : 36px; y: 0; width: 470px; height: 24px;
+                background: transparent;
+                Text {
+                    width: parent.width; height: parent.height;
+                    vertical-alignment: center;
+                    text: root.copy-note;
+                    color: na.has-hover && root.export-path != "" ? root.ink : root.dim;
+                    font-size: 10.5px;
+                    horizontal-alignment: root.is-rtl ? right : left;
+                    overflow: elide;
+                }
+                na := TouchArea {
+                    clicked => { if (root.export-path != "") { root.copy_path(); } }
+                }
+            }
+        }
+
+        // ---- the input: small, inside the column, mic inside, plus outside ----
+        composer := Rectangle {
+            visible: root.screen == 0;
+            x: root.col-x + (root.col-w - 520px) / 2;
+            // Anchored at the bottom, so the pill grows upward and the line being typed never
+            // moves off the bottom of the window.
+            y: parent.height - 54px - self.height;
+            width: 520px;
+            // One line is 42px; it grows with the words up to three lines and stops there, and
+            // past that the field scrolls to keep the caret in view. The height comes from a
+            // mirror of the text with the field's own font and width, because a field cannot
+            // measure itself.
+            height: min(max(42px, measure.preferred-height + 20px), 108px);
+            border-radius: 21px;
+            clip: true;
+            background: panel;
+            border-width: 1px;
+            // While the microphone is on, the pill carries the accent: the state is visible
+            // at the width of the window and not only in a 10px note.
+            border-color: root.mic-on ? bad-edge : hairline-strong;
+            Rectangle {
+                x: 1px; y: 1px; width: parent.width - 2px; height: 1px;
+                background: @linear-gradient(90deg, rule 0%, glow 22%, glow 78%, rule 100%);
+            }
+            // The same words, in the same font, at the same width, drawn invisibly: this is
+            // what tells the pill how tall to be. A TextInput does not report its own height.
+            measure := Text {
+                x: 14px; y: 10px; width: parent.width - 80px;
+                text: root.draft;
+                wrap: word-wrap;
+                font-size: 12px;
+                opacity: 0;
+            }
+            Text {
+                // The placeholder while the field is empty, and the microphone's own state
+                // while it is recording. What is typed is drawn by the field itself, in its own
+                // colour, with its own caret, so this line never draws the draft a second time.
+                x: 14px; y: 12px; width: parent.width - (root.mic-on ? 130px : 80px);
+                visible: root.draft == "";
+                text: root.mic-on ? (root.lang == "en" ? "listening…" : "بسمعك…") : (root.lang == "en" ? "Type a message…" : "اكتب رسالة…");
+                color: root.dim;
+                font-size: 12px;
+                horizontal-alignment: root.is-rtl ? right : left;
+                overflow: elide;
+            }
+            // the microphone, inside the pill at its right end
+            Rectangle {
+                x: root.is-rtl ? parent.width - 34px : 10px; y: parent.height - 33px; width: 24px; height: 24px;
+                border-radius: 12px;
+                // A press that shows nothing reads as a press that did not land. The control
+                // lightens under the pointer, darkens while it is held, and the pill's own
+                // border takes the accent the moment recording starts.
+                background: mic-area.pressed ? fill-strong : (mic-area.has-hover ? fill-hover : transparent);
+                // A microphone, drawn: the capsule, the cradle, the stem and the base.
+                // What was here before was a stem and a U, which read as a download arrow.
+                Path {
+                    x: 5px; y: 4px; width: 14px; height: 16px;
+                    viewbox-width: 14; viewbox-height: 16;
+                    stroke: root.mic-on ? bad : root.dim; stroke-width: 1.4px; fill: transparent;
+                    commands: "M7 1 A2.5 2.5 0 0 1 9.5 3.5 V8 A2.5 2.5 0 0 1 4.5 8 V3.5 A2.5 2.5 0 0 1 7 1 Z M3 7.5 V8.5 A4 4 0 0 0 11 8.5 V7.5 M7 12.5 V14.2 M4.6 14.2 H9.4";
+                }
+                mic-area := TouchArea { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px; clicked => { root.mic(); } }
+            }
+            // The level: four bars whose height is the peak of what the microphone is
+            // hearing right now, measured on the capture thread and drawn here. They stand
+            // on the pill's bottom edge and grow with his voice, so a press that is working
+            // never looks like a press that did nothing.
+            Rectangle {
+                visible: root.mic-on;
+                x: root.is-rtl ? parent.width - 96px : 61px; width: 3px; border-radius: 2px;
+                height: 3px + 16px * level-now;
+                y: parent.height - 11px - self.height;
+                background: bad;
+                animate height { duration: 90ms; }
+            }
+            Rectangle {
+                visible: root.mic-on;
+                x: root.is-rtl ? parent.width - 89px : 54px; width: 3px; border-radius: 2px;
+                height: 3px + 10px * level-now;
+                y: parent.height - 11px - self.height;
+                background: bad;
+                animate height { duration: 90ms; }
+            }
+            Rectangle {
+                visible: root.mic-on;
+                x: root.is-rtl ? parent.width - 82px : 47px; width: 3px; border-radius: 2px;
+                height: 3px + 18px * level-now;
+                y: parent.height - 11px - self.height;
+                background: bad;
+                animate height { duration: 90ms; }
+            }
+            Rectangle {
+                visible: root.mic-on;
+                x: root.is-rtl ? parent.width - 75px : 40px; width: 3px; border-radius: 2px;
+                height: 3px + 8px * level-now;
+                y: parent.height - 11px - self.height;
+                background: bad;
+                animate height { duration: 90ms; }
+            }
+            // A real field: a real colour, so the caret it draws is visible, and a press
+            // puts the cursor where the press landed. The transparent field under a mirror
+            // of itself was why typing here felt like nothing was happening.
+            TextInput {
+                x: 14px; y: 10px; width: parent.width - 80px;
+                height: max(22px, parent.height - 20px);
+                text <=> root.draft;
+                color: root.ink;
+                font-size: 12px;
+                wrap: word-wrap;
+                single-line: false;
+                horizontal-alignment: root.is-rtl ? right : left;
+                vertical-alignment: top;
+                // Enter sends, Shift+Enter inserts a newline. The key is handled before the
+                // field sees it, so no newline lands first and then gets sent with the message.
+                // An empty draft does nothing: Enter on nothing is not an empty message.
+                key-pressed(event) => {
+                    if (event.text == "\n") {
+                        if (event.modifiers.shift) {
+                            // Let the field insert the newline itself. The composer wraps and
+                            // grows with its content, so the newline is visible.
+                            return EventResult.reject;
+                        }
+                        if (root.draft != "") {
+                            root.send(root.draft);
+                            root.draft = "";
+                        }
+                        return EventResult.accept;
+                    }
+                    return EventResult.reject;
+                }
+                // Kept for the case where a platform delivers Enter as `accepted` rather than
+                // as a key: the empty-draft guard is what stops it sending twice.
+                accepted => {
+                    if (root.draft != "") { root.send(root.draft); root.draft = ""; }
+                }
+            }
+        }
+        // the plus, outside the pill on its right
+        Rectangle {
+            visible: root.screen == 0;
+            x: root.col-x + (root.col-w - 520px) / 2 + 520px + 10px;
+            y: parent.height - 96px;
+            width: 42px; height: 42px;
+            border-radius: 21px;
+            // The same two states the microphone has, and a hit area three pixels larger than
+            // the circle on every side: a control that is only exactly as big as it looks is a
+            // control that misses when a thumb lands a little wide.
+            background: plus-area.pressed ? fill-strong : (plus-area.has-hover ? fill-hover : #0c101680);
+            border-width: 1px; border-color: hairline;
+            Text { x: 0; y: 9px; width: parent.width; text: "＋"; color: root.dim; font-size: 16px; horizontal-alignment: center; }
+            // The button that was a picture until now: it opens the system's own file
+            // dialog, which is the only way to name a file without typing its path.
+            plus-area := TouchArea { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px; clicked => { root.attach-pick(); } }
+        }
+
+        // The send, on the pill's other side from the plus: a drawn arrow that appears with
+        // the first character and leaves with the last. Enter still adds a line, because this
+        // field wraps and grows and a field that wraps cannot take Enter as send; the arrow is
+        // the control that always sends, and he asked for one by name.
+        if root.screen == 0 && root.draft != "" : Rectangle {
+            x: root.col-x + (root.col-w - 520px) / 2 - 52px;
+            y: parent.height - 96px;
+            width: 42px; height: 42px;
+            border-radius: 21px;
+            background: send-btn.pressed ? fill-strong : (send-btn.has-hover ? fill-hover : accent);
+            border-width: 1px; border-color: hairline;
+            Path {
+                x: 13px; y: 12px; width: 16px; height: 18px;
+                viewbox-width: 14; viewbox-height: 16;
+                stroke: on-accent; stroke-width: 1.6px; fill: transparent;
+                commands: root.is-rtl ? "M13 8 H2 M6 3 L1 8 L6 13" : "M1 8 H12 M8 3 L13 8 L8 13";
+            }
+            send-btn := TouchArea { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px; clicked => { root.send(root.draft); root.draft = ""; } }
+        }
+
+        // The files waiting for the next message: one line above the input, each with its
+        // own size and a × . It is above the pill so it never pushes the send line down.
+        if root.screen == 0 && (root.chips.length > 0 || root.attach-note != "") : Rectangle {
+            x: root.col-x + (root.col-w - 520px) / 2;
+            y: parent.height - 132px;
+            width: 520px; height: 30px;
+            background: transparent;
+            HorizontalLayout {
+                alignment: end;
+                spacing: 6px;
+                for c[idx] in root.chips : Rectangle {
+                    height: 24px;
+                    width: 132px;
+                    border-radius: 12px;
+                    background: panel;
+                    border-width: 1px; border-color: hairline-strong;
+                    Text {
+                        x: 10px; y: 4px; width: parent.width - 34px;
+                        text: c.name + " · " + c.size;
+                        color: root.dim; font-size: 10px;
+                        horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                    }
+                    Text {
+                        x: root.is-rtl ? parent.width - 22px : 6px; y: 2px; width: 16px;
+                        text: "×"; color: root.dim; font-size: 13px;
+                        horizontal-alignment: center;
+                    }
+                    TouchArea { clicked => { root.chip-remove(idx); } }
+                }
+                if root.attach-note != "" : Text {
+                    text: root.attach-note; color: #ff9e9e; font-size: 10px;
+                    horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                }
+            }
+        }
+
+        // Dropping a file on the window is the other way in: same path, same rules.
+        dropper := DropArea {
+            x: 0; y: 0; width: parent.width; height: parent.height;
+            dropped(event) => { root.drop-files(event.data); return event.proposed-action; }
+        }
+
+        Text {
+            visible: root.screen == 0;
+            x: root.col-x; y: parent.height - 44px; width: root.col-w;
+            text: root.status; color: root.dim; font-size: 11px;
+            horizontal-alignment: center;
+        }
+
+        // ---- the settings: what the engine has recorded, said plainly ----
+        //
+        // One column that flows, inside a ScrollView, so the page is laid out for the
+        // window it actually has rather than for the 1600x1000 it was drawn against.
+        // Every card is as tall as what it holds and sits under the card before it, and
+        // the two cards that used to be pinned to the bottom of the page - the language
+        // and the interface - are in the same flow as the rest. Nothing here is placed at
+        // a y measured from parent.height, and no card is placed at a y measured from
+        // another card's height: at the smallest window the page scrolls to the cards
+        // that do not fit, and at the default window they all sit in one column.
+        if root.screen == 7 : Rectangle {
+            x: 0; y: 0; width: parent.width; height: parent.height;
+            background: transparent;
+            Text {
+                x: root.col-x; y: 28px; width: root.col-w;
+                text: root.lang == "en" ? "Settings" : "الإعدادات"; color: root.ink; font-size: 15px; horizontal-alignment: root.is-rtl ? right : left;
+            }
+            ScrollView {
+                x: root.col-x; y: 58px; width: root.col-w; height: parent.height - 70px;
+                VerticalLayout {
+                    spacing: 14px;
+                    alignment: start;
+
+                    // ---- automation: the state the engine recorded, and the one control
+                    // that takes authority away. The revoke button and both notes live
+                    // inside the panel, so a note that wraps to two lines makes the card
+                    // taller instead of running over the card below it.
+                    Rectangle {
+                        border-radius: 12px; background: panel;
+                        border-width: 1px; border-color: hairline;
+                        VerticalLayout {
+                            padding-left: 12px; padding-right: 12px;
+                            padding-top: 10px; padding-bottom: 10px;
+                            spacing: 6px;
+                            alignment: start;
+                            Text {
+                                text: root.lang == "en" ? "Automation" : "التشغيل التلقائي"; color: root.ink; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left;
+                            }
+                            Text {
+                                text: root.auto-state; color: root.dim; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
+                            }
+                            Text {
+                                text: root.auto-words; color: root.dim; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
+                            }
+                            if root.auto-when != "" : Text {
+                                text: root.auto-when; color: ink-muted; font-size: 10px; horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
+                            }
+                            if root.auto-note != "" : Text {
+                                text: root.auto-note; color: root.dim; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
+                            }
+                            // Taking authority away is the easy direction, so this control
+                            // exists and carries his own sentence; nothing here opens the gate.
+                            if root.auto-on : HorizontalLayout {
+                                alignment: end;
+                                Rectangle {
+                                    width: 150px; height: 34px;
+                                    border-radius: 17px; background: fill-rest;
+                                    border-width: 1px; border-color: hairline-strong;
+                                    Text { x: 0; y: 9px; width: parent.width; text: root.lang == "en" ? "Revoke" : "اسحب الإذن"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
+                                    TouchArea { clicked => { root.settings_revoke(root.auto-words); } }
+                                }
+                            }
+                            if root.auto-revoke-status != "" : Text {
+                                text: root.auto-revoke-status; color: root.dim; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    // ---- storage: where this install's data lives, how big it is, the way to
+                    // the folder, the move and the clear. The move tells the engine where the
+                    // data went by writing the pointer the launcher reads; the clear stops the
+                    // engine first and removes the session data only. Every number here is
+                    // measured on this machine.
+                    Rectangle {
+                        border-radius: 12px; background: panel;
+                        border-width: 1px; border-color: hairline;
+                        VerticalLayout {
+                            padding-left: 12px; padding-right: 12px;
+                            padding-top: 10px; padding-bottom: 10px;
+                            spacing: 6px;
+                            alignment: start;
+                            Text {
+                                text: root.lang == "en" ? "Storage" : "التخزين"; color: root.ink; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left;
+                            }
+                            Text {
+                                text: root.lang == "en" ? "Data folder" : "مكان البيانات";
+                                color: ink-muted; font-size: 10px; horizontal-alignment: root.is-rtl ? right : left;
+                            }
+                            Text {
+                                text: root.storage-path; color: root.ink; font-size: 11px;
+                                horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
+                            }
+                            Text {
+                                text: root.storage-size; color: root.dim; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
+                            }
+                            Text {
+                                text: root.storage-facts; color: root.dim; font-size: 10px; horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
+                            }
+                            // What a clear takes and what it keeps, on the card rather than only in
+                            // the answer it gives afterwards: a person reads this before pressing,
+                            // and a label that says "everything" over a control that keeps his
+                            // models and his runs is the same lie as one that said "local data"
+                            // over a control that deleted the program.
+                            Text {
+                                text: root.lang == "en"
+                                    ? "Clear local removes: settings · session · key store · logs · update state · cache"
+                                    : "«امسح المحلي» بيشيل: الإعدادات · الجلسة · مخزن المفاتيح · السجلات · حالة التحديث · الكاش";
+                                color: ink-muted; font-size: 10px;
+                                horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
+                            }
+                            Text {
+                                text: root.lang == "en"
+                                    ? "It keeps: models · knowledge · run journals · audit trail"
+                                    : "وبيسيب: الموديلات · المعرفة · سجلات التشغيل · سجل التتبع";
+                                color: ink-muted; font-size: 10px;
+                                horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
+                            }
+                            // The full wipe says what it is on the card, in the same place and
+                            // the same size as the clear: it removes the program's own files,
+                            // and a person should read that before pressing either one.
+                            Text {
+                                text: root.lang == "en"
+                                    ? "Full wipe removes the program's own files: everything in the install folder except the exe that is running, and the data folder with it - which includes the downloaded models, English and Metro, so they would have to be downloaded again."
+                                    : "«مسح كامل» بيشيل ملفات البرنامج نفسها: كل حاجة في مجلد التثبيت ما عدا الملف اللي شغّال دلوقتي، ومعاهم مجلد البيانات. يعني الموديلات اللي اتنزّلت (موديل الإنجليزي وموديل المترو) هتتمسح كمان وهتحتاج تنزّلها تاني.";
+                                color: ink-muted; font-size: 10px;
+                                horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
+                            }
+                            HorizontalLayout {
+                                alignment: end;
+                                spacing: 8px;
+                                Rectangle {
+                                    width: 150px; height: 32px;
+                                    border-radius: 16px;
+                                    background: move-folder.pressed ? fill-strong : (move-folder.has-hover ? fill-hover : fill-rest);
+                                    border-width: 1px; border-color: move-folder.has-hover ? edge-hover : hairline-strong;
+                                    Text { x: 0; y: 8px; width: parent.width; text: root.lang == "en" ? "Move data…" : "انقل البيانات…"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
+                                    move-folder := TouchArea { clicked => { root.storage_move(); } }
+                                }
+                                Rectangle {
+                                    width: 150px; height: 32px;
+                                    border-radius: 16px;
+                                    background: open-folder.pressed ? fill-strong : (open-folder.has-hover ? fill-hover : fill-rest);
+                                    border-width: 1px; border-color: open-folder.has-hover ? edge-hover : hairline-strong;
+                                    Text { x: 0; y: 8px; width: parent.width; text: root.lang == "en" ? "Open folder" : "افتح المجلد"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
+                                    open-folder := TouchArea { clicked => { root.storage_open(); } }
+                                }
+                                // The clear, armed by one press and done by the second. The
+                                // label changes between the two, so a person can see which
+                                // press they are on.
+                                Rectangle {
+                                    width: 150px; height: 32px;
+                                    border-radius: 16px;
+                                    background: root.clear-armed
+                                        ? (clear-press.pressed ? #7a2a2a : #5c1f1f)
+                                        : (clear-press.pressed ? fill-strong : (clear-press.has-hover ? fill-hover : fill-rest));
+                                    border-width: 1px;
+                                    border-color: root.clear-armed ? #a34545 : (clear-press.has-hover ? edge-hover : hairline-strong);
+                                    Text {
+                                        x: 0; y: 8px; width: parent.width;
+                                        text: root.clear-armed
+                                            ? (root.lang == "en" ? "Confirm clear" : "أكّد المسح")
+                                            : (root.lang == "en" ? "Clear local…" : "امسح المحلي…");
+                                        color: root.ink; font-size: 11px; horizontal-alignment: center;
+                                    }
+                                    clear-press := TouchArea { clicked => { root.storage_clear(); } }
+                                }
+                                Rectangle {
+                                    width: 150px; height: 32px;
+                                    border-radius: 16px;
+                                    background: root.wipe-armed
+                                        ? (wipe-press.pressed ? #7a2a2a : #5c1f1f)
+                                        : (wipe-press.pressed ? fill-strong : (wipe-press.has-hover ? fill-hover : fill-rest));
+                                    border-width: 1px;
+                                    border-color: root.wipe-armed ? #a34545 : (wipe-press.has-hover ? edge-hover : hairline-strong);
+                                    Text {
+                                        x: 0; y: 8px; width: parent.width;
+                                        text: root.wipe-armed
+                                            ? (root.lang == "en" ? "Confirm full wipe" : "أكّد المسح الكامل")
+                                            : (root.lang == "en" ? "Full wipe…" : "مسح كامل…");
+                                        color: root.ink; font-size: 11px; horizontal-alignment: center;
+                                    }
+                                    wipe-press := TouchArea { clicked => { root.storage_wipe(); } }
+                                }
+                            }
+                            HorizontalLayout {
+                                alignment: end;
+                                Rectangle {
+                                    width: 150px; height: 30px;
+                                    border-radius: 15px;
+                                    background: list-press.pressed ? fill-strong : (list-press.has-hover ? fill-hover : fill-rest);
+                                    border-width: 1px; border-color: list-press.has-hover ? edge-hover : hairline-strong;
+                                    Text { x: 0; y: 7px; width: parent.width; text: root.lang == "en" ? "Show the list…" : "اعرض القائمة…"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
+                                    list-press := TouchArea { clicked => { root.storage_wipe_list(); } }
+                                }
+                            }
+                            if root.storage-status != "" : Text {
+                                text: root.storage-status; color: root.dim; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    // ---- the language the microphone asks for. One stored value, read by
+                    // the mic path where it used to send "auto"; Arabic by default so a fresh
+                    // install hears his own language without choosing anything.
+                    Rectangle {
+                        border-radius: 12px; background: panel;
+                        border-width: 1px; border-color: hairline;
+                        VerticalLayout {
+                            padding-left: 12px; padding-right: 12px;
+                            padding-top: 10px; padding-bottom: 10px;
+                            spacing: 6px;
+                            alignment: start;
+                            Text {
+                                text: root.lang == "en" ? "Microphone language" : "لغة الميكروفون";
+                                color: root.ink; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left;
+                            }
+                            Text {
+                                text: root.lang == "en"
+                                    ? "What the microphone asks the engine to transcribe as. Arabic unless you choose otherwise."
+                                    : "اللغة اللي الميك بيطلب من المحرّك يكتب بيها. العربي هي الافتراضية إلا لو اخترت غير كده.";
+                                color: root.dim; font-size: 10.5px;
+                                horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
+                            }
+                            HorizontalLayout {
+                                alignment: end;
+                                spacing: 8px;
+                                Rectangle {
+                                    width: 96px; height: 30px; border-radius: 15px;
+                                    background: root.voice-lang == "ar" ? fill-hover : fill-rest;
+                                    border-width: 1px; border-color: root.voice-lang == "ar" ? edge-hover : hairline-strong;
+                                    Text { x: 0; y: 7px; width: parent.width; text: root.lang == "en" ? "Arabic" : "العربية"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
+                                    TouchArea { clicked => { root.voice_lang_pick("ar"); } }
+                                }
+                                Rectangle {
+                                    width: 96px; height: 30px; border-radius: 15px;
+                                    background: root.voice-lang == "en" ? fill-hover : fill-rest;
+                                    border-width: 1px; border-color: root.voice-lang == "en" ? edge-hover : hairline-strong;
+                                    Text { x: 0; y: 7px; width: parent.width; text: "English"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
+                                    TouchArea { clicked => { root.voice_lang_pick("en"); } }
+                                }
+                            }
+                        }
+                    }
+
+                    // ---- the local model: one row per tier the engine pins, then the
+                    // state line and the stop control for the download the person started.
+                    Rectangle {
+                        border-radius: 12px; background: panel;
+                        border-width: 1px; border-color: hairline;
+                        VerticalLayout {
+                            padding-left: 12px; padding-right: 12px;
+                            padding-top: 10px; padding-bottom: 10px;
+                            spacing: 6px;
+                            alignment: start;
+                            Text {
+                                text: root.lang == "en" ? "Local model" : "الموديل المحلي"; color: root.ink; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left;
+                            }
+                            // The tiers the engine pins, one row each. The name, the size and
+                            // the three measured facts are the engine's own numbers; the
+                            // button is the only thing this screen decides. The card grows
+                            // with the list because the list is in the card's own column.
+                            VerticalLayout {
+                                spacing: 2px;
+                                alignment: start;
+                                for t in root.tiers : Rectangle {
+                                    height: 44px;
+                                    background: transparent;
+                                    Text {
+                                        x: root.is-rtl ? 0px : 128px; y: 4px; width: parent.width - 128px;
+                                        text: t.label; color: root.ink; font-size: 11px;
+                                        horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                                    }
+                                    Text {
+                                        x: root.is-rtl ? 0px : 128px; y: 21px; width: parent.width - 128px;
+                                        text: t.facts; color: root.dim; font-size: 9.5px;
+                                        horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                                    }
+                                    Text {
+                                        x: root.is-rtl ? parent.width - 122px : 56px; y: 11px; width: 66px;
+                                        text: t.size; color: root.dim; font-size: 10px;
+                                        horizontal-alignment: root.is-rtl ? right : left;
+                                    }
+                                    Rectangle {
+                                        x: root.is-rtl ? parent.width - 52px : 0px; y: 10px; width: 52px; height: 24px;
+                                        border-radius: 12px;
+                                        background: t.selected ? fill-hover : #0c101680;
+                                        border-width: 1px; border-color: hairline-strong;
+                                        Text {
+                                            x: 0; y: 5px; width: parent.width;
+                                            text: t.action; color: root.ink; font-size: 10px;
+                                            horizontal-alignment: center;
+                                        }
+                                        TouchArea { clicked => { root.local_pick(t.id); } }
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text {
+                                    text: root.local-state; color: root.dim; font-size: 11px;
+                                    horizontal-alignment: root.is-rtl ? right : left; vertical-alignment: center;
+                                    overflow: elide; horizontal-stretch: 1;
+                                }
+                                // The download the person started is the download the person can stop.
+                                if root.local-busy : Rectangle {
+                                    width: 64px; height: 24px;
+                                    border-radius: 12px; background: control;
+                                    border-width: 1px; border-color: hairline-strong;
+                                    Text {
+                                        x: 0; y: 5px; width: parent.width;
+                                        text: root.lang == "en" ? "Stop" : "أوقف"; color: root.ink; font-size: 10px;
+                                        horizontal-alignment: center;
+                                    }
+                                    TouchArea { clicked => { root.local_cancel(); } }
+                                }
+                            }
+                        }
+                    }
+
+                    // ---- the vocabulary: the count the engine reports, the field and the
+                    // button that adds one, and the last answer from that route.
+                    Rectangle {
+                        border-radius: 12px; background: panel;
+                        border-width: 1px; border-color: hairline;
+                        VerticalLayout {
+                            padding-left: 12px; padding-right: 12px;
+                            padding-top: 10px; padding-bottom: 10px;
+                            spacing: 6px;
+                            alignment: start;
+                            Text {
+                                text: root.lang == "en" ? "Vocabulary" : "المصطلحات"; color: root.ink; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left;
+                            }
+                            Text {
+                                text: root.terms-count; color: root.dim; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: end;
+                                Rectangle {
+                                    width: 200px; height: 30px;
+                                    border-radius: 15px; background: control;
+                                    border-width: 1px; border-color: hairline-strong;
+                                    TextInput {
+                                        x: 10px; y: 6px; width: parent.width - 20px; height: 18px;
+                                        text <=> root.term-draft;
+                                        color: root.ink; font-size: 11px; single-line: true;
+                                        accepted => { root.terms_add(root.term-draft); }
+                                    }
+                                    if root.term-draft == "" : Text {
+                                        x: 10px; y: 7px; width: parent.width - 20px;
+                                        text: root.lang == "en" ? "New term" : "مصطلح جديد"; color: root.dim; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left;
+                                    }
+                                }
+                                Rectangle {
+                                    width: 80px; height: 30px;
+                                    border-radius: 15px; background: fill-hover;
+                                    border-width: 1px; border-color: hairline-strong;
+                                    Text { x: 0; y: 7px; width: parent.width; text: root.lang == "en" ? "Add" : "أضف"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
+                                    TouchArea { clicked => { root.terms_add(root.term-draft); } }
+                                }
+                            }
+                            if root.term-status != "" : Text {
+                                text: root.term-status; color: root.dim; font-size: 10px;
+                                horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    // ---- the language, and it takes effect at once: the interface opens
+                    // Arabic unless a person chooses English here, and the choice is this
+                    // shell's own key so the other interface cannot leave it in the wrong
+                    // language.
+                    Rectangle {
+                        border-radius: 12px; background: panel;
+                        border-width: 1px; border-color: hairline;
+                        VerticalLayout {
+                            padding-left: 12px; padding-right: 12px;
+                            padding-top: 10px; padding-bottom: 10px;
+                            spacing: 8px;
+                            alignment: start;
+                            Text {
+                                text: root.lang == "en" ? "Language" : "اللغة"; color: root.ink; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left;
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                Rectangle {
+                                    width: 96px; height: 24px; border-radius: 12px;
+                                    background: root.lang != "en" ? fill-hover : transparent;
+                                    border-width: 1px; border-color: hairline-strong;
+                                    Text { x: 0; y: 5px; width: parent.width; text: "العربية"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
+                                    TouchArea { clicked => { root.lang_pick("ar"); } }
+                                }
+                                Rectangle {
+                                    width: 96px; height: 24px; border-radius: 12px;
+                                    background: root.lang == "en" ? fill-hover : transparent;
+                                    border-width: 1px; border-color: hairline-strong;
+                                    Text { x: 0; y: 5px; width: parent.width; text: "English"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
+                                    TouchArea { clicked => { root.lang_pick("en"); } }
+                                }
+                            }
+                        }
+                    }
+
+                    // ---- which way the app draws. Its own setting, not a consequence of
+                    // the language: a person can read English and still want the rail on the
+                    // right, and Arabic on the left. Automatic follows the language.
+                    Rectangle {
+                        border-radius: 12px; background: panel;
+                        border-width: 1px; border-color: hairline;
+                        VerticalLayout {
+                            padding-left: 12px; padding-right: 12px;
+                            padding-top: 10px; padding-bottom: 10px;
+                            spacing: 8px;
+                            alignment: start;
+                            Text {
+                                text: root.lang == "en" ? "Direction" : "اتجاه الواجهة"; color: root.ink; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left;
+                            }
+                            Text {
+                                text: root.lang == "en"
+                                    ? "Where the rail and the text sit. Automatic follows the language."
+                                    : "فين القائمة والكلام. «تلقائي» يمشي مع اللغة.";
+                                color: root.dim; font-size: 10.5px; horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                Rectangle {
+                                    width: 96px; height: 24px; border-radius: 12px;
+                                    background: root.dir == "" ? fill-hover : transparent;
+                                    border-width: 1px; border-color: hairline-strong;
+                                    Text { x: 0; y: 5px; width: parent.width; text: root.lang == "en" ? "Automatic" : "تلقائي"; color: root.ink; font-size: 10.5px; horizontal-alignment: center; }
+                                    TouchArea { clicked => { root.dir_pick(""); } }
+                                }
+                                Rectangle {
+                                    width: 96px; height: 24px; border-radius: 12px;
+                                    background: root.dir == "rtl" ? fill-hover : transparent;
+                                    border-width: 1px; border-color: hairline-strong;
+                                    Text { x: 0; y: 5px; width: parent.width; text: root.lang == "en" ? "Right to left" : "من اليمين"; color: root.ink; font-size: 10.5px; horizontal-alignment: center; }
+                                    TouchArea { clicked => { root.dir_pick("rtl"); } }
+                                }
+                                Rectangle {
+                                    width: 96px; height: 24px; border-radius: 12px;
+                                    background: root.dir == "ltr" ? fill-hover : transparent;
+                                    border-width: 1px; border-color: hairline-strong;
+                                    Text { x: 0; y: 5px; width: parent.width; text: root.lang == "en" ? "Left to right" : "من الشمال"; color: root.ink; font-size: 10.5px; horizontal-alignment: center; }
+                                    TouchArea { clicked => { root.dir_pick("ltr"); } }
+                                }
+                            }
+                        }
+                    }
+
+                    // The interface switch is gone with the second interface: one window
+                    // ships, so there is nothing to choose and a control that offered a
+                    // choice would be offering a file that is not in the install.
+
+                }
+            }
+        }
+
+        // ---- the log: the engine's own rows, newest first ----
+        // ---- the workspace: the files in the projects folder, as the folder has them ----
+        if root.screen == 1 : Rectangle {
+            x: 0; y: 0; width: parent.width; height: parent.height;
+            background: transparent;
+            Text {
+                x: root.col-x; y: 28px; width: root.col-w;
+                text: root.lang == "en" ? "Workspace" : "مساحة العمل"; color: root.ink; font-size: 15px; horizontal-alignment: root.is-rtl ? right : left;
+            }
+            Text {
+                x: root.col-x; y: 52px; width: root.col-w;
+                text: root.workspace-status; color: root.dim; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+            }
+            ScrollView {
+                x: root.col-x; y: 76px; width: root.col-w; height: parent.height - 116px;
+                VerticalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    for row in root.workspace-rows : Rectangle {
+                        height: 46px;
+                        border-radius: 10px;
+                        background: rail;
+                        border-width: 1px; border-color: hairline;
+                        Text {
+                            x: 10px; y: 6px; width: parent.width - 20px;
+                            text: row.name + "  " + row.size; color: root.ink; font-size: 12px;
+                            horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                        }
+                        Text {
+                            x: 10px; y: 24px; width: parent.width - 20px;
+                            text: row.note; color: root.dim; font-size: 10.5px;
+                            horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---- the reports: the files this shell has already written, newest first ----
+        if root.screen == 3 : Rectangle {
+            x: 0; y: 0; width: parent.width; height: parent.height;
+            background: transparent;
+            Text {
+                x: root.col-x; y: 28px; width: root.col-w;
+                text: root.lang == "en" ? "Reports" : "التقارير"; color: root.ink; font-size: 15px; horizontal-alignment: root.is-rtl ? right : left;
+            }
+            Text {
+                x: root.col-x; y: 52px; width: root.col-w;
+                text: root.report-status; color: root.dim; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+            }
+            ScrollView {
+                x: root.col-x; y: 76px; width: root.col-w; height: 176px;
+                VerticalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    for row[i] in root.report-rows : Rectangle {
+                        height: 34px;
+                        border-radius: 10px;
+                        background: rail;
+                        border-width: 1px; border-color: hairline;
+                        Text {
+                            x: 10px; y: 8px; width: parent.width - 130px;
+                            text: row.title; color: root.ink; font-size: 11.5px;
+                            horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                        }
+                        Text {
+                            x: root.is-rtl ? parent.width - 124px : 10px; y: 8px; width: 114px;
+                            text: row.when; color: root.dim; font-size: 10.5px;
+                            horizontal-alignment: left; overflow: elide;
+                        }
+                        TouchArea { clicked => { root.report_pick(i); } }
+                    }
+                }
+            }
+            Rectangle {
+                x: root.col-x; y: 264px; width: root.col-w; height: parent.height - 304px;
+                border-radius: 14px;
+                background: rail;
+                border-width: 1px; border-color: hairline;
+            }
+            ScrollView {
+                x: root.col-x + 12px; y: 276px; width: root.col-w - 24px; height: parent.height - 328px;
+                VerticalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    // the content's width is the flickable's, given here so a wrapped
+                    // Text does not ask the layout for the width the layout gets from it
+                    width: root.col-w - 24px;
+                    Text {
+                        width: parent.width;
+                        text: root.report-title; color: root.ink; font-size: 12.5px;
+                        horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
+                    }
+                    Text {
+                        width: parent.width;
+                        text: root.report-question; color: root.dim; font-size: 11.5px;
+                        horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
+                    }
+                    Text {
+                        width: parent.width;
+                        text: root.report-answer; color: root.ink; font-size: 12px;
+                        horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
+                    }
+                }
+            }
+        }
+
+        // ---- about: the version this app is, the updater's own answer, and who wrote it ----
+        //
+        // One column, centred, top to bottom: the app and its version, the one control that
+        // does something, then the person. The links are controls with a shape and a press
+        // state, not underlined text pretending to be one, and every value here is one the
+        // person can check against the same page in a browser.
+        if root.screen == 8 : Rectangle {
+            // The content column, the same one every other page uses. Written first as the
+            // whole window, which put the column under the rail's side of the screen: the
+            // title centred on the window, the card pushed to the left edge and the update
+            // control stranded against it. The picture from the frame step is what showed it.
+            x: root.col-x; y: 0; width: root.col-w; height: parent.height;
+            background: transparent;
+
+            VerticalLayout {
+                x: 0; y: 0; width: parent.width; height: parent.height;
+                padding-top: 30px; padding-bottom: 26px;
+                spacing: 6px;
+                // No group alignment: the four stretch spacers between the bands own the spare
+                // height, so the page fills the column from the hero to the foot instead of
+                // clustering in the middle and leaving a band of nothing under it. The bands
+                // that need centring across the width centre themselves.
+
+                // The page is composed the way his own utility composes its About: a hero band
+                // that fills the column, two equal panels under it, and a full-width strip at
+                // the foot. Nothing floats, and every band spans the column.
+                // ---- the hero ----
+                // No stretch spacer above it. The page used to float in the middle of the
+                // column: a stretch band over the hero and another over the foot pushed the
+                // two panels into the centre and left a hole of about 170 points between them
+                // and the foot strip, while every other page in this shell starts at the top
+                // and runs down at a fixed rhythm. The picture is what showed it.
+                // Five elements stacked with fixed gaps - a pill, a mark, a title, a tagline in
+                // two languages and a family line - is five things doing the job of two, and it
+                // is the first thing anyone sees. Two compositions, same page and same size:
+                // one restrained, one bolder, and the owner picks.
+                Rectangle {
+                    width: parent.width; height: 178px;
+                    opacity: root.about-in ? 1.0 : 0.0;
+                    animate opacity { duration: 320ms; easing: ease-out; }
+
+                    // ---- restrained: the mark and the name on one line, one tagline, one caption
+                    if root.about-variant == 0 : Rectangle {
+                        width: parent.width; height: parent.height;
+                        Image {
+                            x: root.is-rtl ? (parent.width - 210px) / 2 + 158px : (parent.width - 210px) / 2;
+                            y: 34px; width: 52px; height: 52px;
+                            source: @image-url("../icon-c.png"); image-fit: contain;
+                        }
+                        Text {
+                            x: root.is-rtl ? (parent.width - 210px) / 2 : (parent.width - 210px) / 2 + 62px;
+                            y: 34px; width: 148px; height: 52px; vertical-alignment: center;
+                            text: root.lang == "en" ? "Continuum" : "كونتينيوم";
+                            color: ink-strong; font-size: 30px; font-weight: 600;
+                            horizontal-alignment: root.is-rtl ? right : left;
+                        }
+                        Text {
+                            x: 0; y: 100px; width: parent.width;
+                            text: "«سر حلاوتها في بساطتها»";
+                            color: ink-strong; font-size: 15px; horizontal-alignment: center;
+                        }
+                        // The quote is the Arabic sentence; this is its translation, not a second
+                        // Arabic line saying the same thing under the first.
+                        Text {
+                            x: 0; y: 126px; width: parent.width;
+                            text: "The secret of its sweetness is its simplicity.";
+                            color: ink-caption; font-size: 11.5px; horizontal-alignment: center;
+                        }
+                    }
+
+                    // ---- bolder: the mark above the name, one sentence, nothing else
+                    if root.about-variant == 1 : Rectangle {
+                        width: parent.width; height: parent.height;
+                        Image {
+                            x: (parent.width - 76px) / 2; y: 0; width: 76px; height: 76px;
+                            source: @image-url("../icon-c.png"); image-fit: contain;
+                        }
+                        Text {
+                            x: 0; y: 80px; width: parent.width; height: 46px;
+                            vertical-alignment: center;
+                            text: root.lang == "en" ? "Continuum" : "كونتينيوم";
+                            color: ink-strong; font-size: 38px; font-weight: 700;
+                            horizontal-alignment: center; letter-spacing: -0.5px;
+                        }
+                        Text {
+                            x: 0; y: 132px; width: parent.width;
+                            text: "«سر حلاوتها في بساطتها»";
+                            color: ink-dim; font-size: 14px; horizontal-alignment: center;
+                        }
+                    }
+                }
+
+                // The hero and the panels are one block: the space between them is a fixed
+                // gap, not a share of the height. A stretch spacer here pushed the panels to
+                // the middle of the window and left the top reading as its own island, which
+                // is what made the page three bands with holes between them.
+                Rectangle { height: 34px; }
+
+                // ---- the two panels, sized to what is in them, side by side ----
+                // Two boxes of 460 inside a 1168 column leave the leftover width in the
+                // margins rather than inside the panels: a 671-wide panel holding four short
+                // rows reads as an empty frame, and the eye looks at the frame.
+                Rectangle {
+                    width: parent.width; height: 176px;
+                    // Left: where the product lives. Each row is a label over its own address,
+                    // and the row itself is the control.
+                    Rectangle {
+                        x: (parent.width - 936px) / 2; y: 0;
+                        width: 460px; height: 176px;
+                        border-radius: 14px;
+                        background: panel; border-width: 1px; border-color: hairline;
+                        Text {
+                            x: 18px; y: 16px; width: parent.width - 36px;
+                            text: root.lang == "en" ? "DESTINATIONS" : "الوجهات";
+                            color: ink-dim; font-size: 9.5px; letter-spacing: 1.5px;
+                            horizontal-alignment: root.is-rtl ? right : left;
+                        }
+                        // Four controls of one width in one row. The name is on the control
+                        // and the address is behind it: a label over a printed URL reads as text
+                        // to copy, and four ragged rows left the panel looking like a directory
+                        // dump rather than a product.
+                        property <length> link-w: (self.width - 32px - 24px) / 4;
+                        property <length> link-y: (self.height - 44px) / 2 + 8px;
+                        Rectangle {
+                            x: 16px; y: link-y; width: link-w; height: 44px; border-radius: 11px;
+                            background: infinity-area.pressed ? fill-strong : (infinity-area.has-hover ? fill-hover : fill-rest);
+                            border-width: 1px; border-color: infinity-area.has-hover ? edge-hover : hairline-strong;
+                            animate background { duration: 120ms; }
+                            Text {
+                                width: parent.width; height: parent.height;
+                                vertical-alignment: center; horizontal-alignment: center;
+                                text: "Infinity"; color: ink-strong; font-size: 11px; overflow: elide;
+                            }
+                            infinity-area := TouchArea { clicked => { root.open_link("https://github.com/3mr10aa/Infinity_Share"); } }
+                        }
+                        Rectangle {
+                            x: 16px + link-w + 8px; y: link-y; width: link-w; height: 44px; border-radius: 11px;
+                            background: toolpro-area.pressed ? fill-strong : (toolpro-area.has-hover ? fill-hover : fill-rest);
+                            border-width: 1px; border-color: toolpro-area.has-hover ? edge-hover : hairline-strong;
+                            animate background { duration: 120ms; }
+                            Text {
+                                width: parent.width; height: parent.height;
+                                vertical-alignment: center; horizontal-alignment: center;
+                                text: "Tool Pro"; color: ink-strong; font-size: 11px; overflow: elide;
+                            }
+                            toolpro-area := TouchArea { clicked => { root.open_link("https://github.com/3mr10aa/Tool-Pro"); } }
+                        }
+                        Rectangle {
+                            x: 16px + 2 * (link-w + 8px); y: link-y; width: link-w; height: 44px; border-radius: 11px;
+                            background: github-area.pressed ? fill-strong : (github-area.has-hover ? fill-hover : fill-rest);
+                            border-width: 1px; border-color: github-area.has-hover ? edge-hover : hairline-strong;
+                            animate background { duration: 120ms; }
+                            Text {
+                                width: parent.width; height: parent.height;
+                                vertical-alignment: center; horizontal-alignment: center;
+                                text: "GitHub"; color: ink-strong; font-size: 11px; overflow: elide;
+                            }
+                            github-area := TouchArea { clicked => { root.open_link("https://github.com/3mr10aa"); } }
+                        }
+                        Rectangle {
+                            x: 16px + 3 * (link-w + 8px); y: link-y; width: link-w; height: 44px; border-radius: 11px;
+                            background: mail-area.pressed ? fill-strong : (mail-area.has-hover ? fill-hover : fill-rest);
+                            border-width: 1px; border-color: mail-area.has-hover ? edge-hover : hairline-strong;
+                            animate background { duration: 120ms; }
+                            Text {
+                                width: parent.width; height: parent.height;
+                                vertical-alignment: center; horizontal-alignment: center;
+                                text: root.lang == "en" ? "Email" : "إيميل"; color: ink-strong; font-size: 11px; overflow: elide;
+                            }
+                            mail-area := TouchArea { clicked => { root.open_link("mailto:3mr10aa@gmail.com"); } }
+                        }
+                    }
+                    // Right: the build's own facts, label over value, the same shape.
+                    Rectangle {
+                        x: (parent.width - 936px) / 2 + 476px; y: 0;
+                        width: 460px; height: 176px;
+                        border-radius: 14px;
+                        background: panel; border-width: 1px; border-color: hairline;
+                        Text {
+                            x: 18px; y: 16px; width: parent.width - 36px;
+                            text: root.lang == "en" ? "SYSTEM AND BUILD" : "البناء والنظام";
+                            color: ink-dim; font-size: 9.5px; letter-spacing: 1.5px;
+                            horizontal-alignment: root.is-rtl ? right : left;
+                        }
+                        // The family the build belongs to is a fact about the build, so it sits
+                        // with the version and the environment rather than under the title.
+                        Text {
+                            x: 18px; y: 16px; width: parent.width - 36px;
+                            text: "Continuum Family"; color: ink-muted; font-size: 9.5px; letter-spacing: 1px;
+                            horizontal-alignment: root.is-rtl ? left : right;
+                        }
+                        Text { x: 18px; y: 34px; width: parent.width - 36px; text: root.lang == "en" ? "Version" : "النسخة"; color: ink-dim; font-size: 9.5px; horizontal-alignment: root.is-rtl ? right : left; }
+                        Text { x: 18px; y: 47px; width: parent.width - 36px; text: root.about-version; color: ink-strong; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left; }
+                        Text { x: 18px; y: 70px; width: parent.width - 36px; text: root.lang == "en" ? "Environment" : "البيئة"; color: ink-dim; font-size: 9.5px; horizontal-alignment: root.is-rtl ? right : left; }
+                        Text { x: 18px; y: 83px; width: parent.width - 36px; text: root.about-env; color: ink-strong; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left; overflow: elide; }
+                        // The publication date, and only when the payload carries one. The
+                        // label says what the value is: this is the day the build was published,
+                        // stamped by the build, not the timestamp of the file a copy left behind.
+                        if root.about-has-built : Text {
+                            x: 18px; y: 106px; width: parent.width - 36px;
+                            text: root.lang == "en" ? "Published" : "تاريخ النشر";
+                            color: ink-dim; font-size: 9.5px;
+                            horizontal-alignment: root.is-rtl ? right : left;
+                        }
+                        if root.about-has-built : Text {
+                            x: 18px; y: 119px; width: parent.width - 36px; text: root.about-built;
+                            color: ink-strong; font-size: 12px;
+                            horizontal-alignment: root.is-rtl ? right : left;
+                        }
+                        // The geometry kernel the payload ships, its version and its licence, with
+                        // the source offer beside it: GPL-3.0-or-later wants the corresponding
+                        // source reachable from the thing that ships, not only in a commit message.
+                        if root.about-has-kernel : Text {
+                            x: 18px; y: 140px; width: parent.width - 116px;
+                            text: root.lang == "en" ? "Geometry kernel" : "المحرّك الهندسي";
+                            color: ink-dim; font-size: 9.5px;
+                            horizontal-alignment: root.is-rtl ? right : left;
+                        }
+                        if root.about-has-kernel : Text {
+                            x: 18px; y: 153px; width: parent.width - 116px; text: root.about-kernel;
+                            color: ink-strong; font-size: 12px;
+                            horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                        }
+                        if root.about-has-kernel : Rectangle {
+                            x: root.is-rtl ? 18px : parent.width - 18px - 78px; y: 145px;
+                            width: 78px; height: 24px; border-radius: 12px;
+                            background: kernel-area.pressed ? fill-strong : (kernel-area.has-hover ? fill-hover : fill-rest);
+                            border-width: 1px; border-color: kernel-area.has-hover ? edge-hover : hairline-strong;
+                            animate background { duration: 120ms; }
+                            Text {
+                                width: parent.width; height: parent.height;
+                                vertical-alignment: center; horizontal-alignment: center;
+                                text: root.lang == "en" ? "Source" : "المصدر"; color: ink-strong; font-size: 10px;
+                            }
+                            kernel-area := TouchArea { clicked => { root.open_link("https://github.com/wrong-nebula/sculta"); } }
+                        }
+                    }
+                }
+
+                // The gap the stretch band used to make: the foot follows the panels at the
+                // same distance the panels follow the hero, instead of being pinned to the
+                // bottom edge with a hole above it.
+                Rectangle { height: 34px; }
+
+                // ---- the foot: one strip, the panels' width, one centred line ----
+                // It used to span the whole column for a single short line, with the update
+                // control hanging under it as a second, smaller foot. At the panels' width
+                // its edges line up with the two cards above it, and the control sits inside
+                // the same band at the trailing end, so the page closes on the grid it
+                // opened with.
+                Rectangle {
+                    x: (parent.width - 936px) / 2;
+                    width: 936px; height: 44px;
+                    border-radius: 12px;
+                    background: panel; border-width: 1px; border-color: hairline;
+                    Text {
+                        width: parent.width; height: parent.height;
+                        vertical-alignment: center; horizontal-alignment: center;
+                        text: root.lang == "en" ? "One window. One workspace." : "شباك واحد، ومساحة عمل واحدة.";
+                        color: ink-caption; font-size: 11px;
+                    }
+                    // The update control, quiet, at the trailing end of the same strip.
+                    Rectangle {
+                        x: root.is-rtl ? 8px : parent.width - 8px - 180px; y: 8px;
+                        width: 180px; height: 28px; border-radius: 9px;
+                        background: touch.pressed ? fill-strong : (touch.has-hover ? fill-hover : control-face);
+                        border-width: 1px; border-color: touch.has-hover ? edge-hover : hairline-strong;
+                        animate background { duration: 120ms; }
+                        Text {
+                            width: parent.width; height: parent.height; vertical-alignment: center;
+                            text: root.lang == "en" ? "Check for updates" : "التحقق من التحديث";
+                            color: ink-strong; font-size: 11px; horizontal-alignment: center;
+                        }
+                        touch := TouchArea { clicked => { root.about_update(); } }
+                    }
+                }
+                if root.about-note != "" : Text {
+                    width: parent.width;
+                    text: root.about-note; color: ink-dim; font-size: 11px;
+                    horizontal-alignment: center; wrap: word-wrap;
+                }
+            }
+        }
+
+        // ---- النواة: the model page. One model, two views, one toolbar, and the
+        // record, the history and the details in the same place.
+        if root.screen == 2 : FocusScope {
+            x: 0; y: 0; width: parent.width; height: parent.height;
+            init => { self.focus(); root.core_enter(); }
+
+            // The head: the two icon tabs at the reading end, the sync stamp, the name.
+            Rectangle {
+                x: !root.is-rtl ? root.col-x : root.col-x + root.col-w - 26px;
+                y: 16px; width: 26px; height: 26px; border-radius: 8px;
+                background: root.core-profile ? #ffffff24 : transparent;
+                // profile: three stacked layers, the record's own mark
+                Rectangle { x: 7px; y: 8px; width: 12px; height: 2px; background: root.core-profile ? #ffffffff : #ffffffa6; }
+                Rectangle { x: 5px; y: 12px; width: 16px; height: 2px; background: root.core-profile ? #ffffffff : #ffffffa6; }
+                Rectangle { x: 7px; y: 16px; width: 12px; height: 2px; background: root.core-profile ? #ffffffff : #ffffffa6; }
+                TouchArea { clicked => { root.core_flag("profile"); } }
+            }
+            Rectangle {
+                x: !root.is-rtl ? root.col-x + 30px : root.col-x + root.col-w - 56px;
+                y: 16px; width: 26px; height: 26px; border-radius: 8px;
+                background: root.core-clock ? #ffffff24 : transparent;
+                // the clock: a ring and a hand
+                Rectangle { x: 6px; y: 6px; width: 14px; height: 14px; border-radius: 7px; border-width: 1.4px; border-color: root.core-clock ? #ffffffff : #ffffffa6; background: transparent; }
+                Rectangle { x: 12.4px; y: 9px; width: 1.4px; height: 5px; background: root.core-clock ? #ffffffff : #ffffffa6; }
+                TouchArea { clicked => { root.core_flag("clock"); } }
+            }
+            Text {
+                x: !root.is-rtl ? root.col-x + 62px : root.col-x;
+                y: 22px; width: 180px;
+                text: (root.lang == "en" ? "last sync  " : "آخر مزامنة  ") + (root.core-sync == "" ? "—" : root.core-sync);
+                color: root.dim; font-size: 10.5px; horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+            }
+            Text {
+                x: root.col-x; y: 18px; width: root.col-w - 250px;
+                text: root.core-name; color: root.ink; font-size: 13px;
+                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+            }
+            Text {
+                x: root.col-x; y: 38px; width: root.col-w;
+                text: root.core-demo
+                    ? (root.lang == "en" ? "demo project · demonstration data, not from an engine and not a measurement" : "مشروع تجريبي · بيانات للعرض، مش من محرك ومش قياس")
+                    : root.core-status;
+                color: root.core-demo ? #e9c46aff : root.dim; font-size: 10.5px;
+                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+            }
+
+            // The capsule: 3D and 2D, and beside it in the plan the one control that
+            // opens the extra layers. Detail is hidden until it is asked for.
+            //
+            // It is hidden on the clock and the profile, which replace the drawing rather
+            // than sit beside it: a toggle that switches a view that is not on screen is a
+            // control that does nothing, and on those two tabs it sat alone in the middle
+            // of the header as an orphan. The header reserves nothing for it there.
+            if !root.core-profile && !root.core-clock : Rectangle {
+                x: root.col-x + (root.col-w - 92px) / 2; y: 58px; width: 92px; height: 32px;
+                border-radius: 16px; background: #ffffff0b; border-width: 1px; border-color: #ffffff12;
+                Rectangle {
+                    x: root.core-3d ? 3px : 45px; y: 3px; width: 42px; height: 26px;
+                    border-radius: 13px; background: #ffffff24;
+                }
+                Text {
+                    x: 3px; y: 3px; width: 42px; height: 26px; vertical-alignment: center;
+                    text: "3D"; color: root.core-3d ? #ffffffff : #ffffff9e; font-size: 11px; horizontal-alignment: center;
+                }
+                Text {
+                    x: 47px; y: 3px; width: 42px; height: 26px; vertical-alignment: center;
+                    text: "2D"; color: root.core-3d ? #ffffff9e : #ffffffff; font-size: 11px; horizontal-alignment: center;
+                }
+                TouchArea { x: 3px; y: 3px; width: 42px; height: 26px; clicked => { root.core_mode(true); } }
+                TouchArea { x: 47px; y: 3px; width: 42px; height: 26px; clicked => { root.core_mode(false); } }
+            }
+            if !root.core-profile && !root.core-clock : Rectangle {
+                x: root.col-x + (root.col-w - 92px) / 2 - 200px; y: 58px; width: 92px; height: 32px;
+                border-radius: 10px; background: #ffffff0f; border-width: 1px; border-color: #ffffff14;
+                Text {
+                    x: 0; y: 0; width: 92px; height: 32px; vertical-alignment: center;
+                    text: root.lang == "en" ? "open drawing" : "افتح رسمة";
+                    color: #ffffffd0; font-size: 11px; horizontal-alignment: center;
+                }
+                TouchArea { clicked => { root.core_open_pick(); } }
+            }
+            if root.core-has-model && !root.core-profile && !root.core-clock : Rectangle {
+                x: root.col-x + (root.col-w - 92px) / 2 - 100px; y: 58px; width: 92px; height: 32px;
+                border-radius: 10px; background: #ffffff0f; border-width: 1px; border-color: #ffffff14;
+                Text {
+                    x: 0; y: 0; width: 92px; height: 32px; vertical-alignment: center;
+                    text: root.lang == "en" ? "make solid" : "اعمل سوليد";
+                    color: #ffffffd0; font-size: 11px; horizontal-alignment: center;
+                }
+                TouchArea { clicked => { root.core_solid_make(); } }
+            }
+            // The zoom, for a desktop with no trackpad: a slider on the column's trailing edge,
+            // up for closer and down for further. It drives the same zoom the wheel does, so
+            // the two cannot disagree, and it is drawn only on the Core page.
+            if !root.core-profile && !root.core-clock : Rectangle {
+                x: root.col-x + root.col-w - 26px; y: parent.height / 2 - 80px;
+                width: 18px; height: 160px;
+                background: transparent;
+                Rectangle {
+                    x: 7px; y: 0; width: 4px; height: parent.height; border-radius: 2px;
+                    background: #ffffff26;
+                }
+                Rectangle {
+                    x: 2px; y: (1.0 - root.core-zoom) * (parent.height - 14px);
+                    width: 14px; height: 14px; border-radius: 7px;
+                    background: zoom-drag.pressed || zoom-drag.has-hover ? #ffffffff : #ffffffcc;
+                }
+                zoom-drag := TouchArea {
+                    moved => {
+                        root.core-zoom = min(1.0, max(0.0, 1.0 - self.mouse-y / self.height));
+                        root.core_zoom_set(root.core-zoom);
+                    }
+                    clicked => {
+                        root.core-zoom = min(1.0, max(0.0, 1.0 - self.mouse-y / self.height));
+                        root.core_zoom_set(root.core-zoom);
+                    }
+                }
+            }
+            if !root.core-3d : Rectangle {
+                x: root.col-x + (root.col-w - 92px) / 2 + 100px; y: 58px; width: 86px; height: 32px;
+                border-radius: 10px; background: root.core-details ? #ffffff1f : transparent;
+                border-width: 1px; border-color: #ffffff14;
+                Text {
+                    x: 0; y: 0; width: 86px; height: 32px; vertical-alignment: center;
+                    text: (root.lang == "en" ? "Details " : "التفاصيل ") + (root.core-details ? "▾" : "▸");
+                    color: root.core-details ? #ffffffff : #ffffff9e; font-size: 11px; horizontal-alignment: center;
+                }
+                TouchArea { clicked => { root.core_flag("details"); } }
+            }
+
+            // Solid or edges, where a person can see it and press it. The state is the
+            // one Shift+S already flips, so the shortcut and the control cannot disagree:
+            // both call the same flag. It sits at the reading edge under the model's name,
+            // and it is only shown in the solid view, because in the plan it would change
+            // nothing and a control that does nothing is worse than no control.
+            if root.core-3d && root.core-has-model && !root.core-profile && !root.core-clock : Rectangle {
+                // The reading edge, which is the right in English and the right in
+                // Arabic too: the model's name sits there, and the level strip below it.
+                x: root.lang == "en" ? root.col-x : root.col-x + root.col-w - 96px;
+                y: 58px; width: 96px; height: 32px;
+                border-radius: 10px; background: #ffffff0b; border-width: 1px; border-color: #ffffff12;
+                // Which half is which follows the reading direction: solid is the left
+                // segment in English and the right one in Arabic, so the word a person
+                // reads first is the state the page is in.
+                Rectangle {
+                    x: root.core-solid == (root.lang == "en") ? 3px : 49px;
+                    y: 3px; width: 44px; height: 26px;
+                    border-radius: 8px; background: #ffffff24;
+                }
+                Text {
+                    x: root.lang == "en" ? 3px : 49px; y: 3px; width: 44px; height: 26px; vertical-alignment: center;
+                    text: root.lang == "en" ? "Solid" : "سوليد";
+                    color: root.core-solid ? #ffffffff : #ffffff9e; font-size: 11px; horizontal-alignment: center;
+                }
+                Text {
+                    x: root.lang == "en" ? 49px : 3px; y: 3px; width: 44px; height: 26px; vertical-alignment: center;
+                    text: root.lang == "en" ? "Edges" : "حواف";
+                    color: root.core-solid ? #ffffff9e : #ffffffff; font-size: 11px; horizontal-alignment: center;
+                }
+                TouchArea { x: root.lang == "en" ? 3px : 49px; y: 3px; width: 44px; height: 26px; clicked => { if !root.core-solid { root.core_flag("solid"); } } }
+                TouchArea { x: root.lang == "en" ? 49px : 3px; y: 3px; width: 44px; height: 26px; clicked => { if root.core-solid { root.core_flag("solid"); } } }
+            }
+
+            // The level strip: outside the plan, one row per level, an eye per row.
+            if root.core-has-model && !root.core-profile && !root.core-clock : Rectangle {
+                x: !root.is-rtl ? root.col-x : root.col-x + root.col-w - 168px;
+                y: 100px; width: 168px; height: Math.min(parent.height - 124px, 6px + root.core-levels.length * 36px + 8px);
+                border-radius: 12px; background: #181818c7; border-width: 1px; border-color: #ffffff10;
+                Rectangle { x: 6px; y: 6px; width: parent.width - 12px; height: 2px; border-radius: 1px; background: #ffffff14; }
+                for lv[i] in root.core-levels : Rectangle {
+                    x: 6px; y: 12px + i * 36px; width: parent.width - 12px; height: 34px;
+                    border-radius: 10px; background: lv.active ? #ffffff0f : transparent;
+                    Text {
+                        x: 8px; y: 4px; width: parent.width - 40px;
+                        text: lv.name; color: lv.active ? #ffffffff : #ffffffb8; font-size: 12px;
+                        horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                    }
+                    Text {
+                        x: 8px; y: 18px; width: parent.width - 40px;
+                        text: lv.elev; color: #ffffff7d; font-size: 9px;
+                        horizontal-alignment: root.is-rtl ? right : left;
+                    }
+                    // the eye: a ring with a pupil, filled when the level is on
+                    Rectangle {
+                        x: !root.is-rtl ? parent.width - 26px : 12px; y: 12px; width: 12px; height: 8px;
+                        border-radius: 6px; border-width: 1.2px;
+                        border-color: lv.on ? #ffffffcc : #ffffff4d;
+                        background: lv.on ? #ffffff2e : transparent;
+                        TouchArea { clicked => { root.core_eye(i); } }
+                    }
+                    // the accent on the reading edge of the level the plan is on
+                    Rectangle {
+                        x: !root.is-rtl ? 0 : parent.width - 2px; y: 8px; width: 2px; height: 18px;
+                        border-radius: 1px; background: lv.active ? #4f8ef7ff : transparent;
+                    }
+                    TouchArea { clicked => { root.core_level(i); } }
+                }
+            }
+
+            // The drawing: the buffer the rasteriser filled, at the size it was given.
+            if root.core-has-model && !root.core-profile && !root.core-clock : Rectangle {
+                x: !root.is-rtl ? root.col-x + 176px : root.col-x;
+                y: 100px; width: root.col-w - 176px; height: parent.height - 124px;
+                background: transparent;
+                changed width => { root.core_size(self.width / 1px, self.height / 1px); }
+                changed height => { root.core_size(self.width / 1px, self.height / 1px); }
+                Image {
+                    x: 0; y: 0; width: parent.width; height: parent.height;
+                    source: root.core-img; image-fit: fill;
+                }
+                for lab in root.core-labels : Text {
+                    // The box follows the text: a fixed width cut a room's name, and a
+                    // bigger constant would cut the next longer name the same way.
+                    x: lab.x * 1px - (lab.w / 2) * 1px;
+                    y: lab.y * 1px - 8px;
+                    width: lab.w * 1px;
+                    text: lab.text; color: #f2f4f8cc; font-size: 10px; horizontal-alignment: center; overflow: elide;
+                }
+                TouchArea {
+                    x: 0; y: 0; width: parent.width; height: parent.height;
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down) {
+                            root.core_pointer(self.pressed-x / 1px, self.pressed-y / 1px, 1, e.button == PointerEventButton.middle ? 2 : 1);
+                        }
+                        if (e.kind == PointerEventKind.move) {
+                            root.core_pointer(self.mouse-x / 1px, self.mouse-y / 1px, 2, e.button == PointerEventButton.middle ? 2 : 1);
+                        }
+                        if (e.kind == PointerEventKind.up) {
+                            root.core_pointer(self.mouse-x / 1px, self.mouse-y / 1px, 3, 0);
+                        }
+                    }
+                    double-clicked => { root.core_double(self.mouse-x / 1px, self.mouse-y / 1px); }
+                    scroll-event(e) => {
+                        root.core_wheel(e.delta-y / 1px, e.modifiers.control, self.mouse-x / 1px, self.mouse-y / 1px);
+                        return EventResult.accept;
+                    }
+                }
+            }
+
+            // What a frame costs, on the page, with the details layer: milliseconds, the
+            // rate those imply, and the sample factor the frame was drawn at. The number's
+            // home is core-frame-log.txt beside the journal, because that is the copy that
+            // gets sent back; this is only the glance.
+            if root.core-details && root.core-perf != "" && !root.core-profile && !root.core-clock : Text {
+                x: root.lang == "en" ? root.col-x + 8px : root.col-x + root.col-w - 200px;
+                y: parent.height - 26px; width: 192px; height: 14px;
+                text: root.core-perf; color: #ffffff6b; font-size: 9.5px;
+                horizontal-alignment: root.lang == "en" ? left : right;
+            }
+
+            // A refusal is drawn as a refusal: the reason in Arabic, and the engine's own
+            // words under it, because the engine's message is the fact and the sentence is
+            // only the reading of it. Never an empty model in place of a reason.
+            if root.core-note != "" : Rectangle {
+                x: root.lang == "en" ? root.col-x : root.col-x + root.col-w - 392px;
+                y: 100px; width: 392px; height: root.core-note-detail == "" ? 56px : 78px;
+                border-radius: 12px; background: #2a1414f2; border-width: 1px; border-color: #ff8a8a55;
+                Text {
+                    x: 12px; y: 8px; width: parent.width - 24px; height: 34px;
+                    text: root.core-note; color: #ffc9c9ff; font-size: 11px; wrap: word-wrap;
+                    horizontal-alignment: root.lang == "en" ? left : right;
+                }
+                if root.core-note-detail != "" : Text {
+                    x: 12px; y: 44px; width: parent.width - 24px; height: 28px;
+                    text: root.core-note-detail; color: #ffffff7a; font-size: 9.5px; wrap: word-wrap;
+                    horizontal-alignment: root.lang == "en" ? left : right;
+                }
+            }
+
+            // The dimensions table: what the model actually measures, for the level the
+            // plan is drawn at. It is part of the details layer, so it appears with it.
+            if root.core-has-model && root.core-details && !root.core-3d && !root.core-profile && !root.core-clock : Rectangle {
+                x: root.col-x; y: parent.height - 176px; width: 392px; height: 152px;
+                border-radius: 12px; background: #101520f2; border-width: 1px; border-color: #ffffff24;
+                Text {
+                    x: 10px; y: 6px; width: parent.width - 20px;
+                    text: root.lang == "en" ? "dimensions · measured from the geometry" : "جدول الأبعاد · مقاسة من الرسم";
+                    color: #ffffffb0; font-size: 10px; horizontal-alignment: root.lang == "en" ? left : right;
+                }
+                ScrollView {
+                    x: 8px; y: 24px; width: parent.width - 16px; height: parent.height - 32px;
+                    VerticalLayout {
+                        spacing: 1px; alignment: start;
+                        for row in root.core-dim-rows : Rectangle {
+                            height: 22px;
+                            Text {
+                                x: 4px; y: 0; width: parent.width - 8px; height: 22px; vertical-alignment: center;
+                                text: row.a + "   " + row.b + (row.c == "" ? "" : "   " + row.c);
+                                color: #ffffffcc; font-size: 10px;
+                                horizontal-alignment: root.lang == "en" ? left : right; overflow: elide;
+                            }
+                        }
+                        if root.core-dim-rows.length == 0 : Text {
+                            text: root.lang == "en" ? "nothing measured on this level" : "مفيش مقاسات على المستوى ده";
+                            color: #ffffff7d; font-size: 10.5px; horizontal-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            // The record: every element by level, its number, its kind and its type.
+            if root.core-has-model && root.core-profile : Rectangle {
+                x: root.col-x; y: 100px; width: root.col-w; height: parent.height - 124px;
+                border-radius: 14px; background: rail; border-width: 1px; border-color: #ffffff1f;
+                ScrollView {
+                    x: 8px; y: 8px; width: parent.width - 16px; height: parent.height - 16px;
+                    VerticalLayout {
+                        spacing: 2px; alignment: start;
+                        for row[i] in root.core-rows : Rectangle {
+                            height: row.head ? 30px : 26px;
+                            border-radius: 8px;
+                            background: row.head ? #ffffff0b : transparent;
+                            Rectangle {
+                                x: !root.is-rtl ? 8px : parent.width - 16px; y: 9px;
+                                width: 8px; height: 8px; border-radius: 2px;
+                                background: row.color;
+                            }
+                            Text {
+                                x: 22px; y: 0; width: parent.width - 130px; height: parent.height; vertical-alignment: center;
+                                text: row.head ? row.a + "   " + row.b : row.a + "   " + row.b;
+                                color: row.head ? #ffffffff : #ffffffd0; font-size: row.head ? 11.5px : 11px;
+                                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                            }
+                            Text {
+                                x: root.is-rtl ? parent.width - 104px : 22px; y: 0; width: 82px; height: parent.height; vertical-alignment: center;
+                                text: row.head ? row.c : row.c;
+                                color: #ffffff7d; font-size: 9.5px;
+                                horizontal-alignment: root.lang == "en" ? right : left; overflow: elide;
+                            }
+                            if !row.head : TouchArea { clicked => { root.core_row_pick(i); } }
+                        }
+                    }
+                }
+            }
+
+            // The one thing a person must be able to do with what the reader could not
+            // name: say what it is, once, and have it apply from then on.
+            if root.core-profile && root.core-def-key != "" : Rectangle {
+                x: root.col-x; y: parent.height - 132px; width: root.col-w; height: 112px;
+                border-radius: 12px; background: #101520f2; border-width: 1px; border-color: #ffffff24;
+                Text {
+                    x: 12px; y: 8px; width: parent.width - 24px;
+                    text: (root.lang == "en" ? "what is  " : "إيه هو  ") + root.core-def-key;
+                    color: #ffffffb0; font-size: 10.5px; horizontal-alignment: root.lang == "en" ? left : right; overflow: elide;
+                }
+                Rectangle {
+                    x: 12px; y: 28px; width: parent.width - 24px; height: 30px; border-radius: 8px;
+                    background: #ffffff0f; border-width: 1px; border-color: #ffffff1f;
+                    TextInput {
+                        x: 8px; y: 4px; width: parent.width - 16px; height: 22px;
+                        text: root.core-def-term; font-size: 12px;
+                        color: #ffffffff; single-line: true;
+                        edited => { root.core_term_set(self.text); }
+                    }
+                }
+                for chip[i] in root.core-kind-chips : Rectangle {
+                    x: 12px + i * 74px; y: 64px; width: 68px; height: 22px; border-radius: 6px;
+                    background: root.core-def-kind == chip.code ? #4f8ef7ff : #ffffff0f;
+                    Text {
+                        x: 0; y: 0; width: 68px; height: 22px; vertical-alignment: center;
+                        text: chip.label; color: root.core-def-kind == chip.code ? #ffffffff : #ffffffb0; font-size: 10px; horizontal-alignment: center;
+                    }
+                    TouchArea { clicked => { root.core_kind_set(chip.code); } }
+                }
+                Rectangle {
+                    x: parent.width - 78px; y: 64px; width: 66px; height: 22px; border-radius: 6px;
+                    background: #ffffff1f;
+                    Text { x: 0; y: 0; width: 66px; height: 22px; vertical-alignment: center;
+                        text: root.lang == "en" ? "save" : "احفظ"; color: #ffffffff; font-size: 10.5px; horizontal-alignment: center; }
+                    TouchArea { clicked => { root.core_def_save(); } }
+                }
+            }
+
+            // The clock: what has happened to this model, newest first.
+            if root.core-has-model && root.core-clock : Rectangle {
+                x: root.col-x; y: 100px; width: root.col-w; height: parent.height - 124px;
+                border-radius: 14px; background: rail; border-width: 1px; border-color: #ffffff1f;
+                ScrollView {
+                    x: 8px; y: 8px; width: parent.width - 16px; height: parent.height - 16px;
+                    VerticalLayout {
+                        spacing: 2px; alignment: start;
+                        for row in root.core-history : Rectangle {
+                            height: 40px; border-radius: 8px;
+                            Text {
+                                x: 10px; y: 5px; width: parent.width - 20px;
+                                text: row.a; color: #ffffffff; font-size: 11.5px;
+                                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                            }
+                            Text {
+                                x: 10px; y: 21px; width: parent.width - 20px;
+                                text: row.b + (row.c == "" ? "" : "  ·  " + row.c); color: #ffffff7d; font-size: 9.5px;
+                                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                            }
+                        }
+                        if root.core-history.length == 0 : Text {
+                            text: root.lang == "en" ? "nothing has happened to this model yet" : "مفيش أحداث على الموديل لسه";
+                            color: #ffffff7d; font-size: 11px; horizontal-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            // The element a press landed on: its own fields, in the file's own order.
+            if root.core-detail-open && !root.core-profile : Rectangle {
+                x: !root.is-rtl ? root.col-x : root.col-x + root.col-w - 320px;
+                y: parent.height - 190px; width: 320px; height: 166px;
+                border-radius: 12px; background: #101520f2; border-width: 1px; border-color: #ffffff1f;
+                ScrollView {
+                    x: 10px; y: 8px; width: parent.width - 20px; height: parent.height - 16px;
+                    VerticalLayout {
+                        spacing: 1px; alignment: start;
+                        for row in root.core-detail-rows : Rectangle {
+                            height: row.head ? 26px : 22px;
+                            Text {
+                                x: 0; y: 0; width: parent.width; height: parent.height; vertical-alignment: center;
+                                text: row.head ? row.a + "   " + row.b : row.a + "   " + row.b;
+                                color: row.head ? #ffffffff : #ffffffb0; font-size: row.head ? 11.5px : 10.5px;
+                                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                            }
+                        }
+                    }
+                }
+                // the × closes the panel, and the selection with it
+                Rectangle {
+                    x: !root.is-rtl ? parent.width - 24px : 8px; y: 6px; width: 16px; height: 16px; border-radius: 8px;
+                    background: #ffffff14;
+                    Text { x: 0; y: 0; width: 16px; height: 16px; text: "×"; color: #ffffffcc; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
+                    TouchArea { clicked => { root.core_flag("clear"); } }
+                }
+            }
+
+            // A drawing dropped on the page is opened by the page: the same road the
+            // dialog takes, so a drop cannot arrive as a message attachment instead.
+            DropArea {
+                x: 0; y: 0; width: parent.width; height: parent.height;
+                dropped(event) => { root.core_drop(event.data); return event.proposed-action; }
+            }
+
+            // Shift+S: solid and edges, the shortcut the frame asks for.
+            key-pressed(event) => {
+                if (event.modifiers.shift && (event.text == "S" || event.text == "s")) {
+                    root.core_flag("solid");
+                    return EventResult.accept;
+                }
+                return EventResult.reject;
+            }
+        }
+
+        if root.screen == 6 : Rectangle {
+            x: 0; y: 0; width: parent.width; height: parent.height;
+            background: transparent;
+            Text {
+                x: root.col-x; y: 28px; width: root.col-w;
+                text: root.lang == "en" ? "Log" : "السجل"; color: root.ink; font-size: 15px; horizontal-alignment: root.is-rtl ? right : left;
+            }
+            Text {
+                x: root.col-x; y: 52px; width: root.col-w;
+                text: root.log-status; color: root.dim; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left;
+            }
+            if root.migrate-note != "" : Text {
+                x: root.col-x; y: 68px; width: root.col-w;
+                text: root.migrate-note; color: root.ink; font-size: 11px;
+                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+            }
+            // One control for the whole log: the text the page is holding, at once.
+            Rectangle {
+                x: root.col-x; y: 20px; width: 104px; height: 26px;
+                border-radius: 8px; background: fill-rest;
+                border-width: 1px; border-color: hairline;
+                Text {
+                    width: parent.width; height: parent.height; vertical-alignment: center;
+                    text: root.lang == "en" ? "Copy all" : "انسخ الكل";
+                    color: root.ink; font-size: 10.5px; horizontal-alignment: center;
+                }
+                TouchArea { clicked => { root.logs_copy(); } }
+            }
+            if root.log-copied != "" : Text {
+                x: root.col-x; y: 52px; width: root.col-w - 120px;
+                text: root.log-copied; color: root.ink; font-size: 10.5px; horizontal-alignment: left;
+            }
+            Rectangle {
+                x: root.col-x; y: 76px; width: root.col-w; height: parent.height - 116px;
+                border-radius: 14px;
+                background: rail;
+                border-width: 1px; border-color: hairline;
+            }
+            ScrollView {
+                x: root.col-x + 10px; y: 88px; width: root.col-w - 20px; height: parent.height - 140px;
+                VerticalLayout {
+                    spacing: 4px;
+                    for row in root.logs : Rectangle {
+                        height: 26px;
+                        width: root.col-w - 40px;
+                        border-radius: 6px;
+                        background: fill-rest;
+                        Text {
+                            x: 10px; y: 6px; width: parent.width - 20px;
+                            text: row.event + "  " + row.detail;
+                            color: root.dim; font-size: 11px;
+                            font-family: "DejaVu Sans Mono";
+                            horizontal-alignment: root.is-rtl ? right : left;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---- the keys: every state here is the engine's own record ----
+        // ---- the keys: a list of providers, and a popup that holds everything about one ----
+        //
+        // He rejected this page twice. The second time was about space: a row that held a name,
+        // a state sentence, a reserved slot for a fingerprint that was usually empty, and three
+        // buttons, over a panel below that duplicated the popup we should have had. Now a row is
+        // the provider's own mark and its name, and pressing either opens the popup. The popup
+        // holds the site link, the key field, the actions, the fingerprint and the models.
+        if root.screen == 4 : Rectangle {
+            x: 0; y: 0; width: parent.width; height: parent.height;
+            background: transparent;
+
+            Text {
+                x: root.col-x; y: 20px; width: root.col-w;
+                text: root.lang == "en" ? "Keys" : "المفاتيح"; color: root.ink; font-size: 15px;
+                horizontal-alignment: root.is-rtl ? right : left;
+            }
+            Text {
+                x: root.col-x; y: 42px; width: root.col-w;
+                text: root.lang == "en"
+                    ? "Press a provider to put a key in it. The key is stored in the engine and never comes back to this screen."
+                    : "دوس على المزوّد عشان تحط مفتاحه. المفتاح بيتخزن في المحرّك ومش بيرجع للشاشة تاني.";
+                color: root.dim; font-size: 11px;
+                horizontal-alignment: root.is-rtl ? right : left;
+            }
+
+            // The switch: every provider, or the ones with a stored key, with the count on the
+            // second so the number is visible without pressing it. The only new control on the
+            // page - the rows and the popup are unchanged by it.
+            Rectangle {
+                x: root.col-x; y: 68px; width: root.col-w; height: 34px; border-radius: 17px;
+                background: panel; border-width: 1px; border-color: hairline;
+
+                Rectangle {
+                    x: root.is-rtl ? parent.width / 2 : 0; y: 0; width: parent.width / 2; height: parent.height; border-radius: 17px;
+                    background: root.keys-saved-only ? transparent : fill-hover;
+                    Text {
+                        width: parent.width; height: parent.height;
+                        vertical-alignment: center; horizontal-alignment: center;
+                        text: root.lang == "en" ? "All providers" : "كل المزوّدين";
+                        color: root.keys-saved-only ? root.dim : root.ink; font-size: 11px;
+                    }
+                    TouchArea { clicked => { root.keys-saved-only = false; root.keys_filter(root.key-filter); } }
+                }
+                Rectangle {
+                    x: root.is-rtl ? 0 : parent.width / 2; y: 0; width: parent.width / 2; height: parent.height; border-radius: 17px;
+                    background: root.keys-saved-only ? fill-hover : transparent;
+                    // The label and the count are two elements laid out in sequence with a real
+                    // gap, not one string and not two anchored to the same rect. The count sits
+                    // on the leading side of the label, which in RTL is to its left.
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 6px;
+                        Text {
+                            vertical-alignment: center;
+                            text: root.lang == "en" ? "Saved keys" : "المفاتيح المحفوظة";
+                            color: root.keys-saved-only ? root.ink : root.dim; font-size: 11px;
+                        }
+                        Text {
+                            vertical-alignment: center;
+                            text: root.keys-saved-count;
+                            color: root.keys-saved-only ? root.ink : root.dim; font-size: 10px;
+                        }
+                    }
+                    TouchArea { clicked => { root.keys-saved-only = true; root.keys_filter(root.key-filter); } }
+                }
+            }
+
+            // The search: hundreds of providers, and a person arrives knowing the one they have.
+            Rectangle {
+                x: root.col-x;
+
+                // 62px was the switch's own y, so the hint drew straight over the segment's
+                // label: three layers of text in one rect. The header is a sequence now -
+                // title, hint, switch, search, list - with the gaps between them.
+                y: 116px;
+                width: root.col-w; height: 34px; border-radius: 17px;
+                background: panel; border-width: 1px; border-color: hairline-strong;
+                if root.key-filter == "" : Text {
+                    x: 14px; y: 8px; width: parent.width - 28px;
+                    text: root.lang == "en" ? "Search the providers" : "دوّر على مزوّد";
+                    color: ink-muted; font-size: 12px;
+                    horizontal-alignment: root.is-rtl ? right : left;
+                }
+                TextInput {
+                    x: 14px; y: 7px; width: parent.width - 28px; height: 18px;
+                    text <=> root.key-filter;
+                    color: root.ink; font-size: 12px; single-line: true;
+                    edited => { root.keys_filter(root.key-filter); }
+                }
+            }
+
+            // The list: a grid of cards across the page width, each card the provider's mark
+            // and its name and nothing else. Two rejections in a row were about space that told
+            // him nothing - the first a band between a name and its controls, the second a strip
+            // of names down one edge with the other half of the page empty. A grid uses the
+            // width and keeps the card minimal.
+            keys-list := ScrollView {
+                x: root.col-x + 20px; y: 162px; width: root.col-w - 40px;
+                height: parent.height - 166px;
+                // The cards are placed by arithmetic, not by a grid. A grid in this toolkit
+                // collapses the columns it has no children for, so a row that is not full has
+                // nothing to hang off and the card lands at the box's left whatever the
+                // direction - which is what a saved tab holding one provider showed. A plain
+                // container with a computed x and y puts the first card on the reading edge and
+                // keeps every row the same height.
+                // A layout holds the grid, and the grid keeps its own arithmetic inside it.
+                // Measured: a ScrollView whose child was a plain Rectangle with absolutely
+                // positioned cards did not scroll at all - the wheel and a drag left it where it
+                // was, with ninety providers and 1110 points of content in an 834-point viewport.
+                // The popup's list, whose child is a VerticalLayout, scrolls. So the content is a
+                // layout now, and the cards are positioned inside it exactly as before.
+                VerticalLayout {
+                    width: parent.width;
+                    cards := Rectangle {
+                    width: root.col-w - 40px;
+                    // How many cards fit: the card is 200 and the gap 10, so the count follows
+                    // the window rather than a number chosen for one screenshot.
+                    property <int> ncols: max(1, floor((self.width + 10px) / 210px));
+                    property <int> nrows: (root.keys.length + self.ncols - 1) / self.ncols;
+                    // The container is at least as tall as the list: a scroll view centres what
+                    // it holds when that is shorter than the window, which put a single saved
+                    // card in the middle of the page instead of the first row.
+                    height: self.nrows * 74px;
+                    if root.keys.length == 0 : Text {
+                        width: parent.width; y: 40px;
+                        text: root.lang == "en"
+                            ? "No provider here yet. Search for one above, or press one of the saved keys."
+                            : "مفيش مزوّد هنا لسه. دوّر على واحد فوق، أو افتح واحد من المفاتيح المحفوظة.";
+                        color: ink-dim; font-size: 11.5px; horizontal-alignment: center;
+                    }
+                    for row[i] in root.keys : Rectangle {
+                        // The card keeps its own width instead of taking the whole column:
+                        // with one saved provider the single card stretched the full page
+                        // for a mark and a name. The width is the one ncols counts in.
+                        width: 200px; height: 64px;
+                        // In Arabic the first card is on the reading edge and a row that is not
+                        // full hangs off the same edge: the slot is counted from the right.
+                        x: root.is-rtl
+                           ? cards.width - (Math.mod(i, cards.ncols) + 1) * 210px + 10px
+                           : Math.mod(i, cards.ncols) * 210px;
+                        // Division is not integer division: without the floor each card in a
+                        // row sat a few pixels lower than the one before it.
+                        y: Math.floor(i / cards.ncols) * 74px;
+                        border-radius: 10px;
+                        background: card-area.has-hover ? fill-rest : panel;
+                        border-width: 1px; border-color: hairline;
+
+                        if row.has-mark : Image {
+                            x: root.is-rtl ? parent.width - 44px : 12px; y: 16px;
+                            width: 32px; height: 32px;
+                            source: row.mark-image;
+                            image-fit: contain;
+                        }
+                        if !row.has-mark : Rectangle {
+                            x: root.is-rtl ? parent.width - 44px : 12px; y: 16px;
+                            width: 32px; height: 32px; border-radius: 16px;
+                            background: row.tint.with-alpha(0.18);
+                            border-width: 1px; border-color: row.tint.with-alpha(0.5);
+                            Text {
+                                width: parent.width; height: parent.height;
+                                vertical-alignment: center; horizontal-alignment: center;
+                                text: row.mark; color: row.tint; font-size: 13px; font-weight: 600;
+                            }
+                        }
+                        Text {
+                            x: root.is-rtl ? 12px : 52px;
+                            y: root.keys-saved-only && row.fingerprint != "" ? 18px : 24px;
+                            width: parent.width - 66px;
+                            text: row.label; color: root.ink; font-size: 12px;
+                            horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                        }
+                        // The state and its age, on the card itself. A key that was refused,
+                        // or answered three days ago, has to read that way where he looks - not
+                        // in a log and not only inside the popup.
+                        if row.detail != "" : Text {
+                            x: root.is-rtl ? 12px : 52px; y: 40px;
+                            width: parent.width - 66px;
+                            text: row.detail; color: row.light == 2 ? #e08b8b : root.dim;
+                            font-size: 9.5px;
+                            horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                        }
+                        // The saved view is the one place the card carries a second line: the
+                        // masked fingerprint, so the provider, its mark and the key it holds
+                        // are on one card without opening anything. The mask is the store's
+                        // own: it never shows the key, only the short hash the store keeps.
+                        if root.keys-saved-only && row.fingerprint != "" : Text {
+                            x: root.is-rtl ? 12px : 52px; y: 38px;
+                            width: parent.width - 66px;
+                            text: row.fingerprint; color: root.dim; font-size: 10px;
+                            horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                        }
+                        // One marker for a stored key, at full strength: at 7px and half
+                        // opacity the dot was there and did not read, so a person still had
+                        // to open providers one by one to find where their keys are.
+                        if row.has-key : Rectangle {
+                            x: root.is-rtl ? 10px : parent.width - 18px; y: 10px;
+                            width: 8px; height: 8px; border-radius: 4px;
+                            background: row.light == 1 ? #8fd8a2 : (row.light == 2 ? #e08b8b : #d8dee8);
+                        }
+                        // The mark is a link, so it behaves like one: a press on it opens the
+                        // provider's own page in the system's browser, the same open_link the
+                        // popup's mark uses. The card body still opens the popup, so nothing is
+                        // lost - but a person who presses the logo expecting the provider is no
+                        // longer sent somewhere else.
+                        if row.has-mark && row.site != "" : Rectangle {
+                            x: root.is-rtl ? parent.width - 48px : 8px; y: 12px;
+                            width: 40px; height: 40px; border-radius: 8px;
+                            background: mark-hit.has-hover ? #ffffff18 : transparent;
+                            mark-hit := TouchArea {
+                                clicked => { root.open_link(row.site); }
+                            }
+                        }
+                        card-area := TouchArea {
+                            clicked => {
+                                root.keys_pop(row.id);
+                                root.keys_models_load(row.id);
+                            }
+                        }
+                    }
+                }
+            }
+            }
+
+            // ---- the popup: everything about one provider, over the list, not beside it ----
+            if root.key-pop : Rectangle {
+                x: 0; y: 0; width: parent.width; height: parent.height;
+                background: sheet;
+                // Outside the card: closes it. Declared BEFORE the card, so the card sits on top -
+                // which the comment always claimed and the code did not do. Declared after it, this
+                // invisible area covered the whole popup and every press inside the card closed it
+                // instead of reaching the control: measured, a press at the tick wrote nothing and
+                // the card vanished.
+                TouchArea {
+                    clicked => { root.key-pop = false; }
+                }
+                // The card. Narrow, because it holds one provider: a name, a link, a field and
+                // three actions. Pressing the dimmed area outside it closes it.
+                Rectangle {
+                    x: (parent.width - 560px) / 2; y: (parent.height - 420px) / 2;
+                    // 460 elided long model ids at the same point, so two different models read
+                    // as one row twice. The card is wide enough for the ids a provider actually
+                    // uses.
+                    width: 560px;
+                    // The bands are computed from what is actually there, not reserved for a
+                    // value that may be absent: a fixed 420 with absolute rows left a band of
+                    // nothing between the key field and the list whenever a line was missing.
+                    property <length> y-fp: 76px;
+                    property <length> y-field: root.key-pop-fingerprint != "" ? 116px : 76px;
+                    property <length> y-act: y-field + 42px;
+                    property <length> y-note: y-act + 36px;
+                    property <length> y-count: root.key-status != "" ? y-note + 34px : y-act + 34px;
+                    property <length> y-search: y-count + 24px;
+                    property <length> y-master: y-search + 34px;
+                    property <length> y-bands: y-master + 24px;
+                    property <length> y-list: y-bands + 26px;
+                    // The window's own height, not a number chosen for a screenshot: a list
+                    // that clips is a list where a person cannot see what he is choosing.
+                    height: parent.height - 40px;
+                    border-radius: 14px;
+                    background: #0e131b;
+                    border-width: 1px; border-color: hairline-strong;
+                    // The card swallows the pointer for its whole rect. Declared first, so every
+                    // control inside it is still above it: the thing that closes a popup must
+                    // never be reachable through the popup.
+                    card-guard := TouchArea {
+                        clicked => { root.card_press(self.mouse-x / 1px, self.mouse-y / 1px); }
+                    }
+
+                    property <string> pid: root.key-sel;
+                    property <bool> has-key: false;
+
+                    // The provider's own mark, at the head, and it is the control that reaches
+                    // the provider's site: that is what he asked for. The button below stays
+                    // because a mark alone is not obviously pressable to everyone.
+                    if root.key-pop-mark.width > 0 : Image {
+                        x: root.is-rtl ? parent.width - 52px : 20px; y: 14px;
+                        width: 32px; height: 32px;
+                        source: root.key-pop-mark; image-fit: contain;
+                        mark-area := TouchArea {
+                            clicked => { if (root.key-pop-site != "") { root.open_link(root.key-pop-site); } }
+                        }
+                    }
+                    Text {
+                        x: root.is-rtl ? 20px : 64px; y: 18px; width: parent.width - 84px;
+                        text: root.key-pop-name; color: root.ink; font-size: 15px; font-weight: 600;
+                        horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                    }
+                    // The masked fingerprint of the stored key. No copy control: there is
+                    // nothing here to copy, and the key itself never comes back.
+                    if root.key-pop-fingerprint != "" : Rectangle {
+                        x: 20px; y: y-fp; width: parent.width - 40px; height: 28px;
+                        border-radius: 8px; background: #ffffff08;
+                        border-width: 1px; border-color: hairline;
+                        Rectangle {
+                            x: root.is-rtl ? parent.width - 18px : 10px; y: 13px;
+                            width: 8px; height: 8px; border-radius: 4px;
+                            border-width: 1.5px; border-color: #ffffff73; background: transparent;
+                        }
+                        Rectangle {
+                            x: root.is-rtl ? parent.width - 28px : 17px; y: 13px;
+                            width: 7px; height: 1.5px; background: #ffffff73;
+                        }
+                        Text {
+                            x: root.is-rtl ? 10px : 28px; y: 7px; width: parent.width - 38px;
+                            text: root.key-pop-fingerprint; color: #ffffffa6; font-size: 11px;
+                            letter-spacing: 0.6px;
+                            horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                        }
+                    }
+                    // The key field.
+                    Rectangle {
+                        x: 20px; y: y-field; width: parent.width - 40px; height: 34px;
+                        border-radius: 10px; background: #0b0f15f2;
+                        border-width: 1px; border-color: hairline-strong;
+                        if root.key-draft == "" : Text {
+                            x: 12px; y: 9px; width: parent.width - 24px;
+                            text: root.lang == "en" ? "paste the provider's key here" : "حط مفتاح المزوّد هنا";
+                            color: #ffffff59; font-size: 11.5px;
+                            horizontal-alignment: root.is-rtl ? right : left;
+                        }
+                        TextInput {
+                            x: 12px; y: 8px; width: parent.width - 40px; height: 18px;
+                            text <=> root.key-draft;
+                            input-type: password;
+                            color: root.ink; font-size: 12px; single-line: true;
+                            accepted => { root.keys_save(root.key-sel, root.key-draft); }
+                        }
+                        // Verified or not, on the field it describes: a dot, not a sentence.
+                        if root.key-pop-has-key : Rectangle {
+                            x: root.is-rtl ? 14px : parent.width - 24px; y: 14px;
+                            width: 7px; height: 7px; border-radius: 4px;
+                            background: root.key-pop-verified ? #8fd8a2 : #ffffff4d;
+                        }
+                    }
+                    // The actions: check, save, delete. Delete only where there is something to
+                    // delete.
+                    // One primary action: save when there is nothing stored, verify when there
+                    // is. Two equal buttons made the person choose a verb before they had a key.
+                    Rectangle {
+                        x: root.is-rtl ? parent.width - 102px : 20px;
+                        y: y-act; width: 82px; height: 28px; border-radius: 14px;
+                        background: pri-area.pressed ? fill-strong : (pri-area.has-hover ? fill-hover : #ffffff1f);
+                        border-width: 1px; border-color: pri-area.has-hover ? #ffffff3d : #ffffff33;
+                        Text {
+                            width: parent.width; height: parent.height;
+                            vertical-alignment: center; horizontal-alignment: center;
+                            text: root.key-pop-has-key
+                                ? (root.lang == "en" ? "Verify" : "تحقق")
+                                : (root.lang == "en" ? "Save" : "احفظ");
+                            color: root.ink; font-size: 10.5px;
+                        }
+                        pri-area := TouchArea {
+                            clicked => {
+                                if (root.key-pop-has-key && root.key-draft == "") {
+                                    root.keys_check(root.key-sel);
+                                } else {
+                                    root.keys_save(root.key-sel, root.key-draft);
+                                }
+                            }
+                        }
+                    }
+                    if root.key-pop-has-key : Rectangle {
+                        x: root.is-rtl ? parent.width - 182px : 110px;
+                        y: y-act; width: 72px; height: 28px; border-radius: 14px;
+                        background: dls-area.pressed ? #e08b8b2e : (dls-area.has-hover ? #e08b8b1f : #ffffff08);
+                        border-width: 1px; border-color: dls-area.has-hover ? #e08b8b80 : hairline;
+                        Text {
+                            width: parent.width; height: parent.height;
+                            vertical-alignment: center; horizontal-alignment: center;
+                            text: root.lang == "en" ? "Delete" : "احذف"; color: #e0a0a0; font-size: 10.5px;
+                        }
+                        dls-area := TouchArea { clicked => { root.key-pop-confirm-del = true; } }
+                    }
+                    // The engine's own last words, and only when it said something: a stored
+                    // key that has never been checked is shown by its fingerprint, not by a
+                    // sentence underneath it.
+                    if root.key-status != "" : Text {
+                        x: 20px; y: y-note; width: parent.width - 40px; height: 30px;
+                        text: root.key-status; color: root.dim; font-size: 10.5px;
+                        horizontal-alignment: root.is-rtl ? right : left;
+                        vertical-alignment: top; wrap: word-wrap;
+                    }
+                    // Deleting asks once, here, naming the provider and saying it is permanent -
+                    // not a dialog on top of a dialog.
+                    if root.key-pop-confirm-del : Rectangle {
+                        x: 20px; y: y-note; width: parent.width - 40px; height: 34px; border-radius: 10px;
+                        background: #e08b8b1f; border-width: 1px; border-color: #e08b8b80;
+                        Text {
+                            x: 10px; y: 9px; width: parent.width - 140px;
+                            text: (root.lang == "en" ? "Delete the key for " : "حذف مفتاح ")
+                                  + root.key-pop-name + (root.lang == "en" ? " for good?" : " نهائي؟");
+                            color: #e0a0a0; font-size: 10.5px;
+                            horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                        }
+                        Rectangle {
+                            x: root.is-rtl ? 10px : parent.width - 126px; y: 4px;
+                            width: 56px; height: 26px; border-radius: 13px;
+                            background: #e08b8b33;
+                            Text {
+                                width: parent.width; height: parent.height;
+                                vertical-alignment: center; horizontal-alignment: center;
+                                text: root.lang == "en" ? "Delete" : "امسح"; color: #ffb3b3; font-size: 10.5px;
+                            }
+                            yes-area := TouchArea {
+                                clicked => { root.key-pop-confirm-del = false; root.keys_delete(root.key-sel); }
+                            }
+                        }
+                        Rectangle {
+                            x: root.is-rtl ? 74px : parent.width - 62px; y: 4px;
+                            width: 56px; height: 26px; border-radius: 13px;
+                            background: #ffffff10;
+                            Text {
+                                width: parent.width; height: parent.height;
+                                vertical-alignment: center; horizontal-alignment: center;
+                                text: root.lang == "en" ? "Keep" : "سيب"; color: root.ink; font-size: 10.5px;
+                            }
+                            no-area := TouchArea { clicked => { root.key-pop-confirm-del = false; } }
+                        }
+                    }
+                    // The models this provider lists, where a list exists. A provider with a
+                    // count and no list says so rather than opening onto nothing.
+                    // The count and the master tick, in one line: the count is doing work here
+                    // rather than sitting in a row of its own.
+                    if root.key-models-status != "" : Text {
+                        x: 20px; y: y-count; width: parent.width - 40px;
+                        text: root.key-models-status; color: root.dim; font-size: 10.5px;
+                        horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                    }
+                    // A search over the models, because 1,463 rows with no way in is a wall.
+                    Rectangle {
+                        x: 20px; y: y-search; width: parent.width - 40px; height: 28px; border-radius: 8px;
+                        background: #0b0f15f2; border-width: 1px; border-color: hairline-strong;
+                        if root.key-model-filter == "" : Text {
+                            x: 10px; y: 6px; width: parent.width - 20px;
+                            text: root.lang == "en" ? "search the models" : "دوّر في الموديلات";
+                            color: #ffffff59; font-size: 10.5px;
+                            horizontal-alignment: root.is-rtl ? right : left;
+                        }
+                        TextInput {
+                            x: 10px; y: 5px; width: parent.width - 20px; height: 18px;
+                            text <=> root.key-model-filter;
+                            color: root.ink; font-size: 11px; single-line: true;
+                            edited => { root.keys_models_filter(root.key-model-filter); }
+                        }
+                    }
+                    // One master control over the list: everything on, or everything off, and
+                    // the count beside it so the state of the whole list is one glance.
+                    Rectangle {
+                        x: 20px; y: y-master; width: parent.width - 40px; height: 20px;
+                        background: transparent;
+                        Rectangle {
+                            x: root.is-rtl ? parent.width - 14px : 0px; y: 3px;
+                            width: 14px; height: 14px; border-radius: 4px;
+                            background: root.key-all-ticked ? accent : transparent;
+                            border-width: 1px;
+                            border-color: root.key-all-ticked ? accent : hairline-strong;
+                            if root.key-all-ticked : Glyph {
+                                x: 2px; y: 1px; width: 10px; height: 12px;
+                                kind: 4; tint: #0b0f15;
+                            }
+                            all-tick := TouchArea { clicked => { root.key_tick_all(!root.key-all-ticked); } }
+                        }
+                        Text {
+                            x: root.is-rtl ? 0px : 22px; y: 0;
+                            width: parent.width - 22px; height: 20px;
+                            vertical-alignment: center;
+                            text: root.lang == "en" ? "All the models" : "كل الموديلات";
+                            color: root.ink; font-size: 10.5px;
+                            horizontal-alignment: root.is-rtl ? right : left;
+                        }
+                        Text {
+                            x: root.is-rtl ? 0px : parent.width - 150px; y: 0;
+                            width: 150px; height: 20px;
+                            vertical-alignment: center;
+                            text: root.key-ticked-note; color: root.dim; font-size: 10px;
+                            horizontal-alignment: root.is-rtl ? left : right;
+                        }
+                    }
+                    // The size bands. Each axis names its own quantity and its own buckets, and
+                    // a model that states no size sits in its own bucket rather than in a band
+                    // guessed from its name.
+                    Rectangle {
+                        x: 20px; y: y-bands; width: parent.width - 40px; height: 22px;
+                        background: transparent;
+                        property <[string]> bands: root.key-size-axis == "gb"
+                            ? (root.lang == "en"
+                                ? ["All", "under 1 GB", "1-3 GB", "3-6 GB", "over 6 GB"]
+                                : ["الكل", "أقل من 1 جيجا", "1-3 جيجا", "3-6 جيجا", "أكبر من 6"])
+                            : (root.lang == "en"
+                                ? ["All", "up to 7B", "8-30B", "over 30B", root.key-unknown]
+                                : ["الكل", "حتى 7B", "8-30B", "أكبر من 30B", root.key-unknown]);
+                        for lab[i] in bands : Rectangle {
+                            x: root.is-rtl ? parent.width - 96px - i * 100px : i * 100px;
+                            y: 0; width: 96px; height: 22px; border-radius: 11px;
+                            background: (i == 0 ? root.key-band == -1 : root.key-band == i - 1)
+                                ? fill-strong : transparent;
+                            border-width: 1px;
+                            border-color: (i == 0 ? root.key-band == -1 : root.key-band == i - 1)
+                                ? accent : hairline-strong;
+                            Text {
+                                width: parent.width; height: parent.height;
+                                vertical-alignment: center; horizontal-alignment: center;
+                                text: lab; color: root.ink; font-size: 9.5px; overflow: elide;
+                            }
+                            chip := TouchArea { clicked => { root.keys_band(i == 0 ? -1 : i - 1); } }
+                        }
+                    }
+                    if root.key-shown-note != "" : Text {
+                        x: 20px; y: parent.height - 20px; width: parent.width - 40px; height: 14px;
+                        text: root.key-shown-note; color: root.dim; font-size: 9.5px;
+                        horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                    }
+                    ScrollView {
+                        x: 20px; y: y-list; width: parent.width - 40px; height: parent.height - y-list - 26px;
+                        VerticalLayout {
+                            spacing: 2px;
+                            width: parent.width;
+                            for m in root.key-models : Rectangle {
+                                height: 26px; width: parent.width;
+                                border-radius: 6px;
+                                background: mrow.has-hover ? #ffffff12 : transparent;
+                                // The pick area is declared first, so the tick sits on top of it:
+                                // the other way round the row swallowed the tick and the model
+                                // was chosen instead of offered, which is what two clicks proved.
+                                mrow := TouchArea {
+                                    x: 0px; y: 0px; width: parent.width - 60px; height: parent.height;
+                                    clicked => { root.key-pick-model(m.label, m.provider, m.model, m.base); }
+                                }
+                                Text {
+                                    // 66 points short of the row: 60 for the tick's own area and
+                                    // 6 for the gap, in both directions.
+                                    x: 6px; y: 5px; width: parent.width - 66px;
+                                    text: m.label; color: root.ink; font-size: 11px;
+                                    horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                                }
+                                // The tick is the offer: ticked models are what the chat and the
+                                // arena list. Pressing it does not choose the model, and pressing
+                                // the name does not tick it - the two are separate on purpose.
+                                // The mark is 14px; the thing you press is 24, centred on it, so
+                                // a press aimed by eye lands on the control rather than beside it.
+                                Rectangle {
+                                    // The whole trailing end of the row is the control: 60 points
+                                    // wide and the row's full height, with the mark drawn inside it.
+                                    // A 14-point mark with a 24-point target was still a press that
+                                    // missed, measured: the press fell through to the card.
+                                    //
+                                    // The same end in both directions, and the row reserves it:
+                                    // the label's width stops 66 points short (see below), so in
+                                    // English the press area no longer sits on the first letters of
+                                    // the model name - pressing a name's first character used to
+                                    // tick the model instead of picking it.
+                                    x: parent.width - 60px;
+                                    y: 0px; width: 60px; height: parent.height;
+                                    background: tick-hit.has-hover ? #ffffff12 : transparent;
+                                    border-radius: 6px;
+                                    Rectangle {
+                                        x: 41px; y: 6px;
+                                        width: 14px; height: 14px; border-radius: 4px;
+                                        background: m.ticked ? accent : transparent;
+                                        border-width: 1px;
+                                        border-color: m.ticked ? accent : hairline-strong;
+                                        if m.ticked : Glyph {
+                                            x: 2px; y: 1px; width: 10px; height: 12px;
+                                            kind: 4; tint: #0b0f15;
+                                        }
+                                    }
+                                    tick-hit := TouchArea {
+                                        clicked => { root.key_tick_model(m.provider, m.model, !m.ticked); }
+                                    }
+                                }
+
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if root.screen == 5 : Rectangle {
+            x: 0; y: 0; width: parent.width; height: parent.height;
+            background: transparent;
+
+            // The title at the right edge, and the engine's own count beside it.
+            Text {
+                x: root.col-x + 142px; y: 27px; width: root.col-w - 550px;
+                text: root.arena-head; color: root.dim; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left;
+            }
+            // The other four, as his reference has it: a control at the far end of the story bar,
+            // not a pill under the cards. Height 30, padding 0 12, radius 10, white .06.
+            if root.arena-has-more : Rectangle {
+                x: root.col-x; y: 20px; width: 130px; height: 30px;
+                border-radius: 10px; background: #ffffff0f;
+                Text {
+                    x: 12px; y: 0; height: parent.height; width: parent.width - 24px;
+                    vertical-alignment: center;
+                    text: root.lang == "en" ? "swap models" : "بدّل النماذج";
+                    color: root.ink; font-size: 11px; horizontal-alignment: center;
+                }
+                TouchArea { clicked => { root.arena-swap(); } }
+            }
+            // The title, and its count. The count is the whole set: pressing it puts the question
+            // to every model the engine lists, not only the four in the row. It is the one place on
+            // the page where the number of models already lives, so it is where the control lives.
+            Text {
+                x: root.col-x + root.col-w - 160px; y: 24px; width: 160px;
+                text: root.lang == "en" ? "Arena" : "الساحة";
+                color: root.ink; font-size: 15px; horizontal-alignment: root.is-rtl ? right : left;
+            }
+            // The count is part of the title, as his reference draws it: no control, no press.
+            // Asking the whole eight is two rounds - four, swap, four - which is the design.
+            Text {
+                x: root.col-x + root.col-w - 214px; y: 24px; width: 44px;
+                text: root.arena-count-text; color: root.dim; font-size: 12px;
+                horizontal-alignment: root.is-rtl ? left : right;
+            }
+
+            // ---- the judge's panel, at the left end of the content ----
+            Rectangle {
+                x: root.col-x; y: 56px; width: 261px; height: parent.height - 212px;
+                border-radius: 12px; background: panel;
+                border-width: 1px; border-color: hairline;
+                // Where the table starts: pinned above the button, so the reasons above it take
+                // whatever height is left instead of the column ending in empty panel.
+                // The rows are a table, not a list spread down the column: one line each, adjacent,
+                // directly under the verdict. Whatever height is left under them stays empty.
+                property <length> table-top: 176px;
+                property <length> table-step: 32px;
+
+                Text {
+                    x: 12px; y: 10px; width: parent.width - 24px;
+                    text: root.lang == "en" ? "Judge · " + root.judge-state : "الحكم · " + root.judge-state;
+                    color: root.ink; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left;
+                }
+                // The engine's raw line, inside the panel where it belongs, not hanging off the
+                // window's edge below it.
+                if root.arena-engine != "" : Text {
+                    x: 12px; y: 10px; width: 54px;
+                    text: root.arena-details ? (root.lang == "en" ? "Hide" : "إخفاء") : (root.lang == "en" ? "Details" : "التفاصيل");
+                    color: root.ink; font-size: 10px; horizontal-alignment: left;
+                    TouchArea { clicked => { root.arena-details = !root.arena-details; } }
+                }
+                if root.arena-details && root.arena-engine != "" : Text {
+                    x: 12px; y: parent.height - 118px; width: parent.width - 24px; height: 26px;
+                    text: root.arena-engine; color: ink-muted; font-size: 9px;
+                    horizontal-alignment: left; wrap: word-wrap; overflow: elide;
+                }
+                Text {
+                    x: 12px; y: 30px; width: parent.width - 24px;
+                    text: root.judge-head; color: root.dim; font-size: 10px; horizontal-alignment: root.is-rtl ? right : left;
+                }
+                // The judge's own words, or the sentence that says what fills them. It
+                // scrolls inside its frame rather than pushing the table down.
+                // The judge's words, starting where a person starts reading. A ScrollView put the
+                // short ones on the box's floor, which read as text floating in the middle of the
+                // panel; the Flickable keeps them at the top and still scrolls the long ones.
+                Flickable {
+                    x: 12px; y: 48px; width: parent.width - 24px; height: 84px;
+                    content-width: self.width;
+                    content-height: reasons-text.height;
+                    interactive: reasons-text.height > self.height;
+                    reasons-text := Text {
+                        width: parent.width;
+                        text: root.judge-reasons;
+                        color: #ffffffc7; font-size: 10px; wrap: word-wrap; horizontal-alignment: root.is-rtl ? right : left;
+                    }
+                }
+                if root.judge-winner != "" : Text {
+                    x: 12px; y: 136px; width: parent.width - 24px;
+                    text: root.judge-winner; color: good; font-size: 10px; horizontal-alignment: root.is-rtl ? right : left;
+                }
+                // Which kind of answer this is: the judge's own decision, or the review
+                // ranking standing in for one. Never the same colour, never the same words.
+                if root.arena-verdict-line != "" : Text {
+                    x: 12px; y: 150px; width: parent.width - 24px; height: 24px;
+                    text: root.arena-verdict-line;
+                    color: root.arena-verdict-real ? good : warn;
+                    font-size: 9px; horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
+                }
+                // The score table: one line per answer, the engine's average and how many
+                // reviews it came from, in the order the judge ranked them.
+                for row[i] in root.scores : Rectangle {
+                    x: 12px; y: table-top + i * table-step; width: parent.width - 24px; height: table-step;
+                    background: transparent;
+                    // the reference's divider between one ranking row and the next
+                    Rectangle {
+                        x: 0; y: parent.height - 1px; width: parent.width; height: 1px;
+                        background: #ffffff0f;
+                    }
+                    Text {
+                        x: 0; y: 8px; width: parent.width - 74px;
+                        text: row.name; color: #ffffffcc; font-size: 10px;
+                        horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                    }
+                    Text {
+                        x: root.is-rtl ? parent.width - 70px : 36px; y: 8px; width: 34px;
+                        text: row.avg; color: root.dim; font-size: 10px; horizontal-alignment: left;
+                    }
+                    Text {
+                        x: root.is-rtl ? parent.width - 32px : 0px; y: 8px; width: 32px;
+                        text: row.got; color: #ffffff59; font-size: 9px; horizontal-alignment: left;
+                    }
+                }
+                if root.scores.length == 0 : Text {
+                    x: 12px; y: table-top; width: parent.width - 24px;
+                    text: root.lang == "en" ? "The table fills after the first run." : "الجدول بيتملا بعد أول جولة.";
+                    color: #ffffff59; font-size: 10px; horizontal-alignment: root.is-rtl ? right : left;
+                }
+
+                // The verdict: the only control on this page that executes a model's
+                // output. It is dead until a run is waiting for approval, and the engine
+                // is the one that refuses a second approval.
+                Rectangle {
+                    x: 12px; y: parent.height - 84px; width: parent.width - 24px; height: 34px;
+                    border-radius: 10px;
+                    background: root.arena-can-approve ? accent : #ffffff0a;
+                    border-width: 1px;
+                    border-color: root.arena-can-approve ? #7aa2ffb3 : hairline;
+                    Text {
+                        x: 0; y: 9px; width: parent.width;
+                        text: root.lang == "en" ? "Pick the best" : "اختر الأفضل";
+                        color: root.arena-can-approve ? #ffffff : root.dim;
+                        font-size: 12px; horizontal-alignment: center;
+                    }
+                    TouchArea { clicked => { if (root.arena-can-approve) { root.arena-approve(); } } }
+                }
+
+                // Asking again: a real field, so another question can be put to the arena
+                // without going back to the capsule. Pressing enter sends it as a new round.
+                Rectangle {
+                    x: 12px; y: parent.height - 44px; width: parent.width - 24px; height: 32px;
+                    border-radius: 16px; background: #ffffff0d;
+                    border-width: 1px; border-color: hairline;
+                    if root.judge-draft == "" : Text {
+                        // Beside the mic, not under it: the words end where the mic begins, so
+                        // the row reads as words and a control rather than two things stacked.
+                        x: 34px; y: 8px; width: parent.width - 72px;
+                        text: root.lang == "en" ? "ask again…" : "اسأل تاني…";
+                        color: root.dim; font-size: 10px; horizontal-alignment: root.is-rtl ? right : left;
+                    }
+                    TextInput {
+                        x: 34px; y: 6px; width: parent.width - 72px; height: 20px;
+                        text <=> root.judge-draft;
+                        color: root.ink; font-size: 10px; single-line: true;
+                        horizontal-alignment: root.is-rtl ? right : left;
+                        accepted => { root.judge-ask(root.judge-draft); root.judge-draft = ""; }
+                    }
+                    Rectangle {
+                        x: root.is-rtl ? parent.width - 28px : 8px; y: 6px; width: 20px; height: 20px;
+                        border-radius: 10px; background: transparent;
+                        Path {
+                            x: 4px; y: 3px; width: 12px; height: 14px;
+                            viewbox-width: 14; viewbox-height: 16;
+                            stroke: root.dim; stroke-width: 1.4px; fill: transparent;
+                            commands: "M7 1 A2.5 2.5 0 0 1 9.5 3.5 V8 A2.5 2.5 0 0 1 4.5 8 V3.5 A2.5 2.5 0 0 1 7 1 Z M3 7.5 V8.5 A4 4 0 0 0 11 8.5 V7.5 M7 12.5 V14.2 M4.6 14.2 H9.4";
+                        }
+                        TouchArea { clicked => { root.judge-mic(); } }
+                    }
+                }
+                if root.judge-answer != "" : Rectangle {
+                    x: 12px; y: parent.height - 108px; width: parent.width - 24px; height: 20px;
+                    border-radius: 6px; background: #ffffff0d;
+                    Text {
+                        x: 6px; y: 4px; width: parent.width - 12px;
+                        text: root.judge-answer; color: root.ink; font-size: 10px;
+                        horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                    }
+                }
+                if root.judge-note != "" : Text {
+                    x: 12px; y: parent.height - 60px; width: parent.width - 24px;
+                    text: root.judge-note; color: #ff9e9e; font-size: 10px;
+                    horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                }
+            }
+
+            // ---- the cards: one row of four, nearest the judge first ----
+            // His reference draws the arena as four cards in one row with the judge as a separate
+            // column; the other four are reached with «بدّل النماذج» at the top of the page. A card
+            // is at least 180 high and grows with its answer, and never stretches to fill.
+            Rectangle {
+                x: root.col-x + 273px; y: 56px;
+                width: root.cards-area; height: parent.height - 212px;
+                background: transparent;
+                // One row, anchored at the top of the strip: a short answer stays a short card.
+                property <length> row-h: self.height;
+                for card[i] in root.cards : Rectangle {
+                    x: i * (root.card-w + root.card-gap);
+                    y: 0;
+                    width: root.card-w;
+                    property <length> body-h: answer.height;
+                    height: min(row-h, Math.max(180px, 50px + body-h + 34px));
+                    border-radius: 12px; background: panel;
+                    border-width: 1px; border-color: hairline;
+
+                    // the letter, in its own colour, at the card's right edge
+                    Rectangle {
+                        x: root.is-rtl ? parent.width - 34px : 12px; y: 10px; width: 22px; height: 22px;
+                        border-radius: 11px;
+                        background: card.tone == 0 ? #f26a4ad9
+                            : card.tone == 1 ? #5a8ef0d9
+                            : card.tone == 2 ? #7ac98ad9
+                            : card.tone == 3 ? #c06ae0d9
+                            : #e8b83ad9;
+                        Text {
+                            x: 0; y: 3px; width: parent.width;
+                            text: card.badge; color: #ffffff; font-size: 11px; horizontal-alignment: center;
+                        }
+                    }
+                    // the card's number, beside the letter
+                    Text {
+                        x: root.is-rtl ? parent.width - 60px : 38px; y: 14px; width: 22px;
+                        text: card.order; color: glow; font-size: 9px; horizontal-alignment: root.is-rtl ? right : left;
+                    }
+                    // the model's name, right-aligned toward the letter
+                    Text {
+                        x: 10px; y: 13px; width: parent.width - 74px;
+                        text: card.name; color: root.ink; font-size: 10.5px;
+                        horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                    }
+                    // one line of measured facts: the engine's latency and its tokens
+                    Text {
+                        x: 10px; y: 34px; width: parent.width - 20px;
+                        text: card.meta; color: #ffffff6b; font-size: 9px;
+                        horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                    }
+                    // The answer, scrolling inside the card when it is long, and starting at the
+                    // top where a person starts reading.
+                    Flickable {
+                        x: 10px; y: 50px; width: parent.width - 20px; height: parent.height - 84px;
+                        content-width: self.width;
+                        content-height: answer.height;
+                        interactive: answer.height > self.height;
+                        answer := Text {
+                            width: parent.width;
+                            text: card.error != "" ? card.error : card.output;
+                            color: card.error != "" ? bad : ink-body;
+                            font-size: 10px; wrap: word-wrap; horizontal-alignment: root.is-rtl ? right : left;
+                        }
+                    }
+                    // the judge's average for this panel, at its foot
+                    Text {
+                        x: 10px; y: parent.height - 28px; width: parent.width - 20px;
+                        text: card.verdict; color: #ffffff6b; font-size: 9px;
+                        horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                    }
+                    // A press puts the question in the capsule to this model alone, so the
+                    // judge can single one out rather than only compare all of them.
+                    TouchArea { clicked => { root.arena-ask-one(i, root.arena-draft); } }
+                }
+            }
+
+            // The engine's own answer to the last action: a state chip under the page title,
+            // where a person looks first, rather than a line under the cards that the cards
+            // themselves clipped. A truncated status is worse than no status.
+            if root.arena-status != "" : Rectangle {
+                // On the story line with the title and the count, not under it: the bar is one
+                // line in his reference, and a chip below it landed on the control beside it.
+                x: root.col-x + root.col-w - 400px; y: 22px;
+                width: Math.min(232px, status-label.width + 24px); height: 24px;
+                border-radius: 12px; background: fill-rest;
+                border-width: 1px; border-color: hairline;
+                status-label := Text {
+                    x: 12px; y: 0; height: 24px; width: Math.min(208px, status-label.preferred-width);
+                    vertical-alignment: center;
+                    text: root.arena-status; color: ink-dim; font-size: 10px;
+                    horizontal-alignment: root.is-rtl ? right : left;
+                }
+            }
+
+            // What a press on this capsule's microphone has to say, above it: the words it
+            // heard, or why it heard nothing.
+            if root.arena-note != "" : Text {
+                x: root.col-x + (root.col-w - 520px) / 2; y: parent.height - 116px;
+                width: 520px; height: 16px;
+                text: root.arena-note; color: #ff9e9e; font-size: 10px;
+                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+            }
+
+            // ---- the ask-the-models capsule, at the foot, where the chat's composer lives ----
+            Rectangle {
+                x: root.col-x + (root.col-w - 520px) / 2;
+                y: parent.height - 96px;
+                width: 520px; height: 42px;
+                border-radius: 21px;
+                background: panel;
+                border-width: 1px; border-color: hairline-strong;
+                Rectangle {
+                    x: 1px; y: 1px; width: parent.width - 2px; height: 1px;
+                    background: @linear-gradient(90deg, rule 0%, glow 22%, glow 78%, rule 100%);
+                }
+                // The words that say what the field is, while it is empty. They are not a
+                // copy of what is typed: the field below draws its own text, in its own
+                // colour, with its own caret.
+                if root.arena-draft == "" : Text {
+                    x: 44px; y: 12px; width: parent.width - 96px;
+                    text: root.arena-ask;
+                    color: root.dim;
+                    font-size: 12px; horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                }
+                // the microphone, inside the pill at its right end
+                Rectangle {
+                    x: root.is-rtl ? parent.width - 34px : 10px; y: 9px; width: 24px; height: 24px;
+                    border-radius: 12px; background: transparent;
+                    Path {
+                        x: 5px; y: 4px; width: 14px; height: 16px;
+                        viewbox-width: 14; viewbox-height: 16;
+                        stroke: root.dim; stroke-width: 1.4px; fill: transparent;
+                        commands: "M7 1 A2.5 2.5 0 0 1 9.5 3.5 V8 A2.5 2.5 0 0 1 4.5 8 V3.5 A2.5 2.5 0 0 1 7 1 Z M3 7.5 V8.5 A4 4 0 0 0 11 8.5 V7.5 M7 12.5 V14.2 M4.6 14.2 H9.4";
+                    }
+                    TouchArea { clicked => { root.arena-mic(); } }
+                }
+                // A real field: a real colour, so the caret it draws is visible, and a
+                // press anywhere on it puts the cursor where the press landed. The
+                // transparent field under a mirror of itself was why the bar felt dead.
+                TextInput {
+                    x: 44px; y: 10px; width: parent.width - 96px; height: 22px;
+                    text <=> root.arena-draft;
+                    color: root.ink; font-size: 12px; single-line: true;
+                    horizontal-alignment: root.is-rtl ? right : left;
+                    accepted => { root.arena-run(root.arena-draft); }
+                }
+                // The send: a drawn arrow, and pressing it starts the round with what is
+                // in the field. No press on this page is inert any more.
+                Rectangle {
+                    x: 8px; y: 9px; width: 26px; height: 24px;
+                    border-radius: 12px;
+                    // The same two states as the chat's controls: a press that shows nothing
+                    // reads as a press that did not land, and this one is the only control on
+                    // the page that spends a run.
+                    background: send-area.pressed ? #ffffff3d
+                        : (root.arena-need-permission ? accent
+                        : root.arena-draft == "" ? (send-area.has-hover ? fill-hover : transparent) : #ffffff2e);
+                    Path {
+                        x: 6px; y: 4px; width: 14px; height: 16px;
+                        viewbox-width: 14; viewbox-height: 16;
+                        // A key, not an arrow, while the press is the permission.
+                        stroke: root.arena-need-permission || root.arena-draft != "" ? root.ink : root.dim;
+                        stroke-width: 1.5px; fill: transparent;
+                        commands: root.arena-need-permission
+                            ? "M5 8 A3 3 0 1 1 8 11 V14 H11 M8 11 H11"
+                            : "M1 8 H12 M8 3 L13 8 L8 13";
+                    }
+                    send-area := TouchArea { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px; clicked => { root.arena-run(root.arena-draft); } }
+                }
+            }
+            // the plus, outside the capsule on its right, as the chat's composer has it
+            Rectangle {
+                x: root.col-x + (root.col-w - 520px) / 2 + 520px + 10px;
+                y: parent.height - 96px;
+                width: 42px; height: 42px;
+                border-radius: 21px;
+                background: control;
+                border-width: 1px; border-color: hairline;
+                Text { x: 0; y: 9px; width: parent.width; text: "＋"; color: root.dim; font-size: 16px; horizontal-alignment: center; }
+                TouchArea { clicked => { root.attach-pick(); } }
+            }
+        }
+    }
+}
+
+/// The window's size and place come from the shell's own prefs file, never from
+/// a literal in the layout: a saved size is what the person left behind.
+/// The interface language, set once from the prefs file the shell already reads.
+static LANG_EN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn trf(arabic: String, english: String) -> String {
+    if en() { english } else { arabic }
+}
+
+fn en() -> bool {
+    LANG_EN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// One place that decides between the two languages for a line the Rust side
+/// writes. The Arabic stays the default, so a build with no prefs is Arabic.
+fn tr(ar: &str, english: &str) -> String {
+    if en() { english.to_string() } else { ar.to_string() }
+}
+
+/// The desktop's usable rectangle, as Windows reports it: (x, y, width, height) in
+/// physical pixels, without the taskbar. Read before the window exists so a saved
+/// size larger than the screen is clamped instead of asked for: the system cuts a
+/// window that does not fit, and the layout is then measured against a surface the
+/// person cannot see. No crate is added for this - user32 is called directly.
+#[cfg(windows)]
+fn work_area() -> Option<(i64, i64, i64, i64)> {
+    #[repr(C)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        fn SystemParametersInfoW(action: u32, param: u32, data: *mut Rect, win_ini: u32) -> i32;
+    }
+    const SPI_GETWORKAREA: u32 = 0x0030;
+    let mut r = Rect { left: 0, top: 0, right: 0, bottom: 0 };
+    let ok = unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut r, 0) };
+    if ok == 0 {
+        return None;
+    }
+    let (w, h) = (r.right as i64 - r.left as i64, r.bottom as i64 - r.top as i64);
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    Some((r.left as i64, r.top as i64, w, h))
+}
+
+#[cfg(not(windows))]
+fn work_area() -> Option<(i64, i64, i64, i64)> {
+    None
+}
+
+/// The size the layout was drawn for, used when the prefs file names none.
+const DRAWN_W: i64 = 1600;
+const DRAWN_H: i64 = 1000;
+
+fn apply_prefs(ui: &AppWindow) {
+    let path = std::env::var("PROTO_PREFS").unwrap_or_default();
+    let raw = std::fs::read_to_string(&path).ok();
+    let v = raw
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok());
+    let n = |k: &str| v.as_ref().and_then(|x| x.get(k)).and_then(|x| x.as_i64());
+
+    // The saved size, or the drawn one when the saved one is not a size the person can
+    // have meant. Below the smallest window the layout works in, or larger than the work
+    // area, it returns to the default; it is not pushed up to the minimum and it is not
+    // cut down to the screen. A size exactly at the minimum is a size they can have meant,
+    // and it is left alone - that is the case an off-by-one turns into a wrong fallback.
+    let area_for_size = work_area();
+    let (mut w, mut h) = usable_saved_size((n("width"), n("height")), area_for_size)
+        .unwrap_or((DRAWN_W, DRAWN_H));
+    // The client size is not the window size: a 1600x1000 client measured 1616x1039 on a
+    // real desktop, so the title bar and borders are 16 wide and 39 tall. Clamping the
+    // client to the work area and then letting the system place the window put the bottom
+    // 63 pixels off a 1080-tall screen, which is how the Settings card at the bottom of the
+    // page became unreachable.
+    const FRAME_W: i64 = 16;
+    const FRAME_H: i64 = 39;
+    // A window whose title bar sits on the very top edge reads as a window that lost its
+    // frame rather than one that was placed. The offset is the gap that makes it look put
+    // there; it is only applied when the work area has the room for it.
+    const EDGE: i64 = 12;
+    let area = work_area();
+    if let Some((_, _, aw, ah)) = area {
+        w = w.min(aw - FRAME_W);
+        h = h.min(ah - FRAME_H);
+    }
+    let _ = ui.window().set_size(slint::PhysicalSize::new(w as u32, h as u32));
+    // The prefs are a preference, not the truth: a window wider than the display is
+    // clamped by the system, and Slint went on laying out for the width it had asked
+    // for, so the sidebar was drawn past the edge of the surface that existed (measured
+    // on a 1024x768 desktop: layout 1400, surface 984, sidebar at 1110 and invisible).
+    // The window is told the size it actually got, and the layout follows that.
+    let actual = ui.window().size();
+    if actual.width != w as u32 || actual.height != h as u32 {
+        let _ = ui.window().set_size(actual);
+    }
+    // The position is always set, not only when one was saved: with no saved position the
+    // system cascades the window, and a window that nearly fills the screen then hangs off
+    // the bottom. A centred position clamped to the work area cannot.
+    let (mut x, mut y) = match (n("x"), n("y")) {
+        (Some(x), Some(y)) => (x, y),
+        _ => match area {
+            Some((ax, ay, aw, ah)) => (ax + (aw - w - FRAME_W).max(0) / 2,
+                                      ay + (ah - h - FRAME_H).max(0) / 2 + EDGE),
+            None => (0, 0),
+        },
+    };
+    if let Some((ax, ay, aw, ah)) = area {
+        x = x.clamp(ax, (ax + aw - w - FRAME_W).max(ax));
+        y = y.clamp(ay + EDGE.min((ah - h - FRAME_H).max(0)),
+                    (ay + ah - h - FRAME_H).max(ay));
+    }
+    let _ = ui.window().set_position(slint::PhysicalPosition::new(x as i32, y as i32));
+    // The language this interface opens in. It is its own key, not the one the other
+    // interface writes: that one had "en" left in it, and this shell read it and opened
+    // an Arabic product in English with no control to change it. Arabic is the default
+    // here, and the Settings row is how a person chooses otherwise.
+    let lang = ui_lang(&v);
+    ui.set_lang(lang.clone().into());
+    LANG_EN.store(lang == "en", std::sync::atomic::Ordering::Relaxed);
+    // Which way the app draws. Read here, beside the language, because the two decide
+    // together where every edge is.
+    ui.set_dir(ui_dir(&v).into());
+    // The microphone's language, read here with the other two so a restart keeps it.
+    ui.set_voice_lang(voice_lang().into());
+    // The engine's state, asked once at open so the line above the chat is never a guess.
+    {
+        let up = http_with_timeout("GET", "/v1/health", None, 2).map(|(c, _)| c == 200).unwrap_or(false);
+        ui.set_engine_up(up);
+        ui.set_engine_state_line(if up {
+            tr("المحرّك شغّال", "the engine is running").to_string()
+        } else {
+            tr("المحرّك واقف", "the engine is stopped").to_string()
+        }.into());
+    }
+
+    // The pick, restored. Its label is resolved once the rows are known, because the label
+    // is what the capsule shows and a row that no longer exists has no label.
+    if let Some((provider, model, base, kind)) = stored_pick() {
+        ui.set_chosen_provider(provider.into());
+        ui.set_chosen_model(model.into());
+        ui.set_chosen_base(base.into());
+        ui.set_chosen_kind(kind.into());
+    }
+}
+
+/// The language this interface opens in: its own key in the shared prefs, Arabic unless
+/// the person chose English here.
+/// Which way the app draws: "rtl", "ltr", or empty to follow the language. Its own key,
+/// so a person who reads English and wants the rail on the right keeps that after a
+/// restart, and a file that says something else opens on automatic rather than on a
+/// direction nobody chose.
+fn ui_dir(v: &Option<serde_json::Value>) -> String {
+    match v.as_ref().and_then(|x| x.get("ui_dir")).and_then(|x| x.as_str()) {
+        Some("rtl") => "rtl".to_string(),
+        Some("ltr") => "ltr".to_string(),
+        _ => String::new(),
+    }
+}
+
+/// The language the microphone asks the engine for. Arabic unless the person chose
+/// otherwise, and a value the engine does not know is Arabic rather than a guess: with the
+/// detector gone, "auto" means Arabic, so sending it would make English unreachable from the
+/// window. That is why this is a real language and not "auto".
+/// Which input device the microphone opens: the one he picked, or Windows' default when he
+/// has not picked one. Read from the same prefs the language is read from.
+fn voice_device() -> u32 {
+    let raw = std::fs::read_to_string(prefs_path()).unwrap_or_default();
+    let v: serde_json::Value = serde_json::from_str(&raw).unwrap_or(serde_json::Value::Null);
+    match v.get("voice_device").and_then(|x| x.as_i64()) {
+        Some(i) if i >= 0 => i as u32,
+        _ => 0xFFFF_FFFF,
+    }
+}
+
+fn voice_lang() -> String {
+    let path = std::env::var("PROTO_PREFS").unwrap_or_default();
+    if path.is_empty() {
+        return "ar".to_string();
+    }
+    let v: serde_json::Value = std::fs::read_to_string(&path).ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or(serde_json::Value::Null);
+    match v.get("voice_lang").and_then(|x| x.as_str()) {
+        Some("en") => "en".to_string(),
+        _ => "ar".to_string(),
+    }
+}
+
+/// The script a piece of text is written in: Latin, Arabic, or neither. Digits and
+/// punctuation are neither, so a message of numbers does not vote.
+fn script_of(text: &str) -> Option<&'static str> {
+    let mut latin = 0usize;
+    let mut arabic = 0usize;
+    for c in text.chars() {
+        if c.is_ascii_alphabetic() {
+            latin += 1;
+        } else if ('\u{0600}'..='\u{06FF}').contains(&c) || ('\u{0750}'..='\u{077F}').contains(&c) {
+            arabic += 1;
+        }
+    }
+    match (latin, arabic) {
+        (0, 0) => None,
+        (l, a) if l > a => Some("en"),
+        (_, a) if a > 0 => Some("ar"),
+        _ => None,
+    }
+}
+
+/// The language the mic should use when the person has not chosen one: the script of what
+/// they have been typing. The last twelve of their own messages vote, and a tie or no
+/// messages at all is Arabic - the default this install ships with. This is the half of the
+/// language item that needs no control on screen: a foreign user who types English gets
+/// English without touching anything, and an Arabic message switches it back.
+fn voice_lang_from_typing() -> Option<&'static str> {
+    let (rows, _bad) = load_chat();
+    let mut latin = 0usize;
+    let mut arabic = 0usize;
+    let mut seen = 0usize;
+    for m in rows.iter().rev() {
+        let mine = m.get("mine").and_then(|x| x.as_bool()).unwrap_or(false);
+        if !mine {
+            continue;
+        }
+        let Some(text) = m.get("text").and_then(|x| x.as_str()) else { continue };
+        if let Some(which) = script_of(text) {
+            if which == "en" { latin += 1 } else { arabic += 1 }
+            seen += 1;
+            if seen >= 12 {
+                break;
+            }
+        }
+    }
+    if latin > arabic { Some("en") } else { None }
+}
+
+/// The language the mic asks for, decided in one place: an explicit choice in Settings wins
+/// and sticks; with no choice, the script of what the person types decides; with neither,
+/// Arabic.
+fn voice_lang_effective() -> String {
+    let path = std::env::var("PROTO_PREFS").unwrap_or_default();
+    if !path.is_empty() {
+        if let Ok(raw) = std::fs::read_to_string(&path) {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                match v.get("voice_lang").and_then(|x| x.as_str()) {
+                    Some("en") => return "en".to_string(),
+                    Some("ar") => return "ar".to_string(),
+                    _ => {}
+                }
+            }
+        }
+    }
+    match voice_lang_from_typing() {
+        Some("en") => "en".to_string(),
+        _ => "ar".to_string(),
+    }
+}
+
+fn ui_lang(v: &Option<serde_json::Value>) -> String {
+    match v.as_ref().and_then(|x| x.get("ui_lang")).and_then(|x| x.as_str()) {
+        Some("en") => "en".to_string(),
+        _ => "ar".to_string(),
+    }
+}
+
+/// Write one key of this interface's own settings where it reads them back, leaving every
+/// other key in the file alone - the same rule the window size follows.
+fn save_ui_key(key: &str, value: &str) {
+    let path = std::env::var("PROTO_PREFS").unwrap_or_default();
+    if path.is_empty() {
+        return;
+    }
+    let mut v: serde_json::Value = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    let Some(obj) = v.as_object_mut() else { return };
+    obj.insert(key.to_string(), serde_json::json!(value));
+    let tmp = format!("{path}.tmp");
+    if std::fs::write(&tmp, serde_json::to_string_pretty(&v).unwrap_or_default()).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+    }
+}
+
+/// Write the language choice where this interface reads it, leaving every other key in
+/// the file alone - the same rule the window size follows.
+fn save_ui_lang(lang: &str) {
+    save_ui_key("ui_lang", lang);
+}
+
+/// The model pick, written down so a restart does not forget it.
+///
+/// The rule: no stored pick means automatic, always - a fresh install and a machine that
+/// has never chosen both open on it. A stored pick means that pick, restored on start.
+/// All four fields are written together because a half-restored row (a model with no
+/// provider, a base URL with no model) is worse than automatic: it looks like a choice and
+/// sends something nobody chose.
+fn save_pick(provider: &str, model: &str, base: &str, kind: &str) {
+    let path = std::env::var("PROTO_PREFS").unwrap_or_default();
+    if path.is_empty() {
+        return;
+    }
+    let mut v: serde_json::Value = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    let Some(obj) = v.as_object_mut() else { return };
+    obj.insert("model_pick".into(), serde_json::json!({
+        "provider": provider, "model": model, "base_url": base, "kind": kind,
+    }));
+    let tmp = format!("{path}.tmp");
+    if std::fs::write(&tmp, serde_json::to_string_pretty(&v).unwrap_or_default()).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+    }
+}
+
+/// The pick as it was written down, or nothing. Nothing is the normal answer: a machine
+/// that has never chosen has no pick, and automatic is what it opens on.
+fn stored_pick() -> Option<(String, String, String, String)> {
+    let path = std::env::var("PROTO_PREFS").unwrap_or_default();
+    let text = std::fs::read_to_string(path).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let pick = v.get("model_pick")?;
+    let field = |k: &str| pick.get(k).and_then(|x| x.as_str()).map(|s| s.to_string());
+    let kind = field("kind")?;
+    if kind.trim().is_empty() {
+        return None;
+    }
+    // All four, or automatic: a row identity with a hole in it is not a row.
+    Some((field("provider")?, field("model")?, field("base_url")?, kind))
+}
+
+/// The label a stored pick resolves to in this list, or nothing when the row is gone.
+/// Pure, so the same decision can be printed by the test instead of only happening.
+fn resolve_pick(kind: &str, model: &str, rows: &[ModelRow]) -> Option<String> {
+    if kind == "auto" {
+        return rows.iter().find(|r| r.kind == "auto").map(|r| r.label.to_string());
+    }
+    rows.iter()
+        .find(|r| match kind {
+            "named" | "local" => !model.is_empty() && r.model == model,
+            _ => r.kind == kind,
+        })
+        .map(|r| r.label.to_string())
+}
+
+/// The smallest window the layout still works in.
+const MIN_W: u32 = 900;
+const MIN_H: u32 = 600;
+
+/// A saved size, when it is one the window can actually open at. None means the window
+/// opens at the default: the saved value was below the smallest window the layout works
+/// in, or larger than the work area, and neither is a size the person can have meant.
+/// Exactly at the minimum is valid, and so is exactly the largest that fits.
+fn usable_saved_size(saved: (Option<i64>, Option<i64>),
+                     area: Option<(i64, i64, i64, i64)>) -> Option<(i64, i64)> {
+    const FRAME_W: i64 = 16;
+    const FRAME_H: i64 = 39;
+    let (w, h) = match saved {
+        (Some(w), Some(h)) => (w, h),
+        _ => return None,
+    };
+    if w < MIN_W as i64 || h < MIN_H as i64 {
+        return None;
+    }
+    if let Some((_, _, aw, ah)) = area {
+        if w > aw - FRAME_W || h > ah - FRAME_H {
+            return None;
+        }
+    }
+    Some((w, h))
+}
+
+/// Every engine call runs here, on a thread of its own: the window never waits on a
+/// socket. `work` talks to the engine and returns what it got; `apply` runs on the UI
+/// thread with the window and puts that on screen. Neither may capture anything that is
+/// not `Send` - reach the models through the window inside `apply`.
+fn off<T, W, A>(ui_weak: slint::Weak<AppWindow>, work: W, apply: A)
+where
+    T: Send + 'static,
+    W: FnOnce() -> T + Send + 'static,
+    A: FnOnce(&AppWindow, T) + Send + 'static,
+{
+    std::thread::spawn(move || {
+        let out = work();
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                apply(&ui, out);
+            }
+        });
+    });
+}
+
+/// The size and place the window is left at, written back into the prefs the launcher
+/// and the other interface share. Only the four keys this owns are touched; everything
+/// else in that file is left as it was.
+fn save_window_size(w: u32, h: u32, x: i32, y: i32) {
+    let path = std::env::var("PROTO_PREFS").unwrap_or_default();
+    if path.is_empty() {
+        return;
+    }
+    let mut v: serde_json::Value = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    let Some(obj) = v.as_object_mut() else { return };
+    obj.insert("width".into(), serde_json::json!(w));
+    obj.insert("height".into(), serde_json::json!(h));
+    obj.insert("x".into(), serde_json::json!(x));
+    obj.insert("y".into(), serde_json::json!(y));
+    let tmp = format!("{path}.tmp");
+    if std::fs::write(&tmp, serde_json::to_string_pretty(&v).unwrap_or_default()).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+    }
+}
+
+/// The keys page reads the engine's own table, off the UI thread, and again after anything
+/// that changes it. The rows cross the thread as plain data; the marks are attached on the
+/// event loop, and the whole table is kept where the search box can narrow it without asking
+/// the engine once per keystroke.
+fn reload_keys(ui_weak: slint::Weak<AppWindow>) {
+    off(ui_weak, load_providers, move |ui, rows: Vec<KeyData>| {
+        let first = rows.first().map(|r| r.id.clone());
+        if let Ok(mut store) = key_store().lock() {
+            *store = rows;
+        }
+        let saved = key_store().lock().map(|s| s.iter().filter(|r| r.has_key).count()).unwrap_or(0);
+        ui.set_keys_saved_count(saved as i32);
+        let shown = filter_keys(&ui.get_key_filter().to_lowercase(), ui.get_keys_saved_only());
+        ui.set_keys(std::rc::Rc::new(slint::VecModel::from(shown)).into());
+        if ui.get_key_sel().is_empty() {
+            if let Some(id) = first {
+                ui.set_key_sel(id.clone().into());
+                ui.invoke_keys_models_load(id.into());
+            }
+        }
+    });
+}
+
+/// The rows whose id or name carries the search text, as the window draws them. An empty
+/// needle shows everything, in the engine's order, because that order is the catalogue's.
+/// The models the open popup is showing, before the search narrows them. Kept here rather
+/// than re-asked of the engine: 1,463 rows are already in hand, and a search that costs a
+/// request per keystroke is a search nobody uses.
+fn model_store() -> &'static std::sync::Mutex<Vec<ModelRow>> {
+    static STORE: std::sync::OnceLock<std::sync::Mutex<Vec<ModelRow>>> = std::sync::OnceLock::new();
+    STORE.get_or_init(|| std::sync::Mutex::new(Vec::new()))
+}
+
+/// The models whose name carries the search text, as the popup draws them.
+fn filter_models(needle: &str, band: i32) -> Vec<ModelRow> {
+    // let-else rather than a match: the match's arms let the compiler infer the guard as `!`,
+    // which is how a working filter became a hard error the moment it was touched.
+    let Ok(store) = model_store().lock() else { return Vec::new() };
+    let needle = needle.trim().to_lowercase();
+    // The generated struct is not Clone, so each row is rebuilt from its own fields. Written as
+    // a loop rather than a chain: the chain's types were inferred through the guard and the
+    // compiler settled on `!`, which turned a working filter into a hard error the moment it
+    // was touched.
+    let mut out: Vec<ModelRow> = Vec::new();
+    for m in store.iter() {
+        // The band is the list's own band, never a band worked out here: a model that states
+        // no size is only ever in band 4.
+        let in_band = band < 0 || m.band == band;
+        if in_band && (needle.is_empty() || m.label.to_lowercase().contains(&needle)) {
+            out.push(ModelRow {
+                label: m.label.clone(), sub: m.sub.clone(), provider: m.provider.clone(),
+                model: m.model.clone(), base: m.base.clone(), kind: m.kind.clone(),
+                axis: m.axis.clone(), band: m.band,
+                // Read from the file each time: the store is what the provider said, and the
+                // tick is what the person said, and the second one changes without the first.
+                ticked: is_ticked(&m.provider, &m.model),
+            });
+        }
+    }
+    out
+}
+
+/// Puts the keys list on screen from the store, and with it the three things a person needs
+/// to trust the list: how many of the visible models are ticked, which axis the bands mean,
+/// and how many models state no size at all.
+fn refresh_key_models(ui: &AppWindow) {
+    let band = ui.get_key_band();
+    let needle = ui.get_key_model_filter().to_lowercase();
+    let mut shown = filter_models(&needle, band);
+    // The rows in the store carry the tick they were built with; the ticks file is what a press
+    // changes. Reading it here is what makes the count, the master tick and every row agree with
+    // the file the press just wrote. Without it the press lands and the file changes while the
+    // page keeps drawing the old flags - a control that answers the mouse and looks dead, which
+    // is worse than a dead one: the person presses twice and then stops trusting the page.
+    for row in &mut shown {
+        row.ticked = is_ticked(row.provider.as_str(), row.model.as_str());
+    }
+    let axis = shown.iter().map(|r| r.axis.to_string()).find(|a| !a.is_empty()).unwrap_or_default();
+    let unknown = shown.iter().filter(|r| r.axis == "param" && r.band == 4).count();
+    let ticked = shown.iter().filter(|r| r.ticked).count();
+    let total = shown.len();
+    ui.set_key_models(std::rc::Rc::new(slint::VecModel::from(shown)).into());
+    ui.set_key_size_axis(axis.into());
+    ui.set_key_unknown(
+        if unknown > 0 {
+            trf(format!("مش معروف · {unknown}"), format!("not known · {unknown}"))
+        } else {
+            trf("مش معروف".to_string(), "not known".to_string())
+        }.into());
+    ui.set_key_ticked_note(
+        trf(format!("محدَّد {ticked} من {total}"), format!("{ticked} of {total} ticked")).into());
+    ui.set_key_all_ticked(total > 0 && ticked == total);
+    let all = model_store().lock().map(|s| s.len()).unwrap_or(0);
+    ui.set_key_shown_note(
+        if all == 0 {
+            String::new()
+        } else if total == all {
+            trf(format!("بيّن كل الـ {all}"), format!("showing all {all}")).into()
+        } else {
+            trf(format!("بيّن {total} من {all}"), format!("showing {total} of {all}")).into()
+        }.into());
+}
+
+fn filter_keys(needle: &str, saved_only: bool) -> Vec<KeyRow> {
+    let store = match key_store().lock() {
+        Ok(store) => store,
+        Err(_) => return Vec::new(),
+    };
+    let needle = needle.trim().to_lowercase();
+    let picked: Vec<KeyData> = store.iter()
+        .filter(|r| !saved_only || r.has_key)
+        .filter(|r| needle.is_empty()
+                    || r.id.to_lowercase().contains(&needle)
+                    || r.label.to_lowercase().contains(&needle))
+        .map(|r| KeyData {
+            id: r.id.clone(), label: r.label.clone(), state: r.state.clone(),
+            callable: r.callable, detail: r.detail.clone(), light: r.light,
+            site: r.site.clone(), site_label: r.site_label.clone(),
+            mark: r.mark.clone(), tint: r.tint,
+            fingerprint: r.fingerprint.clone(), has_key: r.has_key,
+            models_count: r.models_count, models_listed: r.models_listed,
+        })
+        .collect();
+    to_key_rows(picked)
+}
+
+// The clipboard has no API in Slint 1.19, so it goes through the Windows clipboard
+// directly. Nothing is linked at build time that a machine might not have: user32 is
+// always there, and a failure to copy says so instead of pretending.
+#[cfg(windows)]
+mod clip {
+    use std::ffi::c_void;
+    type Hwnd = *mut c_void;
+    #[link(name = "user32")]
+    extern "system" {
+        fn OpenClipboard(h: Hwnd) -> i32;
+        fn EmptyClipboard() -> i32;
+        fn SetClipboardData(fmt: u32, mem: *mut c_void) -> *mut c_void;
+        fn CloseClipboard() -> i32;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GlobalAlloc(flags: u32, bytes: usize) -> *mut c_void;
+        fn GlobalLock(mem: *mut c_void) -> *mut c_void;
+        fn GlobalUnlock(mem: *mut c_void) -> i32;
+    }
+    pub fn copy(text: &str) -> bool {
+        let utf16: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+        let bytes = utf16.len() * 2;
+        unsafe {
+            if OpenClipboard(std::ptr::null_mut()) == 0 {
+                return false;
+            }
+            EmptyClipboard();
+            let mem = GlobalAlloc(0x0042, bytes); // GMEM_MOVEABLE | GMEM_ZEROINIT
+            if mem.is_null() {
+                CloseClipboard();
+                return false;
+            }
+            let dst = GlobalLock(mem) as *mut u16;
+            if dst.is_null() {
+                CloseClipboard();
+                return false;
+            }
+            std::ptr::copy_nonoverlapping(utf16.as_ptr(), dst, utf16.len());
+            GlobalUnlock(mem);
+            let ok = !SetClipboardData(13, mem).is_null(); // CF_UNICODETEXT
+            CloseClipboard();
+            ok
+        }
+    }
+}
+#[cfg(not(windows))]
+mod clip {
+    pub fn copy(_text: &str) -> bool {
+        false
+    }
+}
+
+// Recording. Windows' own waveIn API, resolved from winmm - no crate for a recorder.
+// 16 kHz, mono, 16-bit: what the engine's transcribe route wants, and small enough that
+// a minute is under two megabytes.
+//
+// The device only ever writes into buffers it was handed with waveInAddBuffer. A buffer
+// that is prepared and started without being added is never filled: Windows throws the
+// audio away and dwBytesRecorded stays zero, which is what made every press in the last
+// trial end as "too short". So the buffers are queued here, and the capture thread hands
+// each one straight back as it fills, which also means a long press keeps recording
+// instead of stopping when the first buffer is full.
+#[cfg(windows)]
+mod rec {
+    use std::ffi::c_void;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::{mpsc, Arc, Mutex};
+
+    type HWaveIn = *mut c_void;
+
+    #[repr(C)]
+    struct WaveFormatEx {
+        tag: u16,
+        channels: u16,
+        rate: u32,
+        avg_bytes: u32,
+        block_align: u16,
+        bits: u16,
+        cb_size: u16,
+    }
+
+    #[repr(C)]
+    struct WaveHdr {
+        data: *mut u8,
+        len: u32,
+        recorded: u32,
+        user: usize,
+        flags: u32,
+        loops: u32,
+        next: *mut WaveHdr,
+        reserved: usize,
+    }
+
+    const WAVE_MAPPER: u32 = 0xFFFF_FFFF;
+    const WAVE_FORMAT_PCM: u16 = 1;
+    const CALLBACK_NULL: u32 = 0;
+    const WHDR_DONE: u32 = 0x0000_0001;
+    /// The bit the driver requires on a header it is handed again. Clearing the flags before
+    /// a re-add wiped this too, and every re-add after the first full buffer failed in
+    /// silence: the queue drained and the recording stopped growing while the meter moved.
+    const WHDR_PREPARED: u32 = 0x0000_0002;
+
+    /// One queued buffer: two seconds at 16 kHz mono 16-bit.
+    const CHUNK: usize = 16_000 * 2 * 2;
+    /// How many sit in the device at once. The capture thread tops them up every 20 ms, so
+    /// this is the cushion for a slow tick and not the length of a recording.
+    const CHUNKS: usize = 8;
+    /// Sixty seconds of speech, the same ceiling the single buffer had.
+    const MAX_BYTES: usize = 16_000 * 2 * 60;
+    /// What counts as speech worth transcribing: 0.4 s at 16 kHz mono 16-bit, 12 800
+    /// bytes. The number before this was 16_000 / 4, a quarter of a second, which is not a
+    /// word in any language and rejected a press that had barely started. The sentence the
+    /// person sees is unchanged; the bar for it moved to where a person can reach it.
+    const MIN_BYTES: usize = 16_000 * 2 * 4 / 10;
+
+    /// What Windows says an input device is called, so the screen can name the one it opened
+    /// instead of saying "the microphone" about a device nobody chose.
+    #[repr(C)]
+    struct WaveInCapsW {
+        mid: u16,
+        pid: u16,
+        version: u32,
+        name: [u16; 32],
+        formats: u32,
+        channels: u16,
+        reserved: u16,
+    }
+
+    static OPENED: Mutex<String> = Mutex::new(String::new());
+
+    /// Every input device this machine has, in the order Windows numbers them. Empty when
+    /// there is none - the screen then says so instead of offering a list of nothing.
+    pub fn devices() -> Vec<String> {
+        let n = unsafe { waveInGetNumDevs() };
+        let mut out = Vec::new();
+        for i in 0..n as usize {
+            let mut caps = WaveInCapsW {
+                mid: 0, pid: 0, version: 0, name: [0; 32], formats: 0, channels: 0, reserved: 0,
+            };
+            let rc = unsafe { waveInGetDevCapsW(i, &mut caps, std::mem::size_of::<WaveInCapsW>() as u32) };
+            if rc != 0 { continue; }
+            let len = caps.name.iter().position(|&c| c == 0).unwrap_or(caps.name.len());
+            out.push(String::from_utf16_lossy(&caps.name[..len]));
+        }
+        out
+    }
+
+    /// The name of the device the current (or last) recording opened.
+    pub fn opened() -> String {
+        OPENED.lock().map(|g| g.clone()).unwrap_or_default()
+    }
+
+    #[link(name = "winmm")]
+    extern "system" {
+        fn waveInGetNumDevs() -> u32;
+        fn waveInGetDevCapsW(device: usize, caps: *mut WaveInCapsW, size: u32) -> u32;
+        fn waveInOpen(handle: *mut HWaveIn, device: u32, fmt: *const WaveFormatEx,
+                      callback: usize, instance: usize, flags: u32) -> u32;
+        fn waveInPrepareHeader(handle: HWaveIn, hdr: *mut WaveHdr, size: u32) -> u32;
+        fn waveInAddBuffer(handle: HWaveIn, hdr: *mut WaveHdr, size: u32) -> u32;
+        fn waveInStart(handle: HWaveIn) -> u32;
+        fn waveInStop(handle: HWaveIn) -> u32;
+        fn waveInReset(handle: HWaveIn) -> u32;
+        fn waveInUnprepareHeader(handle: HWaveIn, hdr: *mut WaveHdr, size: u32) -> u32;
+        fn waveInClose(handle: HWaveIn) -> u32;
+    }
+
+    /// The device and the buffers it writes into, held as one value so the thread that
+    /// drains it owns both. A device handle and the raw pointers inside the headers are not
+    /// `Send` on their own; the capture thread is the only thing that touches them after
+    /// `start` returns, which is what makes this sound.
+    struct Device {
+        handle: HWaveIn,
+        bufs: Vec<(Box<WaveHdr>, Vec<u8>)>,
+    }
+
+    unsafe impl Send for Device {}
+
+    /// The window's half of a recording: the switch the capture thread reads, the level it
+    /// last measured, and the clip it sends back. The device and its buffers never leave the
+    /// capture thread.
+    struct Session {
+        stop: Arc<AtomicBool>,
+        level: Arc<AtomicU32>,
+        clip: mpsc::Receiver<Result<Vec<u8>, String>>,
+        worker: std::thread::JoinHandle<()>,
+    }
+
+    static SESSION: Mutex<Option<Session>> = Mutex::new(None);
+
+    pub fn recording() -> bool {
+        SESSION.lock().map(|g| g.is_some()).unwrap_or(false)
+    }
+
+    /// The loudest sample the capture thread saw since its last tick, 0.0 to 1.0: what the
+    /// pill's meter draws. Zero when nothing is recording, so the meter falls the moment a
+    /// press ends.
+    pub fn level() -> f32 {
+        SESSION
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|s| f32::from_bits(s.level.load(Ordering::Relaxed))))
+            .unwrap_or(0.0)
+    }
+
+    /// Open the default input, queue the buffers, start, and hand the device to a thread
+    /// that drains it. Every failure is the driver's own code, carried up so the screen can
+    /// say what happened instead of nothing.
+    pub fn start(device: u32) -> Result<(), String> {
+        let fmt = WaveFormatEx {
+            tag: WAVE_FORMAT_PCM,
+            channels: 1,
+            rate: 16_000,
+            avg_bytes: 16_000 * 2,
+            block_align: 2,
+            bits: 16,
+            cb_size: 0,
+        };
+        let mut handle: HWaveIn = std::ptr::null_mut();
+        let rc = unsafe {
+            waveInOpen(&mut handle, device, &fmt, 0, 0, CALLBACK_NULL)
+        };
+        if rc != 0 {
+            return Err(format!("waveInOpen {rc}"));
+        }
+        if let Ok(mut g) = OPENED.lock() {
+            let all = devices();
+            *g = if device == WAVE_MAPPER {
+                all.into_iter().next().unwrap_or_default()
+            } else {
+                all.get(device as usize).cloned().unwrap_or_default()
+            };
+        }
+        let size = std::mem::size_of::<WaveHdr>() as u32;
+        let mut device = Device { handle, bufs: Vec::with_capacity(CHUNKS) };
+        for _ in 0..CHUNKS {
+            let mut buf = vec![0u8; CHUNK];
+            let mut hdr: Box<WaveHdr> = Box::new(WaveHdr {
+                data: buf.as_mut_ptr(),
+                len: CHUNK as u32,
+                recorded: 0,
+                user: 0,
+                flags: 0,
+                loops: 0,
+                next: std::ptr::null_mut(),
+                reserved: 0,
+            });
+            let rc = unsafe { waveInPrepareHeader(device.handle, &mut *hdr, size) };
+            if rc != 0 {
+                release(&mut device, size);
+                return Err(format!("waveInPrepareHeader {rc}"));
+            }
+            let rc = unsafe { waveInAddBuffer(device.handle, &mut *hdr, size) };
+            if rc != 0 {
+                unsafe { waveInUnprepareHeader(device.handle, &mut *hdr, size) };
+                release(&mut device, size);
+                return Err(format!("waveInAddBuffer {rc}"));
+            }
+            device.bufs.push((hdr, buf));
+        }
+        let rc = unsafe { waveInStart(device.handle) };
+        if rc != 0 {
+            release(&mut device, size);
+            return Err(format!("waveInStart {rc}"));
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let level = Arc::new(AtomicU32::new(0));
+        let (tx, clip) = mpsc::channel();
+        let worker = {
+            let stop = stop.clone();
+            let level = level.clone();
+            std::thread::spawn(move || {
+                let out = drain(device, &stop, &level);
+                let _ = tx.send(out);
+            })
+        };
+        if let Ok(mut held) = SESSION.lock() {
+            *held = Some(Session { stop, level, clip, worker });
+        }
+        Ok(())
+    }
+
+    /// Ask the capture thread to stop and hand the clip back. This returns at once: the
+    /// answer arrives on the receiver, so a driver that never answers cannot freeze the
+    /// window the way the old two-second wait did.
+    pub fn stop() -> mpsc::Receiver<Result<Vec<u8>, String>> {
+        let taken = SESSION.lock().ok().and_then(|mut g| g.take());
+        let Some(session) = taken else {
+            let (tx, clip) = mpsc::channel();
+            let _ = tx.send(Err("nothing is recording".to_string()));
+            return clip;
+        };
+        session.stop.store(true, Ordering::Relaxed);
+        let Session { clip, worker, .. } = session;
+        // Joining belongs to a thread of its own: the capture thread closes the device and
+        // sends the clip before it ends, and nothing on the window waits for it.
+        std::thread::spawn(move || {
+            let _ = worker.join();
+        });
+        clip
+    }
+
+    /// Unprepare and close on the way out of a failed start, so a refused device leaves no
+    /// handle and no prepared header behind.
+    fn release(device: &mut Device, size: u32) {
+        for (hdr, _) in device.bufs.iter_mut() {
+            unsafe { waveInUnprepareHeader(device.handle, &mut **hdr, size) };
+        }
+        unsafe { waveInClose(device.handle) };
+    }
+
+    /// The capture thread: hand every full buffer back and keep the queue topped up until
+    /// the window says stop, then take what the driver still holds and close the device.
+    fn drain(device: Device, stop: &AtomicBool, level: &AtomicU32) -> Result<Vec<u8>, String> {
+        let Device { handle, mut bufs } = device;
+        let size = std::mem::size_of::<WaveHdr>() as u32;
+        let mut pcm: Vec<u8> = Vec::with_capacity(MAX_BYTES);
+        while !stop.load(Ordering::Relaxed) {
+            let mut peak = 0u16;
+            for (hdr, buf) in bufs.iter_mut() {
+                if hdr.flags & WHDR_DONE == 0 {
+                    continue;
+                }
+                let n = (hdr.recorded as usize).min(buf.len());
+                if n > 0 {
+                    peak = peak.max(peak_of(&buf[..n]));
+                    if pcm.len() < MAX_BYTES {
+                        let take = n.min(MAX_BYTES - pcm.len());
+                        pcm.extend_from_slice(&buf[..take]);
+                    }
+                }
+                // The same buffer goes straight back in: it is still prepared, and the
+                // device has finished with it. WHDR_PREPARED stays - a header without it is
+                // refused by the driver, and the refusal used to be dropped on the floor.
+                hdr.flags = WHDR_PREPARED;
+                hdr.recorded = 0;
+                let rc = unsafe { waveInAddBuffer(handle, &mut **hdr, size) };
+                if rc != 0 {
+                    eprintln!("microphone: the driver refused a returned buffer ({rc})");
+                }
+            }
+            let shown = if peak > 0 {
+                peak as f32 / 32768.0
+            } else {
+                f32::from_bits(level.load(Ordering::Relaxed)) * 0.6
+            };
+            level.store(shown.to_bits(), Ordering::Relaxed);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        unsafe {
+            waveInStop(handle);
+            // A reset is what makes the driver hand every queued buffer back with its
+            // count; a stop alone leaves the last one open.
+            waveInReset(handle);
+        }
+        let mut waited = 0;
+        while bufs.iter().any(|(h, _)| h.flags & WHDR_DONE == 0) && waited < 1000 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            waited += 10;
+        }
+        for (hdr, buf) in bufs.iter_mut() {
+            let n = (hdr.recorded as usize).min(buf.len());
+            if hdr.flags & WHDR_DONE != 0 && n > 0 && pcm.len() < MAX_BYTES {
+                let take = n.min(MAX_BYTES - pcm.len());
+                pcm.extend_from_slice(&buf[..take]);
+            }
+            unsafe { waveInUnprepareHeader(handle, &mut **hdr, size) };
+        }
+        unsafe { waveInClose(handle) };
+        level.store(0f32.to_bits(), Ordering::Relaxed);
+        // Nothing at all is a different fault from a press that was too short, and they are
+        // fixed in different places: no bytes means the device the app opened is not the
+        // microphone he spoke into. Saying "too short" there blames his press.
+        if pcm.is_empty() {
+            return Err("no_audio".to_string());
+        }
+        if pcm.len() < MIN_BYTES {
+            return Err("too_short".to_string());
+        }
+        Ok(wav(&pcm))
+    }
+
+    /// The loudest sample in a chunk of 16-bit PCM, as a positive number.
+    fn peak_of(bytes: &[u8]) -> u16 {
+        bytes
+            .chunks_exact(2)
+            .map(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs())
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// A 44-byte RIFF header in front of the PCM the driver wrote.
+    fn wav(pcm: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(44 + pcm.len());
+        let data_len = pcm.len() as u32;
+        out.extend_from_slice(b"RIFF");
+        out.extend_from_slice(&(36 + data_len).to_le_bytes());
+        out.extend_from_slice(b"WAVEfmt ");
+        out.extend_from_slice(&16u32.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&16_000u32.to_le_bytes());
+        out.extend_from_slice(&(16_000u32 * 2).to_le_bytes());
+        out.extend_from_slice(&2u16.to_le_bytes());
+        out.extend_from_slice(&16u16.to_le_bytes());
+        out.extend_from_slice(b"data");
+        out.extend_from_slice(&data_len.to_le_bytes());
+        out.extend_from_slice(pcm);
+        out
+    }
+}
+#[cfg(not(windows))]
+mod rec {
+    use std::sync::mpsc;
+
+    pub fn recording() -> bool {
+        false
+    }
+    pub fn level() -> f32 {
+        0.0
+    }
+    pub fn devices() -> Vec<String> {
+        Vec::new()
+    }
+    pub fn opened() -> String {
+        String::new()
+    }
+    pub fn start(_device: u32) -> Result<(), String> {
+        // A harness on a platform with no recorder can still photograph the state the press
+        // draws before the device is opened: this holds the open for a moment and then fails
+        // the way it always does. Nothing on Windows reads this.
+        if std::env::var("PROTO_MIC_SLOW").is_ok() {
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+        }
+        Err("recording runs on Windows only".to_string())
+    }
+    pub fn stop() -> mpsc::Receiver<Result<Vec<u8>, String>> {
+        let (tx, clip) = mpsc::channel();
+        let _ = tx.send(Err("recording runs on Windows only".to_string()));
+        clip
+    }
+}
+
+/// What a voice attempt says when it did not produce text. One function, so the press
+/// and the file-driven test cannot drift apart, and so no branch is ever silent.
+fn voice_refusal(code: u32, msg: &str) -> String {
+    // Lower-cased first: the engine says "No voice model is installed", and a
+    // case-sensitive check missed it and fell through to the generic refusal - which is
+    // the silent-in-the-important-way failure this line exists to prevent.
+    let said = msg.to_lowercase();
+    let missing_model = said.contains("voice model")
+        || said.contains("voice_models")
+        || said.contains("registry")
+        || said.contains("not installed");
+    // A missing binary and a missing model look identical to the person pressing the
+    // button and are fixed in different places, so each says which one it is. Both carry
+    // the engine's own sentence in brackets, and that sentence names the exact path that
+    // was checked.
+    let missing_binary = said.contains("whisper binary")
+        || said.contains("whisper-cli")
+        || said.contains("backend_not_built");
+    // One rule for every branch below: a branch may add what to do about a failure, but it
+    // must never say the same thing the engine already said. The transport branch was the
+    // one he photographed; the binary and the model branch repeated the engine's own claim
+    // in their first half, so a build without the binary printed the same sentence twice.
+    // The app speaks Arabic, so a branch that knows what to say says it in Arabic and the
+    // engine's English sentence goes to the log. The quote is kept only when the engine's
+    // words add something the Arabic does not already say.
+    let repeats = (missing_binary && (said.contains("whisper binary") || said.contains("not in this build")))
+        || (missing_model && (said.contains("voice model") || said.contains("not installed")));
+    if repeats {
+        eprintln!("voice: the engine said: {msg}");
+    }
+    if code == 0 {
+        // The message this branch is handed already is this sentence, word for word (the
+        // transport error says "cannot reach the engine"), and prefixing it printed the same
+        // sentence twice on the line above the input. When it already says it, the message
+        // is the whole line.
+        if said.contains("مش قادر أوصل للمحرّك") || said.contains("cannot reach the engine") {
+            msg.to_string()
+        } else {
+            trf(format!("مش قادر أوصل للمحرّك: {msg}"), format!("cannot reach the engine: {msg}"))
+        }
+    } else if missing_binary {
+        if repeats {
+            tr("برنامج الصوت مش جوه النسخة دي، ومن غيره الميك مش هيشتغل.",
+               "the whisper binary is not in this build, and the mic cannot work without it").to_string()
+        } else {
+            trf(
+                format!("برنامج الصوت مش جوه النسخة دي، ومن غيره الميك مش هيشتغل. ({msg})"),
+                format!("the whisper binary is not in this build, and the mic cannot work without it ({msg})"),
+            )
+        }
+    } else if missing_model {
+        if repeats {
+            tr("موديل الصوت مش متثبت أو مش في مكانه — نزّله من الإعدادات، وبعدها الميك شغّال.",
+               "the voice model is not installed or not where it should be - download one from Settings and the mic works").to_string()
+        } else {
+            trf(
+                format!("موديل الصوت مش متثبت أو مش في مكانه — نزّله من الإعدادات، وبعدها الميك شغّال. ({msg})"),
+                format!("the voice model is not installed or not where it should be - download one from Settings and the mic works ({msg})"),
+            )
+        }
+    } else if code == 200 {
+        tr("مسمعتش كلام في التسجيل.", "no speech in the recording").to_string()
+    } else {
+        trf(format!("المحرّك رفض التسجيل ({code}): {msg}"), format!("the engine refused the recording ({code}): {msg}"))
+    }
+}
+
+
+
+/// Where a finished transcription goes: the chat's box, the arena's capsule, or the judge's
+/// field. The note lines are separate for the same reason - a failure has to be visible on
+/// the screen where the press happened.
+fn put_text(ui: &AppWindow, field: u8, text: String) {
+    match field {
+        0 => ui.set_draft(text.into()),
+        1 => ui.set_arena_draft(text.into()),
+        _ => ui.set_judge_draft(text.into()),
+    }
+}
+
+fn put_note(ui: &AppWindow, field: u8, line: String) {
+    match field {
+        0 => ui.set_attach_note(line.into()),
+        1 => ui.set_arena_note(line.into()),
+        _ => ui.set_judge_note(line.into()),
+    }
+}
+
+/// One press of a microphone, wherever it is: starts recording, stops and transcribes, or
+/// says in Arabic why it cannot. The chat's pill also carries the accent and the meter while
+/// it records; the arena and the judge have only their own line, so their press says what it
+/// is doing there.
+fn voice_press(ui_weak: slint::Weak<AppWindow>,
+               mic_opening: std::sync::Arc<std::sync::atomic::AtomicBool>, field: u8) {
+    let say = move |ui: &AppWindow, line: String| put_note(ui, field, line);
+    let listening = |ui: &AppWindow| {
+        if field == 0 {
+            ui.set_mic_on(true);
+            ui.set_mic_level(0.0);
+        }
+    };
+    let idle = |ui: &AppWindow| {
+        if field == 0 {
+            ui.set_mic_on(false);
+            ui.set_mic_level(0.0);
+        }
+    };
+    if rec::recording() {
+        let clip = rec::stop();
+        if let Some(ui) = ui_weak.upgrade() {
+            idle(&ui);
+            say(&ui, tr("بجهّز التسجيل وبفرّغه…", "preparing the recording and transcribing…").to_string());
+        }
+        let ui_for_apply = ui_weak.clone();
+        off(ui_weak.clone(), move || {
+            let bytes = match clip.recv_timeout(std::time::Duration::from_secs(3)) {
+                Ok(Ok(b)) => b,
+                Ok(Err(e)) if e == "no_audio" => return VoiceOutcome::NoAudio(rec::opened()),
+                Ok(Err(e)) if e == "too_short" => return VoiceOutcome::TooShort,
+                Ok(Err(e)) => return VoiceOutcome::Stopped(e),
+                Err(_) => {
+                    return VoiceOutcome::Stopped(
+                        "the microphone did not answer within three seconds".to_string(),
+                    )
+                }
+            };
+            let body = serde_json::json!({ "audio_b64": b64(&bytes), "language": voice_lang_effective() });
+            match http_with_timeout("POST", "/v1/audio/transcribe", Some(&body), HTTP_MODEL_TIMEOUT_SECONDS) {
+                Ok((200, v)) => {
+                    let text = v.as_ref().and_then(|x| x.get("text")).and_then(|x| x.as_str())
+                        .unwrap_or("").trim().to_string();
+                    VoiceOutcome::Text(text)
+                }
+                Ok((code, v)) => {
+                    let msg = v.as_ref().and_then(|x| x.get("error"))
+                        .and_then(|e| e.get("message")).and_then(|x| x.as_str())
+                        .or_else(|| v.as_ref().and_then(|x| x.get("message")).and_then(|x| x.as_str()))
+                        .unwrap_or("").to_string();
+                    VoiceOutcome::Refused(code as u32, msg)
+                }
+                Err(e) => VoiceOutcome::Refused(0, e),
+            }
+        }, move |ui, out| {
+            let _ = &ui_for_apply;
+            match out {
+                VoiceOutcome::Text(text) if !text.is_empty() => {
+                    put_text(ui, field, text);
+                    put_note(ui, field, tr("اتكتب اللي قلته.", "what you said is in the box").to_string());
+                }
+                VoiceOutcome::Text(_) => {
+                    put_note(ui, field, voice_refusal(200, ""));
+                }
+                VoiceOutcome::NoAudio(dev) => {
+                    put_note(ui, field, no_audio_line(&dev));
+                }
+                VoiceOutcome::TooShort => {
+                    put_note(ui, field, tr("التسجيل قصير جدًا — اضغط، اتكلّم، واضغط تاني.", "the recording is too short").to_string());
+                }
+                VoiceOutcome::Stopped(e) => {
+                    put_note(ui, field, trf(format!("التسجيل وقف: {e}"), format!("recording stopped: {e}")));
+                }
+                // Never silence, and never a generic "try again": the engine's own reason,
+                // and what to do about it when it is a missing model.
+                VoiceOutcome::Refused(code, msg) => {
+                    put_note(ui, field, voice_refusal(code, &msg));
+                }
+            }
+        });
+    } else if mic_opening.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        // A press while the device is still opening is not a second open.
+        return;
+    } else {
+        // The press answers the press: the state is drawn before the device is touched.
+        // waveInOpen and the eight buffers take seconds on a Bluetooth headset or a device
+        // another program is holding, and while they ran the window drew nothing at all.
+        if let Some(ui) = ui_weak.upgrade() {
+            listening(&ui);
+            say(&ui, tr("بسجّل… اضغط تاني لما تخلص.", "recording - press again when you are done").to_string());
+        }
+        let opening = mic_opening.clone();
+        off(ui_weak.clone(), move || rec::start(voice_device()), move |ui, res| {
+            opening.store(false, std::sync::atomic::Ordering::SeqCst);
+            if let Err(e) = res {
+                if field == 0 {
+                    ui.set_mic_on(false);
+                    ui.set_mic_level(0.0);
+                }
+                put_note(ui, field, trf(
+                    format!("مش قادر أفتح الميكروفون ({e}) — اتأكد إنه متوصل ومش مستخدم في برنامج تاني."),
+                    format!("cannot open the microphone ({e})"),
+                ));
+            }
+        });
+    }
+}
+
+/// The sentence for a device that opened and delivered nothing: the device's own name, and
+/// the two things that cause it. It is not "the recording is too short" - that blamed his
+/// press for a device the app had picked for him.
+fn no_audio_line(dev: &str) -> String {
+    let dev = if dev.is_empty() { tr("الافتراضي", "the default one").to_string() } else { dev.to_string() };
+    trf(
+        format!("الميك «{dev}» اتفتح بس مجاش منه صوت. اتأكد إنه هو جهاز التسجيل الافتراضي في ويندوز، وإن البرنامج مسموح له يستخدم الميك."),
+        format!("the microphone \"{dev}\" opened but no audio arrived from it - check that it is Windows' default recording device and that this app is allowed to use the microphone"),
+    )
+}
+
+/// What one press of the microphone produced, in the four shapes the screen can show. The
+/// two failures are kept apart on purpose: a clip under the window's own minimum is a
+/// different thing from a refusal that came back from the engine, and only the second one
+/// carries the engine's sentence.
+enum VoiceOutcome {
+    Text(String),
+    /// The device opened and not one byte arrived: the wrong device, or one the system is
+    /// not letting this program hear.
+    NoAudio(String),
+    TooShort,
+    Stopped(String),
+    Refused(u32, String),
+}
+
+/// The prefs file the launcher and both interfaces share.
+/// Where the conversation is kept: one JSON object per line, beside the preferences.
+fn chat_log_path() -> std::path::PathBuf {
+    match conv_current() {
+        Some(id) => conversations_dir().join(format!("{id}.jsonl")),
+        None => prefs_path().with_file_name("chat.jsonl"),
+    }
+}
+
+/// The file the log is rotated to when it grows past its cap. Rotation is a rename, never a
+/// rewrite: a rewrite that fails takes the whole conversation with it.
+fn chat_log_rotated() -> std::path::PathBuf {
+    match conv_current() {
+        Some(id) => conversations_dir().join(format!("{id}.1.jsonl")),
+        None => prefs_path().with_file_name("chat.1.jsonl"),
+    }
+}
+
+// ---- the conversation store -------------------------------------------------------------
+//
+// One directory beside the preferences, one append-only file per conversation, in the line
+// format the single chat log already used. There is no index and nothing is rewritten: the
+// list the column shows is read off the files themselves, so a file copied in or restored
+// from a backup appears in the column without a migration step, and a file removed by hand
+// leaves nothing behind that claims it is still there.
+
+/// Where the conversations live.
+fn conversations_dir() -> std::path::PathBuf {
+    prefs_path().with_file_name("conversations")
+}
+
+/// The conversation the window is on. A small file rather than a field in the preferences:
+/// it is the one piece of state the store owns, and it sits with the files it names.
+fn conv_current() -> Option<String> {
+    let raw = std::fs::read_to_string(conversations_dir().join("current")).ok()?;
+    let id = raw.trim().to_string();
+    if id.is_empty() || !conversations_dir().join(format!("{id}.jsonl")).is_file() {
+        return None;
+    }
+    Some(id)
+}
+
+fn conv_set_current(id: &str) {
+    let dir = conversations_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(dir.join("current"), id.as_bytes());
+}
+
+/// One conversation as the column needs it, before the days are laid around it.
+struct ConvFile {
+    id: String,
+    title: String,
+    /// The last message's own timestamp, as the file wrote it.
+    at: String,
+    /// Every word in the file, folded once at scan time, so the search field searches the
+    /// conversation and not only its name.
+    body: String,
+    count: usize,
+}
+
+/// The title a conversation takes from its own first words: the first message, cut at a
+/// word boundary rather than through a word, with the sentence's own punctuation dropped.
+/// A conversation whose first thing was an attachment is named by that file.
+fn conv_title_of(text: &str, fallback: &str) -> String {
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.is_empty() {
+        return fallback.to_string();
+    }
+    let mut out = String::new();
+    for word in flat.split(' ') {
+        let would = out.chars().count() + if out.is_empty() { 0 } else { 1 } + word.chars().count();
+        if !out.is_empty() && would > 44 {
+            break;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    let mut s: String = out.chars().take(46).collect();
+    while s.ends_with(|c: char| "،,.؛;:".contains(c)) {
+        s.pop();
+    }
+    s
+}
+
+/// The same letters written two ways are the same word: a search that misses «مقارنة»
+/// because the file has «مقارنه» is a search that lies about the file.
+fn fold_ar(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        let c = match ch {
+            'أ' | 'إ' | 'آ' | 'ٱ' => 'ا',
+            'ة' => 'ه',
+            'ى' => 'ي',
+            'ؤ' => 'و',
+            'ئ' => 'ي',
+            '\u{064B}'..='\u{0652}' | '\u{0670}' | '\u{0640}' => continue,
+            other => other,
+        };
+        for low in c.to_lowercase() {
+            out.push(low);
+        }
+    }
+    out
+}
+
+/// Days since the epoch for a calendar date, and back again. The engine writes its
+/// timestamps as a local ISO string; a day is the first ten characters of one.
+fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = (y - era * 400) as i64;
+    let mp = if m > 2 { m - 3 } else { m + 9 } as i64;
+    let doy = (153 * mp + 2) / 5 + d as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+fn today_days() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| (d.as_secs() / 86400) as i64)
+        .unwrap_or(0)
+}
+
+/// The day a conversation belongs to, from its own last timestamp. An unreadable one is
+/// today rather than nowhere: a row with no day would fall out of the list.
+fn conv_day(at: &str) -> i64 {
+    let b = at.as_bytes();
+    if b.len() >= 10 {
+        let y = at[0..4].parse::<i64>();
+        let m = at[5..7].parse::<u32>();
+        let d = at[8..10].parse::<u32>();
+        if let (Ok(y), Ok(m), Ok(d)) = (y, m, d) {
+            return days_from_civil(y, m, d);
+        }
+    }
+    today_days()
+}
+
+const AR_MONTHS: [&str; 12] = [
+    "يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو",
+    "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر",
+];
+
+fn conv_day_label(day: i64, en: bool) -> String {
+    let today = today_days();
+    if day == today {
+        return if en { "Today".into() } else { "اليوم".into() };
+    }
+    if day == today - 1 {
+        return if en { "Yesterday".into() } else { "أمس".into() };
+    }
+    let (_y, m, d) = civil_from_days(day);
+    if en {
+        const EN_MONTHS: [&str; 12] = [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ];
+        format!("{} {}", d, EN_MONTHS[(m as usize).saturating_sub(1).min(11)])
+    } else {
+        format!("{} {}", d, AR_MONTHS[(m as usize).saturating_sub(1).min(11)])
+    }
+}
+
+/// The time a conversation's last message was written, as a clock face.
+fn conv_clock(at: &str) -> String {
+    if at.len() >= 16 {
+        at[11..16].to_string()
+    } else {
+        String::new()
+    }
+}
+
+/// Every conversation on disk, newest first by the time of its last message.
+fn conv_scan() -> Vec<ConvFile> {
+    let dir = conversations_dir();
+    let mut out: Vec<ConvFile> = Vec::new();
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return out;
+    };
+    for e in entries.flatten() {
+        let path = e.path();
+        if path.extension().and_then(|x| x.to_str()) != Some("jsonl") {
+            continue;
+        }
+        let Some(id) = path.file_stem().and_then(|x| x.to_str()).map(|s| s.to_string()) else {
+            continue;
+        };
+        let Ok(raw) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let mut named = String::new();
+        let mut first_text = String::new();
+        let mut first_file = String::new();
+        let mut at = String::new();
+        let mut count = 0usize;
+        let mut body = String::new();
+        for line in raw.lines() {
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+                continue;
+            };
+            if let Some(t) = v.get("t").and_then(|x| x.as_str()) {
+                if t == "title" {
+                    if let Some(s) = v.get("text").and_then(|x| x.as_str()) {
+                        named = s.to_string();
+                    }
+                }
+                continue;
+            }
+            let text = v.get("text").and_then(|x| x.as_str()).unwrap_or("");
+            if first_text.is_empty() && !text.trim().is_empty() {
+                first_text = text.to_string();
+            }
+            if first_file.is_empty() {
+                if let Some(f) = v
+                    .get("files")
+                    .and_then(|x| x.as_array())
+                    .and_then(|a| a.first())
+                    .and_then(|f| f.get("name"))
+                    .and_then(|x| x.as_str())
+                {
+                    first_file = f.to_string();
+                }
+            }
+            if let Some(s) = v.get("at").and_then(|x| x.as_str()) {
+                at = s.to_string();
+            }
+            if !text.is_empty() {
+                count += 1;
+                body.push_str(&fold_ar(text));
+                body.push(' ');
+                if body.len() > 20000 {
+                    body.truncate(20000);
+                }
+            }
+        }
+        if count == 0 && named.is_empty() {
+            continue;
+        }
+        let fallback = if first_file.is_empty() {
+            "محادثة جديدة".to_string()
+        } else {
+            first_file
+        };
+        let title = if named.is_empty() {
+            conv_title_of(&first_text, &fallback)
+        } else {
+            named
+        };
+        out.push(ConvFile { id, title, at, body, count });
+    }
+    out.sort_by(|a, b| b.at.cmp(&a.at));
+    out
+}
+
+/// The rows the column draws: a day, then the conversations of that day, then the next day.
+/// A query that matches nothing produces no rows at all, which is the honest answer to it.
+fn conv_rows(files: &[ConvFile], sel: &str, ask: &str, query: &str, en: bool) -> Vec<Conv> {
+    let q = fold_ar(query.trim());
+    let mut rows: Vec<Conv> = Vec::new();
+    let mut last_day = i64::MIN;
+    for f in files {
+        if !q.is_empty() && !fold_ar(&f.title).contains(&q) && !f.body.contains(&q) {
+            continue;
+        }
+        let day = conv_day(&f.at);
+        if day != last_day {
+            last_day = day;
+            rows.push(Conv {
+                head: true,
+                label: conv_day_label(day, en).into(),
+                id: "".into(),
+                title: "".into(),
+                when: "".into(),
+                count: 0,
+                sel: false,
+                ask: false,
+            });
+        }
+        rows.push(Conv {
+            head: false,
+            label: "".into(),
+            id: f.id.clone().into(),
+            title: f.title.clone().into(),
+            when: conv_clock(&f.at).into(),
+            count: f.count as i32,
+            sel: f.id == sel,
+            ask: f.id == ask,
+        });
+    }
+    rows
+}
+
+/// A new conversation's name: the moment it was started, which is unique, sorts with the
+/// others, and can be read by a person who opens the folder.
+fn conv_new_id() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let (y, m, d) = civil_from_days((secs / 86400) as i64);
+    let rem = secs % 86400;
+    format!("{:04}-{:02}-{:02}-{:02}{:02}", y, m, d, rem / 3600, (rem % 3600) / 60)
+}
+
+/// The first run of a build that has conversations: the one chat log that existed before is
+/// moved, not copied and not rewritten, into the store and becomes the conversation the
+/// window is on. A rename keeps every byte it had, including the lines that will not parse.
+fn conv_ensure() {
+    let dir = conversations_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let has_any = std::fs::read_dir(&dir)
+        .map(|it| it.flatten().any(|e| e.path().extension().and_then(|x| x.to_str()) == Some("jsonl")))
+        .unwrap_or(false);
+    if !has_any {
+        let legacy = prefs_path().with_file_name("chat.jsonl");
+        if legacy.is_file() {
+            let (saved, _bad) = load_chat_at(&legacy);
+            let at = saved
+                .iter()
+                .filter_map(|m| m.get("at").and_then(|x| x.as_str()))
+                .next()
+                .unwrap_or("");
+            let id = if at.len() >= 10 { at[0..10].to_string() } else { "chat".to_string() };
+            let to = dir.join(format!("{id}.jsonl"));
+            if std::fs::rename(&legacy, &to).is_ok() {
+                conv_set_current(&id);
+                println!("chat: the one log became the first conversation, {}", to.display());
+            }
+        }
+    }
+    if conv_current().is_none() {
+        if let Some(first) = conv_scan().first() {
+            conv_set_current(&first.id.clone());
+        }
+    }
+}
+
+/// About two megabytes, which is months of conversation and still a file a person could open.
+const CHAT_LOG_CAP: u64 = 2 * 1024 * 1024;
+
+/// Everything that could be a secret, taken out before it is written rather than after it is
+/// read. The chat is the person's own words, and people paste keys into chat boxes.
+fn redact(text: &str) -> String {
+    let session_token = std::env::var("PROTO_SESSION").ok()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .and_then(|v| v.get("token").and_then(|x| x.as_str()).map(|t| t.to_string()))
+        .unwrap_or_default();
+    redact_with(text, &session_token)
+}
+
+/// The same, with the engine's own token given rather than looked up, so it can be tested.
+fn redact_with(text: &str, session_token: &str) -> String {
+    let mut out = Vec::new();
+    for word in text.split_inclusive(char::is_whitespace) {
+        let bare = word.trim_end();
+        let tail = &word[bare.len()..];
+        out.push(format!("{}{}", mask_word(bare, &session_token), tail));
+    }
+    out.concat()
+}
+
+/// One word, masked if it looks like a credential: a known prefix, the engine's own session
+/// token, or a long run of characters with both letters and digits in it.
+fn mask_word(word: &str, session_token: &str) -> String {
+    const MASK: &str = "•••";
+    if word.is_empty() {
+        return String::new();
+    }
+    if !session_token.is_empty() && word.contains(session_token) {
+        return word.replace(session_token, MASK);
+    }
+    let prefixed = ["sk-", "ghp_", "gho_", "xoxb-", "AKIA", "AIza", "Bearer"];
+    if prefixed.iter().any(|p| word.starts_with(p)) {
+        return format!("{MASK}{}", "");
+    }
+    let core = word.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-');
+    let long_enough = core.len() >= 32;
+    let has_digit = core.chars().any(|c| c.is_ascii_digit());
+    let has_upper = core.chars().any(|c| c.is_ascii_uppercase());
+    let token_shaped = core.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '=' || c == '+');
+    if long_enough && has_digit && has_upper && token_shaped {
+        return word.replace(core, MASK);
+    }
+    word.to_string()
+}
+
+/// One line appended. The file is opened for append and closed each time, so two windows
+/// both add to it without a lock and without either losing what it wrote.
+fn append_chat(entry: &serde_json::Value) {
+    let path = chat_log_path();
+    if path.as_os_str().is_empty() {
+        return;
+    }
+    append_chat_at(&path, entry);
+}
+
+/// The append itself, on the path it is given, so a test can use its own file.
+fn append_chat_at(path: &std::path::Path, entry: &serde_json::Value) {
+    if let Ok(meta) = std::fs::metadata(path) {
+        if meta.len() > CHAT_LOG_CAP {
+            // Rotate, do not rewrite: the old file keeps everything it had, and a failed
+            // rename leaves the log exactly where it was.
+            let _ = std::fs::rename(path, path.with_file_name("chat.1.jsonl"));
+        }
+    }
+    let mut line = serde_json::to_string(entry).unwrap_or_default();
+    line.push('\n');
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        use std::io::Write as _;
+        let _ = f.write_all(line.as_bytes());
+    }
+}
+
+/// The conversation as it was left, oldest first, with the set-aside note merged onto the
+/// message it belongs to. A line that will not parse is skipped and counted: the file is
+/// never rewritten, so nothing is lost by starting again from what does parse.
+fn load_chat() -> (Vec<serde_json::Value>, usize) {
+    load_chat_at(&chat_log_path())
+}
+
+/// The read itself, on the path it is given.
+fn load_chat_at(path: &std::path::Path) -> (Vec<serde_json::Value>, usize) {
+    let raw = match std::fs::read_to_string(path) {
+        Ok(r) => r,
+        Err(_) => return (Vec::new(), 0),
+    };
+    let mut out: Vec<serde_json::Value> = Vec::new();
+    let mut bad = 0usize;
+    for line in raw.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let v: serde_json::Value = match serde_json::from_str(line) {
+            Ok(v) => v,
+            Err(_) => { bad += 1; continue; }
+        };
+        let note = v.get("note").and_then(|x| x.as_str());
+        let id = v.get("id").and_then(|x| x.as_u64());
+        if let (Some(note), Some(id), None) = (note, id, v.get("text")) {
+            if let Some(existing) = out.iter_mut().rev().find(|m| m.get("id").and_then(|x| x.as_u64()) == Some(id)) {
+                if let Some(obj) = existing.as_object_mut() {
+                    obj.insert("note".into(), serde_json::json!(note));
+                }
+                continue;
+            }
+        }
+        out.push(v);
+    }
+    (out, bad)
+}
+
+/// The next message number: one past the highest already in the file.
+fn next_message_id() -> u64 {
+    let (saved, _) = load_chat();
+    saved.iter().filter_map(|m| m.get("id").and_then(|x| x.as_u64())).max().unwrap_or(0) + 1
+}
+
+/// A saved message, as the transcript draws it. A picture whose file is gone keeps its name
+/// and its chip rather than vanishing from the history.
+fn msg_from_saved(v: &serde_json::Value) -> Msg {
+    let text = v.get("text").and_then(|x| x.as_str()).unwrap_or("");
+    let files: Vec<Att> = v.get("files").and_then(|x| x.as_array()).cloned().unwrap_or_default()
+        .iter()
+        .map(|f| Att {
+            path: f.get("path").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+            name: f.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+            size: 0,
+            kind: f.get("kind").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+            mime: String::new(),
+        })
+        .collect();
+    Msg {
+        mine: v.get("mine").and_then(|x| x.as_bool()).unwrap_or(false),
+        text: text.into(),
+        model: v.get("model").and_then(|x| x.as_str()).unwrap_or("").into(),
+        tokens: v.get("tokens").and_then(|x| x.as_i64()).unwrap_or(0) as i32,
+        note: v.get("note").and_then(|x| x.as_str()).unwrap_or("").into(),
+        image: "".into(),
+        picture: slint::Image::default(),
+        blocks: rows_of(text),
+        pics: std::rc::Rc::new(slint::VecModel::from(pics_of(&files))).into(),
+    }
+}
+
+/// The picture he chose for the account row, or nothing when he has not chosen one. The
+/// file is copied beside the prefs when it is picked, so the avatar survives the original
+/// being moved or deleted; a saved path that no longer resolves draws nothing rather than
+/// an empty circle.
+fn saved_avatar() -> Option<slint::Image> {
+    let path = std::env::var("PROTO_PREFS").unwrap_or_default();
+    let raw = std::fs::read_to_string(&path).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let saved = v.get("avatar").and_then(|x| x.as_str()).unwrap_or("");
+    if saved.is_empty() {
+        return None;
+    }
+    let image = slint::Image::load_from_path(std::path::Path::new(saved)).ok()?;
+    if image.size().width == 0 {
+        return None;
+    }
+    Some(image)
+}
+
+/// Copies the picture he picked beside the prefs file and writes down where it went, so the
+/// choice outlives the file it came from. Returns the path that was written.
+fn keep_avatar(chosen: &str) -> Option<String> {
+    let source = std::path::Path::new(chosen);
+    let ext = source.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_else(|| "png".into());
+    let target = prefs_path().with_file_name(format!("avatar.{ext}"));
+    std::fs::copy(source, &target).ok()?;
+    let path = std::env::var("PROTO_PREFS").unwrap_or_default();
+    if path.is_empty() {
+        return None;
+    }
+    let mut v: serde_json::Value = std::fs::read_to_string(&path).ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    if let Some(obj) = v.as_object_mut() {
+        obj.insert("avatar".into(), serde_json::json!(target.to_string_lossy()));
+    }
+    let tmp = format!("{path}.tmp");
+    std::fs::write(&tmp, serde_json::to_string_pretty(&v).unwrap_or_default()).ok()?;
+    std::fs::rename(&tmp, &path).ok()?;
+    Some(target.to_string_lossy().to_string())
+}
+
+fn prefs_path() -> std::path::PathBuf {
+    std::path::PathBuf::from(std::env::var("PROTO_PREFS").unwrap_or_default())
+}
+
+/// The folder this shell writes one report into per arena turn, beside the prefs.
+fn reports_dir() -> std::path::PathBuf {
+    prefs_path().with_file_name("reports")
+}
+
+/// The reports already written, newest first: title, when, question, answer. Nothing
+/// here is invented - a report is a file the shell wrote, and a file that will not parse
+/// is named rather than skipped.
+fn reports_rows() -> (Vec<(String, String, String, String)>, String) {
+    let dir = reports_dir();
+    let rd = match std::fs::read_dir(&dir) {
+        Ok(r) => r,
+        Err(_) => return (Vec::new(), trf(format!("مفيش تقارير لسة · {}", dir.display()), format!("no reports yet · {}", dir.display()))),
+    };
+    let mut rows: Vec<(String, String, String, String)> = Vec::new();
+    let mut broken = 0usize;
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.extension().and_then(|x| x.to_str()) != Some("json") {
+            continue;
+        }
+        match std::fs::read_to_string(&p).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) {
+            Some(v) => {
+                let g = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+                let when = g("ts").replace('T', " ");
+                rows.push((g("title"), when.chars().take(16).collect(), g("question"), g("answer")));
+            }
+            None => broken += 1,
+        }
+    }
+    rows.sort_by(|a, b| b.1.cmp(&a.1));
+    let status = if rows.is_empty() {
+        trf(format!("مفيش تقارير لسة · {}", dir.display()), format!("no reports yet · {}", dir.display()))
+    } else if broken > 0 {
+        trf(format!("{} تقرير · و{broken} ملف مش مقروء", rows.len()), format!("{} reports · and {broken} file(s) that would not parse", rows.len()))
+    } else {
+        trf(format!("{} تقرير · {}", rows.len(), dir.display()), format!("{} reports · {}", rows.len(), dir.display()))
+    };
+    (rows, status)
+}
+
+/// The projects folder: the setting wins, then the folder beside the prefs, the same
+/// order the other interface uses, so both show the same files.
+fn projects_dir() -> std::path::PathBuf {
+    if let Ok(p) = std::env::var("PROTO_PROJECTS") {
+        if !p.trim().is_empty() {
+            return std::path::PathBuf::from(p);
+        }
+    }
+    let prefs = std::fs::read_to_string(prefs_path()).ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
+    if let Some(p) = prefs.as_ref().and_then(|v| v.get("projects")).and_then(|x| x.as_str()) {
+        if !p.trim().is_empty() {
+            return std::path::PathBuf::from(p);
+        }
+    }
+    prefs_path().with_file_name("projects")
+}
+
+/// The files in that folder, as the folder has them: name, size, and what the file says
+/// about itself when it parses. A file that will not parse is a row with the reason.
+fn workspace_rows() -> (Vec<(String, String, String)>, String) {
+    let dir = projects_dir();
+    let rd = match std::fs::read_dir(&dir) {
+        Ok(r) => r,
+        Err(_) => return (Vec::new(), trf(format!("المجلد مش موجود: {}", dir.display()), format!("the folder is not there: {}", dir.display()))),
+    };
+    let mut rows: Vec<(String, String, String)> = Vec::new();
+    for e in rd.flatten() {
+        let p = e.path();
+        if !p.is_file() {
+            continue;
+        }
+        let name = p.file_name().and_then(|x| x.to_str()).unwrap_or("").to_string();
+        let size = e.metadata().map(|m| human_size(m.len())).unwrap_or_default();
+        let note = match std::fs::read_to_string(&p).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) {
+            Some(v) => {
+                let n = |k: &str| v.get(k).and_then(|x| x.as_u64());
+                let mut parts: Vec<String> = Vec::new();
+                if let Some(c) = n("elements").or_else(|| n("element_count")) {
+                    parts.push(trf(format!("{c} عنصر"), format!("{c} elements")));
+                }
+                if let Some(l) = n("levels").or_else(|| n("level_count")) {
+                    parts.push(trf(format!("{l} مستوى"), format!("{l} levels")));
+                }
+                if let Some(u) = v.get("units").and_then(|x| x.as_str()) {
+                    if !u.is_empty() {
+                        parts.push(trf(format!("وحدة {u}"), format!("units {u}")));
+                    }
+                }
+                if parts.is_empty() {
+                    trf("ملف JSON مقروء".to_string(), "a JSON file that parses".to_string())
+                } else {
+                    parts.join(" · ")
+                }
+            }
+            None => trf("مش مقروء كـ JSON".to_string(), "not readable as JSON".to_string()),
+        };
+        rows.push((name, size, note));
+        if rows.len() >= 200 {
+            break;
+        }
+    }
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    let status = if rows.is_empty() {
+        trf(format!("مفيش ملفات في {}", dir.display()), format!("no files in {}", dir.display()))
+    } else {
+        trf(format!("{} ملف · {}", rows.len(), dir.display()), format!("{} files · {}", rows.len(), dir.display()))
+    };
+    (rows, status)
+}
+
+/// One small file the payload carries, read from beside the exe or one folder up.
+///
+/// The installed layout puts the exe in `{app}\shell`, so a payload file is either beside it
+/// or one folder above it. An empty answer means the file is not there, and every caller
+/// treats that as "no row" rather than as an empty value to print.
+fn payload_file(name: &str) -> String {
+    let exe = std::env::current_exe().ok();
+    let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+    if let Some(d) = exe.as_ref().and_then(|p| p.parent()) {
+        dirs.push(d.to_path_buf());
+        if let Some(up) = d.parent() {
+            dirs.push(up.to_path_buf());
+        }
+    }
+    for d in dirs {
+        if let Ok(t) = std::fs::read_to_string(d.join(name)) {
+            let t = t.trim().to_string();
+            if !t.is_empty() {
+                return t;
+            }
+        }
+    }
+    String::new()
+}
+
+/// The day this build was published, from the payload's own build.txt.
+///
+/// It is written by the same step that writes version.txt, so the number and the date cannot
+/// disagree. Empty when the payload carries no stamp: the page then draws no date row at all,
+/// because a file's own timestamp under the word "published" is a wrong date with a right name.
+fn about_published() -> String {
+    payload_file("build.txt")
+}
+
+/// The geometry kernel this payload ships: its own version file, and its licence beside it.
+/// Nothing here is typed into the shell, so the row cannot drift away from the binary.
+fn about_kernel() -> String {
+    let version = payload_file("sculta/version.txt");
+    if version.is_empty() {
+        return String::new();
+    }
+    format!("Sculta {version} · GPL-3.0-or-later")
+}
+
+/// The version this app is: the payload's own version.txt, read from beside the exe.
+fn about_version() -> String {
+    let exe = std::env::current_exe().ok();
+    let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+    if let Some(d) = exe.as_ref().and_then(|p| p.parent()) {
+        dirs.push(d.to_path_buf());
+        if let Some(up) = d.parent() {
+            dirs.push(up.to_path_buf());
+        }
+    }
+    for d in dirs {
+        if let Ok(t) = std::fs::read_to_string(d.join("version.txt")) {
+            let t = t.trim().to_string();
+            if !t.is_empty() {
+                return format!("Continuum {t}");
+            }
+        }
+    }
+    format!("Continuum {}", env!("CARGO_PKG_VERSION"))
+}
+
+/// The updater's own answer, never a guess: exit 0 is up to date, 10 is a newer
+/// version, 2 is an error, and the updater's own words are carried up as they are.
+fn about_update() -> (i32, String) {
+    let dir = match std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
+        Some(d) => d,
+        None => return (-1, trf("مش لاقي مكان البرنامج".to_string(), "cannot find where the app is".to_string())),
+    };
+    let script = dir.join("update.ps1");
+    if !script.exists() {
+        let up = dir.parent().map(|p| p.join("update.ps1"));
+        let script = match up {
+            Some(p) if p.exists() => p,
+            _ => return (-1, trf(format!("مفيش update.ps1 جنب البرنامج ({})", script.display()), format!("no update.ps1 beside the app ({})", script.display()))),
+        };
+        return run_updater(&script, &dir);
+    }
+    run_updater(&script, &dir)
+}
+
+fn run_updater(script: &std::path::Path, dir: &std::path::Path) -> (i32, String) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let out = std::process::Command::new("powershell")
+            .arg("-NoProfile")
+            .arg("-ExecutionPolicy")
+            .arg("Bypass")
+            .arg("-File")
+            .arg(script)
+            .arg("-AppDir")
+            .arg(dir)
+            .arg("-Check")
+            .arg("-Force")
+            .creation_flags(0x08000000)
+            .output();
+        return match out {
+            Ok(o) => {
+                let code = o.status.code().unwrap_or(-1);
+                let text = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
+                let said = match code {
+                    0 => trf("البرنامج محدّث.".to_string(), "the app is up to date.".to_string()),
+                    10 => trf("في إصدار أحدث على الإنترنت.".to_string(), "a newer version is published.".to_string()),
+                    _ => trf(format!("المحدّث رجع بكود {code}"), format!("the updater returned {code}")),
+                };
+                let detail = if !text.is_empty() { text } else { err };
+                (code, if detail.is_empty() { said } else { format!("{said} {detail}") })
+            }
+            Err(e) => (-1, trf(format!("مش قادر أشغّل المحدّث: {e}"), format!("cannot run the updater: {e}"))),
+        };
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (script, dir);
+        (-1, trf("المحدّث بيشتغل على ويندوز بس".to_string(), "the updater runs on Windows only".to_string()))
+    }
+}
+
+/// A link is opened by the system's own handler, never by a browser this app chooses.
+fn open_link(url: &str) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .creation_flags(0x08000000)
+            .spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    }
+}
+
+
+// ---------------------------------------------------------------- النواة
+
+/// One record row as the page draws it: a heading, an element, or one of an
+/// element's own fields, with the colour its kind wears.
+fn core_rows(rows: &[core::Row]) -> Vec<CoreRow> {
+    rows.iter()
+        .map(|r| CoreRow {
+            head: r.kind == 0,
+            a: r.a.clone().into(),
+            b: r.b.clone().into(),
+            c: r.c.clone().into(),
+            color: core_tint(r.tint),
+        })
+        .collect()
+}
+
+fn core_tint(tint: i32) -> slint::Color {
+    let (r, g, b) = match tint {
+        1 => (0xe9, 0xec, 0xf3),
+        2 => (0xec, 0xef, 0xf5),
+        3 => (0x59, 0xb8, 0xad),
+        4 => (0xb8, 0xc2, 0xdc),
+        5 => (0x73, 0xc7, 0xf2),
+        6 => (0x9e, 0xa8, 0xc0),
+        7 => (0x8f, 0x95, 0xa6),
+        8 => (0x4f, 0x8e, 0xf7),
+        _ => return slint::Color::from_argb_u8(0, 0, 0, 0),
+    };
+    slint::Color::from_rgb_u8(r, g, b)
+}
+
+/// The cost of the last frame, in nanoseconds, and the drag's running totals. They are
+/// statics because they are a measurement of the page, not part of the model.
+static LAST_FRAME_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DRAG_FRAMES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DRAG_NANOS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// One frame's cost as the page says it: the milliseconds, the rate those imply, and the
+/// sample factor the frame was drawn at. No words, so it reads the same in either
+/// language, and the factor is the honest half of it: a 1x frame is a softer frame.
+fn core_perf_line(ss: usize) -> String {
+    let ns = LAST_FRAME_NS.load(std::sync::atomic::Ordering::Relaxed);
+    if ns == 0 {
+        return String::new();
+    }
+    let ms = ns as f64 / 1e6;
+    let rate = if ms > 0.0 { 1000.0 / ms } else { 0.0 };
+    format!("{ms:.1} ms · {rate:.0}/s · {ss}×")
+}
+
+/// The drag's own numbers, written once when the button comes up: how many frames the
+/// drag drew, what one cost on average, and the rate that is. It goes beside the page's
+/// journal, in the app's own folder, and nowhere else.
+fn core_perf_log(c: &core::Core, frames: u64, nanos: u64) {
+    let Some(dir) = core::journal_path().and_then(|p| p.parent().map(|d| d.to_path_buf())) else { return };
+    let _ = std::fs::create_dir_all(&dir);
+    let avg_ms = nanos as f64 / frames.max(1) as f64 / 1e6;
+    let rate = if avg_ms > 0.0 { 1000.0 / avg_ms } else { 0.0 };
+    let line = format!(
+        "{}  {}x{}  {}x  {} frames  {:.1} ms each  {:.1}/s  {}\n",
+        c.synced, c.view.0, c.view.1, c.ss_used, frames, avg_ms, rate, c.name
+    );
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("core-frame-log.txt")) {
+        let _ = f.write_all(line.as_bytes());
+    }
+}
+
+/// Everything the page shows, set from the one state it has.
+fn core_apply(ui: &AppWindow, c: &mut core::Core) {
+    ui.set_core_has_model(c.loaded);
+    ui.set_core_demo(c.demo);
+    ui.set_core_name(c.name.clone().into());
+    ui.set_core_sync(c.synced.clone().into());
+    ui.set_core_status(c.status.clone().into());
+    ui.set_core_note(c.note.clone().into());
+    ui.set_core_note_detail(c.note_detail.clone().into());
+    ui.set_core_3d(c.mode_3d);
+    ui.set_core_solid(c.solid);
+    ui.set_core_details(c.details);
+    ui.set_core_profile(c.profile);
+    ui.set_core_clock(c.clock);
+    let levels: Vec<CoreLevel> = c
+        .level_rows()
+        .into_iter()
+        .map(|l| CoreLevel { name: l.name.into(), elev: l.elev.into(), active: l.active, on: l.on })
+        .collect();
+    ui.set_core_levels(slint::ModelRc::new(slint::VecModel::from(levels)));
+    let rows = core_rows(&c.profile_rows());
+    ui.set_core_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
+    let hist = core_rows(&c.history);
+    ui.set_core_history(slint::ModelRc::new(slint::VecModel::from(hist)));
+    let dims = if c.details {
+        let rows = c.dimension_rows();
+        core_rows(&rows)
+    } else {
+        Vec::new()
+    };
+    ui.set_core_dim_rows(slint::ModelRc::new(slint::VecModel::from(dims)));
+    let det = core_rows(&c.detail_rows());
+    ui.set_core_detail_rows(slint::ModelRc::new(slint::VecModel::from(det)));
+    ui.set_core_detail_open(c.picked.is_some() && !c.profile && !c.clock);
+    ui.set_core_def_key(c.def_key.clone().into());
+    ui.set_core_def_kind(c.def_kind.clone().into());
+    if ui.get_core_def_term().as_str() != c.def_term {
+        ui.set_core_def_term(c.def_term.clone().into());
+    }
+    let started = std::time::Instant::now();
+    let frame = c.frame();
+    let frame_ns = started.elapsed().as_nanos() as u64;
+    if frame.is_some() {
+        LAST_FRAME_NS.store(frame_ns, std::sync::atomic::Ordering::Relaxed);
+        if c.dragging {
+            DRAG_FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            DRAG_NANOS.fetch_add(frame_ns, std::sync::atomic::Ordering::Relaxed);
+        } else {
+            // The button is up: one line for the record, in the app's own folder, so the
+            // numbers on his machine can be sent without a console or a debug build.
+            let n = DRAG_FRAMES.swap(0, std::sync::atomic::Ordering::Relaxed);
+            let ns = DRAG_NANOS.swap(0, std::sync::atomic::Ordering::Relaxed);
+            if n > 0 {
+                core_perf_log(c, n, ns);
+            }
+        }
+    }
+    ui.set_core_perf(core_perf_line(c.ss_used).into());
+    let labels: Vec<CoreLabel> = c
+        .labels
+        .iter()
+        .map(|l| CoreLabel { x: l.x, y: l.y, text: l.text.clone().into(), w: l.w })
+        .collect();
+    ui.set_core_labels(slint::ModelRc::new(slint::VecModel::from(labels)));
+    if let Some(f) = frame {
+        let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&f.rgba, f.width, f.height);
+        ui.set_core_img(slint::Image::from_rgba8(buf));
+    }
+}
+
+/// A path as the geometry route's query takes it. A Windows path carries spaces,
+/// backslashes and a colon, and a raw one cuts the query at the first space, so the
+/// engine is asked about a path nobody named. Everything but an unreserved byte is
+/// percent-encoded.
+fn query_escape(path: &str) -> String {
+    let mut out = String::with_capacity(path.len() + 8);
+    for b in path.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(*b as char),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// The engine's refusal as the page says it: an Arabic sentence for the reason the
+/// engine gave, and the engine's own message kept underneath it. The sentence is a
+/// reading of the code, never a replacement for the message: a DXF with nothing
+/// recognisable carries the layers it saw in that message, and those are the fact.
+fn core_refusal(code: &str, message: &str) -> (String, String) {
+    let line = match code {
+        "dwg_needs_cloud" => "الـDWG مش بيتقرأ على الجهاز ده: مساره Autodesk Design Automation بمفتاح APS وشبكة، أو احفظه DXF وافتحه.",
+        "ifc_needs_cloud" => "الـIFC مالوش قارئ على الجهاز ده: بيتقرأ على السحابة بـAutodesk Model Derivative.",
+        "rvt_needs_product" => "ملف Revit بيتقرأ جوه Revit نفسه، والقارئ ده متسجّل إنه مااتجربش. مش هيفتح هنا.",
+        "no_reader" => "الامتداد ده مالوش قارئ في النسخة دي.",
+        "unsupported_format" => "الصفحة دي بتفتح DXF، والامتداد اللي جالك مش DXF.",
+        "no_path" => "مفيش ملف متحدد.",
+        "not_found" => "مفيش ملف بالمسار ده على الجهاز.",
+        "not_a_file" => "المسار ده مش ملف.",
+        "no_entities" => "الملف اتقرأ ومفيهوش أي عنصر في الموديل سبيس.",
+        "no_elements" => "الملف اتقرأ بس مفيش فيه حوائط ولا أعمدة. الطبقات اللي شافها مكتوبة تحت: قول لي أنهي طبقة فيها الشغل.",
+        "read_failed" => "الـDXF مقروءش. السبب تحت.",
+        _ => "المحرّك رفض الرسمة دي.",
+    };
+    (line.to_string(), message.trim().to_string())
+}
+
+/// The page's state, locked.
+///
+/// A poisoned lock is recovered rather than propagated. A panic inside one action poisons the
+/// mutex, and `.lock().unwrap()` everywhere after it would panic too: the window would stay up
+/// and answer nothing, which reads as a broken app rather than as one action that failed. So the
+/// guard is taken out of the poison and the action that follows works normally.
+fn lock_core(st: &std::sync::Mutex<core::Core>) -> std::sync::MutexGuard<'_, core::Core> {
+    st.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Open one drawing through the engine's own route, off the UI thread, and put the
+/// answer on the page: a model through load_file, or a refusal with its reason. The
+/// journal is written only when a real model really opened, so the clock tab is a
+/// record of reads that happened rather than a tab over nothing.
+fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<core::Core>>, path: String) {
+    {
+        let Some(ui) = ui.upgrade() else { return };
+        let mut c = lock_core(&st);
+        c.note = tr("بفتح الرسمة…", "Opening the drawing…").to_string();
+        c.note_detail = String::new();
+        core_apply(&ui, &mut c);
+    }
+    std::thread::spawn(move || {
+        let route = format!("/v1/geometry?path={}", query_escape(&path));
+        let answer = http_with_timeout("GET", &route, None, 120);
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = ui.upgrade() else { return };
+            let mut c = lock_core(&st);
+            match answer {
+                Ok((200, Some(v))) => match c.load_file(&v) {
+                    Ok(()) => {
+                        c.note.clear();
+                        c.note_detail.clear();
+                        if let Some(file) = core::journal_path() {
+                            c.journal_note_to(&file);
+                        }
+                    }
+                    Err(e) => {
+                        c.note = trf(format!("الرسمة اتقرأت والمحرّك بعتها، بس الصفحة مش قادرة ترسمها: {e}"),
+                                     format!("the drawing was read and the engine sent it, but the page cannot draw it: {e}"));
+                        c.note_detail.clear();
+                    }
+                },
+                Ok((_, Some(v))) => {
+                    let code = v.get("code").and_then(|x| x.as_str()).unwrap_or("");
+                    let message = v.get("message").and_then(|x| x.as_str()).unwrap_or("");
+                    let (line, detail) = core_refusal(code, message);
+                    c.note = line;
+                    c.note_detail = detail;
+                }
+                Ok((code, None)) => {
+                    c.note = trf(format!("المحرّك رد ({code}) من غير سبب مكتوب."),
+                                 format!("the engine answered ({code}) with no reason written."));
+                    c.note_detail.clear();
+                }
+                Err(e) => {
+                    c.note = tr("مش قادر أوصل للمحرّك.", "Cannot reach the engine.").to_string();
+                    c.note_detail = e;
+                }
+            }
+            core_apply(&ui, &mut c);
+        });
+    });
+}
+
+fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>) {
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_enter(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut c = lock_core(&st);
+            if !c.loaded {
+                // The demo opens by itself: something to look at before a real file.
+                if c.load_demo().is_ok() {
+                    c.synced = "—".to_string();
+                }
+            }
+            core_apply(&ui, &mut c);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_open(move |path: slint::SharedString| {
+            core_open(ui_weak.clone(), st.clone(), path.to_string());
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_open_pick(move || {
+            let ui_weak = ui_weak.clone();
+            let st = st.clone();
+            // The native dialog blocks, so it runs on its own thread; the answer comes
+            // back through core_open, which is safe from any thread.
+            std::thread::spawn(move || {
+                let picked = rfd::FileDialog::new()
+                    .set_title(tr("اختار رسمة", "Choose a drawing"))
+                    .add_filter("DXF", &["dxf"])
+                    .pick_file()
+                    .map(|p| p.to_string_lossy().to_string());
+                if let Some(path) = picked {
+                    core_open(ui_weak, st, path);
+                }
+            });
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_drop(move |data: slint::DataTransfer| {
+            if let Ok(paths) = data.file_paths() {
+                if let Some(first) = paths.into_iter().next() {
+                    core_open(ui_weak.clone(), st.clone(), first.to_string_lossy().to_string());
+                }
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_mode(move |three: bool| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut c = lock_core(&st);
+            c.mode_3d = three;
+            c.profile = false;
+            c.clock = false;
+            c.pan = [0.0, 0.0];
+            core_apply(&ui, &mut c);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_flag(move |flag: slint::SharedString| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut c = lock_core(&st);
+            match flag.as_str() {
+                "solid" => c.solid = !c.solid,
+                "details" => c.details = !c.details,
+                "profile" => {
+                    c.profile = !c.profile;
+                    if c.profile {
+                        c.clock = false;
+                    }
+                }
+                "clock" => {
+                    c.clock = !c.clock;
+                    if c.clock {
+                        c.profile = false;
+                        if let Some(file) = core::journal_path() {
+                            c.journal_load_from(&file);
+                        }
+                    }
+                }
+                "clear" => c.picked = None,
+                _ => {}
+            }
+            core_apply(&ui, &mut c);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_level(move |i: i32| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut c = lock_core(&st);
+            if i >= 0 {
+                c.set_level(i as usize);
+            }
+            core_apply(&ui, &mut c);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_eye(move |i: i32| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut c = lock_core(&st);
+            if i >= 0 {
+                c.toggle_eye(i as usize);
+            }
+            core_apply(&ui, &mut c);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_size(move |w: f32, h: f32| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut c = lock_core(&st);
+            let w = w.max(8.0) as u32;
+            let h = h.max(8.0) as u32;
+            if (w, h) == c.view {
+                return;
+            }
+            c.view = (w, h);
+            core_apply(&ui, &mut c);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_row_pick(move |i: i32| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut c = lock_core(&st);
+            if let Some(Some(id)) = c.row_ids.get(i.max(0) as usize).cloned() {
+                if let Some(rest) = id.strip_prefix("unknown#") {
+                    // The form opens on the group's own key, and the name starts empty.
+                    if let Ok(k) = rest.parse::<usize>() {
+                        c.def_key = c
+                            .unknown
+                            .get(k)
+                            .and_then(|u| u.get("key"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        c.def_term = c
+                            .unknown
+                            .get(k)
+                            .and_then(|u| u.get("term"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        c.def_kind = c
+                            .unknown
+                            .get(k)
+                            .and_then(|u| u.get("kind"))
+                            .and_then(|v| v.as_str())
+                            .filter(|k| !k.is_empty())
+                            .unwrap_or("other")
+                            .to_string();
+                    }
+                } else {
+                    c.picked = Some(id);
+                }
+            }
+            core_apply(&ui, &mut c);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_pointer(move |x: f32, y: f32, kind: i32, button: i32| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut c = lock_core(&st);
+            match kind {
+                1 => {
+                    c.press = Some([x, y]);
+                    c.moved = false;
+                    c.panning = button == 2;
+                    c.dragging = true;
+                }
+                2 => {
+                    if let Some(last) = c.press {
+                        let (dx, dy) = (x - last[0], y - last[1]);
+                        if dx.abs() + dy.abs() > 1.5 {
+                            c.moved = true;
+                        }
+                        if c.panning {
+                            c.pan_by(dx, dy);
+                        } else if c.mode_3d {
+                            c.orbit(dx, dy);
+                        } else {
+                            c.pan_by(dx, dy);
+                        }
+                        c.press = Some([x, y]);
+                        core_apply(&ui, &mut c);
+                    }
+                }
+                _ => {
+                    let was_click = !c.moved;
+                    c.press = None;
+                    c.dragging = false;
+                    c.panning = false;
+                    if was_click {
+                        c.pick(x, y);
+                    }
+                    core_apply(&ui, &mut c);
+                }
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_wheel(move |dy: f32, ctrl: bool, x: f32, y: f32| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut c = lock_core(&st);
+            if c.mode_3d {
+                // The solid view zooms on the wheel, with or without ctrl, at the point
+                // under the pointer. A trackpad's two-finger scroll arrives here as the
+                // same wheel event, and a pinch arrives as ctrl with the wheel on the
+                // platforms that send it that way, so all three take this one road.
+                // Scrolling down moves the eye back, scrolling up moves it in.
+                c.zoom_3d(-dy / 40.0, Some([x, y]));
+            } else {
+                // In the plan the rule is his: zoom is ctrl with the wheel, and the bare
+                // wheel is left alone.
+                if !ctrl {
+                    return;
+                }
+                c.zoom_by(dy / 40.0);
+            }
+            core_apply(&ui, &mut c);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_double(move |x: f32, y: f32| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut c = lock_core(&st);
+            c.pick(x, y);
+            if c.picked.is_some() {
+                c.profile = true;
+                c.clock = false;
+            }
+            core_apply(&ui, &mut c);
+        });
+    }
+
+    {
+        // The zoom slider: the same zoom the wheel takes, applied from the slider's own value.
+        // The plan keeps its multiplicative range; the solid view is moved by the difference
+        // between the last value and this one, because its zoom is a distance from the model
+        // and not a factor.
+        {
+            let ui_weak = ui.as_weak();
+            let st = state.clone();
+            let last = std::rc::Rc::new(std::cell::Cell::new(0.5f32));
+            ui.on_core_zoom_set(move |v: f32| {
+                let Some(ui) = ui_weak.upgrade() else { return };
+                let v = v.clamp(0.0, 1.0);
+                let prev = last.replace(v);
+                let mut c = lock_core(&st);
+                if c.mode_3d {
+                    c.zoom_3d((prev - v) * 20.0, None);
+                } else {
+                    c.plan_zoom = (0.2f32 * 200.0f32.powf(v)).clamp(0.2, 40.0);
+                }
+                core_apply(&ui, &mut c);
+            });
+        }
+
+        // A press that asks the geometry kernel for the level's solid. The call is on a
+        // worker, never on the UI thread: a kernel that hangs must not freeze the window.
+        let ui_weak = ui.as_weak();
+        let st_inner = state.clone();
+        ui.on_core_solid_make(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let st = st_inner.clone();
+            // The press says it is working before the kernel is asked, because the kernel is a
+            // separate program and the answer can take seconds. A press that changes nothing on
+            // screen reads as a press that did not land, and this one used to say nothing at
+            // all until the answer arrived.
+            {
+                let mut c = lock_core(&st);
+                c.status = tr("بظبط السوليد…", "making the solid…").to_string();
+                core_apply(&ui, &mut c);
+            }
+            let (ring, holes, z0) = {
+                let c = lock_core(&st);
+                let (ring, holes) = c.level_ring();
+                let z0 = c
+                    .levels
+                    .iter()
+                    .find(|(id, _, _)| id == &c.plan_level)
+                    .map(|(_, _, e)| *e)
+                    .unwrap_or(0.0);
+                (ring, holes, z0)
+            };
+            if ring.is_empty() {
+                let mut c = lock_core(&st);
+                c.status = tr("مفيش مستوى بحدود تتعمل سوليد", "no level with an outline to extrude").to_string();
+                core_apply(&ui, &mut c);
+                return;
+            }
+            let body = serde_json::json!({
+                "points": ring,
+                "holes": holes,
+                "z0": z0,
+                "z1": z0 + 300.0,
+            });
+            let ui_weak2 = ui.as_weak();
+            let st2 = st.clone();
+            std::thread::spawn(move || {
+                let answer = http_with_timeout("POST", "/v1/solid", Some(&body), 60);
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = ui_weak2.upgrade() else { return };
+                    let mut c = lock_core(&st2);
+                    match answer {
+                        Ok((200, Some(v))) => {
+                            if let Err(e) = c.load_mesh_json(&v) {
+                                c.status = e;
+                            }
+                        }
+                        Ok((code, v)) => {
+                            let said = v
+                                .as_ref()
+                                .and_then(|x| x.get("error"))
+                                .and_then(|e| e.get("message"))
+                                .and_then(|m| m.as_str())
+                                .map(|m| m.to_string())
+                                .unwrap_or_else(|| trf(format!("المحرّك رد ({code})"), format!("the engine answered ({code})")));
+                            c.status = said;
+                        }
+                        Err(e) => c.status = e,
+                    }
+                    core_apply(&ui, &mut c);
+                });
+            });
+        });
+    }
+
+    {
+        // The kinds a name can take, in the words an engineer uses. Four of them are
+        // the ones a drawing gives up most often; anything else is "أخرى".
+        ui.set_core_kind_chips(slint::ModelRc::new(slint::VecModel::from(vec![
+            CoreChip { code: "wall".into(), label: "حيطة".into() },
+            CoreChip { code: "column".into(), label: "عمود".into() },
+            CoreChip { code: "beam".into(), label: "كمرة".into() },
+            CoreChip { code: "dimension".into(), label: "بُعد".into() },
+        ])));
+    }
+    {
+        let st = state.clone();
+        ui.on_core_term_set(move |t: slint::SharedString| {
+            lock_core(&st).def_term = t.to_string();
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_kind_set(move |k: slint::SharedString| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut c = lock_core(&st);
+            c.def_kind = k.to_string();
+            core_apply(&ui, &mut c);
+        });
+    }
+    {
+        // The name goes to the engine, which keeps it: a definition given once applies
+        // to every later drawing with the same key, so it must outlive this session.
+        let ui_weak = ui.as_weak();
+        let st_inner = state.clone();
+        ui.on_core_def_save(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let st = st_inner.clone();
+            let (key, term, kind) = {
+                let c = lock_core(&st);
+                (c.def_key.clone(), c.def_term.clone(), c.def_kind.clone())
+            };
+            if key.is_empty() || term.trim().is_empty() {
+                let mut c = lock_core(&st);
+                c.status = tr("اكتب الاسم الأول", "type the name first").to_string();
+                core_apply(&ui, &mut c);
+                return;
+            }
+            let body = serde_json::json!({ "key": key, "term": term, "kind": kind });
+            let ui_weak2 = ui.as_weak();
+            let st2 = st.clone();
+            std::thread::spawn(move || {
+                let answer = http_with_timeout("POST", "/v1/definitions", Some(&body), 30);
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = ui_weak2.upgrade() else { return };
+                    let mut c = lock_core(&st2);
+                    match answer {
+                        Ok((200, _)) => {
+                            for u in c.unknown.iter_mut() {
+                                if u.get("key").and_then(|v| v.as_str()) == Some(body["key"].as_str().unwrap_or("")) {
+                                    u["defined"] = serde_json::json!(true);
+                                    u["term"] = serde_json::json!(body["term"].as_str().unwrap_or(""));
+                                    u["kind"] = serde_json::json!(body["kind"].as_str().unwrap_or("other"));
+                                    let ar = match body["kind"].as_str().unwrap_or("other") {
+                                        "wall" => "حيطة",
+                                        "column" => "عمود",
+                                        "beam" => "كمرة",
+                                        "dimension" => "بُعد",
+                                        "stair" => "سلم",
+                                        "foundation" => "أساس",
+                                        "slab" => "بلاطة",
+                                        "room" => "غرفة",
+                                        "opening" => "فتحة",
+                                        "text" => "نص",
+                                        "hatch" => "تهشير",
+                                        _ => "أخرى",
+                                    };
+                                    u["kind_ar"] = serde_json::json!(ar);
+                                }
+                            }
+                            c.def_key.clear();
+                            c.def_term.clear();
+                            c.status = tr("التعريف اتحفظ", "the definition is saved").to_string();
+                        }
+                        Ok((code, v)) => {
+                            c.status = v
+                                .as_ref()
+                                .and_then(|x| x.get("error"))
+                                .and_then(|e| e.get("message"))
+                                .and_then(|m| m.as_str())
+                                .map(|m| m.to_string())
+                                .unwrap_or_else(|| trf(format!("المحرّك رد ({code})"), format!("the engine answered ({code})")));
+                        }
+                        Err(e) => c.status = e,
+                    }
+                    core_apply(&ui, &mut c);
+                });
+            });
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_fit(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut c = lock_core(&st);
+            c.zoom = 1.0;
+            c.yaw = 0.0;
+            c.pitch = 0.0;
+            c.pan = [0.0, 0.0];
+            c.plan_zoom = 1.0;
+            core_apply(&ui, &mut c);
+        });
+    }
+}
+
+/// A frame on a machine with no system fonts needs one it can find. Slint discovers fonts
+/// through the platform, and on a bare runner there are none, so every glyph comes back
+/// empty and a frame proves nothing about the words. PROTO_FONT names a font file - or a
+/// list of them separated by `;` - and they are registered before the window exists, with
+/// the last one as the generic sans-serif so text without a family uses it.
+///
+/// Behind the frames feature, like the fixtures: a release build carries none of this and
+/// still uses the fonts the system has.
+#[cfg(feature = "frames")]
+fn register_fonts_from_env() {
+    use slint::fontique_012::fontique;
+    let list = std::env::var("PROTO_FONT").unwrap_or_default();
+    if list.is_empty() {
+        return;
+    }
+    let mut collection = fontique::Collection::new(fontique::CollectionOptions {
+        system_fonts: true,
+        ..Default::default()
+    });
+    // Every family named, in the order it was named, and all of them become the generic
+    // sans-serif in that order: the Latin face first so its letterforms are the ones used,
+    // the Arabic face after it so the letters Geist has no shape for are found rather than
+    // drawn as an empty box. Keeping only the last family made every Latin word a box and
+    // left the Arabic looking correct, which is the failure this order fixes.
+    let mut families: Vec<fontique::FamilyId> = Vec::new();
+    for path in list.split(';').filter(|p| !p.trim().is_empty()) {
+        match std::fs::read(path) {
+            Ok(bytes) => {
+                let fonts = collection.register_fonts(
+                    fontique::Blob::new(std::sync::Arc::new(bytes)), None);
+                if !fonts.is_empty() {
+                    println!("font: registered {} face(s) from {path}", fonts.len());
+                    for (family, _) in fonts.iter() {
+                        if !families.contains(family) {
+                            families.push(*family);
+                        }
+                    }
+                }
+            }
+            Err(e) => eprintln!("font: cannot read {path}: {e}"),
+        }
+    }
+    if families.is_empty() {
+        eprintln!("font: PROTO_FONT named no readable font; text will not render");
+        return;
+    }
+    collection.set_generic_families(
+        fontique::GenericFamily::SansSerif,
+        families.iter().copied());
+    if let Err(e) = slint::fontique_012::set_shared_collection(collection) {
+        eprintln!("font: the collection was refused: {e}");
+    }
+}
+
+#[cfg(not(feature = "frames"))]
+fn register_fonts_from_env() {}
+
+fn main() -> Result<(), slint::PlatformError> {
+    register_fonts_from_env();
+    // The two pages that read the person's own disk are proved on a real folder before
+    // anyone sees them: PROTO_SELFTEST prints exactly what the page would show, using the
+    // same functions the page calls, and opens no window.
+    #[cfg(feature = "frames")]
+    if std::env::var("PROTO_SELFTEST").is_ok() {
+        let (wrows, wstatus) = workspace_rows();
+        println!("WORKSPACE dir: {}", projects_dir().display());
+        println!("WORKSPACE status: {wstatus}");
+        for (name, size, note) in &wrows {
+            println!("  {name} | {size} | {note}");
+        }
+        let (rrows, rstatus) = reports_rows();
+        println!("REPORTS dir: {}", reports_dir().display());
+        println!("REPORTS status: {rstatus}");
+        for (title, when, question, answer) in &rrows {
+            println!("  {when} | {title}");
+            println!("     Q: {}", question.chars().take(70).collect::<String>());
+            println!("     A: {}", answer.chars().take(70).collect::<String>());
+        }
+        println!("ABOUT version: {}", about_version());
+        // The storage operation, printed as the page would report it: the pid the engine wrote
+        // about itself, whether it is alive, and - when a destination is named - the move
+        // itself with its verification.
+        println!("STORAGE voice lang: effective={} from typing={:?}",
+                 voice_lang_effective(), voice_lang_from_typing());
+        // The voice line, branch by branch, through the one function the press and the
+        // file-driven test both call: a failure to reach the engine is one sentence and not
+        // that sentence twice, and a refusal with a real cause still reads as the cause plus
+        // the engine's own words.
+        println!("VOICE reach: {}", voice_refusal(0, &tr("مش قادر أوصل للمحرّك.", "Cannot reach the engine.")));
+        println!("VOICE reach other: {}", voice_refusal(0, "connection reset by peer"));
+        println!("VOICE cause: {}", voice_refusal(503, "voice model is not installed"));
+        // The microphone's own facts: which devices Windows reports, and what the screen says
+        // when the one it opened delivers nothing. On this machine the recorder is the
+        // non-Windows stub, so the list is empty here by construction and the sentence is
+        // proven as text; a real device and a real clip are his machine's to confirm.
+        let devs = rec::devices();
+        println!("VOICE devices: {}", if devs.is_empty() {
+            "(none on this platform)".to_string()
+        } else {
+            devs.join(" | ")
+        });
+        println!("VOICE no audio: {}", no_audio_line(""));
+        // Reported, not gated: what a person has in the engine is theirs to know, and a clear
+        // must not depend on it. This used to be the gate in front of the delete, which meant a
+        // machine with no key could not clear its own data and a machine that had just cleared
+        // one could never do it again.
+        match keys_import_proof() {
+            Ok(said) => println!("STORAGE keys: {said}"),
+            Err(why) => println!("STORAGE keys: none - {why}"),
+        }
+        match engine_data_dir() {
+            Some(dir) => {
+                let (bytes, files, entries) = storage_scan(&dir);
+                println!("STORAGE dir: {}", dir.display());
+                println!("STORAGE entries: {files} file(s), {bytes} byte(s)");
+                println!("STORAGE top: {}", entries.replace('\n', " | "));
+            }
+            None => println!("STORAGE dir: none (this machine does not say where the data is)"),
+        }
+        println!("STORAGE session pid: {:?}", engine_pid());
+        if let Some(pid) = engine_pid() {
+            println!("STORAGE alive before: {}", pid_alive(pid));
+        }
+        // A storage operation this run was asked to perform, and refused, has to reach the
+        // caller and not only the text: this block printed the failure and then exited 0, which
+        // made every exit-code assertion around it unable to fire in one direction and wrong in
+        // the other. Only an operation that was asked for counts here - the rest of this block
+        // is printed information, not an assertion.
+        let mut storage_failed: Option<String> = None;
+        // The list the card offers before a press, printed the way the page shows it, so the
+        // plan is proved against the files that then go rather than asserted in a comment.
+        if std::env::var("PROTO_WIPE_LIST").is_ok() {
+            for line in wipe_plan() {
+                println!("WIPE plan: {line}");
+            }
+        }
+        if std::env::var("PROTO_WIPE").is_ok() {
+            match storage_wipe(true) {
+                Ok(said) => println!("STORAGE wipe ok: {said}"),
+                Err(why) => {
+                    println!("STORAGE wipe refused: {why}");
+                    storage_failed = Some(format!("wipe: {why}"));
+                }
+            }
+        }
+        if std::env::var("PROTO_CLEAR").is_ok() {
+            match storage_clear(true) {
+                Ok(said) => println!("STORAGE clear ok: {said}"),
+                Err(why) => {
+                    println!("STORAGE clear refused: {why}");
+                    storage_failed = Some(format!("clear: {why}"));
+                }
+            }
+        }
+        if let Ok(dest) = std::env::var("PROTO_MOVE_TO") {
+            match storage_move(std::path::Path::new(&dest)) {
+                Ok(said) => println!("STORAGE move ok: {said}"),
+                Err(why) => {
+                    println!("STORAGE move failed: {why}");
+                    storage_failed = Some(format!("move: {why}"));
+                }
+            }
+            if let Some(pid) = engine_pid() {
+                println!("STORAGE alive after: {}", pid_alive(pid));
+            }
+            println!("STORAGE pointer: {}", std::fs::read_to_string(pointer_path()).unwrap_or_default());
+        }
+        // The autostart row, in the state the engine is actually in. Printed as three
+        // parts so an empty label cannot hide: the time part has to be empty when there is
+        // no time, and the card does not draw it then.
+        {
+            let (state, words, when, _note, on) = load_automation();
+            println!("AUTO on={on} state={state:?} words={words:?} when={when:?}");
+        }
+        // The stored pick, and whether it still resolves against the list the engine gave.
+        match stored_pick() {
+            None => println!("PICKSTORE none: automatic (no pick was ever written down)"),
+            Some((provider, model, base, kind)) => {
+                let rows: Vec<ModelRow> = fixed_model_rows().into_iter().chain(provider_models()).collect();
+                match resolve_pick(&kind, &model, &rows) {
+                    Some(label) => println!("PICKSTORE restored: kind={kind} provider={provider} model={model} base={base} label={label}"),
+                    None => println!("PICKSTORE fallback: kind={kind} provider={provider} model={model} base={base} is not in the list -> automatic"),
+                }
+            }
+        }
+        // What each kind of pick sends, printed rather than asserted: automatic and
+        // default must carry nothing, so nothing stale can ride behind them.
+        for (k, p, m, b) in [("auto", "", "", ""), ("default", "", "", ""), ("keyless", "", "", ""),
+                             ("local", "continuum-local", "qwen3-0.6b", ""),
+                             ("named", "openai", "gpt-x", "https://api.example")] {
+            match send_choice(k, p, m, b) {
+                Some(v) => println!("CHOICE {k}: {v}"),
+                None => println!("CHOICE {k}: (nothing - the engine decides)"),
+            }
+        }
+        // The picker's rows, in the order the capsule shows them: automatic first,
+        // then default, then the agreed models, the keyless chain, the provider models.
+        for row in fixed_model_rows().into_iter().chain(provider_models()) {
+            println!("PICK {} | {} | kind={} provider={}", row.label, row.sub, row.kind, row.provider);
+        }
+        // The card's line, for every state the engine can report, built from the engine's
+        // own numbers rather than from its English note.
+        for (name, v) in [
+            ("preparing", serde_json::json!({"state":"preparing","display":"Qwen3 1.7B","progress":{"received":220200960,"total":1107296256}})),
+            ("absent", serde_json::json!({"state":"absent","display":"Qwen3 1.7B","weights_bytes":1107296256,"weights_present":false})),
+            ("stopped", serde_json::json!({"state":"stopped","display":"Qwen3 1.7B","weights_bytes":396361728,"weights_present":true})),
+            ("ready", serde_json::json!({"state":"ready","display":"Qwen3 0.6B"})),
+            ("failed", serde_json::json!({"state":"failed","display":"Qwen3 1.7B","error":"HTTP 404 from the mirror"})),
+        ] {
+            println!("LOCAL [{name}] {}", local_said(Some(&v)));
+        }
+        if let Some(why) = storage_failed {
+            eprintln!("STORAGE FAILED: {why}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+    // The voice path, driven from a file instead of the microphone: the same POST to the
+    // same route, the same branches, asserted in the output. Everything except the
+    // driver call is proven here, and the driver call is proven by a real press.
+    #[cfg(feature = "frames")]
+    if let Ok(path) = std::env::var("PROTO_VOICE_TEST") {
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(e) => {
+                println!("VOICE error: cannot read {path}: {e}");
+                std::process::exit(2);
+            }
+        };
+        println!("VOICE wav: {} bytes from {}", bytes.len(), path);
+        let body = serde_json::json!({ "audio_b64": b64(&bytes), "language": voice_lang_effective() });
+        match http_with_timeout("POST", "/v1/audio/transcribe", Some(&body), HTTP_MODEL_TIMEOUT_SECONDS) {
+            Ok((200, v)) => {
+                let text = v.as_ref().and_then(|x| x.get("text")).and_then(|x| x.as_str())
+                    .unwrap_or("").trim().to_string();
+                if text.is_empty() {
+                    println!("VOICE refuse: {}", voice_refusal(200, ""));
+                } else {
+                    println!("VOICE text: {text}");
+                }
+            }
+            Ok((code, v)) => {
+                let msg = v.as_ref().and_then(|x| x.get("error"))
+                    .and_then(|e| e.get("message")).and_then(|x| x.as_str())
+                    .or_else(|| v.as_ref().and_then(|x| x.get("message")).and_then(|x| x.as_str()))
+                    .unwrap_or("").to_string();
+                println!("VOICE refuse: {}", voice_refusal(code as u32, &msg));
+            }
+            // Not a refusal, a failure to ask: the engine was not there. It is printed
+            // differently so a check can tell "the voice path answered" from "nothing
+            // was listening" - the second one passed a check for months.
+            Err(e) => println!("VOICE error: cannot reach the engine: {e}"),
+        }
+        return Ok(());
+    }
+    let ui = AppWindow::new()?;
+    apply_prefs(&ui);
+    // The picture he chose last time, if there is one. Nothing is drawn when there is not.
+    if let Some(avatar) = saved_avatar() {
+        ui.set_avatar(avatar);
+    }
+    if let Ok(img) = slint::Image::load_from_path(std::path::Path::new("/tmp/bg-ref.png")) {
+        ui.set_bg(img);
+    }
+    let rows: std::rc::Rc<slint::VecModel<Msg>> = std::rc::Rc::new(slint::VecModel::default());
+    ui.set_messages(rows.clone().into());
+    // The conversation as it was left. A chat that vanishes when the window closes is broken,
+    // and every application he compares us against keeps its history. The file is read, never
+    // rewritten: a line that will not parse is skipped and reported in the log, not the chat.
+    let msg_id = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    {
+        let (saved, bad) = load_chat();
+        for v in &saved {
+            rows.push(msg_from_saved(v));
+        }
+        if !saved.is_empty() {
+            println!("chat: {} message(s) restored from {}", saved.len(), chat_log_path().display());
+        }
+        if bad > 0 {
+            eprintln!("chat: {bad} line(s) in {} could not be read and were skipped; the file is untouched",
+                      chat_log_path().display());
+        }
+        let next = saved.iter().filter_map(|m| m.get("id").and_then(|x| x.as_u64())).max().unwrap_or(0) + 1;
+        msg_id.store(next, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    // ---- the history column ------------------------------------------------------------
+    // Every conversation on disk, newest first, and the four things a person does to the
+    // list: open one, start one, remove one (asked first), and search it. The column reads
+    // the same files the chat writes, so what is on the list is what is on the disk.
+    conv_ensure();
+    {
+        let files = std::rc::Rc::new(std::cell::RefCell::new(conv_scan()));
+        let sel = std::rc::Rc::new(std::cell::RefCell::new(conv_current().unwrap_or_default()));
+        let ask = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+        let query = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+        // One place that draws the list, so no handler can leave the column half updated.
+        let draw: std::rc::Rc<dyn Fn(&AppWindow)> = {
+            let files = files.clone();
+            let sel = sel.clone();
+            let ask = ask.clone();
+            let query = query.clone();
+            std::rc::Rc::new(move |ui: &AppWindow| {
+                let en = ui.get_lang().as_str() == "en";
+                let rows_ = conv_rows(&files.borrow(), &sel.borrow(), &ask.borrow(), &query.borrow(), en);
+                ui.set_conv_count(format!("{}", files.borrow().len()).into());
+                ui.set_conv_sel(sel.borrow().clone().into());
+                ui.set_convs(slint::ModelRc::new(slint::VecModel::from(rows_)));
+            })
+        };
+        let ui_weak = ui.as_weak();
+        draw(&ui);
+
+        // Opening one: the transcript becomes that conversation's own messages, read from
+        // its file through the same reader the single log used. The message numbers carry on
+        // from the highest one in the file, so a new line cannot collide with a restored one.
+        {
+            let draw = draw.clone();
+            let sel = sel.clone();
+            let ask = ask.clone();
+            let rows = rows.clone();
+            let msg_id = msg_id.clone();
+            let ui_weak = ui_weak.clone();
+            ui.on_conv_pick(move |id: slint::SharedString| {
+                let id = id.to_string();
+                if id.is_empty() {
+                    return;
+                }
+                conv_set_current(&id);
+                *sel.borrow_mut() = id.clone();
+                ask.borrow_mut().clear();
+                let path = conversations_dir().join(format!("{id}.jsonl"));
+                let (saved, bad) = load_chat_at(&path);
+                if bad > 0 {
+                    eprintln!("chat: {bad} line(s) in {} could not be read and were skipped; the file is untouched", path.display());
+                }
+                let next = saved.iter().filter_map(|m| m.get("id").and_then(|x| x.as_u64())).max().unwrap_or(0) + 1;
+                msg_id.store(next, std::sync::atomic::Ordering::Relaxed);
+                rows.set_vec(saved.iter().map(msg_from_saved).collect::<Vec<Msg>>());
+                if let Some(ui) = ui_weak.upgrade() {
+                    draw(&ui);
+                }
+            });
+        }
+        // A new conversation: a file with nothing in it but its name, which is what makes it
+        // appear in the list before the first word is typed.
+        {
+            let draw = draw.clone();
+            let sel = sel.clone();
+            let files = files.clone();
+            let rows = rows.clone();
+            let msg_id = msg_id.clone();
+            let ui_weak = ui_weak.clone();
+            ui.on_conv_new(move || {
+                let id = conv_new_id();
+                let dir = conversations_dir();
+                let _ = std::fs::create_dir_all(&dir);
+                let line = serde_json::json!({"t": "title", "text": "محادثة جديدة"});
+                let _ = std::fs::write(dir.join(format!("{id}.jsonl")), format!("{line}\n"));
+                conv_set_current(&id);
+                *sel.borrow_mut() = id;
+                msg_id.store(1, std::sync::atomic::Ordering::Relaxed);
+                rows.set_vec(Vec::new());
+                *files.borrow_mut() = conv_scan();
+                if let Some(ui) = ui_weak.upgrade() {
+                    draw(&ui);
+                }
+            });
+        }
+        // Asking, and only asking: the row turns into the question and nothing is touched.
+        {
+            let draw = draw.clone();
+            let ask = ask.clone();
+            let ui_weak = ui_weak.clone();
+            ui.on_conv_ask(move |id: slint::SharedString| {
+                eprintln!("CONV ask pressed: {:?}", id.as_str());
+                *ask.borrow_mut() = id.to_string();
+                if let Some(ui) = ui_weak.upgrade() {
+                    draw(&ui);
+                }
+            });
+        }
+        {
+            let draw = draw.clone();
+            let ask = ask.clone();
+            let ui_weak = ui_weak.clone();
+            ui.on_conv_cancel(move || {
+                ask.borrow_mut().clear();
+                if let Some(ui) = ui_weak.upgrade() {
+                    draw(&ui);
+                }
+            });
+        }
+        // The answer to that question. Removing a conversation removes its file; the window
+        // then opens the newest one left, or an empty page when there is none.
+        {
+            let draw = draw.clone();
+            let sel = sel.clone();
+            let ask = ask.clone();
+            let files = files.clone();
+            let rows = rows.clone();
+            let msg_id = msg_id.clone();
+            let ui_weak = ui_weak.clone();
+            ui.on_conv_delete(move |id: slint::SharedString| {
+                let id = id.to_string();
+                if id.is_empty() {
+                    return;
+                }
+                let path = conversations_dir().join(format!("{id}.jsonl"));
+                if let Err(e) = std::fs::remove_file(&path) {
+                    eprintln!("chat: could not remove {}: {e}", path.display());
+                }
+                ask.borrow_mut().clear();
+                *files.borrow_mut() = conv_scan();
+                let was = sel.borrow().clone() == id;
+                if was {
+                    match files.borrow().first() {
+                        Some(first) => {
+                            let next_id = first.id.clone();
+                            conv_set_current(&next_id);
+                            *sel.borrow_mut() = next_id.clone();
+                            let (saved, _bad) =
+                                load_chat_at(&conversations_dir().join(format!("{next_id}.jsonl")));
+                            let next = saved.iter().filter_map(|m| m.get("id").and_then(|x| x.as_u64())).max().unwrap_or(0) + 1;
+                            msg_id.store(next, std::sync::atomic::Ordering::Relaxed);
+                            rows.set_vec(saved.iter().map(msg_from_saved).collect::<Vec<Msg>>());
+                        }
+                        None => {
+                            sel.borrow_mut().clear();
+                            rows.set_vec(Vec::new());
+                        }
+                    }
+                }
+                if let Some(ui) = ui_weak.upgrade() {
+                    draw(&ui);
+                }
+            });
+        }
+        {
+            let draw = draw.clone();
+            let query = query.clone();
+            let ui_weak = ui_weak.clone();
+            ui.on_conv_filter(move |q: slint::SharedString| {
+                *query.borrow_mut() = q.to_string();
+                if let Some(ui) = ui_weak.upgrade() {
+                    draw(&ui);
+                }
+            });
+        }
+        {
+            let draw = draw.clone();
+            let ui_weak = ui_weak.clone();
+            ui.on_conv_toggle(move || {
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_conv_open(!ui.get_conv_open());
+                    draw(&ui);
+                }
+            });
+        }
+        // Renaming: the row becomes a field, and what is typed is appended to the
+        // conversation's file as a title line. The messages above it are untouched, and the
+        // last title line wins, so a rename never rewrites a byte of the conversation.
+        {
+            let files = files.clone();
+            let sel = sel.clone();
+            let ui_weak = ui_weak.clone();
+            ui.on_conv_rename_begin(move |id: slint::SharedString| {
+                let id = id.to_string();
+                let title = files
+                    .borrow()
+                    .iter()
+                    .find(|f| f.id == id)
+                    .map(|f| f.title.clone())
+                    .unwrap_or_default();
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_conv_renaming(id.into());
+                    ui.set_conv_rename_draft(title.into());
+                }
+            });
+        }
+        {
+            let draw = draw.clone();
+            let files = files.clone();
+            let sel = sel.clone();
+            let ui_weak = ui_weak.clone();
+            ui.on_conv_rename_done(move |draft: slint::SharedString| {
+                let name = draft.trim().to_string();
+                let Some(ui) = ui_weak.upgrade() else { return };
+                let id = ui.get_conv_renaming().to_string();
+                if !id.is_empty() && !name.is_empty() {
+                    let path = conversations_dir().join(format!("{id}.jsonl"));
+                    let line = serde_json::json!({"t": "title", "text": name});
+                    let mut add = String::new();
+                    // A file that does not end in a newline would have its last message
+                    // glued to this line, so the separator is checked rather than assumed.
+                    if let Ok(raw) = std::fs::read_to_string(&path) {
+                        if !raw.is_empty() && !raw.ends_with('\n') {
+                            add.push('\n');
+                        }
+                    }
+                    add.push_str(&line.to_string());
+                    add.push('\n');
+                    if let Err(e) = std::fs::OpenOptions::new().append(true).create(true).open(&path)
+                        .and_then(|mut f| std::io::Write::write_all(&mut f, add.as_bytes()))
+                    {
+                        eprintln!("chat: could not rename {}: {e}", path.display());
+                    }
+                    *files.borrow_mut() = conv_scan();
+                }
+                ui.set_conv_renaming("".into());
+                ui.set_conv_rename_draft("".into());
+                draw(&ui);
+            });
+        }
+        {
+            let ui_weak = ui_weak.clone();
+            ui.on_conv_rename_cancel(move || {
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_conv_renaming("".into());
+                    ui.set_conv_rename_draft("".into());
+                }
+            });
+        }
+    }
+    // The screenshot step can put a few real messages in the transcript, through the same
+    // fill the send path uses, so a frame of an attachment is a frame of the row the app
+    // really draws and not of a shape drawn for the picture. One line to stdout says the
+    // fixture was used and what it carried.
+    //
+    // Behind the `frames` feature, which is off by default: the code below is not compiled
+    // into a release build at all, so the shipped app cannot be made to inject messages by
+    // setting a variable, whatever its value. The frame build asks for it by name.
+    #[cfg(feature = "frames")]
+    {
+        if let Some((path, loaded)) = chat_fixture() {
+            match loaded {
+                Ok(v) => {
+                    let n = seed_chat(&rows, &v);
+                    println!("chat fixture: {n} message(s) from {path}");
+                }
+                Err(why) => println!("chat fixture: {path} could not be used: {why}"),
+            }
+        }
+    }
+
+    // The menu: the two fixed entries, then every model the person's own providers
+    // list. Nothing here is invented; an empty provider list leaves the two entries.
+    {
+        let rows_model: std::rc::Rc<slint::VecModel<ModelRow>> = std::rc::Rc::new(slint::VecModel::default());
+        ui.set_model_rows(rows_model.clone().into());
+        let rows = fixed_model_rows();
+        // The provider list is an engine call: it loads on a thread of its own while
+        // the two fixed entries are already on screen.
+        rows_model.set_vec(rows);
+        let ui_weak = ui.as_weak();
+        off(ui_weak, provider_models, |ui, more| {
+            // The chat and the arena offer what is ticked on the keys page. The keys page
+            // itself never hides an unticked model, or there would be no way to tick it back.
+            let more: Vec<ModelRow> = more.into_iter().filter(|r| r.ticked).collect();
+            if let Some(vm) = ui.get_model_rows().as_any().downcast_ref::<slint::VecModel<ModelRow>>() {
+                for row in more {
+                    vm.push(row);
+                }
+                // A stored pick can outlive the thing it pointed at: a provider removed, a
+                // tier renamed. Showing a row that is not in the list is the one outcome
+                // worse than forgetting, so the pick falls back to automatic and says so
+                // once, here, rather than silently.
+                let kind = ui.get_chosen_kind().to_string();
+                if kind != "auto" {
+                    let model = ui.get_chosen_model().to_string();
+                    let mut rows: Vec<ModelRow> = Vec::new();
+                    for i in 0..vm.row_count() {
+                        if let Some(row) = vm.row_data(i) {
+                            rows.push(row);
+                        }
+                    }
+                    match resolve_pick(&kind, &model, &rows) {
+                        Some(label) => ui.set_chosen_label(label.into()),
+                        None => {
+                            eprintln!(
+                                "PICK fallback: the stored pick ({kind}, model {model:?}) is not in the list; opening on automatic"
+                            );
+                            ui.set_chosen_label(tr("تلقائي", "Automatic").into());
+                            ui.set_chosen_provider("".into());
+                            ui.set_chosen_model("".into());
+                            ui.set_chosen_base("".into());
+                            ui.set_chosen_kind("auto".into());
+                            save_pick("", "", "", "auto");
+                        }
+                    }
+                }
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_pick_model(move |label: slint::SharedString, provider: slint::SharedString,
+                         model: slint::SharedString, base: slint::SharedString, kind: slint::SharedString| {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_chosen_label(label);
+                // Written down before the values are handed to the window, so the row
+                // identity is saved whole.
+                save_pick(&provider, &model, &base, &kind);
+                ui.set_chosen_provider(provider);
+                ui.set_chosen_model(model);
+                ui.set_chosen_base(base);
+                ui.set_chosen_kind(kind);
+            }
+        });
+    }
+
+    // ---- the controls under a message, and the one under the whole conversation ----
+    //
+    // Copy takes the words as they are. Retry and edit work on the row's own position: the
+    // question is the nearest of the person's messages at or above that row, and everything
+    // from the question onward is removed before it is asked again. That is what makes the
+    // answer replace the old one instead of piling a second one under it.
+    let note_timer = std::rc::Rc::new(slint::Timer::default());
+    // The last thing the note line said, so pressing it for the path can give it back.
+    let last_note: std::rc::Rc<std::cell::RefCell<String>> =
+        std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+
+    // Pressing the line that names the exported file puts its whole path on the clipboard,
+    // then gives the sentence back: the path is what a person pastes into a mail or a file
+    // dialog, and the sentence is what tells them what happened.
+    {
+        let ui_weak = ui.as_weak();
+        let note_timer = note_timer.clone();
+        let last_note = last_note.clone();
+        ui.on_copy_path(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let path = ui.get_export_path().to_string();
+            if path.is_empty() {
+                return;
+            }
+            let said = if clip::copy(&path) {
+                trf("اتنسخ المسار الكامل".to_string(), "copied the full path".to_string())
+            } else {
+                trf("مش قادر أوصل للـ clipboard".to_string(), "could not reach the clipboard".to_string())
+            };
+            ui.set_copy_note(said.into());
+            let ui_next = ui.as_weak();
+            let last_note = last_note.clone();
+            note_timer.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(1500), move || {
+                if let Some(ui) = ui_next.upgrade() {
+                    let back = last_note.borrow().clone();
+                    ui.set_copy_note(back.into());
+                }
+            });
+        });
+    }
+
+    {
+        let ui_weak = ui.as_weak();
+        let note_timer = note_timer.clone();
+        ui.on_msg_copy(move |text: slint::SharedString| {
+            let said = if clip::copy(&text.to_string()) {
+                trf("اتنسخ".to_string(), "copied".to_string())
+            } else {
+                trf("مش قادر أوصل للـ clipboard".to_string(), "could not reach the clipboard".to_string())
+            };
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_copy_note(said.into());
+            }
+            let ui_next = ui_weak.clone();
+            note_timer.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(1400), move || {
+                if let Some(ui) = ui_next.upgrade() {
+                    ui.set_copy_note("".into());
+                }
+            });
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let note_timer = note_timer.clone();
+        // ---- the export: the conversation as one file, for when it has to leave the app ----
+        //
+        // One HTML file, opened by any browser with no Continuum on the machine: the words in
+        // order, the pictures inline as base64 so nothing depends on a folder staying where it
+        // was, then the line that counts them. A picture that cannot be read is named inside
+        // the file, because a file that silently loses three images is worse than one that
+        // says which three.
+        {
+            let ui_weak = ui.as_weak();
+            let note_timer = note_timer.clone();
+            ui.on_share_all(move || {
+                let Some(ui) = ui_weak.upgrade() else { return };
+                let rows = ui.get_messages();
+                let Some(vm) = rows.as_any().downcast_ref::<slint::VecModel<Msg>>() else { return };
+                let said = match export_conversation(&vm) {
+                    Ok((path, n, miss)) => {
+                        // The folder as a word, the file in full. U+2068/U+2069 isolate the
+                        // Latin file name so it cannot reorder against the Arabic around it -
+                        // without them the colon and the name swap places when the line is read.
+                        let folder = if path.parent().map(|d| d.ends_with("Documents")).unwrap_or(false) {
+                            trf("المستندات".to_string(), "Documents".to_string())
+                        } else {
+                            trf("مجلد الملفات المؤقتة".to_string(), "the temporary folder".to_string())
+                        };
+                        let name = path.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+                        ui.set_export_path(path.to_string_lossy().to_string().into());
+                        if miss == 0 && n == 0 {
+                            trf(format!("اتحفظت في {folder}: \u{2068}{name}\u{2069}"),
+                                format!("saved in {folder}: \u{2068}{name}\u{2069}"))
+                        } else if miss == 0 {
+                            trf(format!("اتحفظت في {folder} ({n} صورة): \u{2068}{name}\u{2069}"),
+                                format!("saved in {folder} ({n} images): \u{2068}{name}\u{2069}"))
+                        } else {
+                            trf(format!("اتحفظت في {folder} · {miss} من {n} صورة ناقصة: \u{2068}{name}\u{2069}"),
+                                format!("saved in {folder} · {miss} of {n} images missing: \u{2068}{name}\u{2069}"))
+                        }
+                    }
+                    Err(_) => trf("مش قادر أكتب الملف.".to_string(), "could not write the file.".to_string()),
+                };
+                *last_note.borrow_mut() = said.clone();
+                ui.set_copy_note(said.into());
+                let ui_next = ui.as_weak();
+                note_timer.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(2600), move || {
+                    if let Some(ui) = ui_next.upgrade() {
+                        ui.set_copy_note("".into());
+                    }
+                });
+            });
+        }
+
+        ui.on_copy_all(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let rows = ui.get_messages();
+            let Some(vm) = rows.as_any().downcast_ref::<slint::VecModel<Msg>>() else { return };
+            let mut out = String::new();
+            for i in 0..vm.row_count() {
+                let Some(r) = vm.row_data(i) else { continue };
+                if !out.is_empty() {
+                    out.push_str("\n\n");
+                }
+                out.push_str(&r.text);
+            }
+            let said = if out.is_empty() {
+                trf("مفيش كلام في المحادثة.".to_string(), "the conversation is empty.".to_string())
+            } else if clip::copy(&out) {
+                trf(format!("اتنسخت المحادثة ({} رسالة)", vm.row_count()),
+                    format!("copied the conversation ({} messages)", vm.row_count()))
+            } else {
+                trf("مش قادر أوصل للـ clipboard".to_string(), "could not reach the clipboard".to_string())
+            };
+            ui.set_copy_note(said.into());
+            let ui_next = ui.as_weak();
+            note_timer.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(1800), move || {
+                if let Some(ui) = ui_next.upgrade() {
+                    ui.set_copy_note("".into());
+                }
+            });
+        });
+    }
+    // The question a row belongs to: the nearest of the person's messages at or above it.
+    fn question_at(vm: &slint::VecModel<Msg>, seq: i32) -> Option<(i32, String)> {
+        let n = vm.row_count() as i32;
+        let start = seq.min(n - 1);
+        for i in (0..=start).rev() {
+            if let Some(r) = vm.row_data(i as usize) {
+                if r.mine {
+                    return Some((i, r.text.to_string()));
+                }
+            }
+        }
+        None
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_msg_retry(move |seq: i32| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let rows = ui.get_messages();
+            let Some(vm) = rows.as_any().downcast_ref::<slint::VecModel<Msg>>() else { return };
+            let Some((at, question)) = question_at(vm, seq) else {
+                ui.set_copy_note(trf("مفيش سؤال تحت الرسالة دي.".to_string(),
+                                     "there is no question above this reply.".to_string()).into());
+                return;
+            };
+            // Everything from the question onward goes: the question is asked again, so the
+            // answer that follows it is the new one and not a second one under the old.
+            while vm.row_count() as i32 > at {
+                vm.remove((vm.row_count() - 1) as usize);
+            }
+            ui.set_copy_note(trf("بسأل تاني…".to_string(), "asking again…".to_string()).into());
+            ui.invoke_send(question.into());
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_msg_edit(move |seq: i32| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let rows = ui.get_messages();
+            let Some(vm) = rows.as_any().downcast_ref::<slint::VecModel<Msg>>() else { return };
+            let Some((at, question)) = question_at(vm, seq) else { return };
+            while vm.row_count() as i32 > at {
+                vm.remove((vm.row_count() - 1) as usize);
+            }
+            // The words go back into the field with the cursor's place, and the question is
+            // gone from the transcript: pressing send writes it again, edited. Nothing is
+            // sent until the person presses send.
+            ui.set_draft(question.into());
+            ui.set_copy_note(trf("عدّل كلامك واضغط إرسال.".to_string(),
+                                 "edit the words, then press send.".to_string()).into());
+        });
+    }
+
+    let (tx, rx) = mpsc::channel::<(String, String, u32, String, String, bool)>();
+    let ui_weak = ui.as_weak();
+    // The files waiting for the next message. They live on the UI thread; the dialog
+    // and the network run off it, and come back through invoke_from_event_loop.
+    let files: std::rc::Rc<std::cell::RefCell<Vec<Att>>> =
+        std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let files_for_send = files.clone();
+    let rows_for_send = rows.clone();
+    let msg_id_send = msg_id.clone();
+    let last_sent = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let last_sent_for_reply = last_sent.clone();
+    ui.on_send(move |text: slint::SharedString| {
+        let t = text.to_string();
+        if t.trim().is_empty() {
+            return;
+        }
+        let going: Vec<Att> = files_for_send.borrow_mut().drain(..).collect();
+        // The files go into the message as well as to the engine. Before this, they were
+        // sent and then forgotten: the model received the picture and the transcript drew
+        // the words alone, which is why an attached photo looked like it never arrived.
+        let pics = pics_of(&going);
+        let id = msg_id_send.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        last_sent.store(id, std::sync::atomic::Ordering::Relaxed);
+        append_chat(&serde_json::json!({
+            "id": id, "mine": true, "text": redact(&t),
+            "files": going.iter().map(|a| serde_json::json!({
+                "name": redact(&a.name), "kind": a.kind, "path": redact(&a.path),
+            })).collect::<Vec<_>>(),
+        }));
+        rows_for_send.push(Msg { mine: true, text: t.clone().into(), model: "".into(), tokens: 0, note: "".into(),
+                                 image: "".into(), picture: slint::Image::default(),
+                                 blocks: rows_of(&t),
+                                 pics: std::rc::Rc::new(slint::VecModel::from(pics)).into() });
+        if let Some(ui) = ui_weak.upgrade() {
+            // One line, in the answer's own place: the bottom of the screen keeps
+            // its room for the other screens' notes.
+            ui.set_pending(tr("ببعت للمحرّك…", "Sending to the engine…").into());
+        }
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_chips(std::rc::Rc::new(slint::VecModel::from(Vec::<Chip>::new())).into());
+            ui.set_attach_note("".into());
+        }
+        // Read on the UI thread, at the moment of the press.
+        let chosen_for_send: Option<serde_json::Value> = {
+            let (kind, provider, model, base) = match ui_weak.upgrade() {
+                Some(ui) => (ui.get_chosen_kind().to_string(), ui.get_chosen_provider().to_string(),
+                             ui.get_chosen_model().to_string(), ui.get_chosen_base().to_string()),
+                None => (String::new(), String::new(), String::new(), String::new()),
+            };
+            send_choice(&kind, &provider, &model, &base)
+        };
+        let tx = tx.clone();
+        let ui_for_status = ui_weak.clone();
+        std::thread::spawn(move || {
+            // No silent waiting: every provider the chain tries is named on the
+            // status line while it is being tried, in the person's own language.
+            let say = move |line: &str| {
+                let line = line.to_string();
+                let ui_weak = ui_for_status.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_weak.upgrade() {
+                        ui.set_pending(line.clone().into());
+                    }
+                });
+            };
+            // The picker's choice is the person's, and it goes with the message. It used
+            // to be read into properties and then dropped: every message went out on the
+            // engine's automatic choice no matter what the capsule said.
+            let chosen = chosen_for_send.clone();
+            let out = ask_engine_with(&t, chosen.as_ref(), &going, Some(&say));
+            let _ = tx.send(out);
+        });
+    });
+
+    // One place a file is taken in, whatever brought it: the dialog or a drop. The rules
+    // are the engine's, and a file that breaks one is refused here with the reason on
+    // the line above the input, before anything is sent.
+    let take_file = {
+        let files = files.clone();
+        move |ui_weak: slint::Weak<AppWindow>, path: String| {
+            let mut note = String::new();
+            {
+                let mut held = files.borrow_mut();
+                match att_of(&path) {
+                    None => note = trf(format!("مش قادر أقرأ الملف: {path}"),
+                                       format!("cannot read the file: {path}")),
+                    Some(a) if held.iter().any(|x| x.path == a.path) =>
+                        note = trf(format!("{} مرفق بالفعل", a.name), format!("{} is already attached", a.name)),
+                    Some(_) if held.len() >= MAX_ATT =>
+                        note = trf(format!("الحد {} ملف — شيل واحد الأول", MAX_ATT),
+                                   format!("{} files is the limit — remove one first", MAX_ATT)),
+                    Some(a) => {
+                        let total: u64 = held.iter().map(|x| x.size).sum::<u64>() + a.size;
+                        if total > MAX_ATT_BYTES {
+                            note = trf(format!("المرفقات {} — الحد ٨ ميجا", human_size(total)),
+                                       format!("attachments are {} — the limit is 8 MB", human_size(total)));
+                        } else {
+                            held.push(a);
+                        }
+                    }
+                }
+            }
+            if let Some(ui) = ui_weak.upgrade() {
+                let chips: Vec<Chip> = files.borrow_mut().iter().map(|a| Chip {
+                    name: a.name.clone().into(),
+                    size: human_size(a.size).into(),
+                }).collect();
+                ui.set_chips(std::rc::Rc::new(slint::VecModel::from(chips)).into());
+                ui.set_attach_note(note.into());
+            }
+        }
+    };
+
+    // The dialog runs on its own thread - a blocking native dialog on the UI thread
+    // would freeze the window it belongs to - and sends back only the path. The file is
+    // taken here, on the thread that owns the list: the list is not Send, and it should
+    // not be. A timer drains what arrived without blocking anything.
+    let pick_timer = slint::Timer::default();
+    {
+        let ui_weak = ui.as_weak();
+        let take_file = take_file.clone();
+        let (path_tx, path_rx) = std::sync::mpsc::channel::<String>();
+        ui.on_attach_pick(move || {
+            let tx = path_tx.clone();
+            std::thread::spawn(move || {
+                let picked = rfd::FileDialog::new()
+                    .set_title(tr("اختار ملف", "Choose a file"))
+                    .pick_file()
+                    .map(|p| p.to_string_lossy().to_string());
+                if let Some(path) = picked {
+                    let _ = tx.send(path);
+                }
+            });
+        });
+        // Slint 1.19's Timer::start takes the mode first: this one repeats until the
+        // window closes, which is what a drain of arrived paths wants.
+        pick_timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(120), move || {
+            while let Ok(path) = path_rx.try_recv() {
+                take_file(ui_weak.clone(), path);
+            }
+        });
+    }
+    {
+        // A file dropped on the window takes the same road. The payload is opaque in
+        // Slint code, so it is read here, in Rust, where the paths are.
+        let ui_weak = ui.as_weak();
+        let take_file = take_file.clone();
+        ui.on_drop_files(move |data: slint::DataTransfer| {
+            if let Ok(paths) = data.file_paths() {
+                for p in paths {
+                    take_file(ui_weak.clone(), p.to_string_lossy().to_string());
+                }
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let files = files.clone();
+        ui.on_chip_remove(move |index: i32| {
+            {
+                let mut held = files.borrow_mut();
+                if index >= 0 && (index as usize) < held.len() {
+                    held.remove(index as usize);
+                }
+            }
+            if let Some(ui) = ui_weak.upgrade() {
+                let chips: Vec<Chip> = files.borrow_mut().iter().map(|a| Chip {
+                    name: a.name.clone().into(),
+                    size: human_size(a.size).into(),
+                }).collect();
+                ui.set_chips(std::rc::Rc::new(slint::VecModel::from(chips)).into());
+                ui.set_attach_note("".into());
+            }
+        });
+    }
+
+    // the worker's answer lands on the UI thread; nothing touches the model off it
+    let ui_weak = ui.as_weak();
+    let msg_id_reply = msg_id.clone();
+    let last_sent_reply = last_sent_for_reply.clone();
+    std::thread::spawn(move || {
+        while let Ok((text, model, tokens, image, aside, failed)) = rx.recv() {
+            let ui_weak = ui_weak.clone();
+            let msg_id_reply = msg_id_reply.clone();
+            let last_sent_reply = last_sent_reply.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = ui_weak.upgrade() {
+                    // A send that never reached the engine is not an answer. It goes on the
+                    // note line above the input, where a failure belongs, and the transcript
+                    // keeps what he typed and nothing dressed up as a reply.
+                    if failed {
+                        ui.set_attach_note(text.into());
+                        ui.set_status("".into());
+                        ui.set_pending("".into());
+                        return;
+                    }
+                    let rows = ui.get_messages();
+                    // A row with no words, no file and no note is not a message: it draws as
+                    // an empty bubble, which is the grey bar with a dot in it that he sent
+                    // photographs of. The engine should not emit one; until the source is
+                    // traced, the transcript does not draw one either.
+                    let blank = text.trim().is_empty() && image.is_empty() && aside.trim().is_empty();
+                    if let Some(vm) = rows.as_any().downcast_ref::<slint::VecModel<Msg>>() {
+                        if blank {
+                            return;
+                        }
+                        let reply_id = msg_id_reply.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        append_chat(&serde_json::json!({
+                            "id": reply_id, "mine": false, "text": redact(&text),
+                            "model": model, "tokens": tokens,
+                        }));
+                        vm.push(Msg {
+                            mine: false,
+                            text: text.clone().into(),
+                            model: model.clone().into(),
+                            tokens: tokens as i32,
+                            image: image.clone().into(),
+                            picture: if image.is_empty() {
+                                slint::Image::default()
+                            } else {
+                                slint::Image::load_from_path(std::path::Path::new(&image))
+                                    .unwrap_or_default()
+                            },
+                            blocks: rows_of(&text),
+                            note: "".into(),
+                            pics: std::rc::Rc::new(slint::VecModel::from(Vec::<Pic>::new())).into(),
+                        });
+                        // The line belongs under the person's own message: it is their
+                        // file that was left out, and it has to stay with the words it
+                        // came with rather than with the answer.
+                        if !aside.is_empty() {
+                            // The set-aside line rides on the message it belongs to, in the
+                            // file as it does in memory, so scrolling back tomorrow still
+                            // shows which file was refused and why.
+                            append_chat(&serde_json::json!({
+                                "id": last_sent_reply.load(std::sync::atomic::Ordering::Relaxed),
+                                "note": redact(&aside),
+                            }));
+                            let count = vm.row_count();
+                            for i in (0..count).rev() {
+                                if let Some(mut row) = vm.row_data(i) {
+                                    if row.mine {
+                                        row.note = aside.clone().into();
+                                        vm.set_row_data(i, row);
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    ui.set_status("".into());
+                    ui.set_pending("".into());
+                }
+            });
+        }
+    });
+
+    // ---- the arena: every number on it comes from the engine ----
+    let cards: std::rc::Rc<slint::VecModel<Card>> = std::rc::Rc::new(slint::VecModel::default());
+    ui.set_cards(cards.clone().into());
+
+    // The run id is shared with the threads that read and write it, so it is a mutex
+    // rather than a cell.
+    let run_id: std::sync::Arc<std::sync::Mutex<String>> =
+        std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    // Every card the last round produced, in the order the engine ran them, so the swap is
+    // a view over a run that exists and not a second run: an answer already given is never
+    // thrown away by looking at the other four.
+    let all_cards: std::sync::Arc<std::sync::Mutex<Vec<Card>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let page: std::sync::Arc<std::sync::atomic::AtomicBool> =
+        std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // Which round this is. The next one starts from a different order, so a position in
+    // the arena carries no signal about which model it is.
+    let round: std::sync::Arc<std::sync::atomic::AtomicUsize> =
+        std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    // The engine has no permission recorded yet. The next press on the same control is the
+    // permission, and it runs the question it was holding: no press on this page is inert.
+    let need_permission: std::sync::Arc<std::sync::atomic::AtomicBool> =
+        std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+    {
+        let ui_weak = ui.as_weak();
+        let run_id = run_id.clone();
+        let ui_weak_run = ui_weak.clone();
+        let run_id_run = run_id.clone();
+        let all_run = all_cards.clone();
+        let page_run = page.clone();
+        let round_run = round.clone();
+        let need_run = need_permission.clone();
+        // The judge's own field: the question goes to the judge alone and its answer comes
+        // back in the judge's column, where it was asked.
+        {
+            let ui_weak = ui.as_weak();
+            ui.on_judge_ask(move |q: slint::SharedString| {
+                let question = q.to_string();
+                if question.trim().is_empty() {
+                    return;
+                }
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_judge_answer(tr("بسأل الحكم…", "asking the judge…").into());
+                }
+                off(ui_weak.clone(), move || ask_judge(&question), move |ui, res| {
+                    match res {
+                        Ok(answer) if !answer.is_empty() => ui.set_judge_answer(answer.into()),
+                        Ok(_) => ui.set_judge_answer(tr("الحكم مردّش بكلام.", "the judge answered with nothing").into()),
+                        Err(why) => ui.set_judge_answer(trf(format!("مش قادر أسأل الحكم: {why}"),
+                                                           format!("cannot ask the judge: {why}")).into()),
+                    }
+                });
+            });
+        }
+        ui.on_arena_run(move |q: slint::SharedString| {
+            let question = q.to_string();
+            if question.trim().is_empty() {
+                return;
+            }
+            start_round(ui_weak_run.clone(), run_id_run.clone(), all_run.clone(), page_run.clone(),
+                        round_run.clone(), need_run.clone(), question);
+        });
+        // The picture beside his name: the system's own picker, the choice copied beside the
+        // prefs so it persists, and the pill keeps what it drew before until he chooses.
+        {
+            let ui_weak = ui.as_weak();
+            let waiting = std::rc::Rc::new(std::cell::Cell::new(false));
+            let beat = std::rc::Rc::new(slint::Timer::default());
+            let waiting_in = waiting.clone();
+            let beat_in = beat.clone();
+            let ui_in = ui_weak.clone();
+            ui.on_avatar_tap(move || {
+                // A second press inside 300 ms is a double press, and a double press is the
+                // chooser. One press opens the picture. The timer is the whole state machine:
+                // no dialog, no second window, and a press that always does something.
+                if waiting_in.replace(true) {
+                    beat_in.stop();
+                    waiting_in.set(false);
+                    // Through the weak handle: the strong one belongs to the window, and a
+                    // closure that captured it would keep the window alive from inside it.
+                    if let Some(ui) = ui_in.upgrade() {
+                        ui.invoke_avatar_pick();
+                    }
+                    return;
+                }
+                let ui_weak = ui_in.clone();
+                let waiting_out = waiting_in.clone();
+                beat_in.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(300), move || {
+                    waiting_out.set(false);
+                    if let Some(ui) = ui_weak.upgrade() {
+                        ui.set_avatar_open(true);
+                    }
+                });
+            });
+        }
+        {
+            let ui_weak = ui.as_weak();
+            ui.on_avatar_pick(move || {
+                let picked = rfd::FileDialog::new()
+                    .set_title(tr("اختار صورة", "Choose a picture"))
+                    .add_filter(tr("صور", "Pictures"), &["png", "jpg", "jpeg", "bmp", "gif", "webp"])
+                    .pick_file()
+                    .map(|p| p.to_string_lossy().to_string());
+                let Some(chosen) = picked else { return };
+                let Some(kept) = keep_avatar(&chosen) else { return };
+                if let Ok(image) = slint::Image::load_from_path(std::path::Path::new(&kept)) {
+                    if let Some(ui) = ui_weak.upgrade() {
+                        ui.set_avatar(image);
+                    }
+                }
+            });
+        }
+        // One model, one question: the card that was pressed answers it.
+        {
+            let ui_weak = ui.as_weak();
+            let all = all_cards.clone();
+            let page = page.clone();
+            ui.on_arena_ask_one(move |index: i32, q: slint::SharedString| {
+                let question = q.to_string();
+                if question.trim().is_empty() {
+                    if let Some(ui) = ui_weak.upgrade() {
+                        ui.set_arena_status(trf("اكتب السؤال في الكبسولة الأول، وبعدها اضغط الكارت.".to_string(),
+                                                "Write the question in the capsule first, then press the card.".to_string()).into());
+                    }
+                    return;
+                }
+                let second = page.load(std::sync::atomic::Ordering::Relaxed);
+                let slot = card_slot(index, second);
+                let name = match all.lock() {
+                    Ok(held) => held.get(slot).map(|c| c.name.to_string()).unwrap_or_default(),
+                    Err(_) => String::new(),
+                };
+                if name.is_empty() {
+                    return;
+                }
+                let all = all.clone();
+                let page = page.clone();
+                off(ui_weak.clone(), move || ask_one(&question, &name), move |ui, res| {
+                    match res {
+                        Ok((output, error)) => {
+                            if let Ok(mut held) = all.lock() {
+                                if let Some(card) = held.get_mut(slot) {
+                                    card.output = output.into();
+                                    card.error = error.into();
+                                    card.meta = tr("سؤال للموديل ده لوحده", "asked on its own").into();
+                                }
+                                let cards = held.clone();
+                                push_page(ui, &cards, page.load(std::sync::atomic::Ordering::Relaxed));
+                            }
+                        }
+                        Err(why) => {
+                            ui.set_arena_status(trf(format!("مش قادر أسأل الموديل ده: {why}"),
+                                                    format!("cannot ask that model: {why}")).into());
+                        }
+                    }
+                });
+            });
+        }
+        // The swap: a view over the run that already exists, so nothing given is lost.
+        {
+            let ui_weak = ui.as_weak();
+            let all = all_cards.clone();
+            let page = page.clone();
+            ui.on_arena_swap(move || {
+                let second = !page.load(std::sync::atomic::Ordering::Relaxed);
+                page.store(second, std::sync::atomic::Ordering::Relaxed);
+                let cards = all.lock().map(|g| g.clone()).unwrap_or_default();
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_arena_page_two(second);
+                    push_page(&ui, &cards, second);
+                }
+            });
+        }
+
+    }
+
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_arena_grant(move |words: slint::SharedString| {
+            let words = words.to_string();
+            off(ui_weak.clone(), move || {
+                let msg = match http("POST", "/v1/permissions/grant", Some(&serde_json::json!({ "words": words }))) {
+                    Ok((200, _)) => tr("المحرّك سجّل الإذن بكلامك. اضغط شغّل الساحة.", "The engine recorded your permission. Press Run arena.").to_string(),
+                    Ok((code, v)) => {
+                        let why = v.as_ref().and_then(|x| x.get("error")).and_then(|e| e.get("message"))
+                            .and_then(|x| x.as_str()).unwrap_or("");
+                        if code == 403 {
+                            tr("المحرّك محتاج الأول كلمة التشغيل التلقائي في المحادثة، وبعدها الجملة دي.", "The engine needs the auto-approval phrase in the chat first, then this sentence.").to_string()
+                        } else if why.is_empty() {
+                            trf(format!("المحرّك رفض ({code})"), format!("the engine refused ({code})"))
+                        } else {
+                            tr("المحرّك رفض الجملة دي، والسبب في التفاصيل", "The engine refused that sentence. The reason is in the details.").to_string()
+                        }
+                    }
+                    Err(e) => { eprintln!("no connection: {e}"); trf("مفيش اتصال بالمحرّك.".to_string(), "No connection to the engine.".to_string()) },
+                };
+                let granted = msg.starts_with("المحرّك سجّل") || msg.starts_with("The engine recorded");
+                (msg, granted)
+            }, |ui, (msg, granted)| {
+                ui.set_arena_status(msg.into());
+                if granted {
+                    ui.set_arena_granted(true);
+                }
+            });
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let run_id = run_id.clone();
+        ui.on_arena_approve(move || {
+            let id = run_id.lock().map(|g| g.clone()).unwrap_or_default();
+            if id.is_empty() {
+                return;
+            }
+            off(ui_weak.clone(), move || approve_run(&id), |ui, (_code, msg)| {
+                ui.set_arena_status(msg.into());
+            });
+        });
+    }
+
+    // ---- the keys: states read from the engine, never guessed here ----
+    let key_rows: std::rc::Rc<slint::VecModel<KeyRow>> = std::rc::Rc::new(slint::VecModel::default());
+    ui.set_keys(key_rows.clone().into());
+    let key_rows: std::rc::Rc<slint::VecModel<KeyRow>> = std::rc::Rc::new(slint::VecModel::default());
+    ui.set_keys(key_rows.clone().into());
+    // A test entry point, behind the `frames` feature: open the keys page on the saved tab, so
+    // the view a person reaches with one click can be photographed without a mouse. Set before
+    // the first load, because that load is what the tab filters.
+    #[cfg(feature = "frames")]
+    if std::env::var("PROTO_KEYS_SAVED").is_ok() {
+        ui.set_keys_saved_only(true);
+    }
+    reload_keys(ui.as_weak());
+    // A list to photograph without an engine: enough providers to overflow the page, so the
+    // scroll can be driven and measured rather than assumed.
+    #[cfg(feature = "frames")]
+    if let Ok(n) = std::env::var("PROTO_KEYS_ROWS") {
+        // After the engine's own reload lands, or the empty answer replaces the fixture.
+        let ui_seed = ui.as_weak();
+        let _ = &ui_seed;
+        if let Ok(n) = n.trim().parse::<usize>() {
+            let rows: Vec<KeyRow> = (1..=n).map(|i| KeyRow {
+                id: format!("provider-{i}").into(),
+                label: format!("Provider {i}").into(),
+                state: "verified".into(),
+                callable: true,
+                // The age words are the point of this fixture: the same two functions the real
+                // rows use, against whatever key_checks.json the harness planted.
+                detail: match last_check(&format!("provider-{i}")) {
+                    Some(ts) => age_words(ts).into(),
+                    None => "".into(),
+                },
+                light: 1,
+                has_mark: false,
+                mark_image: slint::Image::default(),
+                site: "https://example.com/keys".into(),
+                site_label: "example.com".into(),
+                mark: "P".into(),
+                tint: slint::Color::from_rgb_u8(120, 140, 170),
+                fingerprint: "".into(),
+                has_key: true,
+                models_count: 3,
+                models_listed: true,
+            }).collect();
+            let ui_weak = ui.as_weak();
+            slint::Timer::single_shot(std::time::Duration::from_millis(2500), move || {
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_keys(std::rc::Rc::new(slint::VecModel::from(rows)).into());
+                    println!("KEYS ROWS seeded");
+                }
+            });
+        }
+    }
+    // A frame of the popup, which is where a key actually goes. The harness names a provider
+    // and, optionally, a key to store first so the fingerprint and the delete control have
+    // something to draw. The store it writes to is the harness's own: the workflow points
+    // CONTINUUM_KEY_STORE_DIR at a temporary folder, so nothing of the build machine ships and
+    // the fixture key is obviously not a real one.
+    #[cfg(feature = "frames")]
+    if let Ok(named) = std::env::var("PROTO_KEYS_POPUP") {
+        let named = named.trim().to_string();
+        if !named.is_empty() {
+            if let Ok(key) = std::env::var("PROTO_KEYS_KEY") {
+                let key = key.trim().to_string();
+                if !key.is_empty() {
+                    match http("POST", &format!("/v1/providers/{named}/key"),
+                               Some(&serde_json::json!({ "key": key }))) {
+                        Ok((200, _)) => println!("KEYS FIXTURE a key was stored for {named}"),
+                        Ok((code, _)) => println!("KEYS FIXTURE the engine refused the fixture key ({code})"),
+                        Err(e) => println!("KEYS FIXTURE no engine: {e}"),
+                    }
+                }
+            }
+            // A list to photograph without an engine: six models across every band, two of
+            // them stating no size at all, so the unknown bucket and its count are on the frame
+            // rather than in a promise.
+            let seeded = std::env::var("PROTO_KEY_MODELS").is_ok();
+            if seeded {
+                let ui_seed = ui.as_weak();
+                let pid = named.clone();
+                slint::Timer::single_shot(std::time::Duration::from_millis(2700), move || {
+                    if let Some(ui) = ui_seed.upgrade() {
+                        let row = |label: &str, band: i32| ModelRow {
+                            label: label.into(), sub: pid.clone().into(), provider: pid.clone().into(),
+                            model: label.into(), base: "".into(), kind: "provider".into(),
+                            axis: "param".into(), band, ticked: is_ticked(&pid, label),
+                        };
+                        // Six by default; PROTO_KEY_MODELS_FILL makes the list long enough to
+                        // have to scroll, which is how the popup's own scrolling is measured.
+                        let fill = std::env::var("PROTO_KEY_MODELS_FILL").ok()
+                            .and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0);
+                        let mut seed = vec![row("gpt-4o", 4), row("gpt-4o-mini", 4),
+                                        row("llama-3.1-70b", 2), row("mistral-7b-instruct", 0),
+                                        row("gemma-2-27b", 1), row("claude-3-5-sonnet", 4)];
+                        for k in 0..fill {
+                            seed.push(row(&format!("filler-{k}-7b"), 0));
+                        }
+                        if let Ok(mut held) = model_store().lock() {
+                            *held = seed;
+                        }
+                        // A tick written by the harness, so the file, the count and the list can
+                        // be photographed without a mouse: the press itself is a separate proof
+                        // and this does not stand in for it.
+                        if let Ok(target) = std::env::var("PROTO_KEY_TICK") {
+                            if let Some((prov, modl)) = target.split_once('|') {
+                                set_ticked(prov, modl, false);
+                                println!("KEYS TICK unticked {prov}|{modl}");
+                                println!("KEYS TICK file: {}", std::fs::read_to_string(ticks_path()).unwrap_or_default());
+                            }
+                        }
+                        refresh_key_models(&ui);
+                        ui.set_key_models_status(
+                            trf("6 موديل من المزوّد".to_string(), "6 models from the provider".to_string()).into());
+                        println!("KEYS MODELS seeded");
+                    }
+                });
+            }
+            let ui_weak = ui.as_weak();
+            // After the reload lands: the popup reads the store, so it has to open second.
+            slint::Timer::single_shot(std::time::Duration::from_millis(2500), move || {
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.invoke_keys_pop(named.clone().into());
+                    if !seeded {
+                        ui.invoke_keys_models_load(named.clone().into());
+                    }
+                    println!("KEYS POPUP {named}");
+                }
+            });
+        }
+    }
+    // The arena's permission row follows the engine's record, not the shell's memory:
+    // an approval the engine already holds must not be asked for again on a page that
+    // has it, and one it does not hold must not be assumed.
+    {
+        let ui_weak = ui.as_weak();
+        off(ui_weak.clone(), || load_automation().4, |ui, on| { ui.set_arena_granted(on); });
+    }
+    // How many models this install has, beside the word الساحة, read from the engine's own
+    // list on a thread of its own. An empty list leaves the count empty rather than a zero.
+    {
+        let ui_weak = ui.as_weak();
+        off(ui_weak, || contestants(8).len(), |ui, n| {
+            ui.set_arena_count_text(if n == 0 { String::new() } else { digits(&format!("{n}")) }.into());
+        });
+    }
+    // The screenshot step can point the arena page at a recorded run. Off unless the
+    // variable is set, so a real build cannot be affected, and the run it carries goes
+    // through the same fill the live path uses, so the fixture cannot draw a shape the
+    // engine never produces. One line to stdout says the fixture was used and what it
+    // drew, because a frame of a page that silently failed to load would otherwise look
+    // exactly like a frame of a page with nothing in it.
+    #[cfg(feature = "frames")]
+    if let Some((path, loaded)) = arena_fixture() {
+        match loaded {
+            Ok(run) => {
+                let line = apply_arena(&ui, &run);
+                // The count and the swap come from the same run the page was filled from,
+                // so a frame of the fixture shows what a live round shows: the whole set,
+                // the four in front, and the count beside the word.
+                if let Some(vm) = ui.get_cards().as_any().downcast_ref::<slint::VecModel<Card>>() {
+                    let drawn: Vec<Card> = (0..vm.row_count()).filter_map(|i| vm.row_data(i)).collect();
+                    if let Ok(mut held) = all_cards.lock() {
+                        *held = drawn.clone();
+                    }
+                    ui.set_arena_count_text(digits(&format!("{}", drawn.len())).into());
+                    ui.set_arena_has_more(drawn.len() > 4);
+                    push_page(&ui, &drawn, false);
+                }
+                let cards = ui.get_cards().row_count();
+                let verdict = if ui.get_arena_can_approve() { "on" } else { "off" };
+                println!("ARENA FIXTURE {path} cards={cards} verdict={verdict} count={}",
+                         ui.get_arena_count_text());
+                ui.set_arena_status(line.into());
+                // A frame of the round after the swap, which is otherwise a press. Same
+                // fixture, same fill, one step further on.
+                if std::env::var("PROTO_ARENA_VIEW").map(|v| v.trim() == "swap").unwrap_or(false) {
+                    ui.invoke_arena_swap();
+                    println!("ARENA VIEW swap");
+                }
+            }
+            Err(why) => {
+                // A fixture that cannot be read is not a page with nothing on it: it is a
+                // step about to photograph an empty page. The process says so on stderr and
+                // exits non-zero, so the step fails at the load rather than at the frame.
+                eprintln!("{why}");
+                std::process::exit(2);
+            }
+        }
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_keys_filter(move |needle: slint::SharedString| {
+            if let Some(ui) = ui_weak.upgrade() {
+                let shown = filter_keys(&needle.to_lowercase(), ui.get_keys_saved_only());
+                ui.set_keys(std::rc::Rc::new(slint::VecModel::from(shown)).into());
+            }
+        });
+    }
+    {
+        // The models a provider lists, read through the engine with the stored key. The
+        // engine answers a failure as a failure: an empty list plus the reason, and the page
+        // prints the reason rather than "there are no models".
+        let ui_weak = ui.as_weak();
+        ui.on_keys_models_load(move |id: slint::SharedString| {
+            let id = id.to_string();
+            if id.is_empty() {
+                return;
+            }
+            off(ui_weak.clone(), move || {
+                match http("GET", &format!("/v1/providers/{id}/models"), None) {
+                    Ok((200, v)) => {
+                        // Two rows whose rendered label is identical are one row to the person
+                        // reading them, whatever the provider's bytes say. The engine dedupes
+                        // too; this is the guard at the edge where the text is drawn.
+                        let mut seen_labels: std::collections::HashSet<String> = std::collections::HashSet::new();
+                        let models: Vec<ModelRow> = v.as_ref()
+                            .and_then(|x| x.get("models")).and_then(|m| m.as_array())
+                            .map(|rows| rows.iter().filter(|m| {
+                                let label = m.get("id").and_then(|x| x.as_str()).unwrap_or("").trim().to_lowercase();
+                                label.is_empty() || seen_labels.insert(label)
+                            }).filter_map(|m| {
+                                let name = m.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                                if name.is_empty() { return None; }
+                                Some(ModelRow { label: name.clone().into(), sub: "".into(),
+                                                provider: id.clone().into(), model: name.clone().into(),
+                                                base: "".into(), kind: "provider".into(),
+                                                axis: "param".into(), band: param_band(&name),
+                                                ticked: is_ticked(&id, &name) })
+                            }).collect())
+                            .unwrap_or_default();
+                        let error = v.as_ref().and_then(|x| x.get("error"))
+                            .and_then(|x| x.as_str()).unwrap_or("").to_string();
+                        let status = if !models.is_empty() {
+                            trf(format!("{} موديل من المزوّد", models.len()),
+                                format!("{} models from the provider", models.len()))
+                        } else if error == "no_key" {
+                            trf("محتاج مفتاح للمزوّد ده الأول، وبعدها القايمة تتحمّل".to_string(),
+                                "this provider needs a key first, and then its list loads".to_string())
+                        } else if error == "no_api_base" {
+                            trf("المزوّد مالوش عنوان نداء في الكتالوج".to_string(),
+                                "this provider has no call address in the catalogue".to_string())
+                        } else if error.is_empty() {
+                            trf("المزوّد رد بقايمة فاضية".to_string(),
+                                "the provider answered with an empty list".to_string())
+                        } else {
+                            trf(format!("المزوّد مردّش: {error}"), format!("the provider did not answer: {error}"))
+                        };
+                        (models, status)
+                    }
+                    Ok((code, _)) => (Vec::new(),
+                        trf(format!("قايمة الموديلات مردّتش ({code})"), format!("the model list did not answer ({code})"))),
+                    Err(e) => (Vec::new(), no_connection(&e)),
+                }
+            }, |ui, (models, status)| {
+                if let Ok(mut held) = model_store().lock() {
+                    *held = models;
+                }
+                refresh_key_models(&ui);
+                ui.set_key_models_status(status.into());
+            });
+        });
+    }
+    {
+        // Pressing a model row is what makes the app ask for that model: the same stored pick
+        // the chat capsule writes, so the two places cannot disagree about what is chosen.
+        let ui_weak = ui.as_weak();
+        let ui_weak = ui.as_weak();
+        ui.on_keys_band(move |band: i32| {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_key_band(band);
+                refresh_key_models(&ui);
+            }
+        });
+    }
+    {
+        ui.on_card_press(move |x: f32, y: f32| {
+            // Only when the harness asks for it: a shipped build writes nothing.
+            if std::env::var("PROTO_CARD_PRESS").is_ok() {
+                let _ = std::fs::write("/tmp/card-press.txt", format!("{x},{y}\n"));
+                println!("CARD PRESS at {x},{y}");
+            }
+        });
+    }
+    {
+        // One model's tick. The store keeps what the provider said; the tick file keeps what
+        // the person said, and the list is rebuilt from both so the row and the counts move
+        // together.
+        let ui_weak = ui.as_weak();
+        ui.on_key_tick_model(move |provider: slint::SharedString, model: slint::SharedString, on: bool| {
+            set_ticked(&provider, &model, on);
+            if let Some(ui) = ui_weak.upgrade() {
+                refresh_key_models(&ui);
+            }
+        });
+    }
+    {
+        // The master control acts on the list that is on screen, not on every model the
+        // provider ever listed: a filter is a way of working on a subset, and a master that
+        // reached behind it would untick things the person cannot see.
+        let ui_weak = ui.as_weak();
+        ui.on_key_tick_all(move |on: bool| {
+            let (needle, band) = match ui_weak.upgrade() {
+                Some(ui) => (ui.get_key_model_filter().to_lowercase(), ui.get_key_band()),
+                None => return,
+            };
+            for r in filter_models(&needle, band) {
+                set_ticked(&r.provider, &r.model, on);
+            }
+            if let Some(ui) = ui_weak.upgrade() {
+                refresh_key_models(&ui);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_key_pick_model(move |label: slint::SharedString, provider: slint::SharedString,
+                             model: slint::SharedString, base: slint::SharedString| {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_chosen_label(label);
+                save_pick(&provider, &model, &base, "provider");
+                ui.set_chosen_provider(provider);
+                ui.set_chosen_model(model);
+                ui.set_chosen_base(base);
+                ui.set_chosen_kind(slint::SharedString::from("provider"));
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_keys_save(move |id: slint::SharedString, key: slint::SharedString| {
+            let (id, key) = (id.to_string(), key.to_string());
+            // A press that does nothing is worse than a refusal: he pressed Save on his install
+            // and nothing happened, and there was no way to tell whether the key went anywhere.
+            // Each of these says what is missing instead of returning in silence.
+            if id.is_empty() {
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_key_status(trf(
+                        "اختار مزوّد من القايمة الأول، وبعدها احفظ المفتاح.".to_string(),
+                        "Choose a provider from the list first, then save the key.".to_string()).into());
+                }
+                return;
+            }
+            if key.trim().is_empty() {
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_key_status(trf(
+                        "المفتاح فاضي. الصقه في الخانة وبعدها احفظ.".to_string(),
+                        "The key is empty. Paste it into the field, then save.".to_string()).into());
+                }
+                return;
+            }
+            let ui_for_reload = ui_weak.clone();
+            off(ui_weak.clone(), move || {
+                match http("POST", &format!("/v1/providers/{id}/key"), Some(&serde_json::json!({ "key": key }))) {
+                    Ok((200, v)) => {
+                        let fp = v.as_ref().and_then(|x| x.get("fingerprint")).and_then(|x| x.as_str()).unwrap_or("");
+                        trf(format!("اتخزن المفتاح · بصمة {fp}"), format!("key stored · fingerprint {fp}"))
+                    }
+                    Ok((code, _)) => trf(format!("المحرّك رفض تخزين المفتاح ({code})"), format!("the engine refused to store the key ({code})")),
+                    Err(e) => {
+                        eprintln!("key check, no connection: {e}");
+                        trf("مفيش اتصال بالمحرّك.".to_string(), "No connection to the engine.".to_string())
+                    }
+                }
+            }, move |ui, msg| {
+                ui.set_key_status(msg.into());
+                ui.set_key_draft("".into());
+                reload_keys(ui_for_reload);
+            });
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_keys_models_filter({
+            let ui_weak = ui.as_weak();
+            move |needle: slint::SharedString| {
+                if let Some(ui) = ui_weak.upgrade() {
+                    let _ = needle;
+                    refresh_key_models(&ui);
+                }
+            }
+        });
+        // Pressing a row opens its popup. Everything the popup shows comes from the store the
+        // engine filled, so the page never invents a provider's state or a fingerprint.
+        ui.on_keys_pop({
+            let ui_weak = ui.as_weak();
+            move |id: slint::SharedString| {
+                let id = id.to_string();
+                let (name, site, fingerprint, has_key, state, detail) = match key_store().lock() {
+                    Ok(store) => match store.iter().find(|r| r.id == id) {
+                        Some(row) => (row.label.clone(), row.site.clone(), row.fingerprint.clone(),
+                                      row.has_key, row.state.clone(), row.detail.clone()),
+                        None => (id.clone(), String::new(), String::new(), false, String::new(), String::new()),
+                    },
+                    Err(_) => (id.clone(), String::new(), String::new(), false, String::new(), String::new()),
+                };
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_key_sel(id.into());
+                    ui.set_key_draft("".into());
+                    ui.set_key_pop_name(name.into());
+                    ui.set_key_pop_site(site.into());
+                    ui.set_key_pop_fingerprint(fingerprint.into());
+                    ui.set_key_pop_has_key(has_key);
+                    // The provider's own mark, for the head of the popup: the same file the
+                    // row draws, attached here on the event loop because a Slint image is not
+                    // Send and this closure runs there.
+                    let mark = provider_mark(&ui.get_key_sel());
+                    ui.set_key_pop_mark(mark.unwrap_or_default());
+                    ui.set_key_model_filter("".into());
+                    ui.set_key_pop_verified(matches!(state.as_str(), "verified" | "key_authenticated"));
+                    ui.set_key_pop_state(state.into());
+                    ui.set_key_pop_detail(detail.into());
+                    ui.set_key_pop_confirm_del(false);
+                    ui.set_key_status("".into());
+                    ui.set_key_pop(true);
+                }
+            }
+        });
+        // Replace: select the row, clear the draft, and say what saving will do. The old key
+        // stays in the store until the new one is saved, so a person who changes their mind
+        // has changed nothing.
+        ui.on_keys_replace({
+            let ui_weak = ui.as_weak();
+            move |id: slint::SharedString| {
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_key_sel(id);
+                    ui.set_key_draft("".into());
+                    ui.set_key_status(trf(
+                        "الصق المفتاح الجديد تحت واحفظه. القديم بيفضل مكانه لحد ما تحفظ.".to_string(),
+                        "Paste the new key below and save it. The stored one stays until you save.".to_string()).into());
+                }
+            }
+        });
+        // Delete: the store's own delete, through the engine, and the row says what happened.
+        // It is not a soft hide - a key that is deleted is gone from the store, and the row
+        // then offers to add one instead of pretending a key is still there.
+        ui.on_keys_delete({
+            let ui_weak = ui.as_weak();
+            let ui_for_reload = ui_weak.clone();
+            move |id: slint::SharedString| {
+                let id = id.to_string();
+                if id.is_empty() {
+                    return;
+                }
+                // Cloned inside the closure, not captured by the outer move: this closure is
+                // FnMut, so moving the Weak out of it on the first press is E0507, and a
+                // second press would have had nothing left to move.
+                let reload = ui_for_reload.clone();
+                off(ui_weak.clone(), move || {
+                    let line = match http("POST", &format!("/v1/providers/{id}/delete"), Some(&serde_json::json!({}))) {
+                        Ok((200, v)) => {
+                            let removed = v.as_ref().and_then(|x| x.get("deleted")).and_then(|x| x.as_bool()).unwrap_or(false);
+                            if removed {
+                                trf("اتحذف المفتاح من المخزن".to_string(), "the key was deleted from the store".to_string())
+                            } else {
+                                trf("المخزن مردّش بحذف: مفيش مفتاح متخزن للمزوّد ده".to_string(),
+                                    "the store deleted nothing: there was no stored key for this provider".to_string())
+                            }
+                        }
+                        Ok((code, _)) => trf(format!("المحرّك رفض الحذف ({code})"), format!("the engine refused the delete ({code})")),
+                        Err(e) => trf(format!("مفيش اتصال بالمحرّك: {e}"), format!("no connection to the engine: {e}")),
+                    };
+                    line
+                }, move |ui, line| {
+                    ui.set_key_status(line.into());
+                    if let Some(ui2) = reload.upgrade() {
+                        ui2.invoke_keys_filter(ui2.get_key_filter());
+                    }
+                });
+            }
+        });
+        ui.on_keys_check(move |id: slint::SharedString| {
+            let id = id.to_string();
+            let ui_for_reload = ui_weak.clone();
+            off(ui_weak.clone(), move || {
+                match http("POST", &format!("/v1/providers/{id}/check"), None) {
+                    Ok((200, v)) => {
+                        note_check(&id);
+                        let ks = v.as_ref().and_then(|x| x.get("key_state"));
+                        let st = ks.and_then(|x| x.get("state")).and_then(|x| x.as_str()).unwrap_or("");
+                        // The provider's own words, when it wrote any, after the engine's state:
+                        // "the provider said: Incorrect API key provided" is the line that
+                        // tells a person what to fix, and it is not this window's sentence.
+                        let words = ks.and_then(|x| x.get("last_message")).and_then(|x| x.as_str()).unwrap_or("");
+                        if words.is_empty() {
+                            trf(format!("نتيجة التحقق من المحرّك: {}", arabic_state(st)),
+                                format!("the engine's check result: {}", arabic_state(st)))
+                        } else {
+                            trf(format!("{} — المزوّد قال: {}", arabic_state(st), words),
+                                format!("{} — the provider said: {}", arabic_state(st), words))
+                        }
+                    }
+                    Ok((code, _)) => trf(format!("التحقق مردّش ({code})"), format!("the check did not answer ({code})")),
+                    Err(e) => no_connection(&e),
+                }
+            }, move |ui, msg| {
+                ui.set_key_status(msg.into());
+                reload_keys(ui_for_reload);
+            });
+        });
+    }
+
+    {
+        let ui_weak = ui.as_weak();
+        let log_rows: std::rc::Rc<slint::VecModel<LogRow>> = std::rc::Rc::new(slint::VecModel::default());
+        ui.set_logs(log_rows.clone().into());
+        // The old shell's keys, moved before anything else touches the store: a worker, because
+        // it is a file read and three engine calls, and the page must open without waiting.
+        {
+            let ui_weak = ui.as_weak();
+            std::thread::spawn(move || {
+                if let Some(sentence) = migrate_legacy_keys() {
+                    println!("LEGACY KEYS: {sentence}");
+                    let ui_weak = ui_weak.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = ui_weak.upgrade() {
+                            ui.set_migrate_note(sentence.into());
+                        }
+                    });
+                }
+            });
+        }
+        // The log is read from the engine on a thread of its own: opening the page never
+        // waits on the engine, and a slow engine shows an empty page for a moment instead
+        // of a window that has stopped answering.
+        ui.on_logs_load(move || {
+            off(ui_weak.clone(), || load_log(300), |ui, (rows, status)| {
+                if let Some(vm) = ui.get_logs().as_any().downcast_ref::<slint::VecModel<LogRow>>() {
+                    vm.set_vec(rows);
+                }
+                ui.set_log_status(status.into());
+            });
+        });
+    }
+
+    {
+        // One control for the whole log: the text the page is holding, in one go.
+        let ui_weak = ui.as_weak();
+        ui.on_logs_copy(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut out = String::new();
+            if let Some(vm) = ui.get_logs().as_any().downcast_ref::<slint::VecModel<LogRow>>() {
+                for i in 0..vm.row_count() {
+                    if let Some(r) = vm.row_data(i) {
+                        out.push_str(&format!("{}  {}\n", r.event, r.detail));
+                    }
+                }
+            }
+            let n = out.lines().count();
+            let said = if out.is_empty() {
+                trf("مفيش سطور تنسخ.".to_string(), "there is nothing to copy.".to_string())
+            } else if clip::copy(&out) {
+                trf(format!("اتنسخ {n} سطر"), format!("copied {n} lines"))
+            } else {
+                trf("مش قادر أوصل للـ clipboard".to_string(), "could not reach the clipboard".to_string())
+            };
+            ui.set_log_copied(said.into());
+        });
+    }
+
+    {
+        // The workspace reads the projects folder. It is the local disk, not the engine,
+        // so it is read here and shows exactly what the folder holds - including the
+        // files that will not parse, which are rows with the reason.
+        let ui_weak = ui.as_weak();
+        ui.on_workspace_load(move || {
+            let (rows, status) = workspace_rows();
+            if let Some(ui) = ui_weak.upgrade() {
+                let model: Vec<WRow> = rows.into_iter().map(|(name, size, note)| WRow {
+                    name: name.into(),
+                    size: size.into(),
+                    note: note.into(),
+                }).collect();
+                ui.set_workspace_rows(std::rc::Rc::new(slint::VecModel::from(model)).into());
+                ui.set_workspace_status(status.into());
+            }
+        });
+    }
+
+    {
+        // The reports are the files this shell has already written, one per turn. The
+        // list is the files; opening one shows what that file says.
+        let ui_weak = ui.as_weak();
+        let held: std::rc::Rc<std::cell::RefCell<Vec<(String, String, String, String)>>> =
+            std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let held_for_load = held.clone();
+        ui.on_reports_load(move || {
+            let (rows, status) = reports_rows();
+            *held_for_load.borrow_mut() = rows.clone();
+            if let Some(ui) = ui_weak.upgrade() {
+                let model: Vec<RRow> = rows.into_iter()
+                    .map(|(title, when, _, _)| RRow { title: title.into(), when: when.into() })
+                    .collect();
+                ui.set_report_rows(std::rc::Rc::new(slint::VecModel::from(model)).into());
+                ui.set_report_status(status.into());
+                ui.set_report_title("".into());
+                ui.set_report_question("".into());
+                ui.set_report_answer("".into());
+            }
+        });
+        let held_for_pick = held.clone();
+        let ui_weak = ui.as_weak();
+        ui.on_report_pick(move |i: i32| {
+            if i < 0 {
+                return;
+            }
+            let picked = held_for_pick.borrow_mut().get(i as usize).cloned();
+            if let (Some((title, _when, question, answer)), Some(ui)) = (picked, ui_weak.upgrade()) {
+                ui.set_report_title(title.into());
+                ui.set_report_question(question.into());
+                ui.set_report_answer(answer.into());
+            }
+        });
+    }
+
+    // The developer block's entrance. A Timer is stopped by its own drop, so it lives out
+    // here and the handler below starts it; the clone is what the closure holds.
+    let entrance = std::rc::Rc::new(slint::Timer::default());
+    {
+        // About: the version the payload carries, the updater's own answer, the links.
+        let ui_weak = ui.as_weak();
+        ui.on_about_load(move || {
+            let v = about_version();
+            // The publication date is the build's own, not the timestamp of the file that was
+            // copied here: after an install those two are different days, and the row says
+            // "تاريخ النشر". No stamp in the payload means no row.
+            let built = about_published();
+            let kernel = about_kernel();
+            // Windows is a name, so it is capitalised where the stack is named.
+            let os_name = match std::env::consts::OS {
+                "windows" => "Windows",
+                "linux" => "Linux",
+                "macos" => "macOS",
+                other => other,
+            };
+            let env_line = format!("{} {} · Slint · Python engine",
+                                   os_name, std::env::consts::ARCH);
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_about_has_built(!built.is_empty());
+                ui.set_about_built(built.into());
+                ui.set_about_has_kernel(!kernel.is_empty());
+                ui.set_about_kernel(kernel.into());
+                ui.set_about_env(env_line.into());
+            }
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_about_version(v.into());
+                ui.set_about_note("".into());
+                // The developer block arrives again on every visit: it is put back to its
+                // starting state, then released one frame later so the animation has a change
+                // to run. Without the gap Slint sees no transition and the card is simply
+                // there, which is what the page did before.
+                ui.set_about_in(false);
+                let ui_next = ui.as_weak();
+                entrance.start(
+                    slint::TimerMode::SingleShot,
+                    std::time::Duration::from_millis(60),
+                    move || {
+                        if let Some(ui) = ui_next.upgrade() {
+                            ui.set_about_in(true);
+                        }
+                    },
+                );
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_about_update(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_about_note(tr("بسأل المحدّث…", "Asking the updater…").into());
+            }
+            off(ui_weak.clone(), about_update, |ui, (_code, said)| {
+                ui.set_about_note(said.into());
+            });
+        });
+    }
+    {
+        ui.on_open_link(move |url: slint::SharedString| {
+            open_link(&url.to_string());
+        });
+    }
+    // The pill's meter. A Timer is stopped by its own drop, so it is declared here and
+    // started in the block below: while a recording runs it reads the peak the capture
+    // thread measured, and the pill draws it.
+    let mic_meter = slint::Timer::default();
+    // A press that is opening the device. Opening can take seconds on a Bluetooth headset or a
+    // device another program is holding, and while it runs there is nothing to measure yet -
+    // so the meter must not read "not recording" and turn the press's own state back off.
+    let mic_opening = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let ui_weak = ui.as_weak();
+        let opening = mic_opening.clone();
+        mic_meter.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(60), move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if rec::recording() {
+                ui.set_mic_on(true);
+                ui.set_mic_level(rec::level());
+            } else if ui.get_mic_on() && !opening.load(std::sync::atomic::Ordering::SeqCst) {
+                ui.set_mic_on(false);
+                ui.set_mic_level(0.0);
+            }
+        });
+    }
+    {
+        // Pressing what was attached opens the file itself, with whatever the system
+        // uses for it. The path is the one the file was read from, so a picture opens
+        // at its real size rather than at the size of its thumbnail.
+        ui.on_open_media(move |path: slint::SharedString| {
+            open_link(&path.to_string());
+        });
+    }
+    {
+        // Voice. A press always answers with something: it starts recording, it stops and
+        // transcribes, or it says in Arabic why it cannot. An inert control is the defect
+        // this replaces, and a press that shows nothing while it records is the same defect
+        // one step later: the pill takes the accent, its text says it is listening, and the
+        // meter moves with his voice.
+        //
+        // Both halves run off the UI thread. The capture thread hands the clip back on a
+        // channel, so a driver that never answers cannot freeze the window while he waits.
+        let ui_weak = ui.as_weak();
+        let ui_weak = ui.as_weak();
+        // The chat's pill, the arena's capsule and the judge's field each press into their
+        // own box and their own note line: one voice path, three places it can land.
+        let chat_press = ui_weak.clone();
+        let chat_opening = mic_opening.clone();
+        ui.on_mic(move || voice_press(chat_press.clone(), chat_opening.clone(), 0));
+        let arena_press = ui_weak.clone();
+        let arena_opening = mic_opening.clone();
+        ui.on_arena_mic(move || voice_press(arena_press.clone(), arena_opening.clone(), 1));
+        let judge_press = ui_weak.clone();
+        let judge_opening = mic_opening.clone();
+        ui.on_judge_mic(move || voice_press(judge_press.clone(), judge_opening.clone(), 2));
+    }
+    {
+        // The rail's search filters the nine rows as you type, in both languages; an empty
+        // field shows all nine again. It hides nothing for good.
+        let ui_weak = ui.as_weak();
+        ui.on_rail_filter(move |q: slint::SharedString| {
+            let q = q.to_string().trim().to_lowercase();
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let all = ui.get_tabs();
+            let mut out: Vec<Tab> = Vec::new();
+            for i in 0..all.row_count() {
+                if let Some(t) = all.row_data(i) {
+                    let ar = t.ar.to_lowercase();
+                    let en = t.en.to_lowercase();
+                    if q.is_empty() || ar.contains(&q) || en.contains(&q) {
+                        out.push(t);
+                    }
+                }
+            }
+            ui.set_shown_tabs(std::rc::Rc::new(slint::VecModel::from(out)).into());
+        });
+    }
+
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_settings_load(move || {
+            off(ui_weak.clone(), load_automation, |ui, (state, words, when, note, on)| {
+                ui.set_auto_on(on);
+                ui.set_auto_state(state.into());
+                ui.set_auto_words(words.into());
+                ui.set_auto_when(when.into());
+                ui.set_auto_note(note.into());
+            });
+        });
+    }
+
+    // A Start is in flight: the launcher has been spawned and the engine has not answered yet.
+    // While this is true no second Start can fire, and a "not answering yet" probe must not turn
+    // the line back to «المحرّك واقف», because that line invites the second press that would
+    // spawn a second launcher.
+    let starting: std::sync::Arc<std::sync::atomic::AtomicBool> =
+        std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        // The engine's state, asked of the engine rather than read off a process list - and asked
+        // off the UI thread, because it is a network call and the window must not wait for it.
+        // Has the engine ever answered a probe? A first failure and a later failure mean
+        // different things: before the first answer the app knows nothing, and after it the
+        // last answer is still the best fact there is.
+        let known = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let ui_weak = ui.as_weak();
+        let starting = starting.clone();
+        let known = known.clone();
+        ui.on_engine_refresh(move || {
+            let starting = starting.clone();
+            let known = known.clone();
+            off(ui_weak.clone(),
+                || http_with_timeout("GET", "/v1/health", None, 5),
+                move |ui, answer| {
+                    match answer {
+                        Ok((200, _)) => {
+                            known.store(true, std::sync::atomic::Ordering::Relaxed);
+                            starting.store(false, std::sync::atomic::Ordering::Relaxed);
+                            ui.set_engine_starting(false);
+                            ui.set_engine_up(true);
+                            ui.set_engine_state_line(tr("المحرّك شغّال", "the engine is running").into());
+                        }
+                        // Something answered and it was not the health route: that is a fact
+                        // about the engine, not a failure to ask.
+                        Ok((_code, _)) => {
+                            known.store(true, std::sync::atomic::Ordering::Relaxed);
+                            if starting.load(std::sync::atomic::Ordering::Relaxed) {
+                                return;
+                            }
+                            ui.set_engine_starting(false);
+                            ui.set_engine_up(false);
+                            ui.set_engine_state_line(tr("المحرّك واقف", "the engine is stopped").into());
+                        }
+                        // No answer at all. That is the app failing to ask, and it is not
+                        // evidence about the engine: a slow machine, a busy engine or a
+                        // two-second ceiling all look exactly like this. Keeping the last
+                        // known state is the only honest thing to draw; before there is one,
+                        // the line says it could not ask instead of inventing "stopped".
+                        Err(_) => {
+                            if known.load(std::sync::atomic::Ordering::Relaxed) {
+                                return;
+                            }
+                            if starting.load(std::sync::atomic::Ordering::Relaxed) {
+                                return;
+                            }
+                            ui.set_engine_state_line(
+                                tr("مش قادر أسأل المحرّك", "cannot ask the engine").into());
+                        }
+                    }
+                });
+        });
+    }
+    // The first look is taken as the window opens, before the first beat: a repeated timer fires
+    // one interval in, and four seconds of «واقف» beside a running engine is a press that spawns
+    // a second launcher.
+    ui.invoke_engine_refresh();
+    {
+        // Nothing pressed is what tells the pill the truth. The launcher starts the engine a
+        // second or two after the press, and an engine can die with nobody touching the app, so
+        // the state is asked again on a light beat while the page that shows it is open, and not
+        // at all while it is not. Four seconds, one probe per beat, on a thread of its own.
+        let ui_weak = ui.as_weak();
+        let beat = std::rc::Rc::new(slint::Timer::default());
+        let beat_in = beat.clone();
+        beat_in.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(4), move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_screen() != 0 {
+                return;
+            }
+            ui.invoke_engine_refresh();
+        });
+        // The timer holds its own clone through this closure, so it lives as long as the window
+        // does; forgetting the handle here is what keeps it from being dropped with the block.
+        std::mem::forget(beat);
+    }
+    {
+        // One press: stop a running engine, or start a stopped one through the launcher,
+        // which is what owns the engine's start line.
+        let ui_weak = ui.as_weak();
+        let starting = starting.clone();
+        ui.on_engine_toggle(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            // A second press while the launcher is starting is a second launcher. It does nothing.
+            if starting.load(std::sync::atomic::Ordering::Relaxed) {
+                return;
+            }
+            if ui.get_engine_up() {
+                match engine_stop() {
+                    Ok(pid) => {
+                        ui.set_engine_starting(false);
+                        ui.set_engine_up(false);
+                        ui.set_engine_state_line(trf(format!("المحرّك وقف (العملية {pid})"),
+                                                     format!("the engine stopped (process {pid})")).into());
+                        // The pill says what the engine says, not what the press said: ask again.
+                        ui.invoke_engine_refresh();
+                    }
+                    Err(why) => ui.set_engine_state_line(why.into()),
+                }
+                return;
+            }
+            // Continuum.bat, not Continuum.exe: the installer has never shipped a Continuum.exe,
+            // so the pill's Start looked for a file that does not exist in any install and drew
+            // «مفيش مشغّل جنب البرنامج» every time. Continuum.bat is what the shortcut runs and
+            // what launcher.ps1 sits behind, so it is the same path a person's double-click takes.
+            let launcher = std::env::current_exe().ok()
+                .and_then(|e| e.parent().map(|p| p.to_path_buf()))
+                .and_then(|p| p.parent().map(|p| p.to_path_buf()))
+                .map(|p| p.join("Continuum.bat"));
+            match launcher {
+                Some(path) if path.exists() => {
+                    // The pending state is set before the launcher exists, so nothing can spawn a
+                    // second one - not a re-entrant press, not anything that runs between the two.
+                    starting.store(true, std::sync::atomic::Ordering::Relaxed);
+                    ui.set_engine_starting(true);
+                    // A .bat is not an executable: CreateProcess cannot start one, so it goes
+                    // through cmd. Everything else is spawned directly.
+                    let mut command = if path.extension()
+                        .map(|e| e.eq_ignore_ascii_case("bat") || e.eq_ignore_ascii_case("cmd"))
+                        .unwrap_or(false)
+                    {
+                        let mut c = std::process::Command::new("cmd");
+                        c.arg("/C").arg(&path);
+                        c
+                    } else {
+                        std::process::Command::new(&path)
+                    };
+                    match command.spawn() {
+                        Ok(_) => {
+                            ui.set_engine_state_line(tr("بيبدأ المحرّك…", "starting the engine…").into());
+                            // The wait is bounded: a launcher that never brings an engine up must
+                            // not leave the button dead for the life of the window.
+                            let starting_wait = starting.clone();
+                            let ui_weak = ui.as_weak();
+                            slint::Timer::single_shot(std::time::Duration::from_secs(20), move || {
+                                if starting_wait.load(std::sync::atomic::Ordering::Relaxed) {
+                                    starting_wait.store(false, std::sync::atomic::Ordering::Relaxed);
+                                    if let Some(ui) = ui_weak.upgrade() {
+                                        ui.set_engine_starting(false);
+                                    }
+                                    if let Some(ui) = ui_weak.upgrade() {
+                                        ui.invoke_engine_refresh();
+                                    }
+                                }
+                            });
+                            // The launcher needs a moment before the engine answers health, so the
+                            // first look is taken just after it, and the beat keeps looking.
+                            let ui_weak = ui.as_weak();
+                            slint::Timer::single_shot(std::time::Duration::from_millis(1800), move || {
+                                if let Some(ui) = ui_weak.upgrade() {
+                                    ui.invoke_engine_refresh();
+                                }
+                            });
+                        }
+                        Err(e) => {
+                            // Nothing was spawned, so nothing is pending: the button is a Start again.
+                            starting.store(false, std::sync::atomic::Ordering::Relaxed);
+                            ui.set_engine_starting(false);
+                            ui.set_engine_state_line(trf(
+                                format!("مقدرتش أبدأ المحرّك: {e}"),
+                                format!("could not start the engine: {e}")).into());
+                        }
+                    }
+                }
+                _ => ui.set_engine_state_line(tr(
+                    "مفيش مشغّل جنب البرنامج، فمقدرش أبدأ المحرّك من هنا.",
+                    "there is no launcher beside the app, so the engine cannot be started from here.").into()),
+            }
+        });
+    }
+
+    // A press of the pill, through the callback the button calls, and the line the pill draws
+    // afterwards. This is the proof that the launcher path works without the shortcut: the same
+    // spawn, the same refresh, the same state line, and it exits non-zero if the engine never
+    // reaches running.
+    #[cfg(feature = "frames")]
+    if std::env::var("PROTO_ENGINE_PRESS").is_ok() {
+        ui.invoke_engine_toggle();
+        let ui_weak = ui.as_weak();
+        let ticks = std::rc::Rc::new(std::cell::Cell::new(0i32));
+        // An Rc, because slint::Timer is not Clone - the same shape the beat above uses.
+        let timer = std::rc::Rc::new(slint::Timer::default());
+        let timer_in = timer.clone();
+        timer_in.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(500), move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            ticks.set(ticks.get() + 1);
+            let line = ui.get_engine_state_line().to_string();
+            println!("ENGINE PRESS {}: up={} starting={} line={line}",
+                     ticks.get(), ui.get_engine_up(), ui.get_engine_starting());
+            if ui.get_engine_up() {
+                println!("ENGINE PRESS DONE: up=true line={line}");
+                std::process::exit(0);
+            }
+            if ticks.get() >= 60 {
+                println!("ENGINE PRESS DONE: up=false line={line}");
+                std::process::exit(1);
+            }
+        });
+        std::mem::forget(timer);
+    }
+    {
+        // One stored value, written where the mic path reads it. The card shows what the file
+        // says rather than what was pressed, so the two cannot disagree after a restart.
+        let ui_weak = ui.as_weak();
+        ui.on_voice_lang_pick(move |lang: slint::SharedString| {
+            let lang = if lang.as_str() == "en" { "en" } else { "ar" };
+            save_ui_key("voice_lang", lang);
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_voice_lang(lang.into());
+            }
+        });
+    }
+
+    {
+        // The list in full, on one press: what a wipe would remove before it runs, and what it
+        // removed after. His words are "names exactly what it deletes", and a count is not a
+        // name; this is where the names live without turning the status line into a wall.
+        let ui_weak = ui.as_weak();
+        ui.on_storage_wipe_list(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let last = LAST_WIPE_RESULT.lock().ok().and_then(|g| g.clone());
+            let text = match last {
+                Some((removed, kept)) => {
+                    let mut lines: Vec<String> = Vec::new();
+                    lines.push(trf(format!("اللي آخر مسح كامل شاله ({}):", removed.len()),
+                                    format!("what the last full wipe removed ({}):", removed.len())).to_string());
+                    lines.extend(removed);
+                    if !kept.is_empty() {
+                        lines.push(trf(format!("وفضل ({}):", kept.len()),
+                                       format!("left behind ({}):", kept.len())).to_string());
+                        lines.extend(kept);
+                    }
+                    lines.join("\n")
+                }
+                None => {
+                    let plan = wipe_plan();
+                    let mut lines: Vec<String> = vec![
+                        trf(format!("اللي المسح الكامل هيشيله دلوقتي ({}):", plan.len()),
+                            format!("what a full wipe would remove now ({}):", plan.len())).to_string()];
+                    lines.extend(plan);
+                    lines.join("\n")
+                }
+            };
+            ui.set_storage_status(text.into());
+        });
+    }
+
+    {
+        // The full wipe, in two presses: the first names every target and says plainly what
+        // they are, the second removes them. It is the one control that takes the program, so
+        // the list is spoken before anything is touched.
+        let ui_weak = ui.as_weak();
+        ui.on_storage_wipe(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if !ui.get_wipe_armed() {
+                let names: Vec<String> = wipe_targets().iter()
+                    .map(|p| p.to_string_lossy().to_string()).collect();
+                ui.set_wipe_armed(true);
+                ui.set_storage_status(trf(
+                    format!("المسح الكامل بيشيل: {}. يعني ملفات البرنامج نفسه ومجلد البيانات معاهم. الملف اللي شغّال دلوقتي مش هيتشال، لأن البرنامج مش بيقدر يمسح نفسه. مفيش رجوع. اضغط «أكّد المسح الكامل» لو ده اللي عايزه.",
+                            if names.is_empty() { "—".to_string() } else { names.join(" و ") }),
+                    format!("the full wipe removes: {}. That is the program's own files, and the data folder with them. The file that is running now is not removed - a program cannot delete itself. There is no undo. Press \"Confirm full wipe\" if that is what you want.",
+                            if names.is_empty() { "-".to_string() } else { names.join(" and ") })).into());
+                return;
+            }
+            ui.set_wipe_armed(false);
+            ui.set_storage_status(tr("بيوقف المحرّك ويمسح ملفات البرنامج…",
+                                     "stopping the engine and removing the program's files…").into());
+            off(ui_weak.clone(), move || storage_wipe(true), |ui, res| {
+                match res {
+                    Ok(said) => ui.set_storage_status(said.into()),
+                    Err(why) => ui.set_storage_status(why.into()),
+                }
+                ui.invoke_storage_load();
+            });
+        });
+    }
+
+    {
+        // The folder, measured. Nothing here asks the engine anything: the path is the one
+        // the shell already resolves for the Logs page, and the size and the inventory are
+        // this process reading the disk.
+        let ui_weak = ui.as_weak();
+        ui.on_storage_load(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            match engine_data_dir() {
+                Some(dir) => {
+                    let (bytes, files, entries) = storage_scan(&dir);
+                    ui.set_storage_path(dir.to_string_lossy().to_string().into());
+                    ui.set_storage_size(trf(
+                        format!("{} ملف · {}", files, human_bytes_ar(bytes)),
+                        format!("{files} file(s) · {}", human_bytes(bytes))).into());
+                    ui.set_storage_facts(entries.into());
+                    ui.set_storage_status("".into());
+                }
+                None => {
+                    ui.set_storage_path(tr("—", "—").into());
+                    ui.set_storage_size(tr("المحرّك مش شغّال، ومش عارف مكان ملفاته على الجهاز ده.",
+                                           "The engine is not running, and this machine does not say where its files are.").into());
+                    ui.set_storage_facts("".into());
+                    ui.set_storage_status("".into());
+                }
+            }
+        });
+    }
+    {
+        // Opening the folder is the shell's own file operation, and it is the one part of
+        // this section that acts on the disk. A failure says so with the path, rather than
+        // leaving a press that did nothing.
+        let ui_weak = ui.as_weak();
+        ui.on_storage_open(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let Some(dir) = engine_data_dir() else { return };
+            let opened = if cfg!(target_os = "windows") {
+                std::process::Command::new("explorer").arg(&dir).spawn()
+            } else if cfg!(target_os = "macos") {
+                std::process::Command::new("open").arg(&dir).spawn()
+            } else {
+                std::process::Command::new("xdg-open").arg(&dir).spawn()
+            };
+            match opened {
+                Ok(_) => ui.set_storage_status(trf(
+                    format!("اتفتح المجلد: {}", dir.to_string_lossy()),
+                    format!("opened the folder: {}", dir.to_string_lossy())).into()),
+                Err(e) => ui.set_storage_status(trf(
+                    format!("مقدرتش أفتح المجلد: {e}"),
+                    format!("could not open the folder: {e}")).into()),
+            }
+        });
+    }
+
+    {
+        // The move: pick a folder, then do the work off the UI thread, because stopping an
+        // engine and verifying a folder takes seconds and a frozen window reads as a crash.
+        // The section says what it is doing before it starts and what happened when it ends.
+        let ui_weak = ui.as_weak();
+        ui.on_storage_move(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let Some(dir) = rfd::FileDialog::new()
+                .set_title(tr("اختار مكان البيانات الجديد", "Choose the new data folder"))
+                .pick_folder() else {
+                ui.set_storage_status(tr("مفيش مجلد اتختار، فمفيش حاجة اتنقلت.",
+                                         "no folder was chosen, so nothing was moved.").into());
+                return;
+            };
+            ui.set_storage_status(tr("بيوقف المحرّك وينقل ويتأكد…", "stopping the engine, moving and verifying…").into());
+            let dest = dir.clone();
+            off(ui_weak.clone(), move || storage_move(&dest), |ui, res| {
+                match res {
+                    Ok(said) => ui.set_storage_status(said.into()),
+                    Err(why) => ui.set_storage_status(why.into()),
+                }
+                // The section is re-read from the disk either way: after a move it must show
+                // the folder the pointer now names, and after a failure it must still show the
+                // one the app is really using.
+                ui.invoke_storage_load();
+            });
+        });
+    }
+    {
+        // The clear, in two presses. The first names exactly what will go - the settings, the
+        // session, the key store, the logs, the update state and the cache - and changes the
+        // label; the second stops the engine and removes those, and nothing else. A third state
+        // is not needed: pressing anywhere else disarms it, because the arm is one intent.
+        let ui_weak = ui.as_weak();
+        ui.on_storage_clear(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if !ui.get_clear_armed() {
+                let dir = engine_data_dir().map(|d| d.to_string_lossy().to_string()).unwrap_or_default();
+                ui.set_clear_armed(true);
+                ui.set_storage_status(trf(
+                    format!("هيمسح من {dir}: الإعدادات، والجلسة، ومخزن المفاتيح، والسجلات، وحالة التحديث، والكاش. وبيسيب: الموديلات، والمعرفة، وسجلات التشغيل، وسجل التتبع. مفيش رجوع بعد كده. اضغط «أكّد المسح» لو ده اللي عايزه."),
+                    format!("this removes, from {dir}: the settings, the session, the key store, the logs, the update state and the cache. It keeps: the models, the knowledge store, the run journals and the audit trail. There is no undo. Press \"Confirm clear\" if that is what you want.")).into());
+                return;
+            }
+            ui.set_clear_armed(false);
+            ui.set_storage_status(tr("بيوقف المحرّك لو شغّال، وبعدها بيمسح بيانات الجلسة…",
+                                     "stopping the engine if it is running, then clearing the session data…").into());
+            off(ui_weak.clone(), move || storage_clear(true), |ui, res| {
+                match res {
+                    Ok(said) => ui.set_storage_status(said.into()),
+                    Err(why) => ui.set_storage_status(why.into()),
+                }
+                ui.invoke_storage_load();
+            });
+        });
+    }
+
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_terms_add(move |term: slint::SharedString| {
+            let term = term.to_string();
+            off(ui_weak.clone(), move || {
+                let mut msg = String::new();
+                let mut count = 0usize;
+                if !term.trim().is_empty() {
+                    match http("POST", "/v1/terms", Some(&serde_json::json!({ "term": term }))) {
+                        Ok((200, v)) => {
+                            count = v.as_ref().and_then(|x| x.get("terms")).and_then(|x| x.as_array()).map(|a| a.len()).unwrap_or(0);
+                            msg = trf(format!("اتضاف «{term}» — بيمشي على كل الموديلات من الطلب الجاي"), format!("«{term}» added — it applies to every model from the next request"));
+                        }
+                        Ok((code, _)) => msg = trf(format!("المحرّك رفض الإضافة ({code})"), format!("the engine refused the addition ({code})")),
+                        Err(e) => { eprintln!("no connection: {e}"); msg = trf("مفيش اتصال بالمحرّك.".to_string(), "No connection to the engine.".to_string()) },
+                    }
+                } else if let Ok((200, v)) = http("GET", "/v1/terms", None) {
+                    count = v.as_ref().and_then(|x| x.get("terms")).and_then(|x| x.as_array()).map(|a| a.len()).unwrap_or(0);
+                }
+                (msg, count)
+            }, |ui, (msg, count)| {
+                if count > 0 {
+                    ui.set_terms_count(trf(format!("{count} مصطلح · بيتطبق على كل موديل وعلى التفريغ الصوتي"), format!("{count} terms · applied to every model and to voice transcription")).into());
+                }
+                if !msg.is_empty() {
+                    ui.set_term_status(msg.into());
+                    ui.set_term_draft("".into());
+                }
+            });
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_local_load(move || {
+            off(ui_weak.clone(), || (local_tiers(), local_model()), |ui, ((rows, note), (state, url))| {
+                ui.set_tiers(std::rc::Rc::new(slint::VecModel::from(rows)).into());
+                ui.set_local_busy(state == "preparing");
+                ui.set_local_state(if note.is_empty() { state } else { note }.into());
+                ui.set_local_url(url.into());
+            });
+        });
+    }
+    {
+        // Choosing a tier is the person's decision and the engine's record: this only
+        // sends the id and shows what the engine says afterwards.
+        let ui_weak = ui.as_weak();
+        ui.on_local_pick(move |id: slint::SharedString| {
+            let id = id.to_string();
+            let ui_for_poll = ui_weak.clone();
+            off(ui_weak.clone(), move || {
+                let body = serde_json::json!({ "model": id });
+                let mut chosen = String::new();
+                let said = match http("POST", "/v1/local/select", Some(&body)) {
+                    Ok((200, v)) => {
+                        chosen = v.as_ref().and_then(|x| x.get("local"))
+                            .and_then(|l| l.get("state")).and_then(|x| x.as_str())
+                            .unwrap_or("").to_string();
+                        tr("المستوى اتختار.", "Tier chosen.").to_string()
+                    }
+                    Ok((code, _)) => trf(format!("المحرّك رد ({code})"), format!("the engine answered ({code})")),
+                    Err(error) => error,
+                };
+                let (rows, note) = local_tiers();
+                let (state, line) = local_line();
+                (chosen, said, rows, note, state, line)
+            }, move |ui, (chosen, said, rows, note, state, line)| {
+                ui.set_tiers(std::rc::Rc::new(slint::VecModel::from(rows)).into());
+                ui.set_local_busy(state == "preparing");
+                let shown = if !line.is_empty() { line } else if !note.is_empty() { note } else { said };
+                ui.set_local_state(shown.into());
+                // The weights are not on this machine: fetch them now, on his press, and
+                // follow the job until the engine says it is over. The ten-minute cap this
+                // used to carry went silent in the middle of a 1.05 GB download on a slow
+                // line: the row looked dead while the file was still arriving. What ends the
+                // wait now is the engine's own terminal state, or five minutes in which not
+                // one byte moved - and it never stops while the counter is still climbing.
+                if chosen == "absent" || chosen == "failed" || state == "absent" || state == "failed" {
+                    ui.set_local_busy(true);
+                    std::thread::spawn(move || {
+                        let _ = http("POST", "/v1/local/prepare", None);
+                        let mut last = 0u64;
+                        let mut quiet = 0u32;
+                        loop {
+                            std::thread::sleep(std::time::Duration::from_secs(2));
+                            let (state, received, _total, said) = local_now();
+                            // No answer is not the same as "not downloading". One failed poll
+                            // used to read as a finished job and end the follow while the file
+                            // was still arriving; it now counts as a quiet tick instead, so a
+                            // dead engine still ends the watch - after five minutes, not one.
+                            let answered = !state.is_empty();
+                            let (rows, note) = local_tiers();
+                            let shown = if !said.is_empty() { said } else { note };
+                            let busy = state == "preparing";
+                            let keep_rows = !rows.is_empty();
+                            let ui_weak = ui_for_poll.clone();
+                            let posted = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = ui_weak.upgrade() {
+                                    // A poll that got no answer brings no rows back; blanking
+                                    // the card for one tick is the same lie as ending the follow.
+                                    if keep_rows {
+                                        ui.set_tiers(std::rc::Rc::new(slint::VecModel::from(rows)).into());
+                                    }
+                                    ui.set_local_state(shown.into());
+                                    // While a download is under way the row is busy whether or
+                                    // not this poll was answered, or the stop control vanishes.
+                                    ui.set_local_busy(if answered { busy } else { true });
+                                }
+                            });
+                            if posted.is_err() {
+                                break;   // the window is gone: nothing left to show it on
+                            }
+                            if answered && !busy {
+                                break;   // stopped, ready, absent or failed: the job is over
+                            }
+                            if received > last {
+                                last = received;
+                                quiet = 0;
+                            } else {
+                                quiet += 1;
+                                if quiet >= 150 {
+                                    // Five minutes with no byte moved. Say it plainly and stop
+                                    // pretending the row knows more than it does.
+                                    let ui_weak = ui_for_poll.clone();
+                                    let _ = slint::invoke_from_event_loop(move || {
+                                        if let Some(ui) = ui_weak.upgrade() {
+                                            // Five minutes of silence is the download stalling
+                                            // only if the engine was answering. If it was not,
+                                            // the row says that instead of blaming the line.
+                                            let why = if answered {
+                                                tr("التحميل واقف: مفيش بايت نزل من ٥ دقايق",
+                                                   "the download has stalled: no bytes for 5 minutes")
+                                            } else {
+                                                tr("مفيش اتصال بالمحرّك من ٥ دقايق",
+                                                   "no answer from the engine for 5 minutes")
+                                            };
+                                            ui.set_local_state(why.into());
+                                            ui.set_local_busy(true);
+                                        }
+                                    });
+                                    break;
+                                }
+                            }
+                        }
+                    });
+                }
+            });
+        });
+    }
+    {
+        // Stopping a download is the person's own act: one call, and the row shows what the
+        // engine says afterwards - the partial file is gone and the tier is back to "not on
+        // this machine", which is where it was before the press.
+        let ui_weak = ui.as_weak();
+        ui.on_local_cancel(move || {
+            off(ui_weak.clone(), || {
+                let said = match http("POST", "/v1/local/cancel", None) {
+                    Ok((200, _)) => tr("اتلغى التحميل، والملف الناقص اتشال.", "Download stopped, and the partial file was removed."),
+                    Ok((code, _)) => trf(format!("المحرّك رد ({code})"), format!("the engine answered ({code})")),
+                    Err(error) => error,
+                };
+                let (rows, note) = local_tiers();
+                let (state, _received, _total, line) = local_now();
+                (said, rows, note, state, line)
+            }, move |ui, (said, rows, note, state, line)| {
+                ui.set_tiers(std::rc::Rc::new(slint::VecModel::from(rows)).into());
+                let shown = if !said.is_empty() { said } else if !line.is_empty() { line } else { note };
+                ui.set_local_state(shown.into());
+                ui.set_local_busy(state == "preparing");
+            });
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_settings_revoke(move |words: slint::SharedString| {
+            // The revoke sentence is the person's, not the grant sentence read backwards:
+            // the engine refuses anything it does not recognise, so the screen says which
+            // sentence it is about to send and sends exactly that.
+            let mut w = words.to_string();
+            if let Some(rest) = w.split_once(':') {
+                w = rest.1.trim().to_string();
+            }
+            let sentence = if w.is_empty() { "اقفل الموافقة تلقائي".to_string() } else { "اقفل الموافقة تلقائي".to_string() };
+            // Two closes, one control. Each one reports itself: the scope by the engine's
+            // own sentence route, the automation setting by the settings surface, which is
+            // the other surface the engine names as allowed to change it. Nothing here
+            // puts a sentence in his mouth that he did not see.
+            off(ui_weak.clone(), move || {
+                let scope_line = match http("POST", "/v1/permissions/revoke", Some(&serde_json::json!({ "words": sentence }))) {
+                    Ok((200, v)) => {
+                        let removed = v.as_ref().and_then(|x| x.get("removed")).and_then(|x| x.as_bool()).unwrap_or(false);
+                        if removed { trf(format!("اتسحب تصريح تشغيل الموديل · «{sentence}»"), format!("the model's run permission was withdrawn · «{sentence}»")) } else { tr("تصريح تشغيل الموديل كان مسحوب أصلًا", "the model's run permission was already withdrawn").to_string() }
+                    }
+                    Ok((code, _)) => trf(format!("المحرّك رفض سحب التصريح ({code})"), format!("the engine refused to withdraw the permission ({code})")),
+                    Err(e) => no_connection(&e),
+                };
+                let auto_line = match http("POST", "/v1/settings/automation", Some(&serde_json::json!({ "automatic": false }))) {
+                    Ok((200, _)) => tr("والتشغيل التلقائي اتقفل", "and auto-run is off").to_string(),
+                    Ok((code, _)) => trf(format!("والتشغيل التلقائي المحرّك رفض يقفله ({code})"), format!("and the engine refused to turn auto-run off ({code})")),
+                    Err(e) => { eprintln!("auto-run, no connection: {e}"); trf("التشغيل التلقائي: مفيش اتصال بالمحرّك.".to_string(), "Auto-run: no connection to the engine.".to_string()) },
+                };
+                (format!("{scope_line} · {auto_line}"), load_automation())
+            }, |ui, (msg, (state, words, when, note, on))| {
+                ui.set_auto_revoke_status(msg.into());
+                ui.set_auto_on(on);
+                ui.set_auto_state(state.into());
+                ui.set_auto_words(words.into());
+                ui.set_auto_when(when.into());
+                ui.set_auto_note(note.into());
+            });
+        });
+    }
+
+    {
+        // The direction takes effect at once, like the language, and is remembered in its
+        // own key so the two can disagree on purpose.
+        let ui_weak = ui.as_weak();
+        ui.on_dir_pick(move |v: slint::SharedString| {
+            let v = v.to_string();
+            let dir = match v.as_str() {
+                "rtl" => "rtl",
+                "ltr" => "ltr",
+                _ => "",
+            };
+            save_ui_key("ui_dir", dir);
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_dir(dir.into());
+            }
+        });
+    }
+    {
+        // The language takes effect at once and is remembered in this shell's own key.
+        let ui_weak = ui.as_weak();
+        ui.on_lang_pick(move |v: slint::SharedString| {
+            let v = v.to_string();
+            let lang = if v == "en" { "en" } else { "ar" };
+            save_ui_lang(lang);
+            LANG_EN.store(lang == "en", std::sync::atomic::Ordering::Relaxed);
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_lang(lang.into());
+            }
+        });
+    }
+    // The light theme, for the picture and for any harness: one flag, and every role below
+    // resolves to its light value. Only the pages that read roles follow it - that is the
+    // point of the switch being one property rather than a second stylesheet.
+    #[cfg(feature = "frames")]
+    // A draft in the composer, for a frame: the send control only exists while there is
+    // something to send, and a control nobody can photograph is a control nobody has checked.
+    #[cfg(feature = "frames")]
+    // Which About hero, for a frame: 0 restrained, 1 bolder.
+    #[cfg(feature = "frames")]
+    if let Ok(variant) = std::env::var("PROTO_ABOUT_VARIANT") {
+        if let Ok(n) = variant.trim().parse::<i32>() {
+            ui.set_about_variant(n);
+        }
+    }
+    if let Ok(draft) = std::env::var("PROTO_DRAFT") {
+        ui.set_draft(slint::SharedString::from(draft));
+    }
+    if std::env::var("PROTO_LIGHT").is_ok() {
+        ui.set_light(true);
+        if std::env::var("PROTO_LIGHT_VEIL").is_ok() {
+            ui.set_light_veil(true);
+        }
+    }
+    if std::env::var("PROTO_OPAQUE").is_ok() {
+        ui.set_solid(true);
+    }
+    if std::env::var("PROTO_NO_OVERLAY").is_ok() {
+        ui.set_overlay(false);
+    }
+    // The screen to open on, for the picture and for any harness: PROTO_SCREEN=7 opens the
+    // Settings page, which is otherwise a page you can only reach with a mouse. The three
+    // loads are exactly the ones the rail's own click runs, so the page is not photographed
+    // empty and the picture shows the row as a person would find it.
+    #[cfg(feature = "frames")]
+    if let Ok(screen) = std::env::var("PROTO_SCREEN") {
+        if let Ok(n) = screen.trim().parse::<i32>() {
+            ui.set_screen(n);
+            if n == 2 {
+                ui.invoke_core_enter();
+            }
+            if n == 7 {
+                ui.invoke_settings_load();
+                ui.invoke_storage_load();
+                ui.invoke_local_load();
+                ui.invoke_terms_add(slint::SharedString::from(""));
+            }
+            if n == 8 {
+                // About carries its own load, and the developer block only exists once that
+                // load has run: a frame of this page taken without it would photograph an
+                // empty page and look like a page with nothing on it.
+                ui.invoke_about_load();
+            }
+        }
+    }
+    // The storage card, for the picture and for a harness: the wipe armed as if the first press
+    // had happened, and the list it offers shown in full. PROTO_STORAGE_LIST builds the list
+    // from what is on disk now; PROTO_STORAGE_LIST_FILE shows a list a run already produced,
+    // which is the only way to photograph the result of a wipe without performing another one.
+    #[cfg(feature = "frames")]
+    if std::env::var("PROTO_WIPE_ARMED").is_ok() {
+        ui.set_wipe_armed(true);
+    }
+    #[cfg(feature = "frames")]
+    if let Ok(path) = std::env::var("PROTO_STORAGE_LIST_FILE") {
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            ui.set_storage_status(text.into());
+        }
+    }
+    #[cfg(feature = "frames")]
+    if std::env::var("PROTO_STORAGE_LIST").is_ok() {
+        let plan = wipe_plan();
+        let mut lines: Vec<String> = vec![
+            trf(format!("اللي المسح الكامل هيشيله دلوقتي ({}):", plan.len()),
+                format!("what a full wipe would remove now ({}):", plan.len())).to_string()];
+        lines.extend(plan);
+        ui.set_storage_status(lines.join("\n").into());
+    }
+    // ---- النواة: the model page's own state, and everything it draws ----
+    let core_state = std::sync::Arc::new(std::sync::Mutex::new(core::Core::default()));
+    core_wire(&ui, core_state.clone());
+    // Both of these are test entry points: one loads a model from nowhere, the other chooses a
+    // view. Behind the `frames` feature, which is off by default, so the app a person installs
+    // carries neither and no environment variable can put a demo on their page.
+    #[cfg(feature = "frames")]
+    {
+        if std::env::var("PROTO_CORE_DEMO").is_ok() {
+            lock_core(&core_state).load_demo().ok();
+        }
+        // Which of the page's two views the picture is of. Both are otherwise reachable only with
+        // a mouse, and the model has to be loaded before the view is set, so this sits after the
+        // demo. Anything that is not a view this page has says so and leaves the plan in place.
+        if let Ok(view) = std::env::var("PROTO_CORE_VIEW") {
+            match view.trim() {
+                "3d" | "solid" => ui.invoke_core_mode(true),
+                "plan" | "2d" => ui.invoke_core_mode(false),
+                other => eprintln!("core view: '{other}' is neither plan nor 3d; the page stays on the plan"),
+            }
+        }
+        // Which of the page's two icon tabs the picture is of: the clock's history or the
+        // profile's record. Both are otherwise reachable only with a mouse, and both are
+        // inside the page rather than beside it.
+        if let Ok(tab) = std::env::var("PROTO_CORE_TAB") {
+            match tab.trim() {
+                "clock" => ui.invoke_core_flag(slint::SharedString::from("clock")),
+                "profile" => ui.invoke_core_flag(slint::SharedString::from("profile")),
+                other => eprintln!("core tab: '{other}' is neither clock nor profile; the page stays as it is"),
+            }
+        }
+        // The details layer is off by default, because detail is hidden until it is
+        // asked for: stairs, beams, the raft, the dimensions table. A frame that has to
+        // show the layer opens with it on.
+        // The details layer is not set here: every load resets it (Core::load_value sets
+        // details = false), so a flag set before the open is cleared by the open itself. The
+        // PROTO_CORE_PATH branch below sets it after the drawing is in.
+    }
+    // A frame that has to photograph a real drawing opens one, through the same road a
+    // person's click takes: the engine's route, the page's loader, and nothing faked.
+    // Declared for every build, not only a frame build: the block below that uses it is not
+    // gated, so gating the declaration reds the ordinary build with a name that does not
+    // exist. The timer costs nothing until it is started, and only a frame starts it.
+    let details_timer = std::rc::Rc::new(slint::Timer::default());
+    if let Ok(path) = std::env::var("PROTO_CORE_PATH") {
+        let ui_weak = ui.as_weak();
+        let st = core_state.clone();
+        slint::Timer::single_shot(std::time::Duration::from_millis(400), move || {
+            core_open(ui_weak.clone(), st.clone(), path.clone());
+        });
+        // The details layer, turned on when the load has actually landed rather than after a
+        // guessed delay. Core::load_value sets details = false on every load, so a flag set
+        // before the read is cleared by it, and a fixed delay fails whenever the engine is
+        // slower than the guess. This waits for the page to say it is loaded, then sets the
+        // flag once, through the same apply a person's click goes through.
+        // Behind the frames feature like the other five hooks. This one was not, and the
+        // release binary carried the name: the search of the shipped exe found it where
+        // PROTO_CORE_VIEW, PROTO_CORE_TAB, PROTO_CHAT_FIXTURE, PROTO_SCREEN and
+        // PROTO_VOICE_TEST were all absent. A test entry point in the product is a feature a
+        // person can find and mistake for one.
+        #[cfg(feature = "frames")]
+        if std::env::var("PROTO_CORE_DETAILS").is_ok() {
+            let ui_weak = ui.as_weak();
+            let st = core_state.clone();
+            // Held outside the closure that starts it: a Timer is stopped by its own drop, and
+            // this one was created inside the single-shot closure, so it died when that
+            // closure returned and the details layer never came on. The picture from the
+            // green run is what showed it - the plan drawn, no dimensions table, no counter.
+            let details_timer_in = details_timer.clone();
+            details_timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(250), move || {
+                let loaded = { lock_core(&st).loaded };
+                if !loaded {
+                    return;
+                }
+                details_timer_in.stop();
+                if let Some(ui) = ui_weak.upgrade() {
+                    let mut c = lock_core(&st);
+                    c.details = true;
+                    core_apply(&ui, &mut c);
+                }
+            });
+        }
+    }
+    ui.show()?;
+    // The acrylic backdrop: Windows only, best effort, and the window is unchanged if it
+    // is refused. Retried for a few seconds because the window's handle does not exist
+    // until the window is really on screen.
+    #[cfg(windows)]
+    std::thread::spawn(|| {
+        for _ in 0..20 {
+            if acrylic::apply() {
+                eprintln!("acrylic: the compositor took the acrylic backdrop");
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        }
+        eprintln!("acrylic: the compositor refused it; the window keeps its own panels");
+    });
+    // The window is the person's to resize: the size it is left at is saved for the next
+    // start, and a size too small to hold the layout is pushed back to the smallest one
+    // that works. Two steady ticks before saving, so a drag is not written 40 times.
+    let watch = slint::Timer::default();
+    let last_size = std::cell::Cell::new(ui.window().size());
+    let steady = std::cell::Cell::new(0u32);
+    {
+        let ui_weak = ui.as_weak();
+        watch.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(600), move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let size = ui.window().size();
+            if size.width < MIN_W || size.height < MIN_H {
+                let _ = ui.window().set_size(slint::PhysicalSize::new(
+                    size.width.max(MIN_W),
+                    size.height.max(MIN_H),
+                ));
+                return;
+            }
+            if size.width != last_size.get().width || size.height != last_size.get().height {
+                last_size.set(size);
+                steady.set(0);
+                return;
+            }
+            if steady.get() >= 2 {
+                return;
+            }
+            steady.set(steady.get() + 1);
+            if steady.get() == 2 {
+                let pos = ui.window().position();
+                save_window_size(size.width, size.height, pos.x, pos.y);
+            }
+        });
+    }
+    // apply_prefs ran once, before the window existed. Running it again here asked
+    // for the size a second time, after the window was on screen and through a
+    // different path; the second request is what the desktop actually honoured.
+    #[cfg(feature = "frames")]
+    if std::env::var("PROTO_DUMP_SIZE").is_ok() {
+        let size = ui.window().size();
+        eprintln!(
+            "window after show: {}x{} physical, scale {}",
+            size.width,
+            size.height,
+            ui.window().scale_factor()
+        );
+    }
+    slint::run_event_loop()?;
+    Ok(())
+}
+
+/// One call to the engine, read as the frames it sends. The model and the token
+/// count are the engine's own words from the `done` frame.
+/// The image chain, read the same way as the chat: the engine streams which
+/// provider it is trying and hands back the picture when one answers. The file
+/// lands in /tmp and the bubble shows it from there.
+fn ask_image(prompt: &str, status: Option<&dyn Fn(&str)>) -> (String, String) {
+    let (endpoint, token) = match session() {
+        Ok(pair) => pair,
+        Err(e) => return (e, String::new()),
+    };
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(std::time::Duration::from_secs(10))
+        .build();
+    let body = serde_json::json!({ "prompt": prompt });
+    let resp = match agent
+        .post(&format!("{endpoint}/v1/images"))
+        .set("Authorization", &format!("Bearer {token}"))
+        .set("Content-Type", "application/json")
+        .send_string(&body.to_string())
+    {
+        Ok(r) => r,
+        Err(e) => { eprintln!("engine did not answer: {e}"); return (trf("مش قادر أوصل للمحرّك. اتأكد إنه شغال وجرّب تاني.".to_string(), "Cannot reach the engine. Check that it is running and try again.".to_string()), String::new()) },
+    };
+    let mut tried: Vec<String> = Vec::new();
+    for line in BufReader::new(resp.into_reader()).lines().map_while(Result::ok) {
+        let Some(payload) = line.strip_prefix("data: ") else { continue };
+        let Ok(frame) = serde_json::from_str::<serde_json::Value>(payload) else { continue };
+        let step = frame.get("event").and_then(|x| x.as_str()).unwrap_or("");
+        if step != "image_step" && step != "done" {
+            continue;
+        }
+        let provider = frame.get("provider").and_then(|x| x.as_str()).unwrap_or("");
+        let state = frame.get("state").and_then(|x| x.as_str()).unwrap_or("");
+        match state {
+            "failed" => {
+                let name = provider_name(provider);
+                if !name.is_empty() {
+                    tried.push(name.to_string());
+                    if let Some(say) = status {
+                        say(&format!("{}", tr(&format!("{name} مردّش، بجرّب اللي بعده…"), &format!("{name} did not answer, trying the next one…"))));
+                    }
+                }
+            }
+            "exhausted" => {
+                let why = frame.get("why").and_then(|x| x.as_str()).unwrap_or("");
+                // The engine's English sentence goes to the log, not onto an Arabic screen:
+                // the sentence above it already says what happened, and this app carries
+                // minimal copy. Same rule the voice line follows.
+                eprintln!("image: every provider refused; the engine said: {why}");
+                return (
+                    tr("مفيش صورة دلوقتي: كل مزوّدين الصور رفضوا.", "No picture right now: every image provider refused.").to_string(),
+                    String::new(),
+                );
+            }
+            "trying" => {
+                let name = provider_name(provider);
+                if !name.is_empty() {
+                    if let Some(say) = status {
+                        say(&format!("{}", tr(&format!("بجرّب {name}…"), &format!("Trying {name}…"))));
+                    }
+                }
+            }
+            "done" => {
+                let Some(b64) = frame.get("b64").and_then(|x| x.as_str()) else { continue };
+                let Some(bytes) = base64_decode(b64) else {
+                    return (tr("وصلت صورة مش مقروءة", "a picture arrived that could not be read").to_string(), String::new());
+                };
+                let ext = if frame.get("mime").and_then(|x| x.as_str()).unwrap_or("").contains("jpeg") {
+                    "jpg"
+                } else {
+                    "webp"
+                };
+                let path = format!(
+                    "/tmp/continuum-image-{}.{ext}",
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis())
+                        .unwrap_or(0)
+                );
+                if let Err(e) = std::fs::write(&path, &bytes) {
+                    { eprintln!("could not write the picture: {e}"); return (trf("الصورة وصلت ومقدرتش أحفظها.".to_string(), "The picture arrived and I could not save it.".to_string()), String::new()) }
+                }
+                let watermark = frame.get("watermark").and_then(|x| x.as_bool()).unwrap_or(false);
+                let mut line = format!("{} {}", tr("صورة من", "Picture from"), provider_name(provider));
+                if watermark {
+                    line.push_str(&tr(" · عليها علامة مائية", " · watermarked"));
+                }
+                return (line, path);
+            }
+            _ => {}
+        }
+    }
+    let why = if tried.is_empty() {
+        tr("مفيش مزوّد رد", "no provider answered").to_string()
+    } else {
+        trf(format!("جربت {} ومحدش رد", tried.join(if en() { " and " } else { " و" })), format!("tried {} and none answered", tried.join(" و")))
+    };
+    {
+        eprintln!("image: the request failed; the engine said: {why}");
+        (tr("مفيش صورة دلوقتي.", "No picture right now.").to_string(), String::new())
+    }
+}
+
+fn provider_name(id: &str) -> &'static str {
+    match id {
+        "flux-schnell" => "FLUX.1-schnell",
+        "flux-dev" => "FLUX.1-dev",
+        "pollinations" => "Pollinations",
+        _ => "",
+    }
+}
+
+fn base64_decode(input: &str) -> Option<Vec<u8>> {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = Vec::with_capacity(input.len() / 4 * 3);
+    let mut acc = 0u32;
+    let mut bits = 0u32;
+    for ch in input.bytes() {
+        let value = match ch {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'+' | b'/' => {
+                TABLE.iter().position(|&c| c == ch)? as u32
+            }
+            b'=' => break,
+            b'\n' | b'\r' | b' ' => continue,
+            _ => return None,
+        };
+        acc = (acc << 6) | value;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+        }
+    }
+    Some(out)
+}
+
+
+/// One sentence in the person's own language, and the raw error in the log.
+///
+/// A network library's text ("Connection Failed ... os error 10061") is what a
+/// diagnosis needs and is not what a person should have to read in an Arabic
+/// interface. Every place that used to append `{e}` to an Arabic sentence goes
+/// through here instead.
+fn no_connection(e: &dyn std::fmt::Display) -> String {
+    eprintln!("no connection to the engine: {e}");
+    tr("مفيش اتصال بالمحرّك.", "No connection to the engine.").to_string()
+}
+
+/// The engine's `attachments` array, built from the files themselves, with the engine's
+/// own limits checked first so a refusal is said here instead of after a long wait.
+fn build_attachments(files: &[Att]) -> Result<Vec<serde_json::Value>, String> {
+    if files.len() > MAX_ATT {
+        return Err(trf(format!("الحد {} ملف — شيل واحد الأول", MAX_ATT),
+                       format!("{} files is the limit — remove one first", MAX_ATT)));
+    }
+    let total: u64 = files.iter().map(|a| a.size).sum();
+    if total > MAX_ATT_BYTES {
+        return Err(trf(format!("المرفقات {} — الحد ٨ ميجا. شيل واحد أو صغّره", human_size(total)),
+                       format!("attachments are {} — the limit is 8 MB. Remove one or shrink it", human_size(total))));
+    }
+    let mut out = Vec::new();
+    for a in files {
+        match a.kind.as_str() {
+            "image" => {
+                let data = std::fs::read(&a.path)
+                    .map_err(|e| trf(format!("مش قادر أقرأ الملف: {} ({e})", a.name),
+                                     format!("cannot read the file: {} ({e})", a.name)))?;
+                out.push(serde_json::json!({
+                    "kind": "image", "name": a.name, "mime": a.mime, "data_b64": b64(&data)
+                }));
+            }
+            "text" => {
+                let data = std::fs::read(&a.path)
+                    .map_err(|e| trf(format!("مش قادر أقرأ الملف: {} ({e})", a.name),
+                                     format!("cannot read the file: {} ({e})", a.name)))?;
+                out.push(serde_json::json!({
+                    "kind": "text", "name": a.name, "text": String::from_utf8_lossy(&data)
+                }));
+            }
+            other => {
+                // Its own kind, by its own extension: the engine decides whether it can
+                // read it, and its refusal names the file. Guessing here would hide it.
+                out.push(serde_json::json!({ "kind": other, "name": a.name }));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// A message's rows for the bubble: the markdown the model wrote, with its syntax gone.
+/// A line of prose becomes a row of one cell and a table row a row of its own cells, so
+/// the bubble draws one shape and the person reads words instead of pipes.
+/// The arena's cards live in the window's own model; a worker thread hands the list
+/// back and this fills it on the thread that owns it.
+fn set_cards(ui: &AppWindow, cards: Vec<Card>) {
+    if let Some(vm) = ui.get_cards().as_any().downcast_ref::<slint::VecModel<Card>>() {
+        vm.set_vec(cards);
+    }
+}
+
+/// The files a message carried, as the transcript draws them. An image is loaded once, here,
+/// so the row is not decoded on every repaint; anything else keeps its name and its kind and
+/// is drawn as a chip. A file that cannot be read still produces its chip: a message whose
+/// picture went missing must not look like a message that had no picture.
+fn pics_of(files: &[Att]) -> Vec<Pic> {
+    files.iter().map(|a| {
+        let is_image = a.kind == "image";
+        let thumb = if is_image {
+            slint::Image::load_from_path(std::path::Path::new(&a.path)).unwrap_or_default()
+        } else {
+            slint::Image::default()
+        };
+        let kind = if a.mime.starts_with("audio/") || matches!(a.kind.as_str(), "mp3" | "wav" | "m4a" | "ogg") {
+            "audio"
+        } else if is_image {
+            "image"
+        } else {
+            "document"
+        };
+        Pic { name: a.name.clone().into(), kind: kind.into(), path: a.path.clone().into(), thumb }
+    }).collect()
+}
+
+/// What one run draws, worked out away from the window so it can be tested on its own:
+/// the cards, the judge's lines, the table, and whether the verdict may act. Nothing here
+/// invents a value: a field the run does not carry draws nothing.
+struct ArenaView {
+    cards: Vec<Card>,
+    scores: Vec<ScoreRow>,
+    head: String,
+    judge_state: String,
+    judge_head: String,
+    judge_reasons: String,
+    judge_winner: String,
+    can_approve: bool,
+    verdict_real: bool,
+    verdict_line: String,
+    engine: String,
+    status_line: String,
+}
+
+fn arena_view(run: &serde_json::Value) -> ArenaView {
+    let table = run.get("table").and_then(|x| x.as_array()).cloned().unwrap_or_default();
+    let row_for = |name: &str| table.iter().find(|r| {
+        r.get("model").and_then(|x| x.as_str()) == Some(name)
+    });
+    let mut cards = Vec::new();
+    if let Some(models) = run.get("models").and_then(|x| x.as_array()) {
+        let total = models.len();
+        for (i, m) in models.iter().enumerate() {
+            let name = m.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let output = m.get("output").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let error = m.get("error").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let row = row_for(&name);
+            let avg = row.and_then(|r| r.get("review_average")).and_then(|x| x.as_f64());
+            let chars = output.chars().count().max(error.chars().count());
+            let lines = (chars / 70) + 1;
+            let letter = name.chars().next()
+                .map(|c| c.to_uppercase().to_string())
+                .unwrap_or_else(|| "—".to_string());
+            // A card with no row in the table has no measured facts, and it says so by
+            // saying nothing. A zero nobody measured is the same defect as a sentence
+            // naming a cause the shell cannot know.
+            let meta = match row {
+                Some(r) => {
+                    let ms = r.get("latency_ms").and_then(|x| x.as_i64()).unwrap_or(0);
+                    let tok = tokens_of(r);
+                    format!("{} {} · {} {}",
+                            digits(&format!("{}", ms / 1000)), if en() { "s" } else { "ث" },
+                            digits(&format!("{tok}")), if en() { "tokens" } else { "توكن" })
+                }
+                None => String::new(),
+            };
+            cards.push(Card {
+                name: name.into(),
+                output: output.into(),
+                error: error.into(),
+                badge: letter.into(),
+                tone: i as i32,
+                order: digits(&format!("{}", i + 1)).into(),
+                meta: meta.into(),
+                verdict: match avg {
+                    Some(v) => format!("{} {:.1}", tr("الحكم:", "verdict:"), v),
+                    None => tr("لسه مفيش تقييم", "no review yet").to_string(),
+                }.into(),
+                h: 56 + (lines.min(4) as i32 * 17),
+                full_h: 56 + (lines as i32 * 17),
+            });
+        }
+    }
+    let arena = run.get("arena");
+    let rounds = arena.and_then(|a| a.get("calls")).and_then(|x| x.as_i64()).unwrap_or(0);
+    let reasons = arena.and_then(|a| a.pointer("/judge/reasons")).and_then(|x| x.as_str()).unwrap_or("");
+    let winner = arena.and_then(|a| a.pointer("/judge/winner")).and_then(|x| x.as_str()).unwrap_or("");
+    // A judge that replied with prose instead of the JSON it was asked for leaves the
+    // ranking to the reviews, and the engine says so in its own sentence. The page must
+    // not present that as a decision: the two are different answers and he reads this.
+    let fell_back = reasons.contains("not parseable") || reasons.trim().is_empty() || winner.trim().is_empty();
+    let n = cards.len();
+    let status = run.get("status").and_then(|x| x.as_str()).unwrap_or("");
+    let id = run.get("run_id").and_then(|x| x.as_str()).unwrap_or("");
+    let counts = format!("{} {} · {} {}",
+                         digits(&format!("{n}")), tr("إجابات", "answers"),
+                         digits(&format!("{rounds}")), tr("جولات", "rounds"));
+    // Where each model sits in this run, as a number the judge and the page both use.
+    let order: Vec<String> = run.get("models").and_then(|x| x.as_array()).cloned().unwrap_or_default()
+        .iter().map(|m| m.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string()).collect();
+    let number_of = |name: &str| -> String {
+        match order.iter().position(|m| m == name) {
+            Some(i) => digits(&format!("{}", i + 1)),
+            None => "—".to_string(),
+        }
+    };
+    ArenaView {
+        scores: score_rows(&table, &number_of),
+        head: counts.clone(),
+        judge_state: if reasons.trim().is_empty() { tr("لسه", "nothing yet") } else { tr("موجود", "present") }.to_string(),
+        judge_head: format!("{counts}:"),
+        judge_reasons: if reasons.trim().is_empty() {
+            tr("الحكم بيقارن الإجابات ويقول السبب. لو مفيش سبب واضح، بيقول كده وميدّيش فايز.",
+               "The judge compares the answers and gives its reasons. With no clear reason, it says so and names no winner.").to_string()
+        } else { reasons.to_string() },
+        judge_winner: if winner.trim().is_empty() { String::new() }
+            else { format!("{}: {}", tr("الأقرب للفوز", "closest to winning"), number_of(winner)) },
+        // The verdict is offered only while a run is waiting for it.
+        can_approve: n > 0 && status == "awaiting_approval",
+        verdict_real: !fell_back,
+        verdict_line: if n == 0 { String::new() }
+            else if fell_back {
+                tr("الحكم مردّش قرار، والترتيب ده جه من المراجعات مش منه.",
+                   "The judge gave no decision; this ranking came from the reviews, not from it.").to_string()
+            } else {
+                tr("الحكم قرر بنفسه، والقرار فوق.", "The judge decided itself; the decision is above.").to_string()
+            },
+        engine: format!("{id} · status={status} · {n}"),
+        status_line: {
+            let (ar, en) = state_words(&status);
+            trf(format!("{n} إجابات من المحرّك · {ar}"),
+                format!("{n} answers from the engine · {en}"))
+        },
+        cards,
+    }
+}
+
+/// The engine's own state name, in words a person reads.
+///
+/// `awaiting_approval` is a field name, and a field name inside an Arabic sentence is the
+/// same defect as a tool name inside one: it tells the person the program is talking to
+/// itself. Anything not in this list keeps the engine's word rather than being guessed at.
+fn state_words(status: &str) -> (String, String) {
+    // Every status a run can carry, not only the ones the arena happens to show: panel.run writes
+    // complete / partial / empty, the arena writes awaiting_approval, and approve writes executed.
+    match status {
+        "awaiting_approval" => ("مستنية موافقتك".to_string(), "waiting for your approval".to_string()),
+        "complete" | "completed" => ("خلصت".to_string(), "finished".to_string()),
+        "partial" => ("خلصت جزئيًا".to_string(), "partly finished".to_string()),
+        "empty" => ("مفيش إجابة".to_string(), "no answer".to_string()),
+        "executed" => ("اتنفّذت".to_string(), "executed".to_string()),
+        "running" => ("شغالة".to_string(), "running".to_string()),
+        "failed" => ("وقفت".to_string(), "failed".to_string()),
+        "cancelled" | "canceled" => ("اتلغت".to_string(), "cancelled".to_string()),
+        other => (other.to_string(), other.to_string()),
+    }
+}
+
+/// Draw one run on the page and hand back the sentence that goes under it.
+fn apply_arena(ui: &AppWindow, run: &serde_json::Value) -> String {
+    let v = arena_view(run);
+    set_cards(ui, v.cards);
+    set_scores(ui, v.scores);
+    // The count the page prints is read back from the model it draws, not from the run it
+    // was built from. Two counts of the same thing on one screen that can disagree is worse
+    // than either being wrong alone: it teaches the reader to trust neither.
+    let drawn = ui.get_cards().row_count();
+    let rounds = run.get("arena").and_then(|a| a.get("calls")).and_then(|x| x.as_i64()).unwrap_or(0);
+    let counts = format!("{} {} · {} {}",
+                         digits(&format!("{drawn}")), tr("إجابات", "answers"),
+                         digits(&format!("{rounds}")), tr("جولات", "rounds"));
+    ui.set_arena_head(counts.clone().into());
+    ui.set_judge_head(format!("{counts}:").into());
+    ui.set_judge_state(v.judge_state.into());
+    ui.set_judge_head(v.judge_head.into());
+    ui.set_judge_reasons(v.judge_reasons.into());
+    ui.set_judge_winner(v.judge_winner.into());
+    ui.set_arena_engine(v.engine.into());
+    ui.set_arena_can_approve(v.can_approve && drawn > 0);
+    ui.set_arena_verdict_real(v.verdict_real);
+    ui.set_arena_verdict_line(v.verdict_line.into());
+    let status = run.get("status").and_then(|x| x.as_str()).unwrap_or("");
+    // The engine's state name is a field name: `awaiting_approval` inside an Arabic sentence is
+    // the program talking to itself. The words come from the one table that translates them.
+    let (state_ar, state_en) = state_words(status);
+    trf(format!("{drawn} إجابات من المحرّك · الحالة: {state_ar}"),
+        format!("{drawn} answers from the engine · state: {state_en}"))
+}
+
+/// The transcript the screenshot step points at, when it points at one. Read from the
+/// same kind of file the arena page takes: a JSON object with a `messages` array, each
+/// message a person's own (`mine`) or the app's, with the paths of the files it carried.
+#[cfg(feature = "frames")]
+fn chat_fixture() -> Option<(String, Result<serde_json::Value, String>)> {
+    let path = std::env::var("PROTO_CHAT_FIXTURE").ok()?;
+    let read = std::fs::read_to_string(&path)
+        .map_err(|e| format!("cannot read it: {e}"))
+        .and_then(|raw| serde_json::from_str(&raw).map_err(|e| format!("it is not JSON: {e}")));
+    Some((path, read))
+}
+
+/// Puts the fixture's messages into the transcript and answers how many went in. Every
+/// message is filled the way `on_send` fills one, files and all, so a frame of this shows
+/// the row the app really draws.
+#[cfg(feature = "frames")]
+fn seed_chat(rows: &std::rc::Rc<slint::VecModel<Msg>>, v: &serde_json::Value) -> usize {
+    let list = v.get("messages").and_then(|x| x.as_array()).cloned().unwrap_or_default();
+    let mut n = 0;
+    for m in list {
+        let text = m.get("text").and_then(|x| x.as_str()).unwrap_or("");
+        let mine = m.get("mine").and_then(|x| x.as_bool()).unwrap_or(false);
+        let files: Vec<Att> = m.get("files").and_then(|x| x.as_array()).cloned().unwrap_or_default()
+            .iter()
+            .filter_map(|f| f.as_str())
+            .filter_map(att_of)
+            .collect();
+        let pics = pics_of(&files);
+        for p in &pics {
+            println!("chat fixture pic: {} kind={} path={} thumb={}x{}",
+                     p.name, p.kind, p.path, p.thumb.size().width, p.thumb.size().height);
+        }
+        rows.push(Msg {
+            mine,
+            text: text.into(),
+            model: m.get("model").and_then(|x| x.as_str()).unwrap_or("").into(),
+            tokens: 0,
+            note: m.get("note").and_then(|x| x.as_str()).unwrap_or("").into(),
+            image: "".into(),
+            picture: slint::Image::default(),
+            blocks: rows_of(text),
+            pics: std::rc::Rc::new(slint::VecModel::from(pics)).into(),
+        });
+        n += 1;
+    }
+    n
+}
+
+/// The fixture the screenshot step points at, when it points at one. None means the
+/// variable is not set and the page behaves exactly as it does in a real build; Some(Err)
+/// means it was set and could not be read, and the reason is the page's only content.
+fn load_fixture(path: &str) -> Result<serde_json::Value, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) => return Err(format!("ARENA FIXTURE {path}: cannot read it ({e})")),
+    };
+    let value: serde_json::Value = match serde_json::from_str(&text) {
+        Ok(v) => v,
+        Err(e) => return Err(format!("ARENA FIXTURE {path}: not JSON ({e})")),
+    };
+    run_of(&value)
+}
+
+/// The run object inside a fixture file, or the reason there is none.
+fn run_of(value: &serde_json::Value) -> Result<serde_json::Value, String> {
+    match value.get("run") {
+        Some(run) if run.is_object() => Ok(run.clone()),
+        _ => Err("ARENA FIXTURE: no run object".to_string()),
+    }
+}
+
+#[cfg(feature = "frames")]
+fn arena_fixture() -> Option<(String, Result<serde_json::Value, String>)> {
+    let path = std::env::var("PROTO_ARENA_FIXTURE").unwrap_or_default();
+    if path.trim().is_empty() {
+        return None;
+    }
+    Some((path.clone(), load_fixture(&path)))
+}
+
+/// The judge's table, in the engine's own ranking order: the review average decides,
+/// and a row with no average yet sits after the ones that have one.
+fn score_rows(table: &[serde_json::Value], number_of: &dyn Fn(&str) -> String) -> Vec<ScoreRow> {
+    let mut rows: Vec<(f64, ScoreRow)> = table.iter().map(|r| {
+        let name = r.get("model").and_then(|x| x.as_str()).unwrap_or("");
+        let avg = r.get("review_average").and_then(|x| x.as_f64());
+        let got = r.get("reviews_received").and_then(|x| x.as_i64()).unwrap_or(0);
+        (avg.unwrap_or(-1.0), ScoreRow {
+            // The number of the answer, not the name of the model: this is the judge's own
+            // view of the run, and the judge never learns which model wrote an answer.
+            name: number_of(name).into(),
+            avg: match avg { Some(v) => format!("{v:.1}"), None => tr("—", "—").to_string() }.into(),
+            got: digits(&format!("{got}")).into(),
+        })
+    }).collect();
+    rows.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    rows.into_iter().map(|(_, row)| row).collect()
+}
+
+fn set_scores(ui: &AppWindow, rows: Vec<ScoreRow>) {
+    // The property is set, not edited in place: `scores` is a plain `in property` that nothing
+    // ever filled with a VecModel, so the downcast to a model to push into failed and returned
+    // silently. The judge's table was therefore empty in every run - the numbers it decides by
+    // were computed, carried to the page, and dropped one line before they were drawn.
+    ui.set_scores(std::rc::Rc::new(slint::VecModel::from(rows)).into());
+}
+
+/// The tokens a row reports. The engine hands back the provider's own usage object, so
+/// the total is read where it exists and summed where it does not; a row with no usage
+/// reports zero rather than a number invented here.
+fn tokens_of(row: &serde_json::Value) -> i64 {
+    let Some(usage) = row.get("tokens") else { return 0 };
+    if let Some(total) = usage.get("total_tokens").and_then(|x| x.as_i64()) {
+        return total;
+    }
+    if let Some(n) = usage.as_i64() {
+        return n;
+    }
+    ["prompt_tokens", "completion_tokens"]
+        .iter()
+        .filter_map(|k| usage.get(*k).and_then(|x| x.as_i64()))
+        .sum()
+}
+
+/// A number as the interface's own digits: Arabic-Indic in Arabic, Latin in English.
+/// The engine's counts are Latin in the record and Arabic on the page, the same way the
+/// rest of the app writes them.
+fn digits(s: &str) -> String {
+    if en() {
+        return s.to_string();
+    }
+    s.chars().map(|c| match c {
+        '0'..='9' => char::from_u32(c as u32 - '0' as u32 + 0x0660).unwrap_or(c),
+        _ => c,
+    }).collect()
+}
+
+/// A reply as the bubble draws it: prose blocks and, for each table, one grid of cells.
+///
+/// Right to left: the grid counts columns from the left, and an Arabic table starts at the
+/// right edge, so a cell's column is mirrored - the first column written is the rightmost
+/// drawn. A cell carries its own row and column because a table is one grid, not a row of
+/// layouts: only then does a column take the width of its widest cell and the rows share
+/// their edges.
+fn rows_of(text: &str) -> slint::ModelRc<Block> {
+    let mut blocks: Vec<Block> = Vec::new();
+    for block in md::blocks(text) {
+        match block {
+            md::Block::Prose(line) => blocks.push(Block {
+                kind: 0, text: line.into(), cols: 1, cells: Default::default(),
+            }),
+            md::Block::Table(rows) => {
+                let cols = rows.first().map(|r| r.len()).unwrap_or(0);
+                let mut cells: Vec<Cell> = Vec::new();
+                for (r, row) in rows.iter().enumerate() {
+                    for (c, text) in row.iter().enumerate() {
+                        cells.push(Cell {
+                            text: text.clone().into(),
+                            row: r as i32,
+                            col: (cols - 1 - c) as i32,
+                        });
+                    }
+                }
+                blocks.push(Block {
+                    kind: 1, text: "".into(), cols: cols as i32,
+                    cells: std::rc::Rc::new(slint::VecModel::from(cells)).into(),
+                });
+            }
+        }
+    }
+    std::rc::Rc::new(slint::VecModel::from(blocks)).into()
+}
+
+fn ask_engine_with(message: &str, chosen: Option<&serde_json::Value>, files: &[Att],
+                   status: Option<&dyn Fn(&str)>) -> (String, String, u32, String, String, bool) {
+    let path = std::env::var("PROTO_SESSION").unwrap_or_default();
+    // The person reads one sentence in their own language. The technical detail - the
+    // path, the URL, the library's error code - goes to the log, because it is what a
+    // diagnosis needs and it is not what a person should have to read.
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("engine session at {path:?} is unreadable: {e}");
+            return (
+                trf("مفيش جلسة للمحرّك. شغّله وجرّب تاني.".to_string(),
+                    "There is no engine session. Start the engine and try again.".to_string()),
+                String::new(), 0, String::new(), String::new(), true,
+            );
+        }
+    };
+    let v: serde_json::Value = match serde_json::from_str(&raw) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("engine session at {path:?} is not JSON: {e}");
+            return (
+                trf("ملف جلسة المحرّك مش مقروء. شغّله من جديد.".to_string(),
+                    "The engine's session file cannot be read. Start it again.".to_string()),
+                String::new(), 0, String::new(), String::new(), true,
+            );
+        }
+    };
+    let endpoint = v.get("endpoint").and_then(|x| x.as_str()).unwrap_or("");
+    let token = v.get("token").and_then(|x| x.as_str()).unwrap_or("");
+    let url = format!("{endpoint}/v1/chat");
+    let mut body = serde_json::json!({ "message": message });
+    if !files.is_empty() {
+        // The engine's own contract: an image is bytes as base64 with its mime, a text
+        // file is its text, and anything else is refused there by name. The limits are
+        // the engine's (ten files, eight megabytes) and are enforced before this point.
+        match build_attachments(files) {
+            Ok(list) => body["attachments"] = serde_json::Value::Array(list),
+            Err(said) => return (said, String::new(), 0, String::new(), String::new(), true),
+        }
+    }
+    if let Some(model) = chosen {
+        // A named model is the person's choice, and it goes as the engine's own model
+        // object: the engine decides whether it can spend it, the screen does not.
+        body["model"] = model.clone();
+    }
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(std::time::Duration::from_secs(10))
+        .build();
+    // What the app sends, so it can be compared with what the engine sends on: the roles,
+    // the model it named, and whether the question travels as `message` or `messages`.
+    // No token is in this line.
+    eprintln!("app chat body: {body}");
+    let resp = match agent
+        .post(&url)
+        .set("Authorization", &format!("Bearer {token}"))
+        .set("Content-Type", "application/json")
+        .send_string(&body.to_string())
+    {
+        Ok(r) => r,
+        // An answer with an error status is not the same as no answer at all. The
+        // engine was reachable and said 503 (no provider could answer), and a screen
+        // that says "cannot reach the engine" then is telling the person something
+        // false about their own machine.
+        Err(ureq::Error::Status(code, response)) => {
+            // The body says why: no_verified_key, local_model_preparing with real progress,
+            // local_model_unavailable with the reason. The whole body goes to the log; the
+            // person reads one sentence in their own language, in the place the answer
+            // would have been - no new element, the same line with the right words.
+            let body = response.into_string().unwrap_or_default();
+            eprintln!("engine answered POST {url} with HTTP {code}: {}",
+                      body.chars().take(400).collect::<String>());
+            let parsed: serde_json::Value =
+                serde_json::from_str(&body).unwrap_or(serde_json::Value::Null);
+            let code_name = parsed
+                .pointer("/error/code")
+                .and_then(|x| x.as_str())
+                .unwrap_or("");
+            let (ar, en) = match code_name {
+                "local_model_preparing" => {
+                    // The numbers are the engine's own: received and total bytes of the
+                    // download it is running. Nothing is invented when they are absent.
+                    let mib = |key: &str| {
+                        parsed
+                            .pointer(&format!("/local/progress/{key}"))
+                            .and_then(|x| x.as_u64())
+                            .map(|bytes| bytes / (1 << 20))
+                    };
+                    match (mib("received"), mib("total")) {
+                        (Some(done), Some(all)) if all > 0 => (
+                            format!("بننزّل الموديل المحلي مرة واحدة ({all} ميجا) — {done} من {all}. جرّب تاني بعد شوية."),
+                            format!("Downloading the local model once ({all} MiB) - {done} of {all}. Try again shortly."),
+                        ),
+                        _ => (
+                            "بننزّل الموديل المحلي مرة واحدة. جرّب تاني بعد شوية.".to_string(),
+                            "Downloading the local model once. Try again shortly.".to_string(),
+                        ),
+                    }
+                }
+                "local_model_unavailable" => (
+                    "الموديل المحلي مش قادر يشتغل على الجهاز ده. افتح الإعدادات وشوف السبب.".to_string(),
+                    "The local model cannot run on this machine. Open settings for the reason.".to_string(),
+                ),
+                "no_verified_key" => (
+                    "مفيش مفتاح متحقق لسه. اضبط مفتاح من شاشة المفاتيح وجرّب تاني.".to_string(),
+                    "No key has been verified yet. Set one on the keys screen and try again.".to_string(),
+                ),
+                _ if code == 503 => (
+                    "المحرّك شغال بس مش قادر يرد دلوقتي. جرّب تاني.".to_string(),
+                    "The engine is running but cannot answer right now. Try again.".to_string(),
+                ),
+                // A refusal that names its cause is not a retry: the engine's own
+                // sentence is the one that says which file and why, so it goes to the
+                // person and no retry is offered for something a retry cannot change.
+                "bad_request" | "empty_message" => {
+                    let said = parsed.pointer("/error/message").and_then(|x| x.as_str()).unwrap_or("");
+                    if said.trim().is_empty() {
+                        ("المحرّك رفض الطلب.".to_string(), "The engine refused the request.".to_string())
+                    } else {
+                        (said.to_string(), said.to_string())
+                    }
+                }
+                _ => (
+                    "المحرّك ردّ بخطأ. جرّب تاني.".to_string(),
+                    "The engine answered with an error. Try again.".to_string(),
+                ),
+            };
+            return (trf(ar, en), String::new(), 0, String::new(), String::new(), false);
+        }
+        Err(e) => {
+            eprintln!("engine did not answer POST {url}: {e}");
+            return (
+                trf("مش قادر أوصل للمحرّك. اتأكد إنه شغال وجرّب تاني.".to_string(),
+                    "Cannot reach the engine. Check that it is running and try again.".to_string()),
+                String::new(), 0, String::new(), String::new(), true,
+            );
+        }
+    };
+    let mut text = String::new();
+    let mut model = String::new();
+    let mut tokens = 0u32;
+    let mut aside = String::new();
+    for line in BufReader::new(resp.into_reader()).lines().map_while(Result::ok) {
+        let Some(payload) = line.strip_prefix("data: ") else { continue };
+        let Ok(frame) = serde_json::from_str::<serde_json::Value>(payload) else { continue };
+        match frame.get("event").and_then(|x| x.as_str()).unwrap_or("") {
+            "delta" => {
+                if let Some(d) = frame.get("text").and_then(|x| x.as_str()) {
+                    text.push_str(d);
+                }
+            }
+            "done" => {
+                if let Some(t) = frame.get("text").and_then(|x| x.as_str()) {
+                    if !t.is_empty() {
+                        text = t.to_string();
+                    }
+                }
+                model = frame.get("model").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                // The engine says which model it took and why; the screen repeats its
+                // words rather than inventing a reason of its own.
+                // The engine owns the decision and sends a code for it; the Arabic is
+                // this screen's job, so nothing is translated from free prose.
+                let code = frame.get("why_code").and_then(|x| x.as_str()).unwrap_or("");
+                let arabic = arabic_reason(code);
+                if !arabic.is_empty() {
+                    model = format!("{model} · {arabic}");
+                }
+                tokens = frame
+                    .get("usage")
+                    .and_then(|u| u.get("total_tokens"))
+                    .and_then(|x| x.as_u64())
+                    .unwrap_or(0) as u32;
+                // What the engine could not use came back with the answer rather than
+                // taking the question down with it. The screen says which file and why,
+                // in Arabic, from the reason code - the engine's own sentence is the
+                // fallback, never the first thing a person reads.
+                if let Some(items) = frame.get("set_aside").and_then(|x| x.as_array()) {
+                    let line = aside_line(items);
+                    if !line.is_empty() {
+                        aside = line;
+                    }
+                }
+            }
+            "image_intent" => {
+                let prompt = frame.get("prompt").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                if let Some(say) = status {
+                    say(&tr("بجهّز الصورة…", "Preparing the picture…"));
+                }
+                let (line, path) = ask_image(&prompt, status);
+                return (line, String::new(), 0, path, String::new(), false);
+            }
+            "status" => {
+                // A turn that answers by running a tool has no words in it yet. The engine
+                // says so in the stream - which tool, and that this is work rather than an
+                // answer - and the screen repeats it while the wait lasts. An empty bubble
+                // that fills seconds later reads as a hang, which is the one thing this
+                // program cannot afford to look like.
+                if frame.get("tool_turn").and_then(|x| x.as_bool()).unwrap_or(false) {
+                    let names: Vec<String> = frame
+                        .get("tools")
+                        .and_then(|x| x.as_array())
+                        .map(|a| a.iter().filter_map(|t| t.as_str()).map(str::to_string).collect())
+                        .unwrap_or_default();
+                    let joined = names.join(", ");
+                    let line = if joined.is_empty() {
+                        tr("الموديل بيستخدم أداة بدل ما يجاوب لسه…",
+                           "The model is using a tool rather than answering yet…").to_string()
+                    } else {
+                        trf(format!("الموديل بيستخدم {joined} بدل ما يجاوب لسه…"),
+                            format!("The model is using {joined} rather than answering yet…"))
+                    };
+                    if let Some(say) = status {
+                        say(&line);
+                    }
+                }
+            }
+            "error" => {
+                let m = frame.get("message").and_then(|x| x.as_str()).unwrap_or("خطأ");
+                // A provider that answers 401 to a request with no key is not a broken
+                // app: it is a provider asking for an account. The screen says that,
+                // with the two things the person can actually do, and keeps the
+                // engine's own sentence underneath.
+                if m.contains("401") {
+                    return (
+                        format!("المزوّد المجاني طلب مفتاح، فمفيش رد. عندك اختيارين: ضيف مفتاحك من شاشة المفاتيح، أو نزّل الموديل المحلي من الإعدادات.\n(كلام المحرّك: {m})"),
+                        String::new(),
+                        0,
+                        String::new(),
+                        String::new(),
+                        false,
+                    );
+                }
+                return (m.to_string(), String::new(), 0, String::new(), String::new(), false);
+            }
+            _ => {}
+        }
+    }
+    if text.is_empty() {
+        return (String::from(tr("المحرّك مارجعش نص", "the engine returned no text")), model, tokens, String::new(), aside, false);
+    }
+    (text, model, tokens, String::new(), aside, false)
+}
+
+
+// ---------------- the engine, over its own HTTP ----------------
+
+fn session() -> Result<(String, String), String> {
+    let path = std::env::var("PROTO_SESSION").unwrap_or_default();
+    let raw = std::fs::read_to_string(&path).map_err(|e| { eprintln!("no session at {path:?}: {e}"); trf("مفيش جلسة للمحرّك.".to_string(), "There is no engine session.".to_string()) })?;
+    let v: serde_json::Value = serde_json::from_str(&raw).map_err(|e| { eprintln!("session not readable: {e}"); tr("ملف الجلسة مش مقروء.", "The session file cannot be read.").to_string() })?;
+    let end = v.get("endpoint").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let tok = v.get("token").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    Ok((end, tok))
+}
+
+/// The ceiling for an ordinary engine call: a stalled call has to end, and every caller
+/// of this used to run on the UI thread.
+const HTTP_TIMEOUT_SECONDS: u64 = 25;
+
+/// The ceiling for a call that runs a model. The engine gives whisper 300 seconds for the
+/// same work, so a window that gave up at 25 reported "cannot reach the engine" while the
+/// engine was still transcribing into a socket nobody was reading: a fixed ceiling turning
+/// slow into broken. Any route whose engine side is measured in minutes takes this one.
+const HTTP_MODEL_TIMEOUT_SECONDS: u64 = 320;
+
+fn http(method: &str, path: &str, body: Option<&serde_json::Value>) -> Result<(u16, Option<serde_json::Value>), String> {
+    http_with_timeout(method, path, body, HTTP_TIMEOUT_SECONDS)
+}
+
+/// The same call with its own ceiling, so the next slow route does not inherit the wrong
+/// number by sitting on the generic one.
+fn http_with_timeout(method: &str, path: &str, body: Option<&serde_json::Value>, seconds: u64)
+    -> Result<(u16, Option<serde_json::Value>), String> {
+    let (end, tok) = session()?;
+    let url = format!("{end}{path}");
+    // A connect timeout alone leaves a call that connected and then never answered
+    // waiting forever. The overall timeout is the one that ends a stalled call.
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(seconds))
+        .build();
+    let req = agent.request(method, &url).set("Authorization", &format!("Bearer {tok}"));
+    let resp = match body {
+        Some(b) => req.set("Content-Type", "application/json").send_string(&b.to_string()),
+        None => req.call(),
+    };
+    let (code, raw) = match resp {
+        Ok(r) => (r.status(), r.into_string().unwrap_or_default()),
+        Err(ureq::Error::Status(code, r)) => (code, r.into_string().unwrap_or_default()),
+        Err(e) => { eprintln!("{e}"); return Err(tr("مش قادر أوصل للمحرّك.", "Cannot reach the engine.").to_string()); }
+    };
+    Ok((code, serde_json::from_str(&raw).ok()))
+}
+
+/// The contestants are the models the engine lists for the providers it can call.
+///
+/// Three rules, and each one is an order of his:
+/// - Eight is the arena. This list used to stop at five whatever the engine offered, and the
+///   eight-model panel the engine already runs could never be reached from this screen.
+/// - He picks the models, or leaves the choice to the engine. Picking is the tick on the keys
+///   page: a ticked model takes part, an unticked one does not. Nothing ticked means he left it
+///   to the engine, and each card then asks for the model the engine picks - the same rule the
+///   chat uses when it names no model - instead of this screen choosing one for him.
+/// - Nothing is invented here: a provider this engine cannot call is not on the panel, and an
+///   empty list means the screen says so.
+fn contestants(limit: usize) -> Vec<serde_json::Value> {
+    let mut per_provider: Vec<Vec<serde_json::Value>> = Vec::new();
+    let mut automatic: Vec<serde_json::Value> = Vec::new();
+    let Ok((code, providers)) = http("GET", "/v1/providers", None) else { return automatic };
+    if code != 200 {
+        return automatic;
+    }
+    let Some(rows) = providers.as_ref().and_then(|v| v.get("providers")).and_then(|x| x.as_array()) else {
+        return automatic;
+    };
+    for p in rows {
+        let id = p.get("id").and_then(|x| x.as_str()).unwrap_or("");
+        let base = p.get("api_base").and_then(|x| x.as_str()).unwrap_or("");
+        if id.is_empty() {
+            continue;
+        }
+        // Only a provider this engine can actually call goes on the panel. Offering a model
+        // whose provider has no key builds a round that cannot run: every call fails, fewer
+        // than two answer, and the person gets a refusal after waiting instead of being told
+        // before it starts. A keyless provider (the local model, the free chains) is callable
+        // by definition and stays.
+        let has_key = p.get("has_key").and_then(|x| x.as_bool()).unwrap_or(false);
+        let keyless = p.get("keyless").and_then(|x| x.as_bool()).unwrap_or(false);
+        if !has_key && !keyless {
+            continue;
+        }
+        // The engine's own choice, one card per provider, kept for the case where he has not
+        // ticked a single model: an empty `model` is how the engine is asked to choose.
+        automatic.push(serde_json::json!({
+            "name": format!("{id}/{}", tr("تلقائي", "automatic")), "provider": id,
+            "base_url": base, "model": ""
+        }));
+        let Ok((c, models)) = http("GET", &format!("/v1/providers/{id}/models"), None) else { continue };
+        if c != 200 {
+            continue;
+        }
+        let list = models
+            .as_ref()
+            .and_then(|v| v.get("models").or_else(|| v.get("data")))
+            .and_then(|x| x.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let mut mine: Vec<serde_json::Value> = Vec::new();
+        for m in list {
+            let mid = m.get("id").and_then(|x| x.as_str()).or_else(|| m.as_str()).unwrap_or("");
+            if mid.is_empty() || !is_ticked(id, mid) {
+                continue;
+            }
+            mine.push(serde_json::json!({
+                "name": format!("{id}/{mid}"), "provider": id, "base_url": base, "model": mid
+            }));
+        }
+        if !mine.is_empty() {
+            per_provider.push(mine);
+        }
+    }
+    // One from each provider, then the second from each, and so on: two providers still take
+    // turns, and a provider that lists eight models can fill the arena on its own instead of
+    // being cut at four.
+    let mut out: Vec<serde_json::Value> = Vec::new();
+    let mut depth = 0;
+    'fill: loop {
+        let mut took = false;
+        for list in &per_provider {
+            if let Some(row) = list.get(depth) {
+                out.push(row.clone());
+                took = true;
+                if out.len() >= limit {
+                    break 'fill;
+                }
+            }
+        }
+        if !took {
+            break;
+        }
+        depth += 1;
+    }
+    if out.is_empty() {
+        automatic.truncate(limit);
+        return automatic;
+    }
+    out
+}
+
+/// The models this round asks, in the order it asks them: the four in front, and the
+/// whole set. The order turns by one each round, so the same model is not always the
+/// first card the judge reads.
+fn round_models(round: usize) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
+    let all = turn_order(contestants(8), round);
+    let visible = all.iter().take(4).cloned().collect();
+    (visible, all)
+}
+
+/// The order this round asks in: the list turned by one each round, so the model that was
+/// first last time is not first again. Position carries no signal about which model it is.
+fn turn_order(mut list: Vec<serde_json::Value>, round: usize) -> Vec<serde_json::Value> {
+    if !list.is_empty() {
+        let turn = round % list.len();
+        list.rotate_left(turn);
+    }
+    list
+}
+
+/// Draws the row of four that is in front: the first four, or the ones behind them.
+fn push_page(ui: &AppWindow, all: &[Card], second: bool) {
+    set_cards(ui, page_slice(all, second));
+}
+
+/// Which card a press landed on: the card in front, or the one the swap brought forward. The row
+/// holds four, so a press is that card's position plus four once the rows have turned over.
+fn card_slot(index: i32, second: bool) -> usize {
+    index.max(0) as usize + if second { 4 } else { 0 }
+}
+
+/// What the page draws: the four in front. His reference puts four cards in one row and reaches
+/// the other four with «بدّل النماذج», so the swap shows the second four and nothing else - never
+/// more cards than the row holds, and never a card that was not run.
+fn page_slice(all: &[Card], second: bool) -> Vec<Card> {
+    let from = if second { all.len().min(4) } else { 0 };
+    let to = if second { all.len().min(8) } else { all.len().min(4) };
+    all[from..to].to_vec()
+}
+
+/// One round of the arena, from the press to the cards. `whole` sends the question to every
+/// model the engine lists; otherwise it goes to the four in front. A refusal from the engine
+/// for want of permission is not silence: it leaves the page in a state where the same
+/// control records the permission and runs the question it was holding.
+fn start_round(ui_weak: slint::Weak<AppWindow>, run_id: std::sync::Arc<std::sync::Mutex<String>>,
+               all_cards: std::sync::Arc<std::sync::Mutex<Vec<Card>>>,
+               page: std::sync::Arc<std::sync::atomic::AtomicBool>,
+               round: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+               need: std::sync::Arc<std::sync::atomic::AtomicBool>,
+               question: String) {
+    let round_for_work = round.clone();
+    off(ui_weak, move || {
+        let (visible, everything) = round_models(round_for_work.load(std::sync::atomic::Ordering::Relaxed));
+        let total = everything.len();
+        let ask = visible.clone();
+        if need.load(std::sync::atomic::Ordering::Relaxed) {
+            // The words are the interface's, and the engine reads them as such: granting is
+            // itself gated by the automation setting, so on a fresh install this answers 403
+            // and the person has to give the permission in his own words in the chat. The
+            // answer is carried back rather than swallowed, because a press that says nothing
+            // is the defect this branch used to be.
+            let words = tr("شغل الموافقة تلقائي", "run the approval automatically").to_string();
+            match http("POST", "/v1/permissions/grant", Some(&serde_json::json!({ "words": words }))) {
+                Ok((200, _)) => {}
+                Ok((code, v)) => {
+                    let why = v.as_ref()
+                        .and_then(|x| x.get("error"))
+                        .and_then(|e| e.get("message"))
+                        .and_then(|m| m.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    return (Round { code, run: None, why, code_name: String::new(), failed: Vec::new() },
+                            true, total);
+                }
+                Err(e) => return (Round { code: 0, run: None, why: e, code_name: String::new(),
+                                          failed: Vec::new() }, true, total),
+            }
+        }
+        match ask_arena(&question, ask) {
+            Ok(round) => (round, false, total),
+            Err(e) => (Round { code: 0, run: None, why: e, code_name: String::new(), failed: Vec::new() }, false, total),
+        }
+    }, move |ui, res| {
+        let (answer, refused, total) = res;
+        // `answer`, not `round`: the counter that turns the order is also called round, and
+        // shadowing it here is what made this file fail to compile with a struct that has no
+        // fetch_add.
+        let Round { code, run, why, code_name, failed } = answer;
+        ui.set_arena_need_permission(code == 403 && !refused);
+        // The number beside الساحة is how many models the engine lists, not how many
+        // answered: a round of four on an install of eight still says eight.
+        ui.set_arena_count_text(digits(&format!("{total}")).into());
+        if refused {
+            // What came back, in the open: the code and the engine's own words. The route that
+            // grants is gated by the automation setting, so this is where a person learns that
+            // the permission has to be given in the chat rather than here.
+            let said = if why.is_empty() {
+                trf(format!("المحرّك مردّش على الإذن ({code})"), format!("the engine did not record the permission ({code})"))
+            } else {
+                why.clone()
+            };
+            ui.set_arena_status(said.clone().into());
+            ui.set_arena_engine(format!("{said} ({code})").into());
+            return;
+        }
+        let Some(run) = run else {
+            if code_name == "no_models" {
+                // Nothing to compete, and the reason is the person's next step rather than a
+                // status code: the arena needs two providers that have a key.
+                ui.set_arena_status(trf(
+                    "الساحة محتاجة مزوّدين اتنين على الأقل عندهم مفاتيح، ومفيش ولا واحد دلوقتي. حط مفتاح من صفحة المفاتيح، وبعدها ارجع هنا.".to_string(),
+                    "The arena needs at least two providers with keys, and none has one yet. Set a key on the keys page, then come back here.".to_string()).into());
+                ui.set_arena_engine("".into());
+                ui.set_arena_can_approve(false);
+                return;
+            }
+            if code_name == "not_enough_answers" {
+                // The refusal an install with no keys reaches every time. The page says what
+                // happened and which models it happened to, rather than printing the engine's
+                // English sentence with a status code after it.
+                let head = tr("مفيش إجابتين من الموديلات، فمفيش حاجة أقيّمها.",
+                              "Fewer than two models answered, so there is nothing to review.").to_string();
+                let who = if failed.is_empty() {
+                    String::new()
+                } else {
+                    let named: Vec<String> = failed.iter().take(6)
+                        .map(|(m, w)| format!("{m} — {w}")).collect();
+                    trf(format!(" اللي مردّش: {}", named.join(" · ")),
+                        format!(" Not answered: {}", named.join(" · "))).to_string()
+                };
+                ui.set_arena_status(format!("{head}{who}").into());
+                ui.set_arena_engine(trf(format!("كلام المحرّك: {why}"), format!("the engine says: {why}")).into());
+                ui.set_arena_can_approve(false);
+                return;
+            }
+            let line = if code == 403 {
+                tr("المحرّك محتاج إذنك مرة واحدة، وبتديهاله في المحادثة: اكتب «شغل الموافقة تلقائي» وابعتها، وبعدها ارجع هنا وابعت تاني.",
+                   "The engine needs your permission once, and you give it in the chat: write \"run the approval automatically\" and send it, then come back here and send again.").to_string()
+            } else if why.is_empty() {
+                trf(format!("المحرّك مردّش على الطلب ({code})"), format!("the engine did not answer the request ({code})"))
+            } else {
+                tr("المحرّك رفض الطلب، والسبب تحت في التفاصيل", "The engine refused the request. The reason is below, in the details.").to_string()
+            };
+            ui.set_arena_status(line.into());
+            ui.set_arena_engine(format!("{why} ({code})").into());
+            ui.set_arena_can_approve(false);
+            return;
+        };
+        ui.set_arena_need_permission(false);
+        let id = run.get("run_id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        if let Ok(mut held) = run_id.lock() {
+            *held = id.clone();
+        }
+        let line = apply_arena(ui, &run);
+        // The four in front come from what was drawn, so the page cannot claim a model it
+        // did not run, and the count beside الساحة is the engine's own list.
+        if let Some(vm) = ui.get_cards().as_any().downcast_ref::<slint::VecModel<Card>>() {
+            let drawn: Vec<Card> = (0..vm.row_count()).filter_map(|i| vm.row_data(i)).collect();
+            if let Ok(mut held) = all_cards.lock() {
+                *held = drawn.clone();
+            }
+            page.store(false, std::sync::atomic::Ordering::Relaxed);
+            ui.set_arena_page_two(false);
+            push_page(ui, &drawn, false);
+            ui.set_arena_has_more(drawn.len() > 4);
+        }
+        round.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        ui.set_arena_status(line.into());
+    });
+}
+
+/// One question to one model, for the card that was pressed. Not an arena run: a single
+/// answer, in the card it belongs to, so the judge can single a model out instead of only
+/// comparing the whole set.
+/// A question for the judge alone: the engine picks the judge the way the arena does and
+/// runs that one model. Nothing here names a competitor, and the round is not re-run.
+fn ask_judge(question: &str) -> Result<String, String> {
+    let body = serde_json::json!({ "request": question, "models": [],
+                                   "messages": [{ "role": "user", "content": question }],
+                                   "judge_only": true });
+    let (code, v) = http("POST", "/v1/runs", Some(&body))?;
+    if code != 200 {
+        let why = v.as_ref().and_then(|x| x.get("error")).and_then(|e| e.get("message"))
+            .and_then(|x| x.as_str()).unwrap_or("").to_string();
+        return Err(if why.is_empty() { format!("({code})") } else { format!("{why} ({code})") });
+    }
+    let m = v.as_ref().and_then(|x| x.get("run")).and_then(|r| r.get("models"))
+        .and_then(|x| x.as_array()).and_then(|a| a.first()).cloned().unwrap_or_default();
+    let out = m.get("output").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+    let err = m.get("error").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+    if out.is_empty() && !err.is_empty() {
+        return Err(err);
+    }
+    Ok(out)
+}
+
+fn ask_one(question: &str, name: &str) -> Result<(String, String), String> {
+    let spec = contestants(8).into_iter()
+        .find(|m| m.get("name").and_then(|x| x.as_str()) == Some(name))
+        .ok_or_else(|| tr("الموديل ده مش في قايمة المحرّك دلوقتي", "that model is not in the engine's list now").to_string())?;
+    let body = serde_json::json!({ "request": question, "models": [spec],
+                                   "messages": [{ "role": "user", "content": question }] });
+    let (code, v) = http("POST", "/v1/runs", Some(&body))?;
+    if code != 200 {
+        let why = v.as_ref().and_then(|x| x.get("error")).and_then(|e| e.get("message"))
+            .and_then(|x| x.as_str()).unwrap_or("").to_string();
+        return Err(if why.is_empty() { format!("({code})") } else { format!("{why} ({code})") });
+    }
+    let m = v.as_ref().and_then(|x| x.get("run")).and_then(|r| r.get("models"))
+        .and_then(|x| x.as_array()).and_then(|a| a.first()).cloned().unwrap_or_default();
+    Ok((m.get("output").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        m.get("error").and_then(|x| x.as_str()).unwrap_or("").to_string()))
+}
+
+/// What the round came back as: the status, the run if there is one, the engine's own words,
+/// the error code, and one line per model that did not answer.
+struct Round {
+    code: u16,
+    run: Option<serde_json::Value>,
+    why: String,
+    code_name: String,
+    failed: Vec<(String, String)>,
+}
+
+/// One model's failure in the page's own words. The engine's text is a class name and a
+/// sentence in English; what a person needs is which condition they are in.
+fn reason_in_words(error: &str, status: Option<i64>) -> String {
+    let low = error.to_lowercase();
+    if low.contains("no key") || low.contains("keystore") || low.contains("no_key") {
+        return tr("مفيش مفتاح للمزوّد ده", "this provider has no key").to_string();
+    }
+    if low.contains("auth") || status == Some(401) {
+        return tr("المفتاح مرفوض", "the key was refused").to_string();
+    }
+    if status == Some(403) {
+        return tr("المزوّد رفض الطلب", "the provider refused the request").to_string();
+    }
+    if status == Some(429) {
+        return tr("المزوّد بيحدّد عدد الطلبات", "the provider is rate limiting").to_string();
+    }
+    if low.contains("timeout") || low.contains("timed out") {
+        return tr("المزوّد ماردّش في الوقت", "the provider did not answer in time").to_string();
+    }
+    if low.contains("connect") || low.contains("resolve") || low.contains("network") {
+        return tr("مفيش اتصال بالمزوّد", "the provider could not be reached").to_string();
+    }
+    match status {
+        Some(code) => trf(format!("المزوّد رد {}", code), format!("the provider answered {}", code)),
+        None => tr("مردّش", "no answer").to_string(),
+    }
+}
+
+fn ask_arena(question: &str, models: Vec<serde_json::Value>) -> Result<Round, String> {
+    if models.is_empty() {
+        return Ok(Round {
+            code: 0, run: None, code_name: "no_models".into(),
+            why: tr("مفيش مزوّد متأكد على المحرّك، فمفيش متسابقين",
+                    "no provider is confirmed on the engine, so there is nothing to compete").into(),
+            failed: Vec::new(),
+        });
+    }
+    let body = serde_json::json!({ "request": question, "models": models, "arena": true });
+    let (code, v) = http("POST", "/v1/runs", Some(&body))?;
+    let why = v.as_ref()
+        .and_then(|x| x.get("error"))
+        .and_then(|e| e.get("message"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    let code_name = v.as_ref()
+        .and_then(|x| x.get("error"))
+        .and_then(|e| e.get("code"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    // The engine names each model's own failure on a refusal. That list is what turns
+    // "fewer than two answered" into "these three have no key".
+    let failed: Vec<(String, String)> = v.as_ref()
+        .and_then(|x| x.get("models"))
+        .and_then(|m| m.as_array())
+        .map(|rows| rows.iter().filter_map(|r| {
+            let name = r.get("model").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let error = r.get("error").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let status = r.get("status").and_then(|x| x.as_i64());
+            let answered = r.get("output_len").and_then(|x| x.as_i64()).unwrap_or(0) > 0;
+            if name.is_empty() || (answered && error.is_empty()) {
+                return None;
+            }
+            Some((name, reason_in_words(&error, status)))
+        }).collect())
+        .unwrap_or_default();
+    Ok(Round { code, run: v.and_then(|x| x.get("run").cloned()), why, code_name, failed })
+}
+
+/// The gate: the engine decides, and its answer is what the line says.
+fn approve_run(run_id: &str) -> (u16, String) {
+    match http("POST", &format!("/v1/runs/{run_id}/approve"), Some(&serde_json::json!({}))) {
+        Ok((200, Some(v))) => {
+            let status = v.get("run").and_then(|r| r.get("status")).and_then(|x| x.as_str()).unwrap_or("");
+            // The engine's state name is a field name; it goes through the one table that turns
+            // it into words, the same way the arena's own status line does.
+            let (state_ar, state_en) = state_words(status);
+            (200, trf(format!("اتنفّذ · الحالة: {state_ar}"), format!("ran · state: {state_en}")))
+        }
+        Ok((code, v)) => {
+            let msg = v
+                .as_ref()
+                .and_then(|x| x.get("error"))
+                .and_then(|e| e.get("message"))
+                .and_then(|x| x.as_str())
+                .map(|x| x.to_string())
+                .unwrap_or_else(|| tr("المحرّك رفض", "the engine refused"));
+            (code, trf(format!("مرفوض ({code}): {msg}"), format!("refused ({code}): {msg}")))
+        }
+        Err(e) => (0, no_connection(&e)),
+    }
+}
+
+
+/// When each provider was last asked. A state without an age is a claim from an
+/// unknown time: a key that answered last week and was revoked since reads exactly
+/// like a key that answered a minute ago, and that is the shape of "stored, looked
+/// fine, did not work".
+fn checks_path() -> std::path::PathBuf {
+    let mut p = prefs_path();
+    p.set_file_name("key_checks.json");
+    p
+}
+
+/// One writer at a time: two checks answering together used to read the same file and
+/// write it back, and one of the two entries was lost.
+fn checks_lock() -> &'static std::sync::Mutex<()> {
+    static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| std::sync::Mutex::new(()))
+}
+
+fn note_check(id: &str) {
+    // A clock that cannot be read writes nothing. Writing 0 would read as "20833 days ago",
+    // which is a worse lie than no timestamp at all.
+    let Some(now) = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs()) else { return };
+    let _guard = checks_lock().lock();
+    let path = checks_path();
+    let raw = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut v: serde_json::Value = serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({}));
+    if !v.is_object() {
+        v = serde_json::json!({});
+    }
+    v[id] = serde_json::Value::from(now);
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(&path, v.to_string());
+}
+
+fn last_check(id: &str) -> Option<u64> {
+    let raw = std::fs::read_to_string(checks_path()).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    v.get(id).and_then(|x| x.as_u64())
+}
+
+/// One unit of age, counted properly in both languages.
+///
+/// English needs its singular back (one hour, one day). Arabic needs the dual, which is a
+/// form of its own - ساعتين, دقيقتين, يومين - and then the plural for three to ten. The
+/// number is printed only where Arabic prints it: 1 and 2 carry it inside the word.
+fn age_unit(n: u64, ar_one: &str, ar_two: &str, ar_few: &str, ar_many: &str, en_one: &str, en_many: &str) -> String {
+    if n == 1 {
+        trf(ar_one.to_string(), format!("1 {en_one}"))
+    } else if n == 2 {
+        trf(ar_two.to_string(), format!("2 {en_many}"))
+    } else if n <= 10 {
+        trf(format!("{n} {ar_few}"), format!("{n} {en_many}"))
+    } else {
+        trf(format!("{n} {ar_many}"), format!("{n} {en_many}"))
+    }
+}
+
+/// How long ago, in words a person reads. Nothing here rounds a week into "now", and a
+/// timestamp ahead of the clock is not "now" either: a clock that moved backwards is a
+/// reason to distrust the age, not to hide it.
+fn age_words(ts: u64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    if ts > now + 60 {
+        return tr("الوقت على الجهاز مش مظبوط", "clock is off");
+    }
+    let mins = now.saturating_sub(ts) / 60;
+    if mins < 2 {
+        tr("دلوقتي", "just now")
+    } else if mins < 60 {
+        age_unit(mins, "دقيقة واحدة", "دقيقتين", "دقايق", "دقيقة", "minute", "minutes")
+    } else if mins < 60 * 24 {
+        let h = mins / 60;
+        age_unit(h, "ساعة واحدة", "ساعتين", "ساعات", "ساعة", "hour", "hours")
+    } else {
+        let d = mins / (60 * 24);
+        age_unit(d, "يوم واحد", "يومين", "أيام", "يوم", "day", "days")
+    }
+}
+
+/// The engine's own state words, said in Arabic. An unknown word is shown as it
+/// came rather than folded into a nicer one.
+fn arabic_state(state: &str) -> String {
+    match state {
+        "verified" => tr("متأكد — آخر نداء رد", "confirmed — the last call answered").to_string(),
+        "stored_unverified" => tr("مخزّن، لسه مااتأكدش", "stored, not confirmed yet").to_string(),
+        "key_authenticated" => tr("المفتاح اتقبل من المزوّد، ولسه مفيش رد كامل", "the provider accepted the key, and there is no full answer yet").to_string(),
+        "auth_failed" => tr("المفتاح مرفوض", "the key was refused").to_string(),
+        "forbidden" => tr("المزوّد رفض الطلب", "the provider refused the request").to_string(),
+        "rate_limited" => tr("المزوّد بيحدّد عدد الطلبات", "the provider is rate limiting").to_string(),
+        "not_configured" => tr("مفيش مفتاح", "no key").to_string(),
+        "unreachable" => tr("المزوّد مش واصل", "the provider is unreachable").to_string(),
+        "" => tr("مفيش حالة", "no state").to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// What the worker thread reads for one provider: plain data, all of it Send.
+///
+/// The window's own row type cannot cross a thread boundary - it carries a Slint image, and an
+/// image is not Send - so the engine's answer travels as this and becomes a KeyRow on the event
+/// loop, where the mark is loaded and attached.
+struct KeyData {
+    id: String,
+    label: String,
+    state: String,
+    callable: bool,
+    detail: String,
+    light: i32,
+    site: String,
+    site_label: String,
+    mark: String,
+    tint: slint::Color,
+    fingerprint: String,
+    has_key: bool,
+    models_count: i64,
+    models_listed: bool,
+}
+
+/// The engine's provider table, kept where the search box can reach it without asking the
+/// engine again for every keystroke. A Mutex is what lets the closures that must be Send use
+/// it; the rows themselves never carry an image.
+fn key_store() -> &'static std::sync::Mutex<Vec<KeyData>> {
+    static STORE: std::sync::OnceLock<std::sync::Mutex<Vec<KeyData>>> = std::sync::OnceLock::new();
+    STORE.get_or_init(|| std::sync::Mutex::new(Vec::new()))
+}
+
+/// Plain rows -> the window's rows, each provider's own mark attached here, on the event loop.
+fn to_key_rows(data: Vec<KeyData>) -> Vec<KeyRow> {
+    data.into_iter().map(|row| {
+        let image = provider_mark(&row.id);
+        // The state with its age, so "confirmed" cannot read as confirmed-now when the call
+        // behind it was a week ago.
+        let detail: slint::SharedString = match last_check(&row.id) {
+            // The age is information of its own: a row with no engine detail still says when
+            // it was last asked, because that is the only thing there is to know about it.
+            Some(ts) if row.detail.is_empty() => age_words(ts).into(),
+            Some(ts) => format!("{} · {}", row.detail, age_words(ts)).into(),
+            None => row.detail.clone().into(),
+        };
+        KeyRow {
+            id: row.id.into(), label: row.label.into(), state: row.state.into(),
+            callable: row.callable, detail, light: row.light,
+            has_mark: image.is_some(),
+            mark_image: image.unwrap_or_default(),
+            site: row.site.into(), site_label: row.site_label.into(),
+            mark: row.mark.into(), tint: row.tint,
+            fingerprint: row.fingerprint.into(), has_key: row.has_key,
+            models_count: row.models_count as i32, models_listed: row.models_listed,
+        }
+    }).collect()
+}
+
+/// One provider's own mark, from the files this payload ships beside the shell.
+///
+/// The files come from each provider's own site and are recorded in
+/// shell-slint/assets/providers/SOURCES.json with the URL they were taken from. Nothing here
+/// draws a logo: a provider with no usable file gets the letter mark and is named in that file.
+fn provider_mark(id: &str) -> Option<slint::Image> {
+    if id.is_empty() || id.contains('/') || id.contains('\\') || id.contains("..") {
+        return None;
+    }
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?.to_path_buf();
+    for base in [dir.clone(), dir.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| dir.clone())] {
+        let path = base.join("assets").join("providers").join(format!("{id}.png"));
+        if path.exists() {
+            if let Ok(img) = slint::Image::load_from_path(&path) {
+                return Some(img);
+            }
+        }
+    }
+    None
+}
+
+/// Per provider: how many models the merged data file attributes to it, and whether a list
+/// exists behind that number.
+///
+/// The merged file is built from the pack and litellm, and for 324 of the 446 providers it
+/// carries a count and no list at all. So the picker can show a count everywhere and offer to
+/// open the models only where opening it leads somewhere. Read once, from beside the shell,
+/// like the marks: a 2.2 MB parse on every keystroke would make the search the slow thing.
+fn model_counts() -> &'static std::collections::HashMap<String, (i64, bool)> {
+    static COUNTS: std::sync::OnceLock<std::collections::HashMap<String, (i64, bool)>> =
+        std::sync::OnceLock::new();
+    COUNTS.get_or_init(|| {
+        let mut map = std::collections::HashMap::new();
+        let Ok(exe) = std::env::current_exe() else { return map };
+        let Some(dir) = exe.parent().map(|p| p.to_path_buf()) else { return map };
+        let mut found = None;
+        for base in [dir.clone(), dir.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| dir.clone())] {
+            let path = base.join("assets").join("providers.merged.json");
+            if path.exists() { found = Some(path); break; }
+        }
+        let Some(path) = found else { return map };
+        let Ok(text) = std::fs::read_to_string(&path) else { return map };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { return map };
+        let Some(rows) = v.get("providers").and_then(|x| x.as_array()) else { return map };
+        for row in rows {
+            let Some(id) = row.get("id").and_then(|x| x.as_str()) else { continue };
+            let count = row.get("models_count").and_then(|x| x.as_i64()).unwrap_or(0);
+            let listed = row.get("models").and_then(|x| x.as_array()).map(|a| !a.is_empty()).unwrap_or(false);
+            map.insert(id.to_string(), (count, listed));
+        }
+        map
+    })
+}
+
+/// One provider's count and whether a list stands behind it. A provider the merged file does
+/// not carry gets no count rather than a zero: a zero is a claim, and this is an absence.
+fn model_count(id: &str) -> (i64, bool) {
+    model_counts().get(id).copied().unwrap_or((0, false))
+}
+
+fn load_providers() -> Vec<KeyData> {
+    let mut out = Vec::new();
+    let Ok((code, v)) = http("GET", "/v1/providers", None) else { return out };
+    if code != 200 {
+        return out;
+    }
+    let Some(rows) = v.as_ref().and_then(|x| x.get("providers")).and_then(|x| x.as_array()) else {
+        return out;
+    };
+    for p in rows {
+        let id = p.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let label = p
+            .get("display_name")
+            .and_then(|x| x.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&id)
+            .to_string();
+        let state = p
+            .get("key_state")
+            .and_then(|k| k.get("state"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("");
+        let callable = p.get("callable").and_then(|x| x.as_bool()).unwrap_or(false);
+        // The provider's own page, in the order a person needs it: the page that issues a
+        // key, then its docs, then its home page. Only an http(s) address is used, because a
+        // field holding a word opens nothing.
+        let pick = |k: &str| -> String {
+            p.get(k).and_then(|x| x.as_str()).unwrap_or("").trim().to_string()
+        };
+        let key_url = pick("key_url");
+        let docs = pick("docs");
+        let home = pick("homepage");
+        let ok_url = |u: &str| u.starts_with("http://") || u.starts_with("https://");
+        // The label says what the press does, not what the page is: "المستندات" over a control
+        // that opens a browser reads as a document that is already here, and he said so.
+        let (site, site_label) = if ok_url(&key_url) {
+            (key_url, trf("افتح صفحة المفتاح".to_string(), "Open the key page".to_string()))
+        } else if ok_url(&docs) {
+            (docs, trf("افتح التوثيق".to_string(), "Open the docs".to_string()))
+        } else if ok_url(&home) {
+            (home, trf("افتح الموقع".to_string(), "Open the site".to_string()))
+        } else {
+            (String::new(), String::new())
+        };
+        let mark = label.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+        // A colour per provider, from the id, so the same row always looks the same and no
+        // two neighbours are likely to share one. Six values, spread by the id's own hash.
+        let mut h: u32 = 0;
+        for b in id.bytes() { h = h.wrapping_mul(31).wrapping_add(b as u32); }
+        let tint = match h % 6 {
+            0 => slint::Color::from_rgb_u8(0x5b, 0x8d, 0xef),
+            1 => slint::Color::from_rgb_u8(0x8f, 0xd8, 0xa2),
+            2 => slint::Color::from_rgb_u8(0xe0, 0xb3, 0x6a),
+            3 => slint::Color::from_rgb_u8(0xc9, 0x8b, 0xd8),
+            4 => slint::Color::from_rgb_u8(0x6a, 0xc7, 0xd1),
+            _ => slint::Color::from_rgb_u8(0xd8, 0x8b, 0x8b),
+        };
+        // What the provider itself said on the last check. The engine redacted it against
+        // the stored key before it left, so this is a line that is safe to draw and is the
+        // provider's own words rather than a translation of them.
+        let detail = p.get("key_state").and_then(|k| k.get("last_message"))
+            .and_then(|x| x.as_str()).unwrap_or("").to_string();
+        // The light is the measurement, not a decoration: green when the provider answered,
+        // red when it refused, nothing when nothing has been asked yet.
+        let light = match state {
+            "verified" | "key_authenticated" => 1,
+            "auth_failed" | "forbidden" | "rate_limited" | "unreachable" => 2,
+            _ => 0,
+        };
+        // The provider's own icon file, shipped beside the shell in the payload. A missing
+        // file is not an error: the letter mark is drawn instead, and the sources file names
+        // the providers that have no usable mark and why.
+        // The mark is attached on the UI thread, not here: this runs on a worker, and a
+        // Slint image is not Send. What crosses the thread boundary is the row's data.
+        // The fingerprint the engine computed from the stored key. Shown as it comes: a
+        // scheme name the shell invents would be a claim about how the key is protected.
+        let fingerprint = p.get("fingerprint").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let has_key = p.get("key_state").and_then(|k| k.get("state")).and_then(|x| x.as_str())
+            .map(|s| s != "" && s != "not_configured")
+            .unwrap_or(false);
+        let (models_count, models_listed) = model_count(&id);
+        out.push(KeyData {
+            id, label, state: arabic_state(state), callable,
+            detail, light, site, site_label, mark, tint,
+            fingerprint, has_key, models_count, models_listed,
+        });
+    }
+    out
+}
+
+
+/// The engine's run log, newest first, read as the ndjson it sends. Each row is
+/// shown with its event name and the few fields that matter, and nothing is
+/// summarised into a sentence the engine did not write.
+fn load_log(limit: usize) -> (Vec<LogRow>, String) {
+    let (end, tok) = match session() {
+        Ok(v) => v,
+        // No engine running. Its output still went somewhere: the launcher starts it with
+        // both streams sent to files beside the session file it never wrote. Saying "there
+        // is no engine session" leaves a person with nothing to read after a failed start,
+        // which is the complaint this page exists to answer, so the page reads those files
+        // itself and prints their tails with the path.
+        Err(_) => return engine_log_tail(limit),
+    };
+    let url = format!("{end}/v1/log");
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(25))
+        .build();
+    let raw = match agent.get(&url).set("Authorization", &format!("Bearer {tok}")).call() {
+        Ok(r) => r.into_string().unwrap_or_default(),
+        Err(ureq::Error::Status(code, r)) => return (Vec::new(), trf(format!("المحرّك رد ({code})"), format!("the engine answered ({code})"))),
+        Err(e) => return (Vec::new(), no_connection(&e)),
+    };
+    let mut rows = Vec::new();
+    for line in raw.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        let event = v.get("event").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let mut bits = Vec::new();
+        for key in ["provider", "model", "scope", "state", "status", "tool", "reason", "chars_delivered"] {
+            if let Some(val) = v.get(key) {
+                if !val.is_null() {
+                    let text = match val {
+                        serde_json::Value::String(s) => s.clone(),
+                        other => other.to_string(),
+                    };
+                    if !text.is_empty() {
+                        bits.push(format!("{key}={text}"));
+                    }
+                }
+            }
+        }
+        // The event name is padded to one width so the columns line up; the face is
+        // monospace for the same reason, and the detail keeps its own spacing.
+        let name = format!("{event:<18}");
+        rows.push(LogRow { event: name.into(), detail: bits.join(" ").into() });
+    }
+    let total = rows.len();
+    rows.reverse();
+    rows.truncate(limit);
+    let status = trf(format!("{total} سطر من المحرّك، الأحدث فوق"), format!("{total} lines from the engine, newest first"));
+    (rows, status)
+}
+
+
+/// Where the engine keeps its data: the folder the session file lives in. With no session
+/// variable set, the same place the launcher uses on Windows.
+fn engine_data_dir() -> Option<std::path::PathBuf> {
+    let session = std::env::var("PROTO_SESSION").unwrap_or_default();
+    if !session.is_empty() {
+        if let Some(dir) = std::path::Path::new(&session).parent() {
+            if !dir.as_os_str().is_empty() {
+                return Some(dir.to_path_buf());
+            }
+        }
+    }
+    std::env::var("LOCALAPPDATA").ok().filter(|s| !s.trim().is_empty())
+        .map(|base| std::path::Path::new(&base).join("Continuum").join("data"))
+}
+
+// ---- the engine's own process, and the data folder it holds open ----
+//
+// A move or a clear starts by stopping the engine, and the only honest way to name it is the
+// pid it writes about itself into session.json at start (http_api.py:934). A port hunt can
+// pick the wrong process on a machine running two copies, which is exactly the machine this
+// runs on. If the field is missing, or the pid is not alive, the stop says so and does
+// nothing else - it never guesses and never kills something else.
+
+/// The engine's pid, from the session file the launcher points at.
+fn engine_pid() -> Option<u32> {
+    let path = std::env::var("PROTO_SESSION").ok()?;
+    let text = std::fs::read_to_string(path).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    v.get("pid").and_then(|x| x.as_u64()).map(|n| n as u32)
+}
+
+/// Whether that process is still there. Asks the system rather than trusting the file: a
+/// session file outlives the process that wrote it whenever the process is killed.
+fn pid_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        let out = std::process::Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+            .output();
+        match out {
+            Ok(o) => String::from_utf8_lossy(&o.stdout).contains(&format!("\"{pid}\"")),
+            Err(_) => false,
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        std::process::Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }
+}
+
+/// Stop the engine, and say whether it stopped. The wait is part of the answer: a pid that is
+/// still alive ten seconds later is a stop that failed, and the caller must not copy a folder
+/// that something is still writing to.
+fn engine_stop() -> Result<u32, String> {
+    let pid = engine_pid().ok_or_else(|| tr(
+        "ملف الجلسة مش بيقول رقم عملية المحرّك، فمش هوقف حاجة.",
+        "the session file does not name the engine's process, so nothing will be stopped.").to_string())?;
+    if !pid_alive(pid) {
+        return Err(trf(
+            format!("المحرّك مش شغّال أصلًا (العملية {pid} مش موجودة)."),
+            format!("the engine is not running (process {pid} is not there).")));
+    }
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("taskkill").args(["/PID", &pid.to_string(), "/F"]).output();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = std::process::Command::new("kill").args(["-TERM", &pid.to_string()]).status();
+    }
+    for _ in 0..100 {
+        if !pid_alive(pid) {
+            return Ok(pid);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    Err(trf(
+        format!("المحرّك مرديش يقف: العملية {pid} لسه شغالة بعد ١٠ ثواني."),
+        format!("the engine would not stop: process {pid} is still alive after 10 seconds.")))
+}
+
+/// Where the pointer that tells the launcher where the data lives is kept. Beside the install,
+/// which is what package/launcher.ps1 reads; the override exists so a harness can prove the
+/// move on a scratch folder instead of on the folder this shell runs from.
+fn pointer_path() -> std::path::PathBuf {
+    if let Ok(p) = std::env::var("PROTO_POINTER") {
+        if !p.trim().is_empty() {
+            return std::path::PathBuf::from(p);
+        }
+    }
+    let exe = std::env::current_exe().unwrap_or_default();
+    exe.parent().map(|d| d.join("data-path.txt"))
+        .unwrap_or_else(|| std::path::PathBuf::from("data-path.txt"))
+}
+
+/// Two files, byte for byte, read in chunks so a large one is not held in memory. A copy that
+/// is only checked by "the copy call returned Ok" is how a half-written folder passes for a
+/// moved one.
+fn files_identical(a: &std::path::Path, b: &std::path::Path) -> bool {
+    let (Ok(mut fa), Ok(mut fb)) = (std::fs::File::open(a), std::fs::File::open(b)) else { return false };
+    let (Ok(ma), Ok(mb)) = (fa.metadata(), fb.metadata()) else { return false };
+    if ma.len() != mb.len() {
+        return false;
+    }
+    use std::io::Read;
+    let mut ba = vec![0u8; 65536];
+    let mut bb = vec![0u8; 65536];
+    loop {
+        let na = fa.read(&mut ba).unwrap_or(0);
+        let nb = fb.read(&mut bb).unwrap_or(0);
+        if na != nb {
+            return false;
+        }
+        if na == 0 {
+            return true;
+        }
+        if ba[..na] != bb[..nb] {
+            return false;
+        }
+    }
+}
+
+/// Copy a folder, then prove the copy: every file present on the other side, same size, same
+/// bytes. Returns the counts it verified, or the first file that did not match. Nothing is
+/// deleted here - removing the old copy is a separate, confirmed action.
+fn copy_tree_verified(src: &std::path::Path, dst: &std::path::Path) -> Result<(usize, u64), String> {
+    fn walk(src: &std::path::Path, dst: &std::path::Path, files: &mut usize, bytes: &mut u64) -> Result<(), String> {
+        let rd = std::fs::read_dir(src).map_err(|e| format!("{}: {e}", src.display()))?;
+        for e in rd.flatten() {
+            let from = e.path();
+            let to = dst.join(e.file_name());
+            let md = std::fs::symlink_metadata(&from).map_err(|e| format!("{}: {e}", from.display()))?;
+            if md.is_dir() {
+                std::fs::create_dir_all(&to).map_err(|e| format!("{}: {e}", to.display()))?;
+                walk(&from, &to, files, bytes)?;
+            } else {
+                std::fs::copy(&from, &to).map_err(|e| format!("{} -> {}: {e}", from.display(), to.display()))?;
+                if !files_identical(&from, &to) {
+                    return Err(trf(
+                        format!("النسخة مش مطابقة للأصل: {}", from.display()),
+                        format!("the copy does not match the original: {}", from.display())).to_string());
+                }
+                *files += 1;
+                *bytes += md.len();
+            }
+        }
+        Ok(())
+    }
+    let (mut files, mut bytes) = (0usize, 0u64);
+    walk(src, dst, &mut files, &mut bytes)?;
+    Ok((files, bytes))
+}
+
+/// Compare a copy against its original without writing anything: every file on both sides,
+/// same size, same bytes, and nothing missing on either side. This is the check that has to
+/// fail when a copy is damaged after it was made, so it must never repair as it goes.
+fn verify_tree(src: &std::path::Path, dst: &std::path::Path) -> Result<(usize, u64), String> {
+    fn walk(src: &std::path::Path, dst: &std::path::Path, files: &mut usize, bytes: &mut u64) -> Result<(), String> {
+        let rd = std::fs::read_dir(src).map_err(|e| format!("{}: {e}", src.display()))?;
+        for e in rd.flatten() {
+            let from = e.path();
+            let to = dst.join(e.file_name());
+            let md = std::fs::symlink_metadata(&from).map_err(|e| format!("{}: {e}", from.display()))?;
+            if md.is_dir() {
+                if !to.is_dir() {
+                    return Err(trf(format!("مجلد ناقص في النسخة: {}", to.display()),
+                                   format!("a folder is missing from the copy: {}", to.display())).to_string());
+                }
+                walk(&from, &to, files, bytes)?;
+            } else {
+                if !to.is_file() {
+                    return Err(trf(format!("ملف ناقص في النسخة: {}", to.display()),
+                                   format!("a file is missing from the copy: {}", to.display())).to_string());
+                }
+                if !files_identical(&from, &to) {
+                    return Err(trf(format!("ملف مش مطابق: {}", to.display()),
+                                   format!("a file does not match: {}", to.display())).to_string());
+                }
+                *files += 1;
+                *bytes += md.len();
+            }
+        }
+        Ok(())
+    }
+    let (mut files, mut bytes) = (0usize, 0u64);
+    walk(src, dst, &mut files, &mut bytes)?;
+    Ok((files, bytes))
+}
+
+/// Write the pointer, and nothing else. Called only after the copy has been verified, so a
+/// launcher that reads it never lands on a folder that is not there.
+fn write_pointer(dir: &std::path::Path) -> Result<(), String> {
+    let p = pointer_path();
+    let tmp = p.with_extension("txt.tmp");
+    std::fs::write(&tmp, dir.to_string_lossy().as_bytes())
+        .map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, &p).map_err(|e| format!("{}: {e}", p.display()))
+}
+
+/// The gate the clear has to pass before anything is deleted: the keys are in the engine's
+/// store and it says so. A key store that was never imported is the one file this app must
+/// never delete, so the proof is read back from the engine that owns it, and an engine that
+/// does not answer is not a pass - it is a refusal.
+fn keys_import_proof() -> Result<String, String> {
+    let held = providers_with_keys().map_err(|why| trf(
+        format!("مش عارف أتأكد إن المفاتيح في المحرّك: {why}"),
+        format!("could not confirm the keys are in the engine: {why}")).to_string())?;
+    let with: Vec<&String> = held.iter().filter(|(_, has)| **has).map(|(id, _)| id).collect();
+    if with.is_empty() {
+        return Err(tr("مفيش مزوّد واحد شايل مفتاح في المحرّك، فمش همسح حاجة.",
+                      "not one provider holds a key in the engine, so nothing will be deleted.").to_string());
+    }
+    let mut names: Vec<String> = with.into_iter().cloned().collect();
+    names.sort();
+    Ok(trf(
+        format!("المفاتيح موجودة في المحرّك: {}", names.join(" · ")),
+        format!("the keys are in the engine: {}", names.join(" · "))).to_string())
+}
+
+/// The local data a clear removes, named one at a time. A clear is about session state - the
+/// settings, the session, the key store, the logs, the update state and the cache - and nothing
+/// else in this folder belongs to it. The speech-model registry and the files it names, the
+/// engine's knowledge store, its run journals and its audit trail are the person's own work: a
+/// control labelled "clear local" that took them would be a bigger action than it offers, and a
+/// control that took the install folder as well would leave one running exe and no program.
+fn local_data_targets(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out: Vec<std::path::PathBuf> = Vec::new();
+    for name in ["prefs.json", "session.json", "update-state.json"] {
+        let p = dir.join(name);
+        if p.is_file() {
+            out.push(p);
+        }
+    }
+    for name in ["secrets", "cache"] {
+        let p = dir.join(name);
+        if p.exists() {
+            out.push(p);
+        }
+    }
+    // The logs are written by the launcher and by the engine under names of their own, so they
+    // are taken by shape rather than by a list that goes stale the next time one is added.
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        let mut logs: Vec<std::path::PathBuf> = rd.flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_file())
+            .filter(|p| {
+                let n = p.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+                n.ends_with(".log") || n.ends_with(".log.err")
+            })
+            .collect();
+        logs.sort();
+        for p in logs {
+            if !out.iter().any(|q| q == &p) {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
+/// Clear the local data: the settings, the session, the key store, the logs, the update state
+/// and the cache. The engine is stopped first when it is running, so nothing is writing while
+/// its files go; on a machine where it is not running there is nothing to stop, and that is not
+/// a reason to refuse. The models, the engine and the person's own work stay, and the answer
+/// names what went and what stayed rather than reporting a folder as cleared.
+fn storage_clear(confirmed: bool) -> Result<String, String> {
+    if !confirmed {
+        return Err(tr("المسح محتاج تأكيد تاني.", "clearing needs a second confirmation.").to_string());
+    }
+    let dir = engine_data_dir().ok_or_else(|| tr(
+        "مش عارف مكان البيانات على الجهاز ده، فمفيش حاجة تتمسح.",
+        "this machine does not say where the data is, so nothing will be deleted.").to_string())?;
+    if !dir.exists() {
+        return Err(trf(format!("المجلد مش موجود أصلًا: {}", dir.display()),
+                       format!("the folder is not even there: {}", dir.display())).to_string());
+    }
+    let targets = local_data_targets(&dir);
+    if targets.is_empty() {
+        return Err(trf(
+            format!("مفيش حاجة من بيانات الجلسة في {}، فمفيش حاجة تتمسح.", dir.display()),
+            format!("there is none of the session data in {}, so there is nothing to clear.", dir.display())).to_string());
+    }
+    let stopped = match engine_pid() {
+        Some(pid) if pid_alive(pid) => Some(engine_stop()?),
+        _ => None,
+    };
+    let mut removed: Vec<String> = Vec::new();
+    let mut kept: Vec<String> = Vec::new();
+    for t in &targets {
+        let name = t.file_name().map(|x| x.to_string_lossy().to_string())
+            .unwrap_or_else(|| t.display().to_string());
+        let done = if t.is_dir() { std::fs::remove_dir_all(t) } else { std::fs::remove_file(t) };
+        match done {
+            Ok(()) => removed.push(name),
+            Err(e) => kept.push(format!("{name} ({e})")),
+        }
+    }
+    // What is still there, by name. A clear that says "done" and not what it left behind is how
+    // a folder that kept half its files reads as cleared.
+    if let Ok(rd) = std::fs::read_dir(&dir) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if !removed.iter().any(|r| r == &name) && !kept.iter().any(|k| k.starts_with(&name)) {
+                kept.push(name);
+            }
+        }
+    }
+    kept.sort();
+    let engine = match stopped {
+        Some(pid) => trf(format!("المحرّك وقف (العملية {pid})"), format!("the engine stopped (process {pid})")),
+        None => tr("مفيش محرّك شغّال، فمفيش حاجة اتوقفت", "no engine was running, so nothing was stopped").to_string(),
+    };
+    let mut said = trf(
+        format!("{engine}. اتمسح {} عنصر من بيانات الجلسة: {}.", removed.len(), removed.join(" · ")),
+        format!("{engine}. {n} item(s) of session data removed: {list}.", n = removed.len(), list = removed.join(" · "))).to_string();
+    if !kept.is_empty() {
+        said.push_str(&trf(
+            format!(" وفضل زي ما هو: {}.", kept.join(" · ")),
+            format!(" Left where they are: {list}.", list = kept.join(" · "))));
+    }
+    Ok(said)
+}
+
+/// What the last full wipe removed and what it left, so the list press can show the result
+/// rather than a fresh plan. Held in memory only: the folder it describes may be gone.
+static LAST_WIPE_RESULT: std::sync::Mutex<Option<(Vec<String>, Vec<String>)>> =
+    std::sync::Mutex::new(None);
+
+/// Every path a full wipe would remove right now, in full. The running exe is listed too, with
+/// what happens to it: a list that leaves it out would be a list that does not add up.
+fn wipe_plan() -> Vec<String> {
+    fn walk(p: &std::path::Path, exe: &std::path::Path, out: &mut Vec<String>) {
+        let same_file = p == exe || p.canonicalize().ok().zip(exe.canonicalize().ok())
+            .map(|(a, b)| a == b).unwrap_or(false);
+        if same_file {
+            // The one line in this list that is a sentence rather than a path, so it is the
+            // one line that has to follow the interface's language: it was English inside an
+            // Arabic card, and the frame of the list before the press showed it.
+            let why = tr(
+                "(الملف اللي شغّال - البرنامج مش بيقدر يمسح نفسه)",
+                "(this is the file that is running - it will stay)",
+            );
+            out.push(format!("{} {}", p.display(), why));
+            return;
+        }
+        out.push(p.to_string_lossy().to_string());
+        if p.is_dir() {
+            if let Ok(rd) = std::fs::read_dir(p) {
+                let mut kids: Vec<std::path::PathBuf> = rd.flatten().map(|e| e.path()).collect();
+                kids.sort();
+                for k in kids {
+                    walk(&k, exe, out);
+                }
+            }
+        }
+    }
+    let exe = std::env::current_exe().unwrap_or_default();
+    let mut out: Vec<String> = Vec::new();
+    for t in wipe_targets() {
+        if t.exists() {
+            walk(&t, &exe, &mut out);
+        }
+    }
+    // The data folder is one of the targets and also sits inside the install folder, so the
+    // walk reaches it twice. A list that names the same file twice is not a list of what will be
+    // deleted, and the count it prints would be wrong by exactly the overlap.
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    out.retain(|line| seen.insert(line.clone()));
+    out
+}
+
+/// Everything a full wipe removes: the data folder the app is using, and the folder it was
+/// installed into. The running executable is never removed - a program cannot delete the file
+/// it is running from - and the answer names it with that reason rather than skipping it
+/// quietly.
+fn wipe_targets() -> Vec<std::path::PathBuf> {
+    let mut out: Vec<std::path::PathBuf> = Vec::new();
+    if let Some(data) = engine_data_dir() {
+        out.push(data);
+    }
+    // The harness names an install folder instead of the one this binary was built in: a
+    // frame build lives inside a target directory, and a wipe proved against that would
+    // delete the build rather than a scratch copy of an install.
+    #[cfg(feature = "frames")]
+    if let Ok(dir) = std::env::var("PROTO_INSTALL") {
+        if !dir.trim().is_empty() {
+            let install = std::path::PathBuf::from(dir);
+            if !out.iter().any(|p| p == &install) {
+                out.push(install);
+            }
+            return out;
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        // <install>\shell\continuum-ui.exe -> <install>
+        if let Some(shell) = exe.parent() {
+            if let Some(install) = shell.parent() {
+                if !out.iter().any(|p| p == install) {
+                    out.push(install.to_path_buf());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Remove one entry of a full wipe, walking folders so that every file inside them is named.
+/// The path the process was started from and the path in the folder can differ in case or in
+/// their prefix on Windows, and the one entry that must never be touched is that file: both
+/// spellings are compared before anything is removed.
+fn wipe_remove(p: &std::path::Path, exe: &std::path::Path,
+               removed: &mut Vec<String>, kept: &mut Vec<String>) {
+    let same_file = p == exe || p.canonicalize().ok().zip(exe.canonicalize().ok())
+        .map(|(a, b)| a == b).unwrap_or(false);
+    if same_file {
+        kept.push(format!("{} ({})", p.display(),
+                          tr("الملف اللي شغّال - البرنامج مش بيقدر يمسح نفسه",
+                             "the file that is running - a program cannot delete itself")));
+        return;
+    }
+    if p.is_dir() {
+        match std::fs::read_dir(p) {
+            Ok(rd) => {
+                let mut kids: Vec<std::path::PathBuf> = rd.flatten().map(|e| e.path()).collect();
+                kids.sort();
+                for k in kids {
+                    wipe_remove(&k, exe, removed, kept);
+                }
+                // The folder itself goes once it is empty. A folder that still holds the running
+                // exe stays, and it is not reported again: the exe inside it already carries the
+                // reason, and "the folder could not be removed" next to it says nothing a person
+                // can act on.
+                let _ = std::fs::remove_dir(p);
+            }
+            Err(e) => kept.push(format!("{} ({e})", p.display())),
+        }
+        return;
+    }
+    match std::fs::remove_file(p) {
+        Ok(()) => removed.push(p.to_string_lossy().to_string()),
+        Err(e) => kept.push(format!("{} ({e})", p.display())),
+    }
+}
+
+/// The full wipe he asked for by name: every one of the program's own files, the data folder
+/// with them, removed after two confirmations and reported item by item. No key gate stands in
+/// front of it - a full wipe is not conditional on a provider holding a key, and a machine that
+/// had just been wiped could never satisfy such a gate again. The one file that cannot go is
+/// the exe that is running, and it is named with that reason instead of being skipped.
+fn storage_wipe(confirmed: bool) -> Result<String, String> {
+    if !confirmed {
+        return Err(tr("المسح الكامل محتاج تأكيد تاني.", "the full wipe needs a second confirmation.").to_string());
+    }
+    let targets = wipe_targets();
+    if targets.is_empty() {
+        return Err(tr("مش عارف مكان ملفات البرنامج على الجهاز ده، فمفيش حاجة تتمسح.",
+                      "this machine does not say where the app's files are, so nothing will be deleted.").to_string());
+    }
+    let stopped = match engine_pid() {
+        Some(pid) if pid_alive(pid) => Some(engine_stop()?),
+        _ => None,
+    };
+    let exe = std::env::current_exe().unwrap_or_default();
+    let mut removed: Vec<String> = Vec::new();
+    let mut kept: Vec<String> = Vec::new();
+    let mut groups: Vec<(String, usize)> = Vec::new();
+    for t in &targets {
+        if !t.exists() {
+            continue;
+        }
+        // One folder is removed one entry at a time rather than in a single recursive delete.
+        // The running exe sits inside the shell folder, so a recursive delete of that folder
+        // fails on the exe and reports the folder - which hides the one thing a person has to be
+        // told. Walking it names every file that went and leaves the exe as the one entry with a
+        // reason.
+        let before = removed.len();
+        match std::fs::read_dir(t) {
+            Ok(rd) => {
+                let mut entries: Vec<std::path::PathBuf> = rd.flatten().map(|e| e.path()).collect();
+                entries.sort();
+                for p in entries {
+                    wipe_remove(&p, &exe, &mut removed, &mut kept);
+                }
+            }
+            Err(e) => kept.push(format!("{} ({})", t.display(),
+                                        tr("مش قادر أقراه", "could not be read"))),
+        }
+        groups.push((t.to_string_lossy().to_string(), removed.len() - before));
+    }
+    // The whole list, every file, goes to the log as it happens. The status line names the
+    // groups and their counts; the names themselves are in the log and one press away on the
+    // card, so "names exactly what it deletes" is available without a status line nobody reads.
+    for p in &removed {
+        println!("WIPE removed: {p}");
+    }
+    for p in &kept {
+        println!("WIPE left: {p}");
+    }
+    if let Ok(mut slot) = LAST_WIPE_RESULT.lock() {
+        *slot = Some((removed.clone(), kept.clone()));
+    }
+    // The same list the card offers, written where a harness can show it again. The result of a
+    // wipe lives in the memory of the process that performed it, and the window that shows the
+    // result afterwards is a different process - so the picture of "after a wipe" needs the
+    // product's own words in a file, not a header somebody typed into a script.
+    #[cfg(feature = "frames")]
+    if let Ok(path) = std::env::var("PROTO_WIPE_RESULT_FILE") {
+        let mut lines: Vec<String> = Vec::new();
+        lines.push(trf(format!("اللي آخر مسح كامل شاله ({}):", removed.len()),
+                        format!("what the last full wipe removed ({}):", removed.len())).to_string());
+        lines.extend(removed.iter().cloned());
+        if !kept.is_empty() {
+            lines.push(trf(format!("وفضل ({}):", kept.len()),
+                           format!("left behind ({}):", kept.len())).to_string());
+            lines.extend(kept.iter().cloned());
+        }
+        let _ = std::fs::write(&path, lines.join("\n"));
+    }
+    let engine = match stopped {
+        Some(pid) => trf(format!("المحرّك وقف (العملية {pid})"), format!("the engine stopped (process {pid})")),
+        None => tr("مفيش محرّك شغّال، فمفيش حاجة اتوقفت", "no engine was running, so nothing was stopped").to_string(),
+    };
+    // The status line names the groups and the count inside each, so it stays readable at any
+    // size, and it names the individual files while they are few enough to name.
+    let grouped: Vec<String> = groups.iter()
+        .filter(|(_, n)| *n > 0)
+        .map(|(t, n)| format!("{t} ({n})"))
+        .collect();
+    let listed = if removed.len() <= 12 {
+        removed.join(" · ")
+    } else {
+        grouped.join(" · ")
+    };
+    let mut said = trf(
+        format!("{engine}. اتمسح {} عنصر: {}.", removed.len(), listed),
+        format!("{engine}. {n} item(s) removed: {list}.", n = removed.len(), list = listed)).to_string();
+    if !kept.is_empty() {
+        said.push_str(&trf(
+            format!(" وفضل {}: {}.", kept.len(), kept.join(" · ")),
+            format!(" {n} left behind: {list}.", n = kept.len(), list = kept.join(" · "))));
+    }
+    Ok(said)
+}
+
+/// Move the data folder: stop the engine, copy and verify, then write the pointer. The old
+/// copy is left where it is - removing it is its own confirmed action, and a move that also
+/// deletes in the same breath has no way back.
+///
+/// Every step can fail, and the answer says which one did. If the stop fails, nothing is
+/// copied: a folder something is still writing to is not a folder to duplicate.
+fn storage_move(dest: &std::path::Path) -> Result<String, String> {
+    let src = engine_data_dir().ok_or_else(|| tr(
+        "مش عارف مكان البيانات على الجهاز ده، فمفيش حاجة تتنقل.",
+        "this machine does not say where the data is, so there is nothing to move.").to_string())?;
+    if !src.exists() {
+        return Err(trf(format!("مجلد البيانات مش موجود: {}", src.display()),
+                       format!("the data folder is not there: {}", src.display())).to_string());
+    }
+    if dest.starts_with(&src) || src.starts_with(dest) {
+        return Err(tr("المجلد الجديد جوه القديم أو العكس.", "the new folder is inside the old one, or the other way round.").to_string());
+    }
+    let stopped = engine_stop()?;
+    std::fs::create_dir_all(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+    // The frame build can be told to damage one file after the copy, so the check that the
+    // copy matches is proved by a copy that does not match rather than by a claim.
+    #[cfg(feature = "frames")]
+    let corrupt = std::env::var("PROTO_MOVE_CORRUPT").is_ok();
+    #[cfg(not(feature = "frames"))]
+    let corrupt = false;
+    let copied = copy_tree_verified(&src, dest);
+    if corrupt {
+        if let Ok(rd) = std::fs::read_dir(dest) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.is_file() {
+                    if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open(&p) {
+                        use std::io::Write;
+                        let _ = f.write_all(b"x");
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    match copied {
+        Ok((files, bytes)) => {
+            // Re-verified against the tree as it now stands, which is what catches a copy
+            // damaged after the fact as well as one that was never right.
+            let after = verify_tree(&src, dest);
+            if let Err(why) = after {
+                return Err(trf(format!("النسخة اتأكدت إنها مش مطابقة: {why}"),
+                               format!("the copy did not verify: {why}")).to_string());
+            }
+            write_pointer(dest)?;
+            Ok(trf(
+                format!("المحرّك وقف (العملية {stopped}). اتنقل {} ملف · {} واتأكدوا ملف ملف، والمكان الجديد اتكتب في المؤشر: {}",
+                        files, human_bytes(bytes), dest.display()),
+                format!("the engine stopped (process {stopped}). {files} file(s), {} copied and verified file by file, and the new place is in the pointer: {}",
+                        human_bytes(bytes), dest.display())).to_string())
+        }
+        Err(why) => Err(trf(format!("النقل وقف: {why}"), format!("the move stopped: {why}")).to_string()),
+    }
+}
+
+/// What is in the data folder: total bytes, how many files, and the top-level entries
+/// with their own sizes, largest first. Read from the disk, so an empty folder and a
+/// folder that is not there are different answers rather than the same blank line.
+fn storage_scan(dir: &std::path::Path) -> (u64, usize, String) {
+    fn walk(p: &std::path::Path, bytes: &mut u64, files: &mut usize) {
+        let Ok(rd) = std::fs::read_dir(p) else { return };
+        for e in rd.flatten() {
+            let path = e.path();
+            match std::fs::symlink_metadata(&path) {
+                Ok(m) if m.is_dir() => walk(&path, bytes, files),
+                Ok(m) => { *bytes += m.len(); *files += 1; }
+                Err(_) => {}
+            }
+        }
+    }
+    let (mut bytes, mut files) = (0u64, 0usize);
+    walk(dir, &mut bytes, &mut files);
+    let mut tops: Vec<(String, u64)> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let path = e.path();
+            let mut b = 0u64;
+            let mut f = 0usize;
+            match std::fs::symlink_metadata(&path) {
+                Ok(m) if m.is_dir() => walk(&path, &mut b, &mut f),
+                Ok(m) => b = m.len(),
+                Err(_) => {}
+            }
+            tops.push((e.file_name().to_string_lossy().to_string(), b));
+        }
+    }
+    tops.sort_by(|a, b| b.1.cmp(&a.1));
+    let line: Vec<String> = tops.iter().take(6)
+        .map(|(n, b)| format!("{n} · {}", human_bytes(*b)))
+        .collect();
+    (bytes, files, line.join("   "))
+}
+
+/// Bytes as a person reads them. Two places at most, so a number in a panel stays a number.
+/// The same measurement in Arabic units. "47 B" in a line that reads right to left puts the
+/// unit on the wrong side of its number and looks like a letter that fell off something.
+fn human_bytes_ar(b: u64) -> String {
+    const KB: f64 = 1024.0;
+    let f = b as f64;
+    if f < KB { format!("{b} بايت") }
+    else if f < KB * KB { format!("{:.1} كيلو", f / KB) }
+    else if f < KB * KB * KB { format!("{:.1} ميجا", f / (KB * KB)) }
+    else { format!("{:.2} جيجا", f / (KB * KB * KB)) }
+}
+
+fn human_bytes(b: u64) -> String {
+    const KB: f64 = 1024.0;
+    let f = b as f64;
+    if f < KB { format!("{b} B") }
+    else if f < KB * KB { format!("{:.1} KB", f / KB) }
+    else if f < KB * KB * KB { format!("{:.1} MB", f / (KB * KB)) }
+    else { format!("{:.2} GB", f / (KB * KB * KB)) }
+}
+
+/// The last lines of the engine's two output files, with the folder they came from. A file
+/// that is not there is said to be not there, with its path: an empty page and a missing
+/// file are different facts, and only one of them is the person's to act on.
+fn engine_log_tail(limit: usize) -> (Vec<LogRow>, String) {
+    match engine_data_dir() {
+        Some(dir) => engine_log_tail_in(&dir, limit),
+        None => (Vec::new(),
+                 tr("المحرّك مش شغّال، ومش عارف مكان ملفاته على الجهاز ده.",
+                    "The engine is not running, and this machine does not say where its files are.").to_string()),
+    }
+}
+
+/// The same, for a folder that is already known: this is what the tests drive, so the page's
+/// behaviour with no engine can be checked without one.
+fn engine_log_tail_in(dir: &std::path::Path, limit: usize) -> (Vec<LogRow>, String) {
+    let mut rows = Vec::new();
+    let mut missing = Vec::new();
+    for (label, name) in [("err", "engine.err.log"), ("out", "engine.out.log")] {
+        let path = dir.join(name);
+        match std::fs::read_to_string(&path) {
+            Ok(text) => {
+                let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+                let from = lines.len().saturating_sub(limit);
+                for line in &lines[from..] {
+                    // The file keeps its own order: a tail read bottom-up is a tail read
+                    // backwards, and the last line is the reason the engine stopped.
+                    rows.push(LogRow { event: format!("{label:<6}").into(),
+                                       detail: line.chars().take(300).collect::<String>().into() });
+                }
+            }
+            Err(_) => missing.push(format!("{}", path.display())),
+        }
+    }
+    let status = if rows.is_empty() {
+        if missing.len() == 2 {
+            trf(format!("المحرّك مش شغّال، ومفيش ملفات ليه في {}. لو شغّلته من الاختصار، الملفين بيتكتبوا هنا.",
+                        dir.display()),
+                format!("The engine is not running, and it has no files in {}. A start from the shortcut writes them here.",
+                        dir.display()))
+        } else {
+            trf(format!("المحرّك مش شغّال، والملفين فاضيين في {}.", dir.display()),
+                format!("The engine is not running, and both files are empty in {}.", dir.display()))
+        }
+    } else {
+        let mut line = trf(format!("المحرّك مش شغّال. دي آخر سطور ملفيه في {}، والأحدث تحت في كل ملف.",
+                                   dir.display()),
+                           format!("The engine is not running. These are the last lines of its files in {}, newest at the bottom of each.",
+                                   dir.display()));
+        if !missing.is_empty() {
+            line.push_str(&trf(format!(" · مش موجود: {}", missing.join(" · ")),
+                               format!(" · not there: {}", missing.join(" · "))));
+        }
+        line
+    };
+    (rows, status)
+}
+
+/// The line that goes under the person's message when the engine left a file out. The
+/// engine's own sentence is the fallback; the Arabic is built here from its reason code, so
+/// nothing is translated from free prose and no English reaches an Arabic screen.
+fn aside_line(items: &[serde_json::Value]) -> String {
+    let lines: Vec<String> = items.iter().map(|row| {
+        let name = row.get("name").and_then(|x| x.as_str()).unwrap_or("");
+        let kind = row.get("kind").and_then(|x| x.as_str()).unwrap_or("");
+        let reason = row.get("reason").and_then(|x| x.as_str()).unwrap_or("");
+        if en() {
+            return row.get("said").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        }
+        match reason {
+            "unsupported_kind" => format!("«{name}»: الشات مش بيقرا ملفات {kind}، فاتساب بره الرسالة."),
+            "unreadable_image" => format!("«{name}»: الصورة وصلت من غير بيانات تتحمّل، فاتسابت بره الرسالة."),
+            "unreadable_text" => format!("«{name}»: الملف النصي وصل من غير نصه، فاتساب بره الرسالة."),
+            "too_large" => format!("«{name}»: الملفات مع بعضها فوق حد ٨ ميجا، فاتساب بره الرسالة."),
+            "not_an_object" => format!("«{name}»: مش وصل كملف، فاتساب بره الرسالة."),
+            _ => row.get("said").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        }
+    }).filter(|l| !l.is_empty()).collect();
+    lines.join("\n")
+}
+
+/// What the engine has recorded about the automation setting, in its own terms.
+/// The screen never decides this: it reads it.
+fn load_automation() -> (String, String, String, String, bool) {
+    let (code, v) = match http("GET", "/v1/settings/automation", None) {
+        Ok(v) => v,
+        Err(e) => return (tr("مفيش اتصال بالمحرّك", "no connection to the engine").into(), String::new(), String::new(), format!("{e}"), false),
+    };
+    if code != 200 {
+        return (trf(format!("المحرّك رد ({code})"), format!("the engine answered ({code})")), String::new(), String::new(), String::new(), false);
+    }
+    let auto = v.as_ref().and_then(|x| x.get("automation"));
+    let project = auto.and_then(|a| a.get("project"));
+    match project {
+        Some(p) => {
+            let on = p.get("automatic").and_then(|x| x.as_bool()).unwrap_or(false);
+            let words = p.get("words").and_then(|x| x.as_str()).unwrap_or("");
+            let when = p.get("granted_at").and_then(|x| x.as_str()).unwrap_or("");
+            let state = if on { tr("مفتوح — المحرّك بيشتغل من غير سؤال", "on — the engine runs without asking") } else { tr("مقفول", "off") };
+            let note = if on {
+                tr("الإذن ده جه من كلامك انت، والمحرّك سجّل الجملة والوقت. قفله بنفس الطريقة: «اقفل الموافقة تلقائي».", "That permission came from your own words, and the engine recorded the sentence and the time. Close it the same way: «اقفل الموافقة تلقائي».")
+            } else {
+                tr("مقفول يعني مفيش تشغيل من غير سؤالك. تفتحه بكلامك في المحادثة: «شغل الموافقة تلقائي».", "Off means nothing runs without asking you. Turn it on with your words in the chat: «شغل الموافقة تلقائي».")
+            };
+            // A close from the settings surface carries no sentence, and an empty line
+            // reads as something lost. It says which surface closed it instead.
+            let sentence_line = if words.trim().is_empty() {
+                // Off with no sentence is also what a fresh machine looks like, so the line
+                // does not claim who closed it: a cause it cannot know is the same defect as
+                // a value it does not have.
+                if on {
+                    tr("اتفتح من غير جملة مسجّلة", "turned on with no recorded sentence").to_string()
+                } else {
+                    tr("مفيش جملة مسجّلة — التشغيل التلقائي مقفول", "no sentence recorded - auto-run is off").to_string()
+                }
+            } else {
+                trf(format!("الجملة اللي فتحته: {words}"), format!("the sentence that turned it on: {words}"))
+            };
+            // A time only exists when something was granted. Off has no time, and a label
+            // with nothing after it is a field that looks filled and shows nothing - so the
+            // line is empty, and the card does not draw an empty line.
+            let when_line = if when.trim().is_empty() {
+                String::new()
+            } else {
+                trf(format!("الوقت: {when}"), format!("time: {when}"))
+            };
+            (state.into(), sentence_line, when_line, note.into(), on)
+        }
+        None => (
+            tr("لسه ماتسجلش حاجة", "nothing recorded yet").into(),
+            String::new(),
+            String::new(),
+            tr("المحرّك مالوش سجل تشغيل تلقائي لحد دلوقتي. تفتحه بكلامك في المحادثة: «شغل الموافقة تلقائي».", "The engine has no auto-run record yet. Turn it on with your words in the chat: «شغل الموافقة تلقائي».").into(),
+            false,
+        ),
+    }
+}
+
+
+/// The engine's reason codes, in Arabic. A code this screen does not know is
+/// shown as nothing rather than guessed at.
+fn arabic_reason(code: &str) -> &'static str {
+    let english = en();
+    match code {
+        "short_single" => {
+            if english { "a short question with one thing in it" } else { "سؤال قصير فيه حاجة واحدة" }
+        }
+        "ordinary" => {
+            if english { "an ordinary message" } else { "رسالة عادية" }
+        }
+        "long_multi" => {
+            if english { "a long message, or one asking more than one thing" } else { "رسالة طويلة أو بتسأل أكتر من حاجة" }
+        }
+        "code" => {
+            if english { "a message with code in it" } else { "رسالة فيها كود" }
+        }
+        "attachment" => {
+            if english { "a message with a file to read" } else { "رسالة فيها ملف محتاج قراية" }
+        }
+        _ => "",
+    }
+}
+
+/// Every model the person's own providers list, each with its provider's name, so the
+/// menu shows what the engine will actually accept.
+/// What the message actually carries for each kind of pick. Automatic, default and the
+/// keyless row send nothing at all - provider, model and base_url are all cleared - so a
+/// model chosen earlier cannot survive behind a pick that says "automatic".
+fn send_choice(kind: &str, provider: &str, model: &str, base: &str) -> Option<serde_json::Value> {
+    match kind {
+        "named" if !model.is_empty() => Some(serde_json::json!({
+            "provider": provider, "model": model, "base_url": base,
+        })),
+        "local" if !model.is_empty() => Some(serde_json::json!({
+            "provider": "continuum-local", "model": model, "base_url": "",
+        })),
+        _ => None,
+    }
+}
+
+/// The two entries that are always in the list, in this order. Automatic is the first
+/// thing in the list and not only the word in the capsule: choosing it clears provider,
+/// model and base_url, so no stale model survives behind it.
+fn fixed_model_rows() -> Vec<ModelRow> {
+    vec![
+        ModelRow { axis: "".into(), band: 9, ticked: true, label: tr("تلقائي", "Automatic").into(),
+                   sub: tr("المحرّك بيختار الموديل بحجم السؤال",
+                          "The engine picks the model by the size of the question").into(),
+                   provider: "".into(), model: "".into(), base: "".into(), kind: "auto".into() },
+        ModelRow { axis: "".into(), band: 9, ticked: true, label: tr("الافتراضية", "Default").into(),
+                   sub: tr("المزوّدين بلا مفتاح، وبعدهم المحلي",
+                          "Keyless providers first, then the local one").into(),
+                   provider: "".into(), model: "".into(), base: "".into(), kind: "default".into() },
+    ]
+}
+
+// ---- the old shell's keys, moved into the engine's store, once ----
+//
+// The 0.3 shell kept every provider key in one DPAPI-sealed JSON map of provider id to key.
+// The new shell keeps them in the engine's store and never reads that file, so an upgrade
+// leaves the only copy of his keys on disk and an empty store. This moves them: POST each key,
+// READ the provider back to confirm it is there, and only when every key reads back does the
+// file go. A POST that returns 200 is not proof - the read-back is.
+
+/// Where the previous shell kept its file. It built the path from its own prefs file, so these
+/// are the shapes that produces, plus the two the installer lane's check names.
+fn legacy_key_files() -> Vec<std::path::PathBuf> {
+    let mut out: Vec<std::path::PathBuf> = Vec::new();
+    let prefs = prefs_path();
+    if let Some(dir) = prefs.parent() {
+        if !dir.as_os_str().is_empty() {
+            out.push(dir.join("data").join("keys.bin"));
+            out.push(dir.join("keys.bin"));
+        }
+    }
+    if let Ok(base) = std::env::var("LOCALAPPDATA") {
+        let root = std::path::Path::new(&base).join("Continuum");
+        out.push(root.join("data").join("keys.bin"));
+        out.push(root.join("data").join("data").join("keys.bin"));
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+#[cfg(windows)]
+mod dpapi_unseal {
+    use std::ffi::c_void;
+    #[repr(C)]
+    struct DataBlob {
+        cb: u32,
+        pb: *mut u8,
+    }
+    #[link(name = "crypt32")]
+    extern "system" {
+        fn CryptUnprotectData(
+            data: *const DataBlob,
+            description: *mut *mut u16,
+            entropy: *const DataBlob,
+            reserved: *mut c_void,
+            prompt: *mut c_void,
+            flags: u32,
+            out: *mut DataBlob,
+        ) -> i32;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LocalFree(mem: *mut c_void) -> *mut c_void;
+    }
+    pub fn unprotect(sealed: &[u8]) -> Option<Vec<u8>> {
+        let mut input = sealed.to_vec();
+        let blob = DataBlob { cb: input.len() as u32, pb: input.as_mut_ptr() };
+        let mut out = DataBlob { cb: 0, pb: std::ptr::null_mut() };
+        let ok = unsafe {
+            CryptUnprotectData(&blob, std::ptr::null_mut(), std::ptr::null(), std::ptr::null_mut(),
+                               std::ptr::null_mut(), 0, &mut out)
+        };
+        if ok == 0 || out.pb.is_null() {
+            return None;
+        }
+        let body = unsafe { std::slice::from_raw_parts(out.pb, out.cb as usize).to_vec() };
+        unsafe { LocalFree(out.pb as *mut c_void) };
+        Some(body)
+    }
+}
+
+#[cfg(not(windows))]
+mod dpapi_unseal {
+    pub fn unprotect(_sealed: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+}
+
+/// The old file's map, or why it will not open. A file sealed by another Windows user stays
+/// shut and is reported as such: the person is asked for the key again instead of losing it.
+fn legacy_map(path: &std::path::Path) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let raw = std::fs::read(path).map_err(|e| e.to_string())?;
+    let body = dpapi_unseal::unprotect(&raw).or_else(|| {
+        // The engine's own switch, so a harness can plant a plain file and prove this path on a
+        // machine with no Windows account to seal one with. A shipped build never sets it.
+        if std::env::var("CONTINUUM_ALLOW_PLAINTEXT_KEYS").is_ok() { Some(raw.clone()) } else { None }
+    }).ok_or_else(|| tr("الملف مش بيتفتح بالحساب ده", "the file will not open for this user"))?;
+    serde_json::from_slice(&body).map_err(|e| e.to_string())
+}
+
+/// Which providers hold a key in the engine's store right now, with a bounded wait.
+///
+/// The migration starts on a thread when the window opens, and the window can come up before
+/// the engine answers. One attempt made that race look like a failed migration: the old key
+/// file stayed where it was and the same sentence was thrown for a reason that had nothing to
+/// do with the keys. Six tries over about three seconds is enough for an engine that is
+/// starting and short enough that a real failure still reports promptly.
+fn providers_with_keys_waiting() -> Result<std::collections::HashMap<String, bool>, String> {
+    let mut last = String::new();
+    for attempt in 0..6 {
+        match providers_with_keys() {
+            Ok(v) => return Ok(v),
+            Err(why) => last = why,
+        }
+        if attempt < 5 {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+    }
+    Err(last)
+}
+
+/// Which providers hold a key in the engine's store right now.
+fn providers_with_keys() -> Result<std::collections::HashMap<String, bool>, String> {
+    let (code, v) = http("GET", "/v1/providers", None)?;
+    if code != 200 {
+        return Err(format!("{code}"));
+    }
+    let mut out = std::collections::HashMap::new();
+    if let Some(rows) = v.as_ref().and_then(|x| x.get("providers")).and_then(|x| x.as_array()) {
+        for p in rows {
+            let id = p.get("id").and_then(|x| x.as_str()).unwrap_or("");
+            if id.is_empty() {
+                continue;
+            }
+            out.insert(id.to_string(), p.get("has_key").and_then(|x| x.as_bool()).unwrap_or(false));
+        }
+    }
+    Ok(out)
+}
+
+/// One sentence for the log page, and the file's fate. Ok(n) means n keys moved and the file is
+/// gone; Err(sentence) means the file is still there and says why.
+fn migrate_one_legacy_file(path: &std::path::Path) -> Result<usize, String> {
+    let map = legacy_map(path)?;
+    if map.is_empty() {
+        return Err(tr("الملف فاضي", "the file holds no keys"));
+    }
+    let before = providers_with_keys_waiting()?;
+    let mut moved = 0usize;
+    let mut kept_new = 0usize;
+    let mut failed: Vec<String> = Vec::new();
+    for (id, key) in map.iter() {
+        // A key already in the new store wins: he may have re-entered it in this build, and the
+        // older sealed copy must not overwrite what he typed.
+        if before.get(id).copied().unwrap_or(false) {
+            kept_new += 1;
+            continue;
+        }
+        match http("POST", &format!("/v1/providers/{id}/key"), Some(&serde_json::json!({ "key": key }))) {
+            Ok((200, _)) => moved += 1,
+            _ => failed.push(id.clone()),
+        }
+    }
+    // The read-back. A POST that answered 200 is a claim; this is the proof.
+    let after = providers_with_keys_waiting()?;
+    let missing: Vec<String> = map.keys()
+        .filter(|id| !after.get(*id).copied().unwrap_or(false))
+        .cloned()
+        .collect();
+    if !missing.is_empty() {
+        return Err(trf(
+            format!("مش اتنقلت {} مفتاح: {}", missing.len(), missing.join(", ")),
+            format!("{} keys did not arrive: {}", missing.len(), missing.join(", "))));
+    }
+    std::fs::remove_file(path).map_err(|e| e.to_string())?;
+    println!("LEGACY KEYS {}: moved {moved}, already in the new store {kept_new}, file removed", path.display());
+    Ok(moved + kept_new)
+}
+
+/// Every candidate file, in order. The first one that opens decides; the rest are left alone.
+fn migrate_legacy_keys() -> Option<String> {
+    for path in legacy_key_files() {
+        if !path.exists() {
+            continue;
+        }
+        return Some(match migrate_one_legacy_file(&path) {
+            Ok(n) => trf(format!("مفاتيح النسخة القديمة اتنقلت ({n}) والملف اتشال"),
+                         format!("the old shell's keys moved over ({n}) and its file removed")),
+            Err(why) => trf(format!("ملف المفاتيح القديم لسه مكانه: {why}"),
+                            format!("the old key file is still there: {why}")),
+        });
+    }
+    None
+}
+
+/// The band a local tier's bytes fall in, in GB: under 1, 1 to 3, 3 to 6, over 6. His
+/// weakest machine has a 4 GB GPU, so the 3-to-6 band is the one that answers "will this
+/// run here" before he downloads it.
+fn gb_band(mib: u64) -> i32 {
+    let mb = mib as f64;
+    if mb < 1024.0 { 0 } else if mb < 3072.0 { 1 } else if mb < 6144.0 { 2 } else { 3 }
+}
+
+/// The band a hosted model's stated parameter count falls in: up to 7B, 8 to 30B, over 30B.
+/// A name that states no single count - nothing at all, or "8x7B", which is two numbers and
+/// a total the name does not give - lands in band 4, not known, and is never placed by
+/// inference. A local tier's bytes and a hosted model's parameters are different quantities,
+/// which is why the band is meaningless without its axis.
+fn param_band(model: &str) -> i32 {
+    let s = model.to_ascii_lowercase();
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'b' && i > 0 && (b[i - 1].is_ascii_digit() || b[i - 1] == b'.') {
+            let mut j = i;
+            while j > 0 && (b[j - 1].is_ascii_digit() || b[j - 1] == b'.') {
+                j -= 1;
+            }
+            let num = &s[j..i];
+            // "8x7b" states two numbers and no total: not a count this can band.
+            let multi = j >= 2 && b[j - 1] == b'x' && b[j - 2].is_ascii_digit();
+            let after = b.get(i + 1).copied().unwrap_or(b' ');
+            if !multi && !after.is_ascii_alphabetic() {
+                if let Ok(v) = num.parse::<f64>() {
+                    return if v <= 7.0 { 0 } else if v <= 30.0 { 1 } else { 2 };
+                }
+            }
+        }
+        i += 1;
+    }
+    4
+}
+
+/// Where the ticks are written. Beside the preferences, so one file per install and no
+/// second location to disagree with.
+fn ticks_path() -> std::path::PathBuf {
+    let mut p = prefs_path();
+    p.set_file_name("model_ticks.json");
+    p
+}
+
+fn tick_key(provider: &str, model: &str) -> String {
+    format!("{provider}|{model}")
+}
+
+/// A model is offered until someone unticks it: an absent entry means on. That is what keeps
+/// an existing install's chat list unchanged by this feature until the person touches it.
+fn is_ticked(provider: &str, model: &str) -> bool {
+    let raw = std::fs::read_to_string(ticks_path()).unwrap_or_default();
+    let v: serde_json::Value = serde_json::from_str(&raw).unwrap_or(serde_json::Value::Null);
+    v.get(tick_key(provider, model)).and_then(|x| x.as_bool()).unwrap_or(true)
+}
+
+fn set_ticked(provider: &str, model: &str, on: bool) {
+    let path = ticks_path();
+    let raw = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut v: serde_json::Value = serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({}));
+    if !v.is_object() {
+        v = serde_json::json!({});
+    }
+    v[tick_key(provider, model)] = serde_json::Value::Bool(on);
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(&path, v.to_string());
+}
+
+fn provider_models() -> Vec<ModelRow> {
+    let mut out = Vec::new();
+    // The models Amr settled on come first, and they read their state from the engine:
+    // the two local tiers, then the keyless chain as one row that names what it tries.
+    // They were only in Settings before, so the picker offered everything except the
+    // models the product is actually built around.
+    if let Ok((200, v)) = http("GET", "/v1/local", None) {
+        if let Some(models) = v.as_ref().and_then(|x| x.get("local")).and_then(|l| l.get("models")).and_then(|x| x.as_array()) {
+            for m in models {
+                let id = m.get("id").and_then(|x| x.as_str()).unwrap_or("");
+                if id.is_empty() {
+                    continue;
+                }
+                let display = m.get("display").and_then(|x| x.as_str()).unwrap_or(id);
+                let mib = m.get("mib").and_then(|x| x.as_u64()).unwrap_or(0);
+                let selected = m.get("selected").and_then(|x| x.as_bool()).unwrap_or(false);
+                let on_disk = m.get("weights_present").and_then(|x| x.as_bool()).unwrap_or(false);
+                let tier = m.get("tier_ar").and_then(|x| x.as_str())
+                    .or_else(|| m.get("tier_en").and_then(|x| x.as_str())).unwrap_or("");
+                let where_ = if on_disk {
+                    trf(format!("محلي · على الجهاز · {mib} ميجا"), format!("local · on disk · {mib} MiB"))
+                } else {
+                    trf(format!("محلي · بيتحمّل لما تختاره · {mib} ميجا"), format!("local · downloads when chosen · {mib} MiB"))
+                };
+                let sub = if tier.is_empty() { where_ } else { format!("{tier} · {where_}") };
+                out.push(ModelRow {
+                    label: if selected {
+                        trf(format!("{display} · مختار"), format!("{display} · selected")).into()
+                    } else {
+                        display.to_string().into()
+                    },
+                    sub: sub.into(),
+                    provider: "continuum-local".into(),
+                    model: id.to_string().into(),
+                    base: "".into(),
+                    kind: "local".into(),
+                    axis: "gb".into(),
+                    band: gb_band(mib),
+                    ticked: is_ticked("continuum-local", id),
+                });
+            }
+        }
+    }
+    // One row for the chain that answers with no key at all. Choosing it is choosing the
+    // engine's rule, not a model: the engine tries them in its own order.
+    out.push(ModelRow {
+        label: tr("بلا مفتاح · Free.ai ← Kilo ← Pollinations", "no key · Free.ai → Kilo → Pollinations").into(),
+        sub: tr("المحرّك بيجرّبهم بالترتيب لما مفيش مفتاح", "the engine tries them in order when no key answers").into(),
+        provider: "".into(),
+        model: "".into(),
+        base: "".into(),
+        kind: "keyless".into(),
+        axis: "".into(),
+        band: 9,
+        ticked: true,
+    });
+    let Ok((code, v)) = http("GET", "/v1/providers", None) else { return out };
+    if code != 200 {
+        return out;
+    }
+    let rows = v.as_ref().and_then(|x| x.get("providers")).and_then(|x| x.as_array()).cloned().unwrap_or_default();
+    for p in rows {
+        if p.get("key_state").and_then(|k| k.get("state")).and_then(|x| x.as_str()) != Some("verified") {
+            continue;
+        }
+        let id = p.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let base = p.get("api_base").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let name = p.get("display_name").and_then(|x| x.as_str()).unwrap_or(&id).to_string();
+        let Ok((c, models)) = http("GET", &format!("/v1/providers/{id}/models"), None) else { continue };
+        if c != 200 {
+            continue;
+        }
+        let list = models.as_ref()
+            .and_then(|x| x.get("models").or_else(|| x.get("data")))
+            .and_then(|x| x.as_array()).cloned().unwrap_or_default();
+        for m in list.into_iter().take(8) {
+            let mid = m.get("id").and_then(|x| x.as_str()).or_else(|| m.as_str()).unwrap_or("").to_string();
+            if mid.is_empty() {
+                continue;
+            }
+            out.push(ModelRow {
+                label: mid.clone().into(),
+                sub: name.clone().into(),
+                provider: id.clone().into(),
+                model: mid.clone().into(),
+                base: base.clone().into(),
+                kind: "named".into(),
+                axis: "param".into(),
+                band: param_band(&mid),
+                ticked: is_ticked(&id, &mid),
+            });
+        }
+    }
+    out
+}
+
+/// The tiers the engine pins, with its own sizes and names, and its own note about the
+/// chosen one. An empty list is an empty list: this screen does not invent a tier.
+/// The engine's own line about the local model, and its state. The error wins when there
+/// is one: a download that stopped must not read like a download that is going, and the
+/// card shows the engine's words, not this screen's guess about them.
+/// The card's line, in the product's own language. The engine's note is an English
+/// sentence written for logs and tests, and the Settings row is Arabic - so the sentence
+/// is built here from the engine's own numbers, and the engine's words are carried up
+/// only when it is reporting a failure, which is its fact and not a sentence we author.
+fn local_said(local: Option<&serde_json::Value>) -> String {
+    let get = |k: &str| local.and_then(|l| l.get(k));
+    let state = get("state").and_then(|x| x.as_str()).unwrap_or("");
+    let error = get("error").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+    if !error.is_empty() {
+        return trf(format!("التحميل وقف: {error}"), format!("the download stopped: {error}"));
+    }
+    let mib = |n: u64| n / (1 << 20);
+    let received = get("progress").and_then(|p| p.get("received")).and_then(|x| x.as_u64()).unwrap_or(0);
+    let total = get("progress").and_then(|p| p.get("total")).and_then(|x| x.as_u64()).unwrap_or(0);
+    let display = get("display").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let weights = get("weights_bytes").and_then(|x| x.as_u64()).unwrap_or(0);
+    let present = get("weights_present").and_then(|x| x.as_bool()).unwrap_or(false);
+    match state {
+        "preparing" if total > 0 =>
+            trf(format!("بيتحمّل: {} من {} ميجا", mib(received), mib(total)),
+                format!("downloading: {} of {} MiB", mib(received), mib(total))),
+        "preparing" =>
+            tr("بيتحمّل…", "downloading…"),
+        "ready" =>
+            trf(format!("{display} شغّال على الجهاز"), format!("{display} is running on this machine")),
+        "starting" =>
+            tr("الموديل بيقوم…", "the model is starting…"),
+        "failed" =>
+            tr("الموديل وقف بعد ما اشتغل", "the model stopped after it had started"),
+        "stopped" if present =>
+            trf(format!("{display} جاهز على القرص ({} ميجا)", mib(weights)),
+                format!("{display} is ready on disk ({} MiB)", mib(weights))),
+        "absent" =>
+            trf(format!("{display} مش على الجهاز لسه؛ بيتحمّل لما تختاره"),
+                format!("{display} is not on this machine yet; it downloads when it is chosen")),
+        _ => get("note").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+    }
+}
+
+/// One read of the local model: its state, its byte counter and the card's own sentence.
+/// The poll loop needs the counter as well as the state, because a download that is still
+/// moving is still alive whatever else the row happens to be saying.
+fn local_now() -> (String, u64, u64, String) {
+    let Ok((200, v)) = http("GET", "/v1/local", None) else {
+        return (String::new(), 0, 0,
+                tr("مفيش اتصال بالمحرّك", "no connection to the engine"));
+    };
+    let local = v.as_ref().and_then(|x| x.get("local"));
+    let state = local.and_then(|l| l.get("state")).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let received = local.and_then(|l| l.get("progress"))
+        .and_then(|p| p.get("received")).and_then(|x| x.as_u64()).unwrap_or(0);
+    let total = local.and_then(|l| l.get("progress"))
+        .and_then(|p| p.get("total")).and_then(|x| x.as_u64()).unwrap_or(0);
+    let said = local_said(local);
+    (state, received, total, said)
+}
+
+fn local_line() -> (String, String) {
+    let Ok((200, v)) = http("GET", "/v1/local", None) else {
+        return (String::new(), tr("مفيش اتصال بالمحرّك", "no connection to the engine").to_string());
+    };
+    let local = v.as_ref().and_then(|x| x.get("local"));
+    let state = local.and_then(|l| l.get("state")).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    // The engine's English note is not what the card prints: the sentence is built from
+    // its own numbers, and its words are kept for the failure case only.
+    (state, local_said(local))
+}
+
+fn local_tiers() -> (Vec<TierRow>, String) {
+    let Ok((code, v)) = http("GET", "/v1/local", None) else {
+        return (Vec::new(), tr("مفيش اتصال بالمحرّك", "no connection to the engine").to_string());
+    };
+    if code != 200 {
+        return (Vec::new(), trf(format!("المحرّك رد ({code})"), format!("the engine answered ({code})")));
+    }
+    let local = v.as_ref().and_then(|x| x.get("local"));
+    // The status line is the card's own Arabic sentence, built from the engine's numbers.
+    let note = local_said(local);
+    let mut rows = Vec::new();
+    if let Some(models) = local.and_then(|l| l.get("models")).and_then(|x| x.as_array()) {
+        for m in models {
+            let id = m.get("id").and_then(|x| x.as_str()).unwrap_or("");
+            if id.is_empty() {
+                continue;
+            }
+            let tier_ar = m.get("tier_ar").and_then(|x| x.as_str()).unwrap_or("");
+            let tier_en = m.get("tier_en").and_then(|x| x.as_str()).unwrap_or("");
+            let display = m.get("display").and_then(|x| x.as_str()).unwrap_or("");
+            let mib = m.get("mib").and_then(|x| x.as_u64()).unwrap_or(0);
+            let selected = m.get("selected").and_then(|x| x.as_bool()).unwrap_or(false);
+            let (ar, en) = if selected { ("مختار", "Selected") } else { ("اختار", "Select") };
+            // The three facts that decide whether the model is usable, from the numbers the
+            // engine measured and pinned with the model. "On one core" travels with them:
+            // a laptop with four cores is several times faster, and a row that hid that
+            // would be quoting a worst case as if it were his machine.
+            let measured = m.get("measured");
+            let tok = measured.and_then(|x| x.get("tokens_per_second_one_core"))
+                .and_then(|x| x.as_f64()).unwrap_or(0.0);
+            let ram = measured.and_then(|x| x.get("peak_rss_mib"))
+                .and_then(|x| x.as_u64()).unwrap_or(0);
+            let arabic = measured.and_then(|x| x.get("arabic_quality_5"))
+                .and_then(|x| x.as_f64()).unwrap_or(0.0);
+            let facts = if tok > 0.0 && ram > 0 {
+                trf(format!("{tok:.1} توكن/ث على كور واحد · {ram} ميجا رام · عربي {arabic:.1} من ٥"),
+                    format!("{tok:.1} tok/s on one core · {ram} MiB RAM · Arabic {arabic:.1} of 5"))
+            } else {
+                tr("مفيش قياس على الجهاز ده لسه", "not measured on this machine yet")
+            };
+            rows.push(TierRow {
+                id: id.into(),
+                label: format!("{} · {}", tr(tier_ar, tier_en), display).into(),
+                size: trf(format!("{mib} ميجا"), format!("{mib} MiB")).into(),
+                facts: facts.into(),
+                action: tr(ar, en).into(),
+                selected,
+            });
+        }
+    }
+    (rows, note)
+}
+
+/// What the engine says about the local model: never a guess, and never a download
+/// started from here.
+fn local_model() -> (String, String) {
+    let Ok((code, v)) = http("GET", "/v1/local-model", None) else {
+        return (tr("مفيش اتصال بالمحرّك", "no connection to the engine").to_string(), String::new());
+    };
+    if code != 200 {
+        return (trf(format!("المحرّك رد ({code})"), format!("the engine answered ({code})")), String::new());
+    }
+    let state = v.as_ref().and_then(|x| x.get("state")).and_then(|x| x.as_str()).unwrap_or("");
+    let url = v.as_ref().and_then(|x| x.get("url")).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let line = match state {
+        "ready" => tr("الموديل موجود على الجهاز", "the model is on this machine").to_string(),
+        "link_known" => trf(format!("لينك التحميل: {url}"), format!("download link: {url}")),
+        _ => tr("الموديل هيتحمّل من هنا لما تجهزه", "the model downloads from here when you prepare it").to_string(),
+    };
+    (line, url)
+}
+
+#[cfg(test)]
+mod core_zoom_tests {
+    use super::*;
+
+    // The handler, with the numbers a wheel event produces. A synthetic wheel event never
+    // reached the page in this harness, so the proof is here instead: the same call the
+    // handler makes, and the camera's own distance before and after.
+    #[test]
+    fn the_wheel_moves_the_eye_in_the_solid_view() {
+        let mut c = crate::core::Core::default();
+        c.load_demo().expect("the demo model loads");
+        c.mode_3d = true;
+        c.view = (1200, 800);
+        let before = c.live_camera().distance;
+        // One notch up arrives as a negative delta-y, so core_wheel passes -(-40)/40 = +1.
+        c.zoom_3d(1.0, Some([600.0, 400.0]));
+        let after = c.live_camera().distance;
+        println!("ZOOM3D distance {before:.3} -> {after:.3}");
+        assert!(after < before, "a wheel up must move the eye in: {before} -> {after}");
+        c.zoom_3d(-1.0, Some([600.0, 400.0]));
+        let back = c.live_camera().distance;
+        println!("ZOOM3D distance back {back:.3}");
+        assert!(back > after, "a wheel down must move the eye back: {after} -> {back}");
+    }
+
+    #[test]
+    fn the_plan_zooms_on_ctrl_wheel_only() {
+        let mut c = crate::core::Core::default();
+        c.load_demo().expect("the demo model loads");
+        c.mode_3d = false;
+        let before = c.plan_zoom;
+        c.zoom_3d(-1.0, None);
+        let after = c.plan_zoom;
+        println!("PLANZOOM {before:.3} -> {after:.3}");
+        assert!(after > before, "ctrl-wheel in the plan must zoom in: {before} -> {after}");
+    }
+}
+
+#[cfg(test)]
+mod chat_log_tests {
+    use super::*;
+
+    fn temp(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("continuum-chat-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("chat.jsonl")
+    }
+
+    #[test]
+    fn a_conversation_survives_the_window_closing() {
+        let path = temp("roundtrip");
+        append_chat_at(&path, &serde_json::json!({"id": 1, "mine": true, "text": "سؤال",
+            "files": [{"name": "خطة.pdf", "kind": "pdf", "path": "/tmp/خطة.pdf"}]}));
+        append_chat_at(&path, &serde_json::json!({"id": 2, "mine": false, "text": "رد", "model": "P1/a", "tokens": 12}));
+        let (saved, bad) = load_chat_at(&path);
+        assert_eq!(bad, 0);
+        assert_eq!(saved.len(), 2);
+        assert_eq!(saved[0]["text"], "سؤال");
+        assert_eq!(saved[0]["files"][0]["name"], "خطة.pdf");
+        assert_eq!(saved[1]["model"], "P1/a");
+    }
+
+    #[test]
+    fn the_set_aside_line_rides_on_the_message_it_belongs_to() {
+        let path = temp("aside");
+        append_chat_at(&path, &serde_json::json!({"id": 7, "mine": true, "text": "شوف الملف"}));
+        append_chat_at(&path, &serde_json::json!({"id": 7, "note": "plan.dxf: المشروع مش قادر يقرا dxf"}));
+        let (saved, _) = load_chat_at(&path);
+        assert_eq!(saved.len(), 1, "a note is not a message of its own");
+        assert!(saved[0]["note"].as_str().unwrap_or("").contains("plan.dxf"));
+    }
+
+    #[test]
+    fn a_line_that_will_not_parse_is_skipped_and_the_rest_is_kept() {
+        let path = temp("corrupt");
+        std::fs::write(&path, "{\"id\":1,\"text\":\"one\"}\nnot json at all\n{\"id\":2,\"text\":\"two\"}\n").unwrap();
+        let (saved, bad) = load_chat_at(&path);
+        assert_eq!(bad, 1);
+        assert_eq!(saved.len(), 2);
+        assert_eq!(saved[1]["text"], "two");
+        // and the file is left exactly as it was found
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(raw.contains("not json at all"), "the file must not be rewritten");
+    }
+
+    #[test]
+    fn an_old_log_is_rotated_not_rewritten() {
+        let path = temp("rotate");
+        let filler = "x".repeat(CHAT_LOG_CAP as usize + 10);
+        std::fs::write(&path, format!("{{\"id\":1,\"text\":\"{filler}\"}}\n")).unwrap();
+        append_chat_at(&path, &serde_json::json!({"id": 2, "text": "new"}));
+        let rotated = path.with_file_name("chat.1.jsonl");
+        assert!(rotated.exists(), "the old log must still exist");
+        let kept = std::fs::read_to_string(&rotated).unwrap();
+        assert!(kept.contains(&filler), "nothing of the old conversation may be lost");
+        let (saved, _) = load_chat_at(&path);
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0]["text"], "new");
+    }
+
+    #[test]
+    fn a_key_in_a_message_is_masked_before_it_is_written() {
+        let text = "المفتاح هو sk-abc123DEF456ghi789 وبعده كلام عادي";
+        let out = redact_with(text, "");
+        assert!(!out.contains("sk-abc123DEF456ghi789"), "{out}");
+        assert!(out.contains("وبعده كلام عادي"), "{out}");
+    }
+
+    #[test]
+    fn the_engines_own_token_never_reaches_the_file() {
+        let token = "9f3a1c2b7d4e5f60";
+        let out = redact_with("الجلسة شغالة والتوكن 9f3a1c2b7d4e5f60 خلاص", token);
+        assert!(!out.contains(token), "{out}");
+        assert!(out.contains("الجلسة شغالة"), "{out}");
+    }
+
+    #[test]
+    fn ordinary_words_are_left_exactly_as_they_were() {
+        let text = "الفاتورة رقم 2026 والتاريخ 17 ديسمبر، والملف plan-draft-final.pdf";
+        assert_eq!(redact_with(text, ""), text);
+    }
+}
+
+#[cfg(test)]
+mod arena_round_tests {
+    use super::*;
+
+    fn a_card(name: &str) -> Card {
+        Card { name: name.into(), output: "".into(), error: "".into(), badge: "".into(), tone: 0,
+               order: "".into(), meta: "".into(), verdict: "".into(), h: 56, full_h: 56 }
+    }
+
+    fn eight() -> Vec<Card> {
+        (1..=8).map(|i| a_card(&format!("m{i}"))).collect()
+    }
+
+    #[test]
+    fn the_page_shows_four_and_the_other_four_sit_behind_the_swap() {
+        let all = eight();
+        let front: Vec<String> = page_slice(&all, false).iter().map(|c| c.name.to_string()).collect();
+        let behind: Vec<String> = page_slice(&all, true).iter().map(|c| c.name.to_string()).collect();
+        assert_eq!(front, ["m1", "m2", "m3", "m4"]);
+        assert_eq!(behind, ["m5", "m6", "m7", "m8"]);
+    }
+
+    #[test]
+    fn a_round_of_five_shows_four_and_puts_the_fifth_behind_the_swap() {
+        let all: Vec<Card> = (1..=5).map(|i| a_card(&format!("m{i}"))).collect();
+        assert_eq!(page_slice(&all, false).len(), 4);
+        assert_eq!(page_slice(&all, true).len(), 1, "the fifth card has somewhere to go");
+        assert_eq!(page_slice(&all, true)[0].name, "m5");
+    }
+
+    #[test]
+    fn swapping_never_changes_a_card_it_only_changes_which_four_are_in_front() {
+        let all = eight();
+        let before = all.clone();
+        let _ = page_slice(&all, true);
+        let _ = page_slice(&all, false);
+        assert_eq!(all.len(), before.len());
+        assert_eq!(all[0].name, before[0].name);
+    }
+
+    #[test]
+    fn the_order_turns_by_one_each_round_so_no_model_keeps_first_place() {
+        let list: Vec<serde_json::Value> = (1..=8).map(|i| serde_json::json!({"name": format!("m{i}")})).collect();
+        let names = |v: &Vec<serde_json::Value>| -> Vec<String> {
+            v.iter().map(|m| m["name"].as_str().unwrap_or("").to_string()).collect()
+        };
+        assert_eq!(names(&turn_order(list.clone(), 0))[0], "m1");
+        assert_eq!(names(&turn_order(list.clone(), 1))[0], "m2");
+        assert_eq!(names(&turn_order(list.clone(), 3))[0], "m4");
+        assert_eq!(names(&turn_order(list.clone(), 8))[0], "m1", "it comes round again");
+        // Nothing is lost or duplicated by turning it.
+        let mut sorted = names(&turn_order(list, 5));
+        sorted.sort();
+        assert_eq!(sorted, ["m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8"]);
+    }
+
+    #[test]
+    fn a_press_on_a_card_asks_the_model_whose_card_it_is() {
+        assert_eq!(card_slot(0, false), 0);
+        assert_eq!(card_slot(3, false), 3);
+        assert_eq!(card_slot(0, true), 4, "the first card behind the swap is the fifth model");
+        assert_eq!(card_slot(3, true), 7);
+        assert_eq!(card_slot(-1, false), 0, "a press that arrives out of range does not panic");
+    }
+
+    #[test]
+    fn the_judge_view_numbers_the_answers_and_never_names_the_models() {
+        let run = serde_json::json!({
+            "run_id": "run-3", "status": "awaiting_approval",
+            "models": [{"name": "P1/a", "output": "one", "error": ""},
+                       {"name": "P2/b", "output": "two", "error": ""}],
+            "table": [{"model": "P1/a", "review_average": 9.0, "reviews_received": 4},
+                      {"model": "P2/b", "review_average": 6.5, "reviews_received": 4}],
+            "arena": {"calls": 6, "judge": {"winner": "P1/a", "reasons": "واضحة."}}
+        });
+        let v = arena_view(&run);
+        let names: Vec<String> = v.scores.iter().map(|r| r.name.to_string()).collect();
+        assert_eq!(names, ["١", "٢"], "the table is numbers, in the judge's own order");
+        assert!(v.judge_winner.contains("١"), "{}", v.judge_winner);
+        assert!(!v.judge_winner.contains("P1/a"), "{}", v.judge_winner);
+    }
+
+    #[test]
+    fn a_judge_that_answered_in_prose_is_not_drawn_as_a_decision() {
+        let run = serde_json::json!({
+            "run_id": "run-1", "status": "awaiting_approval",
+            "models": [{"name": "P1/a", "output": "one", "error": ""}],
+            "table": [],
+            "arena": {"calls": 3, "judge": {"winner": "P1/a",
+                "reasons": "judge reply was not parseable JSON; the review ranking decided it"}}
+        });
+        let v = arena_view(&run);
+        assert!(!v.verdict_real, "a fallback must not read as the judge deciding");
+        assert!(v.verdict_line.contains("المراجعات"), "{}", v.verdict_line);
+    }
+
+    #[test]
+    fn a_judge_that_decided_is_drawn_as_a_decision() {
+        let run = serde_json::json!({
+            "run_id": "run-2", "status": "awaiting_approval",
+            "models": [{"name": "P1/a", "output": "one", "error": ""}],
+            "table": [],
+            "arena": {"calls": 3, "judge": {"winner": "P1/a", "reasons": "أربع إجابات اتفقت."}}
+        });
+        let v = arena_view(&run);
+        assert!(v.verdict_real);
+        assert!(v.verdict_line.contains("قرر"), "{}", v.verdict_line);
+    }
+}
+
+#[cfg(test)]
+mod media_tests {
+    use super::*;
+
+    fn att(name: &str, path: &str, kind: &str, mime: &str) -> Att {
+        Att { path: path.to_string(), name: name.to_string(), size: 1,
+              kind: kind.to_string(), mime: mime.to_string() }
+    }
+
+    fn an_image_on_disk() -> String {
+        format!("{}/../shell/assets/mark.png", env!("CARGO_MANIFEST_DIR"))
+    }
+
+    #[test]
+    fn a_picture_attached_to_a_message_keeps_its_thumbnail_and_its_name() {
+        let path = an_image_on_disk();
+        let pics = pics_of(&[att("mark.png", &path, "image", "image/png")]);
+        assert_eq!(pics.len(), 1);
+        assert_eq!(pics[0].name, "mark.png");
+        assert_eq!(pics[0].kind, "image");
+        assert_eq!(pics[0].path, path);
+        // Loaded here, once, rather than on every repaint of the row.
+        assert!(pics[0].thumb.size().width > 0, "the thumbnail did not load");
+    }
+
+    #[test]
+    fn a_document_and_a_recording_are_named_without_a_thumbnail() {
+        let pics = pics_of(&[
+            att("plan.dxf", "/tmp/plan.dxf", "dxf", ""),
+            att("note.m4a", "/tmp/note.m4a", "m4a", ""),
+        ]);
+        assert_eq!(pics.len(), 2);
+        assert_eq!(pics[0].kind, "document");
+        assert_eq!(pics[1].kind, "audio");
+        assert!(pics[0].thumb.size().width == 0 && pics[1].thumb.size().width == 0);
+        assert_eq!(pics[0].name, "plan.dxf");
+        assert_eq!(pics[1].name, "note.m4a");
+    }
+
+    #[test]
+    fn a_picture_whose_file_cannot_be_read_still_appears_under_its_name() {
+        let pics = pics_of(&[att("gone.png", "/tmp/definitely-not-here-9f3a.png", "image", "image/png")]);
+        assert_eq!(pics.len(), 1, "the message must not lose the file it carried");
+        assert_eq!(pics[0].name, "gone.png");
+        assert!(pics[0].thumb.size().width == 0);
+    }
+
+    #[test]
+    fn a_message_with_no_files_carries_no_pictures() {
+        assert!(pics_of(&[]).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod arena_tests {
+    use super::*;
+
+    fn run_with(models: serde_json::Value, table: serde_json::Value, status: &str) -> serde_json::Value {
+        serde_json::json!({
+            "run_id": "run-1", "status": status,
+            "models": models, "table": table,
+            "arena": {"calls": 11, "judge": {"winner": "P1/a", "reasons": "أربع إجابات اتفقت."}}
+        })
+    }
+
+    fn five_models() -> serde_json::Value {
+        serde_json::json!([
+            {"name": "P1/a", "output": "answer one", "error": ""},
+            {"name": "P2/b", "output": "answer two", "error": ""},
+            {"name": "P3/c", "output": "answer three", "error": ""},
+            {"name": "P4/d", "output": "answer four", "error": ""},
+            {"name": "P5/e", "output": "answer five", "error": ""}
+        ])
+    }
+
+    fn five_rows() -> serde_json::Value {
+        serde_json::json!([
+            {"model": "P1/a", "latency_ms": 8000, "tokens": {"total_tokens": 300}, "review_average": 9.0, "reviews_received": 4},
+            {"model": "P2/b", "latency_ms": 2000, "tokens": {"total_tokens": 300}, "review_average": 8.25, "reviews_received": 4},
+            {"model": "P3/c", "latency_ms": 2000, "tokens": {"total_tokens": 300}, "review_average": 7.5, "reviews_received": 4},
+            {"model": "P4/d", "latency_ms": 2000, "tokens": {"total_tokens": 300}, "review_average": 6.75, "reviews_received": 4},
+            {"model": "P5/e", "latency_ms": 2000, "tokens": {"total_tokens": 300}, "review_average": 6.0, "reviews_received": 4}
+        ])
+    }
+
+    #[test]
+    fn a_file_the_engine_left_out_is_named_under_the_message_in_arabic() {
+        let items = vec![serde_json::json!({"name": "plan.dxf", "kind": "dxf",
+                                            "reason": "unsupported_kind",
+                                            "said": "plan.dxf: the chat cannot read dxf files, so it was left out"})];
+        let line = aside_line(&items);
+        assert!(line.contains("plan.dxf"), "{line}");
+        assert!(line.contains("dxf"), "{line}");
+        assert!(!line.contains("the chat cannot read"), "no English on an Arabic screen: {line}");
+    }
+
+    #[test]
+    fn several_files_left_out_each_get_their_own_line() {
+        let items = vec![
+            serde_json::json!({"name": "a.dwg", "kind": "dwg", "reason": "unsupported_kind", "said": "a"}),
+            serde_json::json!({"name": "b.png", "kind": "image", "reason": "unreadable_image", "said": "b"}),
+        ];
+        let line = aside_line(&items);
+        assert_eq!(line.lines().count(), 2, "{line}");
+        assert!(line.contains("a.dwg") && line.contains("b.png"), "{line}");
+    }
+
+    #[test]
+    fn nothing_left_out_is_no_line_at_all() {
+        assert!(aside_line(&[]).is_empty());
+    }
+
+    #[test]
+    fn with_no_engine_and_no_files_the_page_names_the_paths_instead_of_printing_nothing() {
+        let dir = std::env::temp_dir().join("continuum-log-empty");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (rows, status) = engine_log_tail_in(&dir, 40);
+        assert!(rows.is_empty());
+        assert!(status.contains("engine.err.log") || status.contains(&dir.display().to_string()),
+                "the status names where it looked: {status}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_start_shows_the_tail_of_the_run_that_died() {
+        let dir = std::env::temp_dir().join("continuum-log-tail");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("engine.err.log"),
+                       "Traceback (most recent call last):\nModuleNotFoundError: No module named 'httpx'\n").unwrap();
+        std::fs::write(dir.join("engine.out.log"), "CONTINUUM API starting\n").unwrap();
+        let (rows, status) = engine_log_tail_in(&dir, 40);
+        assert_eq!(rows.len(), 3, "two lines from err and one from out");
+        assert!(rows[1].detail.contains("ModuleNotFoundError"), "the reason is the line the person needs");
+        assert!(status.contains("not running") || status.contains("مش شغّال"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_tail_keeps_the_last_lines_and_not_the_first_ones() {
+        let dir = std::env::temp_dir().join("continuum-log-limit");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let body: String = (1..=100).map(|i| format!("line {i}\n")).collect();
+        std::fs::write(dir.join("engine.err.log"), body).unwrap();
+        let (rows, _status) = engine_log_tail_in(&dir, 5);
+        assert_eq!(rows.len(), 5);
+        assert!(rows[4].detail.contains("line 100"), "the last line is the newest");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_saved_size_below_the_minimum_returns_to_the_default() {
+        assert_eq!(usable_saved_size((Some(700), Some(500)), None), None);
+        assert_eq!(usable_saved_size((Some(1200), Some(500)), None), None, "one axis short is short");
+    }
+
+    #[test]
+    fn a_saved_size_exactly_at_the_minimum_is_left_alone() {
+        assert_eq!(usable_saved_size((Some(MIN_W as i64), Some(MIN_H as i64)), None),
+                   Some((MIN_W as i64, MIN_H as i64)));
+    }
+
+    #[test]
+    fn a_saved_size_larger_than_the_work_area_returns_to_the_default() {
+        // A 1366x768 work area: the frame takes 16 wide and 39 tall.
+        let area = Some((0, 0, 1366, 768));
+        assert_eq!(usable_saved_size((Some(1600), Some(1000)), area), None);
+        assert_eq!(usable_saved_size((Some(1350), Some(729)), area), Some((1350, 729)),
+                   "exactly the largest that fits is a size they can have meant");
+    }
+
+    #[test]
+    fn no_saved_size_returns_to_the_default() {
+        assert_eq!(usable_saved_size((None, None), None), None);
+        assert_eq!(usable_saved_size((Some(1200), None), None), None);
+    }
+
+    #[test]
+    fn a_full_run_draws_five_cards_with_their_facts() {
+        let v = arena_view(&run_with(five_models(), five_rows(), "awaiting_approval"));
+        assert_eq!(v.cards.len(), 5);
+        assert!(v.cards.iter().all(|c| !c.meta.is_empty()), "every card has its measured line");
+        assert_eq!(v.cards[0].badge, "P");
+        assert_eq!(v.scores.len(), 5);
+        assert!(v.can_approve, "a run awaiting approval offers the verdict");
+    }
+
+    #[test]
+    fn no_models_draws_no_cards_and_offers_no_verdict() {
+        let v = arena_view(&run_with(serde_json::json!([]), five_rows(), "awaiting_approval"));
+        assert_eq!(v.cards.len(), 0);
+        assert!(!v.can_approve);
+    }
+
+    #[test]
+    fn a_card_with_no_table_row_draws_no_measured_line() {
+        let v = arena_view(&run_with(five_models(), serde_json::json!([]), "awaiting_approval"));
+        assert_eq!(v.cards.len(), 5);
+        assert!(v.cards.iter().all(|c| c.meta.is_empty()), "no row means no numbers, not zeros");
+    }
+
+    #[test]
+    fn a_row_of_real_zeros_still_prints_zeros() {
+        let table = serde_json::json!([
+            {"model": "P1/a", "latency_ms": 0, "tokens": {"total_tokens": 0}, "review_average": 0.0, "reviews_received": 0}
+        ]);
+        let v = arena_view(&run_with(five_models(), table, "awaiting_approval"));
+        assert!(!v.cards[0].meta.is_empty(), "a measured zero is a fact and it is printed");
+        assert!(v.cards[0].meta.contains('0') || v.cards[0].meta.contains('٠'));
+        assert!(v.cards[1].meta.is_empty(), "the cards with no row still print nothing");
+    }
+
+    #[test]
+    fn a_status_that_is_not_awaiting_approval_leaves_the_verdict_dead() {
+        let v = arena_view(&run_with(five_models(), five_rows(), "executed"));
+        assert!(!v.can_approve);
+    }
+
+    #[test]
+    fn a_missing_file_is_an_error_that_names_the_path() {
+        let why = load_fixture("/nonexistent/arena-fixture.json").unwrap_err();
+        assert!(why.contains("/nonexistent/arena-fixture.json"), "{why}");
+    }
+
+    #[test]
+    fn a_file_with_no_run_object_says_so() {
+        let path = std::env::temp_dir().join("arena-fixture-no-run.json");
+        std::fs::write(&path, "{\"cards\": []}").unwrap();
+        let why = load_fixture(path.to_str().unwrap()).unwrap_err();
+        assert!(why.contains("no run object"), "{why}");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_file_that_is_not_json_says_so() {
+        let path = std::env::temp_dir().join("arena-fixture-not-json.json");
+        std::fs::write(&path, "not json at all").unwrap();
+        let why = load_fixture(path.to_str().unwrap()).unwrap_err();
+        assert!(why.contains("not JSON"), "{why}");
+        let _ = std::fs::remove_file(&path);
+    }
+}
+
+#[cfg(test)]
+mod loader_tests {
+    use super::*;
+
+    /// A Windows path goes into the query whole. A raw one is cut at the first space,
+    /// and the engine is then asked about a path nobody named.
+    #[test]
+    fn a_path_with_spaces_and_backslashes_is_encoded_whole() {
+        let p = r"C:\Users\Amr\My Plans\ground floor.dxf";
+        let e = query_escape(p);
+        assert!(!e.contains(' ') && !e.contains('\\') && !e.contains(':'), "{e}");
+        assert_eq!(e.matches("%20").count(), 2);
+        assert!(e.starts_with("C%3A%5CUsers%5CAmr"), "{e}");
+    }
+
+    /// The refusal keeps the engine's own words. For a DXF with nothing recognisable,
+    /// the layers it saw are the fact, and they are not paraphrased away.
+    #[test]
+    fn a_refusal_keeps_the_engines_own_reason() {
+        let (line, detail) = core_refusal(
+            "no_elements",
+            "no walls and no columns were recognised in notes.dxf; its layers are: A-ANNO-TEXT",
+        );
+        assert!(line.contains("طبقة"), "{line}");
+        assert!(detail.contains("A-ANNO-TEXT"), "{detail}");
+        // A DWG names the route that can read it, so the next question is answerable.
+        let (dwg, _) = core_refusal("dwg_needs_cloud", "x");
+        assert!(dwg.contains("Design Automation"), "{dwg}");
+        let (_, kept) = core_refusal("something_new", "engine said so");
+        assert_eq!(kept, "engine said so");
+    }
+}
+
+#[cfg(test)]
+mod lock_recovery_tests {
+    use super::*;
+
+    /// A panic while the state is locked must not take the page with it. The lock is poisoned
+    /// here the way a real panic under it would poison it, and the next action still gets the
+    /// state and changes it. A recovery path that is only reasoned about is not a recovery path.
+    #[test]
+    fn a_poisoned_lock_still_lets_an_action_through() {
+        let state = std::sync::Arc::new(std::sync::Mutex::new(core::Core::default()));
+        let poisoner = state.clone();
+        let died = std::thread::spawn(move || {
+            let _guard = poisoner.lock().unwrap();
+            panic!("poison the lock on purpose");
+        })
+        .join();
+        assert!(died.is_err(), "the poisoning thread was supposed to panic");
+        assert!(state.is_poisoned(), "the lock was not poisoned, so this proves nothing");
+        {
+            let mut c = lock_core(&state);
+            c.status = "the page still answers".to_string();
+        }
+        let c = lock_core(&state);
+        assert_eq!(c.status, "the page still answers");
+    }
+}
+
+// The conversation as one HTML file. Returns the path, how many images were written, and how
+// many could not be read - the caller says all three out loud, so a file that lost a picture
+// is never handed over as if it had everything.
+fn export_conversation(vm: &slint::VecModel<Msg>) -> Result<(std::path::PathBuf, usize, usize), String> {
+    fn esc(s: &str) -> String {
+        s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    }
+    let mut body = String::new();
+    let mut images = 0usize;
+    let mut missing: Vec<String> = Vec::new();
+    let mut messages = 0usize;
+    for i in 0..vm.row_count() {
+        let Some(r) = vm.row_data(i) else { continue };
+        messages += 1;
+        let who = if r.mine {
+            "أنت".to_string()
+        } else if r.model.is_empty() {
+            "Continuum".to_string()
+        } else {
+            r.model.to_string()
+        };
+        body.push_str(&format!(
+            "<div class=\"m{}\">\n<div class=\"who\">{}</div>\n",
+            if r.mine { " mine" } else { "" },
+            esc(&who)
+        ));
+        if !r.text.is_empty() {
+            body.push_str(&format!(
+                "<div class=\"t\">{}</div>\n",
+                esc(&r.text).replace('\n', "<br>")
+            ));
+        }
+        let pics = r.pics;
+        for j in 0..pics.row_count() {
+            let Some(p) = pics.row_data(j) else { continue };
+            let path = p.path.to_string();
+            let name = if p.name.is_empty() { path.clone() } else { p.name.to_string() };
+            if p.kind.as_str() == "image" {
+                images += 1;
+                match std::fs::read(&path) {
+                    Ok(bytes) => {
+                        let mime = match path.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str() {
+                            "jpg" | "jpeg" => "image/jpeg",
+                            "gif" => "image/gif",
+                            "webp" => "image/webp",
+                            _ => "image/png",
+                        };
+                        body.push_str(&format!(
+                            "<img alt=\"{}\" src=\"data:{};base64,{}\">\n",
+                            esc(&name),
+                            mime,
+                            b64(&bytes)
+                        ));
+                    }
+                    Err(_) => missing.push(name),
+                }
+            } else {
+                body.push_str(&format!("<div class=\"f\">ملف: {}</div>\n", esc(&name)));
+            }
+        }
+        body.push_str("</div>\n");
+    }
+
+    let embedded = images - missing.len();
+    let mut tail = String::new();
+    if !missing.is_empty() {
+        tail.push_str(&format!(
+            "<div class=\"miss\"><b>صور ما اتضمّنتش ({}):</b><br>{}</div>\n",
+            missing.len(),
+            missing.iter().map(|n| esc(n)).collect::<Vec<_>>().join("<br>")
+        ));
+    }
+    let said = if messages == 1 {
+        "رسالة واحدة".to_string()
+    } else {
+        format!("{messages} رسايل")
+    };
+    tail.push_str(&format!(
+        "<div class=\"foot\">{} · {} من {} صورة اتضمّنت</div>\n",
+        said, embedded, images
+    ));
+
+    let html = format!(
+        "<!doctype html>\n<html lang=\"ar\" dir=\"rtl\"><head><meta charset=\"utf-8\">\n<title>محادثة Continuum</title>\n<style>\nbody{{margin:0;padding:32px 0;background:#f7f7f5;color:#1b1b1a;\
+font-family:'Segoe UI','Noto Sans Arabic',system-ui,sans-serif;font-size:15px;line-height:1.7}}\n.wrap{{max-width:720px;margin:0 auto;padding:0 20px}}\n.m{{margin:0 0 18px;padding:14px 16px;border-radius:12px;background:#fff;border:1px solid #e6e6e2}}\n.m.mine{{background:#f0f0ec;border-color:#e0e0da}}\n.who{{font-size:11.5px;color:#77776f;margin-bottom:6px}}\n.t{{white-space:normal}}\nimg{{max-width:100%;border-radius:8px;margin-top:10px;display:block}}\n.f{{font-size:12px;color:#77776f;margin-top:8px}}\n.miss{{margin:22px 0;padding:12px 14px;border-radius:10px;background:#fdf1f0;border:1px solid #f0cfcb;font-size:12.5px}}\n.foot{{margin-top:26px;font-size:11.5px;color:#8a8a82;text-align:center}}\n</style></head><body><div class=\"wrap\">\n{body}{tail}</div></body></html>\n"
+    );
+
+    let dir = std::env::var("USERPROFILE")
+        .ok()
+        .map(|p| std::path::PathBuf::from(p).join("Documents"))
+        .or_else(|| std::env::var("HOME").ok().map(|p| std::path::PathBuf::from(p).join("Documents")))
+        .unwrap_or_else(std::env::temp_dir);
+    let _ = std::fs::create_dir_all(&dir);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let path = dir.join(format!("continuum-chat-{stamp}.html"));
+    std::fs::write(&path, html).map_err(|e| e.to_string())?;
+    Ok((path, images, missing.len()))
+}

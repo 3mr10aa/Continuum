@@ -33,7 +33,22 @@ from .playground import Playground, Proposal, Refusal, ToolSpec, TurnResult
 from .provider import ChatResult, ModelInfo, OpenAICompatProvider, ProviderConfig, ToolCall
 from .store import TokenRecord, TokenStore
 
-__version__ = "1.0.0"
+def _read_version(_here: str) -> str:
+    """This component's version comes from the version.txt beside it, never from
+    a literal: a typed number drifts from what the package actually is."""
+    from pathlib import Path
+
+    candidate = Path(_here).with_name("version.txt")
+    try:
+        text = candidate.read_text(encoding="utf-8").strip()
+        if text:
+            return text
+    except OSError:
+        pass
+    return "0.0.0+unknown"
+
+
+__version__ = _read_version(__file__)
 
 __all__ = [
     "BackendUnavailable",
@@ -66,3 +81,4 @@ __all__ = [
     "ValidationError",
     "__version__",
 ]
+

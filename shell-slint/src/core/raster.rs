@@ -1,0 +1,725 @@
+//! The CPU rasteriser behind the Core page: the plan and the solid model, drawn
+//! into an RGBA buffer that Slint shows as an image.
+//!
+//! Why a buffer and not a GPU surface: Slint 1.19's default backend has no custom
+//! wgpu target, and the frames this page is proved by are taken with PrintWindow on
+//! a runner, which photographs what the window itself draws. A buffer drawn here is
+//! photographed exactly, at the size the window really has.
+//!
+//! The numbers are the ones the iced renderer used, because they were measured on a
+//! screen and approved: wall fill 0.546 (the token's 0.78 less thirty percent) and
+//! another ten percent off while pointed at, solid faces at 0.049 with 0.105 while
+//! the model is being turned, the blue plate at six times the face alpha.
+
+use super::geom::{Camera, PlanKind, PlanShape, Scene};
+
+/// Supersampling. Everything is drawn at this multiple and box-filtered down, which
+/// is what keeps a 1 px edge smooth without a line-antialiasing pass.
+/// The quality the frame settles at: two samples per pixel each way, box-filtered
+/// down. Sharp edges, and four times the pixel work.
+pub const QUALITY: usize = 2;
+/// What a frame is drawn at while the model is being dragged. The same picture at one
+/// sample per pixel: the whole frame costs a quarter as much, and it is the frame the
+/// person is not studying because it is moving. The drag settles back to QUALITY.
+pub const DRAG: usize = 1;
+
+pub struct Frame {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Label {
+    /// In logical pixels, the image's own coordinates.
+    pub x: f32,
+    pub y: f32,
+    pub text: String,
+    pub size: f32,
+    /// The width the text needs at its own size, so the box follows the words instead
+    /// of a constant that cuts the next longer name.
+    pub w: f32,
+}
+
+struct Buf {
+    w: usize,
+    h: usize,
+    /// Premultiplied RGBA, so a box filter down is a plain average.
+    px: Vec<[u8; 4]>,
+    depth: Vec<f32>,
+    use_depth: bool,
+    /// Samples per pixel each way. The buffer is this much wider than the window.
+    ss: usize,
+}
+
+#[inline]
+fn blend(px: &mut [u8; 4], rgb: [f32; 3], a: f32) {
+    let sa = a.clamp(0.0, 1.0);
+    if sa <= 0.0 {
+        return;
+    }
+    let da = px[3] as f32 / 255.0;
+    let inv = 1.0 - sa;
+    let oa = sa + da * inv;
+    if oa <= 1e-6 {
+        return;
+    }
+    for i in 0..3 {
+        let d = px[i] as f32 / 255.0;
+        let o = rgb[i].clamp(0.0, 1.0) * sa + d * inv;
+        px[i] = (o * 255.0).round().clamp(0.0, 255.0) as u8;
+    }
+    px[3] = (oa * 255.0).round().clamp(0.0, 255.0) as u8;
+}
+
+impl Buf {
+    fn new(w: usize, h: usize, use_depth: bool, ss: usize) -> Self {
+        Self {
+            w,
+            h,
+            px: vec![[0, 0, 0, 0]; w * h],
+            depth: if use_depth { vec![f32::INFINITY; w * h] } else { Vec::new() },
+            use_depth,
+            ss: ss.max(1),
+        }
+    }
+
+    /// One triangle, in supersampled pixels. `z` is the distance from the eye; it is
+    /// interpolated and tested only when the buffer carries a depth plane.
+    fn tri(&mut self, a: [f32; 3], b: [f32; 3], c: [f32; 3], rgb: [f32; 3], alpha: f32, write_depth: bool) {
+        let area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+        if area.abs() < 1e-9 {
+            return;
+        }
+        let minx = a[0].min(b[0]).min(c[0]).floor().max(0.0) as i64;
+        let maxx = a[0].max(b[0]).max(c[0]).ceil().min(self.w as f32 - 1.0) as i64;
+        let miny = a[1].min(b[1]).min(c[1]).floor().max(0.0) as i64;
+        let maxy = a[1].max(b[1]).max(c[1]).ceil().min(self.h as f32 - 1.0) as i64;
+        if minx > maxx || miny > maxy {
+            return;
+        }
+        for y in miny..=maxy {
+            for x in minx..=maxx {
+                let px = x as f32 + 0.5;
+                let py = y as f32 + 0.5;
+                let w0 = ((b[0] - px) * (c[1] - py) - (c[0] - px) * (b[1] - py)) / area;
+                let w1 = ((c[0] - px) * (a[1] - py) - (a[0] - px) * (c[1] - py)) / area;
+                let w2 = 1.0 - w0 - w1;
+                if w0 < -1e-4 || w1 < -1e-4 || w2 < -1e-4 {
+                    continue;
+                }
+                let i = y as usize * self.w + x as usize;
+                if self.use_depth {
+                    let z = w0 * a[2] + w1 * b[2] + w2 * c[2];
+                    if z > self.depth[i] + 1e-3 {
+                        continue;
+                    }
+                    if write_depth {
+                        self.depth[i] = z;
+                    }
+                }
+                blend(&mut self.px[i], rgb, alpha);
+            }
+        }
+    }
+
+    /// A straight line of `width` supersampled pixels, as a quad. Depth-tested but
+    /// never depth-writing: an edge sits on the face it belongs to.
+    fn line(&mut self, a: [f32; 3], b: [f32; 3], rgb: [f32; 3], width: f32, alpha: f32) {
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let len = (dx * dx + dy * dy).sqrt();
+        if len < 1e-6 {
+            return;
+        }
+        let (nx, ny) = (-dy / len * width * 0.5, dx / len * width * 0.5);
+        let p0 = [a[0] + nx, a[1] + ny, a[2]];
+        let p1 = [b[0] + nx, b[1] + ny, b[2]];
+        let p2 = [b[0] - nx, b[1] - ny, b[2]];
+        let p3 = [a[0] - nx, a[1] - ny, a[2]];
+        self.tri(p0, p1, p2, rgb, alpha, false);
+        self.tri(p0, p2, p3, rgb, alpha, false);
+    }
+
+    fn dashed(&mut self, a: [f32; 3], b: [f32; 3], rgb: [f32; 3], width: f32, alpha: f32, dash: f32, gap: f32) {
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let len = (dx * dx + dy * dy).sqrt();
+        if len < 1e-6 {
+            return;
+        }
+        let (ux, uy) = (dx / len, dy / len);
+        let mut t = 0.0f32;
+        while t < len {
+            let t1 = (t + dash).min(len);
+            self.line(
+                [a[0] + ux * t, a[1] + uy * t, a[2]],
+                [a[0] + ux * t1, a[1] + uy * t1, b[2]],
+                rgb,
+                width,
+                alpha,
+            );
+            t = t1 + gap;
+        }
+    }
+
+    fn outline(&mut self, pts: &[[f32; 3]], rgb: [f32; 3], width: f32, alpha: f32) {
+        for i in 0..pts.len() {
+            let a = pts[i];
+            let b = pts[(i + 1) % pts.len()];
+            self.line(a, b, rgb, width, alpha);
+        }
+    }
+
+    fn fill_poly(&mut self, pts: &[[f32; 3]], rgb: [f32; 3], alpha: f32) {
+        if pts.len() < 3 {
+            return;
+        }
+        // A fan over the first vertex: every shape this page fills is convex or a
+        // wall quad, and the plan's own outline is drawn on top of the fill.
+        let a = pts[0];
+        for i in 1..pts.len() - 1 {
+            self.tri(a, pts[i], pts[i + 1], rgb, alpha, false);
+        }
+    }
+
+    /// Box-filter down by the buffer's own factor and unpremultiply, which is what
+    /// Slint's RGBA image wants.
+    fn finish(self, width: u32, height: u32) -> Frame {
+        let ss = self.ss;
+        let w = self.w / ss;
+        let h = self.h / ss;
+        let mut out = vec![0u8; w * h * 4];
+        let n = (ss * ss) as f32;
+        for y in 0..h {
+            for x in 0..w {
+                let mut acc = [0u32; 4];
+                for sy in 0..ss {
+                    for sx in 0..ss {
+                        let p = self.px[(y * ss + sy) * self.w + x * ss + sx];
+                        for c in 0..4 {
+                            acc[c] += p[c] as u32;
+                        }
+                    }
+                }
+                let a = acc[3] as f32 / n / 255.0;
+                let o = (y * w + x) * 4;
+                if a > 1e-4 {
+                    for c in 0..3 {
+                        let pm = acc[c] as f32 / n / 255.0;
+                        out[o + c] = ((pm / a).clamp(0.0, 1.0) * 255.0).round() as u8;
+                    }
+                    out[o + 3] = (a * 255.0).round() as u8;
+                }
+            }
+        }
+        Frame { width: width.min(w as u32), height: height.min(h as u32), rgba: out }
+    }
+}
+
+// ---------------------------------------------------------------- the plan
+
+pub struct PlanArgs<'a> {
+    /// Samples per pixel each way for this frame: QUALITY settled, DRAG while moving.
+    pub ss: usize,
+    pub shapes: &'a [PlanShape],
+    pub center: [f32; 2],
+    pub span: f32,
+    pub extents: [f32; 2],
+    pub zoom: f32,
+    pub pan: [f32; 2],
+    pub hover: Option<usize>,
+    /// 0 closed, 1 open. Stairs, beams and the raft are drawn only above zero.
+    pub details: f32,
+}
+
+const C_WALL: [f32; 3] = [0.914, 0.925, 0.953];
+const C_EDGE: [f32; 3] = [0.949, 0.957, 0.973];
+const C_DOOR: [f32; 3] = [0.35, 0.72, 0.68];
+const C_WIN: [f32; 3] = [0.40, 0.62, 0.95];
+const C_STAIR: [f32; 3] = [0.45, 0.78, 0.95];
+const C_HIDDEN: [f32; 3] = [0.62, 0.66, 0.74];
+
+struct View2 {
+    w: f32,
+    h: f32,
+    cx: f32,
+    cy: f32,
+    s: f32,
+    pan: [f32; 2],
+}
+
+impl View2 {
+    fn new(args: &PlanArgs, w: f32, h: f32) -> Self {
+        let sx = w * 0.86 / args.extents[0].max(1.0);
+        let sy = h * 0.86 / args.extents[1].max(1.0);
+        let base = if args.extents[0] > 0.0 && args.extents[1] > 0.0 {
+            sx.min(sy)
+        } else {
+            w.min(h) * 0.78 / args.span.max(1.0)
+        };
+        Self {
+            w,
+            h,
+            cx: args.center[0],
+            cy: args.center[1],
+            s: base * args.zoom,
+            pan: [args.pan[0] * args.ss as f32, args.pan[1] * args.ss as f32],
+        }
+    }
+
+    fn to(&self, p: [f32; 2]) -> [f32; 3] {
+        [
+            self.w / 2.0 + self.pan[0] + (p[0] - self.cx) * self.s,
+            self.h / 2.0 + self.pan[1] - (p[1] - self.cy) * self.s,
+            0.0,
+        ]
+    }
+
+    fn from(&self, x: f32, y: f32) -> [f32; 2] {
+        [
+            (x - self.w / 2.0 - self.pan[0]) / self.s + self.cx,
+            self.cy - (y - self.h / 2.0 - self.pan[1]) / self.s,
+        ]
+    }
+}
+
+fn point_in(poly: &[[f32; 2]], p: [f32; 2]) -> bool {
+    let n = poly.len();
+    if n < 3 {
+        return false;
+    }
+    let mut inside = false;
+    let mut j = n - 1;
+    for i in 0..n {
+        let (xi, yi) = (poly[i][0], poly[i][1]);
+        let (xj, yj) = (poly[j][0], poly[j][1]);
+        if (yi > p[1]) != (yj > p[1]) {
+            let x = (xj - xi) * (p[1] - yi) / (yj - yi) + xi;
+            if p[0] < x {
+                inside = !inside;
+            }
+        }
+        j = i;
+    }
+    inside
+}
+
+pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label>) {
+    let ss = args.ss.max(1);
+    let w = (width as usize) * ss;
+    let h = (height as usize) * ss;
+    let mut buf = Buf::new(w, h, false, ss);
+    let v = View2::new(args, w as f32, h as f32);
+    let mut labels: Vec<Label> = Vec::new();
+    let lw = ss as f32;
+    let d = args.details.clamp(0.0, 1.0);
+    let centre = [v.w / 2.0, v.h / 2.0, 0.0];
+
+    for (i, s) in args.shapes.iter().enumerate() {
+        // Walls and columns come last: they are drawn over what they stand on.
+        if matches!(s.kind, PlanKind::Wall | PlanKind::Column) {
+            continue;
+        }
+        let k = if args.hover == Some(i) { 0.90 } else { 1.0 };
+        let pts: Vec<[f32; 3]> = s.points.iter().map(|p| v.to(*p)).collect();
+        if pts.len() < 2 {
+            continue;
+        }
+        match s.kind {
+            PlanKind::Slab => buf.fill_poly(&pts, [0.10, 0.12, 0.16], 0.70 * k),
+            PlanKind::Room => {
+                buf.fill_poly(&pts, [0.086, 0.082, 0.094], 0.385 * k);
+                if !s.label.is_empty() && pts.len() > 2 {
+                    let cx = pts.iter().map(|p| p[0]).sum::<f32>() / pts.len() as f32;
+                    let cy = pts.iter().map(|p| p[1]).sum::<f32>() / pts.len() as f32;
+                    let text = s.label.clone();
+                    let w = text.chars().count() as f32 * 6.0 + 24.0;
+                    labels.push(Label { x: cx / ss as f32, y: cy / ss as f32, text, size: 10.0, w });
+                }
+            }
+            PlanKind::Door => {
+                // A leaf and the quarter it sweeps, not a bar in the opening.
+                let a = pts[0];
+                let b = pts[1];
+                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                let span = (dx * dx + dy * dy).sqrt().max(1.0);
+                let (ux, uy) = (dx / span, dy / span);
+                let (nx, ny) = (-uy, ux);
+                let d0 = (a[0] + nx * span - centre[0]).powi(2) + (a[1] + ny * span - centre[1]).powi(2);
+                let d1 = (a[0] - nx * span - centre[0]).powi(2) + (a[1] - ny * span - centre[1]).powi(2);
+                let inward = if d0 <= d1 { 1.0 } else { -1.0 };
+                let (nx, ny) = (nx * inward, ny * inward);
+                let leaf = [a[0] + nx * span, a[1] + ny * span, 0.0];
+                buf.line(a, leaf, C_DOOR, lw * 1.2, 1.0);
+                let steps = 16;
+                let mut prev = leaf;
+                for step in 1..=steps {
+                    let t = step as f32 / steps as f32 * std::f32::consts::FRAC_PI_2;
+                    let (cs, sn) = (t.cos(), t.sin());
+                    let q = [
+                        a[0] + (nx * cs + ux * sn) * span,
+                        a[1] + (ny * cs + uy * sn) * span,
+                        0.0,
+                    ];
+                    buf.line(prev, q, C_DOOR, lw, 0.55);
+                    prev = q;
+                }
+            }
+            PlanKind::Window => {
+                if pts.len() > 3 {
+                    let a = pts[0];
+                    let b = pts[1];
+                    let t3 = pts[3];
+                    for f in [1.0f32 / 3.0, 2.0 / 3.0] {
+                        let p0 = [a[0] + (t3[0] - a[0]) * f, a[1] + (t3[1] - a[1]) * f, 0.0];
+                        let p1 = [b[0] + (t3[0] - a[0]) * f, b[1] + (t3[1] - a[1]) * f, 0.0];
+                        buf.line(p0, p1, C_WIN, lw, 1.0);
+                    }
+                    buf.outline(&pts, C_WIN, lw, 0.45);
+                }
+            }
+            PlanKind::Stair => {
+                if d <= 0.01 {
+                    continue;
+                }
+                buf.fill_poly(&pts, C_STAIR, 0.10 * d * k);
+                buf.outline(&pts, C_STAIR, lw, d);
+                if s.step > 1.0 && s.points.len() >= 3 {
+                    let xs: Vec<f32> = s.points.iter().map(|p| p[0]).collect();
+                    let ys: Vec<f32> = s.points.iter().map(|p| p[1]).collect();
+                    let x0 = xs.iter().cloned().fold(f32::INFINITY, f32::min);
+                    let x1 = xs.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+                    let y0 = ys.iter().cloned().fold(f32::INFINITY, f32::min);
+                    let y1 = ys.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+                    if (y1 - y0).abs() >= (x1 - x0).abs() {
+                        let mut y = y0 + s.step;
+                        while y < y1 - 1.0 {
+                            buf.line(v.to([x0, y]), v.to([x1, y]), C_STAIR, lw, d);
+                            y += s.step;
+                        }
+                    } else {
+                        let mut x = x0 + s.step;
+                        while x < x1 - 1.0 {
+                            buf.line(v.to([x, y0]), v.to([x, y1]), C_STAIR, lw, d);
+                            x += s.step;
+                        }
+                    }
+                }
+            }
+            PlanKind::Beam | PlanKind::Foundation => {
+                if d <= 0.01 {
+                    continue;
+                }
+                for i in 0..pts.len() {
+                    buf.dashed(
+                        pts[i],
+                        pts[(i + 1) % pts.len()],
+                        C_HIDDEN,
+                        lw,
+                        0.75 * d,
+                        7.0 * ss as f32,
+                        5.0 * ss as f32,
+                    );
+                }
+            }
+            PlanKind::Wall | PlanKind::Column => {}
+        }
+    }
+
+    for kind in [PlanKind::Wall, PlanKind::Column] {
+        for (i, s) in args.shapes.iter().enumerate() {
+            if s.kind != kind {
+                continue;
+            }
+            let k = if args.hover == Some(i) { 0.90 } else { 1.0 };
+            let pts: Vec<[f32; 3]> = s.points.iter().map(|p| v.to(*p)).collect();
+            if pts.len() < 3 {
+                continue;
+            }
+            let fill = if kind == PlanKind::Wall { 0.546 } else { 0.70 };
+            buf.fill_poly(&pts, C_WALL, fill * k);
+            buf.outline(&pts, C_EDGE, lw, 0.95);
+        }
+    }
+
+    (buf.finish(width, height), labels)
+}
+
+/// The shape a press landed on, in the model's own millimetres. Columns and walls
+/// first: they are drawn on top, so they are what a press means.
+pub fn pick_plan(args: &PlanArgs, x: f32, y: f32, width: u32, height: u32) -> Option<usize> {
+    let v = View2::new(args, (width as f32) * args.ss as f32, (height as f32) * args.ss as f32);
+    let p = v.from(x * args.ss as f32, y * args.ss as f32);
+    for kind in [PlanKind::Column, PlanKind::Wall] {
+        for (i, s) in args.shapes.iter().enumerate().rev() {
+            if s.kind == kind && !s.id.is_empty() && point_in(&s.points, p) {
+                return Some(i);
+            }
+        }
+    }
+    for (i, s) in args.shapes.iter().enumerate().rev() {
+        if matches!(s.kind, PlanKind::Door | PlanKind::Window | PlanKind::Room)
+            && !s.id.is_empty()
+            && point_in(&s.points, p)
+        {
+            return Some(i);
+        }
+    }
+    None
+}
+
+// ---------------------------------------------------------------- the solid
+
+pub struct SolidArgs<'a> {
+    /// Samples per pixel each way for this frame: QUALITY settled, DRAG while moving.
+    pub ss: usize,
+    /// What the person has zoomed the view by, on top of the distance that fits the
+    /// model to the frame. One is the fitted view.
+    pub zoom: f32,
+    /// The point the camera looks at and turns around. It moves when the zoom is taken
+    /// at the cursor, so the point under the pointer keeps its place.
+    pub target: [f32; 3],
+    pub scene: &'a Scene,
+    pub cam: &'a Camera,
+    /// Level elevations, in the order the page lists them.
+    pub elevs: &'a [f32],
+    /// Levels the person switched off, by index into `elevs`.
+    pub hidden: &'a [usize],
+    pub solid: bool,
+    pub dragging: bool,
+}
+
+fn project(m: &[[f32; 4]; 4], p: [f32; 3], w: f32, h: f32) -> Option<[f32; 3]> {
+    let x = m[0][0] * p[0] + m[1][0] * p[1] + m[2][0] * p[2] + m[3][0];
+    let y = m[0][1] * p[0] + m[1][1] * p[1] + m[2][1] * p[2] + m[3][1];
+    let z = m[0][3] * p[0] + m[1][3] * p[1] + m[2][3] * p[2] + m[3][3];
+    if z <= 1.0 {
+        return None;
+    }
+    Some([(x / z * 0.5 + 0.5) * w, (0.5 - y / z * 0.5) * h, z])
+}
+
+/// The highest level at or below a piece of geometry, whatever order the file lists
+/// the levels in. The same rule the iced renderer used, so an eye hides what it hid.
+fn level_of(elevs: &[f32], min_z: f32) -> usize {
+    let mut pick = 0usize;
+    let mut best = f32::NEG_INFINITY;
+    for (k, e) in elevs.iter().enumerate() {
+        if min_z + 1.0 >= *e && *e > best {
+            best = *e;
+            pick = k;
+        }
+    }
+    pick
+}
+
+pub struct Quad {
+    pub pts: [[f32; 3]; 4],
+    /// The quad's own normal in world space, for the one light.
+    pub normal: [f32; 3],
+    pub rgb: [f32; 3],
+    pub alpha: f32,
+    pub owner: String,
+    /// The polygon of the file this quad came from, 0 when there is none.
+    pub face: u32,
+    pub dist: f32,
+}
+
+fn quads(args: &SolidArgs, m: &[[f32; 4]; 4], w: f32, h: f32) -> Vec<Quad> {
+    let scene = args.scene;
+    let mut out: Vec<Quad> = Vec::new();
+    for q in 0..scene.vertices.len() / 4 {
+        let vs = &scene.vertices[q * 4..q * 4 + 4];
+        let min_z = vs.iter().fold(f32::INFINITY, |a, v| a.min(v.pos[2]));
+        if args.hidden.contains(&level_of(args.elevs, min_z)) {
+            continue;
+        }
+        let mut pts = [[0.0f32; 3]; 4];
+        let mut ok = true;
+        let mut dist = 0.0;
+        for (i, v) in vs.iter().enumerate() {
+            match project(m, v.pos, w, h) {
+                Some(p) => {
+                    pts[i] = p;
+                    dist += p[2];
+                }
+                None => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if !ok {
+            continue;
+        }
+        out.push(Quad {
+            pts,
+            normal: world_normal(vs[0].pos, vs[1].pos, vs[2].pos),
+            rgb: vs[0].color,
+            alpha: vs[0].alpha,
+            owner: scene.quad_ids.get(q).cloned().unwrap_or_default(),
+            face: scene.quad_face.get(q).copied().unwrap_or(0),
+            dist: dist / 4.0,
+        });
+    }
+    out
+}
+
+/// One directional light in world space plus ambient: the shader's own numbers.
+fn shade(rgb: [f32; 3], n: [f32; 3]) -> [f32; 3] {
+    let l = [0.45f32, 0.35, 0.82];
+    let ll = (l[0] * l[0] + l[1] * l[1] + l[2] * l[2]).sqrt();
+    let nn = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-6);
+    let lam = ((n[0] * l[0] + n[1] * l[1] + n[2] * l[2]) / (nn * ll)).abs();
+    let s = 0.42 + 0.58 * lam;
+    [rgb[0] * s, rgb[1] * s, rgb[2] * s]
+}
+
+/// Grey for structure, orange for a column: the frame's own line colours.
+fn edge_colour(rgb: [f32; 3]) -> [f32; 3] {
+    if rgb[0] > 0.85 && rgb[2] < 0.55 {
+        [0.71, 0.16, 0.06]
+    } else {
+        [0.36, 0.355, 0.35]
+    }
+}
+
+pub fn solid_frame(width: u32, height: u32, args: &SolidArgs) -> Frame {
+    let ss = args.ss.max(1);
+    let w = (width as usize) * ss;
+    let h = (height as usize) * ss;
+    let mut buf = Buf::new(w, h, true, ss);
+    if args.scene.vertices.is_empty() {
+        return buf.finish(width, height);
+    }
+    let mut cam = args.cam.clone();
+    cam.fit(args.scene, width as f32, height as f32);
+    // The fit is the view the page opens with; the person's zoom is applied on top of
+    // it, and the pivot is theirs too once they have zoomed at a point.
+    cam.distance = (cam.distance * args.zoom).max(1.0);
+    cam.target = args.target;
+    let m = cam.view_proj(width as f32, height as f32);
+    let mut qs = quads(args, &m, w as f32, h as f32);
+    // Painter's order, far to near: the faces are see-through, so what is behind has
+    // to be laid down first.
+    qs.sort_by(|a, b| b.dist.partial_cmp(&a.dist).unwrap_or(std::cmp::Ordering::Equal));
+
+    let face_alpha = if args.dragging {
+        0.105
+    } else if args.solid {
+        0.049
+    } else {
+        0.035
+    };
+    for q in &qs {
+        let rgb = shade(q.rgb, q.normal);
+        buf.tri(q.pts[0], q.pts[1], q.pts[2], rgb, face_alpha * q.alpha, true);
+        buf.tri(q.pts[0], q.pts[2], q.pts[3], rgb, face_alpha * q.alpha, true);
+    }
+
+    // Every quad's own outline, once: two quads that share an edge would otherwise
+    // draw it twice, and a triangulation diagonal is not an edge at all.
+    let mut seen: std::collections::HashSet<(i64, i64, i64, i64, i64, i64)> = std::collections::HashSet::new();
+    // Which polygons each edge belongs to: an edge shared by two pieces of one
+    // polygon is the fan's own seam, not an edge of the model.
+    let mut faces_of: std::collections::HashMap<(i64, i64, i64, i64, i64, i64), (u32, [f32; 3], [f32; 3])> =
+        std::collections::HashMap::new();
+    for q in &qs {
+        if q.face == 0 {
+            continue;
+        }
+        for i in 0..4 {
+            let a = q.pts[i];
+            let b = q.pts[(i + 1) % 4];
+            let mut key = ((a[0] * 4.0) as i64, (a[1] * 4.0) as i64, (a[2] * 4.0) as i64,
+                           (b[0] * 4.0) as i64, (b[1] * 4.0) as i64, (b[2] * 4.0) as i64);
+            let rkey = (key.3, key.4, key.5, key.0, key.1, key.2);
+            if rkey < key {
+                key = rkey;
+            }
+            let slot = faces_of.entry(key).or_insert((0, [0.0; 3], [0.0; 3]));
+            if slot.0 == 0 {
+                slot.0 = q.face;
+                slot.1 = q.normal;
+            } else {
+                slot.2 = q.normal;
+            }
+        }
+    }
+    for q in &qs {
+        let c = edge_colour(q.rgb);
+        for i in 0..4 {
+            let a = q.pts[i];
+            let b = q.pts[(i + 1) % 4];
+            let key = (
+                (a[0] * 4.0) as i64,
+                (a[1] * 4.0) as i64,
+                (a[2] * 4.0) as i64,
+                (b[0] * 4.0) as i64,
+                (b[1] * 4.0) as i64,
+                (b[2] * 4.0) as i64,
+            );
+            let rkey = (key.3, key.4, key.5, key.0, key.1, key.2);
+            if !seen.insert(key) || seen.contains(&rkey) {
+                continue;
+            }
+            if q.face != 0 {
+                let mut k = key;
+                if rkey < k {
+                    k = rkey;
+                }
+                if let Some((_f0, n0, n1)) = faces_of.get(&k) {
+                    // Two faces on the same plane share no edge: the line between them
+                    // is the kernel's own triangulation, not a line of the model.
+                    let dot = n0[0] * n1[0] + n0[1] * n1[1] + n0[2] * n1[2];
+                    if dot > 0.999 {
+                        continue;
+                    }
+                }
+            }
+            buf.line(a, b, c, ss as f32, 1.0);
+        }
+    }
+    buf.finish(width, height)
+}
+
+/// The world-space normal of a quad, from its own three corners.
+fn world_normal(a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> [f32; 3] {
+    let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    let n = [
+        u[1] * v[2] - u[2] * v[1],
+        u[2] * v[0] - u[0] * v[2],
+        u[0] * v[1] - u[1] * v[0],
+    ];
+    let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-9);
+    [n[0] / l, n[1] / l, n[2] / l]
+}
+
+/// The element under a press in the solid view: the nearest quad that contains it.
+pub fn pick_solid(args: &SolidArgs, x: f32, y: f32, width: u32, height: u32) -> Option<String> {
+    let mut cam = args.cam.clone();
+    cam.fit(args.scene, width as f32, height as f32);
+    let m = cam.view_proj(width as f32, height as f32);
+    let w = (width as f32) * args.ss as f32;
+    let h = (height as f32) * args.ss as f32;
+    let px = x * args.ss as f32;
+    let py = y * args.ss as f32;
+    let qs = quads(args, &m, w, h);
+    let mut best: Option<(f32, String)> = None;
+    for q in qs {
+        if q.owner.is_empty() {
+            continue;
+        }
+        if inside_quad(&q.pts, px, py) {
+            if best.as_ref().map(|(d, _)| q.dist < *d).unwrap_or(true) {
+                best = Some((q.dist, q.owner));
+            }
+        }
+    }
+    best.map(|(_, id)| id)
+}
+
+fn inside_quad(pts: &[[f32; 3]; 4], x: f32, y: f32) -> bool {
+    let poly: Vec<[f32; 2]> = pts.iter().map(|p| [p[0], p[1]]).collect();
+    point_in(&poly, [x, y])
+}
