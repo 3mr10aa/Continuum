@@ -4,7 +4,6 @@
 # dependency that is missing and not listed here fails the build by name.
 #
 # Format: one import name, a space, the reason. Lines starting with # are ignored.
-ifcopenshell         IFC reading refuses by name (ifc_worker.py, exit code 4) until the wheel ships
 chromadb             an alternative vector store, imported only when that store is chosen ("Install the 'chroma' extra")
 lancedb              an alternative vector store, imported only when that store is chosen ("Install the 'lance' extra")
 torch                the CLIP vision backend, imported only when that backend is chosen ("Install the 'vision' extra")

@@ -1145,6 +1145,23 @@ jobs:
           "check 2: the packaged interpreter imports the MCP SDK, pywin32, jwt and the engine" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           "check 2: the engine reports $fileVersion and the unified program stamps 'continuum-unified $fileVersion', which is what version.txt carries" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
+      - name: CHECK 8 - the payload reads a real IFC, through its own reader
+        # The lane's round trip ran where IfcOpenShell happened to be installed, which is how the
+        # feature shipped inert for one release. This runs in the payload: an IFC the payload
+        # exports itself, read back as the only source by ifc_worker.py in its own process, with
+        # the records, the elements and the wall's height checked against the drawings.
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app = (Resolve-Path 'package').Path
+          $py = Join-Path $app 'py\python.exe'
+          New-Item -ItemType Directory -Force -Path (Join-Path $app 'engine\scripts') | Out-Null
+          Copy-Item 'engine\scripts\ifc_roundtrip.py' (Join-Path $app 'engine\scripts') -Force
+          $out = & $py (Join-Path $app 'engine\scripts\ifc_roundtrip.py') 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $out
+          if ($code -ne 0) { throw "the payload could not read an IFC it exported itself (exit $code); the reason is above" }
+          $out -split "`n" | Where-Object { $_ -match '^(ifc|source|elements|wall|coverage|the payload reads)' } | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
       - name: The Settings screen, photographed with no mouse
         # Evidence, not the deliverable: a picture that cannot be taken must not cost the
         # build, so this step cannot fail the run. Its own failure is still in the log.
