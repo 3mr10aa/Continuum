@@ -58,14 +58,39 @@ class KeyStoreReadPathTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "provider_keys.bin"
-            legacy = {"alpha": base64.b64encode(b"key-alpha-123").decode("ascii")}
+            # The legacy shape was the bare ciphertext *as this store's protector wrote it*: a
+            # DPAPI blob on Windows, the plaintext bytes under the fallback elsewhere. Encoding it
+            # with the plaintext protector while the store runs DPAPI is a fixture that could only
+            # pass on the machine it was written on - it was never what the old format was.
+            store = ProviderKeyStore(Path(tmp), allow_plaintext=True)
+            legacy = {"alpha": base64.b64encode(store._protector.protect(b"key-alpha-123")).decode("ascii")}
             path.write_text(json.dumps(legacy), encoding="utf-8")
             before = path.read_text(encoding="utf-8")
-            store = ProviderKeyStore(Path(tmp), allow_plaintext=True)
             self.assertEqual(store.fingerprint("alpha"),
                              ProviderKeyStore.fingerprint_of("key-alpha-123"))
             self.assertEqual(path.read_text(encoding="utf-8"), before,
                              "a read rewrote the store")
+
+    def test_a_legacy_entry_that_cannot_be_decrypted_is_named_and_left_alone(self):
+        """A blob from another account or another machine is not a key this store can read."""
+        import base64
+        import json
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "provider_keys.bin"
+            path.write_text(json.dumps({"alpha": base64.b64encode(b"not-our-ciphertext").decode("ascii")}),
+                            encoding="utf-8")
+            before = path.read_text(encoding="utf-8")
+            store = ProviderKeyStore(Path(tmp), allow_plaintext=True)
+            if store._protector.name == "plaintext-fallback":
+                # The fallback decrypts anything, so this shape is only unreadable under DPAPI.
+                self.assertEqual(store.fingerprint("alpha"),
+                                 ProviderKeyStore.fingerprint_of("not-our-ciphertext"))
+                return
+            with self.assertRaises(KeyStoreError):
+                store.fingerprint("alpha")
+            self.assertEqual(path.read_text(encoding="utf-8"), before,
+                             "a failed read rewrote the store")
 
     def test_the_providers_list_does_not_decrypt_a_stored_key(self):
         from continuum_mcp.http_api import ApiApp
