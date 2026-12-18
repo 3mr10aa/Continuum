@@ -151,7 +151,11 @@ jobs:
           $noPrompt = Join-Path $root 'no-prompt'
           # whisper's own words, and its exit code, kept rather than thrown away: the first cut of
           # this piped both runs to Out-Null and then died on a missing .txt with nothing to say why.
-          $run1 = & $cli -m $m -f $env:CLIP -l en -nt -np -p $prompt -otxt -of $withPrompt 2>&1
+          # --prompt, not -p: in whisper.cpp's cli -p is --processors, so a term list handed to -p is
+          # read as a thread count and the process dies with 0xC0000409 (exit -1073740791), which is
+          # exactly what the first run of this step did. The engine passes --prompt, which is why the
+          # build's own clip came back punctuated rather than crashing.
+          $run1 = & $cli -m $m -f $env:CLIP -l en -nt -np --prompt $prompt -otxt -of $withPrompt 2>&1
           $code1 = $LASTEXITCODE
           Write-Host "run with prompt: exit $code1"
           $run1 | ForEach-Object { Write-Host "  whisper: $_" }
