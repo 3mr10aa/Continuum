@@ -8903,8 +8903,11 @@ fn apply_arena(ui: &AppWindow, run: &serde_json::Value) -> String {
     ui.set_arena_verdict_real(v.verdict_real);
     ui.set_arena_verdict_line(v.verdict_line.into());
     let status = run.get("status").and_then(|x| x.as_str()).unwrap_or("");
-    trf(format!("{drawn} إجابات من المحرّك · الحالة: {status}"),
-        format!("{drawn} answers from the engine · state: {status}"))
+    // The engine's state name is a field name: `awaiting_approval` inside an Arabic sentence is
+    // the program talking to itself. The words come from the one table that translates them.
+    let (state_ar, state_en) = state_words(status);
+    trf(format!("{drawn} إجابات من المحرّك · الحالة: {state_ar}"),
+        format!("{drawn} answers from the engine · state: {state_en}"))
 }
 
 /// The transcript the screenshot step points at, when it points at one. Read from the
@@ -9007,9 +9010,11 @@ fn score_rows(table: &[serde_json::Value], number_of: &dyn Fn(&str) -> String) -
 }
 
 fn set_scores(ui: &AppWindow, rows: Vec<ScoreRow>) {
-    if let Some(vm) = ui.get_scores().as_any().downcast_ref::<slint::VecModel<ScoreRow>>() {
-        vm.set_vec(rows);
-    }
+    // The property is set, not edited in place: `scores` is a plain `in property` that nothing
+    // ever filled with a VecModel, so the downcast to a model to push into failed and returned
+    // silently. The judge's table was therefore empty in every run - the numbers it decides by
+    // were computed, carried to the page, and dropped one line before they were drawn.
+    ui.set_scores(std::rc::Rc::new(slint::VecModel::from(rows)).into());
 }
 
 /// The tokens a row reports. The engine hands back the provider's own usage object, so
@@ -9371,16 +9376,26 @@ fn http_with_timeout(method: &str, path: &str, body: Option<&serde_json::Value>,
     Ok((code, serde_json::from_str(&raw).ok()))
 }
 
-/// The contestants are the providers the engine itself lists, one model each.
-/// Nothing is invented here: an empty list means the screen says so.
+/// The contestants are the models the engine lists for the providers it can call.
+///
+/// Three rules, and each one is an order of his:
+/// - Eight is the arena. This list used to stop at five whatever the engine offered, and the
+///   eight-model panel the engine already runs could never be reached from this screen.
+/// - He picks the models, or leaves the choice to the engine. Picking is the tick on the keys
+///   page: a ticked model takes part, an unticked one does not. Nothing ticked means he left it
+///   to the engine, and each card then asks for the model the engine picks - the same rule the
+///   chat uses when it names no model - instead of this screen choosing one for him.
+/// - Nothing is invented here: a provider this engine cannot call is not on the panel, and an
+///   empty list means the screen says so.
 fn contestants(limit: usize) -> Vec<serde_json::Value> {
-    let mut out = Vec::new();
-    let Ok((code, providers)) = http("GET", "/v1/providers", None) else { return out };
+    let mut per_provider: Vec<Vec<serde_json::Value>> = Vec::new();
+    let mut automatic: Vec<serde_json::Value> = Vec::new();
+    let Ok((code, providers)) = http("GET", "/v1/providers", None) else { return automatic };
     if code != 200 {
-        return out;
+        return automatic;
     }
     let Some(rows) = providers.as_ref().and_then(|v| v.get("providers")).and_then(|x| x.as_array()) else {
-        return out;
+        return automatic;
     };
     for p in rows {
         let id = p.get("id").and_then(|x| x.as_str()).unwrap_or("");
@@ -9398,6 +9413,12 @@ fn contestants(limit: usize) -> Vec<serde_json::Value> {
         if !has_key && !keyless {
             continue;
         }
+        // The engine's own choice, one card per provider, kept for the case where he has not
+        // ticked a single model: an empty `model` is how the engine is asked to choose.
+        automatic.push(serde_json::json!({
+            "name": format!("{id}/{}", tr("تلقائي", "automatic")), "provider": id,
+            "base_url": base, "model": ""
+        }));
         let Ok((c, models)) = http("GET", &format!("/v1/providers/{id}/models"), None) else { continue };
         if c != 200 {
             continue;
@@ -9408,25 +9429,45 @@ fn contestants(limit: usize) -> Vec<serde_json::Value> {
             .and_then(|x| x.as_array())
             .cloned()
             .unwrap_or_default();
-        // Up to four from one provider, so eight is reachable on an install with two
-        // providers and still comes from what the engine lists rather than from a guess.
-        for m in list.into_iter().take(4) {
+        let mut mine: Vec<serde_json::Value> = Vec::new();
+        for m in list {
             let mid = m.get("id").and_then(|x| x.as_str()).or_else(|| m.as_str()).unwrap_or("");
-            if mid.is_empty() {
+            if mid.is_empty() || !is_ticked(id, mid) {
                 continue;
             }
-            out.push(serde_json::json!({
+            mine.push(serde_json::json!({
                 "name": format!("{id}/{mid}"), "provider": id, "base_url": base, "model": mid
             }));
         }
-        // The reference's page carries five cards, and the arena's own count is what
-        // the engine is asked for: a page that shows two when the engine can run five
-        // is the shell deciding something the engine owns.
-        if out.len() >= limit {
-            break;
+        if !mine.is_empty() {
+            per_provider.push(mine);
         }
     }
-    out.truncate(5);
+    // One from each provider, then the second from each, and so on: two providers still take
+    // turns, and a provider that lists eight models can fill the arena on its own instead of
+    // being cut at four.
+    let mut out: Vec<serde_json::Value> = Vec::new();
+    let mut depth = 0;
+    'fill: loop {
+        let mut took = false;
+        for list in &per_provider {
+            if let Some(row) = list.get(depth) {
+                out.push(row.clone());
+                took = true;
+                if out.len() >= limit {
+                    break 'fill;
+                }
+            }
+        }
+        if !took {
+            break;
+        }
+        depth += 1;
+    }
+    if out.is_empty() {
+        automatic.truncate(limit);
+        return automatic;
+    }
     out
 }
 
