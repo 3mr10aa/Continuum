@@ -15,6 +15,17 @@ Exit codes: 0 all cases unchanged, 1 a case changed, 2 the matcher could not be 
 """
 import argparse, importlib, json, os, re, sys
 
+# The fixture is Arabic and the console is not always UTF-8. On Windows a cp1252 stdout raised
+# UnicodeEncodeError on the first printed case, and because the output is buffered the whole run
+# arrived as nothing - a guard that cannot print is a guard that reads as a pass. The stream is
+# reconfigured rather than the text being transliterated: what it prints is the product's answer,
+# and it is printed as it is.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):   # pragma: no cover - an already-wrapped stream
+        pass
+
 def load_matcher(spec):
     if ":" not in spec:
         print(f"ERROR: --matcher must be <module>:<function>, got {spec!r}", file=sys.stderr)

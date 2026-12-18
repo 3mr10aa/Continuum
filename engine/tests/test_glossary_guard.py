@@ -22,8 +22,11 @@ FIXTURE = ENGINE / "tests" / "glossary_guard.json"
 def _run(*args: str) -> subprocess.CompletedProcess:
     env = dict(os.environ)
     env["PYTHONPATH"] = os.pathsep.join([str(ENGINE), str(ENGINE / "tests")])
+    # The runner writes UTF-8 by its own hand, so the parent reads UTF-8 by its own hand too:
+    # decoding with the platform's default is what turns a correct run into mojibake on Windows.
     return subprocess.run([sys.executable, str(RUNNER), "--fixture", str(FIXTURE), *args],
-                          capture_output=True, text=True, env=env, cwd=str(ENGINE))
+                          capture_output=True, encoding="utf-8", errors="replace",
+                          env=env, cwd=str(ENGINE))
 
 
 class TheGuardCanFailTests(unittest.TestCase):
@@ -64,6 +67,24 @@ class TheGuardCanFailTests(unittest.TestCase):
         self.assertIn("matcher=continuum_mcp.terms_correct:apply", result.stdout)
         self.assertIn("repaired  4/4", result.stdout)
         self.assertIn("untouched 52/52", result.stdout)
+
+
+class TheGuardPrintsOnANonUtf8ConsoleTests(unittest.TestCase):
+    """The Windows failure, reproduced here: a cp1252 console and an Arabic fixture."""
+
+    def test_the_run_survives_a_console_that_cannot_encode_the_fixture(self):
+        env = dict(os.environ)
+        env["PYTHONPATH"] = os.pathsep.join([str(ENGINE), str(ENGINE / "tests")])
+        env["PYTHONIOENCODING"] = "cp1252"
+        env["PYTHONUTF8"] = "0"
+        result = subprocess.run([sys.executable, str(RUNNER), "--fixture", str(FIXTURE),
+                                 "--matcher", "continuum_mcp.terms_correct:apply"],
+                                capture_output=True, encoding="utf-8", errors="replace",
+                                env=env, cwd=str(ENGINE))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("repaired  4/4", result.stdout)
+        self.assertIn("untouched 52/52", result.stdout)
+        self.assertNotIn("UnicodeEncodeError", result.stderr)
 
 
 if __name__ == "__main__":
