@@ -69,7 +69,29 @@ class SandboxResult:
 
 # The child. It is a program, not a string template: it is written out in full so that what runs
 # is what is read here. argv is [workdir, code file, max calls, max output].
-_BOOTSTRAP = r'''
+# A refusal has to be the same refusal everywhere. The audit hook below refuses `os.fork` on
+# POSIX by name, but on Windows `os.fork` does not exist: the program's attempt raised
+# AttributeError before any hook could see it, so a model read "module os has no attribute fork"
+# instead of the sandbox's own refusal. The names that are absent on this platform are given the
+# refusal the present ones already produce.
+_ABSENT_OPERATION_STUBS = r'''
+def _refuse_absent_operations(module, names):
+    def _refusal(name):
+        def refuse(*_args, **_kwargs):
+            raise PermissionError("%s is not allowed in the sandbox" % (name,))
+        return refuse
+
+    for _name in names:
+        if not hasattr(module, _name):
+            try:
+                setattr(module, _name, _refusal("os." + _name))
+            except Exception:
+                pass
+'''
+
+# The child runs this, then the bootstrap: the helper has to exist before the bootstrap calls it.
+_CHILD_SOURCE = _ABSENT_OPERATION_STUBS + "\n" + r'''
+
 import builtins
 import io
 import json
@@ -260,6 +282,14 @@ def main():
                  "result": None}
 
     sys.addaudithook(_hook)
+    # The hook refuses the operations that exist here. This gives the ones that do not exist on
+    # this platform the same refusal, instead of an AttributeError a model cannot act on.
+    _refuse_absent_operations(os, (
+        "fork", "forkpty", "posix_spawn", "posix_spawnp", "system", "kill", "killpg",
+        "execv", "execve", "execvp", "execvpe", "execl", "execle", "execlp", "execlpe",
+        "spawnv", "spawnve", "spawnl", "spawnle", "spawnvp", "spawnvpe", "spawnlp", "spawnlpe",
+        "startfile",
+    ))
 
     status = {"op": "done", "result": None}
     try:
@@ -421,7 +451,7 @@ def run_python(code: str, dispatch: Callable[[str, dict], tuple], *,
 
     memory_bytes = int(max(64, memory_mb)) * 1024 * 1024
     cpu_seconds = int(max(1, min(60, timeout_s + 5)))
-    argv = [sys.executable, "-I", "-S", "-B", "-c", _BOOTSTRAP,
+    argv = [sys.executable, "-I", "-S", "-B", "-c", _CHILD_SOURCE,
             workdir, code_path, str(int(max(1, max_calls))), str(int(max_output))]
 
     creationflags = 0
