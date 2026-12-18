@@ -4881,7 +4881,15 @@ fn voice_refusal(code: u32, msg: &str) -> String {
         || said.contains("whisper-cli")
         || said.contains("backend_not_built");
     if code == 0 {
-        trf(format!("مش قادر أوصل للمحرّك: {msg}"), format!("cannot reach the engine: {msg}"))
+        // The message this branch is handed already is this sentence, word for word (the
+        // transport error says "cannot reach the engine"), and prefixing it printed the same
+        // sentence twice on the line above the input. When it already says it, the message
+        // is the whole line.
+        if said.contains("مش قادر أوصل للمحرّك") || said.contains("cannot reach the engine") {
+            msg.to_string()
+        } else {
+            trf(format!("مش قادر أوصل للمحرّك: {msg}"), format!("cannot reach the engine: {msg}"))
+        }
     } else if missing_binary {
         trf(
             format!("برنامج الصوت مش جوه النسخة دي، ومن غيره الميك مش هيشتغل. ({msg})"),
@@ -6156,6 +6164,13 @@ fn main() -> Result<(), slint::PlatformError> {
         // itself with its verification.
         println!("STORAGE voice lang: effective={} from typing={:?}",
                  voice_lang_effective(), voice_lang_from_typing());
+        // The voice line, branch by branch, through the one function the press and the
+        // file-driven test both call: a failure to reach the engine is one sentence and not
+        // that sentence twice, and a refusal with a real cause still reads as the cause plus
+        // the engine's own words.
+        println!("VOICE reach: {}", voice_refusal(0, &tr("مش قادر أوصل للمحرّك.", "Cannot reach the engine.")));
+        println!("VOICE reach other: {}", voice_refusal(0, "connection reset by peer"));
+        println!("VOICE cause: {}", voice_refusal(503, "voice model is not installed"));
         // Reported, not gated: what a person has in the engine is theirs to know, and a clear
         // must not depend on it. This used to be the gate in front of the delete, which meant a
         // machine with no key could not clear its own data and a machine that had just cleared
