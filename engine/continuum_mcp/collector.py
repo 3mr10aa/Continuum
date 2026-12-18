@@ -31,11 +31,41 @@ class Collector:
         self.dir.mkdir(parents=True, exist_ok=True)
 
     # -- writing -----------------------------------------------------------
+    # The envelope's version. A reader that meets a number it does not know is looking at a
+    # record from a newer engine, and says so instead of guessing what the fields mean.
+    SCHEMA = 2
+
     def record(self, kind: str, payload: dict | None = None, *, session_id: str = "",
-               run_id: str = "") -> dict:
-        row = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "kind": kind,
-               "session_id": session_id or "", "run_id": run_id or ""}
-        row.update(payload or {})
+               run_id: str = "", correlation_id: str = "", task_id: str = "",
+               outcome: str = "") -> dict:
+        """One event, in one envelope.
+
+        Every record carries the same fields before its own payload:
+
+            schema, event_id, ts, kind, session_id, run_id, correlation_id, task_id, outcome
+
+        `event_id` is what makes a record addressable and a duplicate detectable. `correlation_id`
+        ties the events of one action together - a chat turn and everything it caused - and
+        defaults to the run, then the session, so a reader can group without every caller passing
+        it. `outcome` is `success`, `refusal`, `unknown` or empty; empty is honest, and it is not
+        the same as success.
+
+        The envelope is written after the payload and wins: a payload cannot set its own
+        `event_id` or claim an `outcome` for itself.
+        """
+        event_id = os.urandom(8).hex()
+        row = dict(payload or {})
+        row.update({
+            "schema": self.SCHEMA,
+            "event_id": event_id,
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "kind": kind,
+            "session_id": session_id or "",
+            "run_id": run_id or "",
+            "correlation_id": correlation_id or run_id or session_id or event_id,
+            "task_id": task_id or "",
+            "outcome": outcome or "",
+        })
         row = redact_obj(row)
         path = self._file()
         with open(path, "a", encoding="utf-8") as handle:
