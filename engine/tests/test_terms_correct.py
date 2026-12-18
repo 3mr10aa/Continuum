@@ -126,3 +126,30 @@ class MalformedRowTests(unittest.TestCase):
         self.assertNotIn("high", exact, "the malformed row's confidence became a key again")
         self.assertIn("concrete", fixed, "the rest of the lexicon stopped applying")
         self.assertEqual(subs[0]["rule"], "phrase")
+
+class ManglingTests(unittest.TestCase):
+    """What the recogniser said when it meant a term, and the provenance every row carries."""
+
+    def test_a_mangling_is_an_exact_key(self):
+        text, log = terms_correct.correct_transcript("النهارده هنشتغل على رفي وعلى أوتووك")
+        self.assertIn("Revit", text)
+        self.assertIn("AutoCAD", text)
+        self.assertEqual([row["rule"] for row in log], ["exact", "exact"])
+
+    def test_ordinary_arabic_is_still_untouched_with_the_manglings_loaded(self):
+        for sentence in ("رحت البيت والتطبيق مش شغال", "عايز اشوف الشغل ده بكره"):
+            text, log = terms_correct.correct_transcript(sentence)
+            self.assertEqual(text, sentence)
+            self.assertEqual(log, [])
+
+    def test_every_mangling_row_carries_its_clip_and_its_evidence(self):
+        path = terms_correct.DATA / "manglings.tsv"
+        rows = [line for line in path.read_text(encoding="utf-8").splitlines()
+                if line.strip() and not line.startswith("#")]
+        self.assertGreater(len(rows), 0)
+        for line in rows:
+            fields = line.split("\t")
+            self.assertEqual(len(fields), 5, f"a row without its provenance: {line}")
+            self.assertTrue(fields[2].strip(), f"no clip on: {line}")
+            self.assertTrue(fields[3].strip(), f"no evidence on: {line}")
+

@@ -215,6 +215,7 @@ DATA = Path(__file__).resolve().parent / "data"
 TERMS_FILE = DATA / "domain-terms.tsv"
 CORPUS_FILE = DATA / "corpus-terms.tsv"
 MAP_FILE = DATA / "arabised-map.tsv"
+MANGLINGS_FILE = DATA / "manglings.tsv"
 
 _LOADED = None
 
@@ -229,6 +230,15 @@ def lexicon():
     global _LOADED
     if _LOADED is None:
         terms, exact = {}, {}
+        # The manglings first: a form the recogniser produced for a term it meant is an exact key,
+        # and the curated lists must not be able to overwrite it with something else.
+        if MANGLINGS_FILE.exists():
+            for row in rows(MANGLINGS_FILE, ["mangled", "canonical", "clip", "evidence", "added"]):
+                key = norm(row.get("mangled") or "").strip()
+                if not key or not row.get("canonical"):
+                    continue
+                exact.setdefault(key, {"canonical": row["canonical"], "category": "mangling",
+                                       "confidence": "high", "id": "mangling"})
         for terms_file in (TERMS_FILE, CORPUS_FILE):
             if not terms_file.exists():
                 continue
