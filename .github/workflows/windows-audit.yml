@@ -81,7 +81,7 @@ jobs:
           $ErrorActionPreference = 'Continue'
           New-Item -ItemType Directory -Force -Path $env:AUDIT_DIR | Out-Null
           Set-Location $env:ENGINE_DIR
-          python -m pytest -v -p no:cacheprovider --tb=line tests --junitxml="$env:AUDIT_DIR\suite.xml"
+          python -m pytest -v -p no:cacheprovider --tb=long tests --junitxml="$env:AUDIT_DIR\suite.xml"
           $code = $LASTEXITCODE
           "pytest exit code: $code"
           "suite_xml: $(Test-Path "$env:AUDIT_DIR\suite.xml")"

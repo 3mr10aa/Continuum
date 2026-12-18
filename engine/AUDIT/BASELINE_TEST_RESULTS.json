@@ -1,0 +1,78 @@
+{
+ "commit": "8560b0c1bb8acac1226d4dbf27568ac6e8590ec4",
+ "version": "0.4.12",
+ "platform": {
+  "os": "Linux x86_64 (sandbox)",
+  "python": "3.10.12",
+  "pytest": "9.2.0",
+  "note": "the project pins pytest>=8,<9; 9.2.0 was used here and is outside that range"
+ },
+ "baseline_unmodified": {
+  "command": "python3 -m pytest -q tests",
+  "summary": "18 failed, 503 passed, 4 skipped, 526 warnings",
+  "note": "recorded before any change; no expectation was touched",
+  "failures": [
+   "tests/test_automation_scope.py::AutomationDownstreamTests::test_a_chat_setting_covers_that_chat_and_not_the_project",
+   "tests/test_automation_scope.py::AutomationDownstreamTests::test_the_approve_path_refuses_until_the_person_sets_it",
+   "tests/test_automation_scope.py::AutomationDownstreamTests::test_the_refusal_is_in_the_log",
+   "tests/test_callable_is_measured.py::CallableIsMeasuredTests::test_a_recorded_successful_call_is_callable",
+   "tests/test_callable_is_measured.py::CallableIsMeasuredTests::test_a_stored_key_alone_is_not_callable",
+   "tests/test_callable_is_measured.py::CallableIsMeasuredTests::test_a_verified_key_state_is_callable_because_it_came_from_a_call",
+   "tests/test_callable_is_measured.py::CallableIsMeasuredTests::test_no_path_from_configuration_makes_a_provider_callable",
+   "tests/test_code_mode.py::CatalogueTests::test_a_tool_that_registers_itself_is_in_the_catalogue_with_no_edit",
+   "tests/test_http_api.py::ApiTests::test_run_approve_cycle_through_http",
+   "tests/test_http_api.py::BodyCapTests::test_run_approve_cycle_through_http",
+   "tests/test_http_contract_v2.py::SurfaceTests::test_a_successful_chat_makes_the_key_state_verified",
+   "tests/test_provider_catalogue.py::CatalogueTests::test_an_unknown_state_is_ignored_rather_than_invented",
+   "tests/test_provider_catalogue.py::CatalogueTests::test_the_older_schema_still_loads",
+   "tests/test_provider_models.py::test_success_is_one_upstream_call_for_two_reads",
+   "tests/test_provider_models.py::test_failure_is_not_cached",
+   "tests/test_success_path_redaction.py::test_the_shapes_the_filter_knows",
+   "tests/test_web_search_backend.py::WebSearchBackendTests::test_a_search_returns_hits_through_the_backend",
+   "tests/test_web_search_backend.py::WebSearchBackendTests::test_the_only_backend_imports"
+  ]
+ },
+ "after_section3": {
+  "command": "python3 -m pytest -q tests",
+  "summary": "17 failed, 523 passed, 4 skipped, 545 warnings",
+  "note": "the same suite plus 19 new tests in five new files",
+  "failures": [
+   "tests/test_automation_scope.py::AutomationDownstreamTests::test_a_chat_setting_covers_that_chat_and_not_the_project",
+   "tests/test_automation_scope.py::AutomationDownstreamTests::test_the_approve_path_refuses_until_the_person_sets_it",
+   "tests/test_automation_scope.py::AutomationDownstreamTests::test_the_refusal_is_in_the_log",
+   "tests/test_callable_is_measured.py::CallableIsMeasuredTests::test_a_recorded_successful_call_is_callable",
+   "tests/test_callable_is_measured.py::CallableIsMeasuredTests::test_a_stored_key_alone_is_not_callable",
+   "tests/test_callable_is_measured.py::CallableIsMeasuredTests::test_a_verified_key_state_is_callable_because_it_came_from_a_call",
+   "tests/test_callable_is_measured.py::CallableIsMeasuredTests::test_no_path_from_configuration_makes_a_provider_callable",
+   "tests/test_http_api.py::ApiTests::test_run_approve_cycle_through_http",
+   "tests/test_http_api.py::BodyCapTests::test_run_approve_cycle_through_http",
+   "tests/test_http_contract_v2.py::SurfaceTests::test_a_successful_chat_makes_the_key_state_verified",
+   "tests/test_provider_catalogue.py::CatalogueTests::test_an_unknown_state_is_ignored_rather_than_invented",
+   "tests/test_provider_catalogue.py::CatalogueTests::test_the_older_schema_still_loads",
+   "tests/test_provider_models.py::test_success_is_one_upstream_call_for_two_reads",
+   "tests/test_provider_models.py::test_failure_is_not_cached",
+   "tests/test_success_path_redaction.py::test_the_shapes_the_filter_knows",
+   "tests/test_web_search_backend.py::WebSearchBackendTests::test_a_search_returns_hits_through_the_backend",
+   "tests/test_web_search_backend.py::WebSearchBackendTests::test_the_only_backend_imports"
+  ]
+ },
+ "new_tests": {
+  "tests/test_question_templates.py": 3,
+  "tests/test_registry_single_build.py": 2,
+  "tests/test_permission_scope.py": 5,
+  "tests/test_model_health_lock.py": 2,
+  "tests/test_read_paths_do_not_write.py": 7
+ },
+ "new_tests_fail_without_the_fix": "14 of 19 fail when the six changed files are restored to 8560b0c",
+ "after_all_work": {
+  "command": "python3 -m pytest -q tests",
+  "summary": "568 passed, 6 skipped",
+  "failures": [],
+  "note": "after the approval boundary, the tool-loop outcome, section 2 and section 4"
+ },
+ "skips": {
+  "pre_existing": 4,
+  "web_search_backend": 2,
+  "reason": "ddgs (the 'web' extra) is not installed in this environment"
+ }
+}
