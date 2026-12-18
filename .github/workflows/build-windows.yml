@@ -2331,6 +2331,10 @@ jobs:
           }
 
       - name: The storage card with the wipe list open, photographed
+        # Bounded: a step that photographs evidence must not be able to hold a publish. The last
+        # run sat in this step because the app it started had no reason to exit, and nothing
+        # after it could run.
+        timeout-minutes: 12
         # A picture, not a check. The card's own press cannot be driven by a harness, so the list
         # it offers is photographed from the real build with the same functions behind it: the
         # armed wipe, the list of what it would remove, and - after a real wipe on the scratch
@@ -2380,9 +2384,13 @@ jobs:
           Remove-Item Env:PROTO_STORAGE_LIST -ErrorAction SilentlyContinue
 
           # 2: a real wipe on the scratch copy, so the second picture is a result and not a plan.
+          # PROTO_WIPE only runs inside the selftest path: without this the app opens its window
+          # and never returns, and the step hangs instead of failing.
+          $env:PROTO_SELFTEST = '1'
           $env:PROTO_WIPE = '1'
           $wipeOut = (& $exe 2>&1 | Out-String)
           Remove-Item Env:PROTO_WIPE -ErrorAction SilentlyContinue
+          Remove-Item Env:PROTO_SELFTEST -ErrorAction SilentlyContinue
           $removed = @($wipeOut -split "`n" | Where-Object { $_ -match 'WIPE removed: ' } | ForEach-Object { $_ -replace '.*WIPE removed: ', '' })
           $left = @($wipeOut -split "`n" | Where-Object { $_ -match 'WIPE left: ' } | ForEach-Object { $_ -replace '.*WIPE left: ', '' })
           Write-Host ("wipe for the picture: {0} removed, {1} left" -f $removed.Count, $left.Count)
