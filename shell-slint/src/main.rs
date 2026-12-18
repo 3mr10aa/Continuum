@@ -10646,7 +10646,14 @@ fn wipe_plan() -> Vec<String> {
         let same_file = p == exe || p.canonicalize().ok().zip(exe.canonicalize().ok())
             .map(|(a, b)| a == b).unwrap_or(false);
         if same_file {
-            out.push(format!("{} (this is the file that is running - it will stay)", p.display()));
+            // The one line in this list that is a sentence rather than a path, so it is the
+            // one line that has to follow the interface's language: it was English inside an
+            // Arabic card, and the frame of the list before the press showed it.
+            let why = tr(
+                "(الملف اللي شغّال - البرنامج مش بيقدر يمسح نفسه)",
+                "(this is the file that is running - it will stay)",
+            );
+            out.push(format!("{} {}", p.display(), why));
             return;
         }
         out.push(p.to_string_lossy().to_string());

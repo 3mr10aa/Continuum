@@ -765,7 +765,7 @@ jobs:
           $planLines = @($plan -split "`n" | Where-Object { $_ -match 'WIPE plan: ' })
           Write-Host "--- the list before the press: $($planLines.Count) line(s) ---"
           $planLines | ForEach-Object { Write-Host $_ }
-          foreach ($named in @('version.txt','metro_fp16.onnx','prefs.json')) {
+          foreach ($named in @('version.txt','metro_fp16.onnx','prefs.json','shell\continuum-ui.exe')) {
             if (-not ($planLines -match [regex]::Escape($named))) {
               throw "the list offered before the press does not name ${named}: $plan"
             }
