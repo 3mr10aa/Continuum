@@ -1660,11 +1660,11 @@ slint::slint! {
                         }
                     }
 
-                    // ---- storage: where this install's data lives, how big it is, and a
-                    // way to the folder. The move and the clear are not here yet: moving a
-                    // folder the engine has open needs the engine to be told where it went,
-                    // and a clear needs it stopped. What is here is what the shell can read
-                    // and do on its own, and every number is measured on this machine.
+                    // ---- storage: where this install's data lives, how big it is, the way to
+                    // the folder, the move and the clear. The move tells the engine where the
+                    // data went by writing the pointer the launcher reads; the clear stops the
+                    // engine first and removes the session data only. Every number here is
+                    // measured on this machine.
                     Rectangle {
                         border-radius: 12px; background: panel;
                         border-width: 1px; border-color: hairline;
@@ -1689,6 +1689,25 @@ slint::slint! {
                             }
                             Text {
                                 text: root.storage-facts; color: root.dim; font-size: 10px; horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
+                            }
+                            // What a clear takes and what it keeps, on the card rather than only in
+                            // the answer it gives afterwards: a person reads this before pressing,
+                            // and a label that says "everything" over a control that keeps his
+                            // models and his runs is the same lie as one that said "local data"
+                            // over a control that deleted the program.
+                            Text {
+                                text: root.lang == "en"
+                                    ? "Clear local removes: settings · session · key store · logs · update state · cache"
+                                    : "«امسح المحلي» بيشيل: الإعدادات · الجلسة · مخزن المفاتيح · السجلات · حالة التحديث · الكاش";
+                                color: ink-muted; font-size: 10px;
+                                horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
+                            }
+                            Text {
+                                text: root.lang == "en"
+                                    ? "It keeps: models · knowledge · run journals · audit trail"
+                                    : "وبيسيب: الموديلات · المعرفة · سجلات التشغيل · سجل التتبع";
+                                color: ink-muted; font-size: 10px;
+                                horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
                             }
                             HorizontalLayout {
                                 alignment: end;
@@ -7855,8 +7874,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 let dir = engine_data_dir().map(|d| d.to_string_lossy().to_string()).unwrap_or_default();
                 ui.set_clear_armed(true);
                 ui.set_storage_status(trf(
-                    format!("هتمسح بيانات الجلسة من {dir}: الإعدادات، والجلسة، ومخزن المفاتيح، والسجلات، وحالة التحديث، والكاش. الموديلات والمحرّك وشغلك مش هيتلمسوا. مفيش رجوع بعد كده. اضغط «أكّد المسح» لو ده اللي عايزه."),
-                    format!("this clears the session data from {dir}: the settings, the session, the key store, the logs, the update state and the cache. The models, the engine and your own work are not touched. There is no undo. Press \"Confirm clear\" if that is what you want.")).into());
+                    format!("هيمسح من {dir}: الإعدادات، والجلسة، ومخزن المفاتيح، والسجلات، وحالة التحديث، والكاش. وبيسيب: الموديلات، والمعرفة، وسجلات التشغيل، وسجل التتبع. مفيش رجوع بعد كده. اضغط «أكّد المسح» لو ده اللي عايزه."),
+                    format!("this removes, from {dir}: the settings, the session, the key store, the logs, the update state and the cache. It keeps: the models, the knowledge store, the run journals and the audit trail. There is no undo. Press \"Confirm clear\" if that is what you want.")).into());
                 return;
             }
             ui.set_clear_armed(false);
