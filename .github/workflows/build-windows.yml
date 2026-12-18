@@ -1919,10 +1919,14 @@ jobs:
           function Read-Clip([string]$clip) {
             return (& $metro --model $model --vocab $vocab --pieces $pieces --audio $clip --text 2>$null | Out-String).Trim()
           }
+          # A program in the tree, not a python -c: the one-liner's traceback lost the line with the
+          # reason, so a failing pass looked like two lines of noise in the middle of a green step.
+          New-Item -ItemType Directory -Force -Path (Join-Path $app 'engine\scripts') | Out-Null
+          Copy-Item 'engine\scripts\glossary_on_clip.py' (Join-Path $app 'engine\scripts') -Force
+          $clipText = Join-Path $env:RUNNER_TEMP 'clip-raw.txt'
           function Correct([string]$text) {
-            $env:CLIP_TEXT = $text
-            $out = & $py -c "import os,sys; sys.path.insert(0, r'$app'); from continuum_mcp import terms_correct; t,l = terms_correct.correct_transcript(os.environ['CLIP_TEXT']); print(t); print('|'.join(x['to'] for x in l))" 2>&1 | Out-String
-            Remove-Item Env:CLIP_TEXT -ErrorAction SilentlyContinue
+            Set-Content -Path $clipText -Value $text -Encoding utf8NoBOM
+            $out = & $py (Join-Path $app 'engine\scripts\glossary_on_clip.py') --text-file $clipText --terms 'Revit,AutoCAD,MCB' 2>&1 | Out-String
             return @($out -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
           }
           foreach ($clip in @('audio-874e8f97-117f5f45.wav', 'audio-7ee809aa-3707d876.wav')) {
@@ -1931,6 +1935,7 @@ jobs:
             $said = Correct $raw
             $fixed = if ($said.Count -ge 1) { $said[0] } else { '' }
             $subs = if ($said.Count -ge 2) { $said[1] } else { '' }
+            $counts = if ($said.Count -ge 3) { $said[2] } else { '' }
             $before = @($terms | Where-Object { $raw -match [regex]::Escape($_) }).Count
             $after = @($terms | Where-Object { $fixed -match [regex]::Escape($_) }).Count
             Write-Host "--- $clip ---"
@@ -1938,6 +1943,8 @@ jobs:
             Write-Host "corrected : $fixed"
             Write-Host "substituted: $subs"
             Write-Host "term recall: $before/3 before the pass, $after/3 after it"
+            Write-Host "counts: $counts"
+            if ($said.Count -lt 3) { Write-Host "the pass did not run: $($said -join ' / ')" }
             "glossary $clip : $before/3 before, $after/3 after; raw [$raw]; corrected [$fixed]" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           }
 
