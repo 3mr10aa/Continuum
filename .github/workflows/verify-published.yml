@@ -1,0 +1,580 @@
+name: verify-published
+
+# Read-only verification against a published build. It downloads the published installer,
+# installs it on a throwaway runner, and measures the installed engine and the installed
+# window. It never publishes, edits or deletes a release, a tag or an asset, and it uses
+# fixture data only: the string typed in these jobs is not a real key and is thrown away
+# with the runner.
+#
+# The claims it measures are the two a saved key rests on: the value cannot be read back
+# over HTTP (the read is 404) and delete removes it (200 with deleted=true) rather than
+# answering 404; and the window's reveal and copy act on the draft in memory only.
+
+on:
+  # GitHub only registers a workflow for workflow_dispatch once it is on the default branch,
+  # and this one is not: a push to the file itself is what starts it on this branch.
+  push:
+    paths:
+      - '.github/workflows/verify-published.yml'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'probe takes the pictures and reports; assert also fails when a claim does not hold'
+        required: true
+        default: probe
+        type: choice
+        options:
+          - probe
+          - assert
+
+env:
+  # probe takes the pictures and asserts nothing; assert fails the run when a claim does not
+  # hold. A workflow_dispatch run uses the input below; a push run uses this value.
+  VERIFY_MODE: 'probe'
+  # Offsets found by the probe run, measured from the field centre to each control.
+  COPY_DX: '0'
+  EYE_DX: '0'
+  VERIFY_VERSION: '0.2.7'
+  VERIFY_SIZE: '21606506'
+  VERIFY_SHA256: '7e74b65a55ee9d2e5af9b710a5e2ab6fbe5791a337670cd8818fe40ffd65118b'
+  FIXTURE: 'fixture_key_not_issued_0_2_7'
+
+jobs:
+  delete-check:
+    name: the delete check against the published build
+    runs-on: windows-latest
+    steps:
+      - name: Download the published installer and check it is the published bytes
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $v = $env:VERIFY_VERSION
+          $url = "https://github.com/3mr10aa/Continuum/releases/download/v$v/Continuum-Setup-$v.exe"
+          $setup = Join-Path $env:RUNNER_TEMP "Continuum-Setup-$v.exe"
+          Invoke-WebRequest -Uri $url -OutFile $setup -UseBasicParsing
+          $len = (Get-Item $setup).Length
+          $sha = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+          Write-Host "downloaded $url"
+          Write-Host "size   $len (expected $($env:VERIFY_SIZE))"
+          Write-Host "sha256 $sha"
+          if ($len -ne [int]$env:VERIFY_SIZE) { throw "the downloaded installer is $len bytes, the published asset is $($env:VERIFY_SIZE)" }
+          if ($sha -ne $env:VERIFY_SHA256) { throw "the downloaded installer hashes to $sha, the published asset is $($env:VERIFY_SHA256)" }
+          "the published v$v installer downloaded at $len bytes, sha256 $sha" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Install it silently, the way a person's machine would get it
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $v = $env:VERIFY_VERSION
+          $setup = Join-Path $env:RUNNER_TEMP "Continuum-Setup-$v.exe"
+          $log = Join-Path $env:RUNNER_TEMP 'install.log'
+          $p = Start-Process -FilePath $setup -PassThru -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=$log")
+          if (-not $p.WaitForExit(600000)) { throw 'the installer did not finish within 10 minutes' }
+          if ($p.ExitCode -ne 0) {
+            Get-Content $log -ErrorAction SilentlyContinue | Select-Object -Last 40 | Write-Host
+            throw "the installer exited with $($p.ExitCode)"
+          }
+          $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
+          $installed = (Get-Content (Join-Path $dir 'version.txt') -Raw).Trim()
+          Write-Host "installed to $dir"
+          Write-Host "version.txt says $installed"
+          if ($installed -ne $v) { throw "the installed version is $installed, the published build is $v" }
+          "installed v$installed from the published installer" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: The delete check against the installed engine, test data only
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
+          $data = Join-Path $dir 'data'
+          $session = Join-Path $data 'session.json'
+          Remove-Item $session -Force -ErrorAction SilentlyContinue
+          $env:CONTINUUM_DATA_DIR             = $data
+          $env:CONTINUUM_API_SESSION_PATH     = $session
+          $env:CONTINUUM_KEY_STORE_DIR        = Join-Path $data 'secrets'
+          $env:CONTINUUM_WORKSPACE_ROOTS      = Join-Path $dir 'workspace'
+          $env:CONTINUUM_ALLOW_FILE_WRITES    = '1'
+          $env:CONTINUUM_ALLOW_PLAINTEXT_KEYS = '1'
+          $out = Join-Path $env:RUNNER_TEMP 'engine.out.log'
+          $err = Join-Path $env:RUNNER_TEMP 'engine.err.log'
+          $eng = Start-Process -FilePath (Join-Path $dir 'py\python.exe') -ArgumentList '-m','continuum_mcp','--api-only' -WorkingDirectory $dir -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+          $deadline = (Get-Date).AddSeconds(120)
+          while (-not (Test-Path $session) -and (Get-Date) -lt $deadline -and -not $eng.HasExited) { Start-Sleep -Seconds 2 }
+          if (-not (Test-Path $session)) {
+            Get-Content $err -ErrorAction SilentlyContinue | Select-Object -Last 30 | Write-Host
+            throw 'the installed engine published no session.json within 120s'
+          }
+          $s = Get-Content $session -Raw | ConvertFrom-Json
+          Write-Host "engine endpoint $($s.endpoint)"
+          $hdr = @{ Authorization = "Bearer $($s.token)" }
+          function Call([string]$method, [string]$path, [string]$json) {
+            $u = "$($s.endpoint)$path"
+            try {
+              if ($json) {
+                $r = Invoke-WebRequest -Uri $u -Method $method -Headers $hdr -Body $json -ContentType 'application/json' -UseBasicParsing -TimeoutSec 30
+              } else {
+                $r = Invoke-WebRequest -Uri $u -Method $method -Headers $hdr -UseBasicParsing -TimeoutSec 30
+              }
+              return @{ status = [int]$r.StatusCode; body = [string]$r.Content }
+            } catch {
+              $code = 0
+              if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode }
+              return @{ status = $code; body = [string]$_.ErrorDetails.Message }
+            }
+          }
+          $bad = @()
+          function Say([string]$line) {
+            Write-Host $line
+            $line | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
+          $sentinel = $env:FIXTURE
+          $body = @{ key = $sentinel } | ConvertTo-Json -Compress
+
+          $a = Call 'POST' '/v1/providers/groq/key' $body
+          Say "1) POST /v1/providers/groq/key -> $($a.status)"
+          if ($a.status -ne 200) { $bad += "saving a fixture key returned $($a.status)" }
+          if ($a.body -match [regex]::Escape($sentinel)) { $bad += 'the save response echoed the key back' }
+          $fp = ''
+          try { $fp = [string](($a.body | ConvertFrom-Json).fingerprint) } catch { }
+          Say "   fingerprint '$fp' (length $($fp.Length), the contract asks for 8)"
+          if ($fp.Length -ne 8) { $bad += "the save response carried no 8-character fingerprint, it carried '$fp'" }
+
+          $b = Call 'GET' '/v1/providers'
+          Say "2) GET /v1/providers -> $($b.status)"
+          if ($b.status -ne 200) { $bad += "listing the providers returned $($b.status)" }
+          if ($b.body -match [regex]::Escape($sentinel)) { $bad += 'the provider list carried the key value' }
+          $row = $null
+          try { $row = ($b.body | ConvertFrom-Json).providers | Where-Object { $_.id -eq 'groq' } } catch { }
+          if ($row) { Say "   groq has_key=$($row.has_key)" } else { $bad += 'groq was not in the provider list' }
+          if ($row -and -not $row.has_key) { $bad += 'the key was saved and the row still says has_key=false' }
+
+          $c = Call 'GET' '/v1/providers/groq/key'
+          Say "3) GET /v1/providers/groq/key -> $($c.status)  (404 means the value is never returned over HTTP)"
+          if ($c.status -ne 404) { $bad += "reading a saved key returned $($c.status), not 404" }
+          if ($c.body -match [regex]::Escape($sentinel)) { $bad += 'the read-back carried the key value' }
+
+          $d = Call 'POST' '/v1/providers/groq/delete' '{}'
+          $deleted = $null
+          try { $deleted = ($d.body | ConvertFrom-Json).deleted } catch { }
+          Say "4) POST /v1/providers/groq/delete -> $($d.status) deleted=$deleted"
+          if ($d.status -ne 200) { $bad += "delete returned $($d.status), not 200" }
+          if ($deleted -ne $true) { $bad += "delete answered $($d.status) with deleted=$deleted" }
+          if ($d.body -match [regex]::Escape($sentinel)) { $bad += 'the delete response carried the key value' }
+
+          $e = Call 'GET' '/v1/providers'
+          $row2 = $null
+          try { $row2 = ($e.body | ConvertFrom-Json).providers | Where-Object { $_.id -eq 'groq' } } catch { }
+          if ($row2) { Say "5) after delete, groq has_key=$($row2.has_key) fingerprint='$($row2.fingerprint)'" }
+          if ($row2 -and $row2.has_key) { $bad += 'the row still says has_key=true after delete' }
+
+          $f = Call 'POST' '/v1/providers/groq/delete' '{}'
+          Say "6) a second delete -> $($f.status) $($f.body)  (measured, not asserted)"
+
+          Stop-Process -Id $eng.Id -Force -ErrorAction SilentlyContinue
+          if ($bad.Count -gt 0) {
+            throw ("the delete check did not hold on the published build: " + ($bad -join '; '))
+          }
+          Say 'the delete check held on the published build: the key is write-only, reading it back is 404, and delete removed it with 200 and deleted=true, leaving has_key=false'
+
+  keys-window:
+    name: reveal and copy in the installed window
+    runs-on: windows-latest
+    steps:
+      - name: Download the published installer and check it is the published bytes
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $v = $env:VERIFY_VERSION
+          $url = "https://github.com/3mr10aa/Continuum/releases/download/v$v/Continuum-Setup-$v.exe"
+          $setup = Join-Path $env:RUNNER_TEMP "Continuum-Setup-$v.exe"
+          Invoke-WebRequest -Uri $url -OutFile $setup -UseBasicParsing
+          $len = (Get-Item $setup).Length
+          $sha = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+          Write-Host "downloaded $url"
+          Write-Host "size   $len (expected $($env:VERIFY_SIZE))"
+          Write-Host "sha256 $sha"
+          if ($len -ne [int]$env:VERIFY_SIZE) { throw "the downloaded installer is $len bytes, the published asset is $($env:VERIFY_SIZE)" }
+          if ($sha -ne $env:VERIFY_SHA256) { throw "the downloaded installer hashes to $sha, the published asset is $($env:VERIFY_SHA256)" }
+
+      - name: Install it silently, the way a person's machine would get it
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $v = $env:VERIFY_VERSION
+          $setup = Join-Path $env:RUNNER_TEMP "Continuum-Setup-$v.exe"
+          $log = Join-Path $env:RUNNER_TEMP 'install.log'
+          $p = Start-Process -FilePath $setup -PassThru -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=$log")
+          if (-not $p.WaitForExit(600000)) { throw 'the installer did not finish within 10 minutes' }
+          if ($p.ExitCode -ne 0) {
+            Get-Content $log -ErrorAction SilentlyContinue | Select-Object -Last 40 | Write-Host
+            throw "the installer exited with $($p.ExitCode)"
+          }
+          $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
+          $installed = (Get-Content (Join-Path $dir 'version.txt') -Raw).Trim()
+          Write-Host "installed to $dir, version.txt says $installed"
+          if ($installed -ne $v) { throw "the installed version is $installed, the published build is $v" }
+
+      - name: Open the Keys page and measure reveal and copy
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $mode = '${{ inputs.mode }}'
+          if (-not $mode) { $mode = $env:VERIFY_MODE }
+          Write-Host "mode: $mode"
+          $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
+          $data = Join-Path $dir 'data'
+          $session = Join-Path $data 'session.json'
+          $shots = Join-Path $env:RUNNER_TEMP 'keys'
+          New-Item -ItemType Directory -Force -Path $shots | Out-Null
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          Add-Type -Namespace Win -Name Ui -MemberDefinition '
+            [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
+            [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, int dwExtraInfo);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+            [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int X, int Y, int cx, int cy, uint flags);
+            [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc cb, IntPtr p);
+            public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+            [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+            [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+            [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+          '
+          Add-Type -Namespace Win -Name Key -MemberDefinition '
+            [StructLayout(LayoutKind.Sequential)]
+            public struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public System.IntPtr dwExtraInfo; }
+            [StructLayout(LayoutKind.Explicit)]
+            public struct INPUT { [FieldOffset(0)] public uint type; [FieldOffset(4)] public KEYBDINPUT ki; }
+            [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint n, INPUT[] inputs, int size);
+            public static void TypeChar(char c) {
+              INPUT down = new INPUT(); down.type = 1; down.ki.wScan = (ushort)c; down.ki.dwFlags = 0x0004;
+              INPUT up = new INPUT(); up.type = 1; up.ki.wScan = (ushort)c; up.ki.dwFlags = 0x0004 | 0x0002;
+              INPUT[] arr = new INPUT[] { down, up };
+              SendInput(2, arr, System.Runtime.InteropServices.Marshal.SizeOf(typeof(INPUT)));
+            }
+            public static void TypeText(string s) {
+              foreach (char c in s) { TypeChar(c); System.Threading.Thread.Sleep(30); }
+            }
+            [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, System.UIntPtr dwExtraInfo);
+            public static void CtrlV() {
+              keybd_event(0x11, 0, 0, System.UIntPtr.Zero);
+              System.Threading.Thread.Sleep(60);
+              keybd_event(0x56, 0, 0, System.UIntPtr.Zero);
+              System.Threading.Thread.Sleep(60);
+              keybd_event(0x56, 0, 2, System.UIntPtr.Zero);
+              System.Threading.Thread.Sleep(60);
+              keybd_event(0x11, 0, 2, System.UIntPtr.Zero);
+            }
+          '
+          Add-Type -Namespace Win -Name Display -MemberDefinition @'
+            [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+            public struct DEVMODE {
+              [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
+              public ushort dmSpecVersion; public ushort dmDriverVersion; public ushort dmSize; public ushort dmDriverExtra;
+              public uint dmFields; public int dmPositionX; public int dmPositionY; public uint dmDisplayOrientation; public uint dmDisplayFixedOutput;
+              public short dmColor; public short dmDuplex; public short dmYResolution; public short dmTTOption; public short dmCollate;
+              [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
+              public ushort dmLogPixels; public uint dmBitsPerPel; public uint dmPelsWidth; public uint dmPelsHeight;
+              public uint dmDisplayFlags; public uint dmDisplayFrequency;
+              public uint dmICMMethod; public uint dmICMIntent; public uint dmMediaType; public uint dmDitherType;
+              public uint dmReserved1; public uint dmReserved2; public uint dmPanningWidth; public uint dmPanningHeight;
+            }
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int ChangeDisplaySettings(ref DEVMODE devMode, int flags);
+          '@
+          function Set-Desktop([int]$w, [int]$h) {
+            $d = New-Object Win.Display+DEVMODE
+            $d.dmSize = [ushort][System.Runtime.InteropServices.Marshal]::SizeOf($d)
+            $d.dmPelsWidth = [uint32]$w
+            $d.dmPelsHeight = [uint32]$h
+            $d.dmFields = 0x80000 -bor 0x100000
+            $rc = [Win.Display]::ChangeDisplaySettings([ref]$d, 0)
+            Start-Sleep -Seconds 3
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            Write-Host ("desktop mode request {0}x{1} -> {2}; desktop in force {3}x{4}" -f $w, $h, $rc, $b.Width, $b.Height)
+            return @($b.Width, $b.Height)
+          }
+          $now = Set-Desktop 1920 1080
+          if ($now[0] -lt 1660 -or $now[1] -lt 1040) { throw ("this runner will not give a desktop big enough for the window: it is {0}x{1}" -f $now[0], $now[1]) }
+          function Say([string]$line) {
+            Write-Host $line
+            $line | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
+          function Save-Screen([string]$path, [int]$mx = -1, [int]$my = -1) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap($b.Width, $b.Height)
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($b.X, $b.Y, 0, 0, $bmp.Size)
+            if ($mx -ge 0) {
+              # A cross where the click landed, so a missed click is visible in the picture.
+              $pen = New-Object System.Drawing.Pen([System.Drawing.Color]::Magenta, 2)
+              $g.DrawLine($pen, $mx - 10, $my - 45, $mx + 10, $my - 45)
+              $g.DrawLine($pen, $mx, $my - 55, $mx, $my - 35)
+              $pen.Dispose()
+            }
+            $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+            $g.Dispose()
+            $bmp.Dispose()
+            Write-Host "saved $path"
+          }
+          function Click([int]$x, [int]$y) {
+            [void][Win.Ui]::SetCursorPos($x, $y)
+            Start-Sleep -Milliseconds 200
+            [Win.Ui]::mouse_event(0x0002, 0, 0, 0, 0)
+            Start-Sleep -Milliseconds 90
+            [Win.Ui]::mouse_event(0x0004, 0, 0, 0, 0)
+            Start-Sleep -Milliseconds 600
+          }
+          function Clip([string]$action, [string]$value) {
+            $ps1 = Join-Path $env:RUNNER_TEMP 'clip.ps1'
+            $pwsh = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+            if ($action -eq 'set') {
+              $script = @(
+                'Add-Type -AssemblyName System.Windows.Forms',
+                '[System.Windows.Forms.Clipboard]::SetText($args[0])'
+              ) -join "`r`n"
+              Set-Content -Path $ps1 -Value $script -Encoding ascii
+              & $pwsh -NoProfile -STA -ExecutionPolicy Bypass -File $ps1 $value | Out-Null
+              return ''
+            }
+            $script = @(
+              'Add-Type -AssemblyName System.Windows.Forms',
+              '$t = [System.Windows.Forms.Clipboard]::GetText()',
+              '[System.IO.File]::WriteAllText($args[0], $t)'
+            ) -join "`r`n"
+            Set-Content -Path $ps1 -Value $script -Encoding ascii
+            $f = Join-Path $env:RUNNER_TEMP 'clipboard.txt'
+            Remove-Item $f -Force -ErrorAction SilentlyContinue
+            & $pwsh -NoProfile -STA -ExecutionPolicy Bypass -File $ps1 $f | Out-Null
+            if (Test-Path $f) { return ([System.IO.File]::ReadAllText($f)) } else { return '' }
+          }
+          # The window the shell actually shows: the largest visible window of that process.
+          # MainWindowHandle was the wrong handle here, a 16x16 one, and every click landed in
+          # the desktop's corner because of it.
+          function Find-Window([int]$owner) {
+            $script:bestArea = 0
+            $script:bestWin = $null
+            $script:wantPid = $owner
+            $cb = [Win.Ui+EnumWindowsProc]{
+              param($hw, $lp)
+              $ownerPid = [uint32]0
+              [void][Win.Ui]::GetWindowThreadProcessId($hw, [ref]$ownerPid)
+              if ($ownerPid -eq $script:wantPid -and [Win.Ui]::IsWindowVisible($hw)) {
+                $r = New-Object Win.Ui+RECT
+                [void][Win.Ui]::GetWindowRect($hw, [ref]$r)
+                $area = ($r.Right - $r.Left) * ($r.Bottom - $r.Top)
+                if ($area -gt $script:bestArea) {
+                  $script:bestArea = $area
+                  $script:bestWin = @{ handle = $hw; left = $r.Left; top = $r.Top; right = $r.Right; bottom = $r.Bottom }
+                }
+              }
+              return $true
+            }
+            [void][Win.Ui]::EnumWindows($cb, [IntPtr]::Zero)
+            return $script:bestWin
+          }
+          function Show-Window($win) {
+            [void][Win.Ui]::SetWindowPos($win.handle, [IntPtr](-1), 0, 0, 0, 0, 0x0001 -bor 0x0002 -bor 0x0040)
+            [void][Win.Ui]::SetForegroundWindow($win.handle)
+            Start-Sleep -Seconds 2
+          }
+          function Wait-Window([int]$procId, [int]$seconds) {
+            $deadline = (Get-Date).AddSeconds($seconds)
+            while ((Get-Date) -lt $deadline) {
+              $p = Get-Process -Id $procId -ErrorAction SilentlyContinue
+              if (-not $p) { return $null }
+              $win = Find-Window $procId
+              if ($win -and ($win.right - $win.left) -gt 400 -and ($win.bottom - $win.top) -gt 300) { return $win }
+              Start-Sleep -Seconds 2
+            }
+            return $null
+          }
+          # How many pixels of the key field changed between two pictures. The field is the
+          # measurement: dots while the draft is covered, the characters while the eye is open.
+          function Diff-Field([string]$a, [string]$b, [int]$cx, [int]$cy) {
+            $ia = [System.Drawing.Bitmap]::FromFile($a)
+            $ib = [System.Drawing.Bitmap]::FromFile($b)
+            $n = 0
+            for ($yy = $cy - 16; $yy -lt ($cy + 16); $yy += 2) {
+              for ($xx = $cx - 130; $xx -lt ($cx + 130); $xx += 2) {
+                if ($ia.GetPixel($xx, $yy).ToArgb() -ne $ib.GetPixel($xx, $yy).ToArgb()) { $n++ }
+              }
+            }
+            $ia.Dispose()
+            $ib.Dispose()
+            return $n
+          }
+          Remove-Item $session -Force -ErrorAction SilentlyContinue
+          $env:CONTINUUM_DATA_DIR             = $data
+          $env:CONTINUUM_API_SESSION_PATH     = $session
+          $env:CONTINUUM_KEY_STORE_DIR        = Join-Path $data 'secrets'
+          $env:CONTINUUM_WORKSPACE_ROOTS      = Join-Path $dir 'workspace'
+          $env:CONTINUUM_ALLOW_FILE_WRITES    = '1'
+          $env:CONTINUUM_ALLOW_PLAINTEXT_KEYS = '1'
+          $eng = Start-Process -FilePath (Join-Path $dir 'py\python.exe') -ArgumentList '-m','continuum_mcp','--api-only' -WorkingDirectory $dir -PassThru -RedirectStandardOutput (Join-Path $shots 'engine.out.log') -RedirectStandardError (Join-Path $shots 'engine.err.log')
+          $deadline = (Get-Date).AddSeconds(120)
+          while (-not (Test-Path $session) -and (Get-Date) -lt $deadline -and -not $eng.HasExited) { Start-Sleep -Seconds 2 }
+          if (-not (Test-Path $session)) {
+            Get-Content (Join-Path $shots 'engine.err.log') -ErrorAction SilentlyContinue | Select-Object -Last 20 | Write-Host
+            throw 'the installed engine published no session.json within 120s'
+          }
+          $env:PROTO_SESSION = $session
+          $env:PROTO_TAB = '1'
+          $env:PROTO_KEYS = 'groq'
+          Remove-Item Env:PROTO_OPAQUE -ErrorAction SilentlyContinue
+          $exe = Join-Path $dir 'shell\continuum-shell.exe'
+          $bad = @()
+          $copyDx = [int]$env:COPY_DX
+          $eyeDx = [int]$env:EYE_DX
+          $afterCopy = 'not measured'
+          $afterRestart = 'not measured'
+
+          $sh = Start-Process -FilePath $exe -WorkingDirectory $dir -PassThru -RedirectStandardOutput (Join-Path $shots 'shell.out') -RedirectStandardError (Join-Path $shots 'shell.err')
+          $win = Wait-Window $sh.Id 90
+          if (-not $win) {
+            Get-Content (Join-Path $shots 'shell.err') -ErrorAction SilentlyContinue | Select-Object -Last 15 | Write-Host
+            throw 'no window appeared within 90s'
+          }
+          Show-Window $win
+          $w = $win.right - $win.left
+          $h = $win.bottom - $win.top
+          Say ("window rect {0},{1} {2}x{3} (tab 1, the Keys page, filtered to groq)" -f $win.left, $win.top, $w, $h)
+          Save-Screen (Join-Path $shots 'keys-1-open.png')
+
+          # The row opens from its name: that is the only widget bound to ToggleRow, so two
+          # clicks on one point open the row and close it again, which is what the first probe
+          # did - the field kept its placeholder and nothing was ever typed.
+          $nameX  = $win.left + [int]($w * 0.90)
+          $nameY  = $win.top + [int]($h * 0.21)
+          $fieldX = $win.left + [int]($w * 0.586)
+          $fieldY = $win.top + [int]($h * 0.261)
+          Say ("the row name is at {0},{1} and its field at {2},{3}" -f $nameX, $nameY, $fieldX, $fieldY)
+          Click $nameX $nameY
+          Save-Screen (Join-Path $shots 'keys-2-row.png') $nameX $nameY
+          $shellApp = New-Object -ComObject wscript.shell
+          $emptyShot = Join-Path $shots 'keys-2-row.png'
+          # Paste is the path the field itself invites: its placeholder asks for the key to be
+          # pasted, and four attempts at typing never reached it.
+          Clip 'set' $env:FIXTURE | Out-Null
+          $clipBefore = Clip 'get' ''
+          Say "clipboard before the paste: '$clipBefore'"
+          Click $fieldX $fieldY
+          [void]$shellApp.AppActivate($sh.Id)
+          Start-Sleep -Milliseconds 300
+          [void][Win.Ui]::SetForegroundWindow($win.handle)
+          Start-Sleep -Milliseconds 300
+          [Win.Key]::CtrlV()
+          Start-Sleep -Seconds 2
+          $pastedShot = Join-Path $shots 'keys-3-pasted.png'
+          Save-Screen $pastedShot $fieldX $fieldY
+          $pasteDiff = Diff-Field $emptyShot $pastedShot $fieldX $fieldY
+          Say ("the field changed by {0} sampled pixels between empty and after the paste" -f $pasteDiff)
+          $draftLanded = $pasteDiff -ge 20
+          if (-not $draftLanded) {
+            Say 'the paste did not land either: the field is unchanged, so reveal, copy and the restart were not measured'
+          }
+
+          if ($draftLanded -and $mode -ne 'assert') {
+            # Copy is the click that puts the draft on the clipboard, and a sentinel goes in
+            # first so a clipboard that never moved cannot look like success.
+            foreach ($dx in @(120, 150, 180, 210, 240, 270, 300, 330, -40, -80, -120, 360, 390)) {
+              Clip 'set' 'CLIP_SENTINEL_SWEEP' | Out-Null
+              Click ($fieldX + $dx) $fieldY
+              $c = Clip 'get' ''
+              Save-Screen (Join-Path $shots ("keys-sweep-{0}.png" -f $dx)) ($fieldX + $dx) $fieldY
+              Say ("sweep dx={0} at {1},{2}: clipboard '{3}'" -f $dx, ($fieldX + $dx), $fieldY, $c)
+              if ($c -eq $env:FIXTURE) { $copyDx = $dx; break }
+            }
+            if ($copyDx -ne 0) { Say "Copy is at dx=$copyDx from the field centre" } else { Say 'Copy was not found by the sweep' }
+          }
+
+          if ($draftLanded -and $mode -ne 'assert') {
+            # The eye is the click that changes the field while the draft stays in it.
+            $bestDiff = 0
+            foreach ($dx in @(120, 150, 180, 210, 240, 270, 300, 330, -40, -80, -120, 360, 390)) {
+              if ($dx -eq $copyDx) { continue }
+              Click ($fieldX + $dx) $fieldY
+              $p = Join-Path $shots ("keys-eye-{0}.png" -f $dx)
+              Save-Screen $p ($fieldX + $dx) $fieldY
+              $d = Diff-Field $pastedShot $p $fieldX $fieldY
+              Say ("eye candidate dx={0}: the field changed by {1} sampled pixels" -f $dx, $d)
+              if ($d -gt $bestDiff) { $bestDiff = $d; $eyeDx = $dx }
+            }
+            if ($bestDiff -ge 100) {
+              Say "the eye is at dx=$eyeDx (the field changed by $bestDiff sampled pixels)"
+            } else {
+              Say "no control changed the field by more than $bestDiff pixels, so the reveal was not located"
+              $eyeDx = 0
+            }
+          }
+
+          if ($draftLanded -and $eyeDx -ne 0) {
+            # In order: secure, revealed, and back to secure on its own after five seconds.
+            Start-Sleep -Seconds 7
+            $secureShot = Join-Path $shots 'keys-4a-secure.png'
+            Save-Screen $secureShot
+            Click ($fieldX + $eyeDx) $fieldY
+            $revealedShot = Join-Path $shots 'keys-4-revealed.png'
+            Save-Screen $revealedShot ($fieldX + $eyeDx) $fieldY
+            $revealDiff = Diff-Field $secureShot $revealedShot $fieldX $fieldY
+            Say ("reveal: the field changed by {0} sampled pixels when the eye was pressed" -f $revealDiff)
+            Start-Sleep -Seconds 7
+            $revertedShot = Join-Path $shots 'keys-4b-reverted.png'
+            Save-Screen $revertedShot
+            $revertDiff = Diff-Field $revealedShot $revertedShot $fieldX $fieldY
+            Say ("the reveal ended on its own: the field changed back by {0} sampled pixels" -f $revertDiff)
+          }
+
+          if ($draftLanded -and $copyDx -ne 0) {
+            Clip 'set' 'CLIP_SENTINEL_BEFORE_COPY' | Out-Null
+            Click ($fieldX + $copyDx) $fieldY
+            Start-Sleep -Seconds 1
+            $afterCopy = Clip 'get' ''
+            Say "clipboard after pressing Copy on the draft: '$afterCopy'"
+            Save-Screen (Join-Path $shots 'keys-5-copied.png') ($fieldX + $copyDx) $fieldY
+          } else {
+            Say 'the draft never landed or Copy was not located, so the draft copy was not measured'
+          }
+
+          # The restart. Nothing was saved, so after it there is no draft, and the two controls
+          # have nothing to act on: the clipboard must not move.
+          Stop-Process -Id $sh.Id -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 3
+          $sh2 = Start-Process -FilePath $exe -WorkingDirectory $dir -PassThru -RedirectStandardOutput (Join-Path $shots 'shell2.out') -RedirectStandardError (Join-Path $shots 'shell2.err')
+          $win2 = Wait-Window $sh2.Id 90
+          if (-not $win2) { throw 'no window appeared within 90s of the restart' }
+          Show-Window $win2
+          $w2 = $win2.right - $win2.left
+          $h2 = $win2.bottom - $win2.top
+          $nameX2  = $win2.left + [int]($w2 * 0.90)
+          $nameY2  = $win2.top + [int]($h2 * 0.21)
+          $fieldX2 = $win2.left + [int]($w2 * 0.586)
+          $fieldY2 = $win2.top + [int]($h2 * 0.261)
+          Save-Screen (Join-Path $shots 'keys-6-after-restart.png')
+          Clip 'set' 'CLIP_SENTINEL_AFTER_RESTART' | Out-Null
+          Click $nameX2 $nameY2
+          Click $fieldX2 $fieldY2
+          [void]$shellApp.AppActivate($sh2.Id)
+          Start-Sleep -Milliseconds 400
+          if ($eyeDx -ne 0) { Click ($fieldX2 + $eyeDx) $fieldY2 }
+          if ($copyDx -ne 0) { Click ($fieldX2 + $copyDx) $fieldY2 }
+          Start-Sleep -Seconds 1
+          $afterRestart = Clip 'get' ''
+          Say "clipboard after pressing reveal and Copy on the restarted window: '$afterRestart'"
+          Save-Screen (Join-Path $shots 'keys-7-after-restart-clicks.png') $fieldX2 $fieldY2
+          Stop-Process -Id $sh2.Id -Force -ErrorAction SilentlyContinue
+          Stop-Process -Id $eng.Id -Force -ErrorAction SilentlyContinue
+          Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir) } | Stop-Process -Force -ErrorAction SilentlyContinue
+
+          if ($mode -eq 'assert') {
+            if (-not $draftLanded) { $bad += 'the draft never landed in the field, so nothing about reveal or copy was measured' }
+            if ($copyDx -eq 0) { $bad += 'COPY_DX is not set, so Copy was never pressed' }
+            if ($eyeDx -eq 0) { $bad += 'EYE_DX is not set, so the eye was never pressed' }
+            if ($afterCopy -ne $env:FIXTURE) { $bad += "Copy left '$afterCopy' on the clipboard instead of the draft '$($env:FIXTURE)'" }
+            if ($afterRestart -ne 'CLIP_SENTINEL_AFTER_RESTART') { $bad += "reveal or Copy changed the clipboard after the restart: '$afterRestart'" }
+            if ($bad.Count -gt 0) { throw ("the window did not hold: " + ($bad -join '; ')) }
+            Say 'the window held: Copy put the draft on the clipboard, and after a restart reveal and Copy left the clipboard untouched'
+          } else {
+            Say 'probe only: the pictures and the printed clipboard values are the measurement, nothing above was asserted'
+          }
+
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: keys-window
+          path: ${{ runner.temp }}/keys
+          if-no-files-found: warn
