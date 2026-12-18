@@ -96,6 +96,19 @@ def detector_entry(entries: list[dict], settings) -> dict | None:
     return None
 
 
+def declared_detector(entries: list[dict]) -> dict | None:
+    """The detector entry this build says it has, whether or not its file is on the machine.
+
+    The distinction is the point: no entry means no detection was intended, and that is a
+    choice. An entry whose file is missing is a broken install, and the two must not answer
+    the same way - a truncated model file must not quietly turn every request into Arabic.
+    """
+    for e in entries:
+        if (e.get("role") or "") == DETECTOR_ROLE:
+            return e
+    return None
+
+
 def _first_seconds_wav(audio: bytes, seconds: float = 5.0) -> bytes:
     """The head of a WAV, header corrected, so the detector hears five seconds and not ten.
 
@@ -183,15 +196,15 @@ def pick(entries: list[dict], language: str, settings, audio: bytes | None = Non
     lang = (language or "auto").lower()
     if lang == "auto":
         lang = detect_language(audio or b"", entries, settings, seconds) if audio else "ar"
+    # "ar-EG", "en-US", "ar_EG": the primary subtag is the language. A tag that names a
+    # language this build has no model for is not a match, and it is not a reason to answer
+    # with the Arabic model either - that would be a transcription pretending to be French.
+    primary = lang.replace("_", "-").split("-")[0]
     for e in live:
         langs = [str(x).lower() for x in (e.get("languages") or [])]
-        if lang in langs:
+        if lang in langs or primary in langs:
             return e
-    for e in live:
-        langs = [str(x).lower() for x in (e.get("languages") or [])]
-        if "ar" in langs:
-            return e
-    return live[0]
+    return None
 
 
 def wav_facts(audio: bytes) -> dict:
@@ -230,26 +243,61 @@ def transcribe(audio_b64: str, language: str, settings) -> dict:
     if facts["seconds"] > 600:
         raise VoiceError("too_long", "That recording is longer than ten minutes.")
     entries = registry(settings)
-    entry = pick(entries, language, settings, audio, facts["seconds"])
+    resolved = (language or "auto").strip() or "auto"
+    if resolved.lower() == "auto":
+        declared = declared_detector(entries)
+        if declared is None:
+            # No detector in this build: that is a decision, and Arabic is the answer it
+            # stands behind. Nothing is guessed and nothing is spent detecting.
+            resolved = "ar"
+        else:
+            if detector_entry(entries, settings) is None:
+                raise VoiceError(
+                    "model_missing",
+                    "The language detector is listed in the registry but its file is missing "
+                    "or not the size it should be, so auto cannot decide the language. "
+                    "Reinstall the voice models, or send a language.",
+                    status=503)
+            if not binary_path(settings).exists():
+                raise VoiceError(
+                    "backend_not_built",
+                    f"The language detector needs the whisper binary, and it is not in this "
+                    f"build: expected {binary_path(settings)}.",
+                    status=503)
+            resolved = detect_language(audio, entries, settings, facts["seconds"])
+    entry = pick(entries, resolved, settings)
+    if entry is not None:
+        # The language the response reports is the one the engine answered in, taken from the
+        # entry that answered - never the string the caller sent. "ar-EG" is Arabic, and the
+        # whisper backend would not understand the tag itself.
+        langs = [str(x).lower() for x in (entry.get("languages") or [])]
+        primary = resolved.replace("_", "-").split("-")[0].lower()
+        if primary in langs:
+            resolved = primary
+        elif langs:
+            resolved = langs[0]
     if entry is None:
+        installed = sorted({str(x).lower() for e in entries
+                            for x in (e.get("languages") or [])})
         raise VoiceError(
-            "no_voice_model",
-            f"No voice model is installed on this machine yet (registry: {registry_path(settings)}).",
-            status=503)
+            "no_model_for_language",
+            f"No voice model is installed for {resolved!r}. Installed languages: "
+            f"{', '.join(installed) if installed else 'none'}.",
+            status=400)
     # The backend is chosen by the entry, not by this module: the ladder is a
     # registry, and adding a model is adding a line to it.
     backend = entry.get("backend") or ""
     if backend == "whisper-ggml":
-        text = _whisper_ggml(audio, entry, language, settings)
+        text = _whisper_ggml(audio, entry, resolved, settings)
     elif backend == "metro-onnx":
-        text = _metro_onnx(audio, entry, language, settings)
+        text = _metro_onnx(audio, entry, resolved, settings)
     else:
         raise VoiceError(
             "no_backend",
             f"The installed model {entry.get('id')!r} uses a backend this engine does not have ({backend!r}).",
             status=503)
     return {"text": text, "model": entry.get("id"), "backend": backend,
-            "seconds": facts["seconds"], "language": language}
+            "seconds": facts["seconds"], "language": resolved}
 
 
 def _whisper_ggml(audio: bytes, entry: dict, language: str, settings) -> str:
