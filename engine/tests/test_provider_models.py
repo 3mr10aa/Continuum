@@ -40,6 +40,12 @@ class FakeKeyStore:
     def load(self, provider):
         return "sk-test-value-that-must-never-appear"
 
+    def describe(self):
+        # The product asks what is stored before it decrypts anything; without this the probe
+        # raised AttributeError, was swallowed, and the HTTP client was never called.
+        return {"protection": "plaintext-fallback", "providers": ["groq"],
+                "fingerprint_scheme": "sha256-8"}
+
 
 class FakeApp:
     def __init__(self, provider="groq", api_base="https://api.example/v1"):

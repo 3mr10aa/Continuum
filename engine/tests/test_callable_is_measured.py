@@ -62,41 +62,50 @@ class CallableIsMeasuredTests(unittest.TestCase):
                       run_log=FakeRunLog(run_log_rows), permissions=None, panel=None,
                       model_caller=None, key_states=_Registry(), collector=FakeCollector())
 
+    def row(self, app, provider_id="p"):
+        """This test's own provider, by id.
+
+        `provider_rows()[0]` was the first row of the *shipped* catalogue: load_providers()
+        layers the person's file over the 446 shipped rows by design, so index 0 was never
+        this test's provider.
+        """
+        return next(row for row in app.provider_rows() if row["id"] == provider_id)
+
     def test_a_stored_key_alone_is_not_callable(self):
         app = self.build([provider()], stored=["p"])
-        row = app.provider_rows()[0]
+        row = self.row(app)
         self.assertTrue(row["has_key"])
         self.assertEqual(row["key_state"]["state"], "stored_unverified")
         self.assertFalse(row["callable"], "a stored key was read as a provider that answered")
 
     def test_an_openai_compatible_flag_alone_is_not_callable(self):
         app = self.build([provider(openai_compatible="yes")])
-        self.assertFalse(app.provider_rows()[0]["callable"])
+        self.assertFalse(self.row(app)["callable"])
 
     def test_a_recorded_successful_call_is_callable(self):
         app = self.build([provider()], stored=["p"],
                          run_log_rows=[{"event": "model_call", "provider": "p", "status": 200,
                                         "answered": True}])
-        self.assertTrue(app.provider_rows()[0]["callable"])
+        self.assertTrue(self.row(app)["callable"])
 
     def test_a_verified_key_state_is_callable_because_it_came_from_a_call(self):
         app = self.build([provider(openai_compatible="unknown")], stored=["p"])
         app.key_states.record_call("p", answered=True, status=200)
-        self.assertTrue(app.provider_rows()[0]["callable"],
+        self.assertTrue(self.row(app)["callable"],
                         "a provider that answered a real call was reported not callable")
 
     def test_a_failed_call_is_not_callable(self):
         app = self.build([provider()], stored=["p"],
                          run_log_rows=[{"event": "model_call", "provider": "p", "status": 401,
                                         "answered": False}])
-        self.assertFalse(app.provider_rows()[0]["callable"])
+        self.assertFalse(self.row(app)["callable"])
 
     def test_no_path_from_configuration_makes_a_provider_callable(self):
         """If someone ever adds a state that means "trusted" without a call, this fails."""
         app = self.build([provider()], stored=["p"])
         app.key_states.record("p", state="stored_unverified")
-        self.assertFalse(app.provider_rows()[0]["callable"])
-        self.assertEqual(app.provider_rows()[0]["key_state"]["state"], "stored_unverified")
+        self.assertFalse(self.row(app)["callable"])
+        self.assertEqual(self.row(app)["key_state"]["state"], "stored_unverified")
 
 
 class _Registry:
