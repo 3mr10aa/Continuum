@@ -453,7 +453,9 @@ slint::slint! {
         in property <[Conv]> convs;
         in property <string> conv-count;
         in-out property <string> conv-query;
-        in-out property <bool> conv-open: true;
+        // The list of conversations starts folded away: the chat opens on the conversation
+        // itself, and the one control in the rail brings the list in and takes it away.
+        in-out property <bool> conv-open: false;
         in property <string> conv-sel;
         // Where the column's own search field is, and what it is searching.
         callback conv_filter(string);
@@ -1139,45 +1141,12 @@ slint::slint! {
                     }
                 }
             }
-            // The way the column folds away, at its foot: one row, the same height as a
-            // conversation, with a mark that says which way it will go.
-            Rectangle {
-                x: 6px; y: parent.height - 36px; width: parent.width - 12px; height: 28px;
-                border-radius: 10px;
-                // Opaque, so the list passes under the foot of the column instead of
-                // showing through the word that folds it away.
-                background: fold.has-hover ? fill-hover : rail;
-                Text {
-                    x: 10px; y: 0; height: 28px; width: parent.width - 34px;
-                    vertical-alignment: center;
-                    text: root.lang == "en" ? "Hide list" : "اخفِ القائمة";
-                    color: ink-muted; font-size: 10.5px;
-                    horizontal-alignment: root.is-rtl ? right : left;
-                }
-                Path {
-                    x: root.is-rtl ? 8px : parent.width - 20px; y: 10px; width: 12px; height: 8px;
-                    viewbox-width: 12; viewbox-height: 8;
-                    stroke: ink-muted; stroke-width: 1.3px; fill: transparent;
-                    commands: root.is-rtl ? "M1 1 L6 6 L11 1" : "M1 1 L6 6 L11 1";
-                }
-                fold := TouchArea { clicked => { root.conv_toggle(); } }
-            }
+            // The row that folded the column away used to live here, at the column's foot.
+            // There is one control for the list now and it is in the rail, so this column
+            // carries nothing of its own that opens or closes it.
         }
-        // With the column folded away there has to be a way back: the same mark, alone in
-        // the same place, and it opens the column again.
-        if root.screen == 0 && !root.conv-open : Rectangle {
-            x: root.hist-x; y: 8px; width: 28px; height: 28px;
-            border-radius: 14px;
-            background: openc.has-hover ? fill-hover : rail;
-            border-width: 1px; border-color: rail-edge;
-            Path {
-                x: 8px; y: 10px; width: 12px; height: 8px;
-                viewbox-width: 12; viewbox-height: 8;
-                stroke: openc.has-hover ? root.ink : root.dim; stroke-width: 1.3px; fill: transparent;
-                commands: "M1 1 L6 6 L11 1";
-            }
-            openc := TouchArea { clicked => { root.conv_toggle(); } }
-        }
+        // The way back to the column is in the rail, drawn after it: one control that opens
+        // the list and closes it, in the same place in both states.
 
         // ---- the rail: the old app's own numbers, not approximations of them.
         // From shell-push src/rail.rs, measured off the approved frame: panel 184 x 519
@@ -1314,6 +1283,25 @@ slint::slint! {
             }
         }
 
+        // ---- the one control for the list, inside the rail ----
+        // It opens the column and closes it, and it stays in the same place in both states.
+        // Drawn after the rail because in this tree z-order is declaration order: declared
+        // before it, the rail's own panel would sit on top of it and eat the press.
+        if root.screen == 0 : Rectangle {
+            x: root.is-rtl ? root.width - 192px + 6px : 162px;
+            y: 14px;
+            width: 24px; height: 24px;
+            border-radius: 12px;
+            background: listc.has-hover ? fill-hover : transparent;
+            Path {
+                x: 6px; y: 8px; width: 12px; height: 8px;
+                viewbox-width: 12; viewbox-height: 8;
+                stroke: listc.has-hover ? root.ink : root.dim; stroke-width: 1.3px; fill: transparent;
+                commands: "M1 1 L6 6 L11 1";
+            }
+            listc := TouchArea { clicked => { root.conv_toggle(); } }
+        }
+
         // ---- the list the pill opens ----
         // Automatic is the first row and not only the word in the pill, and choosing it
         // clears provider, model and base together, so no stale model survives behind it.
@@ -1395,12 +1383,20 @@ slint::slint! {
         // It is on the reading edge, beside the rail, which is where the applications he
         // compares this to put their list, and it folds away to nothing.
         property <length> hist-w: 252px;
+        // The column sits on the edge opposite the rail - the rail is on the reading edge,
+        // so the list opens at the window's left in Arabic and at its right in English - and
+        // its width comes out of the conversation column. Because the column starts folded
+        // away, the chat opens at the full width and opening the list moves nothing but the
+        // chat's own width.
         property <length> hist-span: (root.conv-open && root.screen == 0) ? root.hist-w + 8px : 0px;
         property <length> hist-x: root.is-rtl
-            ? root.width - 8px - 184px - 8px - root.hist-w
-            : 8px + 184px + 8px;
-        property <length> col-x: root.is-rtl ? 24px : 200px + root.hist-span;
-        property <length> col-w: root.width - 176px - 48px - root.hist-span;
+            ? 8px
+            : root.width - 8px - root.hist-w;
+        property <length> col-x: root.is-rtl ? 24px + root.hist-span : 200px;
+        property <length> col-w: root.width - 224px - root.hist-span;
+        // The wall the chat's own controls live on: inside the chat's area, at its left
+        // edge, so nothing sits above the chat and nothing is tucked into a bottom corner.
+        property <length> wall-w: 136px;
         // The transcript's own scroll. Both containers in this toolkit read a written
         // viewport and ignored the write - measured: a real max-y of ~1658 and a viewport-y
         // that stayed 0 after every assignment - so the offset is a property here, written
@@ -1435,9 +1431,11 @@ slint::slint! {
         // This is that control back, in the same pill as the rest of the shell.
         Rectangle {
             visible: root.screen == 0 && !root.menu-open;
-            x: root.is-rtl ? root.col-x + root.col-w - 196px : root.col-x;
-            y: 26px;
-            width: 196px; height: 30px;
+            // On the chat's own left wall, inside its area, one short label - not in a strip
+            // above the chat, and not in a corner at the bottom of the window.
+            x: root.col-x + 4px;
+            y: 78px;
+            width: root.wall-w - 12px; height: 30px;
             border-radius: 15px;
             background: pick-area.has-hover ? fill-hover : control;
             border-width: 1px; border-color: hairline;
@@ -1459,7 +1457,10 @@ slint::slint! {
             pick-area := TouchArea { clicked => { root.pick-open = !root.pick-open; } }
         }
         Rectangle {
-            visible: root.screen == 0 && !root.menu-open;
+            // The engine's state is a Settings concern: it is not drawn on the chat surface
+            // at all. He said it twice, and the long sentence he circled was itself part of
+            // what distracted him from the conversation.
+            visible: false;
             // The pill hugs its own content: the button and the state word sit next to each
             // other with one small gap, and the pill is exactly as wide as the two of them.
             // It used to be a fixed 230 with the word centred in a box twice its size, which
@@ -1511,8 +1512,8 @@ slint::slint! {
         // than a request to a container that may or may not honour it.
         transcript-box := Rectangle {
             visible: root.screen == 0 && !root.menu-open;
-            x: root.col-x; y: 70px;
-            width: root.col-w;
+            x: root.col-x + root.wall-w; y: 70px;
+            width: root.col-w - root.wall-w;
             height: parent.height - 190px;
             clip: true;
             background: transparent;
