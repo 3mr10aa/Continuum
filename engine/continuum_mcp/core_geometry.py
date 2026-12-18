@@ -18,7 +18,6 @@ What it refuses, and why the refusal is the point:
 """
 from __future__ import annotations
 
-import re
 import time
 from pathlib import Path
 
@@ -61,13 +60,13 @@ CLOUD_ONLY = {
 }
 
 
-# The reader's own patterns, mirrored here so "recognised" means the same thing in
-# both places. They are copied rather than imported because they are the program's
-# internals, and a definition of "unknown" must not drift with them silently.
-WALL_LAYER = re.compile(r"wall|جدار|حائط|حوائط|A-WALL|مباني", re.I)
-COL_LAYER = re.compile(r"col|عمود|أعمدة|اعمدة|S-COLS", re.I)
-DOOR_BLK = re.compile(r"door|باب|DR", re.I)
-WIN_BLK = re.compile(r"win|شباك|نافذة|WD", re.I)
+# The reader's own patterns, imported rather than mirrored. They were copied here once, with
+# the note that a copy keeps "unknown" from drifting with the program's internals - but a copy
+# is exactly how the two definitions drift: edit one and "recognised" means two things in the
+# two places the Core page and the MCP tools read. One definition, imported, is the same
+# guarantee without the second place to forget. (`model.py` imports math and re only, so this
+# is not the heavy import the lazy ones below are there to avoid.)
+from .programs.autodesk.tools.model import COL_LAYER, DOOR_BLK, WALL_LAYER, WIN_BLK  # noqa: E402
 
 
 def unknown_elements(entities: list[dict]) -> list[dict]:
