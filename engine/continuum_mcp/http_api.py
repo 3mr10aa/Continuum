@@ -2235,6 +2235,10 @@ class ApiServer:
 
 MAX_ATTACHMENTS = 10
 MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024
+# A drawing attached to a chat is handed to the Core page's reader rather than set aside. The
+# suffixes are the ones that route knows; the rest are refused with its own words.
+DRAWING_KINDS = ("drawing", "dxf", "dwg")
+DRAWING_SUFFIXES = (".dxf", ".dwg", ".ifc", ".dgn")
 
 
 # What a file that was left out says in the reply, keyed on the reason and written in one
@@ -2242,6 +2246,7 @@ MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024
 # rather than a refusal once that route exists, and that becomes a one-line change here.
 SET_ASIDE_SAID = {
     "unsupported_kind": "{name}: the chat cannot read {kind} files, so it was left out",
+    "unreadable_drawing": "{name}: the drawing arrived without usable bytes, so it was left out",
     "unreadable_image": "{name}: the image arrived without usable data, so it was left out",
     "unreadable_text": "{name}: the text file arrived without its text, so it was left out",
     "too_large": "{name}: the files together are over the 8 MB limit, so it was left out",
@@ -2268,9 +2273,12 @@ def _with_attachments(messages: list, attachments: list) -> tuple[list, list]:
                          f"so the message was not sent")
     parts, total, set_aside = [], 0, []
 
-    def put_aside(name: str, kind: str, reason: str, index: int = 0) -> None:
-        said = SET_ASIDE_SAID[reason].format(name=name, kind=kind or "that kind of", index=index)
-        set_aside.append({"name": name, "kind": kind, "reason": reason, "said": said})
+    def put_aside(name: str, kind: str, reason: str, index: int = 0, said: str = "") -> None:
+        # A refusal that already has the engine's own words - the drawing reader's, for one -
+        # keeps them: they name the format and what to do instead.
+        text = said or SET_ASIDE_SAID[reason].format(name=name, kind=kind or "that kind of",
+                                                     index=index)
+        set_aside.append({"name": name, "kind": kind, "reason": reason, "said": text})
 
     for index, item in enumerate(attachments):
         if not isinstance(item, dict):
@@ -2306,6 +2314,46 @@ def _with_attachments(messages: list, attachments: list) -> tuple[list, list]:
                 continue
             total += len(body.encode("utf-8"))
             parts.append({"type": "text", "text": f"[attachment: {name}]\n{body}"})
+        elif kind in DRAWING_KINDS or Path(name).suffix.lower() in DRAWING_SUFFIXES:
+            # A drawing is not a refusal: the Core page's own reader reads it, on a copy in the
+            # engine's temporary directory, and the model goes into the message as text. A file
+            # this build cannot read (.dwg, .ifc, .dgn) comes back with the reader's own reason
+            # rather than a silence.
+            import tempfile
+            raw = item.get("data_b64")
+            if not raw:
+                put_aside(name, kind, "unreadable_drawing")
+                continue
+            try:
+                payload = base64.b64decode(raw, validate=True)
+            except Exception:
+                put_aside(name, kind, "unreadable_drawing")
+                continue
+            if total + len(payload) > MAX_ATTACHMENT_BYTES:
+                put_aside(name, kind, "too_large")
+                continue
+            total += len(payload)
+            suffix = Path(name).suffix.lower() or ".dxf"
+            with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as copy:
+                copy.write(payload)
+                temp = Path(copy.name)
+            try:
+                model = read_drawing(str(temp))
+            except GeometryRefused as refused:
+                put_aside(name, kind, "drawing_refused", said=f"{name}: {refused.message}")
+                continue
+            finally:
+                try:
+                    temp.unlink()
+                except OSError:
+                    pass
+            counts = model.get("counts") or {}
+            issues = len((model.get("verify") or {}).get("issues") or [])
+            parts.append({"type": "text", "text": (
+                f"[drawing: {name}]\n"
+                f"schema={model.get('schema')} units={model.get('units')} "
+                + " ".join(f"{key}={value}" for key, value in counts.items())
+                + f" verify_issues={issues}")})
         else:
             put_aside(name, kind, "unsupported_kind")
     if not parts:
