@@ -1,9 +1,10 @@
 """The guard on the guard: the release step must be able to fail.
 
-A runner that carries its own matcher prints 52 of 52 whatever the product does, so it protects
-nothing. This holds the four outcomes the release step depends on: no matcher is a refusal, a
-stand-in that changes nothing passes, a stand-in that imitates the corruption we shipped fails, and
-the shipped matcher is the one the number comes from.
+A runner that carries its own matcher prints its own number whatever the product does, so it
+protects nothing. This holds the outcomes the release step depends on: no matcher is a refusal, a
+stand-in that changes nothing fails the repaired half, a stand-in that imitates the corruption we
+shipped fails the untouched half, a stand-in that repairs only the three passes both, and the
+shipped matcher is the one the numbers come from.
 """
 from __future__ import annotations
 
@@ -37,21 +38,32 @@ class TheGuardCanFailTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertIn("Refusing to run against a stand-in", result.stderr)
 
-    def test_a_stand_in_that_changes_nothing_passes(self):
+    def test_a_stand_in_that_changes_nothing_now_fails(self):
+        # The half that makes the other half mean something: four cases must come back repaired,
+        # so a matcher that does nothing cannot pass the fixture.
         result = _run("--matcher", "guard_stub_noop:rewrite")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("52/52 unchanged", result.stdout)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("repaired  0/4", result.stdout)
+        self.assertIn("untouched 52/52", result.stdout)
 
-    def test_a_stand_in_that_imitates_the_corruption_fails(self):
+    def test_a_stand_in_that_imitates_the_corruption_fails_on_the_untouched_half(self):
         result = _run("--matcher", "guard_stub_old_matcher:rewrite")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("untouched 42/52", result.stdout)
         self.assertIn("gained Latin letters", result.stdout)
+
+    def test_a_stand_in_that_repairs_only_the_three_passes_both_halves(self):
+        result = _run("--matcher", "guard_stub_repair:rewrite")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("repaired  4/4", result.stdout)
+        self.assertIn("untouched 52/52", result.stdout)
 
     def test_the_shipped_matcher_is_the_one_that_counts(self):
         result = _run("--matcher", "continuum_mcp.terms_correct:apply")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("matcher=continuum_mcp.terms_correct:apply", result.stdout)
-        self.assertIn("52/52 unchanged", result.stdout)
+        self.assertIn("repaired  4/4", result.stdout)
+        self.assertIn("untouched 52/52", result.stdout)
 
 
 if __name__ == "__main__":

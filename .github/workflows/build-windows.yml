@@ -2573,8 +2573,11 @@ jobs:
           "storage frames: the card with the wipe armed and its list open, before and after a real wipe" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: The glossary leaves correct Arabic alone - the shipped matcher, named by import
-        # The ASR lane's fixture: 52 cases, each expected to come back exactly as it went in, because
-        # the glossary must never turn correct Arabic or ordinary Egyptian into Latin.
+        # The ASR lane's fixture, two halves. Fifty-two cases must come back exactly as they went in,
+        # because the glossary must never turn correct Arabic or ordinary Egyptian into Latin. Four
+        # cases must change, taken from Metro's own output on his clip - رفي, أوتووك, m سي بي, and one
+        # sentence where all three are repaired and ريفيت beside them stays as it is. The first half
+        # alone would pass on a matcher that does nothing, so both halves are read.
         # The first runner carried its own stand-in matcher, so it would print 52 of 52 whatever the
         # product did - a check that cannot fail. This runner takes the matcher by name, imports the
         # payload's own module, and exits 2 without running anything if it cannot. The exit code is
@@ -2594,9 +2597,9 @@ jobs:
           $out = & $py (Join-Path $engine 'scripts\run_glossary_guard.py') --matcher $matcher --fixture (Join-Path $engine 'tests\glossary_guard.json') 2>&1 | Out-String
           $code = $LASTEXITCODE
           Write-Host $out
-          $out -split "`n" | Where-Object { $_ -match '^FAIL|^LATIN|unchanged|^matcher=|^ERROR' } | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          $out -split "`n" | Where-Object { $_ -match '^NOREPAIR|^DAMAGE|^LATIN|^repaired|^untouched|^matcher=|^ERROR' } | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           if ($code -eq 2) { throw "the glossary guard could not import the shipped matcher (exit 2) and refused to test a stand-in; the ERROR line is above" }
-          if ($code -ne 0) { throw "the shipped glossary rewrote a line that had to come back unchanged (exit $code); the cases are above" }
+          if ($code -ne 0) { throw "the shipped glossary failed one of the two halves - a form it should repair, or a line that had to come back untouched (exit $code); the cases are above" }
 
       - name: The pill's Start works from the installed app, without the shortcut
         # The pill's Start looked for Continuum.exe, which no install has ever carried, so the

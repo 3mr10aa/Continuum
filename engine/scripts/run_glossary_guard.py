@@ -52,18 +52,31 @@ def main():
               file=sys.stderr)
 
     fx = json.load(open(args.fixture, encoding="utf-8"))
-    changed = latin = 0
+    untouched_ok = untouched_bad = repaired_ok = repaired_bad = 0
     for c in fx["cases"]:
         got = matcher(c["input"])
-        if got != c["expected"]:
-            changed += 1
-            print(f"FAIL {c['id']}\n  in : {c['input']}\n  got: {got}\n  exp: {c['expected']}")
-        if len(re.findall(r"[A-Za-z]", got)) > len(re.findall(r"[A-Za-z]", c["input"])):
-            latin += 1
-            print(f"LATIN {c['id']}: output gained Latin letters\n  in : {c['input']}\n  got: {got}")
-    n = len(fx["cases"])
+        direction = c.get("direction", "untouched")
+        if direction == "repaired":
+            if got == c["expected"]:
+                repaired_ok += 1
+            else:
+                repaired_bad += 1
+                print(f"NOREPAIR {c['id']} ({c.get('source_clip','')})\n  in : {c['input']}\n"
+                      f"  got: {got}\n  exp: {c['expected']}")
+        else:
+            bad = got != c["expected"]
+            gained = len(re.findall(r"[A-Za-z]", got)) > len(re.findall(r"[A-Za-z]", c["input"]))
+            if bad:
+                print(f"DAMAGE {c['id']}\n  in : {c['input']}\n  got: {got}\n  exp: {c['expected']}")
+            if gained:
+                print(f"LATIN {c['id']}: output gained Latin letters\n  in : {c['input']}\n  got: {got}")
+            if bad or gained:
+                untouched_bad += 1
+            else:
+                untouched_ok += 1
     print(f"matcher={args.matcher}")
-    print(f"{n - changed}/{n} unchanged, {changed} modified, {latin} gained Latin letters")
-    sys.exit(1 if (changed or latin) else 0)
+    print(f"repaired  {repaired_ok}/{repaired_ok + repaired_bad}")
+    print(f"untouched {untouched_ok}/{untouched_ok + untouched_bad}")
+    sys.exit(1 if (repaired_bad or untouched_bad) else 0)
 
 main()
