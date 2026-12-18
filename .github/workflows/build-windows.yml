@@ -276,10 +276,19 @@ jobs:
           # This build carries two interfaces, and they are one product: a second crate with
           # a different number would ship an exe whose version resource disagrees with the
           # installer, the window and the feed.
+          # Each file is read on its own line and named in the failure. The first cut of this
+          # guard read shell-slint/Cargo.toml twice and compared it with itself, so it could
+          # never fail while shell/Cargo.toml sat at 0.4.0.
           $slintCargo = Get-Content 'shell-slint/Cargo.toml' -Raw
           $sv = [regex]::Match($slintCargo, '(?ms)^\[package\].*?^version\s*=\s*"([^"]+)"')
           if (-not $sv.Success) { throw "shell-slint/Cargo.toml has no [package] version" }
-          if ($sv.Groups[1].Value -ne $ver) { throw "the two interfaces carry different versions: shell=$ver shell-slint=$($sv.Groups[1].Value)" }
+          $shellCargo = Get-Content 'shell/Cargo.toml' -Raw
+          $hv = [regex]::Match($shellCargo, '(?ms)^\[package\].*?^version\s*=\s*"([^"]+)"')
+          if (-not $hv.Success) { throw "shell/Cargo.toml has no [package] version" }
+          $shellVer = $hv.Groups[1].Value
+          if ($sv.Groups[1].Value -ne $ver) { throw "the two interfaces carry different versions: shell-slint/Cargo.toml=$($sv.Groups[1].Value) shell-slint build target=$ver" }
+          if ($shellVer -ne $ver) { throw "shell/Cargo.toml carries $shellVer and engine/version.txt carries $ver; one product carries one version" }
+          Write-Host "versions agree: shell/Cargo.toml $shellVer, shell-slint/Cargo.toml $($sv.Groups[1].Value), engine/version.txt $ver"
           $sbin = [regex]::Match($slintCargo, '(?ms)^\[package\].*?^name\s*=\s*"([^"]+)"').Groups[1].Value
           "CONTINUUM_SLINT_BIN=$sbin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
@@ -2872,7 +2881,7 @@ jobs:
           $tag = "v$env:CONTINUUM_VERSION"
           gh release view $tag 2>$null | Out-Null
           if ($LASTEXITCODE -eq 0) {
-            throw "release $tag already exists. Nothing was replaced: a published installer is not overwritten. Bump the version in shell/Cargo.toml and run again."
+            throw "release $tag already exists. Nothing was replaced: a published installer is not overwritten. Bump the version in shell-slint/Cargo.toml and engine/version.txt (shell/Cargo.toml follows them) and run again."
           }
           $notes = @(
             "Continuum $env:CONTINUUM_VERSION for Windows x64.",
