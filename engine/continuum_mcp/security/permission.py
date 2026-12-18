@@ -7,6 +7,7 @@ record, so there is not a second gate beside it.
 """
 from __future__ import annotations
 import json, time
+import unicodedata
 from pathlib import Path
 from typing import NamedTuple
 
@@ -30,7 +31,10 @@ class PermissionDenied(RuntimeError): pass
 # The words the setting is about. His own messages carry these, and they are the reason a phrase
 # counts as a request at all: a sentence about something else must not be read as one.
 # Stems are written after normalisation (final alef-hamza becomes a plain alef, ى becomes ي).
-_AUTOMATION_STEMS = ("اوتومات", "تلقاي", "automatic")
+# "الأتمتة" is the word the review used for the setting itself, and it was not understood: the
+# route answered "that sentence is not a revoke the engine recognises" to "أوقف الأتمتة". The
+# stem is written after normalisation (final alef-hamza becomes a plain alef).
+_AUTOMATION_STEMS = ("اوتومات", "تلقاي", "automatic", "اتمت")
 _AUTOMATION_TOKENS = ("auto", "automatically", "automatic")
 _APPROVAL_STEMS = ("موافق", "approval")
 # Whole words. "شغل" is left out on purpose: it is his ordinary word for work.
@@ -55,16 +59,27 @@ QUESTION = ("مش متأكد تحبها أوتوماتيك للمشروع كله
 
 
 class AutomationAsk(NamedTuple):
-    """What his words meant, or the question to ask when they did not say."""
+    """What his words meant, or the question to ask when they did not say.
+
+    `chat_id` is the scope the sentence resolved to; `names_chat` says the sentence itself named
+    one chat. The two are not the same fact: without a chat to resolve against, a sentence that
+    names a chat resolved to no scope at all, and a caller that only looked at `chat_id` read it
+    as the project. That is how "for this chat" became a project-wide setting.
+    """
     understood: bool
     phrase: str
     automatic: bool = False
     chat_id: str | None = None
     question: str = ""
+    names_chat: bool = False
 
 
 def _normalise(text: str) -> str:
-    text = (text or "").lower().replace("\u0640", "")
+    # A combining mark is part of the word it sits on. The filter below turns anything that is
+    # not alphanumeric into a space, and a shadda is not alphanumeric: "فعّل" became "فع ل" and
+    # the token the vocabulary holds ("فعل") was never there. Marks are dropped, not split.
+    text = "".join(ch for ch in (text or "") if not unicodedata.combining(ch))
+    text = text.lower().replace("\u0640", "")
     for a, b in (("\u0623", "\u0627"), ("\u0625", "\u0627"), ("\u0622", "\u0627"),
                  ("\u0671", "\u0627"), ("\u0649", "\u064a"), ("\u0626", "\u064a"),
                  ("\u0624", "\u0648")):
@@ -113,7 +128,8 @@ def read_automation_words(text: str, *, chat_id: str | None = None) -> Automatio
     names_chat = any(stem in normalised for stem in _CHAT_STEMS)
 
     def ask() -> AutomationAsk:
-        return AutomationAsk(understood=False, phrase=phrase, chat_id=chat_id, question=QUESTION)
+        return AutomationAsk(understood=False, phrase=phrase, chat_id=chat_id, question=QUESTION,
+                             names_chat=names_chat)
 
     if names_project and names_chat:
         return ask()
@@ -125,13 +141,16 @@ def read_automation_words(text: str, *, chat_id: str | None = None) -> Automatio
 
     scope = None if names_project else chat_id
     if sets:
-        return AutomationAsk(understood=True, phrase=phrase, automatic=True, chat_id=scope)
+        return AutomationAsk(understood=True, phrase=phrase, automatic=True, chat_id=scope,
+                             names_chat=names_chat)
     if clears or negated:
-        return AutomationAsk(understood=True, phrase=phrase, automatic=False, chat_id=scope)
+        return AutomationAsk(understood=True, phrase=phrase, automatic=False, chat_id=scope,
+                             names_chat=names_chat)
     if any(stem in normalised for stem in _APPROVAL_STEMS) and any(stem in normalised for stem in _AUTOMATION_STEMS):
         # "الموافقه تلقائي": he is naming the state he wants, and nothing points the other way.
         # A bare "اوتوماتيك" is not this: that one asks.
-        return AutomationAsk(understood=True, phrase=phrase, automatic=True, chat_id=scope)
+        return AutomationAsk(understood=True, phrase=phrase, automatic=True, chat_id=scope,
+                             names_chat=names_chat)
     return ask()
 
 

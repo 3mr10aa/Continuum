@@ -1354,7 +1354,7 @@ class ApiServer:
                     # could grant was unusable from the interface the person is
                     # actually looking at, so the person's own sentence gets a route.
                     body = self._body() or {}
-                    extra = sorted(set(body) - {"words"})
+                    extra = sorted(set(body) - {"words", "chat_id"})
                     if extra:
                         # A scope name, a boolean or a flag is the interface speaking,
                         # not the person, and this route refuses to read it as consent.
@@ -1375,12 +1375,23 @@ class ApiServer:
                         # being told what to say, not shown a broken server.
                         return self._fail(403, "approval_required",
                                           str(exc).replace("ApprovalRequired: ", ""))
-                    ask = read_automation_words(words)
+                    # The chat the sentence was typed in is context, not a permission flag: it is
+                    # what "for this chat" resolves against. Without it a sentence naming one chat
+                    # resolved to no scope at all, and this route wrote the project-wide grant.
+                    ask = read_automation_words(words, chat_id=(body.get("chat_id") or None))
                     if ask is None or not ask.understood or not ask.automatic:
                         return self._fail(403, "not_a_grant",
                                           (ask.question if ask is not None and not ask.understood else
                                            "That sentence is not a grant the engine recognises. "
                                            "Nothing was granted."))
+                    if ask.names_chat or ask.chat_id is not None:
+                        # One scope, said out loud: this route grants the project-wide model-call
+                        # scope, and a sentence about a single chat cannot widen into it. The chat
+                        # has its own record, written by the settings surface.
+                        return self._fail(403, "one_chat_only",
+                                          "That sentence is about one chat. This route sets the "
+                                          "project-wide model-call grant, so nothing was granted: "
+                                          "set the chat's own automation in Settings.")
                     record = app.permissions.grant("automation.model_call", user_words=words)
                     app.run_log.append({"event": "permission_granted",
                                         "scope": "automation.model_call", "surface": "http",
@@ -1392,7 +1403,7 @@ class ApiServer:
                     # the same shape as grant and no stricter a lock: his own sentence,
                     # read by the engine, logged with the words and the time.
                     body = self._body() or {}
-                    extra = sorted(set(body) - {"words"})
+                    extra = sorted(set(body) - {"words", "chat_id"})
                     if extra:
                         return self._fail(400, "bad_request",
                                           "This route takes the person's own sentence in 'words' and "
@@ -1402,11 +1413,17 @@ class ApiServer:
                     if not words:
                         return self._fail(400, "bad_request",
                                           "Nothing to read: send the person's own sentence in 'words'.")
-                    ask = read_automation_words(words)
+                    ask = read_automation_words(words, chat_id=(body.get("chat_id") or None))
                     if ask is None or not ask.understood or ask.automatic:
                         return self._fail(403, "not_a_grant",
                                           "That sentence is not a revoke the engine recognises. "
                                           "Nothing was revoked.")
+                    if ask.names_chat or ask.chat_id is not None:
+                        # "stop it in this chat" must not take the project-wide grant with it.
+                        return self._fail(403, "one_chat_only",
+                                          "That sentence is about one chat. This route revokes the "
+                                          "project-wide model-call grant, so nothing was revoked: "
+                                          "set the chat's own automation in Settings.")
                     removed = app.permissions.revoke("automation.model_call")
                     app.run_log.append({"event": "permission_revoked",
                                         "scope": "automation.model_call", "surface": "http",
