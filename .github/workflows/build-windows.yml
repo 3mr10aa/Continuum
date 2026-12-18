@@ -2995,11 +2995,50 @@ jobs:
           $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
           $rel = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/tags/$tag"
           if (-not $rel.prerelease) { throw "release $tag is already promoted" }
-          $body = @{ prerelease = $false } | ConvertTo-Json
+          # make_latest is part of the patch, not a detail: a release created as a prerelease is
+          # not the repository's "latest" by default, and flipping the flag alone can leave the
+          # latest pointer on the previous stable - which is the URL a person and the fallback
+          # path both read.
+          $body = @{ prerelease = $false; make_latest = 'true' } | ConvertTo-Json
           Invoke-RestMethod -Method Patch -Headers $headers -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/$($rel.id)" -Body $body -ContentType 'application/json' | Out-Null
           $after = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/tags/$tag"
           if ($after.prerelease) { throw "release $tag is still a prerelease after the patch" }
-          $line = "promoted: $tag is now a stable release, after the update path was proved against its own feed"
+
+          # The flag is a smaller claim than the one this step makes. What it has to prove is
+          # that a stable install will now be offered this build: the repository's latest release
+          # is this tag, and the feed a stable copy polls declares this version, this size and
+          # this hash. Everything below is that, checked rather than assumed.
+          $latestTag = ''
+          for ($i = 0; $i -lt 30; $i++) {
+            try {
+              $latest = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/latest"
+              $latestTag = $latest.tag_name
+            } catch { $latestTag = '' }
+            if ($latestTag -eq $tag) { break }
+            Start-Sleep -Seconds 4
+          }
+          if ($latestTag -ne $tag) { throw "the repository's latest release is $latestTag, not $tag, after the promotion" }
+
+          $exe = Join-Path 'out' "Continuum-Setup-$env:CONTINUUM_VERSION.exe"
+          if (-not (Test-Path $exe)) { throw "no built installer at $exe to compare the feed against" }
+          $wantSha = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          $wantSize = (Get-Item $exe).Length
+          $feedUrl = "https://github.com/$env:GITHUB_REPOSITORY/releases/latest/download/latest.json"
+          $feed = $null
+          for ($i = 0; $i -lt 30; $i++) {
+            try {
+              $feed = Invoke-RestMethod -Uri $feedUrl -TimeoutSec 30 -Headers @{ 'User-Agent' = 'continuum-promote' }
+            } catch { $feed = $null }
+            if ($feed -and $feed.version -eq $env:CONTINUUM_VERSION) { break }
+            Start-Sleep -Seconds 4
+          }
+          if (-not $feed) { throw "the stable feed at $feedUrl did not answer after the promotion" }
+          $win = $feed.platforms.'windows-x86_64'
+          if ($feed.version -ne $env:CONTINUUM_VERSION) { throw "the stable feed declares $($feed.version), not $env:CONTINUUM_VERSION" }
+          if (-not $win) { throw "the stable feed carries no windows-x86_64 entry" }
+          if ($win.sha256 -ne $wantSha) { throw "the stable feed's sha256 is $($win.sha256), and the built installer's is $wantSha" }
+          if ([int64]$win.size -ne $wantSize) { throw "the stable feed's size is $($win.size), and the built installer's is $wantSize" }
+          $line = "promoted: $tag is the repository's latest release, and the stable feed declares $($feed.version) with the built installer's own sha256 and size ($wantSize bytes)"
           Write-Host $line
           $line | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
