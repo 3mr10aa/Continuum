@@ -602,8 +602,7 @@ class ApiApp:
         # evidence that the provider answers, and a count of them is a count of predictions.
         # A run-log row counts as an answered call only when the caller recorded that a completion
         # came back. A 200 that carried a block page is a 200, not an answer.
-        answered = {row.get("provider") for row in self.run_log.read(limit=10000)
-                    if row.get("event") == "model_call" and row.get("answered") is True}
+        answered = self.run_log.answered_providers()
         out = []
         for p in self.providers:
             row = dict(p)
@@ -669,8 +668,7 @@ class ApiApp:
             return None
         status = runtime.status()
         if answered is None:
-            answered = {row.get("provider") for row in self.run_log.read(limit=10000)
-                        if row.get("event") == "model_call" and row.get("answered") is True}
+            answered = self.run_log.answered_providers()
         ready = status.get("state") == "ready"
         return {
             "id": LOCAL_PROVIDER_ID, "name": LOCAL_PROVIDER_NAME, "homepage": "", "key_url": None,
