@@ -1110,7 +1110,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $py = 'package/py/python.exe'
-          $said = & $py 'engine/scripts/check-runtime-imports.py' --root 'package' --packages $env:CONTINUUM_PKGS --optional 'engine/optional-runtime-imports.txt' 2>&1
+          $said = & $py 'engine/scripts/check-runtime-imports.py' --root 'package' --packages $env:CONTINUUM_PKGS --optional 'engine/optional-runtime-imports.txt' --tools 2>&1
           $code = $LASTEXITCODE
           $lines = @($said | ForEach-Object { "$_" })
           $lines | ForEach-Object { Write-Host $_ }

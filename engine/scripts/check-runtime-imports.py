@@ -15,9 +15,12 @@ from __future__ import annotations
 
 import argparse
 import ast
+import importlib
 import importlib.util
+import inspect
 import pathlib
 import sys
+import textwrap
 
 
 class _Imports(ast.NodeVisitor):
@@ -65,14 +68,52 @@ def read_optional(path: pathlib.Path) -> dict[str, str]:
     return optional
 
 
+ROOT_HINT = pathlib.Path(".")
+
+
+def tool_imports() -> tuple[int, dict[str, set[str]]]:
+    """Every import inside a registered tool's own body, with the tool that needs it.
+
+    This is where the dead ones hide: the import is lazy, inside the call, so the module
+    imports fine and the tool only fails when a person uses it. A build can be green, CHECK 2
+    can be green, and the tool can be unable to work at all.
+    """
+    # The payload's own root, so this works the same in a checkout as in the payload.
+    if str(ROOT_HINT) not in sys.path:
+        sys.path.insert(0, str(ROOT_HINT))
+    from continuum_mcp import server as engine_server
+
+    registry = engine_server.tool_registry()
+    tools = registry._tool_manager.list_tools()
+    needed: dict[str, set[str]] = {}
+    for tool in tools:
+        fn = getattr(tool, "fn", None) or getattr(tool, "func", None)
+        if fn is None:
+            continue
+        name = getattr(tool, "name", None) or getattr(fn, "__name__", "?")
+        try:
+            source = textwrap.dedent(inspect.getsource(fn))
+        except (OSError, TypeError):
+            continue
+        found = _Imports()
+        found.visit(ast.parse(source))
+        for module in found.names:
+            needed.setdefault(module, set()).add(name)
+    return len(tools), needed
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="check-runtime-imports")
     parser.add_argument("--root", required=True, help="the payload folder that holds the packages")
     parser.add_argument("--packages", required=True, help="comma-separated package folder names")
     parser.add_argument("--optional", required=True, help="the one file that names optional dependencies")
+    parser.add_argument("--tools", action="store_true",
+                        help="also import every module a registered tool's own body needs")
     args = parser.parse_args(argv)
 
     root = pathlib.Path(args.root)
+    global ROOT_HINT
+    ROOT_HINT = root.resolve()
     packages = [p.strip() for p in args.packages.split(",") if p.strip()]
     optional = read_optional(pathlib.Path(args.optional))
     stdlib = set(sys.stdlib_module_names)
@@ -123,6 +164,29 @@ def main(argv: list[str] | None = None) -> int:
             print(f"OPTIONAL {name}: listed as optional, but the payload carries it - drop the line")
 
     hard = {name: where for name, where in missing.items() if name not in optional}
+
+    # The registered tools, by what their own bodies import. A lazy import is invisible to the
+    # module-level walk above only in the sense that nothing exercises it; here it is imported
+    # for real, in this interpreter, which is the payload's.
+    if args.tools:
+        try:
+            count, needed = tool_imports()
+        except Exception as exc:  # noqa: BLE001 - the registry not loading is itself the failure
+            print(f"the tool registry could not be built: {type(exc).__name__}: {exc}")
+            return 1
+        print(f"the payload registers {count} tools; checking what each one's own body imports")
+        for name in sorted(needed):
+            if name in stdlib or name in own or name in optional:
+                continue
+            if importlib.util.find_spec(name) is None:
+                hard.setdefault(name, set()).update(needed[name])
+                continue
+            try:
+                importlib.import_module(name)
+            except Exception as exc:  # noqa: BLE001 - a module that will not import is the finding
+                hard.setdefault(name, set()).update(needed[name])
+                print(f"  {name}: will not import - {type(exc).__name__}: {exc}")
+
     if hard:
         print("the payload imports something it does not carry:")
         for name in sorted(hard):

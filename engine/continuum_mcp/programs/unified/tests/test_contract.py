@@ -241,10 +241,13 @@ class PdfPageObjects(unittest.TestCase):
     """A PDF has no entity types, so the ledger counts the page's own objects instead."""
 
     def setUp(self):
+        # This build ships pdfplumber: the PDF route is one of the tools it offers, so a missing
+        # library is a broken build and not a reason to skip. A skip here certified nothing and
+        # let a payload ship that could not read a PDF at all.
         try:
             import pdfplumber  # noqa: F401
-        except ImportError:
-            self.skipTest("pdfplumber is not installed")
+        except ImportError as exc:
+            self.fail(f"pdfplumber does not import, and this build ships it: {exc}")
 
     def test_the_page_objects_are_counted_and_read(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -269,10 +272,13 @@ class PdfPageObjects(unittest.TestCase):
 
 class PdfAllPages(unittest.TestCase):
     def setUp(self):
+        # This build ships pdfplumber: the PDF route is one of the tools it offers, so a missing
+        # library is a broken build and not a reason to skip. A skip here certified nothing and
+        # let a payload ship that could not read a PDF at all.
         try:
             import pdfplumber  # noqa: F401
-        except ImportError:
-            self.skipTest("pdfplumber is not installed")
+        except ImportError as exc:
+            self.fail(f"pdfplumber does not import, and this build ships it: {exc}")
 
     def test_every_page_is_read_when_asked_for(self):
         read_pdf = importlib.import_module(f"{PKG}.pdf_reader").read_pdf

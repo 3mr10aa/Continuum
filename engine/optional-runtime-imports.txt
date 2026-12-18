@@ -10,4 +10,3 @@ lancedb              an alternative vector store, imported only when that store 
 torch                the CLIP vision backend, imported only when that backend is chosen ("Install the 'vision' extra")
 transformers         the CLIP vision backend, imported only when that backend is chosen ("Install the 'vision' extra")
 sentence_transformers  the local embedding backend, imported only when that backend is chosen
-ddgs                 the keyless web search backend, imported only when a keyless search is asked for

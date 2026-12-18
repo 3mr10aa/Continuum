@@ -2,10 +2,12 @@
 # The engine's runtime closure, pinned to the exact versions this build was verified on
 # (d3e964fa: 321 passed + 1 skipped in both orders, and the real arena run).
 #
-# Three distributions are compiled; each needs a cp312 win_amd64 wheel and each has one:
+# Several distributions are compiled; each needs a cp312 (or abi3) win_amd64 wheel, and
+# `--only-binary=:all:` below makes a missing one fail by name instead of building from source:
 #   pydantic-core  (pydantic's Rust core)
 #   rpds-py        (jsonschema's Rust persistent data structures)
 #   regex          (pydantic's pattern engine)
+#   pillow, pypdfium2, cryptography, cffi, primp  (added with the document and search tools)
 # The other 42 are pure Python (py3-none-any).
 #
 # Do not loosen mcp: PyPI now resolves a bare `mcp` to 2.3.0, and this build was tested on 1.30.0.
@@ -81,3 +83,20 @@ pyjwt==2.15.1 ; sys_platform == "win32"
 pypdf==6.21.4
 python-docx==1.2.0
 lxml==6.2.1          # compiled: cp312-cp312-win_amd64 wheel required
+
+# The unified program's document inputs and web_search's only backend. Both are tools this build
+# offers, and a frozen payload can never satisfy an "Install the '...' extra" sentence, so the
+# libraries ship rather than the refusal. pdfplumber reads a PDF's pages, on pdfminer.six, with
+# pypdfium2 to render a page and Pillow for its images and for knowledge's image ingestion;
+# cryptography is pdfminer's for an encrypted file. ddgs is web_search's backend and primp is the
+# HTTP client it uses.
+pdfplumber==0.11.11
+pdfminer.six==20260107
+pypdfium2==5.15.2
+pillow==13.0.0
+cryptography==51.0.1
+cffi==2.1.1
+pycparser==3.12
+charset-normalizer==3.5.3
+ddgs==9.16.1
+primp==2.0.2
