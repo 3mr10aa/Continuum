@@ -87,7 +87,18 @@ def main() -> int:
         text = body.get("text") or ""
         print(f"TRANSCRIPT ({time.time() - started:.1f}s): {text!r}")
         print(f"MODEL {body.get('model')} BACKEND {body.get('backend')} LANG {body.get('language')}")
-        ok = expected.lower() in text.lower()
+        # Words, not punctuation. The recogniser punctuates differently once it is given an
+        # initial prompt - 0.4.10 came back with "ask, not, what your country can do for you" -
+        # and a check that fails on a comma is checking the decoder's style rather than whether
+        # it heard the words. The words are the thing the clip is for.
+        def words(value: str) -> list[str]:
+            return re.findall(r"[a-z0-9']+", value.lower())
+
+        haystack, needle = " ".join(words(text)), " ".join(words(expected))
+        ok = needle in haystack
+        if not ok:
+            print(f"  words heard: {haystack!r}")
+            print(f"  words wanted: {needle!r}")
         print("VOICE OK" if ok else f"VOICE FAIL: expected {expected!r} in the transcript")
         return 0 if ok else 1
     finally:
