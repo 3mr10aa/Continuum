@@ -13,6 +13,8 @@ jobs:
   timings:
     runs-on: windows-latest
     timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - name: The runner and the clip
         shell: pwsh
