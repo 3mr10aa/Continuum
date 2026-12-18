@@ -747,6 +747,10 @@ jobs:
           $exe = Join-Path $app 'shell\continuum-ui.exe'
           # The list the card offers before the press: it has to name the files that are about to
           # go, or "names exactly what it deletes" is a claim about a list nobody has seen.
+          # The list run must not wipe: PROTO_WIPE is set for the run below it, and leaving it
+          # set here made the first process print the plan and then perform the wipe, so the
+          # second process found an empty folder and reported that it removed nothing.
+          Remove-Item Env:PROTO_WIPE -ErrorAction SilentlyContinue
           $env:PROTO_WIPE_LIST = '1'
           $plan = (& $exe 2>&1 | Out-String)
           Remove-Item Env:PROTO_WIPE_LIST -ErrorAction SilentlyContinue
@@ -758,6 +762,7 @@ jobs:
               throw "the list offered before the press does not name ${named}: $plan"
             }
           }
+          $env:PROTO_WIPE = '1'
           $out = (& $exe 2>&1 | Out-String)
           $code = $LASTEXITCODE
           Write-Host "--- full wipe (exit $code) ---"
