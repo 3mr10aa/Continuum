@@ -270,6 +270,17 @@ class PdfPageObjects(unittest.TestCase):
         self.assertTrue(all(row["handled"] for row in rows.values()), rows)
 
 
+class ArabicText(unittest.TestCase):
+    """A PDF writes Arabic in visual order; the reader hands back what a person reads."""
+
+    def test_visual_order_becomes_logical_order(self):
+        to_logical = importlib.import_module(f"{PKG}.pdf_reader").to_logical
+        self.assertEqual(to_logical("يئاهنلا فقوملا"), "الموقف النهائي")
+        self.assertEqual(to_logical("AMR يئاهنلا"), "النهائي AMR")  # the Latin run keeps its order
+        self.assertEqual(to_logical("WALL 1200"), "WALL 1200")  # nothing to reorder
+        self.assertEqual(to_logical(""), "")
+
+
 class PdfAllPages(unittest.TestCase):
     def setUp(self):
         # This build ships pdfplumber: the PDF route is one of the tools it offers, so a missing
@@ -380,6 +391,82 @@ class IfcIn(unittest.TestCase):
             written = load_document(root / "again" / "project-model.json")
         self.assertEqual(result["ledger"]["derivation"]["lost"], 0)
         self.assertEqual(len(written["elements"]), len(from_ifc["elements"]))
+
+
+def ifc_with_other_representations(path, base):
+    """A copy of `base` where four products carry a different kind of solid."""
+    import ifcopenshell
+    model = ifcopenshell.open(str(base))
+    walls = model.by_type("IfcWall")
+    columns = model.by_type("IfcColumn")
+    ducts = model.by_type("IfcDuctSegment")
+    pipes = model.by_type("IfcPipeSegment")
+
+    def items_of(product):
+        return product.Representation.Representations[0]
+
+    def points(p):
+        return [model.createIfcCartesianPoint((float(p[0]), float(p[1]), float(p[2]))) for p in p]
+
+    wall_item = items_of(walls[0]).Items[0]
+    items_of(walls[0]).Items = [model.createIfcBooleanClippingResult("DIFFERENCE", wall_item, wall_item)]
+
+    corners = [(0.0, 0.0), (300.0, 0.0), (300.0, 300.0), (0.0, 300.0)]
+    loops = []
+    for z in (0.0, 3000.0):
+        loops.append(model.createIfcPolyLoop(Polygon=points([(x, y, z) for x, y in corners])))
+    faces = [model.createIfcFace(Bounds=[model.createIfcFaceOuterBound(Bound=loop, Orientation=True)])
+             for loop in loops]
+    items_of(columns[0]).Items = [model.createIfcFacetedBrep(Outer=model.createIfcClosedShell(CfsFaces=faces))]
+
+    source_rep = items_of(beams[0]) if (beams := model.by_type("IfcBeam")) else items_of(ducts[1])
+    mapping = model.createIfcRepresentationMap(
+        MappingOrigin=model.createIfcAxis2Placement3D(Location=model.createIfcCartesianPoint((0.0, 0.0, 0.0))),
+        MappedRepresentation=source_rep)
+    items_of(ducts[0]).Items = [model.createIfcMappedItem(
+        MappingSource=mapping,
+        MappingTarget=model.createIfcCartesianTransformationOperator3D(
+            Axis1=None, Axis2=None, LocalOrigin=model.createIfcCartesianPoint((500.0, 0.0, 0.0)),
+            Scale=None, Axis3=None))]
+
+    centreline = model.createIfcPolyline(Points=points([(0, 0, 0), (0, 6000, 0)]))
+    items_of(pipes[0]).Items = [model.createIfcSweptDiskSolid(Directrix=centreline, Radius=50.0,
+                                                             InnerRadius=None, StartParam=None, EndParam=None)]
+    model.write(str(path))
+    return Path(path)
+
+
+class IfcRepresentations(unittest.TestCase):
+    """A real IFC carries more than extruded solids; each kind is read or named."""
+
+    def setUp(self):
+        try:
+            import ifcopenshell  # noqa: F401
+        except ImportError:
+            self.skipTest("ifcopenshell is not installed")
+
+    def test_each_kind_is_read_or_named(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_sample.main(root / "sample")
+            document = build_document(load_project(root / "sample" / "project.json"), STAMP)
+            export_all(document, root / "out")
+            mixed = ifc_with_other_representations(root / "mixed.ifc", root / "out" / "model.ifc")
+            project = json.loads((root / "sample" / "project.json").read_text(encoding="utf-8"))
+            project["drawings"] = [{"id": "ifc-01", "file": "../mixed.ifc", "discipline": "arch", "level": "L01"}]
+            (root / "sample" / "p3.json").write_text(json.dumps(project), encoding="utf-8")
+            built = build_document(load_project(root / "sample" / "p3.json"), STAMP)
+        methods = {o["props"].get("geometry"): 0 for o in built["objects"]}
+        self.assertTrue(built["objects"])
+        kinds = {o["props"].get("representation") for o in built["objects"]}
+        self.assertIn("IfcBooleanClippingResult", kinds)
+        self.assertIn("IfcFacetedBrep", kinds)
+        self.assertIn("IfcMappedItem", kinds)
+        self.assertIn("IfcSweptDiskSolid", kinds)
+        # every product still became an element with a plan outline
+        self.assertEqual(len(built["elements"]), len(built["objects"]))
+        footprint_methods = {e["inferred"][-1]["why"] if e["inferred"] else "" for e in built["elements"]}
+        self.assertTrue(any("bounding box" in why for why in footprint_methods), footprint_methods)
 
 
 class OneEditMovesEveryOutput(unittest.TestCase):

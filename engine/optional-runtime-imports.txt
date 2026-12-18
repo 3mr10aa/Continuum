@@ -10,4 +10,4 @@ lancedb              an alternative vector store, imported only when that store 
 torch                the CLIP vision backend, imported only when that backend is chosen ("Install the 'vision' extra")
 transformers         the CLIP vision backend, imported only when that backend is chosen ("Install the 'vision' extra")
 sentence_transformers  the local embedding backend, imported only when that backend is chosen
-keyring              the alternative token-store adapter (security/token_store.py) fails closed without it; the app's own key store is DPAPI-backed and does not use it
+keyring              not reachable from any registered tool: only security/token_store.py needs it, nothing in the app imports that adapter, and it fails closed rather than falling back to plaintext

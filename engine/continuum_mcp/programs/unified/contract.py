@@ -411,7 +411,11 @@ def _ifc_objects_and_elements(ifc_products, objects, decisions, elements_out, ge
                                      if footprint else None),
                             "created_at": generated_at, "modified_at": generated_at, "deleted_at": None,
                             "geom": geom, "props": {"handle": product["guid"], "name": product["name"],
-                                                    "src_layer": "*", "storey": product.get("storey")}})
+                                                    "src_layer": "*", "storey": product.get("storey"),
+                                                    "representation": product.get("representation"),
+                                                    "geometry": product.get("method"),
+                                                    **({"defeated": product["defeated"]}
+                                                       if product.get("defeated") else {})}})
             if not footprint:
                 continue
             z0, z1 = product.get("z0", 0.0), product.get("z1", 0.0)
@@ -434,7 +438,10 @@ def _ifc_objects_and_elements(ifc_products, objects, decisions, elements_out, ge
                                  "source": {"drawing": drawing["id"], "layer": "*", "handle": product["guid"],
                                             "handles": [product["guid"]], "rule": "by-name:IFC entity type"},
                                  "assumed": [], "inferred": [{"fact": "category",
-                                                              "why": f"the IFC entity type is {product['type']}"}],
+                                                              "why": f"the IFC entity type is {product['type']}"}]
+                                 + ([{"fact": "footprint", "why": "the plan outline is the "
+                                      + product["method"]}] if "bounding box" in (product.get("method") or "")
+                                    or "swept disk" in (product.get("method") or "") else []),
                                  "props": props, "object_ids": [object_id], "layer": layer})
 
 

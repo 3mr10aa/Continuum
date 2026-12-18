@@ -14,7 +14,27 @@ silently one sheet.
 from __future__ import annotations
 
 import hashlib
+import re
 from pathlib import Path
+
+#: Arabic, Hebrew and their presentation forms: a PDF writes these in visual order.
+RTL = re.compile(r"[\u0590-\u05FF\u0600-\u06FF\u0750-\u077F\uFB1D-\uFDFF\uFE70-\uFEFF]")
+#: A run of Latin letters, digits and their punctuation, which keeps its own order.
+LTR_RUN = re.compile(r"[A-Za-z0-9][A-Za-z0-9.,:;/%+\-]*")
+
+
+def to_logical(text: str) -> str:
+    """A PDF's visual order -> the logical order a person reads.
+
+    Reverse the string, then put every Latin or numeric run back the right way round. Pure
+    Arabic comes out correct because reversing it is exactly the reordering it needs; a mixed
+    string keeps its numbers and Latin words in order. Punctuation that mirrors - brackets,
+    angle quotes - is not mirrored yet, and a right-to-left string inside a left-to-right
+    paragraph needs the full Unicode bidi algorithm, which this is not.
+    """
+    if not RTL.search(text):
+        return text
+    return LTR_RUN.sub(lambda match: match.group(0)[::-1], text[::-1])
 
 POINT_MM = 25.4 / 72.0
 COUNTS = ("LINE", "RECT", "CURVE", "TEXT", "IMAGE")
@@ -44,7 +64,7 @@ def _read_sheet(sheet, k: float, layer: str, entities: list, totals: dict) -> No
             add("poly", pts)
     words = sheet.extract_words(keep_blank_chars=True)
     for word in words:
-        add("text", [point(word["x0"], word["bottom"])], text=word["text"])
+        add("text", [point(word["x0"], word["bottom"])], text=to_logical(word["text"]))
     totals["LINE"] += len(sheet.lines)
     totals["RECT"] += len(sheet.rects)
     totals["CURVE"] += len(sheet.curves)
@@ -81,5 +101,6 @@ def read_pdf(path, scale: float, layer: str, page: int = 0, all_pages: bool = Fa
             # An Arabic PDF's text layer is in visual order, so the words come back reversed.
             # Reordering is a separate piece of work; until it exists the reader says so rather
             # than passing reversed Arabic off as text a person can read.
-            "notes": ["text is extracted in the PDF's visual order; Arabic reads reversed until a "
-                      "bidi pass exists"] if arabic else []}
+            "notes": ["text was reordered from the PDF's visual order to logical order; mirrored "
+                      "brackets and a right-to-left run inside a left-to-right paragraph are not "
+                      "handled"] if arabic else []}
