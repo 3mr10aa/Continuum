@@ -5315,9 +5315,12 @@ fn voice_refusal(code: u32, msg: &str) -> String {
     // The app speaks Arabic, so a branch that knows what to say says it in Arabic and the
     // engine's English sentence goes to the log. The quote is kept only when the engine's
     // words add something the Arabic does not already say.
-    let repeats = (missing_binary && (said.contains("whisper binary") || said.contains("not in this build")))
-        || (missing_model && (said.contains("voice model") || said.contains("not installed")));
-    if repeats {
+    // The binary and the model branches were the one place the rule was not applied: they
+    // wrapped the Arabic sentence around the engine's own sentence, so a build without the
+    // binary printed the same claim twice on one line. Both now say only their own Arabic
+    // sentence and the engine's sentence goes to the log, whichever way it is worded - the
+    // earlier version decided that per branch, and a different wording slipped through.
+    if missing_binary || missing_model {
         eprintln!("voice: the engine said: {msg}");
     }
     if code == 0 {
@@ -5331,25 +5334,11 @@ fn voice_refusal(code: u32, msg: &str) -> String {
             trf(format!("مش قادر أوصل للمحرّك: {msg}"), format!("cannot reach the engine: {msg}"))
         }
     } else if missing_binary {
-        if repeats {
-            tr("برنامج الصوت مش جوه النسخة دي، ومن غيره الميك مش هيشتغل.",
-               "the whisper binary is not in this build, and the mic cannot work without it").to_string()
-        } else {
-            trf(
-                format!("برنامج الصوت مش جوه النسخة دي، ومن غيره الميك مش هيشتغل. ({msg})"),
-                format!("the whisper binary is not in this build, and the mic cannot work without it ({msg})"),
-            )
-        }
+        tr("برنامج الصوت مش جوه النسخة دي، ومن غيره الميك مش هيشتغل.",
+           "the whisper binary is not in this build, and the mic cannot work without it").to_string()
     } else if missing_model {
-        if repeats {
-            tr("موديل الصوت مش متثبت أو مش في مكانه — نزّله من الإعدادات، وبعدها الميك شغّال.",
-               "the voice model is not installed or not where it should be - download one from Settings and the mic works").to_string()
-        } else {
-            trf(
-                format!("موديل الصوت مش متثبت أو مش في مكانه — نزّله من الإعدادات، وبعدها الميك شغّال. ({msg})"),
-                format!("the voice model is not installed or not where it should be - download one from Settings and the mic works ({msg})"),
-            )
-        }
+        tr("موديل الصوت مش متثبت أو مش في مكانه — نزّله من الإعدادات، وبعدها الميك شغّال.",
+           "the voice model is not installed or not where it should be - download one from Settings and the mic works").to_string()
     } else if code == 200 {
         tr("مسمعتش كلام في التسجيل.", "no speech in the recording").to_string()
     } else {
@@ -7289,6 +7278,17 @@ fn main() -> Result<(), slint::PlatformError> {
         }
         let next = saved.iter().filter_map(|m| m.get("id").and_then(|x| x.as_u64())).max().unwrap_or(0) + 1;
         msg_id.store(next, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    // The refusal note, driven from the environment. A press cannot reach the engine on a
+    // platform with no recorder, so the one line that must never carry the engine's English
+    // sentence is photographed through the same two functions the press calls - voice_refusal
+    // and put_note - instead of a copy of them. Behind the frames feature like the other
+    // hooks, so the release binary does not carry the name.
+    #[cfg(feature = "frames")]
+    if std::env::var("PROTO_VOICE_NOTE").is_ok() {
+        let msg = "The whisper binary is not in this build: expected /opt/continuum/whisper/whisper-cli";
+        put_note(&ui, 0, voice_refusal(503, msg));
     }
 
     // ---- the history column ------------------------------------------------------------
