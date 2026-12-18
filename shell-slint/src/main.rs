@@ -652,6 +652,12 @@ slint::slint! {
         // switch beside the mic عك, and the choice belongs where a person looks for settings.
         in-out property <string> voice-lang: "ar";
         callback voice_lang_pick(string);
+        // The engine, above the chat where he asked for it: whether it is running, and one
+        // control that stops it or starts it.
+        in-out property <string> engine-state-line: "";
+        in-out property <bool> engine-up: false;
+        callback engine_refresh();
+        callback engine_toggle();
         callback settings_revoke(string);
         in-out property <bool> menu-open: false;
         in-out property <bool> pick-open: false;
@@ -1081,6 +1087,42 @@ slint::slint! {
                 commands: "M1 1 L6 6 L11 1";
             }
             pick-area := TouchArea { clicked => { root.pick-open = !root.pick-open; } }
+        }
+        Rectangle {
+            visible: root.screen == 0 && !root.menu-open;
+            // The pill hugs its own content: the button and the state word sit next to each
+            // other with one small gap, and the pill is exactly as wide as the two of them.
+            // It used to be a fixed 230 with the word centred in a box twice its size, which
+            // put a hole between a state and the control that acts on it.
+            property <length> pill-w: 50px + engine-label.preferred-width;
+            // And it sits in the same cluster as the model picker, one gap away: in RTL the
+            // picker stays rightmost and this sits to its left; in LTR the other way round.
+            // Both are the same kind of fact - what is running, and what it will answer with.
+            x: root.is-rtl
+                ? root.col-x + root.col-w - 196px - 8px - self.pill-w
+                : root.col-x + 196px + 8px;
+            y: 26px; width: self.pill-w; height: 30px;
+            border-radius: 15px;
+            background: eng-area.has-hover ? fill-hover : transparent;
+            border-width: 1px; border-color: hairline;
+            engine-label := Text {
+                x: root.is-rtl ? 46px : 12px; y: 0; height: parent.height; vertical-alignment: center;
+                width: self.preferred-width;
+                text: root.engine-state-line;
+                color: root.engine-up ? root.dim : #e0b36a;
+                font-size: 10.5px; horizontal-alignment: root.is-rtl ? right : left;
+            }
+            Rectangle {
+                x: root.is-rtl ? 6px : parent.width - 40px; y: 5px; width: 34px; height: 20px;
+                border-radius: 10px;
+                background: root.engine-up ? #ffffff22 : accent;
+                Text {
+                    x: 0; y: 3px; width: parent.width;
+                    text: root.engine-up ? (root.lang == "en" ? "Stop" : "وقف") : (root.lang == "en" ? "Start" : "شغل");
+                    color: root.ink; font-size: 9.5px; horizontal-alignment: center;
+                }
+            }
+            eng-area := TouchArea { clicked => { root.engine_toggle(); } }
         }
 
         ScrollView {
@@ -3990,6 +4032,16 @@ fn apply_prefs(ui: &AppWindow) {
     ui.set_dir(ui_dir(&v).into());
     // The microphone's language, read here with the other two so a restart keeps it.
     ui.set_voice_lang(voice_lang().into());
+    // The engine's state, asked once at open so the line above the chat is never a guess.
+    {
+        let up = http_with_timeout("GET", "/v1/health", None, 2).map(|(c, _)| c == 200).unwrap_or(false);
+        ui.set_engine_up(up);
+        ui.set_engine_state_line(if up {
+            tr("المحرّك شغّال", "the engine is running").to_string()
+        } else {
+            tr("المحرّك واقف", "the engine is stopped").to_string()
+        }.into());
+    }
 
     // The pick, restored. Its label is resolved once the rows are known, because the label
     // is what the capsule shows and a row that no longer exists has no label.
@@ -7785,6 +7837,56 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     {
+        // The engine's state, asked of the engine rather than read off a process list.
+        let ui_weak = ui.as_weak();
+        ui.on_engine_refresh(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let up = http_with_timeout("GET", "/v1/health", None, 2).map(|(c, _)| c == 200).unwrap_or(false);
+            ui.set_engine_up(up);
+            ui.set_engine_state_line(if up {
+                tr("المحرّك شغّال", "the engine is running").to_string()
+            } else {
+                tr("المحرّك واقف", "the engine is stopped").to_string()
+            }.into());
+        });
+    }
+    {
+        // One press: stop a running engine, or start a stopped one through the launcher,
+        // which is what owns the engine's start line.
+        let ui_weak = ui.as_weak();
+        ui.on_engine_toggle(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_engine_up() {
+                match engine_stop() {
+                    Ok(pid) => {
+                        ui.set_engine_up(false);
+                        ui.set_engine_state_line(trf(format!("المحرّك وقف (العملية {pid})"),
+                                                     format!("the engine stopped (process {pid})")).into());
+                    }
+                    Err(why) => ui.set_engine_state_line(why.into()),
+                }
+                return;
+            }
+            let launcher = std::env::current_exe().ok()
+                .and_then(|e| e.parent().map(|p| p.to_path_buf()))
+                .and_then(|p| p.parent().map(|p| p.to_path_buf()))
+                .map(|p| p.join("Continuum.exe"));
+            match launcher {
+                Some(path) if path.exists() => {
+                    match std::process::Command::new(&path).spawn() {
+                        Ok(_) => ui.set_engine_state_line(tr("بيبدأ المحرّك…", "starting the engine…").into()),
+                        Err(e) => ui.set_engine_state_line(trf(
+                            format!("مقدرتش أبدأ المحرّك: {e}"), format!("could not start the engine: {e}")).into()),
+                    }
+                }
+                _ => ui.set_engine_state_line(tr(
+                    "مفيش مشغّل جنب البرنامج، فمقدرش أبدأ المحرّك من هنا.",
+                    "there is no launcher beside the app, so the engine cannot be started from here.").into()),
+            }
+        });
+    }
+
+    {
         // One stored value, written where the mic path reads it. The card shows what the file
         // says rather than what was pressed, so the two cannot disagree after a restart.
         let ui_weak = ui.as_weak();
@@ -11041,6 +11143,44 @@ fn local_model() -> (String, String) {
         _ => tr("الموديل هيتحمّل من هنا لما تجهزه", "the model downloads from here when you prepare it").to_string(),
     };
     (line, url)
+}
+
+#[cfg(test)]
+mod core_zoom_tests {
+    use super::*;
+
+    // The handler, with the numbers a wheel event produces. A synthetic wheel event never
+    // reached the page in this harness, so the proof is here instead: the same call the
+    // handler makes, and the camera's own distance before and after.
+    #[test]
+    fn the_wheel_moves_the_eye_in_the_solid_view() {
+        let mut c = crate::core::Core::default();
+        c.load_demo().expect("the demo model loads");
+        c.mode_3d = true;
+        c.view = (1200, 800);
+        let before = c.live_camera().distance;
+        // One notch up arrives as a negative delta-y, so core_wheel passes -(-40)/40 = +1.
+        c.zoom_3d(1.0, Some([600.0, 400.0]));
+        let after = c.live_camera().distance;
+        println!("ZOOM3D distance {before:.3} -> {after:.3}");
+        assert!(after < before, "a wheel up must move the eye in: {before} -> {after}");
+        c.zoom_3d(-1.0, Some([600.0, 400.0]));
+        let back = c.live_camera().distance;
+        println!("ZOOM3D distance back {back:.3}");
+        assert!(back > after, "a wheel down must move the eye back: {after} -> {back}");
+    }
+
+    #[test]
+    fn the_plan_zooms_on_ctrl_wheel_only() {
+        let mut c = crate::core::Core::default();
+        c.load_demo().expect("the demo model loads");
+        c.mode_3d = false;
+        let before = c.plan_zoom;
+        c.zoom_3d(-1.0, None);
+        let after = c.plan_zoom;
+        println!("PLANZOOM {before:.3} -> {after:.3}");
+        assert!(after > before, "ctrl-wheel in the plan must zoom in: {before} -> {after}");
+    }
 }
 
 #[cfg(test)]
