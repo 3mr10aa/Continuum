@@ -7899,26 +7899,54 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         // The engine's state, asked of the engine rather than read off a process list - and asked
         // off the UI thread, because it is a network call and the window must not wait for it.
+        // Has the engine ever answered a probe? A first failure and a later failure mean
+        // different things: before the first answer the app knows nothing, and after it the
+        // last answer is still the best fact there is.
+        let known = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let ui_weak = ui.as_weak();
         let starting = starting.clone();
+        let known = known.clone();
         ui.on_engine_refresh(move || {
             let starting = starting.clone();
+            let known = known.clone();
             off(ui_weak.clone(),
-                || http_with_timeout("GET", "/v1/health", None, 2).map(|(c, _)| c == 200).unwrap_or(false),
-                move |ui, up| {
-                    if up {
-                        starting.store(false, std::sync::atomic::Ordering::Relaxed);
-                        ui.set_engine_starting(false);
-                        ui.set_engine_up(true);
-                        ui.set_engine_state_line(tr("المحرّك شغّال", "the engine is running").into());
-                        return;
+                || http_with_timeout("GET", "/v1/health", None, 5),
+                move |ui, answer| {
+                    match answer {
+                        Ok((200, _)) => {
+                            known.store(true, std::sync::atomic::Ordering::Relaxed);
+                            starting.store(false, std::sync::atomic::Ordering::Relaxed);
+                            ui.set_engine_starting(false);
+                            ui.set_engine_up(true);
+                            ui.set_engine_state_line(tr("المحرّك شغّال", "the engine is running").into());
+                        }
+                        // Something answered and it was not the health route: that is a fact
+                        // about the engine, not a failure to ask.
+                        Ok((_code, _)) => {
+                            known.store(true, std::sync::atomic::Ordering::Relaxed);
+                            if starting.load(std::sync::atomic::Ordering::Relaxed) {
+                                return;
+                            }
+                            ui.set_engine_starting(false);
+                            ui.set_engine_up(false);
+                            ui.set_engine_state_line(tr("المحرّك واقف", "the engine is stopped").into());
+                        }
+                        // No answer at all. That is the app failing to ask, and it is not
+                        // evidence about the engine: a slow machine, a busy engine or a
+                        // two-second ceiling all look exactly like this. Keeping the last
+                        // known state is the only honest thing to draw; before there is one,
+                        // the line says it could not ask instead of inventing "stopped".
+                        Err(_) => {
+                            if known.load(std::sync::atomic::Ordering::Relaxed) {
+                                return;
+                            }
+                            if starting.load(std::sync::atomic::Ordering::Relaxed) {
+                                return;
+                            }
+                            ui.set_engine_state_line(
+                                tr("مش قادر أسأل المحرّك", "cannot ask the engine").into());
+                        }
                     }
-                    if starting.load(std::sync::atomic::Ordering::Relaxed) {
-                        return;   // the launcher is still bringing it up; keep its own line
-                    }
-                    ui.set_engine_starting(false);
-                    ui.set_engine_up(false);
-                    ui.set_engine_state_line(tr("المحرّك واقف", "the engine is stopped").into());
                 });
         });
     }
