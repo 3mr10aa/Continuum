@@ -1,0 +1,13 @@
+# A dependency this build does not carry, and the reason the code that needs it gives at run
+# time. One place, read by scripts/check-runtime-imports.py, printed as an OPTIONAL line in
+# every build's log. A dependency listed here is one the payload is allowed to be without; a
+# dependency that is missing and not listed here fails the build by name.
+#
+# Format: one import name, a space, the reason. Lines starting with # are ignored.
+ifcopenshell         IFC reading refuses by name (ifc_worker.py, exit code 4) until the wheel ships
+chromadb             an alternative vector store, imported only when that store is chosen ("Install the 'chroma' extra")
+lancedb              an alternative vector store, imported only when that store is chosen ("Install the 'lance' extra")
+torch                the CLIP vision backend, imported only when that backend is chosen ("Install the 'vision' extra")
+transformers         the CLIP vision backend, imported only when that backend is chosen ("Install the 'vision' extra")
+sentence_transformers  the local embedding backend, imported only when that backend is chosen
+ddgs                 the keyless web search backend, imported only when a keyless search is asked for

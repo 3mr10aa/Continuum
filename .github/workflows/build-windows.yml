@@ -1101,6 +1101,23 @@ jobs:
           Write-Host "assembled: $((Get-ChildItem $app -Recurse -File | Measure-Object).Count) files under $app"
           Write-Host "package size: $([math]::Round((Get-ChildItem $app -Recurse -File | Measure-Object Length -Sum).Sum / 1MB, 1)) MB"
 
+      - name: CHECK - every import the payload needs is in the payload
+        # IFC reading shipped inert because ifcopenshell was never in the lock and the two tests
+        # that need it skipped, so the suite certified nothing. This asks the payload's own
+        # interpreter whether every top-level import in the code that ships resolves there, and
+        # fails by name when one does not. Optional dependencies live in one file, printed as
+        # OPTIONAL in every build's log instead of failing quietly at run time.
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $py = 'package/py/python.exe'
+          $said = & $py 'engine/scripts/check-runtime-imports.py' --root 'package' --packages $env:CONTINUUM_PKGS --optional 'engine/optional-runtime-imports.txt' 2>&1
+          $code = $LASTEXITCODE
+          $lines = @($said | ForEach-Object { "$_" })
+          $lines | ForEach-Object { Write-Host $_ }
+          $lines | Where-Object { $_ -like 'OPTIONAL*' } | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if ($code -ne 0) { throw "the payload imports something it does not carry (exit $code); the name is above" }
+          "check: every import the payload's code needs resolves inside the payload" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
       - name: CHECK 2 - the packaged interpreter imports what the engine needs
         run: |
           $ErrorActionPreference = 'Stop'
