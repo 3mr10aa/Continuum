@@ -520,6 +520,14 @@ jobs:
           # step exists to catch.
           $dead = Start-Process -FilePath (Join-Path $env:WINDIR 'System32\cmd.exe') -ArgumentList '/c','exit 0' -PassThru -WindowStyle Hidden
           $null = $dead.WaitForExit(10000)
+          # The first run moved the data folder away, so a second run would fail for want of a
+          # data folder and the non-zero exit would mean nothing. Put one back - in the install
+          # root and in the folder the pointer names, so whichever the binary resolves, the
+          # session is there - and the only thing left that can fail the run is a stop it
+          # cannot perform.
+          New-Item -ItemType Directory -Force -Path (Join-Path $app 'data'), (Join-Path $dest 'data') | Out-Null
+          Write-Session $dead.Id
+          Copy-Item (Join-Path $app 'data\session.json') (Join-Path $dest 'data\session.json') -Force
           $second = Invoke-Selftest 'stop that cannot happen'
           if ($second.code -eq 0) {
             throw "the binary reported success when the engine pid was already dead - a stop that did not happen must not exit 0. It printed: $($second.out)"
@@ -1354,9 +1362,10 @@ jobs:
           Copy-Item 'native/metro/vocab_id_to_piece.tsv' (Join-Path $metro 'vocab_id_to_piece.tsv') -Force
           Copy-Item 'native/metro/bpe.vocab' (Join-Path $metro 'bpe.vocab') -Force
 
-          # The registry: three entries and one rule. Metro answers Arabic, tiny.en answers
-          # English, and the detector is named as a detector so nothing ever picks it to
-          # transcribe. The engine routes by language; there is no flag to set.
+          # The registry: two engines, one per language. Metro answers Arabic, tiny.en answers
+          # English, and the window sends the language it was asked for - the detector that used
+          # to sit in front of both is gone, so "auto" is Arabic by decision rather than by
+          # detection. There is no flag to set and no third entry to name.
           $registry = [ordered]@{
             models = @(
               [ordered]@{
@@ -2523,6 +2532,12 @@ jobs:
             throw ("the old key file was removed but the engine's store does not hold: {0}" -f ($missing -join ', '))
           }
           Write-Host ("upgrade: the migrated keys are in the engine's store, read back through /v1/providers: {0}" -f ($legacy.Keys -join ', '))
+          # And the model this build no longer ships. 0.4.1 installed the 574 MB turbo here and
+          # nothing reads it now; leaving it would be dead weight in exactly the place a person
+          # notices, so the installer removes it by name on upgrade and this asserts that it did.
+          $turbo = Join-Path $dir 'models\ggml-large-v3-turbo-q5_0-394221709cd5.bin'
+          if (Test-Path $turbo) { throw "the superseded 574 MB turbo model is still on disk after the update: $turbo" }
+          Write-Host 'upgrade: the superseded turbo model is gone, and the two engines this build ships are the only models left'
           $secrets = Join-Path $dir 'data\secrets'
           if (Test-Path $secrets) {
             Write-Host ("upgrade: the engine's own key store is still there: {0} file(s)" -f @(Get-ChildItem $secrets -Recurse -File -Force).Count)

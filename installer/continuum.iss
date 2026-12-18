@@ -74,11 +74,13 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 ; Never listed here, and therefore never touched by an update or an uninstall:
 ;   {app}\data       the person's settings, keys, session, logs
 ;   {app}\workspace  the person's files
-;   {app}\models     the speech models. The model ships inside this installer and is named
-;                    after its own sha256, so onlyifdoesntexist leaves an unchanged one alone
-;                    on an update and a changed one arrives under a new name. A superseded
-;                    model file stays on disk: deleting it is the owner's decision, not this
-;                    installer's.
+;   {app}\models     the speech models. The models ship inside this installer and are named
+;                    after their own sha256, so onlyifdoesntexist leaves an unchanged one alone
+;                    on an update and a changed one arrives under a new name. ONE exception is
+;                    listed in [InstallDelete] below: a model this build no longer ships at all
+;                    is removed on upgrade, because it is dead weight the app will never load
+;                    again and it is 574 MB of it. Anything the owner put there himself is not
+;                    touched.
 ;   {app}\updates    the downloaded setup and its log
 Type: filesandordirs; Name: "{app}\shell"
 Type: filesandordirs; Name: "{app}\py"
@@ -90,6 +92,11 @@ Type: files; Name: "{app}\*.vbs"
 Type: files; Name: "{app}\*.bat"
 Type: files; Name: "{app}\*.py"
 Type: files; Name: "{app}\version.txt"
+; A model the shipped registry no longer names. 0.4.1 installed the 574 MB turbo model here;
+; 0.4.2 ships Metro for Arabic and tiny.en for English and nothing reads the turbo any more, so
+; an upgraded machine would carry it for the life of the install. Named exactly, never by
+; pattern: a pattern in this list would delete a model the owner put there himself.
+Type: files; Name: "{app}\models\ggml-large-v3-turbo-q5_0-394221709cd5.bin"
 
 [Files]
 ; Carried inside the setup, not installed: the setup extracts it at the moment it needs to
