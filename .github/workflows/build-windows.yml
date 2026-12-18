@@ -1516,7 +1516,10 @@ jobs:
           name: frames
           path: |
             out/*.png
-          if-no-files-found: warn
+          # error, not warn: this step only runs when frames were asked for, so a missing
+          # frame is a real failure. A warn here uploaded nothing and said nothing while
+          # the step still read green.
+          if-no-files-found: error
           retention-days: 7
 
       - name: CHECK 3 and 4 - the engine answers, and the shell starts and stays up
@@ -1887,6 +1890,10 @@ jobs:
           }
           $without = Run-Once 'without' ''
           $with = Run-Once 'with' $terms
+          # Two empty transcripts compare equal, and that used to read as "the prompt changed nothing".
+          if (-not $without) { throw "the run without the prompt produced no transcript, so there is nothing to compare" }
+          if (-not $with) { throw "the run with the prompt produced no transcript, so there is nothing to compare" }
+          if (-not $terms) { throw "the engine built an empty term prompt, so this step would compare two identical runs" }
           if ($without -eq $with) {
             Write-Host "the two transcripts are identical - this clip carries no term the list changes"
           } else {
