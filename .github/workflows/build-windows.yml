@@ -1363,9 +1363,11 @@ jobs:
           Copy-Item 'native/metro/bpe.vocab' (Join-Path $metro 'bpe.vocab') -Force
 
           # The registry: two engines, one per language. Metro answers Arabic, tiny.en answers
-          # English, and the window sends the language it was asked for - the detector that used
-          # to sit in front of both is gone, so "auto" is Arabic by decision rather than by
-          # detection. There is no flag to set and no third entry to name.
+          # English. The detector that used to sit in front of both is gone, so "auto" is Arabic
+          # by decision rather than by detection - and today the window still sends "auto"
+          # (main.rs:5308 and :6619), so a press goes to Metro whatever language it is. The shell
+          # patch that lands next makes the window send the language it was asked for, and this
+          # comment stays true then as well: two engines, one per language, no third entry.
           $registry = [ordered]@{
             models = @(
               [ordered]@{
