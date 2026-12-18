@@ -3747,12 +3747,14 @@ slint::slint! {
                     border-radius: 16px; background: #ffffff0d;
                     border-width: 1px; border-color: hairline;
                     if root.judge-draft == "" : Text {
-                        x: 34px; y: 8px; width: parent.width - 44px;
+                        // Beside the mic, not under it: the words end where the mic begins, so
+                        // the row reads as words and a control rather than two things stacked.
+                        x: 34px; y: 8px; width: parent.width - 72px;
                         text: root.lang == "en" ? "ask again…" : "اسأل تاني…";
                         color: root.dim; font-size: 10px; horizontal-alignment: root.is-rtl ? right : left;
                     }
                     TextInput {
-                        x: 34px; y: 6px; width: parent.width - 44px; height: 20px;
+                        x: 34px; y: 6px; width: parent.width - 72px; height: 20px;
                         text <=> root.judge-draft;
                         color: root.ink; font-size: 10px; single-line: true;
                         horizontal-alignment: root.is-rtl ? right : left;
@@ -4980,6 +4982,15 @@ fn voice_refusal(code: u32, msg: &str) -> String {
     let missing_binary = said.contains("whisper binary")
         || said.contains("whisper-cli")
         || said.contains("backend_not_built");
+    // One rule for every branch below: a branch may add what to do about a failure, but it
+    // must never say the same thing the engine already said. The transport branch was the
+    // one he photographed; the binary and the model branch repeated the engine's own claim
+    // in their first half, so a build without the binary printed the same sentence twice.
+    let repeats = (missing_binary && (said.contains("whisper binary") || said.contains("not in this build")))
+        || (missing_model && (said.contains("voice model") || said.contains("not installed")));
+    if repeats && !msg.trim().is_empty() {
+        return msg.to_string();
+    }
     if code == 0 {
         // The message this branch is handed already is this sentence, word for word (the
         // transport error says "cannot reach the engine"), and prefixing it printed the same
@@ -9488,7 +9499,7 @@ fn ask_engine_with(message: &str, chosen: Option<&serde_json::Value>, files: &[A
         // the engine's (ten files, eight megabytes) and are enforced before this point.
         match build_attachments(files) {
             Ok(list) => body["attachments"] = serde_json::Value::Array(list),
-            Err(said) => return (said, String::new(), 0, String::new(), String::new(), false),
+            Err(said) => return (said, String::new(), 0, String::new(), String::new(), true),
         }
     }
     if let Some(model) = chosen {
