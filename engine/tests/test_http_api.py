@@ -101,28 +101,30 @@ class ApiTests(unittest.TestCase):
 
     def test_run_approve_cycle_through_http(self):
         models = [{"name": n, "provider": "p", "base_url": "http://x", "model": f"m-{n}"} for n in ("a", "b", "c")]
-        code, raw = self.req("POST", "/v1/runs", {"request": "draw a wall", "models": models, "arena": True})
+        # A panel run is automation and needs the grant; the arena runs by default (his decision,
+        # and Panel.run records the skip). Both halves are asserted so neither can drift.
+        code, raw = self.req("POST", "/v1/runs", {"request": "draw a wall", "models": models})
         self.assertEqual(code, 403)
         self.assertEqual(json.loads(raw)["error"]["code"], "permission_denied")
-        self.gate.grant("automation.model_call", user_words="automatic")
         code, raw = self.req("POST", "/v1/runs", {"request": "draw a wall", "models": models, "arena": True})
         payload = json.loads(raw)
-        self.assertEqual(code, 200)
+        self.assertEqual(code, 200, raw)
         run = payload["run"]
         self.assertEqual(run["status"], "awaiting_approval")
         self.assertIsNone(run["arena"]["executed"])
         self.assertTrue(all(m["started_at"] and m["finished_at"] and m["artifact_path"] == "" for m in run["models"]))
+        # The press is the approval: no setting, and it executes once.
         code, raw = self.req("POST", f"/v1/runs/{run['run_id']}/approve", {})
-        self.assertEqual(code, 403)
-        self.gate.set_automation(automatic=True, surface="settings")
-        code, raw = self.req("POST", f"/v1/runs/{run['run_id']}/approve", {})
-        self.assertEqual(code, 200)
+        self.assertEqual(code, 200, raw)
         self.assertEqual(json.loads(raw)["run"]["status"], "executed")
+        code, raw = self.req("POST", f"/v1/runs/{run['run_id']}/approve", {})
+        self.assertEqual(code, 409, raw)
         code, raw = self.req("GET", f"/v1/runs/{run['run_id']}")
         self.assertEqual(json.loads(raw)["run"]["decision"], f"executed {run['arena']['judge']['winner']}")
         code, raw = self.req("GET", "/v1/log")
         rows = [json.loads(line) for line in raw.strip().splitlines()]
         self.assertTrue(any(r.get("event") == "permission_denied" for r in rows))
+        self.assertTrue(any(r.get("event") == "run_approval_recorded" for r in rows))
         self.assertTrue(any(r.get("event") == "run_approved" for r in rows))
 
     def test_bad_panel_size_and_unknown_run(self):

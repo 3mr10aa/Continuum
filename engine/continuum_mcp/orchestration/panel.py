@@ -8,6 +8,7 @@ import hashlib, json, os, secrets, time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..security.permission import PermissionDenied
 from ..security.redaction import redact_obj
 from .arena import MAX_ARENA_MODELS, MIN_ARENA_MODELS, PanelSizeError
 
@@ -189,24 +190,101 @@ class Panel:
         self._index(record)
         return record
 
-    def approve(self, run_id: str, *, scope: str = "automation.execute", chat_id: str | None = None) -> dict:
-        """The only path that executes an arena result.
+    # -- approval ----------------------------------------------------------
+    def _approval_dir(self) -> Path:
+        return self.dir / "approvals"
 
-        An arena result needs no automation setting to be approved: the arena runs by default,
-        so the button that runs its winner does too. Anything else in this class still needs it.
+    @staticmethod
+    def _digest(record: dict) -> str:
+        """What was approved: the fields `approve` reads to decide what executes.
+
+        A run file that changes after the person approved it is a different run, and an
+        approval of the old one must not carry over. This is the immutable digest the mandate
+        asks approval to be bound to.
+        """
+        core = {"run_id": record.get("run_id"), "created_at": record.get("created_at"),
+                "purpose": record.get("purpose"), "models": record.get("models"),
+                "results": record.get("results"), "arena": record.get("arena")}
+        blob = json.dumps(core, sort_keys=True, ensure_ascii=False, default=str)
+        return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+    def approve_by_person(self, run_id: str, *, surface: str = "http",
+                          chat_id: str | None = None) -> dict:
+        """The person's own act, in the order the product needs: record it, then execute.
+
+        The approval is a file written here, once, bound to the run id and to the digest of the
+        run as it is at this moment. It is not a field inside the run record: that record is a
+        JSON file any local process can write, and authority that comes from it is authority
+        any local process can grant itself. `surface` says where the person pressed - "http"
+        for the shell's button, "mcp" for a client that asked them - and it is logged with the
+        approval.
+
+        An arena result needs no automation setting here, and that is the whole of the old
+        carve-out: the arena runs by default, so the person's press runs its winner. Anything
+        else in this class still needs the setting, because anything else is automation.
+        """
+        record = self.get(run_id)
+        if record.get("status") != "awaiting_approval":
+            raise RuntimeError(f"Run {run_id} is {record.get('status')!r}, not awaiting approval.")
+        if not record.get("arena"):
+            self.permission.require("automation.execute", chat_id=chat_id)
+        directory = self._approval_dir()
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / f"{run_id}.json"
+        payload = {"run_id": run_id, "digest": self._digest(record),
+                   "approved_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "surface": surface}
+        try:
+            handle = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            raise PermissionDenied(
+                f"Run {run_id} has already been approved once. An approval is used once; "
+                "approve the run again only if it is still awaiting approval after a failure.")
+        with os.fdopen(handle, "w", encoding="utf-8") as written:
+            json.dump(payload, written)
+        self.runlog.append({"event": "run_approval_recorded", "run_id": run_id,
+                            "surface": surface, "digest": payload["digest"]})
+        return self.approve(run_id, chat_id=chat_id)
+
+    def _consume_approval(self, run_id: str, record: dict) -> dict:
+        """Take the person's approval for this run, once, and only if it still matches."""
+        path = self._approval_dir() / f"{run_id}.json"
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise PermissionDenied(
+                f"Run {run_id} has not been approved. Nothing executes without the person's "
+                "approval on the route, and a run record that says arena is not an approval.")
+        if payload.get("run_id") != run_id:
+            raise PermissionDenied(f"The approval held for {run_id} names another run.")
+        if payload.get("digest") != self._digest(record):
+            raise PermissionDenied(
+                f"Run {run_id} changed after it was approved, so the approval does not apply.")
+        try:
+            path.unlink()
+        except OSError:
+            pass
+        return payload
+
+    def approve(self, run_id: str, *, chat_id: str | None = None) -> dict:
+        """The only path that executes a run. It runs on the person's recorded approval.
+
+        Nothing here reads authority out of the run record: a record that says arena is not an
+        approval, and the approval that is consumed here was written by `approve_by_person` at
+        the moment the person acted.
         """
         path = self.dir / f"{run_id}.json"
         if not path.exists():
             raise KeyError(f"No run {run_id!r}.")
         record = json.loads(path.read_text(encoding="utf-8"))
-        if record.get("arena"):
-            self.runlog.append({"event": "permission_skipped", "scope": scope,
-                                "why": "an arena result is approved without the automation setting",
-                                "run_id": run_id})
-        else:
-            self.permission.require(scope, chat_id=chat_id)
         if record.get("status") != "awaiting_approval":
             raise RuntimeError(f"Run {run_id} is {record.get('status')!r}, not awaiting approval.")
+        try:
+            approval = self._consume_approval(run_id, record)
+        except PermissionDenied as refused:
+            # A refusal is a fact the run log carries, the same as every other gate in here.
+            self.runlog.append({"event": "permission_denied", "scope": "automation.execute",
+                                "run_id": run_id, "reason": str(refused)})
+            raise
         best = record["arena"].get("best") or (record["arena"].get("judge") or {}).get("winner")
         if not best:
             # An arena with no verdict has nothing to execute. Before this, the lookup below
@@ -220,7 +298,8 @@ class Panel:
         record["decision"] = f"executed {best}"
         self._write(record)
         self.runlog.append({"event": "run_approved", "run_id": run_id, "best": best,
-                            "status": "executed", "file": str(path)})
+                            "status": "executed", "file": str(path),
+                            "surface": approval.get("surface"), "digest": approval.get("digest")})
         self._index(record)
         return record
 

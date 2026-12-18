@@ -159,23 +159,26 @@ class AutomationDownstreamTests(unittest.TestCase):
         (self.panel.dir / f"{run_id}.json").write_text(json.dumps(record), encoding="utf-8")
         return run_id
 
-    def test_the_approve_path_refuses_until_the_person_sets_it(self):
+    # The rule changed by decision on 18 December, after the arena carve-out was found: the
+    # button that runs a winner is the person's own act, so it is the approval - not a field in
+    # the run record, and not the automation setting. These tests hold the new rule.
+
+    def test_the_approve_path_refuses_until_the_person_approves(self):
         run_id = self.awaiting_run()
         with self.assertRaises(PermissionDenied):
             self.panel.approve(run_id)
         self.assertEqual(self.panel.get(run_id)["status"], "awaiting_approval",
-                         "a run executed with no setting")
-        self.gate.set_automation(automatic=True, surface="settings")
-        record = self.panel.approve(run_id)
+                         "a run executed with no approval")
+        record = self.panel.approve_by_person(run_id, surface="http")
         self.assertEqual(record["status"], "executed")
 
     def test_a_chat_setting_covers_that_chat_and_not_the_project(self):
-        run_id = self.awaiting_run()
+        # The setting's own rule, at the gate that enforces it: a chat record is narrower than
+        # the project record, and the narrower one is the one that answers.
         self.gate.set_automation(automatic=True, chat_id="chat-1", surface="settings")
+        self.gate.require("automation.execute", chat_id="chat-1")
         with self.assertRaises(PermissionDenied):
-            self.panel.approve(run_id)
-        record = self.panel.approve(run_id, chat_id="chat-1")
-        self.assertEqual(record["status"], "executed")
+            self.gate.require("automation.execute")
 
     def test_the_refusal_is_in_the_log(self):
         run_id = self.awaiting_run()

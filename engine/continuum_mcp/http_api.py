@@ -1516,8 +1516,15 @@ class ApiServer:
                         record = app.panel.run(specs, messages, purpose)
                     return self._send(200, {"ok": True, "run": _run_view(record)})
                 if len(rest) == 3 and rest[0] == "runs" and rest[2] == "approve":
+                    # This request is the approval. The panel records it against the run id and
+                    # the run's digest, then executes once; a second press is refused by the
+                    # approval that is already there, not by a field in the run file.
                     body = self._body() or {}
-                    record = app.panel.approve(rest[1], chat_id=(body.get("chat_id") or None))
+                    try:
+                        record = app.panel.approve_by_person(rest[1], surface="http",
+                                                             chat_id=(body.get("chat_id") or None))
+                    except RuntimeError as exc:
+                        return self._fail(409, "run_not_awaiting_approval", str(exc))
                     return self._send(200, {"ok": True, "run": _run_view(record)})
                 return self._fail(404, "not_found", "Unknown path.")
 

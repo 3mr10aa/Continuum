@@ -388,8 +388,8 @@ def create_mcp_server():
 
     @mcp.tool()
     def run_approve(run_id:str, ticket:str="", answers:dict[str,Any]|None=None)->dict[str,Any]:
-        """Input: run id awaiting approval; output: the executed record; limit: refuses without the automation.execute grant and logs the refusal."""
-        return panel().approve(run_id)
+        """Input: run id awaiting approval; output: the executed record; limit: refuses unless the run is awaiting approval, records the approval once against the run's digest, and requires the automation.execute setting for anything that is not an arena result."""
+        return panel().approve_by_person(run_id, surface="mcp")
 
     @mcp.tool()
     def run_get(run_id:str)->dict[str,Any]:
