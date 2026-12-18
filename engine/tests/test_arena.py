@@ -57,6 +57,23 @@ class ArenaTests(unittest.TestCase):
         self.assertEqual(record["status"], "awaiting_approval")
         self.assertIsNone(record["arena"]["executed"])
 
+    def test_the_person_s_sentence_reaches_the_judge(self):
+        """The defect he reported: one message sent in the arena never reached the judge.
+
+        The run died before any call was made - `ArenaSettings(blinded=...)` on a class with
+        no constructor - so the arena answered 500 and the sentence he typed reached nothing.
+        The judge's own call is where the claim is checked: the person's message has to be in
+        it, not only the answers it is judging.
+        """
+        asked = "ما هي عاصمة مصر؟"
+        record = self.arena.run(SPECS[:2], [{"role": "user", "content": asked}], "capital")
+        judge_calls = [c for c in self.caller.seen if c["purpose"].startswith("judge")]
+        self.assertEqual(len(judge_calls), 1, "the judge is asked exactly once")
+        contents = [m.get("content") or "" for m in judge_calls[0]["messages"]]
+        self.assertTrue(any(asked in text for text in contents),
+                        "the person's sentence is in the judge's messages")
+        self.assertEqual(record["arena"]["judge"]["verdict"], "judged")
+
     def test_review_and_judge_prompts_carry_no_identity(self):
         record = self.arena.run(SPECS, [{"role": "user", "content": "draw a wall"}], "wall")
         run_id = record["run_id"]
@@ -115,18 +132,23 @@ class ArenaTests(unittest.TestCase):
         self.assertTrue(any("### a" in p for p in prompts))
 
     def test_nothing_executes_until_approval_and_log_has_the_run(self):
+        """Nothing runs until the button, and the button runs without the automation setting.
+
+        The arena runs by default - his instruction - and its own approval runs with it, which
+        `Panel.approve` records as a skipped scope rather than asking for a setting. The old
+        expectation here (PermissionDenied until automation is on) was the rule from before
+        that instruction and it failed against the code it was meant to guard.
+        """
         record = self.arena.run(SPECS, [{"role": "user", "content": "draw"}], "wall")
-        with self.assertRaises(PermissionDenied):
-            self.panel.approve(record["run_id"])
         self.assertEqual(self.panel.get(record["run_id"])["status"], "awaiting_approval")
-        # The person turns automation on from the settings surface; there is no scope grant for it.
-        self.gate.set_automation(automatic=True, surface="settings")
+        self.assertIsNone(self.panel.get(record["run_id"])["arena"]["executed"])
         done = self.panel.approve(record["run_id"])
         self.assertEqual(done["status"], "executed")
         self.assertEqual(done["arena"]["executed"]["model"], record["arena"]["judge"]["winner"])
         events = [r.get("event") for r in self.log.read()]
         self.assertIn("arena_complete", events)
         self.assertIn("run_approved", events)
+        self.assertIn("permission_skipped", events)
         found = self.log.search(record["run_id"])
         self.assertTrue(found and found[-1]["event"] == "run_approved")
 

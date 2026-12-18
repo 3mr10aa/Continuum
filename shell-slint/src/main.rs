@@ -521,10 +521,12 @@ slint::slint! {
         // width that assumes a number: five cards at a width chosen for five would be
         // pushed under the rail on a narrow window, and a row that clips its own last card
         // is a page telling the person there are four.
-        property <length> cards-area: root.col-w - 308px;
-        property <length> card-gap: 8px;
+        property <length> cards-area: root.col-w - 273px;
+        property <length> card-gap: 10px;
+        // One row of four, as his reference draws it: a card is the strip divided by four,
+        // whatever number of answers the run holds.
         property <length> card-w: Math.max(140px, Math.min(360px,
-            (root.cards-area - (root.cards.length - 1) * root.card-gap) / Math.max(root.cards.length, 1)));
+            (root.cards-area - 3 * root.card-gap) / 4));
         in property <string> arena-status;
         in property <string> arena-engine;
         in-out property <bool> arena-details: false;
@@ -666,6 +668,9 @@ slint::slint! {
         // control that stops it or starts it.
         in-out property <string> engine-state-line: "";
         in-out property <bool> engine-up: false;
+        // A start is in flight: the button says so and is not pressable, the same shape the
+        // shell uses for any control that is not available right now.
+        in-out property <bool> engine-starting: false;
         callback engine_refresh();
         callback engine_toggle();
         callback settings_revoke(string);
@@ -727,7 +732,6 @@ slint::slint! {
         // Pressing a thumbnail opens the file with the system's own handler.
         callback open_media(string);
         callback arena_run(string);
-        callback arena_run_all(string);
         callback arena_swap();
         // Put the question to one model: the card that was pressed.
         callback arena_ask_one(int, string);
@@ -1119,20 +1123,31 @@ slint::slint! {
                 x: root.is-rtl ? 46px : 12px; y: 0; height: parent.height; vertical-alignment: center;
                 width: self.preferred-width;
                 text: root.engine-state-line;
-                color: root.engine-up ? root.dim : #e0b36a;
+                color: root.engine-up || root.engine-starting ? root.dim : #e0b36a;
                 font-size: 10.5px; horizontal-alignment: root.is-rtl ? right : left;
             }
             Rectangle {
                 x: root.is-rtl ? 6px : parent.width - 40px; y: 5px; width: 34px; height: 20px;
                 border-radius: 10px;
-                background: root.engine-up ? #ffffff22 : accent;
+                // While the engine is starting the face says what is happening and is not pressable:
+                // a button reading «شغل» over a start already in flight reads as a broken button.
+                background: root.engine-starting ? #ffffff14 : (root.engine-up ? #ffffff22 : accent);
                 Text {
                     x: 0; y: 3px; width: parent.width;
-                    text: root.engine-up ? (root.lang == "en" ? "Stop" : "وقف") : (root.lang == "en" ? "Start" : "شغل");
-                    color: root.ink; font-size: 9.5px; horizontal-alignment: center;
+                    text: root.engine-starting
+                        ? (root.lang == "en" ? "starting…" : "بيبدأ…")
+                        : (root.engine-up ? (root.lang == "en" ? "Stop" : "وقف") : (root.lang == "en" ? "Start" : "شغل"));
+                    color: root.engine-starting ? root.dim : root.ink;
+                    font-size: 9.5px; horizontal-alignment: center;
                 }
             }
-            eng-area := TouchArea { clicked => { root.engine_toggle(); } }
+            // Not pressable while a start is in flight: the control itself is disabled, not only
+            // the outcome of pressing it.
+            eng-area := TouchArea {
+                enabled: !root.engine-starting;
+                mouse-cursor: root.engine-starting ? not-allowed : pointer;
+                clicked => { root.engine_toggle(); }
+            }
         }
 
         ScrollView {
@@ -3605,26 +3620,67 @@ slint::slint! {
 
             // The title at the right edge, and the engine's own count beside it.
             Text {
-                x: root.col-x; y: 27px; width: root.col-w - 130px;
+                x: root.col-x + 142px; y: 27px; width: root.col-w - 550px;
                 text: root.arena-head; color: root.dim; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left;
             }
+            // The other four, as his reference has it: a control at the far end of the story bar,
+            // not a pill under the cards. Height 30, padding 0 12, radius 10, white .06.
+            if root.arena-has-more : Rectangle {
+                x: root.col-x; y: 20px; width: 130px; height: 30px;
+                border-radius: 10px; background: #ffffff0f;
+                Text {
+                    x: 12px; y: 0; height: parent.height; width: parent.width - 24px;
+                    vertical-alignment: center;
+                    text: root.lang == "en" ? "swap models" : "بدّل النماذج";
+                    color: root.ink; font-size: 11px; horizontal-alignment: center;
+                }
+                TouchArea { clicked => { root.arena-swap(); } }
+            }
+            // The title, and its count. The count is the whole set: pressing it puts the question
+            // to every model the engine lists, not only the four in the row. It is the one place on
+            // the page where the number of models already lives, so it is where the control lives.
             Text {
                 x: root.col-x + root.col-w - 160px; y: 24px; width: 160px;
-                text: (root.lang == "en" ? "Arena" : "الساحة")
-                    + (root.arena-count-text == "" ? "" : " · " + root.arena-count-text);
+                text: root.lang == "en" ? "Arena" : "الساحة";
                 color: root.ink; font-size: 15px; horizontal-alignment: root.is-rtl ? right : left;
+            }
+            // The count is part of the title, as his reference draws it: no control, no press.
+            // Asking the whole eight is two rounds - four, swap, four - which is the design.
+            Text {
+                x: root.col-x + root.col-w - 214px; y: 24px; width: 44px;
+                text: root.arena-count-text; color: root.dim; font-size: 12px;
+                horizontal-alignment: root.is-rtl ? left : right;
             }
 
             // ---- the judge's panel, at the left end of the content ----
             Rectangle {
-                x: root.col-x; y: 56px; width: 300px; height: parent.height - 212px;
+                x: root.col-x; y: 56px; width: 261px; height: parent.height - 212px;
                 border-radius: 12px; background: panel;
                 border-width: 1px; border-color: hairline;
+                // Where the table starts: pinned above the button, so the reasons above it take
+                // whatever height is left instead of the column ending in empty panel.
+                // The rows are a table, not a list spread down the column: one line each, adjacent,
+                // directly under the verdict. Whatever height is left under them stays empty.
+                property <length> table-top: 176px;
+                property <length> table-step: 32px;
 
                 Text {
                     x: 12px; y: 10px; width: parent.width - 24px;
                     text: root.lang == "en" ? "Judge · " + root.judge-state : "الحكم · " + root.judge-state;
                     color: root.ink; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left;
+                }
+                // The engine's raw line, inside the panel where it belongs, not hanging off the
+                // window's edge below it.
+                if root.arena-engine != "" : Text {
+                    x: 12px; y: 10px; width: 54px;
+                    text: root.arena-details ? (root.lang == "en" ? "Hide" : "إخفاء") : (root.lang == "en" ? "Details" : "التفاصيل");
+                    color: root.ink; font-size: 10px; horizontal-alignment: left;
+                    TouchArea { clicked => { root.arena-details = !root.arena-details; } }
+                }
+                if root.arena-details && root.arena-engine != "" : Text {
+                    x: 12px; y: parent.height - 118px; width: parent.width - 24px; height: 26px;
+                    text: root.arena-engine; color: ink-muted; font-size: 9px;
+                    horizontal-alignment: left; wrap: word-wrap; overflow: elide;
                 }
                 Text {
                     x: 12px; y: 30px; width: parent.width - 24px;
@@ -3632,9 +3688,15 @@ slint::slint! {
                 }
                 // The judge's own words, or the sentence that says what fills them. It
                 // scrolls inside its frame rather than pushing the table down.
-                ScrollView {
-                    x: 12px; y: 48px; width: parent.width - 24px; height: 88px;
-                    Text {
+                // The judge's words, starting where a person starts reading. A ScrollView put the
+                // short ones on the box's floor, which read as text floating in the middle of the
+                // panel; the Flickable keeps them at the top and still scrolls the long ones.
+                Flickable {
+                    x: 12px; y: 48px; width: parent.width - 24px; height: 84px;
+                    content-width: self.width;
+                    content-height: reasons-text.height;
+                    interactive: reasons-text.height > self.height;
+                    reasons-text := Text {
                         width: parent.width;
                         text: root.judge-reasons;
                         color: #ffffffc7; font-size: 10px; wrap: word-wrap; horizontal-alignment: root.is-rtl ? right : left;
@@ -3655,24 +3717,29 @@ slint::slint! {
                 // The score table: one line per answer, the engine's average and how many
                 // reviews it came from, in the order the judge ranked them.
                 for row[i] in root.scores : Rectangle {
-                    x: 12px; y: 178px + i * 19px; width: parent.width - 24px; height: 16px;
+                    x: 12px; y: table-top + i * table-step; width: parent.width - 24px; height: table-step;
                     background: transparent;
+                    // the reference's divider between one ranking row and the next
+                    Rectangle {
+                        x: 0; y: parent.height - 1px; width: parent.width; height: 1px;
+                        background: #ffffff0f;
+                    }
                     Text {
-                        x: 0; y: 1px; width: parent.width - 74px;
+                        x: 0; y: 8px; width: parent.width - 74px;
                         text: row.name; color: #ffffffcc; font-size: 10px;
                         horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                     }
                     Text {
-                        x: root.is-rtl ? parent.width - 70px : 36px; y: 1px; width: 34px;
+                        x: root.is-rtl ? parent.width - 70px : 36px; y: 8px; width: 34px;
                         text: row.avg; color: root.dim; font-size: 10px; horizontal-alignment: left;
                     }
                     Text {
-                        x: root.is-rtl ? parent.width - 32px : 0px; y: 1px; width: 32px;
+                        x: root.is-rtl ? parent.width - 32px : 0px; y: 8px; width: 32px;
                         text: row.got; color: #ffffff59; font-size: 9px; horizontal-alignment: left;
                     }
                 }
                 if root.scores.length == 0 : Text {
-                    x: 12px; y: 178px; width: parent.width - 24px;
+                    x: 12px; y: table-top; width: parent.width - 24px;
                     text: root.lang == "en" ? "The table fills after the first run." : "الجدول بيتملا بعد أول جولة.";
                     color: #ffffff59; font-size: 10px; horizontal-alignment: root.is-rtl ? right : left;
                 }
@@ -3681,7 +3748,7 @@ slint::slint! {
                 // output. It is dead until a run is waiting for approval, and the engine
                 // is the one that refuses a second approval.
                 Rectangle {
-                    x: 12px; y: parent.height - 90px; width: parent.width - 24px; height: 34px;
+                    x: 12px; y: parent.height - 84px; width: parent.width - 24px; height: 34px;
                     border-radius: 10px;
                     background: root.arena-can-approve ? accent : #ffffff0a;
                     border-width: 1px;
@@ -3698,7 +3765,7 @@ slint::slint! {
                 // Asking again: a real field, so another question can be put to the arena
                 // without going back to the capsule. Pressing enter sends it as a new round.
                 Rectangle {
-                    x: 12px; y: parent.height - 48px; width: parent.width - 24px; height: 32px;
+                    x: 12px; y: parent.height - 44px; width: parent.width - 24px; height: 32px;
                     border-radius: 16px; background: #ffffff0d;
                     border-width: 1px; border-color: hairline;
                     if root.judge-draft == "" : Text {
@@ -3727,24 +3794,22 @@ slint::slint! {
                 }
             }
 
-            // ---- the cards, nearest the judge first, one per model ----
-            Flickable {
-                x: root.col-x + 308px; y: 56px;
+            // ---- the cards: one row of four, nearest the judge first ----
+            // His reference draws the arena as four cards in one row with the judge as a separate
+            // column; the other four are reached with «بدّل النماذج» at the top of the page. A card
+            // is at least 180 high and grows with its answer, and never stretches to fill.
+            Rectangle {
+                x: root.col-x + 273px; y: 56px;
                 width: root.cards-area; height: parent.height - 212px;
-                content-width: root.cards.length * root.card-w + (root.cards.length - 1) * root.card-gap;
-                content-height: self.height;
-                interactive: true;
+                background: transparent;
+                // One row, anchored at the top of the strip: a short answer stays a short card.
+                property <length> row-h: self.height;
                 for card[i] in root.cards : Rectangle {
-                    x: i * (root.card-w + root.card-gap); y: 0;
+                    x: i * (root.card-w + root.card-gap);
+                    y: 0;
                     width: root.card-w;
-                    // The card is as tall as its own answer, not as tall as the strip. Four
-                    // answers of one size used to draw four columns of nothing under a single
-                    // line each; he asked for cards sized to each answer, so a short answer is
-                    // a short card and one long answer stands taller than the three beside it.
-                    // The cap is the strip's own height, so a very long answer still scrolls
-                    // inside the card rather than running off the page.
                     property <length> body-h: answer.height;
-                    height: min(parent.height, 50px + body-h + 34px);
+                    height: min(row-h, Math.max(180px, 50px + body-h + 34px));
                     border-radius: 12px; background: panel;
                     border-width: 1px; border-color: hairline;
 
@@ -3780,9 +3845,7 @@ slint::slint! {
                         horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                     }
                     // The answer, scrolling inside the card when it is long, and starting at the
-                    // top where a person starts reading. It was a ScrollView, which bottom-aligns
-                    // content shorter than its viewport, so every short answer sat on the card's
-                    // floor with two thirds of the card empty above it.
+                    // top where a person starts reading.
                     Flickable {
                         x: 10px; y: 50px; width: parent.width - 20px; height: parent.height - 84px;
                         content-width: self.width;
@@ -3811,26 +3874,18 @@ slint::slint! {
             // where a person looks first, rather than a line under the cards that the cards
             // themselves clipped. A truncated status is worse than no status.
             if root.arena-status != "" : Rectangle {
-                x: root.col-x; y: 44px; width: Math.min(root.col-w - 420px, status-label.width + 24px); height: 24px;
+                // On the story line with the title and the count, not under it: the bar is one
+                // line in his reference, and a chip below it landed on the control beside it.
+                x: root.col-x + root.col-w - 400px; y: 22px;
+                width: Math.min(232px, status-label.width + 24px); height: 24px;
                 border-radius: 12px; background: fill-rest;
                 border-width: 1px; border-color: hairline;
                 status-label := Text {
-                    x: 12px; y: 0; height: 24px; width: Math.min(root.col-w - 444px, status-label.preferred-width);
+                    x: 12px; y: 0; height: 24px; width: Math.min(208px, status-label.preferred-width);
                     vertical-alignment: center;
                     text: root.arena-status; color: ink-dim; font-size: 10px;
                     horizontal-alignment: root.is-rtl ? right : left;
                 }
-            }
-            if root.arena-engine != "" : Text {
-                x: root.col-x; y: parent.height - 176px; width: 90px;
-                text: root.arena-details ? (root.lang == "en" ? "Hide" : "إخفاء") : (root.lang == "en" ? "Details" : "التفاصيل");
-                color: root.ink; font-size: 10px; horizontal-alignment: left;
-                TouchArea { clicked => { root.arena-details = !root.arena-details; } }
-            }
-            if root.arena-details && root.arena-engine != "" : Text {
-                x: root.col-x; y: parent.height - 166px; width: 290px;
-                text: root.arena-engine; color: ink-muted; font-size: 9px;
-                horizontal-alignment: left; wrap: word-wrap;
             }
 
             // ---- the ask-the-models capsule, at the foot, where the chat's composer lives ----
@@ -3899,41 +3954,6 @@ slint::slint! {
                     }
                     send-area := TouchArea { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px; clicked => { root.arena-run(root.arena-draft); } }
                 }
-            }
-            // The swap: an icon, not a word, and only when there is a second row of four
-            // behind this one. Swapping is a view over the same run, so an answer already
-            // given stays where it was given.
-            if root.arena-has-more : Rectangle {
-                x: root.col-x + (root.col-w - 520px) / 2 - 46px;
-                y: parent.height - 96px;
-                width: 36px; height: 42px;
-                border-radius: 21px;
-                background: control;
-                border-width: 1px; border-color: hairline;
-                Path {
-                    x: 9px; y: 10px; width: 18px; height: 22px;
-                    viewbox-width: 18; viewbox-height: 22;
-                    stroke: root.ink; stroke-width: 1.4px; fill: transparent;
-                    commands: "M3 7 H13 M10 4 L13 7 L10 10 M15 15 H5 M8 12 L5 15 L8 18";
-                }
-                TouchArea { clicked => { root.arena-swap(); } }
-            }
-            // And the whole set: the count itself is the control, so the question can go
-            // to all of them without a second word on the page.
-            if root.arena-has-more : Rectangle {
-                x: root.col-x + (root.col-w - 520px) / 2 - 92px;
-                y: parent.height - 96px;
-                width: 36px; height: 42px;
-                border-radius: 21px;
-                background: control;
-                border-width: 1px; border-color: hairline;
-                Text {
-                    x: 0; y: 0; height: parent.height; width: parent.width;
-                    vertical-alignment: center;
-                    text: root.arena-count-text; color: root.ink;
-                    font-size: 12px; horizontal-alignment: center;
-                }
-                TouchArea { clicked => { root.arena-run-all(root.arena-draft); } }
             }
             // the plus, outside the capsule on its right, as the chat's composer has it
             Rectangle {
@@ -6895,23 +6915,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
             start_round(ui_weak_run.clone(), run_id_run.clone(), all_run.clone(), page_run.clone(),
-                        round_run.clone(), need_run.clone(), question, false);
-        });
-        let ui_weak_all = ui_weak.clone();
-        let run_id_all = run_id.clone();
-        let all_all = all_cards.clone();
-        let page_all = page.clone();
-        let round_all = round.clone();
-        let need_all = need_permission.clone();
-        // The whole set: the same round, sent to every model the engine lists, not only
-        // the four in front of him.
-        ui.on_arena_run_all(move |q: slint::SharedString| {
-            let question = q.to_string();
-            if question.trim().is_empty() {
-                return;
-            }
-            start_round(ui_weak_all.clone(), run_id_all.clone(), all_all.clone(), page_all.clone(),
-                        round_all.clone(), need_all.clone(), question, true);
+                        round_run.clone(), need_run.clone(), question);
         });
         // The picture beside his name: the system's own picker, the choice copied beside the
         // prefs so it persists, and the pill keeps what it drew before until he chooses.
@@ -7900,32 +7904,81 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+    // A Start is in flight: the launcher has been spawned and the engine has not answered yet.
+    // While this is true no second Start can fire, and a "not answering yet" probe must not turn
+    // the line back to «المحرّك واقف», because that line invites the second press that would
+    // spawn a second launcher.
+    let starting: std::sync::Arc<std::sync::atomic::AtomicBool> =
+        std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     {
-        // The engine's state, asked of the engine rather than read off a process list.
+        // The engine's state, asked of the engine rather than read off a process list - and asked
+        // off the UI thread, because it is a network call and the window must not wait for it.
         let ui_weak = ui.as_weak();
+        let starting = starting.clone();
         ui.on_engine_refresh(move || {
-            let Some(ui) = ui_weak.upgrade() else { return };
-            let up = http_with_timeout("GET", "/v1/health", None, 2).map(|(c, _)| c == 200).unwrap_or(false);
-            ui.set_engine_up(up);
-            ui.set_engine_state_line(if up {
-                tr("المحرّك شغّال", "the engine is running").to_string()
-            } else {
-                tr("المحرّك واقف", "the engine is stopped").to_string()
-            }.into());
+            let starting = starting.clone();
+            off(ui_weak.clone(),
+                || http_with_timeout("GET", "/v1/health", None, 2).map(|(c, _)| c == 200).unwrap_or(false),
+                move |ui, up| {
+                    if up {
+                        starting.store(false, std::sync::atomic::Ordering::Relaxed);
+                        ui.set_engine_starting(false);
+                        ui.set_engine_up(true);
+                        ui.set_engine_state_line(tr("المحرّك شغّال", "the engine is running").into());
+                        return;
+                    }
+                    if starting.load(std::sync::atomic::Ordering::Relaxed) {
+                        return;   // the launcher is still bringing it up; keep its own line
+                    }
+                    ui.set_engine_starting(false);
+                    ui.set_engine_up(false);
+                    ui.set_engine_state_line(tr("المحرّك واقف", "the engine is stopped").into());
+                });
         });
+    }
+    // The first look is taken as the window opens, before the first beat: a repeated timer fires
+    // one interval in, and four seconds of «واقف» beside a running engine is a press that spawns
+    // a second launcher.
+    ui.invoke_engine_refresh();
+    {
+        // Nothing pressed is what tells the pill the truth. The launcher starts the engine a
+        // second or two after the press, and an engine can die with nobody touching the app, so
+        // the state is asked again on a light beat while the page that shows it is open, and not
+        // at all while it is not. Four seconds, one probe per beat, on a thread of its own.
+        let ui_weak = ui.as_weak();
+        let beat = std::rc::Rc::new(slint::Timer::default());
+        let beat_in = beat.clone();
+        beat_in.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(4), move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_screen() != 0 {
+                return;
+            }
+            ui.invoke_engine_refresh();
+        });
+        // The timer holds its own clone through this closure, so it lives as long as the window
+        // does; forgetting the handle here is what keeps it from being dropped with the block.
+        std::mem::forget(beat);
     }
     {
         // One press: stop a running engine, or start a stopped one through the launcher,
         // which is what owns the engine's start line.
         let ui_weak = ui.as_weak();
+        let starting = starting.clone();
         ui.on_engine_toggle(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
+            // A second press while the launcher is starting is a second launcher. It does nothing.
+            if starting.load(std::sync::atomic::Ordering::Relaxed) {
+                return;
+            }
             if ui.get_engine_up() {
                 match engine_stop() {
                     Ok(pid) => {
+                        ui.set_engine_starting(false);
                         ui.set_engine_up(false);
                         ui.set_engine_state_line(trf(format!("المحرّك وقف (العملية {pid})"),
                                                      format!("the engine stopped (process {pid})")).into());
+                        // The pill says what the engine says, not what the press said: ask again.
+                        ui.invoke_engine_refresh();
                     }
                     Err(why) => ui.set_engine_state_line(why.into()),
                 }
@@ -7937,10 +7990,45 @@ fn main() -> Result<(), slint::PlatformError> {
                 .map(|p| p.join("Continuum.exe"));
             match launcher {
                 Some(path) if path.exists() => {
+                    // The pending state is set before the launcher exists, so nothing can spawn a
+                    // second one - not a re-entrant press, not anything that runs between the two.
+                    starting.store(true, std::sync::atomic::Ordering::Relaxed);
+                    ui.set_engine_starting(true);
                     match std::process::Command::new(&path).spawn() {
-                        Ok(_) => ui.set_engine_state_line(tr("بيبدأ المحرّك…", "starting the engine…").into()),
-                        Err(e) => ui.set_engine_state_line(trf(
-                            format!("مقدرتش أبدأ المحرّك: {e}"), format!("could not start the engine: {e}")).into()),
+                        Ok(_) => {
+                            ui.set_engine_state_line(tr("بيبدأ المحرّك…", "starting the engine…").into());
+                            // The wait is bounded: a launcher that never brings an engine up must
+                            // not leave the button dead for the life of the window.
+                            let starting_wait = starting.clone();
+                            let ui_weak = ui.as_weak();
+                            slint::Timer::single_shot(std::time::Duration::from_secs(20), move || {
+                                if starting_wait.load(std::sync::atomic::Ordering::Relaxed) {
+                                    starting_wait.store(false, std::sync::atomic::Ordering::Relaxed);
+                                    if let Some(ui) = ui_weak.upgrade() {
+                                        ui.set_engine_starting(false);
+                                    }
+                                    if let Some(ui) = ui_weak.upgrade() {
+                                        ui.invoke_engine_refresh();
+                                    }
+                                }
+                            });
+                            // The launcher needs a moment before the engine answers health, so the
+                            // first look is taken just after it, and the beat keeps looking.
+                            let ui_weak = ui.as_weak();
+                            slint::Timer::single_shot(std::time::Duration::from_millis(1800), move || {
+                                if let Some(ui) = ui_weak.upgrade() {
+                                    ui.invoke_engine_refresh();
+                                }
+                            });
+                        }
+                        Err(e) => {
+                            // Nothing was spawned, so nothing is pending: the button is a Start again.
+                            starting.store(false, std::sync::atomic::Ordering::Relaxed);
+                            ui.set_engine_starting(false);
+                            ui.set_engine_state_line(trf(
+                                format!("مقدرتش أبدأ المحرّك: {e}"),
+                                format!("could not start the engine: {e}")).into());
+                        }
                     }
                 }
                 _ => ui.set_engine_state_line(tr(
@@ -8948,9 +9036,14 @@ fn arena_view(run: &serde_json::Value) -> ArenaView {
 /// same defect as a tool name inside one: it tells the person the program is talking to
 /// itself. Anything not in this list keeps the engine's word rather than being guessed at.
 fn state_words(status: &str) -> (String, String) {
+    // Every status a run can carry, not only the ones the arena happens to show: panel.run writes
+    // complete / partial / empty, the arena writes awaiting_approval, and approve writes executed.
     match status {
         "awaiting_approval" => ("مستنية موافقتك".to_string(), "waiting for your approval".to_string()),
-        "completed" => ("خلصت".to_string(), "finished".to_string()),
+        "complete" | "completed" => ("خلصت".to_string(), "finished".to_string()),
+        "partial" => ("خلصت جزئيًا".to_string(), "partly finished".to_string()),
+        "empty" => ("مفيش إجابة".to_string(), "no answer".to_string()),
+        "executed" => ("اتنفّذت".to_string(), "executed".to_string()),
         "running" => ("شغالة".to_string(), "running".to_string()),
         "failed" => ("وقفت".to_string(), "failed".to_string()),
         "cancelled" | "canceled" => ("اتلغت".to_string(), "cancelled".to_string()),
@@ -8982,8 +9075,11 @@ fn apply_arena(ui: &AppWindow, run: &serde_json::Value) -> String {
     ui.set_arena_verdict_real(v.verdict_real);
     ui.set_arena_verdict_line(v.verdict_line.into());
     let status = run.get("status").and_then(|x| x.as_str()).unwrap_or("");
-    trf(format!("{drawn} إجابات من المحرّك · الحالة: {status}"),
-        format!("{drawn} answers from the engine · state: {status}"))
+    // The engine's state name is a field name: `awaiting_approval` inside an Arabic sentence is
+    // the program talking to itself. The words come from the one table that translates them.
+    let (state_ar, state_en) = state_words(status);
+    trf(format!("{drawn} إجابات من المحرّك · الحالة: {state_ar}"),
+        format!("{drawn} answers from the engine · state: {state_en}"))
 }
 
 /// The transcript the screenshot step points at, when it points at one. Read from the
@@ -9086,9 +9182,11 @@ fn score_rows(table: &[serde_json::Value], number_of: &dyn Fn(&str) -> String) -
 }
 
 fn set_scores(ui: &AppWindow, rows: Vec<ScoreRow>) {
-    if let Some(vm) = ui.get_scores().as_any().downcast_ref::<slint::VecModel<ScoreRow>>() {
-        vm.set_vec(rows);
-    }
+    // The property is set, not edited in place: `scores` is a plain `in property` that nothing
+    // ever filled with a VecModel, so the downcast to a model to push into failed and returned
+    // silently. The judge's table was therefore empty in every run - the numbers it decides by
+    // were computed, carried to the page, and dropped one line before they were drawn.
+    ui.set_scores(std::rc::Rc::new(slint::VecModel::from(rows)).into());
 }
 
 /// The tokens a row reports. The engine hands back the provider's own usage object, so
@@ -9450,16 +9548,26 @@ fn http_with_timeout(method: &str, path: &str, body: Option<&serde_json::Value>,
     Ok((code, serde_json::from_str(&raw).ok()))
 }
 
-/// The contestants are the providers the engine itself lists, one model each.
-/// Nothing is invented here: an empty list means the screen says so.
+/// The contestants are the models the engine lists for the providers it can call.
+///
+/// Three rules, and each one is an order of his:
+/// - Eight is the arena. This list used to stop at five whatever the engine offered, and the
+///   eight-model panel the engine already runs could never be reached from this screen.
+/// - He picks the models, or leaves the choice to the engine. Picking is the tick on the keys
+///   page: a ticked model takes part, an unticked one does not. Nothing ticked means he left it
+///   to the engine, and each card then asks for the model the engine picks - the same rule the
+///   chat uses when it names no model - instead of this screen choosing one for him.
+/// - Nothing is invented here: a provider this engine cannot call is not on the panel, and an
+///   empty list means the screen says so.
 fn contestants(limit: usize) -> Vec<serde_json::Value> {
-    let mut out = Vec::new();
-    let Ok((code, providers)) = http("GET", "/v1/providers", None) else { return out };
+    let mut per_provider: Vec<Vec<serde_json::Value>> = Vec::new();
+    let mut automatic: Vec<serde_json::Value> = Vec::new();
+    let Ok((code, providers)) = http("GET", "/v1/providers", None) else { return automatic };
     if code != 200 {
-        return out;
+        return automatic;
     }
     let Some(rows) = providers.as_ref().and_then(|v| v.get("providers")).and_then(|x| x.as_array()) else {
-        return out;
+        return automatic;
     };
     for p in rows {
         let id = p.get("id").and_then(|x| x.as_str()).unwrap_or("");
@@ -9477,6 +9585,12 @@ fn contestants(limit: usize) -> Vec<serde_json::Value> {
         if !has_key && !keyless {
             continue;
         }
+        // The engine's own choice, one card per provider, kept for the case where he has not
+        // ticked a single model: an empty `model` is how the engine is asked to choose.
+        automatic.push(serde_json::json!({
+            "name": format!("{id}/{}", tr("تلقائي", "automatic")), "provider": id,
+            "base_url": base, "model": ""
+        }));
         let Ok((c, models)) = http("GET", &format!("/v1/providers/{id}/models"), None) else { continue };
         if c != 200 {
             continue;
@@ -9487,25 +9601,45 @@ fn contestants(limit: usize) -> Vec<serde_json::Value> {
             .and_then(|x| x.as_array())
             .cloned()
             .unwrap_or_default();
-        // Up to four from one provider, so eight is reachable on an install with two
-        // providers and still comes from what the engine lists rather than from a guess.
-        for m in list.into_iter().take(4) {
+        let mut mine: Vec<serde_json::Value> = Vec::new();
+        for m in list {
             let mid = m.get("id").and_then(|x| x.as_str()).or_else(|| m.as_str()).unwrap_or("");
-            if mid.is_empty() {
+            if mid.is_empty() || !is_ticked(id, mid) {
                 continue;
             }
-            out.push(serde_json::json!({
+            mine.push(serde_json::json!({
                 "name": format!("{id}/{mid}"), "provider": id, "base_url": base, "model": mid
             }));
         }
-        // The reference's page carries five cards, and the arena's own count is what
-        // the engine is asked for: a page that shows two when the engine can run five
-        // is the shell deciding something the engine owns.
-        if out.len() >= limit {
-            break;
+        if !mine.is_empty() {
+            per_provider.push(mine);
         }
     }
-    out.truncate(5);
+    // One from each provider, then the second from each, and so on: two providers still take
+    // turns, and a provider that lists eight models can fill the arena on its own instead of
+    // being cut at four.
+    let mut out: Vec<serde_json::Value> = Vec::new();
+    let mut depth = 0;
+    'fill: loop {
+        let mut took = false;
+        for list in &per_provider {
+            if let Some(row) = list.get(depth) {
+                out.push(row.clone());
+                took = true;
+                if out.len() >= limit {
+                    break 'fill;
+                }
+            }
+        }
+        if !took {
+            break;
+        }
+        depth += 1;
+    }
+    if out.is_empty() {
+        automatic.truncate(limit);
+        return automatic;
+    }
     out
 }
 
@@ -9533,15 +9667,15 @@ fn push_page(ui: &AppWindow, all: &[Card], second: bool) {
     set_cards(ui, page_slice(all, second));
 }
 
-/// Which card a press landed on: the one in front, or the one behind the swap. The page
-/// shows four at a time, so a press on the first card of the second row is the fifth card
-/// of the run, not the first.
+/// Which card a press landed on: the card in front, or the one the swap brought forward. The row
+/// holds four, so a press is that card's position plus four once the rows have turned over.
 fn card_slot(index: i32, second: bool) -> usize {
     index.max(0) as usize + if second { 4 } else { 0 }
 }
 
-/// The four that are in front: the first four, or the ones behind them. Never more than
-/// four on the page, and never a card that was not run.
+/// What the page draws: the four in front. His reference puts four cards in one row and reaches
+/// the other four with «بدّل النماذج», so the swap shows the second four and nothing else - never
+/// more cards than the row holds, and never a card that was not run.
 fn page_slice(all: &[Card], second: bool) -> Vec<Card> {
     let from = if second { all.len().min(4) } else { 0 };
     let to = if second { all.len().min(8) } else { all.len().min(4) };
@@ -9557,12 +9691,12 @@ fn start_round(ui_weak: slint::Weak<AppWindow>, run_id: std::sync::Arc<std::sync
                page: std::sync::Arc<std::sync::atomic::AtomicBool>,
                round: std::sync::Arc<std::sync::atomic::AtomicUsize>,
                need: std::sync::Arc<std::sync::atomic::AtomicBool>,
-               question: String, whole: bool) {
+               question: String) {
     let round_for_work = round.clone();
     off(ui_weak, move || {
         let (visible, everything) = round_models(round_for_work.load(std::sync::atomic::Ordering::Relaxed));
         let total = everything.len();
-        let ask = if whole { everything.clone() } else { visible.clone() };
+        let ask = visible.clone();
         if need.load(std::sync::atomic::Ordering::Relaxed) {
             // The words are the interface's, and the engine reads them as such: granting is
             // itself gated by the automation setting, so on a fresh install this answers 403
@@ -9785,7 +9919,10 @@ fn approve_run(run_id: &str) -> (u16, String) {
     match http("POST", &format!("/v1/runs/{run_id}/approve"), Some(&serde_json::json!({}))) {
         Ok((200, Some(v))) => {
             let status = v.get("run").and_then(|r| r.get("status")).and_then(|x| x.as_str()).unwrap_or("");
-            (200, trf(format!("اتنفّذ · الحالة: {status}"), format!("ran · state: {status}")))
+            // The engine's state name is a field name; it goes through the one table that turns
+            // it into words, the same way the arena's own status line does.
+            let (state_ar, state_en) = state_words(status);
+            (200, trf(format!("اتنفّذ · الحالة: {state_ar}"), format!("ran · state: {state_en}")))
         }
         Ok((code, v)) => {
             let msg = v

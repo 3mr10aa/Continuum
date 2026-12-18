@@ -40,7 +40,6 @@ class PanelSizeError(ValueError):
     without matching on the message text."""
 
 
-@dataclass
 class NotEnoughAnswers(RuntimeError):
     """Fewer than two models answered, so there is nothing to review.
 
@@ -56,6 +55,7 @@ class NotEnoughAnswers(RuntimeError):
         super().__init__(f"{answered} of {len(self.rows)} models answered")
 
 
+@dataclass
 class ArenaSettings:
     blinded: bool = True      # a reviewer or judge never learns which model wrote an answer
     batched: bool = True      # one review call per model scoring all the others at once
