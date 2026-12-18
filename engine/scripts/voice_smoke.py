@@ -32,10 +32,15 @@ def main() -> int:
     if not target.exists():
         import shutil
         shutil.copyfile(model, target)
+    # The language is declared and sent, because "auto" is a decision now and not a detection:
+    # with no detector in the build the engine answers Arabic for "auto", and an entry that
+    # declares no languages is an entry no language can pick. This clip is English and the model
+    # is the English one, so both say so.
     (data / "voice_models.json").write_text(json.dumps({
         "selected": "smoke",
         "models": [{"id": "smoke", "label": "smoke", "backend": "whisper-ggml",
-                    "file": f"voice/{model.name}", "size_bytes": target.stat().st_size}]}))
+                    "file": f"voice/{model.name}", "languages": ["en"],
+                    "size_bytes": target.stat().st_size}]}))
     env = dict(os.environ)
     # The engine is imported from the tree this script sits in, not from the working
     # directory: the packaged app keeps it somewhere the hosted interpreter does not
@@ -66,7 +71,7 @@ def main() -> int:
         # A raw WAV gets "Request body is not valid JSON", which looks like a model fault
         # and is not one.
         payload = json.dumps({"audio_b64": base64.b64encode(clip.read_bytes()).decode(),
-                              "language": "auto"}).encode()
+                              "language": "en"}).encode()
         req = urllib.request.Request(
             f"http://127.0.0.1:{info['port']}/v1/audio/transcribe",
             data=payload,
