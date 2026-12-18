@@ -46,6 +46,7 @@ def test_the_weights_path_is_absolute_because_the_child_runs_elsewhere():
     server answers "failed to load model from data\\models\\Qwen3-0.6B-Q4_K_M.gguf" about a
     file that is present and matches its pinned sha256. Measured on windows-latest.
     """
+    from continuum_mcp.local_runtime.manifest import asset_for_this_platform
     from continuum_mcp.local_runtime.server import server_argv
 
     argv = server_argv("data/llama/b13269/llama-server.exe", "data/models/Qwen3-0.6B-Q4_K_M.gguf",
@@ -364,7 +365,12 @@ class PrepareStateTests(unittest.TestCase):
             runtime.models_dir.mkdir(parents=True, exist_ok=True)
             with open(runtime.weights_path, "wb") as handle:      # sparse: the exact pinned size
                 handle.truncate(int(runtime.spec["bytes"]))
-            binary = runtime.llama_dir / "llama-b13269" / "llama-server"
+            # The manifest's own name: `llama-server.exe` on Windows. Writing the POSIX name made
+            # `binary_path` empty there, so prepare() started a download and the row read
+            # "preparing" - the test's fixture was wrong, not the product.
+            from continuum_mcp.local_runtime.manifest import asset_for_this_platform
+
+            binary = runtime.llama_dir / "llama-b13269" / asset_for_this_platform()["binary"]
             binary.parent.mkdir(parents=True, exist_ok=True)
             binary.write_bytes(b"")
             runtime._state, runtime._base_url = "ready", "http://127.0.0.1:9/v1"
