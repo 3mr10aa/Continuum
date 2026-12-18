@@ -2942,6 +2942,31 @@ jobs:
           if ($folders.Count -ne 1) { throw "there are $($folders.Count) Continuum folders under LOCALAPPDATA, so a second copy was installed" }
           $entries = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue | ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object { $_.DisplayName -eq 'Continuum' })
           Write-Host ("refresh: Programs and Features entries named Continuum: {0}" -f $entries.Count)
+
+          # The number nobody had: what the install folder weighs after the update, and the ten
+          # biggest files in it. The program inventory above deliberately skips data\, workspace\,
+          # models\ and updates\, so it cannot see a superseded model left on disk - and the
+          # 574 MB turbo that 0.4.1 shipped lives in models\. A file count is not a size.
+          $all = @(Get-ChildItem $dir -Recurse -File -Force -ErrorAction SilentlyContinue)
+          $totalBytes = ($all | Measure-Object Length -Sum).Sum
+          Write-Host ("install size after the update: {0:N1} MB in {1} files" -f ($totalBytes / 1MB), $all.Count)
+          $all | Sort-Object Length -Descending | Select-Object -First 10 | ForEach-Object {
+            Write-Host ("  {0,10:N1} MB  {1}" -f ($_.Length / 1MB), $_.FullName.Substring($dir.Length + 1))
+          }
+          "install size after the update: $([math]::Round($totalBytes / 1MB, 1)) MB in $($all.Count) files" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+          # And a bound, so a build that quietly leaves a gigabyte behind fails instead of passing:
+          # the payload this run assembled, plus an allowance for the person's own data, workspace,
+          # logs and session files. The allowance is stated here rather than tuned later.
+          $payloadBytes = (Get-ChildItem 'package' -Recurse -File -Force | Measure-Object Length -Sum).Sum
+          $allowanceBytes = 60MB
+          $limitBytes = $payloadBytes + $allowanceBytes
+          Write-Host ("size bound: payload {0:N1} MB + allowance {1:N0} MB = {2:N1} MB" -f ($payloadBytes / 1MB), ($allowanceBytes / 1MB), ($limitBytes / 1MB))
+          if ($totalBytes -gt $limitBytes) {
+            $worst = $all | Sort-Object Length -Descending | Select-Object -First 5 | ForEach-Object { "{0:N1} MB {1}" -f ($_.Length / 1MB), $_.FullName.Substring($dir.Length + 1) }
+            throw ("the install after the update is {0:N1} MB, over the {1:N1} MB this build expects (payload + {2:N0} MB). Largest: {3}" -f ($totalBytes / 1MB), ($limitBytes / 1MB), ($allowanceBytes / 1MB), ($worst -join '; '))
+          }
+          "size bound: the install after the update is within the payload plus the stated allowance" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           if ($entries.Count -ne 1) { throw "there are $($entries.Count) Programs and Features entries for Continuum" }
 
           # It opens again, with the new version: the updated folder starts the engine and the
