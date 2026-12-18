@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import csv
 import json
+import logging
 import re
 import sys
 from collections import Counter
@@ -83,16 +84,23 @@ def rows(path, fields):
         lines = [ln for ln in f if ln.strip() and not ln.startswith('#')]
     return [dict(zip(fields, ln.rstrip('\n').split('\t'))) for ln in lines]
 
-def load(terms_path, map_path):
+def load(terms_path, map_path=None):
     terms, exact = {}, {}
-    if True:
-        for row in rows(terms_path, ['id','canonical','script','category','variants','confidence','note']):
-            terms[row['id']] = row
-            for v in (row['variants'] or '').split(';'):
-                v = v.strip()
-                if v:
-                    exact.setdefault(norm(v).strip(), row)
-    if True:
+    for row in rows(terms_path, ['id','canonical','script','category','variants','confidence','note']):
+        # A row missing a column used to put the wrong value in the wrong field - one row's
+        # confidence became the variant "high", which then rewrote the word "high" to "proctor",
+        # and a match on it crashed the pass. A malformed row is skipped, not trusted.
+        if not row.get('canonical') or not row.get('confidence') or not row.get('variants'):
+            where = f"{Path(terms_path).name}:{row.get('id') or '?'}"
+            SKIPPED.append(where)
+            log.warning("glossary row skipped: %s has a missing column and is not trusted", where)
+            continue
+        terms[row['id']] = row
+        for v in (row['variants'] or '').split(';'):
+            v = v.strip()
+            if v:
+                exact.setdefault(norm(v).strip(), row)
+    if map_path is not None:
         for row in rows(map_path, ['arabised_form','canonical','category','confidence','source']):
             exact.setdefault(norm(row['arabised_form']).strip(), {
                 'canonical': row['canonical'], 'category': row['category'],
@@ -120,11 +128,11 @@ def correct(text, exact, phrases):
         # 1. phrase pass, longest first
         for size in range(min(4, len(words) - i), 1, -1):
             key = norm(" ".join(words[i:i+size])).strip()
-            if key in exact and exact[key]['confidence'] != 'low':
+            if key in exact and exact[key].get('confidence') != 'low':
                 hit, span, rule = exact[key], size, 'phrase'
                 break
             pre, stem = strip_prefix(key)
-            if pre and stem in exact and exact[stem]['confidence'] != 'low':
+            if pre and stem in exact and exact[stem].get('confidence') != 'low':
                 row = dict(exact[stem])
                 row['canonical'] = row['canonical'] if row.get('script') == 'latin' else pre + row['canonical']
                 hit, span, rule = row, size, 'phrase+prefix'
@@ -134,9 +142,9 @@ def correct(text, exact, phrases):
         if not hit:
             key = norm(words[i]).strip()
             pre, stem = strip_prefix(key)
-            if key in exact and exact[key]['confidence'] != 'low':
+            if key in exact and exact[key].get('confidence') != 'low':
                 hit, span, rule = exact[key], 1, 'exact'
-            elif pre and stem in exact and exact[stem]['confidence'] != 'low':
+            elif pre and stem in exact and exact[stem].get('confidence') != 'low':
                 row = dict(exact[stem])
                 # "على الإم سي بي" becomes "على MCP", not "على الMCP": the Arabic
                 # article belongs to the Arabic word, and Latin terms do not take it.
@@ -196,21 +204,44 @@ def wer(ref, hyp):
 
 # ---- where the lexicon lives, and the one entry point the voice path uses ----------------
 
+log = logging.getLogger(__name__)
+
+#: Rows the loader refused, by file and id. A malformed row must never pass quietly: one missing
+#: column made the confidence "high" a variant, which made the word "high" an exact key that
+#: rewrote it to "proctor", and a match on it raised inside the pass.
+SKIPPED: list[str] = []
+
 DATA = Path(__file__).resolve().parent / "data"
 TERMS_FILE = DATA / "domain-terms.tsv"
+CORPUS_FILE = DATA / "corpus-terms.tsv"
 MAP_FILE = DATA / "arabised-map.tsv"
 
 _LOADED = None
 
 
 def lexicon():
-    """The two lexicon files, loaded once. Missing files mean no correction, not a failure."""
+    """The lexicon files, loaded once and merged. Missing files mean no correction, not a failure.
+
+    domain-terms.tsv is the hand-checked list the lane wrote; corpus-terms.tsv is built from the
+    civil-engineering corpus by scripts/build_glossary.py and carries only terms that are
+    unambiguous as strings. The hand-checked list wins when the two disagree on a form.
+    """
     global _LOADED
     if _LOADED is None:
-        if TERMS_FILE.exists() and MAP_FILE.exists():
-            _LOADED = load(str(TERMS_FILE), str(MAP_FILE))
-        else:
-            _LOADED = ({}, {}, [])
+        terms, exact = {}, {}
+        for terms_file in (TERMS_FILE, CORPUS_FILE):
+            if not terms_file.exists():
+                continue
+            t, e, _ = load(str(terms_file), str(MAP_FILE) if MAP_FILE.exists() else None)
+            for key, row in t.items():
+                terms.setdefault(key, row)
+            for key, row in e.items():
+                exact.setdefault(key, row)
+        phrases = sorted([k for k in exact if " " in k], key=lambda k: -len(k.split()))
+        if SKIPPED:
+            log.warning("glossary: %d row(s) skipped and named above; the rest of the lexicon "
+                        "applies as normal", len(SKIPPED))
+        _LOADED = (terms, exact, phrases)
     return _LOADED
 
 

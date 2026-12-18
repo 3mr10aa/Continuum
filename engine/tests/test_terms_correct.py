@@ -10,6 +10,8 @@ from __future__ import annotations
 import base64
 import struct
 import unittest
+from tempfile import TemporaryDirectory
+from pathlib import Path
 from unittest import mock
 
 from continuum_mcp import config, terms_correct, voice
@@ -76,3 +78,51 @@ class TranscribeAppliesItTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class CorpusGlossaryTests(unittest.TestCase):
+    """The glossary built from his civil-engineering corpus, and the rules that keep it safe."""
+
+    def test_the_corpus_lexicon_is_there_and_is_large(self):
+        terms, exact, phrases = terms_correct.lexicon()
+        self.assertGreater(len(exact), 3000, "the corpus lexicon is not loaded")
+        self.assertGreater(len(phrases), 2500, "the multi-word terms are not in the phrase pass")
+        self.assertGreater(len(terms), 3000)
+
+    def test_a_corpus_term_comes_back_as_its_english(self):
+        text, log = terms_correct.correct_transcript("لازم نراجع خزان توازن قبل الشغل")
+        self.assertIn("balancing tank", text)
+        self.assertEqual(log[0]["rule"], "phrase")
+
+    def test_ordinary_speech_is_still_untouched(self):
+        for sentence in ("رحت البيت والتطبيق مش شغال", "عايز اشوف الشغل ده بكره",
+                         "النهاردة الجو حر جدا", "هنتقابل الساعة كام"):
+            text, log = terms_correct.correct_transcript(sentence)
+            self.assertEqual(text, sentence, f"ordinary speech was rewritten: {sentence}")
+            self.assertEqual(log, [], f"a substitution fired on ordinary speech: {log}")
+
+
+class MalformedRowTests(unittest.TestCase):
+    """A row missing a column once made the confidence "high" a key that rewrote it to "proctor".
+
+    The loader refuses the row and names it, and every good row still applies. A silent skip is
+    the defect: it fails on the exact path the person is using and says nothing.
+    """
+
+    def test_a_malformed_row_is_named_and_the_rest_still_applies(self):
+        with TemporaryDirectory() as tmp:
+            mixed = Path(tmp) / "mixed-terms.tsv"
+            mixed.write_text(
+                "T1\tproctor\tlatin\ttest\tبروكتور;اختبار الدمك\thigh\n"
+                "T2\tconcrete\tlatin\ttest\tخرسانه مسلحه\thigh\n"
+                "T3\tbroken\tlatin\tno confidence column\n",
+                encoding="utf-8")
+            terms_correct.SKIPPED.clear()
+            terms, exact, phrases = terms_correct.load(str(mixed))
+            fixed, subs = terms_correct.correct("خرسانه مسلحه في الموقع", exact, phrases)
+            skipped = list(terms_correct.SKIPPED)
+            terms_correct.SKIPPED.clear()
+        self.assertIn("T3", " ".join(skipped), f"the malformed row was not named: {skipped}")
+        self.assertEqual(len(terms), 2, "a malformed row was loaded anyway")
+        self.assertNotIn("high", exact, "the malformed row's confidence became a key again")
+        self.assertIn("concrete", fixed, "the rest of the lexicon stopped applying")
+        self.assertEqual(subs[0]["rule"], "phrase")

@@ -81,7 +81,7 @@ T075	expansion joint	latin	structural	اكسبانشن جوينت;فاصل تم�
 T076	excavation	latin	site	اكسكافيشن;حفر	high
 T077	backfill	latin	site	باك فيل;ردم	high
 T078	compaction	latin	site	كومباكشن;دمك	high
-T079	proctor	test	بروكتور;اختبار الدمك	high
+T079	proctor	latin	test	بروكتور;اختبار الدمك	high
 T080	CBR	latin	testing	سي بي ار;سي بي آر	med	California Bearing Ratio
 T081	sieve analysis	latin	testing	سيف اناليسس;تحليل بالمناخل	high
 T082	Atterberg limits	latin	testing	اتيربرج;حدود اتربرج	med
