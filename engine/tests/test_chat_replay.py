@@ -201,6 +201,30 @@ class ChatReplayTests(unittest.TestCase):
         self.assertEqual(len(again["events"]), 1)
 
 
+class SettleRuleTests(unittest.TestCase):
+    """The decision, on its own: a stream that answered nothing is not an answer."""
+
+    def test_a_stream_that_answered_nothing_is_deleted_so_the_retry_is_real(self):
+        from continuum_mcp.http_api import stream_settle_status
+        self.assertEqual(stream_settle_status(False), "error")
+
+    def test_a_stream_whose_answer_started_arriving_is_kept(self):
+        from continuum_mcp.http_api import stream_settle_status
+        self.assertEqual(stream_settle_status(True), "aborted")
+
+    def test_the_error_outcome_really_deletes_the_record(self):
+        from continuum_mcp.security.stream_store import StreamStore
+        import tempfile
+        body = {"message": "hi", "session_id": "s1"}
+        with tempfile.TemporaryDirectory() as tmp:
+            store = StreamStore(Path(tmp) / "streams")
+            claim = store.claim(body)
+            store.append(claim["key"], '{"event": "notice"}')
+            store.settle(claim["key"], "error")
+            self.assertEqual(store.claim(body)["state"], "new",
+                             "a deleted record came back as a replay")
+
+
 class StreamStoreTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

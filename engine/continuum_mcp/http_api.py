@@ -464,6 +464,20 @@ def next_model(app, model: dict, *, tried: set | None = None,
             "why": "the previous model id was refused by the provider"}
 
 
+def stream_settle_status(answered: bool) -> str:
+    """How a chat stream that ended without its terminal event is recorded.
+
+    `aborted` keeps the stream, so a repeat replays it: an answer started arriving, so the provider
+    may have billed for it, and re-asking is the spending the stream store exists to stop. `error`
+    deletes it, so the next send is a real attempt: nothing answered.
+
+    The distinction is `answered`, not `wrote`. A stream that wrote only notices - "fell back to
+    ...", "the model was refused" - wrote something and answered nothing, and treating that as an
+    answer is how a failed turn came back as a replay on a machine whose chain ended differently.
+    """
+    return "aborted" if answered else "error"
+
+
 def listed_models_within(app, provider: str, budget: float = 2.0) -> list:
     """The provider's list, but never longer than `budget` seconds of waiting.
 
@@ -1662,7 +1676,12 @@ class ApiServer:
                 # to buy a second answer that the client had already stopped reading.
                 store = getattr(app, "streams", None)
                 stream_key = None
-                stream_state = {"wrote": False, "settled": False}
+                # `answered` is the money question, and it is not the same as `wrote`: notices
+                # and refusals are written without any provider having answered. A stream that
+                # ends after writing only those must be deleted, so the next send is a real
+                # attempt; a stream that ends after an answer started arriving is kept, because
+                # the provider may have billed for it.
+                stream_state = {"wrote": False, "settled": False, "answered": False}
                 if store is not None:
                     seen = store.claim(body)
                     stream_key = seen.get("key")
@@ -1683,7 +1702,7 @@ class ApiServer:
                             if stream_state["settled"] or not stream_key:
                                 return
                             stream_state["settled"] = True
-                            store.settle(stream_key, "aborted" if stream_state["wrote"] else "error")
+                            store.settle(stream_key, stream_settle_status(stream_state["answered"]))
 
                         self._stream_settle = _settle_unfinished
                     if seen["state"] == "in_flight":
@@ -1886,6 +1905,8 @@ class ApiServer:
                         # not a second rendering of it.
                         store.append(stream_key, line)
                         stream_state["wrote"] = True
+                        if event in ("delta", "done"):
+                            stream_state["answered"] = True
                         if event in ("done", "error"):
                             stream_state["settled"] = True
                             # `error` deletes the record: nothing answered, so a retry is a real
