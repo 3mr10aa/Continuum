@@ -438,6 +438,98 @@ jobs:
           # Reaching here means every failure was accounted for.
           exit 0
 
+      - name: The Windows half of the storage controls - a stop that stops and a move that moves
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # The shell lane proved stop-the-engine and move-the-data-folder on Linux, and the
+          # Windows half - tasklist and taskkill - compiles but has never run, because its box is
+          # Linux. His machine is Windows, and a stop that does not stop makes the move, the clear
+          # and the wipe all lie. So it is proved here, against the binary this run just built,
+          # in a scratch folder it never leaves.
+          #
+          # It cannot pass by being skipped: if the binary does not answer these flags the run is
+          # red, because a skipped Windows proof is the thing that let a broken update path reach
+          # him tonight.
+          $exe = "shell-slint/target/release/$env:CONTINUUM_SLINT_BIN.exe"
+          if (-not (Test-Path $exe)) { throw "no shell at $exe" }
+          $scratch = Join-Path $env:RUNNER_TEMP ("storage-" + [guid]::NewGuid().ToString('N'))
+          $app = Join-Path $scratch 'app'
+          $dest = Join-Path $scratch 'moved'
+          New-Item -ItemType Directory -Force -Path (Join-Path $app 'data'), $dest | Out-Null
+          # Something with a known hash to move, so "the copy is present" is a byte comparison
+          # and not a file count.
+          $marker = Join-Path $app 'data\storage-proof.txt'
+          $markerText = "a file the move has to carry, byte for byte: $([guid]::NewGuid())"
+          [System.IO.File]::WriteAllText($marker, $markerText, [System.Text.UTF8Encoding]::new($false))
+          $markerHash = (Get-FileHash $marker -Algorithm SHA256).Hash
+
+          function Write-Session([int]$enginePid) {
+            $session = [ordered]@{
+              port       = 0
+              pid        = $enginePid
+              version    = $env:CONTINUUM_VERSION
+              token      = 'storage-proof-token'
+              endpoint   = 'http://127.0.0.1:0'
+              created_at = (Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz')
+            }
+            ($session | ConvertTo-Json) | Set-Content -Path (Join-Path $app 'data\session.json') -Encoding utf8NoBOM
+          }
+
+          function Invoke-Selftest([string]$why) {
+            $env:PROTO_SELFTEST = '1'
+            $env:PROTO_MOVE_TO = $dest
+            $out = (& (Resolve-Path $exe) 2>&1 | Out-String)
+            $code = $LASTEXITCODE
+            Write-Host "--- $why (exit $code) ---"
+            Write-Host $out
+            return @{ code = $code; out = $out }
+          }
+
+          # 1 and 2: a stub process, and a session.json shaped the way the engine writes it.
+          $stub = Start-Process -FilePath (Join-Path $env:WINDIR 'System32\cmd.exe') `
+            -ArgumentList '/c','ping -n 120 127.0.0.1 > nul' -PassThru -WindowStyle Hidden
+          Start-Sleep -Seconds 1
+          if ($stub.HasExited) { throw "the stub process exited before it could be stopped" }
+          Write-Session $stub.Id
+
+          # 3 and 4: the run, then the three things that have to be true afterwards.
+          $first = Invoke-Selftest 'stop and move'
+          $null = $stub.WaitForExit(30000)
+          $stub.Refresh()
+          if (-not $stub.HasExited) {
+            Stop-Process -Id $stub.Id -Force -ErrorAction SilentlyContinue
+            throw "the stop did not stop: the stub process $($stub.Id) was still running 30s later. The binary printed: $($first.out)"
+          }
+          if ($first.code -ne 0) { throw "the storage selftest exited $($first.code): $($first.out)" }
+          $movedMarker = Join-Path $dest 'storage-proof.txt'
+          if (-not (Test-Path $movedMarker)) { throw "the move copied nothing: no storage-proof.txt under $dest. The binary printed: $($first.out)" }
+          $movedHash = (Get-FileHash $movedMarker -Algorithm SHA256).Hash
+          if ($movedHash -ne $markerHash) { throw "the moved copy is not byte-identical: $movedHash vs $markerHash" }
+          # The pointer that makes the move survive a restart. Its name is the shell lane's, so
+          # this asserts the property rather than the name: a file in the install root, outside
+          # the data folder, whose content is the new folder.
+          $pointer = @(Get-ChildItem $app -File -Force | Where-Object {
+            (Get-Content $_.FullName -Raw -ErrorAction SilentlyContinue) -and
+            ((Get-Content $_.FullName -Raw).Trim() -eq $dest)
+          })
+          if ($pointer.Count -eq 0) {
+            $files = @(Get-ChildItem $app -File -Force | ForEach-Object { $_.Name }) -join ', '
+            throw "no pointer file beside the install names the new data folder $dest; the install root holds: $files. The binary printed: $($first.out)"
+          }
+          Write-Host ("storage: stopped pid {0}, moved the data folder to {1}, pointer {2}" -f $stub.Id, $dest, $pointer[0].Name)
+
+          # 5: a stop that did not happen must not be reported as a stop. The pid is one that has
+          # already exited, so nothing can be stopped, and a success here would be the lie this
+          # step exists to catch.
+          $dead = Start-Process -FilePath (Join-Path $env:WINDIR 'System32\cmd.exe') -ArgumentList '/c','exit 0' -PassThru -WindowStyle Hidden
+          $null = $dead.WaitForExit(10000)
+          $second = Invoke-Selftest 'stop that cannot happen'
+          if ($second.code -eq 0) {
+            throw "the binary reported success when the engine pid was already dead - a stop that did not happen must not exit 0. It printed: $($second.out)"
+          }
+          Write-Host "storage: a stop that could not happen exited $($second.code), which is the honest answer"
+          "storage: the Windows stop-and-move path is proved - a real process stopped, the data folder moved byte for byte, the pointer names it, and a stop that cannot happen fails" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
       - name: CHECK - the frame hooks are in the binary this run photographs
         # A photograph step that runs against a build without its hooks does not fail, it quietly
         # photographs the ordinary app. This says which it is before any picture is taken.
