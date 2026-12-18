@@ -191,6 +191,26 @@ slint::slint! {
         pics: [Pic],
     }
 
+    // One line of the history column: either a day, or a conversation.
+    //
+    // A day is a row with nothing but a label in it, and a conversation carries its own
+    // title, the time of its last message, how many messages it holds, and whether it is
+    // the one open in the column beside it. The two are one list because the page draws
+    // them in one flow - a header, then the conversations of that day, then the next day -
+    // and a second list beside the first would have to be kept in step with it.
+    export struct Conv {
+        head: bool,
+        label: string,
+        id: string,
+        title: string,
+        when: string,
+        count: int,
+        sel: bool,
+        // The row asking whether it should be removed. Nothing is removed on one press:
+        // the row turns into the question, and the question has to be answered.
+        ask: bool,
+    }
+
     // One tier of the local model, exactly as the engine lists it. Nothing here is a
     // guess: the size, the name and whether it is the chosen one all come from /v1/local.
     export struct TierRow {
@@ -426,6 +446,30 @@ slint::slint! {
         // separates a gradient artefact from a surface one (PROTO_NO_OVERLAY=1).
         in property <bool> overlay: true;
         in property <[Msg]> messages;
+        // ---- the conversation history: a real column, its rows read off disk -------------
+        // Every conversation the person has had, newest first, grouped by the day of its
+        // last message. It is not a menu of sample names: each row is a file on disk, and
+        // the title is the first words of that conversation.
+        in property <[Conv]> convs;
+        in property <string> conv-count;
+        in-out property <string> conv-query;
+        in-out property <bool> conv-open: true;
+        in property <string> conv-sel;
+        // Where the column's own search field is, and what it is searching.
+        callback conv_filter(string);
+        callback conv_pick(string);
+        callback conv_new();
+        callback conv_delete(string);
+        callback conv_ask(string);
+        // Renaming: the row becomes a field, and the name it is given is appended to the
+        // conversation's own file as a title line - the file is never rewritten.
+        in-out property <string> conv-renaming;
+        in-out property <string> conv-rename-draft;
+        callback conv_rename_begin(string);
+        callback conv_rename_done(string);
+        callback conv_rename_cancel();
+        callback conv_cancel();
+        callback conv_toggle();
         in property <string> status;
         // The line that says what is happening, in the place the answer will be.
         in property <string> pending;
@@ -693,6 +737,9 @@ slint::slint! {
         // their failures in a box nobody on this page can see.
         in-out property <string> arena-note;
         in-out property <string> judge-note;
+        // What the judge answered a question put to it alone - not the verdict on a round.
+        in-out property <string> judge-answer;
+        callback judge_ask(string);
         callback arena_mic();
         callback judge_mic();
         // The picture beside his name, once he has chosen one. Empty means he has not, and
@@ -861,6 +908,279 @@ slint::slint! {
         if root.overlay && !root.light : Rectangle {
             x: 0; y: 0; width: parent.width; height: parent.height;
             background: @radial-gradient(circle at 720px 400px, #06080c59 0%, #06080c85 45%, #06080cd2 100%);
+        }
+
+        // ---- the history column -----------------------------------------------------------
+        // A real second column, not a sheet floating over the conversation: it sits beside
+        // the rail at the same y and the same height, with the same surface, the same edge,
+        // the same 16 radius and the same lit top edge, so the two read as one product. The
+        // conversation keeps its own column, which shrinks by exactly this width.
+        if root.screen == 0 && root.conv-open : Rectangle {
+            x: root.hist-x; y: 8px;
+            width: root.hist-w; height: 519px;
+            border-radius: 16px;
+            background: rail;
+            border-width: 1px; border-color: rail-edge;
+            // In light a panel needs its own shadow to read as a panel; in dark the same
+            // shadow would grey the page, so it is zero there, exactly as the rail does it.
+            drop-shadow-blur: root.light ? 22px : 0px;
+            drop-shadow-offset-y: root.light ? 6px : 0px;
+            drop-shadow-color: shadow;
+            clip: true;
+            Rectangle {
+                x: 1px; y: 1px; width: parent.width - 2px; height: 1px;
+                background: @linear-gradient(90deg, rule 0%, glow 22%, glow 78%, rule 100%);
+            }
+            // The word, the number of conversations, and the one control that starts another.
+            Text {
+                x: 10px; y: 0; height: 36px; width: parent.width - 84px;
+                vertical-alignment: center;
+                text: root.lang == "en" ? "Conversations" : "المحادثات";
+                color: ink; font-size: 13px;
+                horizontal-alignment: root.is-rtl ? right : left;
+            }
+            if root.conv-count != "" : Text {
+                x: root.is-rtl ? 40px : parent.width - 100px; y: 0; height: 36px; width: 52px;
+                vertical-alignment: center;
+                text: root.conv-count; color: root.dim; font-size: 10.5px;
+                horizontal-alignment: root.is-rtl ? left : right;
+            }
+            // New conversation: a plus, on the same face a small control takes here.
+            Rectangle {
+                x: root.is-rtl ? 8px : parent.width - 36px; y: 8px; width: 28px; height: 20px;
+                border-radius: 10px;
+                background: newc.has-hover ? fill-hover : fill-rest;
+                border-width: 1px; border-color: hairline;
+                Path {
+                    x: 8px; y: 4px; width: 12px; height: 12px;
+                    viewbox-width: 12; viewbox-height: 12;
+                    stroke: newc.has-hover ? root.ink : root.dim; stroke-width: 1.4px; fill: transparent;
+                    commands: "M6 1 V11 M1 6 H11";
+                }
+                newc := TouchArea {
+                    x: -4px; y: -6px; width: parent.width + 8px; height: parent.height + 12px;
+                    clicked => { root.conv_new(); }
+                }
+            }
+            // The same search field the rail carries: one control, drawn once, twice used.
+            Rectangle {
+                x: 10px; y: 36px; width: parent.width - 20px; height: 26px;
+                border-radius: 8px; background: fill-rest;
+                border-width: 1px; border-color: hairline;
+                TextInput {
+                    x: 8px; y: 0; width: parent.width - 16px; height: 26px;
+                    vertical-alignment: center;
+                    color: ink; font-size: 11.5px;
+                    horizontal-alignment: root.is-rtl ? right : left;
+                    single-line: true;
+                    text <=> root.conv-query;
+                    edited => { root.conv_filter(root.conv-query); }
+                }
+                if root.conv-query == "" : Text {
+                    x: 8px; y: 0; width: parent.width - 16px; height: 26px;
+                    vertical-alignment: center;
+                    text: root.lang == "en" ? "Search conversations" : "بحث في المحادثات";
+                    color: root.dim; font-size: 11px;
+                    horizontal-alignment: root.is-rtl ? right : left;
+                }
+            }
+            // The list: a day, its conversations, the next day. A row is 44 and a day is 24,
+            // the row's radius 10 and its padding the rail's own.
+            ScrollView {
+                x: 6px; y: 68px; width: parent.width - 12px; height: parent.height - 110px;
+                VerticalLayout {
+                    spacing: 1px;
+                    alignment: start;
+                    for c[i] in root.convs : Rectangle {
+                        height: c.head ? 24px : 44px;
+                        // A width the layout does not produce: the row is the panel's own
+                        // width less its two 6px insets, written here so the scroll view has
+                        // nothing to measure it from.
+                        width: root.hist-w - 24px;
+                        // The row's own press area comes first, so the two controls drawn
+                        // after it - the × and the two answers - sit above it and take their
+                        // own presses instead of the row swallowing them.
+                        // Two press areas, side by side and never overlapping: the row's
+                        // own, which opens the conversation, and the × at its edge, which
+                        // asks about removing it. Neither sits over the other, so a press
+                        // cannot be taken by the wrong one.
+                        crow := TouchArea {
+                            x: root.is-rtl ? 54px : 0px;
+                            width: parent.width - 54px;
+                            // While this row is being renamed its press area is off, so the
+                            // field inside it takes the click and the caret instead.
+                            enabled: root.conv-renaming != c.id;
+                            clicked => { if (!c.head && !c.ask) { root.conv_pick(c.id); } }
+                        }
+                        // The pencil sits beside the ×, each with its own area, and the row's
+                        // own press area starts after both.
+                        ren := TouchArea {
+                            x: root.is-rtl ? 30px : parent.width - 50px; y: 13px;
+                            width: 20px; height: 18px;
+                            enabled: !c.head && !c.ask && root.conv-renaming == "";
+                            clicked => { root.conv_rename_begin(c.id); }
+                        }
+                        border-radius: c.head ? 0px : 10px;
+                        background: c.sel ? fill-strong
+                            : ((crow.has-hover || del.has-hover || ren.has-hover) && !c.head ? fill-rest : transparent);
+                        // The conversation the column beside it is showing, marked on the
+                        // reading edge the way the rail marks the page that is open.
+                        if c.sel : Rectangle {
+                            x: root.is-rtl ? parent.width - 2px : 0px; y: 8px;
+                            width: 2px; height: parent.height - 16px;
+                            border-radius: 1px; background: accent;
+                        }
+                        // A conversation that is being removed asks first, in place, and the
+                        // question is answered with two words rather than by leaving the app.
+                        if c.head : Text {
+                            x: 4px; y: 0; height: 24px; width: parent.width - 8px;
+                            vertical-alignment: center;
+                            text: c.label; color: ink-muted; font-size: 10px;
+                            horizontal-alignment: root.is-rtl ? right : left;
+                        }
+                        if !c.head && !c.ask && root.conv-renaming != c.id : Text {
+                            x: 10px; y: 6px; height: 18px; width: parent.width - 20px;
+                            vertical-alignment: center;
+                            text: c.title; color: c.sel ? ink : ink-body; font-size: 12px;
+                            horizontal-alignment: root.is-rtl ? right : left;
+                            overflow: elide;
+                        }
+                        if !c.head && !c.ask && root.conv-renaming != c.id : Text {
+                            x: 10px; y: 24px; height: 14px; width: parent.width - 20px;
+                            vertical-alignment: center;
+                            text: c.when; color: ink-muted; font-size: 10px;
+                            horizontal-alignment: root.is-rtl ? right : left;
+                        }
+                        if !c.head && c.ask : Text {
+                            // The question keeps clear of the two answers drawn at the row's
+                            // far edge, so the words and the buttons never sit on each other.
+                            x: root.is-rtl ? 92px : 10px; y: 0; height: 44px; width: parent.width - 102px;
+                            vertical-alignment: center;
+                            text: root.lang == "en" ? "Delete this conversation?" : "تحذف المحادثة؟";
+                            color: ink; font-size: 11.5px;
+                            horizontal-alignment: root.is-rtl ? right : left;
+                        }
+                        if !c.head && c.ask : Rectangle {
+                            x: root.is-rtl ? 8px : parent.width - 38px; y: 12px; width: 34px; height: 20px;
+                            border-radius: 10px; background: bad-edge;
+                            Text {
+                                x: 0; y: 2px; width: parent.width;
+                                text: root.lang == "en" ? "Delete" : "احذف";
+                                color: on-accent; font-size: 9.5px; horizontal-alignment: center;
+                            }
+                            TouchArea { clicked => { root.conv_delete(c.id); } }
+                        }
+                        if !c.head && c.ask : Rectangle {
+                            x: root.is-rtl ? 48px : parent.width - 78px; y: 12px; width: 34px; height: 20px;
+                            border-radius: 10px; background: fill-rest;
+                            border-width: 1px; border-color: hairline;
+                            Text {
+                                x: 0; y: 2px; width: parent.width;
+                                text: root.lang == "en" ? "Keep" : "سيبها";
+                                color: ink-body; font-size: 9.5px; horizontal-alignment: center;
+                            }
+                            TouchArea { clicked => { root.conv_cancel(); } }
+                        }
+                        // The remove control appears on the row under the pointer, never on
+                        // every row at once: a column of × is a column that looks like a bin.
+                        if !c.head && !c.ask && root.conv-renaming != "" && root.conv-renaming == c.id : Rectangle {
+                            x: 6px; y: 0; width: parent.width - 12px; height: 44px;
+                            background: transparent;
+                            TextInput {
+                                // Clear of the two answers drawn at the row's far edge.
+                                x: root.is-rtl ? 56px : 6px; y: 9px;
+                                width: parent.width - 62px; height: 26px;
+                                vertical-alignment: center;
+                                color: ink; font-size: 12px;
+                                horizontal-alignment: root.is-rtl ? right : left;
+                                single-line: true;
+                                text <=> root.conv-rename-draft;
+                                accepted => { root.conv_rename_done(root.conv-rename-draft); }
+                            }
+                            Rectangle {
+                                x: root.is-rtl ? 6px : parent.width - 30px; y: 11px; width: 20px; height: 20px;
+                                border-radius: 10px; background: fill-rest;
+                                Text { x: 0; y: 0; width: parent.width; text: "✓"; color: good; font-size: 11px; horizontal-alignment: center; }
+                                TouchArea { clicked => { root.conv_rename_done(root.conv-rename-draft); } }
+                            }
+                            Rectangle {
+                                x: root.is-rtl ? 30px : parent.width - 54px; y: 11px; width: 20px; height: 20px;
+                                border-radius: 10px; background: fill-rest;
+                                Text { x: 0; y: -1px; width: parent.width; text: "×"; color: ink-muted; font-size: 12px; horizontal-alignment: center; }
+                                TouchArea { clicked => { root.conv_rename_cancel(); } }
+                            }
+                        }
+                        if !c.head && !c.ask && root.conv-renaming == "" && (crow.has-hover || ren.has-hover) : Rectangle {
+                            x: root.is-rtl ? 30px : parent.width - 50px; y: 13px; width: 20px; height: 18px;
+                            border-radius: 9px;
+                            background: ren.has-hover ? fill-strong : fill-rest;
+                            Path {
+                                x: 5px; y: 5px; width: 10px; height: 10px;
+                                viewbox-width: 10; viewbox-height: 10;
+                                stroke: ink-muted; stroke-width: 1.2px; fill: transparent;
+                                commands: "M1 9 L2.6 5.2 L7 0.8 L9.2 3 L4.8 7.4 Z";
+                            }
+                            TouchArea { clicked => { root.conv_rename_begin(c.id); } }
+                        }
+                        // The × press area is declared outside the condition below so the
+                        // row can ask whether the pointer is on it; it is enabled only on a
+                        // row that is neither a day nor already asking.
+                        del := TouchArea {
+                            x: root.is-rtl ? 6px : parent.width - 26px; y: 13px;
+                            width: 20px; height: 18px;
+                            enabled: !c.head && !c.ask;
+                            clicked => { root.conv_ask(c.id); }
+                        }
+                        if !c.head && !c.ask && (crow.has-hover || del.has-hover || ren.has-hover) : Rectangle {
+                            x: root.is-rtl ? 6px : parent.width - 26px; y: 13px; width: 20px; height: 18px;
+                            border-radius: 9px;
+                            background: del.has-hover ? fill-strong : fill-rest;
+                            Text {
+                                x: 0; y: -1px; width: parent.width;
+                                text: "×"; color: ink-muted; font-size: 12px; horizontal-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+            // The way the column folds away, at its foot: one row, the same height as a
+            // conversation, with a mark that says which way it will go.
+            Rectangle {
+                x: 6px; y: parent.height - 36px; width: parent.width - 12px; height: 28px;
+                border-radius: 10px;
+                // Opaque, so the list passes under the foot of the column instead of
+                // showing through the word that folds it away.
+                background: fold.has-hover ? fill-hover : rail;
+                Text {
+                    x: 10px; y: 0; height: 28px; width: parent.width - 34px;
+                    vertical-alignment: center;
+                    text: root.lang == "en" ? "Hide list" : "اخفِ القائمة";
+                    color: ink-muted; font-size: 10.5px;
+                    horizontal-alignment: root.is-rtl ? right : left;
+                }
+                Path {
+                    x: root.is-rtl ? 8px : parent.width - 20px; y: 10px; width: 12px; height: 8px;
+                    viewbox-width: 12; viewbox-height: 8;
+                    stroke: ink-muted; stroke-width: 1.3px; fill: transparent;
+                    commands: root.is-rtl ? "M1 1 L6 6 L11 1" : "M1 1 L6 6 L11 1";
+                }
+                fold := TouchArea { clicked => { root.conv_toggle(); } }
+            }
+        }
+        // With the column folded away there has to be a way back: the same mark, alone in
+        // the same place, and it opens the column again.
+        if root.screen == 0 && !root.conv-open : Rectangle {
+            x: root.hist-x; y: 8px; width: 28px; height: 28px;
+            border-radius: 14px;
+            background: openc.has-hover ? fill-hover : rail;
+            border-width: 1px; border-color: rail-edge;
+            Path {
+                x: 8px; y: 10px; width: 12px; height: 8px;
+                viewbox-width: 12; viewbox-height: 8;
+                stroke: openc.has-hover ? root.ink : root.dim; stroke-width: 1.3px; fill: transparent;
+                commands: "M1 1 L6 6 L11 1";
+            }
+            openc := TouchArea { clicked => { root.conv_toggle(); } }
         }
 
         // ---- the rail: the old app's own numbers, not approximations of them.
@@ -1074,8 +1394,17 @@ slint::slint! {
 
         // ---- the column: centred in what the sidebar leaves ----
         // left edge 24, right edge parent.width - 24 - 176 - 24; equal gaps.
-        property <length> col-x: root.is-rtl ? 24px : 200px;
-        property <length> col-w: root.width - 176px - 48px;
+        // The history column takes its width out of the conversation column rather than
+        // sitting on top of it: a panel that covers the words is a panel a person closes.
+        // It is on the reading edge, beside the rail, which is where the applications he
+        // compares this to put their list, and it folds away to nothing.
+        property <length> hist-w: 252px;
+        property <length> hist-span: (root.conv-open && root.screen == 0) ? root.hist-w + 8px : 0px;
+        property <length> hist-x: root.is-rtl
+            ? root.width - 8px - 184px - 8px - root.hist-w
+            : 8px + 184px + 8px;
+        property <length> col-x: root.is-rtl ? 24px : 200px + root.hist-span;
+        property <length> col-w: root.width - 176px - 48px - root.hist-span;
 
         // ---- what answers, above the chat ----
         // He asked for both halves and got neither: automatic is the mode the app already
@@ -3122,23 +3451,6 @@ slint::slint! {
             // him nothing - the first a band between a name and its controls, the second a strip
             // of names down one edge with the other half of the page empty. A grid uses the
             // width and keeps the card minimal.
-            // The count, and the one word that says there is more below. He said a screen full
-            // of cards gives no sign that it continues; a scrollbar was the wrong shape for this
-            // theme (it draws none) and a rail was unmeasurable against the card borders. This
-            // is text: it needs no position, only the fact.
-            Text {
-                x: root.col-x + 20px; y: 142px; width: root.col-w - 40px; height: 16px;
-                visible: root.keys.length > 0;
-                text: cards.nrows * 74px > (root.height - 166px)
-                    ? (root.lang == "en"
-                        ? root.keys.length + " providers · scroll for more"
-                        : root.keys.length + " مزوّد · مرّر لتحت")
-                    : (root.lang == "en"
-                        ? root.keys.length + " providers"
-                        : root.keys.length + " مزوّد");
-                color: root.dim; font-size: 10px;
-                horizontal-alignment: root.is-rtl ? right : left;
-            }
             keys-list := ScrollView {
                 x: root.col-x + 20px; y: 162px; width: root.col-w - 40px;
                 height: parent.height - 166px;
@@ -3776,16 +4088,18 @@ slint::slint! {
                     border-radius: 16px; background: #ffffff0d;
                     border-width: 1px; border-color: hairline;
                     if root.judge-draft == "" : Text {
-                        x: 34px; y: 8px; width: parent.width - 44px;
+                        // Beside the mic, not under it: the words end where the mic begins, so
+                        // the row reads as words and a control rather than two things stacked.
+                        x: 34px; y: 8px; width: parent.width - 72px;
                         text: root.lang == "en" ? "ask again…" : "اسأل تاني…";
                         color: root.dim; font-size: 10px; horizontal-alignment: root.is-rtl ? right : left;
                     }
                     TextInput {
-                        x: 34px; y: 6px; width: parent.width - 44px; height: 20px;
+                        x: 34px; y: 6px; width: parent.width - 72px; height: 20px;
                         text <=> root.judge-draft;
                         color: root.ink; font-size: 10px; single-line: true;
                         horizontal-alignment: root.is-rtl ? right : left;
-                        accepted => { root.arena-run(root.judge-draft); root.judge-draft = ""; }
+                        accepted => { root.judge-ask(root.judge-draft); root.judge-draft = ""; }
                     }
                     Rectangle {
                         x: root.is-rtl ? parent.width - 28px : 8px; y: 6px; width: 20px; height: 20px;
@@ -3797,6 +4111,15 @@ slint::slint! {
                             commands: "M7 1 A2.5 2.5 0 0 1 9.5 3.5 V8 A2.5 2.5 0 0 1 4.5 8 V3.5 A2.5 2.5 0 0 1 7 1 Z M3 7.5 V8.5 A4 4 0 0 0 11 8.5 V7.5 M7 12.5 V14.2 M4.6 14.2 H9.4";
                         }
                         TouchArea { clicked => { root.judge-mic(); } }
+                    }
+                }
+                if root.judge-answer != "" : Rectangle {
+                    x: 12px; y: parent.height - 108px; width: parent.width - 24px; height: 20px;
+                    border-radius: 6px; background: #ffffff0d;
+                    Text {
+                        x: 6px; y: 4px; width: parent.width - 12px;
+                        text: root.judge-answer; color: root.ink; font-size: 10px;
+                        horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                     }
                 }
                 if root.judge-note != "" : Text {
@@ -5000,6 +5323,18 @@ fn voice_refusal(code: u32, msg: &str) -> String {
     let missing_binary = said.contains("whisper binary")
         || said.contains("whisper-cli")
         || said.contains("backend_not_built");
+    // One rule for every branch below: a branch may add what to do about a failure, but it
+    // must never say the same thing the engine already said. The transport branch was the
+    // one he photographed; the binary and the model branch repeated the engine's own claim
+    // in their first half, so a build without the binary printed the same sentence twice.
+    // The app speaks Arabic, so a branch that knows what to say says it in Arabic and the
+    // engine's English sentence goes to the log. The quote is kept only when the engine's
+    // words add something the Arabic does not already say.
+    let repeats = (missing_binary && (said.contains("whisper binary") || said.contains("not in this build")))
+        || (missing_model && (said.contains("voice model") || said.contains("not installed")));
+    if repeats {
+        eprintln!("voice: the engine said: {msg}");
+    }
     if code == 0 {
         // The message this branch is handed already is this sentence, word for word (the
         // transport error says "cannot reach the engine"), and prefixing it printed the same
@@ -5011,15 +5346,25 @@ fn voice_refusal(code: u32, msg: &str) -> String {
             trf(format!("مش قادر أوصل للمحرّك: {msg}"), format!("cannot reach the engine: {msg}"))
         }
     } else if missing_binary {
-        trf(
-            format!("برنامج الصوت مش جوه النسخة دي، ومن غيره الميك مش هيشتغل. ({msg})"),
-            format!("the whisper binary is not in this build, and the mic cannot work without it ({msg})"),
-        )
+        if repeats {
+            tr("برنامج الصوت مش جوه النسخة دي، ومن غيره الميك مش هيشتغل.",
+               "the whisper binary is not in this build, and the mic cannot work without it").to_string()
+        } else {
+            trf(
+                format!("برنامج الصوت مش جوه النسخة دي، ومن غيره الميك مش هيشتغل. ({msg})"),
+                format!("the whisper binary is not in this build, and the mic cannot work without it ({msg})"),
+            )
+        }
     } else if missing_model {
-        trf(
-            format!("موديل الصوت مش متثبت أو مش في مكانه — نزّله من الإعدادات، وبعدها الميك شغّال. ({msg})"),
-            format!("the voice model is not installed or not where it should be - download one from Settings and the mic works ({msg})"),
-        )
+        if repeats {
+            tr("موديل الصوت مش متثبت أو مش في مكانه — نزّله من الإعدادات، وبعدها الميك شغّال.",
+               "the voice model is not installed or not where it should be - download one from Settings and the mic works").to_string()
+        } else {
+            trf(
+                format!("موديل الصوت مش متثبت أو مش في مكانه — نزّله من الإعدادات، وبعدها الميك شغّال. ({msg})"),
+                format!("the voice model is not installed or not where it should be - download one from Settings and the mic works ({msg})"),
+            )
+        }
     } else if code == 200 {
         tr("مسمعتش كلام في التسجيل.", "no speech in the recording").to_string()
     } else {
@@ -5184,13 +5529,353 @@ enum VoiceOutcome {
 /// The prefs file the launcher and both interfaces share.
 /// Where the conversation is kept: one JSON object per line, beside the preferences.
 fn chat_log_path() -> std::path::PathBuf {
-    prefs_path().with_file_name("chat.jsonl")
+    match conv_current() {
+        Some(id) => conversations_dir().join(format!("{id}.jsonl")),
+        None => prefs_path().with_file_name("chat.jsonl"),
+    }
 }
 
 /// The file the log is rotated to when it grows past its cap. Rotation is a rename, never a
 /// rewrite: a rewrite that fails takes the whole conversation with it.
 fn chat_log_rotated() -> std::path::PathBuf {
-    prefs_path().with_file_name("chat.1.jsonl")
+    match conv_current() {
+        Some(id) => conversations_dir().join(format!("{id}.1.jsonl")),
+        None => prefs_path().with_file_name("chat.1.jsonl"),
+    }
+}
+
+// ---- the conversation store -------------------------------------------------------------
+//
+// One directory beside the preferences, one append-only file per conversation, in the line
+// format the single chat log already used. There is no index and nothing is rewritten: the
+// list the column shows is read off the files themselves, so a file copied in or restored
+// from a backup appears in the column without a migration step, and a file removed by hand
+// leaves nothing behind that claims it is still there.
+
+/// Where the conversations live.
+fn conversations_dir() -> std::path::PathBuf {
+    prefs_path().with_file_name("conversations")
+}
+
+/// The conversation the window is on. A small file rather than a field in the preferences:
+/// it is the one piece of state the store owns, and it sits with the files it names.
+fn conv_current() -> Option<String> {
+    let raw = std::fs::read_to_string(conversations_dir().join("current")).ok()?;
+    let id = raw.trim().to_string();
+    if id.is_empty() || !conversations_dir().join(format!("{id}.jsonl")).is_file() {
+        return None;
+    }
+    Some(id)
+}
+
+fn conv_set_current(id: &str) {
+    let dir = conversations_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(dir.join("current"), id.as_bytes());
+}
+
+/// One conversation as the column needs it, before the days are laid around it.
+struct ConvFile {
+    id: String,
+    title: String,
+    /// The last message's own timestamp, as the file wrote it.
+    at: String,
+    /// Every word in the file, folded once at scan time, so the search field searches the
+    /// conversation and not only its name.
+    body: String,
+    count: usize,
+}
+
+/// The title a conversation takes from its own first words: the first message, cut at a
+/// word boundary rather than through a word, with the sentence's own punctuation dropped.
+/// A conversation whose first thing was an attachment is named by that file.
+fn conv_title_of(text: &str, fallback: &str) -> String {
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.is_empty() {
+        return fallback.to_string();
+    }
+    let mut out = String::new();
+    for word in flat.split(' ') {
+        let would = out.chars().count() + if out.is_empty() { 0 } else { 1 } + word.chars().count();
+        if !out.is_empty() && would > 44 {
+            break;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    let mut s: String = out.chars().take(46).collect();
+    while s.ends_with(|c: char| "،,.؛;:".contains(c)) {
+        s.pop();
+    }
+    s
+}
+
+/// The same letters written two ways are the same word: a search that misses «مقارنة»
+/// because the file has «مقارنه» is a search that lies about the file.
+fn fold_ar(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        let c = match ch {
+            'أ' | 'إ' | 'آ' | 'ٱ' => 'ا',
+            'ة' => 'ه',
+            'ى' => 'ي',
+            'ؤ' => 'و',
+            'ئ' => 'ي',
+            '\u{064B}'..='\u{0652}' | '\u{0670}' | '\u{0640}' => continue,
+            other => other,
+        };
+        for low in c.to_lowercase() {
+            out.push(low);
+        }
+    }
+    out
+}
+
+/// Days since the epoch for a calendar date, and back again. The engine writes its
+/// timestamps as a local ISO string; a day is the first ten characters of one.
+fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = (y - era * 400) as i64;
+    let mp = if m > 2 { m - 3 } else { m + 9 } as i64;
+    let doy = (153 * mp + 2) / 5 + d as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+fn today_days() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| (d.as_secs() / 86400) as i64)
+        .unwrap_or(0)
+}
+
+/// The day a conversation belongs to, from its own last timestamp. An unreadable one is
+/// today rather than nowhere: a row with no day would fall out of the list.
+fn conv_day(at: &str) -> i64 {
+    let b = at.as_bytes();
+    if b.len() >= 10 {
+        let y = at[0..4].parse::<i64>();
+        let m = at[5..7].parse::<u32>();
+        let d = at[8..10].parse::<u32>();
+        if let (Ok(y), Ok(m), Ok(d)) = (y, m, d) {
+            return days_from_civil(y, m, d);
+        }
+    }
+    today_days()
+}
+
+const AR_MONTHS: [&str; 12] = [
+    "يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو",
+    "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر",
+];
+
+fn conv_day_label(day: i64, en: bool) -> String {
+    let today = today_days();
+    if day == today {
+        return if en { "Today".into() } else { "اليوم".into() };
+    }
+    if day == today - 1 {
+        return if en { "Yesterday".into() } else { "أمس".into() };
+    }
+    let (_y, m, d) = civil_from_days(day);
+    if en {
+        const EN_MONTHS: [&str; 12] = [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ];
+        format!("{} {}", d, EN_MONTHS[(m as usize).saturating_sub(1).min(11)])
+    } else {
+        format!("{} {}", d, AR_MONTHS[(m as usize).saturating_sub(1).min(11)])
+    }
+}
+
+/// The time a conversation's last message was written, as a clock face.
+fn conv_clock(at: &str) -> String {
+    if at.len() >= 16 {
+        at[11..16].to_string()
+    } else {
+        String::new()
+    }
+}
+
+/// Every conversation on disk, newest first by the time of its last message.
+fn conv_scan() -> Vec<ConvFile> {
+    let dir = conversations_dir();
+    let mut out: Vec<ConvFile> = Vec::new();
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return out;
+    };
+    for e in entries.flatten() {
+        let path = e.path();
+        if path.extension().and_then(|x| x.to_str()) != Some("jsonl") {
+            continue;
+        }
+        let Some(id) = path.file_stem().and_then(|x| x.to_str()).map(|s| s.to_string()) else {
+            continue;
+        };
+        let Ok(raw) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let mut named = String::new();
+        let mut first_text = String::new();
+        let mut first_file = String::new();
+        let mut at = String::new();
+        let mut count = 0usize;
+        let mut body = String::new();
+        for line in raw.lines() {
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+                continue;
+            };
+            if let Some(t) = v.get("t").and_then(|x| x.as_str()) {
+                if t == "title" {
+                    if let Some(s) = v.get("text").and_then(|x| x.as_str()) {
+                        named = s.to_string();
+                    }
+                }
+                continue;
+            }
+            let text = v.get("text").and_then(|x| x.as_str()).unwrap_or("");
+            if first_text.is_empty() && !text.trim().is_empty() {
+                first_text = text.to_string();
+            }
+            if first_file.is_empty() {
+                if let Some(f) = v
+                    .get("files")
+                    .and_then(|x| x.as_array())
+                    .and_then(|a| a.first())
+                    .and_then(|f| f.get("name"))
+                    .and_then(|x| x.as_str())
+                {
+                    first_file = f.to_string();
+                }
+            }
+            if let Some(s) = v.get("at").and_then(|x| x.as_str()) {
+                at = s.to_string();
+            }
+            if !text.is_empty() {
+                count += 1;
+                body.push_str(&fold_ar(text));
+                body.push(' ');
+                if body.len() > 20000 {
+                    body.truncate(20000);
+                }
+            }
+        }
+        if count == 0 && named.is_empty() {
+            continue;
+        }
+        let fallback = if first_file.is_empty() {
+            "محادثة جديدة".to_string()
+        } else {
+            first_file
+        };
+        let title = if named.is_empty() {
+            conv_title_of(&first_text, &fallback)
+        } else {
+            named
+        };
+        out.push(ConvFile { id, title, at, body, count });
+    }
+    out.sort_by(|a, b| b.at.cmp(&a.at));
+    out
+}
+
+/// The rows the column draws: a day, then the conversations of that day, then the next day.
+/// A query that matches nothing produces no rows at all, which is the honest answer to it.
+fn conv_rows(files: &[ConvFile], sel: &str, ask: &str, query: &str, en: bool) -> Vec<Conv> {
+    let q = fold_ar(query.trim());
+    let mut rows: Vec<Conv> = Vec::new();
+    let mut last_day = i64::MIN;
+    for f in files {
+        if !q.is_empty() && !fold_ar(&f.title).contains(&q) && !f.body.contains(&q) {
+            continue;
+        }
+        let day = conv_day(&f.at);
+        if day != last_day {
+            last_day = day;
+            rows.push(Conv {
+                head: true,
+                label: conv_day_label(day, en).into(),
+                id: "".into(),
+                title: "".into(),
+                when: "".into(),
+                count: 0,
+                sel: false,
+                ask: false,
+            });
+        }
+        rows.push(Conv {
+            head: false,
+            label: "".into(),
+            id: f.id.clone().into(),
+            title: f.title.clone().into(),
+            when: conv_clock(&f.at).into(),
+            count: f.count as i32,
+            sel: f.id == sel,
+            ask: f.id == ask,
+        });
+    }
+    rows
+}
+
+/// A new conversation's name: the moment it was started, which is unique, sorts with the
+/// others, and can be read by a person who opens the folder.
+fn conv_new_id() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let (y, m, d) = civil_from_days((secs / 86400) as i64);
+    let rem = secs % 86400;
+    format!("{:04}-{:02}-{:02}-{:02}{:02}", y, m, d, rem / 3600, (rem % 3600) / 60)
+}
+
+/// The first run of a build that has conversations: the one chat log that existed before is
+/// moved, not copied and not rewritten, into the store and becomes the conversation the
+/// window is on. A rename keeps every byte it had, including the lines that will not parse.
+fn conv_ensure() {
+    let dir = conversations_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let has_any = std::fs::read_dir(&dir)
+        .map(|it| it.flatten().any(|e| e.path().extension().and_then(|x| x.to_str()) == Some("jsonl")))
+        .unwrap_or(false);
+    if !has_any {
+        let legacy = prefs_path().with_file_name("chat.jsonl");
+        if legacy.is_file() {
+            let (saved, _bad) = load_chat_at(&legacy);
+            let at = saved
+                .iter()
+                .filter_map(|m| m.get("at").and_then(|x| x.as_str()))
+                .next()
+                .unwrap_or("");
+            let id = if at.len() >= 10 { at[0..10].to_string() } else { "chat".to_string() };
+            let to = dir.join(format!("{id}.jsonl"));
+            if std::fs::rename(&legacy, &to).is_ok() {
+                conv_set_current(&id);
+                println!("chat: the one log became the first conversation, {}", to.display());
+            }
+        }
+    }
+    if conv_current().is_none() {
+        if let Some(first) = conv_scan().first() {
+            conv_set_current(&first.id.clone());
+        }
+    }
 }
 
 /// About two megabytes, which is months of conversation and still a file a person could open.
@@ -6627,6 +7312,245 @@ fn main() -> Result<(), slint::PlatformError> {
         let next = saved.iter().filter_map(|m| m.get("id").and_then(|x| x.as_u64())).max().unwrap_or(0) + 1;
         msg_id.store(next, std::sync::atomic::Ordering::Relaxed);
     }
+
+    // ---- the history column ------------------------------------------------------------
+    // Every conversation on disk, newest first, and the four things a person does to the
+    // list: open one, start one, remove one (asked first), and search it. The column reads
+    // the same files the chat writes, so what is on the list is what is on the disk.
+    conv_ensure();
+    {
+        let files = std::rc::Rc::new(std::cell::RefCell::new(conv_scan()));
+        let sel = std::rc::Rc::new(std::cell::RefCell::new(conv_current().unwrap_or_default()));
+        let ask = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+        let query = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+        // One place that draws the list, so no handler can leave the column half updated.
+        let draw: std::rc::Rc<dyn Fn(&AppWindow)> = {
+            let files = files.clone();
+            let sel = sel.clone();
+            let ask = ask.clone();
+            let query = query.clone();
+            std::rc::Rc::new(move |ui: &AppWindow| {
+                let en = ui.get_lang().as_str() == "en";
+                let rows_ = conv_rows(&files.borrow(), &sel.borrow(), &ask.borrow(), &query.borrow(), en);
+                ui.set_conv_count(format!("{}", files.borrow().len()).into());
+                ui.set_conv_sel(sel.borrow().clone().into());
+                ui.set_convs(slint::ModelRc::new(slint::VecModel::from(rows_)));
+            })
+        };
+        let ui_weak = ui.as_weak();
+        draw(&ui);
+
+        // Opening one: the transcript becomes that conversation's own messages, read from
+        // its file through the same reader the single log used. The message numbers carry on
+        // from the highest one in the file, so a new line cannot collide with a restored one.
+        {
+            let draw = draw.clone();
+            let sel = sel.clone();
+            let ask = ask.clone();
+            let rows = rows.clone();
+            let msg_id = msg_id.clone();
+            let ui_weak = ui_weak.clone();
+            ui.on_conv_pick(move |id: slint::SharedString| {
+                let id = id.to_string();
+                if id.is_empty() {
+                    return;
+                }
+                conv_set_current(&id);
+                *sel.borrow_mut() = id.clone();
+                ask.borrow_mut().clear();
+                let path = conversations_dir().join(format!("{id}.jsonl"));
+                let (saved, bad) = load_chat_at(&path);
+                if bad > 0 {
+                    eprintln!("chat: {bad} line(s) in {} could not be read and were skipped; the file is untouched", path.display());
+                }
+                let next = saved.iter().filter_map(|m| m.get("id").and_then(|x| x.as_u64())).max().unwrap_or(0) + 1;
+                msg_id.store(next, std::sync::atomic::Ordering::Relaxed);
+                rows.set_vec(saved.iter().map(msg_from_saved).collect::<Vec<Msg>>());
+                if let Some(ui) = ui_weak.upgrade() {
+                    draw(&ui);
+                }
+            });
+        }
+        // A new conversation: a file with nothing in it but its name, which is what makes it
+        // appear in the list before the first word is typed.
+        {
+            let draw = draw.clone();
+            let sel = sel.clone();
+            let files = files.clone();
+            let rows = rows.clone();
+            let msg_id = msg_id.clone();
+            let ui_weak = ui_weak.clone();
+            ui.on_conv_new(move || {
+                let id = conv_new_id();
+                let dir = conversations_dir();
+                let _ = std::fs::create_dir_all(&dir);
+                let line = serde_json::json!({"t": "title", "text": "محادثة جديدة"});
+                let _ = std::fs::write(dir.join(format!("{id}.jsonl")), format!("{line}\n"));
+                conv_set_current(&id);
+                *sel.borrow_mut() = id;
+                msg_id.store(1, std::sync::atomic::Ordering::Relaxed);
+                rows.set_vec(Vec::new());
+                *files.borrow_mut() = conv_scan();
+                if let Some(ui) = ui_weak.upgrade() {
+                    draw(&ui);
+                }
+            });
+        }
+        // Asking, and only asking: the row turns into the question and nothing is touched.
+        {
+            let draw = draw.clone();
+            let ask = ask.clone();
+            let ui_weak = ui_weak.clone();
+            ui.on_conv_ask(move |id: slint::SharedString| {
+                eprintln!("CONV ask pressed: {:?}", id.as_str());
+                *ask.borrow_mut() = id.to_string();
+                if let Some(ui) = ui_weak.upgrade() {
+                    draw(&ui);
+                }
+            });
+        }
+        {
+            let draw = draw.clone();
+            let ask = ask.clone();
+            let ui_weak = ui_weak.clone();
+            ui.on_conv_cancel(move || {
+                ask.borrow_mut().clear();
+                if let Some(ui) = ui_weak.upgrade() {
+                    draw(&ui);
+                }
+            });
+        }
+        // The answer to that question. Removing a conversation removes its file; the window
+        // then opens the newest one left, or an empty page when there is none.
+        {
+            let draw = draw.clone();
+            let sel = sel.clone();
+            let ask = ask.clone();
+            let files = files.clone();
+            let rows = rows.clone();
+            let msg_id = msg_id.clone();
+            let ui_weak = ui_weak.clone();
+            ui.on_conv_delete(move |id: slint::SharedString| {
+                let id = id.to_string();
+                if id.is_empty() {
+                    return;
+                }
+                let path = conversations_dir().join(format!("{id}.jsonl"));
+                if let Err(e) = std::fs::remove_file(&path) {
+                    eprintln!("chat: could not remove {}: {e}", path.display());
+                }
+                ask.borrow_mut().clear();
+                *files.borrow_mut() = conv_scan();
+                let was = sel.borrow().clone() == id;
+                if was {
+                    match files.borrow().first() {
+                        Some(first) => {
+                            let next_id = first.id.clone();
+                            conv_set_current(&next_id);
+                            *sel.borrow_mut() = next_id.clone();
+                            let (saved, _bad) =
+                                load_chat_at(&conversations_dir().join(format!("{next_id}.jsonl")));
+                            let next = saved.iter().filter_map(|m| m.get("id").and_then(|x| x.as_u64())).max().unwrap_or(0) + 1;
+                            msg_id.store(next, std::sync::atomic::Ordering::Relaxed);
+                            rows.set_vec(saved.iter().map(msg_from_saved).collect::<Vec<Msg>>());
+                        }
+                        None => {
+                            sel.borrow_mut().clear();
+                            rows.set_vec(Vec::new());
+                        }
+                    }
+                }
+                if let Some(ui) = ui_weak.upgrade() {
+                    draw(&ui);
+                }
+            });
+        }
+        {
+            let draw = draw.clone();
+            let query = query.clone();
+            let ui_weak = ui_weak.clone();
+            ui.on_conv_filter(move |q: slint::SharedString| {
+                *query.borrow_mut() = q.to_string();
+                if let Some(ui) = ui_weak.upgrade() {
+                    draw(&ui);
+                }
+            });
+        }
+        {
+            let draw = draw.clone();
+            let ui_weak = ui_weak.clone();
+            ui.on_conv_toggle(move || {
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_conv_open(!ui.get_conv_open());
+                    draw(&ui);
+                }
+            });
+        }
+        // Renaming: the row becomes a field, and what is typed is appended to the
+        // conversation's file as a title line. The messages above it are untouched, and the
+        // last title line wins, so a rename never rewrites a byte of the conversation.
+        {
+            let files = files.clone();
+            let sel = sel.clone();
+            let ui_weak = ui_weak.clone();
+            ui.on_conv_rename_begin(move |id: slint::SharedString| {
+                let id = id.to_string();
+                let title = files
+                    .borrow()
+                    .iter()
+                    .find(|f| f.id == id)
+                    .map(|f| f.title.clone())
+                    .unwrap_or_default();
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_conv_renaming(id.into());
+                    ui.set_conv_rename_draft(title.into());
+                }
+            });
+        }
+        {
+            let draw = draw.clone();
+            let files = files.clone();
+            let sel = sel.clone();
+            let ui_weak = ui_weak.clone();
+            ui.on_conv_rename_done(move |draft: slint::SharedString| {
+                let name = draft.trim().to_string();
+                let Some(ui) = ui_weak.upgrade() else { return };
+                let id = ui.get_conv_renaming().to_string();
+                if !id.is_empty() && !name.is_empty() {
+                    let path = conversations_dir().join(format!("{id}.jsonl"));
+                    let line = serde_json::json!({"t": "title", "text": name});
+                    let mut add = String::new();
+                    // A file that does not end in a newline would have its last message
+                    // glued to this line, so the separator is checked rather than assumed.
+                    if let Ok(raw) = std::fs::read_to_string(&path) {
+                        if !raw.is_empty() && !raw.ends_with('\n') {
+                            add.push('\n');
+                        }
+                    }
+                    add.push_str(&line.to_string());
+                    add.push('\n');
+                    if let Err(e) = std::fs::OpenOptions::new().append(true).create(true).open(&path)
+                        .and_then(|mut f| std::io::Write::write_all(&mut f, add.as_bytes()))
+                    {
+                        eprintln!("chat: could not rename {}: {e}", path.display());
+                    }
+                    *files.borrow_mut() = conv_scan();
+                }
+                ui.set_conv_renaming("".into());
+                ui.set_conv_rename_draft("".into());
+                draw(&ui);
+            });
+        }
+        {
+            let ui_weak = ui_weak.clone();
+            ui.on_conv_rename_cancel(move || {
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_conv_renaming("".into());
+                    ui.set_conv_rename_draft("".into());
+                }
+            });
+        }
+    }
     // The screenshot step can put a few real messages in the transcript, through the same
     // fill the send path uses, so a frame of an attachment is a frame of the row the app
     // really draws and not of a shape drawn for the picture. One line to stdout says the
@@ -7199,6 +8123,28 @@ fn main() -> Result<(), slint::PlatformError> {
         let page_run = page.clone();
         let round_run = round.clone();
         let need_run = need_permission.clone();
+        // The judge's own field: the question goes to the judge alone and its answer comes
+        // back in the judge's column, where it was asked.
+        {
+            let ui_weak = ui.as_weak();
+            ui.on_judge_ask(move |q: slint::SharedString| {
+                let question = q.to_string();
+                if question.trim().is_empty() {
+                    return;
+                }
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_judge_answer(tr("بسأل الحكم…", "asking the judge…").into());
+                }
+                off(ui_weak.clone(), move || ask_judge(&question), move |ui, res| {
+                    match res {
+                        Ok(answer) if !answer.is_empty() => ui.set_judge_answer(answer.into()),
+                        Ok(_) => ui.set_judge_answer(tr("الحكم مردّش بكلام.", "the judge answered with nothing").into()),
+                        Err(why) => ui.set_judge_answer(trf(format!("مش قادر أسأل الحكم: {why}"),
+                                                           format!("cannot ask the judge: {why}")).into()),
+                    }
+                });
+            });
+        }
         ui.on_arena_run(move |q: slint::SharedString| {
             let question = q.to_string();
             if question.trim().is_empty() {
@@ -9040,8 +9986,12 @@ fn ask_image(prompt: &str, status: Option<&dyn Fn(&str)>) -> (String, String) {
             }
             "exhausted" => {
                 let why = frame.get("why").and_then(|x| x.as_str()).unwrap_or("");
+                // The engine's English sentence goes to the log, not onto an Arabic screen:
+                // the sentence above it already says what happened, and this app carries
+                // minimal copy. Same rule the voice line follows.
+                eprintln!("image: every provider refused; the engine said: {why}");
                 return (
-                    format!("{}\n({}: {why})", tr("مفيش صورة دلوقتي: كل مزوّدين الصور رفضوا.", "No picture right now: every image provider refused."), tr("كلام المحرّك", "the engine says")),
+                    tr("مفيش صورة دلوقتي: كل مزوّدين الصور رفضوا.", "No picture right now: every image provider refused.").to_string(),
                     String::new(),
                 );
             }
@@ -9088,7 +10038,10 @@ fn ask_image(prompt: &str, status: Option<&dyn Fn(&str)>) -> (String, String) {
     } else {
         trf(format!("جربت {} ومحدش رد", tried.join(if en() { " and " } else { " و" })), format!("tried {} and none answered", tried.join(" و")))
     };
-    (format!("{}: {why}.", tr("مفيش صورة دلوقتي", "No picture right now")), String::new())
+    {
+        eprintln!("image: the request failed; the engine said: {why}");
+        (tr("مفيش صورة دلوقتي.", "No picture right now.").to_string(), String::new())
+    }
 }
 
 fn provider_name(id: &str) -> &'static str {
@@ -9595,7 +10548,7 @@ fn ask_engine_with(message: &str, chosen: Option<&serde_json::Value>, files: &[A
         // the engine's (ten files, eight megabytes) and are enforced before this point.
         match build_attachments(files) {
             Ok(list) => body["attachments"] = serde_json::Value::Array(list),
-            Err(said) => return (said, String::new(), 0, String::new(), String::new(), false),
+            Err(said) => return (said, String::new(), 0, String::new(), String::new(), true),
         }
     }
     if let Some(model) = chosen {
@@ -10119,6 +11072,28 @@ fn start_round(ui_weak: slint::Weak<AppWindow>, run_id: std::sync::Arc<std::sync
 /// One question to one model, for the card that was pressed. Not an arena run: a single
 /// answer, in the card it belongs to, so the judge can single a model out instead of only
 /// comparing the whole set.
+/// A question for the judge alone: the engine picks the judge the way the arena does and
+/// runs that one model. Nothing here names a competitor, and the round is not re-run.
+fn ask_judge(question: &str) -> Result<String, String> {
+    let body = serde_json::json!({ "request": question, "models": [],
+                                   "messages": [{ "role": "user", "content": question }],
+                                   "judge_only": true });
+    let (code, v) = http("POST", "/v1/runs", Some(&body))?;
+    if code != 200 {
+        let why = v.as_ref().and_then(|x| x.get("error")).and_then(|e| e.get("message"))
+            .and_then(|x| x.as_str()).unwrap_or("").to_string();
+        return Err(if why.is_empty() { format!("({code})") } else { format!("{why} ({code})") });
+    }
+    let m = v.as_ref().and_then(|x| x.get("run")).and_then(|r| r.get("models"))
+        .and_then(|x| x.as_array()).and_then(|a| a.first()).cloned().unwrap_or_default();
+    let out = m.get("output").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+    let err = m.get("error").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+    if out.is_empty() && !err.is_empty() {
+        return Err(err);
+    }
+    Ok(out)
+}
+
 fn ask_one(question: &str, name: &str) -> Result<(String, String), String> {
     let spec = contestants(8).into_iter()
         .find(|m| m.get("name").and_then(|x| x.as_str()) == Some(name))
