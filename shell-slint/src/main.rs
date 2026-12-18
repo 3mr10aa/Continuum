@@ -9862,8 +9862,12 @@ fn ask_image(prompt: &str, status: Option<&dyn Fn(&str)>) -> (String, String) {
             }
             "exhausted" => {
                 let why = frame.get("why").and_then(|x| x.as_str()).unwrap_or("");
+                // The engine's English sentence goes to the log, not onto an Arabic screen:
+                // the sentence above it already says what happened, and this app carries
+                // minimal copy. Same rule the voice line follows.
+                eprintln!("image: every provider refused; the engine said: {why}");
                 return (
-                    format!("{}\n({}: {why})", tr("مفيش صورة دلوقتي: كل مزوّدين الصور رفضوا.", "No picture right now: every image provider refused."), tr("كلام المحرّك", "the engine says")),
+                    tr("مفيش صورة دلوقتي: كل مزوّدين الصور رفضوا.", "No picture right now: every image provider refused.").to_string(),
                     String::new(),
                 );
             }
@@ -9910,7 +9914,10 @@ fn ask_image(prompt: &str, status: Option<&dyn Fn(&str)>) -> (String, String) {
     } else {
         trf(format!("جربت {} ومحدش رد", tried.join(if en() { " and " } else { " و" })), format!("tried {} and none answered", tried.join(" و")))
     };
-    (format!("{}: {why}.", tr("مفيش صورة دلوقتي", "No picture right now")), String::new())
+    {
+        eprintln!("image: the request failed; the engine said: {why}");
+        (tr("مفيش صورة دلوقتي.", "No picture right now.").to_string(), String::new())
+    }
 }
 
 fn provider_name(id: &str) -> &'static str {
