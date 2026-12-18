@@ -103,9 +103,11 @@ class ProgramOnOneSurfaceTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_ninety_tools_on_one_registry_with_no_collision(self):
-        self.assertEqual(len(self.tools), PLATFORM_TOOLS + len(DRAWING_TOOLS) + len(PROGRAM_TOOLS),
+        from continuum_mcp.programs.unified import PROGRAM_TOOLS as UNIFIED_TOOLS
+        self.assertEqual(len(self.tools),
+                         PLATFORM_TOOLS + len(DRAWING_TOOLS) + len(PROGRAM_TOOLS) + len(UNIFIED_TOOLS),
                          f"expected {PLATFORM_TOOLS} platform + {len(DRAWING_TOOLS)} drawing + "
-                         f"{len(PROGRAM_TOOLS)} Autodesk tools")
+                         f"{len(PROGRAM_TOOLS)} Autodesk + {len(UNIFIED_TOOLS)} unified tools")
 
     def test_every_autodesk_tool_is_present(self):
         for name in PROGRAM_TOOLS:

@@ -38,6 +38,8 @@ GROUPS = {
     "drawing": "read a drawing, build a model, inspect runs and the layer map",
     "autodesk": "the Autodesk program: APS in the cloud, the offline DXF path, the canonical "
                 "model and quantities, the live desktop bridge, the Revit bundle, CSI lookup",
+    "unified": "the unified program: read many 2D drawings into one 3D model, the fixed coordination "
+               "report, IFC4 and BCF out, and other programs' MCP servers that the person allowed",
     "models": "call models, run panels, debates, arenas and chains",
     "keys": "store, check and rotate provider keys, and the automation record",
     "core": "discovery and health",
@@ -68,6 +70,7 @@ NAME_GROUPS = {
     "civil_alignments": "autodesk", "civil_surfaces": "autodesk", "csi_tree": "autodesk",
     "csi_lookup": "autodesk", "csi_map": "autodesk", "csi_gaps": "autodesk",
     "csi_verify": "autodesk",
+    **{name: "unified" for name in ("unified_status", "unified_inspect_drawing", "unified_build_model", "unified_list_issues", "unified_get_element", "unified_quantities", "unified_export", "apps_list", "apps_tools", "apps_call")},
 }
 
 PREFIXES = {

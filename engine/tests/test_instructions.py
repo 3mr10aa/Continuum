@@ -53,8 +53,9 @@ class InstructionTests(unittest.TestCase):
 
     def test_the_tool_list_is_exactly_what_registers(self):
         from continuum_mcp.programs.autodesk import AUTODESK_TOOLS
+        from continuum_mcp.programs.unified import PROGRAM_TOOLS as UNIFIED_TOOLS
         expected = (registered_platform_tools() | registered_drawing_tools()
-                    | set(AUTODESK_TOOLS))
+                    | set(AUTODESK_TOOLS) | set(UNIFIED_TOOLS))
         self.assertEqual(set(_TOOL_NAMES), expected,
                          "the instructions' tool list and the registered tools have drifted")
 

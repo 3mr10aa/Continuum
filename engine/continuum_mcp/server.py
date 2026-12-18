@@ -52,13 +52,18 @@ _TOOL_NAMES = [
     "dxf_extract","model_to_dxf","pipeline_dxf_roundtrip","local_status","local_extract","local_draw_model",
     "local_command","local_open","local_saveas","civil_alignments","civil_surfaces","csi_tree",
     "csi_lookup","csi_map","csi_gaps","csi_verify",
+    # The unified program's ten tools, in the order the program registers them.
+    "unified_status","unified_inspect_drawing","unified_build_model","unified_list_issues","unified_get_element","unified_quantities","unified_export","apps_list","apps_tools","apps_call",
 ]
 
 
 def _program_category(name: str) -> str:
     """Which program a tool belongs to, for `discover`'s category field."""
     from .programs.autodesk import AUTODESK_TOOLS
-    return "autodesk" if name in AUTODESK_TOOLS else "core"
+    from .programs.unified import PROGRAM_TOOLS as UNIFIED_TOOLS
+    if name in AUTODESK_TOOLS:
+        return "autodesk"
+    return "unified" if name in UNIFIED_TOOLS else "core"
 
 
 _REGISTRY = None
@@ -720,12 +725,17 @@ def create_mcp_server():
     from .collector import Collector
     from .drawing import register_drawing_tools
     from .programs.autodesk import register_autodesk_tools
+    from .programs.unified import register_unified_tools
     collector = Collector(settings.data_dir / "collector")
     register_drawing_tools(mcp, collector=collector,
                            base_dir=settings.revit_base_dir or str(settings.data_dir / "revit"),
                            revit_exe=settings.revit_exe or None)
     # The Autodesk program's forty tools: a folder the application loads, not a second server.
     register_autodesk_tools(mcp, collector=collector, home=str(settings.data_dir / "autodesk"))
+    # The unified program's ten tools: drawings in the first workspace root, other programs'
+    # servers only as the person lists them in <data_dir>/unified/apps.json.
+    register_unified_tools(mcp, workspace=str(settings.workspace_paths()[0]),
+                           apps_config=str(settings.data_dir / "unified" / "apps.json"))
     # The instructions are built again here, from the surface a client is actually offered.
     # The declaration still names the tools that came off the list above, and describing a
     # tool the client cannot see is the same drift as describing one that no longer exists.
