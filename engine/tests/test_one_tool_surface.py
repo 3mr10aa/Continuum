@@ -33,7 +33,7 @@ from continuum_mcp.programs.unified import PROGRAM_TOOLS as UNIFIED_TOOLS
 from continuum_mcp.security import questions as question_module
 from continuum_mcp.security.questions import QuestionBook
 
-PLATFORM_TOOLS = 31
+PLATFORM_TOOLS = 32
 
 
 class RecordingMCP:
