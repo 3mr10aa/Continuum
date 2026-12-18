@@ -712,6 +712,13 @@ jobs:
           # the exact list said before the second press and after it. What it must not do is
           # leave a person with one exe and no program without saying so, so the one file that
           # cannot be deleted is named with its reason.
+          #
+          # Every assertion below reads a machine token the binary prints in the same form in
+          # either language (STORAGE ..., WIPE removed:, WIPE left:), a path, a count, an exit
+          # code or a hash. None reads a sentence: the sentences are translated, and a check
+          # that depends on the product's wording fails whenever the wording changes. The one
+          # assertion that did (an English "the file that is running") went red on an Arabic
+          # sentence while the wipe itself was correct, and it reads the exe's path now.
           $built = "shell-slint/target/release/$env:CONTINUUM_SLINT_BIN.exe"
           if (-not (Test-Path $built)) { throw "no shell at $built" }
           $scratch = Join-Path $env:RUNNER_TEMP ("wipe-" + [guid]::NewGuid().ToString('N'))
@@ -725,9 +732,10 @@ jobs:
           foreach ($f in @('py\python.exe','models\metro_fp16.onnx','launcher.ps1','version.txt','update.ps1')) {
             Set-Content -Path (Join-Path $app $f) -Value "install file: $f" -Encoding utf8NoBOM
           }
-          foreach ($f in @('prefs.json','engine.out.log')) {
-            Set-Content -Path (Join-Path $data $f) -Value '{"voice_lang":"ar"}' -Encoding utf8NoBOM
-          }
+          # The interface language is written here rather than left to the product's default,
+          # which is the product's to change: Arabic today, and a check must not depend on it.
+          Set-Content -Path (Join-Path $data 'prefs.json') -Value '{"voice_lang":"ar","ui_lang":"en"}' -Encoding utf8NoBOM
+          Set-Content -Path (Join-Path $data 'engine.out.log') -Value '{"voice_lang":"ar"}' -Encoding utf8NoBOM
           Set-Content -Path (Join-Path $data 'secrets\provider.key') -Value 'a key store a wipe takes' -Encoding utf8NoBOM
 
           $sessionPath = Join-Path $data 'session.json'
@@ -784,18 +792,20 @@ jobs:
           if ($left.Count -gt 0) { throw ("the wipe left " + ($left -join ', ') + " behind. It printed: " + $out) }
 
           # What has to be there: the exe that is running, and the answer has to say why.
+          # Why it stayed is a sentence, and the sentence is translated, so the assertion is on
+          # the path the line carries in either language - never on the words around it.
           $running = Join-Path $app 'shell\continuum-ui.exe'
           if (-not (Test-Path $running)) { throw "the running exe was removed, which cannot happen - and the step would be lying about what the control does: $out" }
-          if ($out -notmatch 'the file that is running') {
-            throw "the wipe did not name the running exe among what it left: $out"
-          }
-          foreach ($named in @('version.txt','metro_fp16.onnx')) {
-            if ($out -notmatch [regex]::Escape($named)) { throw "the wipe did not name $named among what it removed: $out" }
-          }
           # The full list goes to the log as it happens, every file, so nothing is hidden behind
           # the twelve-item rule on the status line.
           $removedLines = @($out -split "`n" | Where-Object { $_ -match 'WIPE removed: ' })
           $leftLines = @($out -split "`n" | Where-Object { $_ -match 'WIPE left: ' })
+          if (-not ($leftLines -match [regex]::Escape($running))) {
+            throw "the wipe did not name the running exe ($running) among what it left: $out"
+          }
+          foreach ($named in @('version.txt','metro_fp16.onnx')) {
+            if ($out -notmatch [regex]::Escape($named)) { throw "the wipe did not name $named among what it removed: $out" }
+          }
           if ($removedLines.Count -lt 8) { throw "the full list is not in the log: $($removedLines.Count) WIPE removed line(s). It printed: $out" }
           if ($leftLines.Count -lt 1) { throw "the log names nothing as left behind: $out" }
           foreach ($named in @('version.txt','metro_fp16.onnx','prefs.json')) {
