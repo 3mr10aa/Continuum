@@ -1429,6 +1429,24 @@ class ApiServer:
                                                wanted, bool(m.get("keyless"))))
                     messages = body.get("messages") or [{"role": "user", "content": body.get("request", "")}]
                     purpose = body.get("purpose", "run")
+                    # A question for the judge alone. The judge is chosen the same way the
+                    # arena chooses it, and it runs on its own: the four competitors are not
+                    # asked, and the answer that comes back is the judge's own words. This is
+                    # what «اسأل الحكم» means - the column asks the judge, it does not re-run
+                    # the round.
+                    if body.get("judge_only"):
+                        try:
+                            row = judge_model(app, set())
+                        except Exception:   # noqa: BLE001 - a judge that cannot be chosen is a refusal
+                            row = {}
+                        if not row.get("model"):
+                            return self._fail(409, "no_judge",
+                                              "The engine has no model it can judge with.")
+                        judge_spec = ModelSpec(f"{row['provider']}/{row['model']}",
+                                               row["provider"], row.get("base_url") or "",
+                                               row["model"], False)
+                        record = app.panel.run([judge_spec], messages, purpose)
+                        return self._send(200, {"ok": True, "run": _run_view(record)})
                     if body.get("arena"):
                         # A judge that is also a contestant is judging its own answer.
                         # A keyed provider that is not in the arena judges instead,
