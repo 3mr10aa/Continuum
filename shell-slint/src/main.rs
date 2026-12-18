@@ -10719,8 +10719,9 @@ fn wipe_remove(p: &std::path::Path, exe: &std::path::Path,
     let same_file = p == exe || p.canonicalize().ok().zip(exe.canonicalize().ok())
         .map(|(a, b)| a == b).unwrap_or(false);
     if same_file {
-        kept.push(format!("{} (the file that is running - a program cannot delete itself)",
-                          p.display()));
+        kept.push(format!("{} ({})", p.display(),
+                          tr("الملف اللي شغّال - البرنامج مش بيقدر يمسح نفسه",
+                             "the file that is running - a program cannot delete itself")));
         return;
     }
     if p.is_dir() {
@@ -10787,7 +10788,8 @@ fn storage_wipe(confirmed: bool) -> Result<String, String> {
                     wipe_remove(&p, &exe, &mut removed, &mut kept);
                 }
             }
-            Err(e) => kept.push(format!("{} ({e})", t.display())),
+            Err(e) => kept.push(format!("{} ({})", t.display(),
+                                        tr("مش قادر أقراه", "could not be read"))),
         }
         groups.push((t.to_string_lossy().to_string(), removed.len() - before));
     }
