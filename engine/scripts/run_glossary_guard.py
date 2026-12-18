@@ -1,58 +1,69 @@
-#!/usr/bin/env python3
-"""The glossary guard: the shipped matcher must not change ordinary speech.
+"""Run the term-glossary guard fixture through the SHIPPED matcher.
 
-The fixture is the ASR lane's: 52 cases, each with an expected value equal to its input, because the
-glossary must do nothing to ordinary Egyptian and must never turn Arabic into Latin. It was measured
-against the lane's own reference matcher, which does not reproduce the corruption we actually saw, so
-this runner applies OUR matcher - terms_correct.correct_transcript - and the number it prints is the
-shipped one.
+This runner deliberately contains no glossary and no matcher of its own. It imports the product's
+matcher and prints what that matcher does. If it cannot import it, it fails loudly and runs nothing:
+a guard that falls back to its own copy of the map cannot fail, and a guard that cannot fail is not
+a guard.
 
-Two assertions per case: the text comes back exactly as it went in, and the Latin letter count never
-grows. Exit 1 on any case that fails either.
+Usage:
+    python3 run_glossary_guard.py --matcher <module>:<function>
+    GLOSSARY_MATCHER=<module>:<function> python3 run_glossary_guard.py
 
-Usage: python3 run_glossary_guard.py [--fixture PATH]
+The callable takes one string (a transcript line) and returns one string (the rewritten line).
+
+Exit codes: 0 all cases unchanged, 1 a case changed, 2 the matcher could not be imported.
 """
-from __future__ import annotations
+import argparse, importlib, json, os, re, sys
 
-import argparse
-import json
-import re
-import sys
-from pathlib import Path
+def load_matcher(spec):
+    if ":" not in spec:
+        print(f"ERROR: --matcher must be <module>:<function>, got {spec!r}", file=sys.stderr)
+        sys.exit(2)
+    mod_name, fn_name = spec.split(":", 1)
+    try:
+        mod = importlib.import_module(mod_name)
+    except Exception as e:
+        print(f"ERROR: cannot import the shipped matcher module {mod_name!r}: {e}", file=sys.stderr)
+        print("Refusing to run against a stand-in. Point --matcher at the product's matcher.",
+              file=sys.stderr)
+        sys.exit(2)
+    fn = getattr(mod, fn_name, None)
+    if fn is None or not callable(fn):
+        print(f"ERROR: {mod_name!r} has no callable {fn_name!r}", file=sys.stderr)
+        sys.exit(2)
+    return fn
 
-_ROOT = Path(__file__).resolve().parent.parent
-if str(_ROOT) not in sys.path:
-    sys.path.insert(0, str(_ROOT))
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--matcher", default=os.environ.get("GLOSSARY_MATCHER"),
+                    help="<module>:<function> of the SHIPPED matcher")
+    ap.add_argument("--fixture", default=os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                      "glossary_guard.json"))
+    args = ap.parse_args()
+    if not args.matcher:
+        print("ERROR: no matcher given. Set --matcher <module>:<function> or GLOSSARY_MATCHER.\n"
+              "This runner will not test a copy of the map that lives inside itself.",
+              file=sys.stderr)
+        sys.exit(2)
 
+    matcher = load_matcher(args.matcher)
+    if "stub" in args.matcher.lower():
+        print("WARNING: the matcher name contains 'stub'; this run proves the harness, not the product.",
+              file=sys.stderr)
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="run-glossary-guard")
-    parser.add_argument("--fixture", default=str(_ROOT / "tests" / "glossary_guard.json"))
-    args = parser.parse_args(argv)
-
-    from continuum_mcp import terms_correct
-
-    fixture = json.loads(Path(args.fixture).read_text(encoding="utf-8"))
-    cases = fixture["cases"]
+    fx = json.load(open(args.fixture, encoding="utf-8"))
     changed = latin = 0
-    for case in cases:
-        got, log = terms_correct.correct_transcript(case["input"])
-        if got != case["expected"]:
+    for c in fx["cases"]:
+        got = matcher(c["input"])
+        if got != c["expected"]:
             changed += 1
-            print(f"FAIL {case['id']}")
-            print(f"  in : {case['input']}")
-            print(f"  got: {got}")
-            print(f"  exp: {case['expected']}")
-            print(f"  substitutions: {[(r['from'], r['to'], r['rule']) for r in log]}")
-        before = len(re.findall(r"[A-Za-z]", case["input"]))
-        after = len(re.findall(r"[A-Za-z]", got))
-        if after > before:
+            print(f"FAIL {c['id']}\n  in : {c['input']}\n  got: {got}\n  exp: {c['expected']}")
+        if len(re.findall(r"[A-Za-z]", got)) > len(re.findall(r"[A-Za-z]", c["input"])):
             latin += 1
-            print(f"LATIN {case['id']}: output gained {after - before} Latin letter(s)")
-    total = len(cases)
-    print(f"{total - changed}/{total} unchanged, {changed} modified, {latin} gained Latin letters")
-    return 0 if not (changed or latin) else 1
+            print(f"LATIN {c['id']}: output gained Latin letters\n  in : {c['input']}\n  got: {got}")
+    n = len(fx["cases"])
+    print(f"matcher={args.matcher}")
+    print(f"{n - changed}/{n} unchanged, {changed} modified, {latin} gained Latin letters")
+    sys.exit(1 if (changed or latin) else 0)
 
-
-if __name__ == "__main__":
-    sys.exit(main())
+main()
