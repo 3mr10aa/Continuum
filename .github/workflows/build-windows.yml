@@ -475,6 +475,13 @@ jobs:
           function Invoke-Selftest([string]$why) {
             $env:PROTO_SELFTEST = '1'
             $env:PROTO_MOVE_TO = $dest
+            # Where the scratch folder is. Without this the binary resolves its data folder the
+            # way a real install does - %LOCALAPPDATA%\Continuum\data - which on a runner does
+            # not exist: the move then has no source to copy and the stop has no pid to stop, so
+            # the proof fails on the environment rather than on the product. The step never set
+            # this, and its first run failed for exactly that reason.
+            $env:PROTO_SESSION = (Join-Path $app 'data\session.json')
+            $env:PROTO_PREFS = (Join-Path $app 'data\prefs.json')
             # The pointer the shell writes goes beside its own exe by default, which here is the
             # build tree - outside this step's scratch folder. PROTO_POINTER is the override the
             # shell provides for exactly this, so the run touches nothing it does not own and the
