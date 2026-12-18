@@ -725,7 +725,6 @@ slint::slint! {
         // Pressing a thumbnail opens the file with the system's own handler.
         callback open_media(string);
         callback arena_run(string);
-        callback arena_run_all(string);
         callback arena_swap();
         // Put the question to one model: the card that was pressed.
         callback arena_ask_one(int, string);
@@ -3613,13 +3612,15 @@ slint::slint! {
             // the page where the number of models already lives, so it is where the control lives.
             Text {
                 x: root.col-x + root.col-w - 160px; y: 24px; width: 160px;
-                text: (root.lang == "en" ? "Arena" : "الساحة")
-                    + (root.arena-count-text == "" ? "" : " · " + root.arena-count-text);
+                text: root.lang == "en" ? "Arena" : "الساحة";
                 color: root.ink; font-size: 15px; horizontal-alignment: root.is-rtl ? right : left;
             }
-            if root.arena-has-more : TouchArea {
-                x: root.col-x + root.col-w - 160px; y: 20px; width: 160px; height: 28px;
-                clicked => { root.arena-run-all(root.arena-draft); }
+            // The count is part of the title, as his reference draws it: no control, no press.
+            // Asking the whole eight is two rounds - four, swap, four - which is the design.
+            Text {
+                x: root.col-x + root.col-w - 214px; y: 24px; width: 44px;
+                text: root.arena-count-text; color: root.dim; font-size: 12px;
+                horizontal-alignment: root.is-rtl ? left : right;
             }
 
             // ---- the judge's panel, at the left end of the content ----
@@ -6878,23 +6879,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
             start_round(ui_weak_run.clone(), run_id_run.clone(), all_run.clone(), page_run.clone(),
-                        round_run.clone(), need_run.clone(), question, false);
-        });
-        let ui_weak_all = ui_weak.clone();
-        let run_id_all = run_id.clone();
-        let all_all = all_cards.clone();
-        let page_all = page.clone();
-        let round_all = round.clone();
-        let need_all = need_permission.clone();
-        // The whole set: the same round, sent to every model the engine lists, not only
-        // the four in front of him.
-        ui.on_arena_run_all(move |q: slint::SharedString| {
-            let question = q.to_string();
-            if question.trim().is_empty() {
-                return;
-            }
-            start_round(ui_weak_all.clone(), run_id_all.clone(), all_all.clone(), page_all.clone(),
-                        round_all.clone(), need_all.clone(), question, true);
+                        round_run.clone(), need_run.clone(), question);
         });
         // The picture beside his name: the system's own picker, the choice copied beside the
         // prefs so it persists, and the pill keeps what it drew before until he chooses.
@@ -7883,23 +7868,40 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+    // A Start is in flight: the launcher has been spawned and the engine has not answered yet.
+    // While this is true no second Start can fire, and a "not answering yet" probe must not turn
+    // the line back to «المحرّك واقف», because that line invites the second press that would
+    // spawn a second launcher.
+    let starting: std::sync::Arc<std::sync::atomic::AtomicBool> =
+        std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     {
         // The engine's state, asked of the engine rather than read off a process list - and asked
         // off the UI thread, because it is a network call and the window must not wait for it.
         let ui_weak = ui.as_weak();
+        let starting = starting.clone();
         ui.on_engine_refresh(move || {
+            let starting = starting.clone();
             off(ui_weak.clone(),
                 || http_with_timeout("GET", "/v1/health", None, 2).map(|(c, _)| c == 200).unwrap_or(false),
-                |ui, up| {
-                    ui.set_engine_up(up);
-                    ui.set_engine_state_line(if up {
-                        tr("المحرّك شغّال", "the engine is running").to_string()
-                    } else {
-                        tr("المحرّك واقف", "the engine is stopped").to_string()
-                    }.into());
+                move |ui, up| {
+                    if up {
+                        starting.store(false, std::sync::atomic::Ordering::Relaxed);
+                        ui.set_engine_up(true);
+                        ui.set_engine_state_line(tr("المحرّك شغّال", "the engine is running").into());
+                        return;
+                    }
+                    if starting.load(std::sync::atomic::Ordering::Relaxed) {
+                        return;   // the launcher is still bringing it up; keep its own line
+                    }
+                    ui.set_engine_up(false);
+                    ui.set_engine_state_line(tr("المحرّك واقف", "the engine is stopped").into());
                 });
         });
     }
+    // The first look is taken as the window opens, before the first beat: a repeated timer fires
+    // one interval in, and four seconds of «واقف» beside a running engine is a press that spawns
+    // a second launcher.
+    ui.invoke_engine_refresh();
     {
         // Nothing pressed is what tells the pill the truth. The launcher starts the engine a
         // second or two after the press, and an engine can die with nobody touching the app, so
@@ -7923,8 +7925,13 @@ fn main() -> Result<(), slint::PlatformError> {
         // One press: stop a running engine, or start a stopped one through the launcher,
         // which is what owns the engine's start line.
         let ui_weak = ui.as_weak();
+        let starting = starting.clone();
         ui.on_engine_toggle(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
+            // A second press while the launcher is starting is a second launcher. It does nothing.
+            if starting.load(std::sync::atomic::Ordering::Relaxed) {
+                return;
+            }
             if ui.get_engine_up() {
                 match engine_stop() {
                     Ok(pid) => {
@@ -7946,7 +7953,20 @@ fn main() -> Result<(), slint::PlatformError> {
                 Some(path) if path.exists() => {
                     match std::process::Command::new(&path).spawn() {
                         Ok(_) => {
+                            starting.store(true, std::sync::atomic::Ordering::Relaxed);
                             ui.set_engine_state_line(tr("بيبدأ المحرّك…", "starting the engine…").into());
+                            // The wait is bounded: a launcher that never brings an engine up must
+                            // not leave the button dead for the life of the window.
+                            let starting_wait = starting.clone();
+                            let ui_weak = ui.as_weak();
+                            slint::Timer::single_shot(std::time::Duration::from_secs(20), move || {
+                                if starting_wait.load(std::sync::atomic::Ordering::Relaxed) {
+                                    starting_wait.store(false, std::sync::atomic::Ordering::Relaxed);
+                                    if let Some(ui) = ui_weak.upgrade() {
+                                        ui.invoke_engine_refresh();
+                                    }
+                                }
+                            });
                             // The launcher needs a moment before the engine answers health, so the
                             // first look is taken just after it, and the beat keeps looking.
                             let ui_weak = ui.as_weak();
@@ -8908,9 +8928,14 @@ fn arena_view(run: &serde_json::Value) -> ArenaView {
 /// same defect as a tool name inside one: it tells the person the program is talking to
 /// itself. Anything not in this list keeps the engine's word rather than being guessed at.
 fn state_words(status: &str) -> (String, String) {
+    // Every status a run can carry, not only the ones the arena happens to show: panel.run writes
+    // complete / partial / empty, the arena writes awaiting_approval, and approve writes executed.
     match status {
         "awaiting_approval" => ("مستنية موافقتك".to_string(), "waiting for your approval".to_string()),
-        "completed" => ("خلصت".to_string(), "finished".to_string()),
+        "complete" | "completed" => ("خلصت".to_string(), "finished".to_string()),
+        "partial" => ("خلصت جزئيًا".to_string(), "partly finished".to_string()),
+        "empty" => ("مفيش إجابة".to_string(), "no answer".to_string()),
+        "executed" => ("اتنفّذت".to_string(), "executed".to_string()),
         "running" => ("شغالة".to_string(), "running".to_string()),
         "failed" => ("وقفت".to_string(), "failed".to_string()),
         "cancelled" | "canceled" => ("اتلغت".to_string(), "cancelled".to_string()),
@@ -9558,12 +9583,12 @@ fn start_round(ui_weak: slint::Weak<AppWindow>, run_id: std::sync::Arc<std::sync
                page: std::sync::Arc<std::sync::atomic::AtomicBool>,
                round: std::sync::Arc<std::sync::atomic::AtomicUsize>,
                need: std::sync::Arc<std::sync::atomic::AtomicBool>,
-               question: String, whole: bool) {
+               question: String) {
     let round_for_work = round.clone();
     off(ui_weak, move || {
         let (visible, everything) = round_models(round_for_work.load(std::sync::atomic::Ordering::Relaxed));
         let total = everything.len();
-        let ask = if whole { everything.clone() } else { visible.clone() };
+        let ask = visible.clone();
         if need.load(std::sync::atomic::Ordering::Relaxed) {
             // The words are the interface's, and the engine reads them as such: granting is
             // itself gated by the automation setting, so on a fresh install this answers 403
