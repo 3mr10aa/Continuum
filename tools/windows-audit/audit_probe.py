@@ -73,11 +73,16 @@ def run_suite(python: str, engine: Path, log_path: Path) -> dict:
 def probe_job_object(engine: Path) -> dict:
     """What the Windows Job Object path does with its handle, counted rather than assumed.
 
-    The first version of this probe read the handle count without declaring the call's types, so
-    GetCurrentProcess returned a truncated pseudo-handle, GetProcessHandleCount failed, and the
-    count came back 0 before and 0 after. That reads as "no leak" and measures nothing: a live
-    Python process always holds handles. The declarations below are the fix, and the count is
-    checked for being a reading before any of it is treated as evidence.
+    Two earlier versions of this probe were wrong in ways that made it quieter than the code.
+    The first read the handle count without declaring the call's types, so GetCurrentProcess
+    returned a truncated pseudo-handle, GetProcessHandleCount failed, and the count came back 0
+    before and 0 after - which reads as "no leak" and measures nothing. The second measured one
+    batch from cold, so the two handles the first child and the first ctypes load allocate were
+    indistinguishable from a leak of one handle per run.
+
+    This version warms up first, then measures two batches of twenty cycles. A handle left open
+    per run shows up as +20 in the first batch and +40 by the second; one-time allocations show
+    up once, before the first batch is measured.
     """
     if os.name != "nt":
         return {"ran": False, "why": "not Windows"}
@@ -98,49 +103,66 @@ def probe_job_object(engine: Path) -> dict:
             return None
         return int(count.value)
 
-    reading = handle_count()
-    if not reading:
-        return {"ran": True, "measured": False, "counter_reads": reading,
+    if not handle_count():
+        return {"ran": True, "measured": False, "counter_reads": handle_count(),
                 "note": ("GetProcessHandleCount returned no count, so nothing here measures the "
                          "handle: read this probe as not run, never as a pass")}
 
-    cycles = 20
-    # 1. The success path, repeated: a child, a job, the kill, the close.
-    before = handle_count()
-    statuses = {}
-    for _ in range(cycles):
+    def one_cycle():
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
         status, job = sandbox._windows_job(child, 512 * 1024 * 1024)
-        statuses[str(status)] = statuses.get(str(status), 0) + 1
         sandbox._kill(child, job)
         if job is not None:
             job.close()
             job.close()          # a second close is a no-op, not a second CloseHandle
         child.wait(timeout=30)
-    after_success = handle_count()
+        return status
 
-    # 2. A path where the job cannot take the process at all. The handle must be closed anyway.
+    # Warm-up: the first child, the first ctypes load and the first job allocate handles that
+    # belong to the process, not to a run. Measured once, then out of the way.
+    warm_status = one_cycle()
+    baseline = handle_count()
+
+    batch = 20
+    statuses = {str(warm_status): 1}
+    after_first = None
+    for index in range(batch * 2):
+        status = one_cycle()
+        statuses[str(status)] = statuses.get(str(status), 0) + 1
+        if index == batch - 1:
+            after_first = handle_count()
+    after_second = handle_count()
+
+    # A path where the job cannot take the process at all: the handle must be closed anyway.
     class NoHandle:
         _handle = 0
 
     before_failures = handle_count()
     failure_statuses = {}
-    for _ in range(cycles):
+    for _ in range(batch):
         status, job = sandbox._windows_job(NoHandle(), 1024 * 1024)
         failure_statuses[str(status)] = failure_statuses.get(str(status), 0) + 1
         if job is not None:
             job.close()
     after_failures = handle_count()
 
-    return {"ran": True, "measured": True, "cycles": cycles, "counter_reads": reading,
-            "handles_before": before, "handles_after_success": after_success,
-            "leak_on_success": after_success is not None and before is not None and after_success > before,
+    def delta(later, earlier):
+        if later is None or earlier is None:
+            return None
+        return later - earlier
+
+    return {"ran": True, "measured": True, "cycles_per_batch": batch,
+            "baseline_after_warmup": baseline,
+            "after_batch_1": after_first, "growth_batch_1": delta(after_first, baseline),
+            "after_batch_2": after_second, "growth_batch_2": delta(after_second, after_first),
             "statuses": statuses,
             "handles_before_failures": before_failures,
             "handles_after_failures": after_failures,
-            "leak_on_failure": (after_failures is not None and before_failures is not None
-                                and after_failures > before_failures),
-            "failure_statuses": failure_statuses}
+            "growth_failures": delta(after_failures, before_failures),
+            "failure_statuses": failure_statuses,
+            "leak_per_run": bool((delta(after_second, baseline) or 0) >= batch),
+            "note": ("leak_per_run is true only when the two batches together grew by at least one "
+                     "handle per run; any smaller growth is reported as numbers, not as a verdict")}
 
 
 def probe_process_tree(engine: Path) -> dict:
