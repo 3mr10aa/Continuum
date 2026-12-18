@@ -125,6 +125,13 @@ if ar:
     want, fixed = terms_correct.correct_transcript(reference)
     print(f"reference corrected with {len(fixed)} substitution(s): {want}")
     check("metro transcribes the arabic clip", out["text"], want)
+    # The guard on the guard: a check that transforms the expected value the same way the code
+    # transforms the actual one passes even when the transformation is wrong. This sentence has no
+    # engineering term in it - it is how he actually talks - so the pass must return it byte for
+    # byte with nothing substituted.
+    everyday = "رحت البيت والتطبيق مش شغال وعايز أشوف الشغل ده بكره"
+    untouched, nothing = terms_correct.correct_transcript(everyday)
+    check("the glossary leaves ordinary Egyptian alone", (untouched, len(nothing)), (everyday, 0))
     check("metro reports its own backend", out["backend"], "metro-onnx")
 if en:
     out = transcribe_timed("english", english_clip, "en") \
