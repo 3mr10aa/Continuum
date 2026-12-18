@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/images/logo-c.jpg" alt="Continuum" width="200">
+</p>
+
 # Continuum
 
 One MCP surface across Autodesk products, headless where each product's own
@@ -17,6 +21,32 @@ here is claimed beyond what that record shows.
 `HANDOVER.md` carries the full handover, including the access limits and the
 file-by-file state.
 
+## Screenshots
+
+![Our mesh against ifcopenshell](docs/images/mesh-vs-ifc-openings.jpg)
+
+Our mesh, no opening volumes drawn: 18464 triangles, 799.280 m3 against
+ifcopenshell's 799.283. Right: one wall alone (Wand-Ext-ERDG-2) with three real
+window voids, the white being the page behind.
+
+![FZK-Haus in four views](docs/images/fzk-haus-views.jpg)
+
+FZK-Haus in four views: isometric in metres and world coordinates, front
+elevation (x-z, Erdgeschoss only), ground floor plan (Erdgeschoss, looking
+down), upper floor plan (Dachgeschoss, looking down).
+
+![Core's 3D tab](docs/images/core-3d-levels.jpg)
+
+Core's 3D tab: a three-storey model in wireframe, one storey per blue level slab.
+
+![Core's 2D tab](docs/images/core-2d-plan.jpg)
+
+Core's 2D tab: a floor plan with walls, door swings, a stair and columns.
+
+![A solid view](docs/images/core-solid-interior.jpg)
+
+A solid view: grey walls and window openings, seen from above with the roof open.
+
 ## Repository layout
 
 | Path | What is in it |
@@ -32,6 +62,7 @@ file-by-file state.
 | `reference/` | Source documents: the headless route matrix, the capability check script, the other account's brief, and the alignment note |
 | `engine/` | The application's engine: the MCP server and its `/v1` HTTP API, the provider registry, the key store, the knowledge hub reader, the arena, and the tests that hold the shell contract. `python -m continuum_mcp --api-only`. |
 | `shell/` | The application's shell: the five-tab desktop client, one Rust file, `cargo build --release`, pointed at the engine's session file. |
+| `docs/images/` | The repository's mark and five product screenshots |
 | `MANIFEST.json` | Every file with its size, its sha256 and its state |
 
 ## The project, in the user's terms
