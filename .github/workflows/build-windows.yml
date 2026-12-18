@@ -745,6 +745,19 @@ jobs:
           $env:PROTO_INSTALL = $app
           $env:PROTO_POINTER = (Join-Path $app 'data-path.txt')
           $exe = Join-Path $app 'shell\continuum-ui.exe'
+          # The list the card offers before the press: it has to name the files that are about to
+          # go, or "names exactly what it deletes" is a claim about a list nobody has seen.
+          $env:PROTO_WIPE_LIST = '1'
+          $plan = (& $exe 2>&1 | Out-String)
+          Remove-Item Env:PROTO_WIPE_LIST -ErrorAction SilentlyContinue
+          $planLines = @($plan -split "`n" | Where-Object { $_ -match 'WIPE plan: ' })
+          Write-Host "--- the list before the press: $($planLines.Count) line(s) ---"
+          $planLines | ForEach-Object { Write-Host $_ }
+          foreach ($named in @('version.txt','metro_fp16.onnx','prefs.json')) {
+            if (-not ($planLines -match [regex]::Escape($named))) {
+              throw "the list offered before the press does not name ${named}: $plan"
+            }
+          }
           $out = (& $exe 2>&1 | Out-String)
           $code = $LASTEXITCODE
           Write-Host "--- full wipe (exit $code) ---"
@@ -774,6 +787,18 @@ jobs:
           foreach ($named in @('version.txt','metro_fp16.onnx')) {
             if ($out -notmatch [regex]::Escape($named)) { throw "the wipe did not name $named among what it removed: $out" }
           }
+          # The full list goes to the log as it happens, every file, so nothing is hidden behind
+          # the twelve-item rule on the status line.
+          $removedLines = @($out -split "`n" | Where-Object { $_ -match 'WIPE removed: ' })
+          $leftLines = @($out -split "`n" | Where-Object { $_ -match 'WIPE left: ' })
+          if ($removedLines.Count -lt 8) { throw "the full list is not in the log: $($removedLines.Count) WIPE removed line(s). It printed: $out" }
+          if ($leftLines.Count -lt 1) { throw "the log names nothing as left behind: $out" }
+          foreach ($named in @('version.txt','metro_fp16.onnx','prefs.json')) {
+            if (-not ($removedLines -match [regex]::Escape($named))) {
+              throw "the log does not name ${named} among what the wipe removed: $out"
+            }
+          }
+          Write-Host ("wipe: {0} removed line(s) and {1} left-behind line(s) in the log" -f $removedLines.Count, $leftLines.Count)
           Write-Host "wipe: the program's files and the data are gone, the running exe is still there and named as the reason"
           "wipe: the full wipe removed the install's files and the data folder, and named the running exe as the one thing it could not take" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           exit 0

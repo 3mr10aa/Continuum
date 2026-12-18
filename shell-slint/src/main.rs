@@ -654,6 +654,10 @@ slint::slint! {
         // data, this takes the program.
         callback storage_wipe();
         in-out property <bool> wipe-armed: false;
+        // The list, in full, on one press: what a wipe would remove before it runs, and what it
+        // did remove after. His words are "names exactly what it deletes", and a count is not a
+        // name, so the names are always one press away.
+        callback storage_wipe_list();
         // Which language the mic asks for. Shown in Settings and nowhere else: he called a
         // switch beside the mic عك, and the choice belongs where a person looks for settings.
         in-out property <string> voice-lang: "ar";
@@ -1822,6 +1826,17 @@ slint::slint! {
                                         color: root.ink; font-size: 11px; horizontal-alignment: center;
                                     }
                                     wipe-press := TouchArea { clicked => { root.storage_wipe(); } }
+                                }
+                            }
+                            HorizontalLayout {
+                                alignment: end;
+                                Rectangle {
+                                    width: 150px; height: 30px;
+                                    border-radius: 15px;
+                                    background: list-press.pressed ? fill-strong : (list-press.has-hover ? fill-hover : fill-rest);
+                                    border-width: 1px; border-color: list-press.has-hover ? edge-hover : hairline-strong;
+                                    Text { x: 0; y: 7px; width: parent.width; text: root.lang == "en" ? "Show the list…" : "اعرض القائمة…"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
+                                    list-press := TouchArea { clicked => { root.storage_wipe_list(); } }
                                 }
                             }
                             if root.storage-status != "" : Text {
@@ -6155,6 +6170,13 @@ fn main() -> Result<(), slint::PlatformError> {
         // the other. Only an operation that was asked for counts here - the rest of this block
         // is printed information, not an assertion.
         let mut storage_failed: Option<String> = None;
+        // The list the card offers before a press, printed the way the page shows it, so the
+        // plan is proved against the files that then go rather than asserted in a comment.
+        if std::env::var("PROTO_WIPE_LIST").is_ok() {
+            for line in wipe_plan() {
+                println!("WIPE plan: {line}");
+            }
+        }
         if std::env::var("PROTO_WIPE").is_ok() {
             match storage_wipe(true) {
                 Ok(said) => println!("STORAGE wipe ok: {said}"),
@@ -7938,6 +7960,40 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(ui) = ui_weak.upgrade() {
                 ui.set_voice_lang(lang.into());
             }
+        });
+    }
+
+    {
+        // The list in full, on one press: what a wipe would remove before it runs, and what it
+        // removed after. His words are "names exactly what it deletes", and a count is not a
+        // name; this is where the names live without turning the status line into a wall.
+        let ui_weak = ui.as_weak();
+        ui.on_storage_wipe_list(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let last = LAST_WIPE_RESULT.lock().ok().and_then(|g| g.clone());
+            let text = match last {
+                Some((removed, kept)) => {
+                    let mut lines: Vec<String> = Vec::new();
+                    lines.push(trf(format!("اللي اتمسح في آخر مسح كامل ({}):", removed.len()),
+                                    format!("what the last full wipe removed ({}):", removed.len())).to_string());
+                    lines.extend(removed);
+                    if !kept.is_empty() {
+                        lines.push(trf(format!("وفضل ({}):", kept.len()),
+                                       format!("left behind ({}):", kept.len())).to_string());
+                        lines.extend(kept);
+                    }
+                    lines.join("\n")
+                }
+                None => {
+                    let plan = wipe_plan();
+                    let mut lines: Vec<String> = vec![
+                        trf(format!("اللي «مسح كامل» هيشيله دلوقتي ({}):", plan.len()),
+                            format!("what a full wipe would remove now ({}):", plan.len())).to_string()];
+                    lines.extend(plan);
+                    lines.join("\n")
+                }
+            };
+            ui.set_storage_status(text.into());
         });
     }
 
@@ -10418,6 +10474,42 @@ fn storage_clear(confirmed: bool) -> Result<String, String> {
     Ok(said)
 }
 
+/// What the last full wipe removed and what it left, so the list press can show the result
+/// rather than a fresh plan. Held in memory only: the folder it describes may be gone.
+static LAST_WIPE_RESULT: std::sync::Mutex<Option<(Vec<String>, Vec<String>)>> =
+    std::sync::Mutex::new(None);
+
+/// Every path a full wipe would remove right now, in full. The running exe is listed too, with
+/// what happens to it: a list that leaves it out would be a list that does not add up.
+fn wipe_plan() -> Vec<String> {
+    fn walk(p: &std::path::Path, exe: &std::path::Path, out: &mut Vec<String>) {
+        let same_file = p == exe || p.canonicalize().ok().zip(exe.canonicalize().ok())
+            .map(|(a, b)| a == b).unwrap_or(false);
+        if same_file {
+            out.push(format!("{} (this is the file that is running - it will stay)", p.display()));
+            return;
+        }
+        out.push(p.to_string_lossy().to_string());
+        if p.is_dir() {
+            if let Ok(rd) = std::fs::read_dir(p) {
+                let mut kids: Vec<std::path::PathBuf> = rd.flatten().map(|e| e.path()).collect();
+                kids.sort();
+                for k in kids {
+                    walk(&k, exe, out);
+                }
+            }
+        }
+    }
+    let exe = std::env::current_exe().unwrap_or_default();
+    let mut out: Vec<String> = Vec::new();
+    for t in wipe_targets() {
+        if t.exists() {
+            walk(&t, &exe, &mut out);
+        }
+    }
+    out
+}
+
 /// Everything a full wipe removes: the data folder the app is using, and the folder it was
 /// installed into. The running executable is never removed - a program cannot delete the file
 /// it is running from - and the answer names it with that reason rather than skipping it
@@ -10511,6 +10603,7 @@ fn storage_wipe(confirmed: bool) -> Result<String, String> {
     let exe = std::env::current_exe().unwrap_or_default();
     let mut removed: Vec<String> = Vec::new();
     let mut kept: Vec<String> = Vec::new();
+    let mut groups: Vec<(String, usize)> = Vec::new();
     for t in &targets {
         if !t.exists() {
             continue;
@@ -10520,6 +10613,7 @@ fn storage_wipe(confirmed: bool) -> Result<String, String> {
         // fails on the exe and reports the folder - which hides the one thing a person has to be
         // told. Walking it names every file that went and leaves the exe as the one entry with a
         // reason.
+        let before = removed.len();
         match std::fs::read_dir(t) {
             Ok(rd) => {
                 let mut entries: Vec<std::path::PathBuf> = rd.flatten().map(|e| e.path()).collect();
@@ -10530,20 +10624,34 @@ fn storage_wipe(confirmed: bool) -> Result<String, String> {
             }
             Err(e) => kept.push(format!("{} ({e})", t.display())),
         }
+        groups.push((t.to_string_lossy().to_string(), removed.len() - before));
+    }
+    // The whole list, every file, goes to the log as it happens. The status line names the
+    // groups and their counts; the names themselves are in the log and one press away on the
+    // card, so "names exactly what it deletes" is available without a status line nobody reads.
+    for p in &removed {
+        println!("WIPE removed: {p}");
+    }
+    for p in &kept {
+        println!("WIPE left: {p}");
+    }
+    if let Ok(mut slot) = LAST_WIPE_RESULT.lock() {
+        *slot = Some((removed.clone(), kept.clone()));
     }
     let engine = match stopped {
         Some(pid) => trf(format!("المحرّك وقف (العملية {pid})"), format!("the engine stopped (process {pid})")),
         None => tr("مفيش محرّك شغّال، فمفيش حاجة اتوقفت", "no engine was running, so nothing was stopped").to_string(),
     };
-    // Every file is named while it is few, and counted while it is many: a real install holds
-    // thousands, and a status line nobody can read is not a list. What is left behind is always
-    // named in full, because that is the part a person has to act on.
+    // The status line names the groups and the count inside each, so it stays readable at any
+    // size, and it names the individual files while they are few enough to name.
+    let grouped: Vec<String> = groups.iter()
+        .filter(|(_, n)| *n > 0)
+        .map(|(t, n)| format!("{t} ({n})"))
+        .collect();
     let listed = if removed.len() <= 12 {
         removed.join(" · ")
     } else {
-        let head: Vec<String> = removed.iter().take(12).cloned().collect();
-        trf(format!("{} … وكمان {}", head.join(" · "), removed.len() - 12),
-            format!("{} … and {} more", head.join(" · "), removed.len() - 12))
+        grouped.join(" · ")
     };
     let mut said = trf(
         format!("{engine}. اتمسح {} عنصر: {}.", removed.len(), listed),
