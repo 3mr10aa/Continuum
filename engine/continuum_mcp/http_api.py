@@ -17,6 +17,7 @@ from .agent.mutations import require_approval
 from .exceptions import ApprovalRequired
 from .security.keystore import KeyStoreError
 from .security.redaction import redact, redact_obj
+from .security.stream_store import StreamStore
 from .instructions import FORMATTING_CONTRACT
 from . import terms as vocabulary
 from .core_geometry import GeometryRefused, read_drawing
@@ -578,6 +579,9 @@ class ApiApp:
             from .knowledge.hub_index import HubIndex
             self.hub_index = HubIndex(self.hub, data_dir=Path(settings.data_dir) / "hub",
                                       progress=lambda _m: None)
+        # Every chat stream is kept under its request's own key, so a request that arrives twice
+        # is answered once and the second arrival replays the first answer.
+        self.streams = StreamStore(Path(getattr(settings, "data_dir", "data")) / "streams")
         self.started_at = time.strftime("%Y-%m-%dT%H:%M:%S%z")
         # The epoch this process started, so /health answers how long it has run
         # instead of printing a zero it never computed.
@@ -1048,6 +1052,30 @@ class ApiServer:
                 if extra:
                     payload.update(extra)
                 self._send(code, redact_obj(payload))
+
+            def _replay_stream(self, events: list, *, incomplete: bool = False):
+                """Write a stored stream back, byte for byte, and spend nothing.
+
+                The bytes are the ones the first caller received, so a replay is the same
+                answer and not a second rendering of it. `X-Continuum-Replay` says which it is,
+                and `incomplete` marks a stream that broke because its client went away: the
+                answer exists and may have been paid for, and it is replayed rather than bought
+                again.
+                """
+                try:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Connection", "close")
+                    self.send_header("X-Continuum-Replay", "incomplete" if incomplete else "1")
+                    self.end_headers()
+                    for line in events:
+                        self.wfile.write(("data: " + line + "\n\n").encode("utf-8"))
+                    self.wfile.flush()
+                except OSError:
+                    # The client went away again. There is nobody to hand this to, and the
+                    # stored stream stays where it is for the next arrival.
+                    pass
 
             def _body(self) -> dict:
                 # A chunked body has no Content-Length, and reading it as "no body" turned a
@@ -1660,6 +1688,29 @@ class ApiServer:
                                                             ensure_ascii=False) + "\n\n").encode("utf-8"))
                     self.wfile.flush()
                     return
+                # One chat request, one answer. The stream is stored as it is emitted, and a
+                # repeat of the same request replays it: a retry after a dropped connection used
+                # to buy a second answer that the client had already stopped reading.
+                store = getattr(app, "streams", None)
+                stream_key = None
+                if store is not None:
+                    seen = store.claim(body)
+                    stream_key = seen.get("key")
+                    if seen["state"] == "done":
+                        app.run_log.append({"event": "stream_replayed", "key": stream_key,
+                                            "events": len(seen.get("events") or []),
+                                            "incomplete": bool(seen.get("incomplete")),
+                                            "said": "the same request arrived again; its stored stream "
+                                                    "was replayed and nothing was spent"})
+                        return self._replay_stream(seen.get("events") or [],
+                                                   incomplete=bool(seen.get("incomplete")))
+                    if seen["state"] == "in_flight":
+                        return self._fail(
+                            409, "in_flight",
+                            "نفس الطلب بيتنفذ دلوقتي، فمش هيتبعت للموديل تاني. استنى الإجابة اللي "
+                            "شغالة، أو غيّر الرسالة. / The same request is being answered right now, "
+                            "so it was not sent to the model a second time. Wait for the answer in "
+                            "flight, or change the message.")
                 asked = read_automation_words(body.get("message") or "", chat_id=body.get("session_id"))
                 if asked is not None and asked.understood:
                     app.permissions.set_automation(automatic=asked.automatic, surface="person_words",
@@ -1847,8 +1898,17 @@ class ApiServer:
                     # One place cleans everything this stream emits, so a message a
                     # model or a provider hands back cannot leave the engine as-is.
                     payload = redact_obj(payload)
+                    line = json.dumps(payload, ensure_ascii=False)
+                    if store is not None and stream_key:
+                        # The bytes kept are the bytes written. A replay is then the same answer,
+                        # not a second rendering of it.
+                        store.append(stream_key, line)
+                        if event in ("done", "error"):
+                            # `error` deletes the record: nothing answered, so a retry is a real
+                            # attempt. `done` keeps it, because the answer exists.
+                            store.settle(stream_key, "done" if event == "done" else "error")
                     try:
-                        self.wfile.write(("data: " + json.dumps(payload, ensure_ascii=False) + "\n\n").encode("utf-8"))
+                        self.wfile.write(("data: " + line + "\n\n").encode("utf-8"))
                         self.wfile.flush()
                     except OSError as exc:
                         # Broken pipe, aborted, reset: the client is gone, whatever the
@@ -2197,6 +2257,10 @@ class ApiServer:
                                             "model": model.get("model", ""),
                                             "chars_delivered": len(text),
                                             "reason": str(exc)[:120]})
+                        if store is not None and stream_key:
+                            # Kept, not deleted: the provider answered and may have billed for it,
+                            # so the same request replays this answer instead of buying another.
+                            store.settle(stream_key, "aborted")
                         break
                     except PermissionDenied as exc:
                         emit("error", {"code": "permission_denied", "message": str(exc)})
