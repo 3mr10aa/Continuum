@@ -4473,14 +4473,14 @@ jobs:
           ("offline: the local model answered from the payload's llama.cpp with downloads switched off - provider {0}, {1} characters" -f $done.provider, $text.Length) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: Local model weights cache - the 4B, fetched once, for the size experiment
-        # Amr set the ceiling at 2 GB and the 4B measured 1,785 MiB peak, so it is inside what he
+        # Amr set the ceiling at 2 GB and Qwen3.5-4B UD-IQ3_XXS measured 1,785 MiB peak, so it is inside what he
         # approved. The weights are not on the runner: this keeps them between runs rather than
         # pulling 2.5 GB every time.
         if: ${{ always() && (inputs.chain || inputs.publish) }}
         uses: actions/cache@v4
         with:
           path: C:\qwen4
-          key: qwen3-4b-ud-iq3-xxs-f288d074
+          key: qwen3-5-4b-ud-iq3-xxs-00aab66a
 
       - name: Local model weights cache - the 0.6B, fetched once, for the tool-choice proof
         if: ${{ always() && inputs.chain }}
@@ -4520,20 +4520,16 @@ jobs:
               cached = 'C:\qwen0\Qwen3-0.6B-Q4_K_M.gguf'
               file = 'Qwen3-0.6B-Q4_K_M.gguf'
               url = 'https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf' }
-            # The 4B quant that fits Amr's 2 GB ceiling. Measured at 1,785 MiB peak on a real
-            # run; 1,674,376,992 bytes on disk, which is the smallest 4B quant in this repo.
-            'qwen3-4b-ud-iq3_xxs' = @{ bytes = 1674376992
-              sha = 'f288d0748fca57526304df6e4648b126f7e900ef48b4adbea4ac553063593306'
-              cached = 'C:\qwen4\Qwen3-4B-UD-IQ3_XXS.gguf'
-              file = 'Qwen3-4B-UD-IQ3_XXS.gguf'
-              url = 'https://huggingface.co/unsloth/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-UD-IQ3_XXS.gguf' }
-            # Over the ceiling, kept only as a labelled comparison arm if the shape of the curve
-            # is ever wanted: 2,497,281,312 bytes on disk, runtime footprint well above 2 GB.
-            'qwen3-4b-q4_k_m' = @{ bytes = 2497281312
-              sha = 'f6f851777709861056efcdad3af01da38b31223a3ba26e61a4f8bf3a2195813a'
-              cached = 'C:\qwen4\Qwen3-4B-Q4_K_M.gguf'
-              file = 'Qwen3-4B-Q4_K_M.gguf'
-              url = 'https://huggingface.co/unsloth/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf' }
+            # The 4B that fits Amr's 2 GB ceiling, and the family the 1,785 MiB peak was measured
+            # on: Qwen3.5-4B, not Qwen3-4B. 1,949,047,968 bytes on disk, and the size is what ties
+            # this row to that measurement - the arch in the file is qwen35, which llama.cpp
+            # b13269 knows. Its Q4_K_M is 2,740,937,888 bytes and stays out of the table: a result
+            # on it answers a question Amr cannot use.
+            'qwen3.5-4b-ud-iq3_xxs' = @{ bytes = 1949047968
+              sha = '00aab66a2359a9afc52f0ab757e61f9be1656e6fcaba8468bd95579a8b2cbc40'
+              cached = 'C:\qwen4\Qwen3.5-4B-UD-IQ3_XXS.gguf'
+              file = 'Qwen3.5-4B-UD-IQ3_XXS.gguf'
+              url = 'https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-UD-IQ3_XXS.gguf' }
             'qwen3-1.7b-q4_k_m' = @{ bytes = 1107409472
               sha = 'b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897'
               cached = 'C:\qwen\Qwen3-1.7B-Q4_K_M.gguf'
@@ -4612,6 +4608,24 @@ jobs:
           if ("${{ inputs.toolchoice_thinking }}" -eq 'true') { $extra += @('--thinking', 'on', '--dump-request') }
           & $py .github/scripts/model_choice.py --base-url $local.base_url --model $local.model --tools $tools --drawing $drawing --tool-choice $mode @extra
           $choice = $LASTEXITCODE
+          # The footprint that decides whether this model fits the 2 GB ceiling, read from the
+          # process that just answered rather than inferred from a file size. PeakWorkingSet64 is
+          # the high-water mark over the whole life of the process, so it covers load and the run.
+          # Not an assertion: a number nobody can quote is worse than no number, so it is printed
+          # with the weights path that produced it and a failure to read it does not fail the step.
+          try {
+            Get-CimInstance Win32_Process -Filter "Name='llama-server.exe'" | ForEach-Object {
+              $proc = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue
+              if ($proc) {
+                $peakMiB = [math]::Round($proc.PeakWorkingSet64 / 1MB, 0)
+                $gguf = ($_.CommandLine -split '"' | Where-Object { $_ -like '*.gguf' } | Select-Object -First 1)
+                if (-not $gguf) { $gguf = ($_.CommandLine -split '\s+' | Where-Object { $_ -like '*.gguf' } | Select-Object -First 1) }
+                $leaf = if ($gguf) { Split-Path $gguf -Leaf } else { 'unknown weights' }
+                Write-Host ("footprint: llama-server pid {0} peak {1} MiB, weights {2}" -f $_.ProcessId, $peakMiB, $leaf)
+                ("footprint: peak working set {0} MiB on {1}" -f $peakMiB, $leaf) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+              }
+            }
+          } catch { Write-Host ("footprint: not measured - " + $_.Exception.Message) }
           # The rendered prompt, when it is asked for. A second server with the app's own flags
           # plus -v: the app's server is untouched, and this one differs by verbosity and port.
           # Run before the throw below, so a failed choice still yields the prompt that caused it.
