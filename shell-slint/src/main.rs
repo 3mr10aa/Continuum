@@ -8409,7 +8409,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 let granted = msg.starts_with("المحرّك سجّل") || msg.starts_with("The engine recorded");
                 (msg, granted)
             }, |ui, (msg, granted)| {
-                ui.set_arena_status(msg.into());
+                ui.set_arena_status(page_digits(&msg).into());
                 if granted {
                     ui.set_arena_granted(true);
                 }
@@ -8425,7 +8425,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
             off(ui_weak.clone(), move || approve_run(&id), |ui, (_code, msg)| {
-                ui.set_arena_status(msg.into());
+                ui.set_arena_status(page_digits(&msg).into());
             });
         });
     }
@@ -8602,7 +8602,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 let verdict = if ui.get_arena_can_approve() { "on" } else { "off" };
                 println!("ARENA FIXTURE {path} cards={cards} verdict={verdict} count={}",
                          ui.get_arena_count_text());
-                ui.set_arena_status(line.into());
+                ui.set_arena_status(page_digits(&line).into());
                 // A frame of the round after the swap, which is otherwise a press. Same
                 // fixture, same fill, one step further on.
                 if std::env::var("PROTO_ARENA_VIEW").map(|v| v.trim() == "swap").unwrap_or(false) {
@@ -10480,6 +10480,22 @@ fn tokens_of(row: &serde_json::Value) -> i64 {
         .sum()
 }
 
+/// A line the engine wrote, with a leading count in the page's own digits.
+///
+/// The engine writes its numbers in Latin; the page writes them in Arabic-Indic everywhere
+/// else, and a chip reading "8 إجابات" beside a line reading "٨ إجابات" looks like two
+/// different apps. Only a number at the very start is rewritten - the rest of the sentence
+/// is the engine's own and is left exactly as it came. A sentence that does not start with a
+/// number is returned unchanged rather than mangled.
+fn page_digits(line: &str) -> String {
+    let head: String = line.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if head.is_empty() {
+        return line.to_string();
+    }
+    let rest: String = line.chars().skip(head.chars().count()).collect();
+    format!("{}{}", digits(&head), rest)
+}
+
 /// A number as the interface's own digits: Arabic-Indic in Arabic, Latin in English.
 /// The engine's counts are Latin in the record and Arabic on the page, the same way the
 /// rest of the app writes them.
@@ -11110,7 +11126,7 @@ fn start_round(ui_weak: slint::Weak<AppWindow>, run_id: std::sync::Arc<std::sync
             } else {
                 tr("المحرّك رفض الطلب، والسبب تحت في التفاصيل", "The engine refused the request. The reason is below, in the details.").to_string()
             };
-            ui.set_arena_status(line.into());
+            ui.set_arena_status(page_digits(&line).into());
             ui.set_arena_engine(format!("{why} ({code})").into());
             ui.set_arena_can_approve(false);
             return;
@@ -11134,7 +11150,7 @@ fn start_round(ui_weak: slint::Weak<AppWindow>, run_id: std::sync::Arc<std::sync
             ui.set_arena_has_more(drawn.len() > 4);
         }
         round.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        ui.set_arena_status(line.into());
+        ui.set_arena_status(page_digits(&line).into());
     });
 }
 
