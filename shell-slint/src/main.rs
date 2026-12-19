@@ -4343,8 +4343,13 @@ slint::slint! {
                     accepted => { root.arena-run(root.arena-draft); }
                 }
                 // The send: a drawn arrow, and pressing it starts the round with what is
-                // in the field. No press on this page is inert any more.
+                // in the field. No press on this page is inert any more - but it is the chat
+                // bar's own behaviour, so like the chat's arrow it appears with the first
+                // character and leaves with the last, and the capsule holds the words and the
+                // microphone only until there is something to send. The one exception is the
+                // permission press, which has to be visible to be pressable.
                 Rectangle {
+                    visible: root.arena-draft != "" || root.arena-need-permission;
                     x: 8px; y: 9px; width: 26px; height: 24px;
                     border-radius: 12px;
                     // The same two states as the chat's controls: a press that shows nothing
