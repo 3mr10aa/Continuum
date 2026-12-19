@@ -64,6 +64,25 @@ def refusal(spec: ToolSpec) -> str | None:
             f"runs, and this path cannot ask him yet. Nothing was changed.")
 
 
+# The sentence the person reads, in his language. The English above is the log line: the
+# engine's own sentences never reach the screen, and a refusal he cannot read is the same as
+# no refusal at all.
+AR = {
+    WRITE: ("«{name}» بيغيّر حاجة على الجهاز، ومحتاج موافقتك قبل ما ينفّذ. "
+            "مفيش أي حاجة اتغيّرت. رقم الطلب: {ticket}"),
+    DESTRUCTIVE: ("«{name}» بيمسح أو بيستبدل حاجة، ومحتاج موافقتك قبل ما ينفّذ. "
+                  "مفيش أي حاجة اتغيّرت. رقم الطلب: {ticket}"),
+    SPEND: ("«{name}» بيتصل بجهة برّه وبيكلّف فلوس، ومحتاج موافقتك قبل ما ينفّذ. "
+            "مفيش حاجة اتبعتت ومفيش فلوس اتخصمت. رقم الطلب: {ticket}"),
+}
+
+
+def sentence_ar(spec: ToolSpec, ticket_id: str) -> str:
+    """The refusal in Arabic, naming the tool, saying nothing changed, carrying the ticket."""
+    kind = classify(spec)
+    return AR.get(kind, AR[WRITE]).format(name=spec.name, ticket=ticket_id)
+
+
 def describe(spec: ToolSpec) -> dict:
     """The class, for a catalogue entry a model reads before choosing."""
     kind = classify(spec)

@@ -1,4 +1,6 @@
 """The chat path offers the program's own tools, runs what the model calls, and feeds it back."""
+import json
+
 from continuum_mcp.agent.chat_tools import execute_call, run_with_tools, tool_specs
 from continuum_mcp.agent.registry import ToolRegistry, ToolSpec
 
@@ -41,8 +43,16 @@ def test_an_unknown_tool_is_told_so_rather_than_raising():
 
 
 def test_an_approval_gated_tool_is_refused_in_words():
+    # The refusal is now one Arabic sentence that names the tool, says nothing changed, and
+    # carries the ticket the same call can be re-issued with. The English stays in `said`, for
+    # the log: the engine's sentences do not reach the screen.
     out = execute_call(_registry([]), {"function": {"name": "needs_approval", "arguments": "{}"}})
-    assert out["ok"] is False and "ApprovalRequired" in out["content"]
+    assert out["ok"] is False
+    said = json.loads(out["content"])
+    assert said["error"] == "needs_approval"
+    assert "needs_approval" in said["message"] and "مفيش أي حاجة اتغيّرت" in said["message"]
+    assert said["ticket"].startswith("tk-")
+    assert "requires explicit approval" in said["said"]
 
 
 def test_bad_arguments_do_not_reach_the_handler():
