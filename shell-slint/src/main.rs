@@ -746,6 +746,9 @@ slint::slint! {
         callback settings_revoke(string);
         in-out property <bool> menu-open: false;
         in-out property <bool> pick-open: false;
+        // The log strip at the top of the conversation: closed by default, opened by a
+        // press on its own three rules, closed by a second press or by a press anywhere else.
+        in-out property <bool> chat-log-open: false;
         in property <[ModelRow]> model-rows;
         in-out property <string> chosen-label: root.lang == "en" ? "Automatic" : "تلقائي";
         in-out property <string> chosen-provider: "";
@@ -1340,12 +1343,20 @@ slint::slint! {
             background: transparent;
             TouchArea { clicked => { root.pick-open = false; } }
             Rectangle {
-                x: root.is-rtl ? root.col-x + root.col-w - 340px : root.col-x;
-                y: 62px;
-                width: 340px;
-                height: min(400px, 16px + root.model-rows.length * 46px);
+                // Under the control that opens it and on the same edge: it used to open on the
+                // opposite side of the conversation from its own pill, which reads as a panel
+                // that belongs to something else. Narrow enough to be a menu rather than a
+                // slab, and never taller than the automatic row plus three models, so it ends
+                // above the conversation instead of running down it.
+                x: root.is-rtl ? root.col-x + root.col-w - 300px
+                               : root.col-x + root.wall-w;
+                y: 58px;
+                width: 300px;
+                height: min(220px, 16px + root.model-rows.length * 46px);
                 border-radius: 14px;
-                background: panel;
+                // Opaque, because it opens over the conversation: `panel` is 66% by design and
+                // the rows of the transcript read straight through the menu in the frame.
+                background: sheet;
                 border-width: 1px; border-color: hairline-strong;
                 Rectangle {
                     x: 1px; y: 1px; width: parent.width - 2px; height: 1px;
@@ -1459,12 +1470,15 @@ slint::slint! {
         // This is that control back, in the same pill as the rest of the shell.
         Rectangle {
             visible: root.screen == 0 && !root.menu-open;
-            // On the chat's own left wall, inside its area, one short label - not in a strip
-            // above the chat, and not in a corner at the bottom of the window.
-            x: root.col-x + 4px;
-            y: 78px;
-            width: root.wall-w - 12px; height: 30px;
-            border-radius: 15px;
+            // On the conversation's own header line, at the leading edge of the transcript it
+            // governs - not floating on the empty wall to the left of it, which is where it
+            // was: 136px of nothing beside it, aligned to nothing above it. Its centre line is
+            // the header's, and its edge is the edge of the rows it decides.
+            x: root.is-rtl ? root.col-x + root.col-w - (root.wall-w - 12px)
+                           : root.col-x + root.wall-w;
+            y: 24px;
+            width: root.wall-w - 12px; height: 28px;
+            border-radius: 14px;
             background: pick-area.has-hover ? fill-hover : control;
             border-width: 1px; border-color: hairline;
             // The word is readable without opening anything: it is the whole point of
@@ -2063,6 +2077,64 @@ slint::slint! {
         dropper := DropArea {
             x: 0; y: 0; width: parent.width; height: parent.height;
             dropped(event) => { root.drop-files(event.data); return event.proposed-action; }
+        }
+
+        // ---- the log strip: three graduated rules, and the last three engine rows under them ----
+        // A new surface, not a moved one. The chat had log text only inside the transcript - the
+        // grey model line under a bubble and the orange line a refusal prints - and neither is a
+        // strip. This is one: three rules of decreasing length at the top of the conversation, on
+        // the left and running left-to-right against the app's Arabic layout, the way the
+        // applications he compares this to lay out a status strip. One press opens the last three
+        // engine rows under it, a second press closes it, and a press anywhere else closes it.
+        // No scrim, no second window, and the transcript is untouched.
+        if root.screen == 0 && !root.menu-open : Rectangle {
+            x: root.col-x + 8px; y: 22px; width: 116px; height: 22px;
+            border-radius: 7px;
+            background: strip-area.has-hover ? fill-hover : transparent;
+            // The full width, then 72%, then 48%, measured from the left whatever the language
+            // is: the rules are a mark, not text, so they do not mirror with the layout.
+            Rectangle { x: 0px; y: 4px; width: 104px; height: 2px; border-radius: 1px; background: root.dim; opacity: 0.7; }
+            Rectangle { x: 0px; y: 10px; width: 75px; height: 2px; border-radius: 1px; background: root.dim; opacity: 0.55; }
+            Rectangle { x: 0px; y: 16px; width: 50px; height: 2px; border-radius: 1px; background: root.dim; opacity: 0.4; }
+            strip-area := TouchArea {
+                clicked => {
+                    root.chat-log-open = !root.chat-log-open;
+                    // Read when it is opened rather than at start-up: a strip nobody opens asks
+                    // the engine for nothing.
+                    if (root.chat-log-open) { root.logs_load(); }
+                }
+            }
+        }
+        if root.chat-log-open && root.screen == 0 : Rectangle {
+            x: 0; y: 0; width: parent.width; height: parent.height;
+            background: transparent;
+            // Anywhere else closes it, and this is declared before the panel so the panel's own
+            // rows sit above it and keep their presses.
+            TouchArea { clicked => { root.chat-log-open = false; } }
+            Rectangle {
+                x: root.col-x + 8px; y: 50px; width: 360px;
+                height: 12px + min(3, root.logs.length) * 32px;
+                border-radius: 12px;
+                background: sheet;
+                border-width: 1px; border-color: hairline-strong;
+                VerticalLayout {
+                    x: 10px; y: 6px; width: parent.width - 20px;
+                    spacing: 2px;
+                    for row[i] in root.logs : Rectangle {
+                        visible: i >= root.logs.length - 3;
+                        height: 30px;
+                        background: transparent;
+                        Text {
+                            x: 0; y: 0; width: parent.width; height: 30px;
+                            text: row.event + "  " + row.detail;
+                            color: root.dim; font-size: 10.5px;
+                            font-family: "DejaVu Sans Mono";
+                            horizontal-alignment: left; vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
         }
 
         Text {
@@ -8903,6 +8975,36 @@ fn main() -> Result<(), slint::PlatformError> {
     // A list to photograph without an engine: enough providers to overflow the page, so the
     // scroll can be driven and measured rather than assumed.
     #[cfg(feature = "frames")]
+    // A frame of the log strip needs rows to draw and the engine is not running in the harness,
+    // so the rows are planted here the way the keys rows are. Three, because three is what the
+    // strip shows; a fourth is planted on purpose so "the last three" is a thing that can fail.
+    if let Ok(n) = std::env::var("PROTO_LOG_ROWS") {
+        let ui_weak = ui.as_weak();
+        let count: usize = n.trim().parse().unwrap_or(4);
+        let rows: Vec<LogRow> = (1..=count)
+            .map(|i| LogRow {
+                event: format!("step-{i}").into(),
+                detail: match i % 4 {
+                    1 => "read the drawing".into(),
+                    2 => "recognise: 5 walls, 4 columns".into(),
+                    3 => "verify: ok".into(),
+                    _ => "journal written".into(),
+                },
+            })
+            .collect();
+        // Repeating rather than one shot: opening the strip asks the engine for the log, and
+        // with no engine running the harness would draw the empty answer instead of its own
+        // fixture. A frames-only timer that keeps the rows planted is what makes the frame a
+        // frame of the strip rather than a frame of an empty panel.
+        let planted = std::rc::Rc::new(slint::VecModel::from(rows));
+        let keep = slint::Timer::default();
+        keep.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(700), move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_logs(planted.clone().into());
+            }
+        });
+        std::mem::forget(keep);
+    }
     if let Ok(n) = std::env::var("PROTO_KEYS_ROWS") {
         // After the engine's own reload lands, or the empty answer replaces the fixture.
         let ui_seed = ui.as_weak();
