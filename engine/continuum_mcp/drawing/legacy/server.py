@@ -688,7 +688,11 @@ def tool_dwg_inspect(arguments):
 def _inspect_dwg(path, arguments):
     """A DWG read through the router: LibreDWG for the versions it handles, the native path
     where it is better, and a loud refusal when no route produces geometry."""
-    from ..dwg_route import DwgRouteError, NoGeometryError, read_dwg
+    # Absolute, not relative: the chat bridge loads this file by path under the name
+    # 'revit_dwg_seed', which gives the module no package, so `from ..` raised
+    # 'attempted relative import with no known parent package' on every dwg.inspect a
+    # model asked for. The absolute form does not depend on how the loader names it.
+    from continuum_mcp.drawing.dwg_route import DwgRouteError, NoGeometryError, read_dwg
 
     try:
         record = read_dwg(path, include_geometry=bool(arguments.get("include_entities")))
