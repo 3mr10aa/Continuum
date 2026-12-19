@@ -17,7 +17,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from .hub import HUB_HOST, HubError, HubReader, folder_id_from
+from .hub import HUB_HOST, HubError, HubReader, folder_id_from, locator_for
 
 INDEX_VERSION = 1
 
@@ -132,7 +132,14 @@ class HubIndex:
                 "size_on_disk": self.size_on_disk(), "built_at": self.meta["built_at"]}
 
     def _remote_size(self, file_id: str):
-        """A HEAD for the file's size. None when the hub does not say, and then it is fetched."""
+        """The file's size. None when the source does not say, and then it is fetched.
+
+        A local folder knows its own sizes and needs no request at all: asking Drive about a
+        local file's id would be a HEAD to a folder that has never heard of it.
+        """
+        local = getattr(self.reader, "size_of", None)
+        if local is not None:
+            return local(file_id)
         request = urllib.request.Request(f"{HUB_HOST}/uc?export=download&id={file_id}", method="HEAD")
         try:
             with urllib.request.urlopen(request, timeout=self.reader.timeout) as response:
@@ -163,6 +170,7 @@ class HubIndex:
                     excerpts.append(excerpt)
             out.append({"file": meta["name"], "id": file_id, "folder": meta.get("folder", ""),
                         "excerpt": "\n".join(excerpts),
+                        "locator": locator_for(text, hits[0]) if hits else {},
                         "chars": sum(len(e) for e in excerpts)})
         return out
 
