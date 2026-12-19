@@ -4210,8 +4210,12 @@ slint::slint! {
                     x: i * (root.card-w + root.card-gap);
                     y: 0;
                     width: root.card-w;
-                    property <length> body-h: answer.height;
-                    height: min(row-h, Math.max(180px, 50px + body-h + 34px));
+                    // One height for the whole row, and the taller of the two shapes: the
+                    // reference's row reads as a row because every card ends where the others
+                    // do, and an answer is cut at the same line in all of them. A card that
+                    // grew with its own answer made a ragged row and a different cut on each
+                    // card, which is what the four-card frame showed.
+                    height: min(row-h, 420px);
                     border-radius: 12px; background: panel;
                     border-width: 1px; border-color: hairline;
 
