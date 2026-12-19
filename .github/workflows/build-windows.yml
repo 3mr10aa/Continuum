@@ -4480,7 +4480,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: C:\qwen4
-          key: qwen3-4b-q4-k-m-f6f85177
+          key: qwen3-4b-ud-iq3-xxs-f288d074
 
       - name: Local model weights cache - the 0.6B, fetched once, for the tool-choice proof
         if: ${{ always() && inputs.chain }}
@@ -4520,6 +4520,15 @@ jobs:
               cached = 'C:\qwen0\Qwen3-0.6B-Q4_K_M.gguf'
               file = 'Qwen3-0.6B-Q4_K_M.gguf'
               url = 'https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf' }
+            # The 4B quant that fits Amr's 2 GB ceiling. Measured at 1,785 MiB peak on a real
+            # run; 1,674,376,992 bytes on disk, which is the smallest 4B quant in this repo.
+            'qwen3-4b-ud-iq3_xxs' = @{ bytes = 1674376992
+              sha = 'f288d0748fca57526304df6e4648b126f7e900ef48b4adbea4ac553063593306'
+              cached = 'C:\qwen4\Qwen3-4B-UD-IQ3_XXS.gguf'
+              file = 'Qwen3-4B-UD-IQ3_XXS.gguf'
+              url = 'https://huggingface.co/unsloth/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-UD-IQ3_XXS.gguf' }
+            # Over the ceiling, kept only as a labelled comparison arm if the shape of the curve
+            # is ever wanted: 2,497,281,312 bytes on disk, runtime footprint well above 2 GB.
             'qwen3-4b-q4_k_m' = @{ bytes = 2497281312
               sha = 'f6f851777709861056efcdad3af01da38b31223a3ba26e61a4f8bf3a2195813a'
               cached = 'C:\qwen4\Qwen3-4B-Q4_K_M.gguf'
