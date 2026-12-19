@@ -3101,6 +3101,12 @@ jobs:
           Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir, 'OrdinalIgnoreCase') } | Stop-Process -Force -ErrorAction SilentlyContinue
           Remove-Item Env:PROTO_SESSION -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 2
+          # The updater's own exit code is the answer this step asked for - 10 means an update was
+          # found and downloaded - and it must not become this step's verdict. Every assertion
+          # above has already passed or thrown. Without this line the wrapper handed the child's
+          # 10 to the runner as the step's exit code: the proof printed green, line for line, and
+          # the step was red above it, which is a red that says nothing about the build.
+          exit 0
 
       - name: A cut install is not believed, one updater runs at a time, and a failed apply reopens the app
         # The three ways an update can leave a person with nothing, each proved rather than argued:
@@ -3189,6 +3195,10 @@ jobs:
           # Leave the folder ready for the update-path step: the old version installed, and the
           # downloaded update still on disk for that step's -Apply to reuse.
           Start-Sleep -Seconds 2
+          # The failure-path runs above are supposed to come back non-zero - that is the answer
+          # this step asked for - and the last of them must not become the step's own exit code.
+          # Every assertion has already passed or thrown.
+          exit 0
 
       - name: Prove the update path - install the previous release, let it update itself
         if: ${{ github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.prove_update) }}
@@ -3785,6 +3795,8 @@ jobs:
           Write-Host "stock upgrade: the build on his machine installed this one by itself and the window came back"
           "stock upgrade: $prevVersion -> $env:CONTINUUM_VERSION by itself, with its own updater and no state file planted, window back up" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir, 'OrdinalIgnoreCase') } | Stop-Process -Force -ErrorAction SilentlyContinue
+          # The stock launcher's own exit code is not this step's verdict; the assertions above are.
+          exit 0
 
       - name: Upload the installer and the feed
         if: always()
