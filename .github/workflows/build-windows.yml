@@ -4553,6 +4553,34 @@ jobs:
           $got = (Get-FileHash $cached -Algorithm SHA256).Hash.ToLower()
           if ($got -ne $sha) { throw "the weights for $choice_model hash to $got, and the manifest pins $sha" }
           Copy-Item $cached $weights -Force
+          # The footprint at the context the app would run, not at the arms harness's 4096. The
+          # ceiling is about the machine Amr uses, which is Windows, so the number that decides it
+          # has to be measured here at the context the engine starts its own server with. One
+          # question, then the peak; nothing about this can fail the step.
+          try {
+            $ctxPort = 51789
+            $ctxLog  = Join-Path $env:RUNNER_TEMP 'footprint-2048.log'
+            $ctxArgs = @('-m', $weights, '-c', '2048', '-a', '127.0.0.1', '--port', "$ctxPort", '--jinja',
+                         '--chat-template-kwargs', '{"enable_thinking": false}')
+            $ctxProc = Start-Process -FilePath $server -ArgumentList $ctxArgs -PassThru -WindowStyle Hidden -RedirectStandardOutput $ctxLog -RedirectStandardError ($ctxLog + '.err')
+            $up = $false
+            $ctxDeadline = (Get-Date).AddSeconds(300)
+            while ((Get-Date) -lt $ctxDeadline -and -not $ctxProc.HasExited) {
+              try { $null = Invoke-WebRequest -Uri "http://127.0.0.1:$ctxPort/health" -UseBasicParsing -TimeoutSec 3; $up = $true; break } catch { Start-Sleep -Seconds 2 }
+            }
+            if ($up) {
+              $ask = @{ model = 'footprint'; messages = @(@{ role = 'user'; content = 'ما هي عاصمة مصر؟ اكتب سطر واحد.' }); temperature = 0.7; max_tokens = 64; chat_template_kwargs = @{ enable_thinking = $false } } | ConvertTo-Json -Depth 6 -Compress
+              $null = Invoke-WebRequest -Uri "http://127.0.0.1:$ctxPort/v1/chat/completions" -Method Post -ContentType 'application/json' -Body $ask -UseBasicParsing -TimeoutSec 600
+              $ctxProc.Refresh()
+              $ctxPeak = [math]::Round($ctxProc.PeakWorkingSet64 / 1MB, 0)
+              $ctxLine = ("footprint at the app's context: peak working set {0} MiB on {1} at -c 2048" -f $ctxPeak, $pick.file)
+              Write-Host $ctxLine
+              $ctxLine | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            } else {
+              Write-Host "footprint at the app's context: not measured - the server never answered /health"
+            }
+            if (-not $ctxProc.HasExited) { Stop-Process -Id $ctxProc.Id -Force -ErrorAction SilentlyContinue }
+          } catch { Write-Host ("footprint at the app's context: not measured - " + $_.Exception.Message) }
           $server = Join-Path $app 'llama\b13269\llama-server.exe'
           if (-not (Test-Path $server)) { throw 'TOOLCHOICE FAILED at the runtime link: the payload carries no llama-server.exe' }
           $env:CONTINUUM_DATA_DIR             = $data
