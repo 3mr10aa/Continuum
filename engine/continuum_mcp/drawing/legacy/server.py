@@ -851,12 +851,14 @@ def tool_run_log(arguments):
 TOOLS = [
     {
         "name": "dwg.inspect",
-        "description": "Read a DWG through Revit and report every layer with its curve count, "
-                       "curve classes and the element type the mapping table gives it. This is a "
-                       "write: it queues <base>/job.txt, creates runs/<run_id>/ holding the run "
-                       "log and the manifest, and the Revit add-in writes the dump JSON at "
-                       "dump_path. No element is created in any model. Run this before "
-                       "model.build so refusals are known before any element exists.",
+        "description": "Open a drawing and report what is in it: every layer with its curve "
+                       "count, the curve classes, and the element type the mapping table gives "
+                       "it. It is a read: nothing of the person's is changed, and the only file "
+                       "it writes is its own run record under runs/<run_id>/. In this build it "
+                       "reads through the Revit add-in, so it needs Revit running with the "
+                       "add-in installed; a drawing it cannot read comes back as a named "
+                       "refusal, never as an empty success. Run it before model.build so "
+                       "refusals are known before any element exists.",
         "inputSchema": {
             "type": "object",
             "properties": {

@@ -37,7 +37,7 @@ LEGACY_DIR = Path(__file__).resolve().parent / "legacy"
 # dwg.inspect's text, "It writes" in model.build's, and so on. A tool not in this
 # table fails the drift test rather than defaulting to read.
 DRAWING_TOOLS = {
-    "dwg.inspect": "mutate",
+    "dwg.inspect": "read",
     "model.build": "mutate",
     "rebar.generate": "mutate",
     "drawing.export": "mutate",
