@@ -11389,6 +11389,18 @@ fn ask_engine_with(message: &str, chosen: Option<&serde_json::Value>, files: &[A
                     }
                 }
             }
+            "notice" => {
+                // The engine says when it moved to another model, and until now the screen
+                // dropped every one of those frames: four fallbacks in a row in the log read
+                // as four ordinary answers. One line, under the reply, naming what took over.
+                let from = frame.get("fell_back_from").and_then(|x| x.as_str()).unwrap_or("");
+                let to = frame.get("fell_back_to").and_then(|x| x.as_str()).unwrap_or("");
+                if !from.is_empty() && !to.is_empty() {
+                    let line = trf(format!("الموديل {from} مردّش، فاتحوّل لـ {to}."),
+                                   format!("{from} did not answer, so it switched to {to}."));
+                    aside = if aside.is_empty() { line } else { format!("{aside} · {line}") };
+                }
+            }
             "image_intent" => {
                 let prompt = frame.get("prompt").and_then(|x| x.as_str()).unwrap_or("").to_string();
                 if let Some(say) = status {
