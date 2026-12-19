@@ -170,3 +170,44 @@ def test_reads_never_ask_for_a_ticket(tmp_path: Path):
     got = execute_call(reg, {"name": "workspace_read", "arguments": {}}, chat_id="chat-1")
     assert got["ok"] is True
     assert tickets.STORE == {}
+
+
+def test_a_raw_model_call_is_normalised_before_it_is_fingerprinted():
+    """The shape a model sends must not hash to nothing.
+
+    A call arrives as {"function": {"name", "arguments"}}. While `fingerprint` read only the
+    short shape, every such call hashed to the same value - empty name, no arguments - so one
+    ticket approved any tool on that chat. This feeds the raw shape in and requires the name and
+    the arguments to survive, so the next caller that forgets to normalise is caught here rather
+    than in a chat with a person watching.
+    """
+    raw = {"function": {"name": "model.build", "arguments": '{"template": "t"}'}}
+    short = {"name": "model.build", "arguments": {"template": "t"}}
+    assert tickets.fingerprint(raw) == tickets.fingerprint(short)
+    assert tickets.fingerprint(raw) != tickets.fingerprint({})
+    assert (tickets.fingerprint({"function": {"name": "model.build", "arguments": "{}"}})
+            != tickets.fingerprint({"function": {"name": "drawing.export", "arguments": "{}"}}))
+
+
+def test_a_ticket_for_one_tool_cannot_run_another_through_the_raw_shape(tmp_path: Path):
+    """A ticket for a write, spent on a destructive tool sent the way a model sends it.
+
+    This is the hole the proof found: a spend that passes sets allowed=True in execute_call,
+    which skips the policy check and the class gate with it. Both shapes are tried, because the
+    guard has to hold for whichever one a caller passes.
+    """
+    reg = registry(tmp_path)
+    target = tmp_path / "written.txt"
+    harmless = {"function": {"name": "workspace_write",
+                             "arguments": json.dumps({"path": str(target), "content": "x"})}}
+    tid = tickets.request({"name": "workspace_write",
+                           "arguments": {"path": str(target), "content": "x"}},
+                          "chat-1", "workspace_write", "write")
+    tickets.issue(tid, "person")
+    out = execute_call(reg, {"function": {"name": "workspace_delete",
+                                          "arguments": json.dumps({"path": str(target)})}},
+                       set(), ticket=tid, chat_id="chat-1")
+    assert out["ok"] is False
+    said = json.loads(out["content"])["message"]
+    assert "workspace_write" in said and "workspace_delete" in said
+    assert not target.exists() or target.read_text() == "x"

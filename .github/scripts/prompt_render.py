@@ -72,8 +72,14 @@ def main():
     parser.add_argument("--drawing", required=True)
     parser.add_argument("--log", default="", help="where to keep the server's own output")
     parser.add_argument("--thinking", choices=("on", "off"), default="off")
-    parser.add_argument("--plain-repeats", type=int, default=2)
-    parser.add_argument("--matrix", action="store_true",
+    parser.add_argument("--plain-repeats", type=int, default=6)
+    parser.add_argument("--matrix", "--arms", action="store_true", dest="matrix",
+                        help="four arms that separate the schemas from the template's preamble")
+    parser.add_argument("--out", default="", help="where to write the arms' answers")
+    parser.add_argument("--temperature", type=float, default=0.7,
+                        help="the same for every arm; zero makes repeats copies of each other")
+    parser.add_argument("--max-tokens", type=int, default=64)
+    parser.add_argument("--unused", action="store_true",
                         help="the plain question twice with the tools block and twice without it")
     args = parser.parse_args()
 
@@ -119,28 +125,75 @@ def main():
             print(f"render: {door} answered {status}: {str(body)[:200]!r}")
 
         if args.matrix:
-            # Two arms, one difference: the tools block. Same model, same weights, same system
-            # message, same question, same sampling. If the foreign word appears only with the
-            # tools block, the block is what breaks the answer; if it appears in both, the
-            # tokenizer is doing it and the tools block is innocent.
-            for label, with_tools in (("plain with tools", True), ("plain without tools", False)):
+            # Four arms, and one variable per arm boundary. The point is that "the tools block"
+            # is not one thing: when the tools parameter is sent, the chat template writes its
+            # own function-calling preamble around the schemas - about four thousand characters
+            # of instruction that the request never contained. So schemas and preamble are
+            # separated here by sending each as plain text in the system message, with no tools
+            # parameter at all:
+            #
+            #   tools parameter   the template's preamble and the schemas, as the app sends them
+            #   schemas as text   the schemas only, no preamble
+            #   preamble as text  the preamble only, no schemas
+            #   nothing           the system message and the question, as the control
+            #
+            # Every arm: same model, weights, system message, question, max_tokens, temperature
+            # and seed sequence. Repeats are independent draws - temperature is not zero and the
+            # seed changes per repeat, because two greedy repeats are one observation twice.
+            schema_lines = [json.dumps(spec, ensure_ascii=False) for spec in tools]
+            schemas_text = "<tools>\n" + "\n".join(schema_lines) + "\n</tools>"
+            preamble_text = (
+                "# Tools\n\nYou may call one or more functions to assist with the user query.\n\n"
+                "You are provided with function signatures within <tools></tools> XML tags.\n\n"
+                "For each function call, return a json object with function name and arguments "
+                "within <tool_call></tool_call> XML tags:\n<tool_call>\n"
+                '{"name": <function-name>, "arguments": <args-json-object>}\n</tool_call>')
+            arms = [
+                ("tools parameter", SYSTEM, tools),
+                ("schemas as text", SYSTEM + "\n\n" + schemas_text, None),
+                ("preamble as text", SYSTEM + "\n\n" + preamble_text, None),
+                ("nothing", SYSTEM, None),
+            ]
+            report = [f"model {args.model}, weights {os.path.basename(args.model)}, "
+                      f"max_tokens {args.max_tokens}, temperature {args.temperature}, "
+                      f"{args.plain_repeats} independent draws per arm (seed = repeat index), "
+                      f"question: {PLAIN}"]
+            print(report[0])
+            for label, system_text, tool_specs in arms:
+                contaminated = 0
                 for repeat in range(args.plain_repeats):
                     payload = {"model": "render",
-                               "messages": [{"role": "system", "content": SYSTEM},
+                               "messages": [{"role": "system", "content": system_text},
                                             {"role": "user", "content": PLAIN}],
-                               "temperature": 0, "max_tokens": 64,
+                               "temperature": args.temperature,
+                               "seed": repeat + 1,
+                               "max_tokens": args.max_tokens,
                                "chat_template_kwargs": {"enable_thinking": args.thinking == "on"}}
-                    if with_tools:
-                        payload["tools"] = tools
+                    if tool_specs:
+                        payload["tools"] = tool_specs
                         payload["tool_choice"] = "auto"
                     again = post(base + "/v1/chat/completions", payload)
                     said = ((again.get("choices") or [{}])[0] or {}).get("message") or {}
-                    print(f"render: {label}, run {repeat + 1}: {json.dumps(said, ensure_ascii=False)[:300]}")
+                    text = str(said.get("content") or "")
+                    bad = [ch for ch in text if ("a" <= ch.lower() <= "z")]
+                    if bad:
+                        contaminated += 1
+                    line = (f"arm [{label}] repeat {repeat + 1} seed {repeat + 1}: "
+                            f"{'CONTAMINATED' if bad else 'clean'} :: {text[:200]}")
+                    print("render: " + line)
+                    report.append(line)
+                summary = f"arm [{label}]: {contaminated} of {args.plain_repeats} contaminated"
+                print("render: " + summary)
+                report.append(summary)
+            if args.out:
+                with open(args.out, "w", encoding="utf-8") as handle:
+                    handle.write("\n".join(report) + "\n")
+                print(f"render: the arms written to {args.out}")
         else:
             prompt = f"افتح الملف {args.drawing} وقولي فيه إيه."
             body = {"model": "render", "messages": [{"role": "system", "content": SYSTEM},
                                                     {"role": "user", "content": prompt}],
-                    "tools": tools, "tool_choice": "auto", "temperature": 0, "max_tokens": 256,
+                    "tools": tools, "tool_choice": "auto", "temperature": 0, "max_tokens": args.max_tokens,
                     "chat_template_kwargs": {"enable_thinking": args.thinking == "on"}}
             answer = post(base + "/v1/chat/completions", body)
             message = ((answer.get("choices") or [{}])[0] or {}).get("message") or {}
@@ -182,6 +235,12 @@ def main():
         for line in text.splitlines():
             print("    " + line)
         print("render: --- end of prompt ---")
+    if prompts and args.out:
+        with open(args.out, "a", encoding="utf-8") as handle:
+            handle.write("\n\n== the prompts the server built, in request order ==\n")
+            for number, text in enumerate(prompts, 1):
+                handle.write(f"\n--- request {number} ({len(text)} characters) ---\n{text}\n")
+        print(f"render: the prompts appended to {args.out}")
     if prompts:
         return 0
 

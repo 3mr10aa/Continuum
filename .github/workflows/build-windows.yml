@@ -4579,7 +4579,13 @@ jobs:
           if ("${{ inputs.prompt_dump }}" -eq 'true' -or "${{ inputs.prompt_matrix }}" -eq 'true') {
             $renderThinking = if ("${{ inputs.toolchoice_thinking }}" -eq 'true') { 'on' } else { 'off' }
             $renderArgs = @()
-            if ("${{ inputs.prompt_matrix }}" -eq 'true') { $renderArgs += @('--matrix') }
+            if ("${{ inputs.prompt_matrix }}" -eq 'true') {
+              # Six independent draws per arm, temperature above zero and a seed per repeat:
+              # two greedy repeats at temperature 0 are one observation, not two. The answers
+              # are written to a file that is uploaded, so the evidence can be opened by
+              # somebody who is not holding a token for this repository's logs.
+              $renderArgs += @('--matrix', '--plain-repeats', '6', '--out', (Join-Path $env:RUNNER_TEMP 'prompt-arms.txt'))
+            }
             & $py .github/scripts/prompt_render.py --binary $server --model $weights --tools $tools --drawing $drawing --log (Join-Path $env:RUNNER_TEMP 'render-server.log') --thinking $renderThinking @renderArgs
             if ($LASTEXITCODE -ne 0) { Write-Host 'render: the prompt dump did not finish; the tool-choice verdict stands on its own lines above.' }
           }
@@ -4598,6 +4604,16 @@ jobs:
           Get-Process llama-server -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           if ($chain -ne 0) { throw "TOOLCHOICE FAILED at the engine chain: the model chose the tool, and the engine route named above did not carry it." }
           "tool choice: the real 0.6B called dwg.inspect on the drawing and nothing on the plain question, and the same choice carried through /v1/chat" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: The arms' answers, as a file somebody can open
+        # The evidence for the prompt experiment: every arm's answers and the rendered prompt
+        # for each request, uploaded rather than left in a log nobody without a token can read.
+        if: ${{ always() && inputs.prompt_matrix }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: prompt-arms
+          path: ${{ runner.temp }}/prompt-arms.txt
+          if-no-files-found: warn
 
       - name: Upload the installer and the feed
         if: always()

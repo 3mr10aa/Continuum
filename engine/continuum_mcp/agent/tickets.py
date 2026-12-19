@@ -32,9 +32,23 @@ STORE: dict[str, dict] = {}
 
 
 def fingerprint(call: dict) -> str:
-    """What makes this call this call: the tool's name and its arguments, canonicalised."""
-    name = str((call or {}).get("name") or "")
-    args = (call or {}).get("arguments")
+    """What makes this call this call: the tool's name and its arguments, canonicalised.
+
+    Both shapes a call arrives in are read here, not only the short one. A model's tool call is
+    {"function": {"name", "arguments"}}, and reading only the short shape gave every such call
+    the same fingerprint - empty name, no arguments - so one ticket approved any tool with any
+    arguments on that chat. `execute_call` now hands this function the normalised call, and this
+    is the second half of the same fix: a caller that passes the raw shape anyway gets the name
+    and arguments it meant, rather than a hash of nothing.
+    """
+    call = call or {}
+    inner = call.get("function") if isinstance(call.get("function"), dict) else None
+    if inner:
+        name = str(inner.get("name") or "")
+        args = inner.get("arguments")
+    else:
+        name = str(call.get("name") or "")
+        args = call.get("arguments")
     if isinstance(args, str):
         try:
             args = json.loads(args)
