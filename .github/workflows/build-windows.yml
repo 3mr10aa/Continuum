@@ -1426,7 +1426,7 @@ jobs:
           # uses. A check that cannot fail is not a check.
           python .github/scripts/about_shot.py --self-test
           if ($LASTEXITCODE -ne 0) { throw "the About check's own self-test failed, so its tick would mean nothing (exit $LASTEXITCODE)" }
-          "about: the control check tells three controls from one, proved on two drawn pictures" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          "about: the control check tells three controls from one, proved on drawn pictures, and refuses a bordered box with nothing inside it" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           $started = Get-Date
           $code = 0
           try {

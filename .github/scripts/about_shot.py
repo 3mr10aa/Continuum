@@ -4,17 +4,19 @@ PROTO_SCREEN=8 opens the page. The app's own window is found by pid and drawn wi
 PrintWindow, the same way core_shot.py does it, so a 16x16 helper window cannot pass as the
 page and a black window cannot pass as a frame.
 
-Then the picture is read in four places, because the page was called cheap for missing
-exactly these four things and a frame that only asserts an image exists proves nothing:
+Then the picture is read in five places, because the page was called cheap for missing
+exactly these things and a frame that only asserts an image exists proves nothing:
 
-  the name      the line under the avatar circle
-  the school    the line under the name
-  the motto     the two lines under that, in Arabic and in English
-  a control     the row of three controls at the bottom of the card
+  the mark          the logo above the wordmark
+  the name          the wordmark under it
+  the motto         the line under the name
+  the destinations  the four buttons in the left panel of the block
+  the family data   the version, the platform, the build date and the licence, in the right
 
-What this proves is that something is drawn in each of those places and that the card has
-the shape it should. It does not prove the glyphs spell those words - no OCR runs here - and
-the report says so rather than letting the tick imply more than it checked.
+What this proves is that something is drawn in each of those places, that the block sits where
+the page's own column arithmetic puts it, and that the destinations are four separate controls.
+It does not prove the glyphs spell those words - no OCR runs here - and the report says so
+rather than letting the tick imply more than it checked.
 """
 import ctypes
 import os
@@ -200,25 +202,42 @@ def find_card(image):
                     return lines_here[i], lines_here[j]
         return None
     vertical = pair(row_lines, 120, 420)
-    horizontal = pair(col_lines, 200, 520)
-    if not vertical or not horizontal:
-        raise Failure(f"no rectangle of the card's size was found: border lines rows {row_lines}, "
-                      f"columns {col_lines}")
-    card_top, card_bottom = vertical
-    card_left, card_right = horizontal
+    if not vertical:
+        raise Failure(f"no rectangle of the card's height was found: border lines rows {row_lines}")
+    # The sides come from the content column, not from the first pair that happens to fit the
+    # width. The column is the page minus the rail and its own 24px insets - the same arithmetic
+    # the centring number below uses - so the window's own edge (x=8) and the rail's border
+    # (x=1416) cannot be read as the card's sides. The layout now carries two bordered panels
+    # side by side, so the block is their union: the outermost border lines inside the column.
+    # The first version took the first pair that fitted the width, paired the window's edge with
+    # the left panel's edge, and then found no ink inside a box that sat in the page's own margin:
+    # a page drawn in full was reported blank, and the picture that was kept shows it drawn.
+    column_left, column_right = 24, w - 200
+    inside_column = [x for x in col_lines if column_left <= x < column_right]
+    if len(inside_column) < 2:
+        raise Failure(f"no bordered block was found inside the content column: border lines columns {col_lines}")
+    card_left, card_right = inside_column[0], inside_column[-1]
+    if card_right - card_left < 200:
+        raise Failure(f"the block found is {card_right - card_left}px wide, which is not a card")
     # And the inside must differ from the outside: a rectangle drawn around the page's own
-    # backdrop is not a card.
-    box = (card_left, card_top, card_right - card_left, card_bottom - card_top)
-    inside = ink(image, (card_left + 4, card_top + 4, card_right - 4, card_bottom - 4))
-    print("card box: (%d, %d, %d, %d)  ink inside: %.3f"
-          % (card_left, card_top, card_right - card_left, card_bottom - card_top, inside))
-    if card_right - card_left < 200 or card_bottom - card_top < 120:
-        raise Failure(f"the rectangle found is {card_right - card_left}x{card_bottom - card_top}, "
-                      "which is not a card")
+    # backdrop is not a card. The height pair is the first one that both fits the card's height
+    # and carries something, rather than the first one that fits the height alone.
+    box = None
+    for card_top, card_bottom in [(a, b) for a in row_lines for b in row_lines
+                                  if b - a >= 120 and b - a <= 420]:
+        inside = ink(image, (card_left + 4, card_top + 4, card_right - 4, card_bottom - 4))
+        print("card box: (%d, %d, %d, %d)  ink inside: %.3f"
+              % (card_left, card_top, card_right - card_left, card_bottom - card_top, inside))
+        if inside >= 0.01:
+            box = (card_left, card_top, card_right - card_left, card_bottom - card_top)
+            break
+    if box is None:
+        raise Failure(f"a bordered block was found at columns {card_left}..{card_right} and nothing "
+                      "inside it carried ink: the page is blank where the card must be")
     return box
 
 
-def control_runs(image, box):
+def control_runs(image, box, min_width=0):
     """How many separate controls the row carries, counted by the gaps between them.
 
     Counting runs of ink does not work: a label inside one wide button produces several runs,
@@ -227,6 +246,11 @@ def control_runs(image, box):
     the modal colour somewhere, so the row reads as one run. What a row of controls actually
     has is columns that are uniform from top to bottom: the card showing between the buttons.
     So the count is the number of runs of non-uniform columns.
+
+    min_width drops runs narrower than that. A destination is a button a hundred pixels wide,
+    and the strokes of a label are a few: with the count taken over the whole page, a band of
+    label text and rail rows produced thirteen "controls" and the assertion of four could not
+    fail. The call below asks for four runs that are each wide enough to be a control.
     """
     region = image.crop(box)
     if region.mode != "RGB":
@@ -236,16 +260,23 @@ def control_runs(image, box):
         column = [region.getpixel((x, y)) for y in range(region.height)]
         uniform = all(abs(sum(a) - sum(b)) <= 3 for a, b in zip(column, column[1:]))
         filled.append(not uniform)
-    runs = 0
+    widths = []
     gap = 0
+    current = 0
     for has_stuff in filled:
         if has_stuff:
-            if gap >= 2 or runs == 0:
-                runs += 1
+            # A run begins after a gap of two uniform columns, or at the start of the band;
+            # anything closer than that is the same control carrying on.
+            if current == 0 and (gap >= 2 or not widths):
+                widths.append(0)
+            if widths:
+                widths[-1] += 1
+            current += 1
             gap = 0
         else:
+            current = 0
             gap += 1
-    return runs
+    return sum(1 for wide in widths if wide >= min_width)
 
 
 def self_test():
@@ -298,6 +329,10 @@ def self_test():
     draw = ImageDraw.Draw(grad, "RGBA")
     draw.rounded_rectangle([220, 150, 580, 400], radius=16, fill=(12, 16, 22, 168),
                            outline=(255, 255, 255, 31))
+    # And something inside it, the way the page draws a label and its data: a card that carries
+    # nothing is refused by the detector, and that refusal is proved separately below.
+    for i in range(4):
+        draw.rectangle([250, 190 + i * 26, 370 - i * 10, 198 + i * 26], fill=(226, 232, 240, 255))
     found = find_card(grad)
     print("self-test: a translucent card on a gradient found at", found)
     if abs((found[0] + found[2] / 2) - 400) > 6 or abs((found[1] + found[3] / 2) - 275) > 6:
@@ -314,7 +349,21 @@ def self_test():
         print(f"self-test FAILED: the card is at x 220 width 361 and was found at "
               f"x {found[0]} width {found[2]}", file=sys.stderr)
         return 1
-    print("self-test passed: the check tells three controls from one, ink from nothing, and finds the card beside a rail")
+    # The shape of the failure this run found: a bordered box whose inside carries nothing. The
+    # box was the page's own margin, every region measured inside it was empty, and a page drawn
+    # in full was reported blank - the picture that was kept showed it drawn. A box with nothing
+    # inside it must be refused, so that the empty regions are never the thing that is measured.
+    bare = Image.new("RGB", (800, 500), (10, 12, 16))
+    ImageDraw.Draw(bare).rectangle([220, 150, 580, 400], outline=(255, 255, 255))
+    try:
+        find_card(bare)
+    except Failure:
+        print("self-test: a bordered box with nothing inside is refused")
+    else:
+        print("self-test FAILED: a bordered box with nothing inside was accepted as a card",
+              file=sys.stderr)
+        return 1
+    print("self-test passed: the check tells three controls from one, ink from nothing, finds the card beside a rail, and refuses a box with nothing in it")
     return 0
 
 
@@ -370,9 +419,12 @@ def main():
         # The page is composed now: the mark, the name and the family line are the block above
         # the card, and the card carries the motto and the four destinations. The regions moved
         # with the page, and the card's own box is still what proves the centring.
+        # The block is two panels: the destinations on the left and the family data on the right.
+        # Both must carry ink, and both are read from the block's own box rather than from a
+        # guessed position, so a panel that stopped drawing is a failure here.
         regions = {
-            "the motto":    (cx + int(cw * 0.10), cy + int(ch * 0.12), cx + int(cw * 0.90), cy + int(ch * 0.42)),
-            "the controls": (cx + int(cw * 0.04), cy + int(ch * 0.55), cx + int(cw * 0.96), cy + int(ch * 0.92)),
+            "the destinations": (cx + int(cw * 0.02), cy + int(ch * 0.10), cx + int(cw * 0.48), cy + int(ch * 0.95)),
+            "the family data":  (cx + int(cw * 0.52), cy + int(ch * 0.10), cx + int(cw * 0.98), cy + int(ch * 0.95)),
         }
         found = {}
         for name, box in regions.items():
@@ -389,7 +441,7 @@ def main():
         above = {
             "the mark":  (cx + cw // 2 - 40, cy - 210, cx + cw // 2 + 40, cy - 130),
             "the name":  (cx + int(cw * 0.18), cy - 118, cx + int(cw * 0.82), cy - 92),
-            "the family line": (cx + int(cw * 0.18), cy - 88, cx + int(cw * 0.82), cy - 64),
+            "the motto": (cx + int(cw * 0.18), cy - 88, cx + int(cw * 0.82), cy - 64),
         }
         for name, box in above.items():
             value = ink(window, box)
@@ -403,10 +455,13 @@ def main():
         # controls instead of assuming where that row sits. The assertion is still four: three
         # means the row lost a destination, and a band of label text does not produce four runs
         # of its own because the gaps between controls are what the count is made of.
+        # The scan is the destinations panel inside the block, not the whole page: a band across
+        # the page also crosses the rail, whose rows read as runs of their own, so a page with one
+        # destination could have counted four.
         best_runs, best_band = 0, None
-        for top in range(int(h * 0.20), int(h * 0.95) - 40, 6):
-            band = (int(w * 0.18), top, int(w * 0.86), top + 40)
-            here = control_runs(window, band)
+        for top in range(cy, cy + ch - 40, 4):
+            band = (cx, top, cx + int(cw * 0.48), top + 40)
+            here = control_runs(window, band, min_width=40)
             if here > best_runs:
                 best_runs, best_band = here, band
         print("separate controls in the busiest band:", best_runs, "at", best_band)
