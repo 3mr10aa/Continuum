@@ -64,6 +64,52 @@ def post(url, payload, timeout=600):
         return {"error": f"{type(error).__name__}: {error}"}
 
 
+def peak_rss_mib(pid):
+    """The high-water mark of this child's working set, in MiB, or None if it cannot be read.
+
+    The ceiling a model has to fit is about memory, not about bytes on disk, so the number that
+    decides it is read from the process that answered rather than inferred from a file size.
+    Windows: PeakWorkingSetSize from GetProcessMemoryInfo. Linux: VmHWM from /proc.
+    """
+    try:
+        if os.name == "nt":
+            import ctypes
+            from ctypes import wintypes
+
+            class Counters(ctypes.Structure):
+                _fields_ = [("cb", wintypes.DWORD),
+                            ("PageFaultCount", wintypes.DWORD),
+                            ("PeakWorkingSetSize", ctypes.c_size_t),
+                            ("WorkingSetSize", ctypes.c_size_t),
+                            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                            ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                            ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                            ("PagefileUsage", ctypes.c_size_t),
+                            ("PeakPagefileUsage", ctypes.c_size_t)]
+
+            counters = Counters()
+            counters.cb = ctypes.sizeof(Counters)
+            kernel32 = ctypes.windll.kernel32
+            psapi = ctypes.windll.psapi
+            handle = kernel32.OpenProcess(0x1000 | 0x0400, False, int(pid))
+            if not handle:
+                return None
+            try:
+                if not psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
+                    return None
+            finally:
+                kernel32.CloseHandle(handle)
+            return round(counters.PeakWorkingSetSize / (1 << 20))
+        with open("/proc/%d/status" % int(pid), "r", encoding="utf-8") as status:
+            for line in status:
+                if line.startswith("VmHWM:"):
+                    return round(int(line.split()[1]) / 1024)
+    except Exception:
+        return None
+    return None
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", required=True, help="the payload's llama-server")
@@ -322,12 +368,27 @@ def main():
                 said = ((again.get("choices") or [{}])[0] or {}).get("message") or {}
                 print(f"render: plain case {i + 1} answered: {json.dumps(said, ensure_ascii=False)[:300]}")
     finally:
+        # Read before the process goes away: the peak is gone with it.
+        peak = peak_rss_mib(process.pid)
         try:
             process.terminate()
             process.wait(timeout=30)
         except Exception:
             pass
         handle.close()
+
+    # The footprint, printed with the file it belongs to and written into the artifact, so the
+    # number that decides the ceiling travels with the run that measured it.
+    if peak is None:
+        print("footprint: not measured on %s - the peak working set could not be read"
+              % os.path.basename(args.model))
+    else:
+        line = ("footprint: peak working set %d MiB on %s"
+                % (peak, os.path.basename(args.model)))
+        print(line)
+        if args.out:
+            with open(args.out, "a", encoding="utf-8") as handle:
+                handle.write("\n" + line + "\n")
 
     # Every prompt the server built, decoded from its own log record. One per request: the
     # record carries "prompt" as the exact string it handed the model, which is the only place
