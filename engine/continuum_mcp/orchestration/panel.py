@@ -10,6 +10,7 @@ from pathlib import Path
 
 from ..security.redaction import redact_obj
 from .arena import MAX_ARENA_MODELS, MIN_ARENA_MODELS, PanelSizeError
+from ..security.permission import PermissionDenied
 
 @dataclass
 class ModelSpec:
@@ -199,15 +200,25 @@ class Panel:
         if not path.exists():
             raise KeyError(f"No run {run_id!r}.")
         record = json.loads(path.read_text(encoding="utf-8"))
-        if record.get("arena"):
+        arena = record.get("arena")
+        if arena:
             self.runlog.append({"event": "permission_skipped", "scope": scope,
                                 "why": "an arena result is approved without the automation setting",
                                 "run_id": run_id})
         else:
             self.permission.require(scope, chat_id=chat_id)
+            # This method executes an arena result and nothing else. A record with no arena
+            # verdict used to reach `record["arena"]` and raise KeyError - a crash where a
+            # refusal belongs, and one that would have hit the first plain approval. It says
+            # what is missing, in the same shape and to the same log as the other refusals.
+            why = "this run has no arena verdict, and approving executes an arena result"
+            self.runlog.append({"event": "permission_denied", "scope": scope,
+                                "why": why, "run_id": run_id})
+            raise PermissionDenied(
+                f"Run {run_id} cannot be approved: {why}. Run it in the arena first.")
         if record.get("status") != "awaiting_approval":
             raise RuntimeError(f"Run {run_id} is {record.get('status')!r}, not awaiting approval.")
-        best = record["arena"].get("best") or (record["arena"].get("judge") or {}).get("winner")
+        best = arena.get("best") or (arena.get("judge") or {}).get("winner")
         if not best:
             # An arena with no verdict has nothing to execute. Before this, the lookup below
             # raised StopIteration, which read as a crash rather than as "there is no winner".

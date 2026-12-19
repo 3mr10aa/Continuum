@@ -124,6 +124,10 @@ slint::slint! {
         text: string,
         row: int,
         col: int,
+        // The width this cell's column is allowed. Without it a cell has no width constraint,
+        // so it never wraps: the column simply grows to the longest line and a long note runs
+        // leftwards across the table instead of folding inside its own column.
+        w: length,
     }
 
     // A line of prose (kind 0) or a whole table (kind 1). One grid per table is what lets a
@@ -420,11 +424,11 @@ slint::slint! {
         // and wears the Info mark, the one the old rail defined and never showed.
         in-out property <[Tab]> shown-tabs: [
             { screen: 0, ar: "المحادثة", en: "Chat" },
+            { screen: 5, ar: "الساحة", en: "Arena" },
             { screen: 1, ar: "مساحة العمل", en: "Workspace" },
             { screen: 2, ar: "النواة", en: "Core" },
             { screen: 3, ar: "التقارير", en: "Reports" },
             { screen: 4, ar: "المفاتيح", en: "Keys" },
-            { screen: 5, ar: "الساحة", en: "Arena" },
             { screen: 6, ar: "السجل", en: "Log" },
             { screen: 7, ar: "الإعدادات", en: "Settings" },
             { screen: 8, ar: "حول", en: "About" },
@@ -433,11 +437,11 @@ slint::slint! {
         callback rail_filter(string);
         in property <[Tab]> tabs: [
             { screen: 0, ar: "المحادثة", en: "Chat" },
+            { screen: 5, ar: "الساحة", en: "Arena" },
             { screen: 1, ar: "مساحة العمل", en: "Workspace" },
             { screen: 2, ar: "النواة", en: "Core" },
             { screen: 3, ar: "التقارير", en: "Reports" },
             { screen: 4, ar: "المفاتيح", en: "Keys" },
-            { screen: 5, ar: "الساحة", en: "Arena" },
             { screen: 6, ar: "السجل", en: "Log" },
             { screen: 7, ar: "الإعدادات", en: "Settings" },
             { screen: 8, ar: "حول", en: "About" },
@@ -559,6 +563,9 @@ slint::slint! {
         in property <string> arena-head;
         in property <string> judge-state;
         in property <string> judge-head;
+        // What used to sit inside the table's rows: the counts. The reference's table is one
+        // row per answer with one number, so the rest of the story goes below it.
+        in property <string> judge-counts;
         in property <string> judge-reasons;
         in property <string> judge-winner;
         // What the composer asks: "ask the five" is words, "ask 5" is a form.
@@ -624,7 +631,7 @@ slint::slint! {
         // Which half of the list is showing: every provider, or the ones with a stored key.
         // A filter over the same rows, not a second page - same marks, same press.
         in-out property <bool> keys-saved-only;
-        in property <int> keys-saved-count;
+        in property <string> keys-saved-count;
         in-out property <bool> key-pop;
         in property <string> key-pop-name;
         in property <string> key-pop-site;
@@ -1685,6 +1692,7 @@ slint::slint! {
                                     spacing: 8px;
                                     for c in b.cells : Text {
                                         row: c.row; col: c.col;
+                                        width: c.w;
                                         text: c.text; color: root.ink; font-size: 13px;
                                         wrap: word-wrap; vertical-alignment: top;
                                         horizontal-alignment: root.is-rtl ? right : left;
@@ -3455,9 +3463,12 @@ slint::slint! {
             }
             Text {
                 x: root.col-x; y: 42px; width: root.col-w;
+                // The reassurance only. What a card on his own screen does is not the app's to
+                // tell him; that the key is stored in the engine and never comes back is a fact
+                // he cannot see for himself, and it is why a write-only field is safe to use.
                 text: root.lang == "en"
-                    ? "Press a provider to put a key in it. The key is stored in the engine and never comes back to this screen."
-                    : "دوس على المزوّد عشان تحط مفتاحه. المفتاح بيتخزن في المحرّك ومش بيرجع للشاشة تاني.";
+                    ? "The key is stored in the engine and never comes back to this screen."
+                    : "المفتاح بيتخزن في المحرّك ومش بيرجع للشاشة تاني.";
                 color: root.dim; font-size: 11px;
                 horizontal-alignment: root.is-rtl ? right : left;
             }
@@ -3675,7 +3686,10 @@ slint::slint! {
                 // The card. Narrow, because it holds one provider: a name, a link, a field and
                 // three actions. Pressing the dimmed area outside it closes it.
                 Rectangle {
-                    x: (parent.width - 560px) / 2; y: (parent.height - 420px) / 2;
+                    // The card's height is the window's (below), so its y is measured from that
+                    // same height: with a y worked out for a 420 card, the bottom of the card sat
+                    // off the window and the list ended at an edge with no border under it.
+                    x: (parent.width - 560px) / 2; y: (parent.height - self.height) / 2;
                     // 460 elided long model ids at the same point, so two different models read
                     // as one row twice. The card is wide enough for the ids a provider actually
                     // uses.
@@ -3692,9 +3706,12 @@ slint::slint! {
                     property <length> y-master: y-search + 34px;
                     property <length> y-bands: y-master + 24px;
                     property <length> y-list: y-bands + 26px;
-                    // The window's own height, not a number chosen for a screenshot: a list
-                    // that clips is a list where a person cannot see what he is choosing.
-                    height: parent.height - 40px;
+                    // As tall as its content needs, with a floor so a short list is still a
+                    // card, and the window as its ceiling - past that the list scrolls inside,
+                    // which is what keeps a long list from clipping without an empty panel
+                    // under six models.
+                    property <length> list-need: max(60px, (root.key-models.length * 28) * 1px + 8px);
+                    height: min(max(y-list + list-need + 26px, 300px), parent.height - 40px);
                     border-radius: 14px;
                     background: #0e131b;
                     border-width: 1px; border-color: hairline-strong;
@@ -4126,23 +4143,30 @@ slint::slint! {
                         background: #ffffff0f;
                     }
                     Text {
-                        x: 0; y: 8px; width: parent.width - 74px;
+                        x: 0; y: 8px; width: parent.width - 44px;
                         text: row.name; color: #ffffffcc; font-size: 10px;
                         horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                     }
+                    // One number, as his reference draws it. The count of reviews that produced
+                    // it is below the table with the rest of the counts, not in the row.
                     Text {
-                        x: root.is-rtl ? parent.width - 70px : 36px; y: 8px; width: 34px;
-                        text: row.avg; color: root.dim; font-size: 10px; horizontal-alignment: left;
-                    }
-                    Text {
-                        x: root.is-rtl ? parent.width - 32px : 0px; y: 8px; width: 32px;
-                        text: row.got; color: #ffffff59; font-size: 9px; horizontal-alignment: left;
+                        x: root.is-rtl ? parent.width - 42px : 8px; y: 8px; width: 42px;
+                        text: row.avg; color: root.dim; font-size: 10px;
+                        horizontal-alignment: root.is-rtl ? left : right;
                     }
                 }
                 if root.scores.length == 0 : Text {
                     x: 12px; y: table-top; width: parent.width - 24px;
                     text: root.lang == "en" ? "The table fills after the first run." : "الجدول بيتملا بعد أول جولة.";
                     color: #ffffff59; font-size: 10px; horizontal-alignment: root.is-rtl ? right : left;
+                }
+                // The counts, below the table and not in its rows: the reference's silhouette is
+                // a letter and a number per line, and everything else is the panel's footnote.
+                if root.judge-counts != "" : Text {
+                    x: 12px; y: table-top + root.scores.length * table-step + 8px;
+                    width: parent.width - 24px;
+                    text: root.judge-counts; color: #ffffff59; font-size: 9px;
+                    horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                 }
 
                 // The verdict: the only control on this page that executes a model's
@@ -4225,8 +4249,16 @@ slint::slint! {
                     x: i * (root.card-w + root.card-gap);
                     y: 0;
                     width: root.card-w;
-                    property <length> body-h: answer.height;
-                    height: min(row-h, Math.max(180px, 50px + body-h + 34px));
+                    // One height for the whole row, and the taller of the two shapes: the
+                    // reference's row reads as a row because every card ends where the others
+                    // do, and an answer is cut at the same line in all of them. A card that
+                    // grew with its own answer made a ragged row and a different cut on each
+                    // card, which is what the four-card frame showed.
+                    // The row fills the strip between the header and the ask bar, as his
+                    // reference does, with a floor so a short window does not collapse the
+                    // cards into strips. The empty foot under a short answer is then the
+                    // card's own quiet rather than a number anyone picked.
+                    height: max(240px, row-h);
                     border-radius: 12px; background: panel;
                     border-width: 1px; border-color: hairline;
 
@@ -4290,7 +4322,10 @@ slint::slint! {
             // The engine's own answer to the last action: a state chip under the page title,
             // where a person looks first, rather than a line under the cards that the cards
             // themselves clipped. A truncated status is worse than no status.
-            if root.arena-status != "" : Rectangle {
+            // The chip is for the one state a person has to act on: a round waiting for the
+            // approval press. Everything else it used to say is already in the quiet line
+            // beside it - the counts - and his reference's header is that one line.
+            if root.arena-status != "" && root.arena-can-approve : Rectangle {
                 // On the story line with the title and the count, not under it: the bar is one
                 // line in his reference, and a chip below it landed on the control beside it.
                 x: root.col-x + root.col-w - 400px; y: 22px;
@@ -4358,8 +4393,13 @@ slint::slint! {
                     accepted => { root.arena-run(root.arena-draft); }
                 }
                 // The send: a drawn arrow, and pressing it starts the round with what is
-                // in the field. No press on this page is inert any more.
+                // in the field. No press on this page is inert any more - but it is the chat
+                // bar's own behaviour, so like the chat's arrow it appears with the first
+                // character and leaves with the last, and the capsule holds the words and the
+                // microphone only until there is something to send. The one exception is the
+                // permission press, which has to be visible to be pressable.
                 Rectangle {
+                    visible: root.arena-draft != "" || root.arena-need-permission;
                     x: 8px; y: 9px; width: 26px; height: 24px;
                     border-radius: 12px;
                     // The same two states as the chat's controls: a press that shows nothing
@@ -4828,7 +4868,7 @@ fn reload_keys(ui_weak: slint::Weak<AppWindow>) {
             *store = rows;
         }
         let saved = key_store().lock().map(|s| s.iter().filter(|r| r.has_key).count()).unwrap_or(0);
-        ui.set_keys_saved_count(saved as i32);
+        ui.set_keys_saved_count(digits(&format!("{saved}")).into());
         let shown = filter_keys(&ui.get_key_filter().to_lowercase(), ui.get_keys_saved_only());
         ui.set_keys(std::rc::Rc::new(slint::VecModel::from(shown)).into());
         if ui.get_key_sel().is_empty() {
@@ -4902,21 +4942,23 @@ fn refresh_key_models(ui: &AppWindow) {
     ui.set_key_size_axis(axis.into());
     ui.set_key_unknown(
         if unknown > 0 {
-            trf(format!("مش معروف · {unknown}"), format!("not known · {unknown}"))
+            trf(format!("مش معروف · {}", digits(&format!("{unknown}"))), format!("not known · {unknown}"))
         } else {
             trf("مش معروف".to_string(), "not known".to_string())
         }.into());
     ui.set_key_ticked_note(
-        trf(format!("محدَّد {ticked} من {total}"), format!("{ticked} of {total} ticked")).into());
+        trf(format!("محدَّد {} من {}", digits(&format!("{ticked}")), digits(&format!("{total}"))),
+            format!("{ticked} of {total} ticked")).into());
     ui.set_key_all_ticked(total > 0 && ticked == total);
     let all = model_store().lock().map(|s| s.len()).unwrap_or(0);
     ui.set_key_shown_note(
         if all == 0 {
             String::new()
         } else if total == all {
-            trf(format!("بيّن كل الـ {all}"), format!("showing all {all}")).into()
+            trf(format!("بيّن كل الـ {}", digits(&format!("{all}"))), format!("showing all {all}")).into()
         } else {
-            trf(format!("بيّن {total} من {all}"), format!("showing {total} of {all}")).into()
+            trf(format!("بيّن {} من {}", digits(&format!("{total}")), digits(&format!("{all}"))),
+                format!("showing {total} of {all}")).into()
         }.into());
 }
 
@@ -8400,7 +8442,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 let granted = msg.starts_with("المحرّك سجّل") || msg.starts_with("The engine recorded");
                 (msg, granted)
             }, |ui, (msg, granted)| {
-                ui.set_arena_status(msg.into());
+                ui.set_arena_status(page_digits(&msg).into());
                 if granted {
                     ui.set_arena_granted(true);
                 }
@@ -8416,7 +8458,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
             off(ui_weak.clone(), move || approve_run(&id), |ui, (_code, msg)| {
-                ui.set_arena_status(msg.into());
+                ui.set_arena_status(page_digits(&msg).into());
             });
         });
     }
@@ -8533,7 +8575,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         }
                         refresh_key_models(&ui);
                         ui.set_key_models_status(
-                            trf("6 موديل من المزوّد".to_string(), "6 models from the provider".to_string()).into());
+                            trf(format!("{} موديل من المزوّد", digits("6")), "6 models from the provider".to_string()).into());
                         println!("KEYS MODELS seeded");
                     }
                 });
@@ -8593,7 +8635,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 let verdict = if ui.get_arena_can_approve() { "on" } else { "off" };
                 println!("ARENA FIXTURE {path} cards={cards} verdict={verdict} count={}",
                          ui.get_arena_count_text());
-                ui.set_arena_status(line.into());
+                ui.set_arena_status(page_digits(&line).into());
                 // A frame of the round after the swap, which is otherwise a press. Same
                 // fixture, same fill, one step further on.
                 if std::env::var("PROTO_ARENA_VIEW").map(|v| v.trim() == "swap").unwrap_or(false) {
@@ -8654,7 +8696,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         let error = v.as_ref().and_then(|x| x.get("error"))
                             .and_then(|x| x.as_str()).unwrap_or("").to_string();
                         let status = if !models.is_empty() {
-                            trf(format!("{} موديل من المزوّد", models.len()),
+                            trf(format!("{} موديل من المزوّد", digits(&format!("{}", models.len()))),
                                 format!("{} models from the provider", models.len()))
                         } else if error == "no_key" {
                             trf("محتاج مفتاح للمزوّد ده الأول، وبعدها القايمة تتحمّل".to_string(),
@@ -10430,9 +10472,11 @@ fn apply_arena(ui: &AppWindow, run: &serde_json::Value) -> String {
                          digits(&format!("{drawn}")), tr("إجابات", "answers"),
                          digits(&format!("{rounds}")), tr("جولات", "rounds"));
     ui.set_arena_head(counts.clone().into());
-    ui.set_judge_head(format!("{counts}:").into());
+    ui.set_judge_head(format!("{}: {}", tr("عدد الجولات", "rounds"), digits(&format!("{rounds}"))).into());
+    ui.set_judge_counts(counts.clone().into());
     ui.set_judge_state(v.judge_state.into());
-    ui.set_judge_head(v.judge_head.into());
+    // The panel's head is the round count, set above; `v.judge_head` carried the same counts
+    // that now live under the table, and writing it here overwrote the round count with them.
     ui.set_judge_reasons(v.judge_reasons.into());
     ui.set_judge_winner(v.judge_winner.into());
     ui.set_arena_engine(v.engine.into());
@@ -10571,6 +10615,22 @@ fn tokens_of(row: &serde_json::Value) -> i64 {
         .sum()
 }
 
+/// A line the engine wrote, with a leading count in the page's own digits.
+///
+/// The engine writes its numbers in Latin; the page writes them in Arabic-Indic everywhere
+/// else, and a chip reading "8 إجابات" beside a line reading "٨ إجابات" looks like two
+/// different apps. Only a number at the very start is rewritten - the rest of the sentence
+/// is the engine's own and is left exactly as it came. A sentence that does not start with a
+/// number is returned unchanged rather than mangled.
+fn page_digits(line: &str) -> String {
+    let head: String = line.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if head.is_empty() {
+        return line.to_string();
+    }
+    let rest: String = line.chars().skip(head.chars().count()).collect();
+    format!("{}{}", digits(&head), rest)
+}
+
 /// A number as the interface's own digits: Arabic-Indic in Arabic, Latin in English.
 /// The engine's counts are Latin in the record and Arabic on the page, the same way the
 /// rest of the app writes them.
@@ -10583,6 +10643,11 @@ fn digits(s: &str) -> String {
         _ => c,
     }).collect()
 }
+
+/// The width the bubble gives a reply, in the same number the markup uses (`width: 720px`
+/// on the reply's layout). A table is laid out inside it, so this is what its columns have
+/// to share - the one place the two numbers are tied together.
+const TABLE_BUBBLE_W: f32 = 720.0;
 
 /// A reply as the bubble draws it: prose blocks and, for each table, one grid of cells.
 ///
@@ -10600,13 +10665,58 @@ fn rows_of(text: &str) -> slint::ModelRc<Block> {
             }),
             md::Block::Table(rows) => {
                 let cols = rows.first().map(|r| r.len()).unwrap_or(0);
+                // Column widths come from the content, with a ceiling. The ceiling is the
+                // half that was missing: a column as wide as its widest line never wraps, so a
+                // long note grew the column instead of folding inside it. Capped, the cell
+                // wraps, the row takes the height of its tallest wrapped cell, and the table's
+                // height is the sum of its rows.
+                let mut widths = vec![70.0f32; cols];
+                for row in rows.iter() {
+                    for (c, text) in row.iter().enumerate() {
+                        let at = cols - 1 - c;
+                        let est = 12.0 + text.chars().count() as f32 * 6.6;
+                        if est > widths[at] {
+                            widths[at] = est.min(260.0);
+                        }
+                    }
+                }
+                // The row has to fit the bubble. In a right-to-left table the columns are
+                // laid out from the right, so a row wider than its container is not pushed
+                // aside - it is cut at the left edge, which is how the first column lost the
+                // start of every line. The cap above bounds one column; this bounds the row:
+                // if the content wants more than fits, the columns shrink proportionally and
+                // every cell wraps a little more rather than being cut.
+                let gap = 8.0f32;
+                let available = TABLE_BUBBLE_W - gap * (cols.saturating_sub(1)) as f32;
+                let total: f32 = widths.iter().sum();
+                if total > available && total > 0.0 {
+                    let scale = available / total;
+                    for w in widths.iter_mut() {
+                        *w = (*w * scale).max(60.0);
+                    }
+                    let mut sum: f32 = widths.iter().sum();
+                    while sum > available + 0.5 {
+                        let widest = widths
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, w)| **w > 60.0)
+                            .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal))
+                            .map(|(i, _)| i);
+                        let Some(i) = widest else { break };
+                        let take = (sum - available).min(widths[i] - 60.0);
+                        widths[i] -= take;
+                        sum -= take;
+                    }
+                }
                 let mut cells: Vec<Cell> = Vec::new();
                 for (r, row) in rows.iter().enumerate() {
                     for (c, text) in row.iter().enumerate() {
+                        let at = cols - 1 - c;
                         cells.push(Cell {
                             text: text.clone().into(),
                             row: r as i32,
-                            col: (cols - 1 - c) as i32,
+                            col: at as i32,
+                            w: widths[at],
                         });
                     }
                 }
@@ -11151,7 +11261,7 @@ fn start_round(ui_weak: slint::Weak<AppWindow>, run_id: std::sync::Arc<std::sync
             } else {
                 tr("المحرّك رفض الطلب، والسبب تحت في التفاصيل", "The engine refused the request. The reason is below, in the details.").to_string()
             };
-            ui.set_arena_status(line.into());
+            ui.set_arena_status(page_digits(&line).into());
             ui.set_arena_engine(format!("{why} ({code})").into());
             ui.set_arena_can_approve(false);
             return;
@@ -11175,7 +11285,7 @@ fn start_round(ui_weak: slint::Weak<AppWindow>, run_id: std::sync::Arc<std::sync
             ui.set_arena_has_more(drawn.len() > 4);
         }
         round.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        ui.set_arena_status(line.into());
+        ui.set_arena_status(page_digits(&line).into());
     });
 }
 
@@ -13693,4 +13803,48 @@ font-family:'Segoe UI','Noto Sans Arabic',system-ui,sans-serif;font-size:15px;li
     let path = dir.join(format!("continuum-chat-{stamp}.html"));
     std::fs::write(&path, html).map_err(|e| e.to_string())?;
     Ok((path, images, missing.len()))
+}
+
+/// The clipboard round trip, on the only platform that has one.
+///
+/// This does not run on the machine the interface is developed on - `clip` is a Windows API
+/// and the other build returns false by construction. It is here so the Windows build proves
+/// the claim instead of assuming it: the same call the copy mark makes, then a read back
+/// through user32 to see what the clipboard actually holds. NOT RUN on the development
+/// machine, and not to be read as passing until it has run on Windows.
+#[cfg(all(test, windows))]
+mod clipboard_round_trip {
+    use std::ffi::c_void;
+    #[link(name = "user32")]
+    extern "system" {
+        fn OpenClipboard(h: *mut c_void) -> i32;
+        fn GetClipboardData(fmt: u32) -> *mut c_void;
+        fn CloseClipboard() -> i32;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GlobalLock(mem: *mut c_void) -> *mut c_void;
+        fn GlobalUnlock(mem: *mut c_void) -> i32;
+    }
+
+    #[test]
+    fn what_was_copied_is_what_the_clipboard_holds() {
+        let said = "رسالة رقم 12 في المحادثة";
+        assert!(super::clip::copy(said), "the copy itself failed");
+        unsafe {
+            assert!(OpenClipboard(std::ptr::null_mut()) != 0, "the clipboard would not open");
+            let handle = GetClipboardData(13); // CF_UNICODETEXT
+            assert!(!handle.is_null(), "the clipboard holds no unicode text");
+            let start = GlobalLock(handle) as *const u16;
+            assert!(!start.is_null(), "the clipboard's memory would not lock");
+            let mut len = 0usize;
+            while *start.add(len) != 0 {
+                len += 1;
+            }
+            let got = String::from_utf16_lossy(std::slice::from_raw_parts(start, len));
+            GlobalUnlock(handle);
+            CloseClipboard();
+            assert_eq!(got, said, "the clipboard holds something else");
+        }
+    }
 }
