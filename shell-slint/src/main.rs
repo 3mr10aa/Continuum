@@ -685,6 +685,11 @@ slint::slint! {
         in property <bool> local-busy: false;
         callback local_pick(string);
         callback local_cancel();
+        // Whether anything of the engine is on the disk at all, and the two presses of the
+        // delete: the first names what goes, the second is the confirmation.
+        in property <bool> local-on-disk: false;
+        in-out property <bool> local-delete-armed: false;
+        callback local_delete();
         in property <string> local-url;
         callback local_load();
         in property <string> terms-count;
@@ -1256,7 +1261,7 @@ slint::slint! {
                             if (tab.screen == 1) { root.workspace_load(); }
                             if (tab.screen == 3) { root.reports_load(); }
                             if (tab.screen == 6) { root.logs_load(); }
-                            if (tab.screen == 7) { root.settings_load(); root.local_load(); root.terms_add(""); }
+                            if (tab.screen == 7) { root.settings_load(); root.local_load(); root.terms_add(""); root.engine_refresh(); }
                             if (tab.screen == 8) { root.about_load(); }
                         }
                     }
@@ -1469,56 +1474,8 @@ slint::slint! {
             }
             pick-area := TouchArea { clicked => { root.pick-open = !root.pick-open; } }
         }
-        Rectangle {
-            // The engine's state is a Settings concern: it is not drawn on the chat surface
-            // at all. He said it twice, and the long sentence he circled was itself part of
-            // what distracted him from the conversation.
-            visible: false;
-            // The pill hugs its own content: the button and the state word sit next to each
-            // other with one small gap, and the pill is exactly as wide as the two of them.
-            // It used to be a fixed 230 with the word centred in a box twice its size, which
-            // put a hole between a state and the control that acts on it.
-            property <length> pill-w: 50px + engine-label.preferred-width;
-            // And it sits in the same cluster as the model picker, one gap away: in RTL the
-            // picker stays rightmost and this sits to its left; in LTR the other way round.
-            // Both are the same kind of fact - what is running, and what it will answer with.
-            x: root.is-rtl
-                ? root.col-x + root.col-w - 196px - 8px - self.pill-w
-                : root.col-x + 196px + 8px;
-            y: 26px; width: self.pill-w; height: 30px;
-            border-radius: 15px;
-            background: eng-area.has-hover ? fill-hover : transparent;
-            border-width: 1px; border-color: hairline;
-            engine-label := Text {
-                x: root.is-rtl ? 46px : 12px; y: 0; height: parent.height; vertical-alignment: center;
-                width: self.preferred-width;
-                text: root.engine-state-line;
-                color: root.engine-up || root.engine-starting ? root.dim : #e0b36a;
-                font-size: 10.5px; horizontal-alignment: root.is-rtl ? right : left;
-            }
-            Rectangle {
-                x: root.is-rtl ? 6px : parent.width - 40px; y: 5px; width: 34px; height: 20px;
-                border-radius: 10px;
-                // While the engine is starting the face says what is happening and is not pressable:
-                // a button reading «شغل» over a start already in flight reads as a broken button.
-                background: root.engine-starting ? #ffffff14 : (root.engine-up ? #ffffff22 : accent);
-                Text {
-                    x: 0; y: 3px; width: parent.width;
-                    text: root.engine-starting
-                        ? (root.lang == "en" ? "starting…" : "بيبدأ…")
-                        : (root.engine-up ? (root.lang == "en" ? "Stop" : "وقف") : (root.lang == "en" ? "Start" : "شغل"));
-                    color: root.engine-starting ? root.dim : root.ink;
-                    font-size: 9.5px; horizontal-alignment: center;
-                }
-            }
-            // Not pressable while a start is in flight: the control itself is disabled, not only
-            // the outcome of pressing it.
-            eng-area := TouchArea {
-                enabled: !root.engine-starting;
-                mouse-cursor: root.engine-starting ? not-allowed : pointer;
-                clicked => { root.engine_toggle(); }
-            }
-        }
+        // The engine's control is not drawn here: it is a card in Settings, where he asked
+        // for it twice. What used to be a pill at this spot is that card now.
 
         // The transcript scrolls itself. The rows sit in a clipped box and their offset is a
         // property this file owns, so "the newest row is in view" is one subtraction rather
@@ -2110,6 +2067,48 @@ slint::slint! {
                     spacing: 14px;
                     alignment: start;
 
+                    // ---- the engine: whether it is running, and the one control that starts
+                    // or stops it. It lives here, not over the chat: he asked for it off the
+                    // conversation twice, and this is the page a person looks in for it.
+                    Rectangle {
+                        border-radius: 12px; background: panel;
+                        border-width: 1px; border-color: hairline;
+                        VerticalLayout {
+                            padding-left: 12px; padding-right: 12px;
+                            padding-top: 10px; padding-bottom: 10px;
+                            spacing: 6px;
+                            alignment: start;
+                            Text {
+                                text: root.lang == "en" ? "Engine" : "المحرّك"; color: root.ink; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left;
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text {
+                                    text: root.engine-state-line; color: root.dim; font-size: 11px;
+                                    horizontal-alignment: root.is-rtl ? right : left; vertical-alignment: center;
+                                    overflow: elide; horizontal-stretch: 1;
+                                }
+                                Rectangle {
+                                    width: 64px; height: 24px; border-radius: 12px;
+                                    background: root.engine-starting ? #ffffff14 : (root.engine-up ? control : accent);
+                                    border-width: 1px; border-color: hairline-strong;
+                                    Text {
+                                        x: 0; y: 5px; width: parent.width;
+                                        text: root.engine-starting
+                                            ? (root.lang == "en" ? "starting…" : "بيبدأ…")
+                                            : (root.engine-up ? (root.lang == "en" ? "Stop" : "وقف") : (root.lang == "en" ? "Start" : "شغل"));
+                                        color: root.ink; font-size: 10px; horizontal-alignment: center;
+                                    }
+                                    eng-area := TouchArea {
+                                        enabled: !root.engine-starting;
+                                        mouse-cursor: root.engine-starting ? not-allowed : pointer;
+                                        clicked => { root.engine_toggle(); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     // ---- automation: the state the engine recorded, and the one control
                     // that takes authority away. The revoke button and both notes live
                     // inside the panel, so a note that wraps to two lines makes the card
@@ -2390,6 +2389,24 @@ slint::slint! {
                                         horizontal-alignment: center;
                                     }
                                     TouchArea { clicked => { root.local_cancel(); } }
+                                }
+                                // Deleting the engine is two presses of one button: the first
+                                // names what goes and how much disk comes back, the second is
+                                // the confirmation. Same pattern as the clear below, because a
+                                // second dialog would be a second thing to learn.
+                                if root.local-on-disk || root.local-delete-armed : Rectangle {
+                                    width: 120px; height: 24px;
+                                    border-radius: 12px;
+                                    background: root.local-delete-armed ? accent : control;
+                                    border-width: 1px; border-color: hairline-strong;
+                                    Text {
+                                        x: 0; y: 5px; width: parent.width;
+                                        text: root.local-delete-armed
+                                            ? (root.lang == "en" ? "Confirm delete" : "أكّد المسح")
+                                            : (root.lang == "en" ? "Delete the engine" : "امسح المحرّك");
+                                        color: root.ink; font-size: 10px; horizontal-alignment: center;
+                                    }
+                                    TouchArea { clicked => { root.local_delete(); } }
                                 }
                             }
                         }
@@ -7686,6 +7703,34 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     }
 
+    // The local model's controls, driven by name instead of by a mouse: a frame harness has
+    // no reliable way to hit a 24px button, and a click that misses looks exactly like a
+    // control that does nothing. One step every three seconds, in the order given.
+    #[cfg(feature = "frames")]
+    if let Ok(script) = std::env::var("PROTO_LOCAL_ACTION") {
+        let ui_weak = ui.as_weak();
+        std::thread::spawn(move || {
+            for step in script.split(',') {
+                let step = step.trim().to_string();
+                if step.is_empty() {
+                    continue;
+                }
+                std::thread::sleep(std::time::Duration::from_secs(3));
+                let ui_weak = ui_weak.clone();
+                let step_for_loop = step.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = ui_weak.upgrade() else { return };
+                    match step_for_loop.as_str() {
+                        "select" => ui.invoke_local_pick("qwen3-1.7b-q4_k_m".into()),
+                        "cancel" => ui.invoke_local_cancel(),
+                        "delete" => ui.invoke_local_delete(),
+                        other => eprintln!("PROTO_LOCAL_ACTION: unknown step {other}"),
+                    }
+                });
+            }
+        });
+    }
+
     // The transcript's own order, printed rather than read off a frame: every row's index,
     // who it belongs to, and the first words of it. A frame can show a list out of order and
     // cannot say whether the data or the label is wrong; this can.
@@ -9356,7 +9401,10 @@ fn main() -> Result<(), slint::PlatformError> {
         let beat_in = beat.clone();
         beat_in.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(4), move || {
             let Some(ui) = ui_weak.upgrade() else { return };
-            if ui.get_screen() != 0 {
+            // The page that shows the engine's state is the chat and Settings: the control
+            // lives in Settings now, so the beat has to follow it there.
+            let screen = ui.get_screen();
+            if screen != 0 && screen != 7 {
                 return;
             }
             ui.invoke_engine_refresh();
@@ -9637,6 +9685,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_local_busy(state == "preparing");
                 ui.set_local_state(if note.is_empty() { state } else { note }.into());
                 ui.set_local_url(url.into());
+                ui.set_local_delete_armed(false);
+                ui.set_local_on_disk(local_footprint().2);
             });
         });
     }
@@ -9766,6 +9816,63 @@ fn main() -> Result<(), slint::PlatformError> {
                 let shown = if !said.is_empty() { said } else if !line.is_empty() { line } else { note };
                 ui.set_local_state(shown.into());
                 ui.set_local_busy(state == "preparing");
+                // A cancel is the opposite of a delete: the engine is still there, minus the
+                // partial file. The armed delete, if any, is no longer what the person meant.
+                ui.set_local_delete_armed(false);
+                ui.set_local_on_disk(local_footprint().2);
+            });
+        });
+    }
+    {
+        // Deleting the local engine. The first press says what goes and how much disk comes
+        // back, and touches nothing; the second is the confirmation, and the sentence after
+        // it carries the bytes the engine says it actually unlinked.
+        let ui_weak = ui.as_weak();
+        ui.on_local_delete(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if !ui.get_local_delete_armed() {
+                let (display, bytes, present) = local_footprint();
+                let mib = bytes / (1 << 20);
+                let line = if present || bytes > 0 {
+                    trf(format!("هيتشال المحرّك المحلي ({display}): {} ميجا أوزان، ومعاها ملفات التشغيل. اضغط «أكّد المسح» تأكيد.",
+                                digits(&mib.to_string())),
+                        format!("this removes the local engine ({display}): {mib} MiB of weights, and the runtime files with them. Press \"Confirm delete\" to confirm."))
+                } else {
+                    trf("المحرّك المحلي مش على الجهاز، فمفيش حاجة تتمسح.".to_string(),
+                        "the local engine is not on this machine, so there is nothing to delete.".to_string())
+                };
+                ui.set_local_delete_armed(true);
+                ui.set_local_state(line.into());
+                return;
+            }
+            ui.set_local_delete_armed(false);
+            let ui_weak = ui_weak.clone();
+            off(ui_weak, || {
+                match http("POST", "/v1/local/delete", None) {
+                    Ok((200, v)) => {
+                        let bytes = v.as_ref().and_then(|x| x.get("local"))
+                            .and_then(|l| l.get("deleted_bytes")).and_then(|x| x.as_u64()).unwrap_or(0);
+                        let mib = bytes / (1 << 20);
+                        let said = if bytes > 0 {
+                            trf(format!("اتمسح المحرّك المحلي، ورجع {} ميجا على القرص.",
+                                        digits(&mib.to_string())),
+                                format!("the local engine is gone; {} MiB came back to the disk.", mib))
+                        } else {
+                            trf("مفيش حاجة تتمسح، المحرّك مش على الجهاز.".to_string(),
+                                "nothing to delete; the local engine is not on this machine.".to_string())
+                        };
+                        (said, local_tiers().0, local_footprint().2)
+                    }
+                    Ok((code, _)) => (
+                        trf(format!("المحرّك رد ({code})"), format!("the engine answered ({code})")),
+                        local_tiers().0, local_footprint().2),
+                    Err(error) => (error, local_tiers().0, local_footprint().2),
+                }
+            }, move |ui, (said, rows, present)| {
+                ui.set_tiers(std::rc::Rc::new(slint::VecModel::from(rows)).into());
+                ui.set_local_state(said.into());
+                ui.set_local_on_disk(present);
+                ui.set_local_busy(false);
             });
         });
     }
@@ -12867,9 +12974,15 @@ fn local_said(local: Option<&serde_json::Value>) -> String {
     let weights = get("weights_bytes").and_then(|x| x.as_u64()).unwrap_or(0);
     let present = get("weights_present").and_then(|x| x.as_bool()).unwrap_or(false);
     match state {
-        "preparing" if total > 0 =>
-            trf(format!("بيتحمّل: {} من {} ميجا", mib(received), mib(total)),
-                format!("downloading: {} of {} MiB", mib(received), mib(total))),
+        "preparing" if total > 0 => {
+            // The percentage sits beside the megabytes, never instead of them: a figure that
+            // moves in whole percent says the download is alive, and the two byte counts say
+            // how much of it is left. Every number in the sentence goes through digits().
+            let pct = received * 100 / total.max(1);
+            trf(format!("بيتحمّل: {}٪ · {} من {} ميجا", digits(&pct.to_string()),
+                        digits(&mib(received).to_string()), digits(&mib(total).to_string())),
+                format!("downloading: {pct}% · {} of {} MiB", mib(received), mib(total)))
+        }
         "preparing" =>
             tr("بيتحمّل…", "downloading…"),
         "ready" =>
@@ -12879,7 +12992,7 @@ fn local_said(local: Option<&serde_json::Value>) -> String {
         "failed" =>
             tr("الموديل وقف بعد ما اشتغل", "the model stopped after it had started"),
         "stopped" if present =>
-            trf(format!("{display} جاهز على القرص ({} ميجا)", mib(weights)),
+            trf(format!("{display} جاهز على القرص ({} ميجا)", digits(&mib(weights).to_string())),
                 format!("{display} is ready on disk ({} MiB)", mib(weights))),
         "absent" =>
             trf(format!("{display} مش على الجهاز لسه؛ بيتحمّل لما تختاره"),
@@ -12904,6 +13017,20 @@ fn local_now() -> (String, u64, u64, String) {
         .and_then(|p| p.get("total")).and_then(|x| x.as_u64()).unwrap_or(0);
     let said = local_said(local);
     (state, received, total, said)
+}
+
+/// What the engine's store holds right now: the tier's own display name, the bytes the
+/// manifest pins for it, and whether those bytes are on this machine. The delete's first
+/// press names the space from here; the second press answers with what was really removed.
+fn local_footprint() -> (String, u64, bool) {
+    let Ok((200, v)) = http("GET", "/v1/local", None) else {
+        return (String::new(), 0, false);
+    };
+    let local = v.as_ref().and_then(|x| x.get("local"));
+    let display = local.and_then(|l| l.get("display")).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let bytes = local.and_then(|l| l.get("weights_bytes")).and_then(|x| x.as_u64()).unwrap_or(0);
+    let present = local.and_then(|l| l.get("weights_present")).and_then(|x| x.as_bool()).unwrap_or(false);
+    (display, bytes, present)
 }
 
 fn local_line() -> (String, String) {

@@ -656,3 +656,81 @@ class CancelTests(unittest.TestCase):
         status = runtime.cancel()
         self.assertEqual(status["state"], "absent")
         self.assertEqual(status["error"], "")
+
+
+class DeleteTests(unittest.TestCase):
+    """Removing the local engine: narrow, measured, and safe to press twice.
+
+    The number the screen prints is the number this answers with, so the answer has to be
+    what came off the disk and not what the manifest advertises. And the method may only
+    unlink inside the folders it owns, because a delete that follows a path out of its own
+    store is a delete of somebody else's file.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _runtime(self):
+        return LocalRuntime(models_dir=self.root / "models", llama_dir=self.root / "llama",
+                            allow_download=False)
+
+    def _downloaded(self, runtime, weights_bytes=8192):
+        runtime.weights_path.parent.mkdir(parents=True, exist_ok=True)
+        runtime.weights_path.write_bytes(b"w" * weights_bytes)
+        binary = runtime.llama_dir / "build" / "llama-server"
+        binary.parent.mkdir(parents=True, exist_ok=True)
+        binary.write_bytes(b"b" * 2048)
+        runtime.runtime_dir.mkdir(parents=True, exist_ok=True)
+        (runtime.runtime_dir / "choice.json").write_text('{"model": "qwen3-0.6b-q4_k_m"}', encoding="utf-8")
+        (runtime.runtime_dir / "server.log").write_text("line\n", encoding="utf-8")
+        # Measured from the files themselves: a byte count written by hand in a test is a
+        # number that goes wrong the moment a fixture string changes by one character.
+        return sum(p.stat().st_size for p in (runtime.weights_path, binary,
+                                              runtime.runtime_dir / "choice.json",
+                                              runtime.runtime_dir / "server.log"))
+
+    def test_deleting_answers_the_bytes_that_left_the_disk_and_leaves_no_files(self):
+        runtime = self._runtime()
+        expected = self._downloaded(runtime)
+        status = runtime.delete()
+        self.assertEqual(status["deleted_bytes"], expected)
+        self.assertFalse(runtime.weights_path.exists())
+        self.assertFalse(runtime.llama_dir.exists())
+        self.assertFalse((runtime.runtime_dir / "choice.json").exists())
+        self.assertFalse((runtime.runtime_dir / "server.log").exists())
+        self.assertEqual(status["state"], "absent")
+        self.assertEqual(status["progress"], {"received": 0, "total": 0})
+        self.assertIn("اتمسح", status["note"])
+
+    def test_deleting_twice_answers_zero_instead_of_raising(self):
+        runtime = self._runtime()
+        self._downloaded(runtime)
+        runtime.delete()
+        again = runtime.delete()
+        self.assertEqual(again["deleted_bytes"], 0)
+        self.assertEqual(again["state"], "absent")
+
+    def test_a_delete_cannot_reach_outside_the_folders_it_owns(self):
+        runtime = self._runtime()
+        outside = self.root / "somebody-elses-file"
+        outside.write_bytes(b"keep me")
+        freed, refused = runtime._sweep(outside, runtime._owned_roots())
+        self.assertEqual(freed, 0)
+        self.assertEqual(len(refused), 1)
+        self.assertTrue(outside.exists())
+
+    def test_a_cancel_also_removes_the_llama_archives_own_partial(self):
+        runtime = self._runtime()
+        runtime.runtime_dir.mkdir(parents=True, exist_ok=True)
+        archive_part = runtime.runtime_dir / "llama-b13269-bin-ubuntu-x64.zip.part"
+        archive_part.write_bytes(b"p" * 4096)
+        weights_part = runtime.weights_path.with_suffix(runtime.weights_path.suffix + ".part")
+        weights_part.parent.mkdir(parents=True, exist_ok=True)
+        weights_part.write_bytes(b"p" * 1024)
+        runtime._drop_partial()
+        self.assertFalse(archive_part.exists())
+        self.assertFalse(weights_part.exists())

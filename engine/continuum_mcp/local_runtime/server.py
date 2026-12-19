@@ -328,11 +328,23 @@ class LocalRuntime:
             self._record("local_runtime_failed", {"stage": "prepare", "error": self._error})
 
     def _drop_partial(self) -> None:
-        """The half-file of a download the person stopped. Removed, so the next press starts
-        from nothing instead of resuming bytes nobody can vouch for."""
+        """Every half-file a stopped download leaves, in both places one can be left.
+
+        The weights land in the models folder and the llama.cpp archive lands in the
+        runtime folder; both are written as `.part`, and a cancel that removed only the
+        weights left the archive's own partial behind - tens of megabytes, which is the
+        same complaint as a gigabyte in miniature.
+        """
         weights = self.weights_path
-        for path in (weights.with_suffix(weights.suffix + ".part"),
-                     weights.with_suffix(weights.suffix + ".rejected")):
+        candidates = [weights.with_suffix(weights.suffix + ".part"),
+                      weights.with_suffix(weights.suffix + ".rejected")]
+        try:
+            if self.runtime_dir.exists():
+                candidates += [p for p in self.runtime_dir.iterdir()
+                               if p.suffix in (".part", ".rejected")]
+        except OSError:
+            pass
+        for path in candidates:
             try:
                 path.unlink()
             except OSError:
@@ -366,6 +378,114 @@ class LocalRuntime:
             self._drop_partial()
             self._record("local_runtime_cancelled", {"model": self.model_id})
             return self.status()
+
+    # ---- deleting what was downloaded ---------------------------------------
+    def _owned_roots(self) -> list:
+        """The folders this runtime owns, resolved. A delete may not reach outside them."""
+        roots = []
+        for root in (self.models_dir, self.llama_dir, self.runtime_dir):
+            try:
+                roots.append(Path(root).resolve())
+            except OSError:
+                continue
+        return roots
+
+    @staticmethod
+    def _inside(path: Path, roots) -> bool:
+        """True when `path`, resolved, is one of the roots or sits under one of them."""
+        try:
+            resolved = Path(path).resolve()
+        except OSError:
+            return False
+        return any(resolved == root or root in resolved.parents for root in roots)
+
+    def _sweep(self, target: Path, roots) -> tuple:
+        """Unlink one file or one tree, and count only the bytes that really left the disk."""
+        target = Path(target)
+        if not target.exists() and not target.is_symlink():
+            return 0, []
+        if not self._inside(target, roots):
+            return 0, [str(target)]
+        freed, refused = 0, []
+        if target.is_dir() and not target.is_symlink():
+            for path in sorted(target.rglob("*")):
+                if path.is_symlink():
+                    # The link only: a link inside the tree may point anywhere, and unlinking
+                    # it removes the link, never what it points at.
+                    try:
+                        path.unlink()
+                    except OSError as exc:
+                        refused.append(f"{path}: {exc}")
+                    continue
+                if not path.is_file():
+                    continue
+                if not self._inside(path, roots):
+                    refused.append(str(path))
+                    continue
+                try:
+                    size = path.stat().st_size
+                    path.unlink()
+                    freed += size
+                except OSError as exc:
+                    refused.append(f"{path}: {exc}")
+            for path in sorted((p for p in target.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
+                try:
+                    path.rmdir()
+                except OSError:
+                    pass
+            try:
+                target.rmdir()
+            except OSError:
+                pass
+        else:
+            try:
+                size = target.stat().st_size
+                target.unlink()
+                freed += size
+            except OSError as exc:
+                refused.append(f"{target}: {exc}")
+        return freed, refused
+
+    def delete(self) -> dict:
+        """Remove what this machine downloaded for the local model, and answer with the bytes
+        that actually came off the disk rather than the size the manifest advertises.
+
+        Narrow: it removes only inside the folders the runtime owns, so a corrupted choice or
+        a spec naming `../..` cannot turn a delete into a delete of something else. Repeatable:
+        a second press on an engine that is already gone answers zero bytes instead of raising,
+        because the button's second press and a person's impatience both produce that call.
+        """
+        self.stop()
+        with self._lock:
+            self._cancel.set()
+            thread = self._prepare_thread
+        if thread is not None and thread.is_alive():
+            thread.join(20)
+        roots = self._owned_roots()
+        freed, refused = 0, []
+        for target in (self.weights_path, self.llama_dir):
+            n, r = self._sweep(target, roots)
+            freed += n
+            refused += r
+        # The runtime folder's own contents, one at a time: the folder itself stays, because
+        # the state that says "nothing is here" is written into it.
+        try:
+            inside = sorted(self.runtime_dir.iterdir()) if self.runtime_dir.exists() else []
+        except OSError:
+            inside = []
+        for path in inside:
+            n, r = self._sweep(path, roots)
+            freed += n
+            refused += r
+        with self._lock:
+            self._state, self._error = "absent", ""
+            self._progress = {"received": 0, "total": 0}
+            self._pid = self._port = None
+            self._base_url = ""
+            self._note = (f"اتمسح المحرّك المحلي، ورجع {freed / (1 << 20):.0f} ميجا" if freed
+                          else "مفيش حاجة تتمسح، المحرّك مش على الجهاز")
+        self._record("local_runtime_deleted", {"bytes": freed, "refused": refused[:5]})
+        return {**self.status(), "deleted_bytes": freed, "refused": refused}
 
     # ---- the child ---------------------------------------------------------
     def ensure(self) -> dict:

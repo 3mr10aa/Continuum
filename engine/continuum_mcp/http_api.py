@@ -1287,6 +1287,14 @@ class ApiServer:
                     if runtime is None:
                         return self._fail(404, "not_found", "This engine has no local runtime.")
                     return self._send(200, {"ok": True, "local": runtime.cancel()})
+                if rest == ["local", "delete"]:
+                    # Removing the local engine is the person's own act, and it answers with
+                    # the bytes that actually came off the disk rather than the size the
+                    # manifest advertises. Pressed twice, the second press answers zero.
+                    runtime = app.local_runtime
+                    if runtime is None:
+                        return self._fail(404, "not_found", "This engine has no local runtime.")
+                    return self._send(200, {"ok": True, "local": runtime.delete()})
                 if rest == ["local", "select"]:
                     # Choosing a tier is one call: the runtime points at that model's own
                     # weights, and the choice is written down so the next start opens on it.
