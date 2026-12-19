@@ -15,7 +15,11 @@
               2 = an error, with the reason printed and logged.
 
   -Check       look and report; download nothing.
-  -Apply       look, and if there is a newer version, install it.
+  -Download    look, and if there is a newer version, download and verify it, then stop.
+               It closes nothing and runs no setup: the install is a decision, and this is
+               the half that may happen without one.
+  -Apply       look, and if there is a newer version, install it. This is the only path
+               that closes the app, and it runs only when a person asked for it.
   -VerifyOnly  verify one manifest against one signature file and stop. The build uses
                this to prove the signing key and this verifier agree.
   -Force       ignore the six-hour throttle between checks.
@@ -25,6 +29,7 @@
 param(
   [string]$AppDir = '',
   [switch]$Check,
+  [switch]$Download,
   [switch]$Apply,
   [switch]$VerifyOnly,
   [string]$Manifest = '',
@@ -358,7 +363,9 @@ Write-Note "update: installed $installed"
 # Six hours between checks. A launch is not an excuse to ask GitHub a question, and an
 # update found now will still be there in an hour.
 $stateFile = Join-Path (Join-Path $AppDir 'data') 'update-state.json'
-if (-not $Force) {
+# A check on a timer is throttled; a person pressing a button is not. -Download and -Apply
+# are only ever reached because someone asked, so they always look.
+if (-not $Force -and -not $Download -and -not $Apply) {
   if (Test-Path $stateFile) {
     try {
       $state = Get-Content $stateFile -Raw | ConvertFrom-Json
@@ -423,14 +430,44 @@ try {
   }
 
   Write-Note "update: result update-available $latest"
-  if (-not $Apply) { exit 10 }
+  if (-not $Apply -and -not $Download) { exit 10 }
 
   $updatesDir = Join-Path $AppDir 'updates'
   if (-not (Test-Path $updatesDir)) { New-Item -ItemType Directory -Force -Path $updatesDir | Out-Null }
   $setup = Join-Path $updatesDir ("Continuum-Setup-{0}.exe" -f $latestText)
-  Write-Note "update: downloading $url"
-  Save-RemoteFile $url $setup $sha $size | Out-Null
-  Write-Note ("update: downloaded {0} ({1} bytes, sha256 ok)" -f $setup, (Get-Item $setup).Length)
+  # A file that is already here and already matches the signed feed is not fetched twice:
+  # applying a downloaded update later must not cost the download again.
+  $haveIt = $false
+  if (Test-Path $setup) {
+    $got = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+    if ($got -eq $sha -and (Get-Item $setup).Length -eq $size) {
+      $haveIt = $true
+      Write-Note ("update: already downloaded {0} ({1} bytes, sha256 ok)" -f $setup, (Get-Item $setup).Length)
+    } else {
+      Write-Note ("update: the file at {0} is not the signed one, so it is fetched again" -f $setup)
+      Remove-Item $setup -Force -ErrorAction SilentlyContinue
+    }
+  }
+  if (-not $haveIt) {
+    Write-Note "update: downloading $url"
+    Save-RemoteFile $url $setup $sha $size | Out-Null
+    Write-Note ("update: downloaded {0} ({1} bytes, sha256 ok)" -f $setup, (Get-Item $setup).Length)
+  }
+
+  # Remember what is waiting, so the app can offer it on its own terms. The setup stays on
+  # disk: a person who says "later" is not asked to download 209 MB again.
+  try {
+    @{ last_check = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); latest = $latestText;
+       ready = $latestText; setup = $setup; sha256 = $sha; size = $size;
+       downloaded_at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); complete = $true;
+       last_error = $null } | ConvertTo-Json |
+      Set-Content -Path $stateFile -Encoding utf8
+  } catch { }
+
+  if ($Download -and -not $Apply) {
+    Write-Note "update: result ready-to-apply $latest (downloaded, not installed)"
+    exit 10
+  }
 
   $setupLog = Join-Path $updatesDir ("setup-{0}.log" -f $latestText)
 
@@ -447,23 +484,48 @@ try {
   if ($wasOpen.Count -gt 0) { $setupArgs += '/RELAUNCH=1' }
 
   Write-Note "update: applying $setup"
+  # A failed apply must not cost the person the download: the setup stays on disk, the state
+  # file keeps saying it is ready, and the reason is written down for the app to show. The
+  # only thing that removes the setup is a verified success.
+  function Set-Failed([string]$why) {
+    try {
+      @{ last_check = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); latest = $latestText;
+         ready = $latestText; setup = $setup; sha256 = $sha; size = $size;
+         downloaded_at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); complete = $true;
+         last_error = $why } | ConvertTo-Json |
+        Set-Content -Path $stateFile -Encoding utf8
+    } catch { }
+  }
   $p = Start-Process -FilePath $setup -PassThru -ArgumentList $setupArgs
   if (-not $p.WaitForExit($Timeout * 1000)) {
+    Set-Failed "the installer did not finish within $Timeout seconds"
     throw "the installer did not finish within $Timeout seconds; see $setupLog"
   }
   if ($p.ExitCode -ne 0) {
     # Inno's own log names the file or step that stopped it; a few lines of it here are worth
     # more than an exit number nobody can act on.
     foreach ($line in @(Get-Content $setupLog -Tail 12 -ErrorAction SilentlyContinue)) { Write-Note "update: setup log: $line" }
+    Set-Failed "the installer exited with $($p.ExitCode)"
     throw "the installer exited with $($p.ExitCode); see $setupLog"
   }
 
   $now = Get-InstalledVersion $AppDir
   if ($now -ne $latest) {
+    Set-Failed "the installer finished but version.txt says $now"
     throw "the installer finished but version.txt says $now, not $latest; see $setupLog"
   }
   Remove-Item $setup -Force -ErrorAction SilentlyContinue
   Write-Note "update: applied $now"
+  # Nothing is waiting any more: the state says which version is installed and keeps the
+  # check's timestamp, so the next launch neither offers this update again nor asks GitHub
+  # the same question within the hour.
+  try {
+    @{ last_check = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); latest = $now;
+       ready = $null; setup = $null; sha256 = $null; size = $null;
+       downloaded_at = $null; complete = $null; last_error = $null;
+       applied = $now; applied_at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() } | ConvertTo-Json |
+      Set-Content -Path $stateFile -Encoding utf8
+  } catch { }
 
   # The setup opened the app again on the new version because it was open when the update
   # began; nothing to start here.

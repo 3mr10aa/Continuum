@@ -2931,6 +2931,94 @@ jobs:
           if ($code -ne 0) { throw "the update check against the published feed exited $code, expected 0 (up to date at $env:CONTINUUM_VERSION)" }
           exit 0
 
+      - name: The update downloads and stops there - nothing installs and nothing closes
+        # What Amr asked for at 09:11 on 19 December: downloading on its own is fine, installing
+        # is his decision. This proves the half that may happen without one - the download lands,
+        # is verified against the signed feed, is written into update-state.json for the app to
+        # offer, and the installed version is still the old one with the window still open.
+        if: ${{ github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.prove_update) }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $rels = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases?per_page=30"
+          $current = [version]$env:CONTINUUM_VERSION
+          $previous = $rels |
+            Where-Object { -not $_.draft -and -not $_.prerelease -and $_.tag_name -match '^v\d+\.\d+\.\d+$' -and [version]$_.tag_name.Substring(1) -lt $current } |
+            Sort-Object { [version]$_.tag_name.Substring(1) } -Descending | Select-Object -First 1
+          if (-not $previous) {
+            Write-Host "no earlier setup release exists, so there is no older version to download an update for"
+            exit 0
+          }
+          $prevVersion = $previous.tag_name.Substring(1)
+          $asset = $previous.assets | Where-Object { $_.name -like 'Continuum-Setup-*.exe' } | Select-Object -First 1
+          if (-not $asset) { throw "release $($previous.tag_name) carries no setup exe" }
+          $prevSetup = Join-Path $env:RUNNER_TEMP $asset.name
+          curl.exe -sSL -o $prevSetup $asset.browser_download_url
+          if ($LASTEXITCODE -ne 0) { throw "downloading the previous installer failed" }
+          $log = Join-Path $env:RUNNER_TEMP 'install-previous-for-download.log'
+          $p = Start-Process -FilePath $prevSetup -PassThru -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=$log")
+          if (-not $p.WaitForExit(600000)) { throw 'installing the previous release did not finish' }
+          if ($p.ExitCode -ne 0) { throw "installing the previous release exited $($p.ExitCode); see $log" }
+          $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
+          $installed = (Get-Content (Join-Path $dir 'version.txt') -Raw).Trim()
+          if ($installed -ne $prevVersion) { throw "the previous installer put $installed on the machine, not $prevVersion" }
+          Remove-Item (Join-Path $dir 'data\update-state.json') -Force -ErrorAction SilentlyContinue
+          Write-Host "download-only proof: $installed installed, this build is $env:CONTINUUM_VERSION"
+
+          # The app that is open while the update arrives. It must still be open afterwards.
+          $exe = Join-Path $dir 'shell\continuum-ui.exe'
+          $bat = Join-Path $dir 'Continuum.bat'
+          $session = Join-Path $dir 'data\session.json'
+          Remove-Item $session -Force -ErrorAction SilentlyContinue
+          $env:PROTO_SESSION = $session
+          $app = Start-Process -FilePath $bat -PassThru
+          $deadline = (Get-Date).AddSeconds(120)
+          $up = $false
+          while ((Get-Date) -lt $deadline) {
+            $shell = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir, 'OrdinalIgnoreCase') -and $_.ProcessName -like '*continuum-ui*' })
+            if ($shell.Count -gt 0) { $up = $true; break }
+            Start-Sleep -Seconds 2
+          }
+          if (-not $up) { throw "the previous version did not open, so there is nothing for the download to leave alone" }
+          $shellPid = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir, 'OrdinalIgnoreCase') -and $_.ProcessName -like '*continuum-ui*' })[0].Id
+          Write-Host "download-only proof: the previous version is open, shell pid $shellPid"
+
+          # The download half, run on its own so its exit code can be read.
+          $updater = Join-Path $dir 'update.ps1'
+          $out = & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $updater -AppDir $dir -Download -Force -Timeout 900 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $out
+          if ($code -ne 10) { throw "the download half returned $code, expected 10 (an update was found and downloaded)" }
+          if ($out -notmatch 'ready-to-apply') { throw "the download half did not report a downloaded update" }
+
+          $statePath = Join-Path $dir 'data\update-state.json'
+          if (-not (Test-Path $statePath)) { throw "no update-state.json was written, so the app has nothing to offer" }
+          $state = Get-Content $statePath -Raw | ConvertFrom-Json
+          foreach ($f in @('last_check','latest','ready','setup','sha256','size','downloaded_at','complete')) {
+            if (-not ($state.PSObject.Properties.Name -contains $f)) { throw "update-state.json has no '$f' field" }
+          }
+          if ($state.ready -ne $env:CONTINUUM_VERSION) { throw "update-state.json says ready='$($state.ready)', expected $env:CONTINUUM_VERSION" }
+          if ($state.complete -ne $true) { throw "update-state.json does not say the download completed" }
+          if (-not (Test-Path $state.setup)) { throw "update-state.json names $($state.setup), which is not on disk" }
+          $gotSize = (Get-Item $state.setup).Length
+          $gotSha = (Get-FileHash $state.setup -Algorithm SHA256).Hash.ToLower()
+          if ($gotSize -ne [long]$state.size) { throw "the downloaded setup is $gotSize bytes, the state says $($state.size)" }
+          if ($gotSha -ne ([string]$state.sha256).ToLower()) { throw "the downloaded setup's sha256 is $gotSha, the state says $($state.sha256)" }
+          Write-Host ("download-only proof: ready {0}, {1} bytes, sha256 {2}" -f $state.ready, $gotSize, $gotSha)
+
+          # Nothing installed, and nothing closed.
+          $still = (Get-Content (Join-Path $dir 'version.txt') -Raw).Trim()
+          if ($still -ne $prevVersion) { throw "version.txt says $still after a download: the update installed itself" }
+          if (-not (Get-Process -Id $shellPid -ErrorAction SilentlyContinue)) { throw "the shell that was open was closed by a download" }
+          Write-Host "download-only proof: still $still on disk, shell $shellPid still running - the download installed nothing and closed nothing"
+          "download-only: $env:CONTINUUM_VERSION downloaded and verified ($gotSize bytes, sha256 $gotSha), $still still installed, the open shell was not closed" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+          # Leave the machine as the next proof step expects it: the old version installed, the
+          # app closed, and the downloaded update still on disk for that step's -Apply to reuse.
+          Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir, 'OrdinalIgnoreCase') } | Stop-Process -Force -ErrorAction SilentlyContinue
+          Remove-Item Env:PROTO_SESSION -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+
       - name: Prove the update path - install the previous release, let it update itself
         if: ${{ github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.prove_update) }}
         env:

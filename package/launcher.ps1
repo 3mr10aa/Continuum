@@ -54,9 +54,10 @@ $versionFile = Join-Path $app 'version.txt'
 $appVersion = if (Test-Path $versionFile) { (Get-Content $versionFile -Raw).Trim() } else { '0.0.0' }
 Write-Host "Continuum $appVersion"
 
-# Update before the engine and the shell start, so nothing of ours is running while the
-# installer replaces files. update.ps1 runs from a copy in the temp folder for the same
-# reason: this folder must hold no open file when the setup writes to it.
+# The update check runs before the engine and the shell start, and it DOWNLOADS ONLY. Installing
+# closes whatever the person had open, so it is their press, made in the app, not something a
+# launcher does on its way past. update.ps1 runs from a copy in the temp folder because this
+# folder must hold no open file when a setup eventually does write to it.
 # CONTINUUM_NO_UPDATE=1 skips this (a machine kept on one build on purpose).
 $updater = Join-Path $app 'update.ps1'
 if ((Test-Path $updater) -and ($env:CONTINUUM_NO_UPDATE -ne '1')) {
@@ -71,16 +72,16 @@ if ((Test-Path $updater) -and ($env:CONTINUUM_NO_UPDATE -ne '1')) {
       -RedirectStandardOutput $checkLog -RedirectStandardError "$checkLog.err" -ArgumentList @(
       '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "`"$tmpUpdater`"", '-AppDir', "`"$app`"", '-Check', '-Timeout', '20')
     if ($check.ExitCode -eq 10) {
-      Write-Host 'A newer version is published. Installing it before the app opens...' -ForegroundColor Cyan
-      $applyLog = Join-Path $data 'update-apply.log'
-      $apply = Start-Process -FilePath $psExe -WindowStyle Hidden -Wait -PassThru `
-        -RedirectStandardOutput $applyLog -RedirectStandardError "$applyLog.err" -ArgumentList @(
-        '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "`"$tmpUpdater`"", '-AppDir', "`"$app`"", '-Apply', '-Force', '-Timeout', '900')
-      if ($apply.ExitCode -eq 10) {
-        $appVersion = if (Test-Path $versionFile) { (Get-Content $versionFile -Raw).Trim() } else { $appVersion }
-        Write-Host "Updated. Opening Continuum $appVersion." -ForegroundColor Green
-      } elseif ($apply.ExitCode -ne 0) {
-        Write-Host 'The update did not apply. Opening the version already installed.' -ForegroundColor Yellow
+      # A newer version is published. It is downloaded and verified here, and it is NOT
+      # installed: installing closes whatever the person had open, so it is their decision and
+      # the app asks them for it. The launcher never runs -Apply, on any path.
+      Write-Host 'A newer version is published. Downloading it now; it installs when you say so.' -ForegroundColor Cyan
+      $downloadLog = Join-Path $data 'update-download.log'
+      $download = Start-Process -FilePath $psExe -WindowStyle Hidden -Wait -PassThru `
+        -RedirectStandardOutput $downloadLog -RedirectStandardError "$downloadLog.err" -ArgumentList @(
+        '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "`"$tmpUpdater`"", '-AppDir', "`"$app`"", '-Download', '-Force', '-Timeout', '900')
+      if ($download.ExitCode -ne 10 -and $download.ExitCode -ne 0) {
+        Write-Host 'The update could not be downloaded. Opening the version already installed.' -ForegroundColor DarkYellow
       }
     } elseif ($check.ExitCode -ne 0) {
       Write-Host 'The update check did not answer. Opening the version already installed.' -ForegroundColor DarkYellow
