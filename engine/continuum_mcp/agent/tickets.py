@@ -95,7 +95,7 @@ def issue(ticket_id: str, by: str = "person") -> dict:
     return {"ok": True, "ticket": ticket_id, "name": entry["name"], "kind": entry["kind"]}
 
 
-def spend(ticket_id: str, call: dict, chat_id: str) -> str | None:
+def spend(ticket_id: str, call: dict, chat_id: str, kind: str = "") -> str | None:
     """Spend this ticket on this exact call, or say why it cannot be spent.
 
     None means the call may run. Anything else is the Arabic sentence for the person, and the
@@ -114,6 +114,17 @@ def spend(ticket_id: str, call: dict, chat_id: str) -> str | None:
     if _expired(entry):
         return (f"الموافقة على «{name}» انتهت صلاحيتها، فمفيش حاجة اتنفّذت. "
                 f"لازم توافق من جديد.")
+    # Name and kind are compared as well as the fingerprint, and on purpose: the fingerprint
+    # already covers the name, so this is the second lock on the same door. A spend that passes
+    # sets allowed=True in execute_call, which skips the policy check and the class gate with it
+    # - so a ticket a person issued for a harmless write would carry a destructive tool straight
+    # through, once, in that chat. If someone changes the fingerprint tomorrow, this still holds.
+    if entry.get("name") and entry["name"] != name:
+        return (f"التذكرة دي اتصدرت لـ«{entry['name']}»، مش لـ«{name}»، فمفيش حاجة اتنفّذت. "
+                f"«{name}» محتاج تذكرة لنفسه.")
+    if kind and entry.get("kind") and entry["kind"] != kind:
+        return (f"التذكرة دي اتصدرت لعملية من نوع «{entry['kind']}»، و«{name}» من نوع "
+                f"«{kind}»، فمفيش حاجة اتنفّذت.")
     if entry["call"] != fingerprint(call):
         return (f"التذكرة دي اتصدرت لطلب تاني، فمفيش حاجة اتنفّذت. "
                 f"«{name}» محتاج تذكرة لنفسه.")

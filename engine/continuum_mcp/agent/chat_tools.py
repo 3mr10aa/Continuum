@@ -128,7 +128,7 @@ def execute_call(registry: ToolRegistry, call: dict, seen: set | None = None, *,
         bound = {"name": name, "arguments": args}
         allowed = False
         if ticket:
-            why = tickets.spend(ticket, bound, chat_id)
+            why = tickets.spend(ticket, bound, chat_id, kind=classify(spec))
             if why is not None:
                 return {"tool": name, "ok": False,
                         "content": json.dumps({"error": "needs_approval", "message": why,

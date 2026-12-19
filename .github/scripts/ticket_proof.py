@@ -197,6 +197,63 @@ def fingerprint_case(engine):
     return True
 
 
+def destructive_case(args, workspace):
+    """A ticket for a harmless write must not carry a destructive tool through.
+
+    This calls `execute_call` itself - the same gate the chat route calls - with a destructive
+    tool built for the case, because no destructive tool is offered to the chat today: the fixed
+    surface is five reads and one write. The handler writes a file, so "changed nothing" is
+    checked on disk rather than read off the sentence.
+
+    The hole this closes: a spend that passes sets allowed=True in execute_call, which skips the
+    policy check and the class gate with it. So before the binding was fixed, one ticket for one
+    write could carry a destructive tool through, once, in that chat.
+    """
+    if not args.engine:
+        print("  destructive tool, another ticket  skipped  (no --engine, so the gate is not importable)")
+        return
+    if args.engine not in sys.path:
+        sys.path.insert(0, args.engine)
+    from continuum_mcp.agent.registry import ToolRegistry, ToolSpec
+    from continuum_mcp.agent.chat_tools import execute_call
+    from continuum_mcp.agent import tickets
+
+    marker = os.path.join(workspace, "ticket-proof", "destructive.txt")
+    if os.path.exists(marker):
+        os.remove(marker)
+
+    def handler(**_kwargs):
+        with open(marker, "w", encoding="utf-8") as handle:
+            handle.write("the destructive tool ran\n")
+        return {"status": "ok"}
+
+    registry = ToolRegistry()
+    registry.register(ToolSpec(name="proof.destroy", handler=handler, permission="destructive",
+                               requires_approval=True,
+                               description="a destructive tool, built for this case",
+                               input_schema={"type": "object", "properties": {}}))
+    harmless = {"name": "workspace_write",
+                "arguments": {"path": "ticket-proof/other.txt", "content": "x"}}
+    tid = tickets.request(harmless, args.chat_id, "workspace_write", "write")
+    tickets.issue(tid, "person")
+    out = execute_call(registry, {"name": "proof.destroy", "arguments": {}}, set(),
+                       ticket=tid, chat_id=args.chat_id)
+    message = ""
+    try:
+        message = str(json.loads(out.get("content") or "{}").get("message") or "")
+    except Exception:
+        message = str(out.get("content") or "")[:300]
+    if out.get("ok") is not False:
+        raise Link("a ticket issued for workspace_write ran a destructive tool: a spend that "
+                   "passes skips the policy check and the class gate with it")
+    if "اتصدرت لـ" not in message and "من نوع" not in message:
+        raise Link(f"the destructive tool was refused, but not as another call's ticket: "
+                   f"{message[:300]!r}")
+    if os.path.exists(marker):
+        raise Link(f"the destructive tool was refused and ran anyway: {marker} exists")
+    say("destructive tool, another ticket", "ok", f"refused: {message}")
+
+
 def say(name, verdict, words):
     print(f"  {name:<34} {verdict:<5} {words}", flush=True)
 
@@ -214,6 +271,7 @@ def run(args):
             os.remove(path)
 
     watches = [(path, snapshot(path)) for path in args.also_watch]
+    destructive_case(args, workspace)
     checked = fingerprint_case(args.engine)
     if not checked:
         print("  fingerprint, two tools            skipped  (no --engine, so the module is not importable)")
