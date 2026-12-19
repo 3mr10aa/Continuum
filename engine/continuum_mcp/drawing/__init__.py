@@ -60,6 +60,11 @@ DRAWING_TOOLS = {
 }
 
 
+# The name the drawing server is loaded under. Its own relative imports resolve against it, so
+# it is the real package path rather than a bare label.
+LOADED_NAME = "continuum_mcp.drawing.legacy.server"
+
+
 def _legacy():
     """Import the drawing server from its own directory, once.
 
@@ -67,20 +72,61 @@ def _legacy():
     tree root, and a bare import would hand back that module - which has no tool table - depending
     on what else has already been imported.
     """
-    if "revit_dwg_seed" in sys.modules:
-        return sys.modules["revit_dwg_seed"]
+    if LOADED_NAME in sys.modules:
+        return sys.modules[LOADED_NAME]
     path = str(LEGACY_DIR)
     if path not in sys.path:
         sys.path.insert(0, path)
-    spec = importlib.util.spec_from_file_location("revit_dwg_seed", LEGACY_DIR / "server.py")
+    # Loaded under its real package path, not under a bare name. The server does its own
+    # relative imports (`from ..dwg_route import read_dwg`, the DWG reader the inspector
+    # needs), and a module with no package cannot resolve one: every dwg.inspect call through
+    # the chat answered "attempted relative import with no known parent package" before any
+    # model was involved. The dotted name gives the module its package, so `..dwg_route`
+    # resolves from the packaged tree and not from whatever directory the process started in.
+    spec = importlib.util.spec_from_file_location(LOADED_NAME, LEGACY_DIR / "server.py")
     module = importlib.util.module_from_spec(spec)
-    sys.modules["revit_dwg_seed"] = module
+    sys.modules[LOADED_NAME] = module
     try:
         spec.loader.exec_module(module)
     except Exception:
-        sys.modules.pop("revit_dwg_seed", None)
+        sys.modules.pop(LOADED_NAME, None)
         raise
+    # The old name stays as an alias: anything that looked the module up by it keeps working.
+    sys.modules.setdefault("revit_dwg_seed", module)
     return module
+
+
+# What each drawing tool does, declared per tool the way programs/autodesk/gate.py declares its
+# own: an explicit class for every name in the table, and a test that fails when a tool is added
+# without one. The naming rule this replaces ("write" if the name contains write/create/save...)
+# classed model.build and drawing.export as reads, because neither name contains any of those
+# words, so two tools that change something ran with no approval at all.
+#
+# The class follows each tool's own description: dwg.inspect says "It is a read: nothing of the
+# person's is changed"; model.build says "It writes: <base>/job.txt, runs/<run_id>/ and the model
+# Revit saves at output".
+DRAWING_TOOLS = {
+    "dwg.inspect": "read",
+    "model.build": "mutate",
+    "rebar.generate": "mutate",
+    "drawing.export": "mutate",
+    "map.list": "read",
+    "map.set": "mutate",
+    "run.manifest": "read",
+    "entities.list": "read",
+    "run.status": "read",
+    "run.log": "read",
+    "questions.catalog": "read",
+    "questions.pending": "read",
+    "questions.answer": "mutate",
+    "knowledge.list": "read",
+    "knowledge.propose": "mutate",
+    "knowledge.test": "read",
+    "knowledge.promote": "mutate",
+    "knowledge.coverage": "read",
+    "run.resume": "mutate",
+    "plan.renew": "mutate",
+}
 
 
 def drawing_tool_table() -> list:

@@ -133,4 +133,6 @@ def test_an_autodesk_read_tool_answers_from_a_chat_request():
     assert len(out["tool_calls"][0]["result"]) > 20
     # And what the model was told about is the allow-list, not forty tools.
     names = [t["function"]["name"] for t in seen[0]]
-    assert len(names) == 5 and "products" in names
+    # Six: the five the surface offered before, plus workspace_write, which is there so the
+    # ticket gate has a write to refuse on the chat route.
+    assert len(names) == 6 and "products" in names and "workspace_write" in names

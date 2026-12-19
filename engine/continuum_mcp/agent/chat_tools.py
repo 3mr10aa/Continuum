@@ -13,6 +13,8 @@ Nothing here decides which tools exist. That is the caller's registry.
 """
 from __future__ import annotations
 
+import logging
+
 import asyncio
 import json
 
@@ -107,7 +109,10 @@ def execute_call(registry: ToolRegistry, call: dict, seen: set | None = None, *,
                                           ensure_ascii=False)}
         seen.add(fingerprint)
     try:
-        validate_arguments(spec.input_schema, args)
+        # Approval first, then the arguments, then the handler. The other order told a person
+        # "Missing required argument: template" when the true answer was "this needs your
+        # approval", and it described the tool's argument shape to whoever asked before anyone
+        # had agreed the call should run.
         # A ticket is the person's approval for this one call. It is checked before the class
         # gate and it is the only thing that can carry a write through on a path where writes
         # are otherwise refused: it names the tool, the exact arguments and the chat, and it
@@ -140,6 +145,7 @@ def execute_call(registry: ToolRegistry, call: dict, seen: set | None = None, *,
                                                "message": sentence_ar(spec, tid),
                                                "ticket": tid, "said": said},
                                               ensure_ascii=False)}
+        validate_arguments(spec.input_schema, args)
     except Exception as exc:
         # The class name is the useful part and the message is written for a person, so both
         # go back; nothing from the environment is included.
@@ -233,6 +239,11 @@ CHAT_TOOL_ALLOW = (
     "model.build",      # the real operation: native elements built from the drawing's curves
     "drawing.export",   # something the person can look at afterwards
     "run.status",       # whether the operation worked, in the run's own words
+    # A write, on purpose: the ticket needs something on this route to refuse. Without it the
+    # chat could not write anything, so the approval path was never exercised where a person
+    # actually is - and the two tools above that do write were running because their names did
+    # not say so.
+    "workspace_write",
     # One Autodesk read tool, and the reason is a five-day-old gate: until one of the program's
     # forty is reachable from a chat request, "the app can call Autodesk" is a claim nobody has
     # tested. products is 234 characters and answers what the program can talk to, with no
@@ -360,7 +371,13 @@ def registry_with_platform(base: ToolRegistry | None = None) -> ToolRegistry:
         handler = _platform_handler(tool)
         if handler is None:
             continue
-        permission = MUTATING_TOOLS.get(name, "read")
+        from .tool_classes import declared
+        permission, where = declared(name)
+        if where == "undeclared":
+            # Said out loud, in the log, rather than assumed read: a tool nobody has classed is
+            # the shape of the bug that let model.build run without approval.
+            logging.getLogger("continuum.tools").warning(
+                "undeclared tool class: %s - classed %s, which asks for approval", name, permission)
         registry.register(ToolSpec(
             name=name, handler=handler, permission=permission,
             requires_approval=permission != "read",
@@ -412,8 +429,12 @@ def registry_with_drawing(base: ToolRegistry | None = None) -> ToolRegistry:
         # A tool whose name says it writes, deletes, saves or creates changes the document;
         # everything else reads it. This is a naming rule on the drawing server's own verbs,
         # and a tool it adds later is gated until it is looked at rather than the reverse.
-        writes = any(word in name for word in ("write", "create", "delete", "save", "apply",
-                                               "insert", "place", "update", "set_", "move"))
+        from .tool_classes import declared
+        kind, where = declared(name)
+        if where in ("undeclared", "name-rule"):
+            logging.getLogger("continuum.tools").warning(
+                "drawing tool %s has no declared class (fell back to %s)", name, where)
+        writes = kind != "read"
         registry.register(ToolSpec(name=name,
                                    handler=(lambda n: lambda **kw: call_drawing_tool(n, kw))(name),
                                    permission="write" if writes else "read",
