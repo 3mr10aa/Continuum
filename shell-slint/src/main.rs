@@ -4298,7 +4298,10 @@ slint::slint! {
             // The engine's own answer to the last action: a state chip under the page title,
             // where a person looks first, rather than a line under the cards that the cards
             // themselves clipped. A truncated status is worse than no status.
-            if root.arena-status != "" : Rectangle {
+            // The chip is for the one state a person has to act on: a round waiting for the
+            // approval press. Everything else it used to say is already in the quiet line
+            // beside it - the counts - and his reference's header is that one line.
+            if root.arena-status != "" && root.arena-can-approve : Rectangle {
                 // On the story line with the title and the count, not under it: the bar is one
                 // line in his reference, and a chip below it landed on the control beside it.
                 x: root.col-x + root.col-w - 400px; y: 22px;
