@@ -66,6 +66,9 @@ def ask(base_url, model, tools, prompt, tool_choice="auto", thinking=None, dump=
             print("    " + line)
         print(f"    tools: {len(tools)} specs, "
               f"{[str((t.get('function') or {}).get('name') or '') for t in tools]}")
+        print("  the prompt the server renders from that body:")
+        for line in rendered(base_url, body["messages"], tools).splitlines():
+            print("    " + line)
     answer = post(base_url, body)
     choices = answer.get("choices") or []
     if not choices:
@@ -89,6 +92,27 @@ def props(base_url):
             return json.load(answer)
     except Exception as error:
         return {"error": f"{type(error).__name__}: {error}"}
+
+
+def rendered(base_url, messages, tools):
+    """The prompt the server builds from these messages, if this build will show it.
+
+    /props answers 404 on the pinned llama-server, so the template itself is not readable that
+    way. /apply-template is the other door: it returns the exact text the model is about to
+    read, tools block included, which is the only place a mis-rendered tool list is visible
+    rather than inferred.
+    """
+    route = "/apply-template"
+    try:
+        body = {"messages": messages, "tools": tools}
+        request = urllib.request.Request(base_url.rstrip("/") + route,
+                                         data=json.dumps(body).encode("utf-8"), method="POST",
+                                         headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=30) as answer:
+            got = json.load(answer)
+        return str(got.get("prompt") or got.get("content") or json.dumps(got)[:2000])
+    except Exception as error:
+        return f"the server did not answer {route}: {type(error).__name__}: {error}"
 
 
 def called(message):
