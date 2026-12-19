@@ -107,7 +107,13 @@ def page_route(session_path, drawing):
     except Exception as error:
         raise Failure(f"the page route could not be asked: {type(error).__name__}: {error}")
     if code != 200:
-        return None, f"refused it ({code} {body.get('code', '')}): {body.get('message', '')}"
+        # The engine's failure body is {"ok": false, "error": {"code": ..., "message": ...}}.
+        # Reading code and message off the top level printed "(422 )" - a refusal with no
+        # reason, which is the one thing a gate must never print.
+        error = body.get("error") if isinstance(body, dict) else None
+        if isinstance(error, dict):
+            return None, f"refused it ({code} {error.get('code', '')}): {error.get('message', '')}"
+        return None, f"refused it ({code}): {json.dumps(body)[:300]}"
     counts = body.get("counts") or {}
     walls, columns = int(counts.get("walls") or 0), int(counts.get("columns") or 0)
     summary = (f"walls {walls}, columns {columns}, openings {counts.get('openings')}, "
@@ -115,6 +121,21 @@ def page_route(session_path, drawing):
     if walls + columns <= 0:
         return None, f"answered with a model and no shapes ({summary})"
     return summary, None
+
+
+def blocks_only_note(payload, drawing):
+    """Why a DWG drew nothing, when the reason is that its content sits inside blocks."""
+    if not str(drawing).lower().endswith(".dwg"):
+        return ""
+    try:
+        from continuum_mcp.drawing.dwg_route import read_dwg
+        record = read_dwg(drawing, include_geometry=False)
+    except Exception as error:  # noqa: BLE001 - the reason is the answer, not a crash
+        return f"and the reader could not say why: {type(error).__name__}: {error}"
+    if record.get("blocks_only"):
+        return (f"blocks_only: {record.get('elements', 0)} entities inside block definitions, none "
+                f"placed (read through {record.get('path') or 'the reader'})")
+    return ""
 
 
 def tool_route(payload, drawing, workdir):
@@ -149,16 +170,29 @@ def tool_route(payload, drawing, workdir):
                f"{counts.get('objects_unclassified')} unclassified, {len(drawn)} with a footprint")
     # A source the reader refused is not "nothing was decoded": the reason is the answer, and it
     # is the difference between a file with no drawing in it and a machine that cannot read one.
+    # A refusal is the reader saying it would not read the file, and the reader now says it in
+    # one word. Anything else it reports - "counted", "placed", "read" - is a verdict on how much
+    # it understood, and treating those as refusals is how a working reader was called broken.
     refused = [f"{row.get('filename')}: {row.get('refusal_reason') or row.get('records_note') or row.get('verdict')}"
-               for row in (counts.get("sources") or {}).values() if row.get("verdict") not in ("placed", "read", None)]
+               for row in (counts.get("sources") or {}).values() if row.get("verdict") == "refused"]
     if refused:
-        return None, "refused the file - " + "; ".join(refused)
+        return None, "refused the file - " + "; ".join(refused), False
     if counts.get("elements", 0) <= 0 and len(elements) <= 0:
-        return None, "decoded nothing: no elements and no objects"
+        return None, "decoded nothing: no elements and no objects", False
+    notes = [f"{row.get('filename')}: {row.get('records_note')}" for row in (counts.get("sources") or {}).values()
+             if row.get("records_note")]
     if not drawn:
+        # Nothing was placed. Before this is called an empty file, ask the reader why: a drawing
+        # whose content sits inside block definitions has content and places none of it, which is
+        # a different sentence from a drawing that decoded to nothing.
+        blocks = blocks_only_note(payload, drawing)
+        if blocks:
+            return blocks, None, False
         return None, (f"decoded and drew nothing ({summary}). Elements are not shapes: every element it "
-                      "built carries no footprint, which is the defect this gate exists for")
-    return summary, None
+                      "built carries no footprint, which is the defect this gate exists for"), False
+    if notes:
+        summary += " (" + "; ".join(notes) + ")"
+    return summary, None, True
 
 
 def main():
@@ -181,6 +215,7 @@ def main():
         raise Failure(f"{args.manifest} lists no drawings, so the gate would check nothing")
 
     failures = []
+    drew = []
     report = []
     for case in cases:
         version = str(case.get("acad_version") or "unstated")
@@ -193,13 +228,15 @@ def main():
                 if route == "page":
                     if not args.session or not os.path.exists(args.session):
                         raise Failure("no engine session was given, so the page route cannot be asked")
-                    summary, why = page_route(args.session, drawing)
+                    summary, why, _drew = page_route(args.session, drawing) + (None,)
                 elif route == "tool":
-                    summary, why = tool_route(args.payload, drawing, args.work)
+                    summary, why, _drew = tool_route(args.payload, drawing, args.work)
                 else:
                     raise Failure(f"'{route}' is not a route this gate knows; it runs page and tool")
             except Failure as failure:
-                why, summary = str(failure), None
+                why, summary, _drew = str(failure), None, None
+            if _drew:
+                drew.append(f"{version} {name}")
             if why:
                 line = f"{route} route, {version}, {name}, source {source}: {why}"
                 print(f"  {route:5s} FAIL  {why}")
@@ -212,6 +249,9 @@ def main():
     if args.report:
         with open(args.report, "w", encoding="utf-8") as handle:
             json.dump({"passed": not failures, "routes": routes, "cases": report}, handle, indent=1)
+    if not failures and not drew:
+        failures.append("no version band drew a shape: every file read as blocks_only or as nothing, "
+                        "so this gate proved nothing about drawing")
     if failures:
         for line in failures:
             print(f"GATE FAILED: {line}", file=sys.stderr)
