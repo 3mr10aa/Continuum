@@ -402,7 +402,17 @@ function Write-State($fields) {
     $tmp = "$stateFile.tmp"
     [System.IO.File]::WriteAllText($tmp, $json, [System.Text.UTF8Encoding]::new($false))
     if (Test-Path $stateFile) {
-      [System.IO.File]::Replace($tmp, $stateFile, $null)
+      try {
+        # A null backup name means "no backup", but Windows PowerShell hands .NET an empty string
+        # for $null and Replace refuses it ("The path is not of a legal form"), so the fallback is
+        # the path that actually runs on the machine the app ships to.
+        [System.IO.File]::Replace($tmp, $stateFile, [System.String]$null)
+      } catch {
+        # Delete and move keeps the same promise to a reader: the file is the old one, absent, or
+        # the new one, never half of either - and a missing file is "nothing waiting" by contract.
+        Remove-Item $stateFile -Force -ErrorAction SilentlyContinue
+        [System.IO.File]::Move($tmp, $stateFile)
+      }
     } else {
       [System.IO.File]::Move($tmp, $stateFile)
     }
