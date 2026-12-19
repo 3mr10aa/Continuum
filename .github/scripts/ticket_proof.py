@@ -383,12 +383,19 @@ def run(args):
         if call.get("ok") is not False:
             raise Link("a ticket issued for workspace_write ran model.build: one ticket "
                        "approves one call, not a chat")
-        if "اتصدرت لطلب تاني" not in message:
+        # Two locks can answer this now, and both are the right answer: the name lock says the
+        # ticket was issued for «workspace_write» and not for this tool, the fingerprint lock
+        # says it was issued for another call. The case demands one of them and names which one
+        # fired, because a refusal that came from somewhere else would be a different fact.
+        by_name = "اتصدرت لـ" in message
+        by_call = "اتصدرت لطلب تاني" in message
+        if not (by_name or by_call):
             raise Link(f"model.build was refused, but not as another call's ticket: "
                        f"{message[:300]!r}")
+        say("a ticket for another tool", "ok",
+            f"refused by {'name' if by_name else 'fingerprint'}: {message}")
         if os.path.exists(other_path):
             raise Link(f"the other write ran anyway: {other_path} exists")
-        say("a ticket for another tool", "ok", f"refused: {message}")
 
         # 5. a tool that changes something, offered to the chat, with no ticket. This is
         # the case a class table made of a string match gets wrong: the name has none of
