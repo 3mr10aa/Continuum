@@ -417,8 +417,13 @@ def test_the_local_system_prompt_is_the_one_that_was_measured_to_answer():
     """
     from continuum_mcp.local_runtime.manifest import LOCAL_SYSTEM_PROMPT
 
-    assert LOCAL_SYSTEM_PROMPT == "أجب بالعربية.", LOCAL_SYSTEM_PROMPT
+    # The block grew past the one measured line - it now carries what the application is,
+    # what Core is, the tool rule and the persona - but the measured line is still its last
+    # line, unchanged, and the word that was measured out stays out.
+    assert LOCAL_SYSTEM_PROMPT.rstrip().endswith("أجب بالعربية."), LOCAL_SYSTEM_PROMPT
     assert "باختصار" not in LOCAL_SYSTEM_PROMPT, LOCAL_SYSTEM_PROMPT
+    # A 0.6B holds lines, not paragraphs: six lines is the ceiling this block was built to.
+    assert len(LOCAL_SYSTEM_PROMPT.splitlines()) <= 7, LOCAL_SYSTEM_PROMPT
 
 
 class TierChoiceTests(unittest.TestCase):
@@ -792,3 +797,33 @@ class DeleteTests(unittest.TestCase):
         runtime._drop_partial()
         self.assertFalse(archive_part.exists())
         self.assertFalse(weights_part.exists())
+
+
+class PersonaTests(unittest.TestCase):
+    """The model speaks as part of the application, and greets once.
+
+    Amr asked by voice: every model, local or cloud, must talk as if it lives inside the app
+    rather than describing itself as a service. Three things keep that from becoming noise,
+    and each is asserted here: the greeting is for the first turn only, it offers only what
+    the app really does, and the block stays short.
+    """
+
+    def test_the_remote_block_carries_the_persona_and_limits_the_greeting(self):
+        from continuum_mcp.instructions import MAX_CHARS, build_instructions
+
+        block = build_instructions(["dwg_inspect", "solid_extrude", "discover"])
+        assert "You work inside this application, as part of it" in block
+        assert "On the first turn of a new conversation only, greet" in block
+        assert "do not greet" in block
+        # Only what the app does: a drawing, a document, a model. Nothing invented.
+        assert "an engineering drawing, a document, a model" in block
+        assert "Never describe yourself as a cloud model, a provider, or an external service" in block
+        assert len(block) <= MAX_CHARS, len(block)
+
+    def test_the_local_block_says_the_same_in_one_arabic_line(self):
+        from continuum_mcp.local_runtime.manifest import LOCAL_SYSTEM_PROMPT
+
+        assert "انت جوه التطبيق ده" in LOCAL_SYSTEM_PROMPT
+        assert "في أول رسالة بس" in LOCAL_SYSTEM_PROMPT
+        assert "رسم هندسي، مستند، أو أي حاجة" in LOCAL_SYSTEM_PROMPT
+        assert "مش موديل برّاني" in LOCAL_SYSTEM_PROMPT
