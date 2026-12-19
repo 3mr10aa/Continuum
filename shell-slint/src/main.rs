@@ -10478,6 +10478,11 @@ fn digits(s: &str) -> String {
     }).collect()
 }
 
+/// The width the bubble gives a reply, in the same number the markup uses (`width: 720px`
+/// on the reply's layout). A table is laid out inside it, so this is what its columns have
+/// to share - the one place the two numbers are tied together.
+const TABLE_BUBBLE_W: f32 = 720.0;
+
 /// A reply as the bubble draws it: prose blocks and, for each table, one grid of cells.
 ///
 /// Right to left: the grid counts columns from the left, and an Arabic table starts at the
@@ -10507,6 +10512,34 @@ fn rows_of(text: &str) -> slint::ModelRc<Block> {
                         if est > widths[at] {
                             widths[at] = est.min(260.0);
                         }
+                    }
+                }
+                // The row has to fit the bubble. In a right-to-left table the columns are
+                // laid out from the right, so a row wider than its container is not pushed
+                // aside - it is cut at the left edge, which is how the first column lost the
+                // start of every line. The cap above bounds one column; this bounds the row:
+                // if the content wants more than fits, the columns shrink proportionally and
+                // every cell wraps a little more rather than being cut.
+                let gap = 8.0f32;
+                let available = TABLE_BUBBLE_W - gap * (cols.saturating_sub(1)) as f32;
+                let total: f32 = widths.iter().sum();
+                if total > available && total > 0.0 {
+                    let scale = available / total;
+                    for w in widths.iter_mut() {
+                        *w = (*w * scale).max(60.0);
+                    }
+                    let mut sum: f32 = widths.iter().sum();
+                    while sum > available + 0.5 {
+                        let widest = widths
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, w)| **w > 60.0)
+                            .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal))
+                            .map(|(i, _)| i);
+                        let Some(i) = widest else { break };
+                        let take = (sum - available).min(widths[i] - 60.0);
+                        widths[i] -= take;
+                        sum -= take;
                     }
                 }
                 let mut cells: Vec<Cell> = Vec::new();
