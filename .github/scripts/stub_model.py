@@ -22,6 +22,12 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 PATH = re.compile(r"[A-Za-z]:\\[^\s\"']+\.(?:dwg|dxf)|/[^\s\"']+\.(?:dwg|dxf)", re.I)
 
+# Which tool this stub asks for, and with what arguments. The chain leaves it at the default
+# - dwg.inspect on the drawing the message names - because the chain is about a drawing. The
+# ticket proof sets it to the write it is testing, so the same stub drives both and neither
+# grows a second model to keep in step.
+CALL = {"name": "dwg.inspect", "arguments": None}
+
 
 def named_path(messages):
     for message in messages:
@@ -67,15 +73,27 @@ class Handler(BaseHTTPRequestHandler):
         results = [m for m in messages if m.get("role") == "tool"]
         path = named_path(messages)
         if not results:
-            print(f"stub: asking for dwg.inspect on {path or '(no path found)'}", flush=True)
+            name = str(CALL.get("name") or "dwg.inspect")
+            arguments = CALL.get("arguments")
+            if arguments is None:
+                arguments = {"dwg_path": path}
+            print(f"stub: asking for {name} with {json.dumps(arguments)[:200]}", flush=True)
             self.reply({"id": "stub-1", "object": "chat.completion", "model": "stub",
                         "choices": [{"index": 0, "finish_reason": "tool_calls", "message": {
                             "role": "assistant", "content": None,
                             "tool_calls": [{"id": "call_dwg_1", "type": "function",
-                                            "function": {"name": "dwg.inspect",
-                                                         "arguments": json.dumps({"dwg_path": path})}}]}}]})
+                                            "function": {"name": name,
+                                                         "arguments": json.dumps(arguments)}}]}}]})
             return
         text = tool_text(results[-1])
+        if str(CALL.get("name") or "dwg.inspect") != "dwg.inspect":
+            # Not a drawing. The point of the call is what the engine answered, so the answer
+            # is handed back unchanged rather than dressed up as a sentence about a file.
+            print(f"stub: the tool answered {str(text)[:200]}", flush=True)
+            self.reply({"id": "stub-2", "object": "chat.completion", "model": "stub",
+                        "choices": [{"index": 0, "finish_reason": "stop",
+                                     "message": {"role": "assistant", "content": str(text)}}]})
+            return
         data = {}
         start = text.find("{")
         if start >= 0:
@@ -117,7 +135,12 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8791)
+    parser.add_argument("--tool", default="dwg.inspect")
+    parser.add_argument("--arguments", default="", help="JSON object for the tool call")
     args = parser.parse_args()
+    CALL["name"] = args.tool
+    if args.arguments.strip():
+        CALL["arguments"] = json.loads(args.arguments)
     server = HTTPServer(("127.0.0.1", args.port), Handler)
     print(f"stub: listening on 127.0.0.1:{args.port}", flush=True)
     server.serve_forever()

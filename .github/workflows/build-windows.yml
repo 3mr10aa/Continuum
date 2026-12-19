@@ -4275,6 +4275,75 @@ jobs:
           }
           "CHAIN PASSED: a message opened every drawing in ci/drawings/manifest.json, the tool read it through the libre route with geometry, and the page route answered with walls" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
+      - name: The ticket gate - a write the chat asks for, and the person's yes
+        # Amr's gate, in his words: a write with no ticket writes nothing and says so in
+        # Arabic, a write with its ticket writes once, and the same ticket again writes
+        # nothing. If the cut cannot prove that, it does not ship.
+        #
+        # It asks the app over its own routes - /v1/chat and /v1/approvals/issue - and does
+        # not import the gate, call execute_call or read the ticket store. The model in the
+        # loop is a loopback stub that asks for the write by name: this step is about the
+        # gate, not about a model's judgement, and the model's judgement has its own step.
+        #
+        # TWO PRECONDITIONS ARE SET UP HERE AND ARE NOT PART OF THE PROOF, said plainly so
+        # nobody reads them as such: the engine is configured to allow file writes at all
+        # (filesystem_mode read_write, allow_file_writes, a workspace root), and its
+        # automation record is set through the settings surface in grants.json. Those are the
+        # machine's standing permission. The ticket is the permission for one call, and it is
+        # the only thing under test.
+        #
+        # The fifth case is the one a class table made of a string match got wrong: a tool
+        # that changes something, offered to the chat, called with no ticket, must answer
+        # with the approval sentence and change nothing on disk. model.build and
+        # drawing.export are called with no arguments at all, so the sentence must be the
+        # approval one rather than "Missing required argument".
+        if: ${{ always() && inputs.chain }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app    = (Resolve-Path 'package').Path
+          $data   = Join-Path $env:RUNNER_TEMP 'ticket-data'
+          $work   = Join-Path $data 'workspace'
+          New-Item -ItemType Directory -Force -Path $work | Out-Null
+          $grants = Join-Path $data 'grants.json'
+          @{ automation = @{ project = @{ automatic = $true; surface = 'settings'; issued_by = 'settings';
+                                          granted_at = (Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz') } } } |
+            ConvertTo-Json -Depth 6 | Set-Content -Path $grants -Encoding utf8NoBOM
+          $session = Join-Path $data 'session.json'
+          Remove-Item $session -Force -ErrorAction SilentlyContinue
+          $env:CONTINUUM_DATA_DIR             = $data
+          $env:CONTINUUM_API_SESSION_PATH     = $session
+          $env:CONTINUUM_KEY_STORE_DIR        = Join-Path $data 'secrets'
+          $env:CONTINUUM_GRANTS_PATH          = $grants
+          $env:CONTINUUM_WORKSPACE_ROOTS      = $work
+          $env:CONTINUUM_FILESYSTEM_MODE      = 'read_write'
+          $env:CONTINUUM_ALLOW_FILE_WRITES    = '1'
+          $env:CONTINUUM_ALLOW_PLAINTEXT_KEYS = '1'
+          $engine = Start-Process -FilePath (Join-Path $app 'py\python.exe') -ArgumentList '-m','continuum_mcp','--api-only' -WorkingDirectory $app -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP 'ticket-engine.out') -RedirectStandardError (Join-Path $env:RUNNER_TEMP 'ticket-engine.err')
+          $proof = 1
+          try {
+            $deadline = (Get-Date).AddSeconds(120)
+            while (-not (Test-Path $session) -and (Get-Date) -lt $deadline -and -not $engine.HasExited) { Start-Sleep -Seconds 2 }
+            if (-not (Test-Path $session)) {
+              Write-Host '--- engine stderr ---'
+              Get-Content (Join-Path $env:RUNNER_TEMP 'ticket-engine.err') -ErrorAction SilentlyContinue | Write-Host
+              throw 'TICKET PROOF FAILED at the engine link: it published no session.json'
+            }
+            $py = Join-Path $app 'py\python.exe'
+            # What model.build would leave behind if it ran. Snapshotted rather than required
+            # absent: the chain step may already have written it on this machine, and a file
+            # that is there and unchanged is the same evidence as a file that was never made.
+            $job = Join-Path $env:LOCALAPPDATA 'RevitDwgSeed\job.txt'
+            & $py .github/scripts/ticket_proof.py --session $session --workspace $work --write-tool workspace_write --also 'model.build:{}' --also 'drawing.export:{}' --also-watch $job --selftest
+            $proof = $LASTEXITCODE
+          } finally {
+            if (-not $engine.HasExited) { Stop-Process -Id $engine.Id -Force -ErrorAction SilentlyContinue }
+            Get-Process llama-server -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          }
+          if ($proof -ne 0) {
+            throw "TICKET PROOF FAILED for build $env:CONTINUUM_VERSION: the lines above name the case, and the sentence the app printed is in them."
+          }
+          "TICKET PROOF PASSED: the write was refused with no ticket in Arabic and a ticket number, ran once with it, and the same ticket again wrote nothing" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
       - name: Local model weights cache - the 1.03 GB file, fetched once, not on every run
         if: ${{ always() && (inputs.chain || inputs.publish) }}
         uses: actions/cache@v4
