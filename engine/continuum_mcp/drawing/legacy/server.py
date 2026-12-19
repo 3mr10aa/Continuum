@@ -697,8 +697,8 @@ def _inspect_dwg(path, arguments):
     except DwgRouteError as exc:
         code = "dwg_no_converter" if getattr(exc, "code", 0) == 4 else "dwg_read_failed"
         return {"status": "refused", "code": code, "message": str(exc)}
-    return {
-        "status": "ok",
+    result = {
+        "status": "blocks_only" if record.get("blocks_only") else "ok",
         "route": record.get("path") or "",
         "version": record.get("version") or "",
         "version_name": record.get("version_name") or "",
@@ -707,6 +707,13 @@ def _inspect_dwg(path, arguments):
         "geometry": record.get("geometry") or [],
         "attempts": record.get("attempts") or [],
     }
+    if record.get("blocks_only"):
+        # A drawing whose content lives inside block definitions is not an empty drawing and not
+        # a no-geometry failure: it has content, and none of it is placed. Saying so is the whole
+        # difference between a person opening their file and a person told their file is blank.
+        result["message"] = (f"the drawing's content is inside blocks and none of it is placed: "
+                             f"{record.get('elements', 0)} entities sit in block definitions")
+    return result
 
 
 def tool_model_build(arguments):
