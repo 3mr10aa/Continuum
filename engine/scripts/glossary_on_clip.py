@@ -7,7 +7,12 @@ work was a python -c inside a PowerShell step and the traceback's third line, th
 reason, was never shown.
 
 Usage: python3 glossary_on_clip.py --text-file FILE [--terms "Revit,AutoCAD,MCB"]
-Prints two lines: the corrected text, then the substitutions joined by |.
+
+Prints three lines, in this order, every time: the corrected text, the substitutions joined
+by |, and the counts object. The substitutions line says `none` when nothing was substituted
+rather than being blank: the step that reads this output trims each line and drops the empty
+ones, so a blank line is not a line it can see, and a reader that has to guess how many lines
+it got breaks on the next clip with no substitutions in it.
 """
 from __future__ import annotations
 
@@ -34,7 +39,9 @@ def main(argv: list[str] | None = None) -> int:
     text = Path(args.text_file).read_text(encoding="utf-8")
     corrected, log = terms_correct.correct_transcript(text)
     print(corrected)
-    print("|".join(row.get("to", "") for row in log))
+    # Never an empty line: the reader drops those, so `none` is how "nothing was substituted"
+    # reaches it as the second of three lines instead of vanishing and shifting the counts up.
+    print("|".join(row.get("to", "") for row in log) or "none")
     wanted = [t.strip() for t in args.terms.split(",") if t.strip()]
     if wanted:
         before = sum(1 for t in wanted if t.lower() in text.lower())
