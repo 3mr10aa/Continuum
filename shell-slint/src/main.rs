@@ -1504,7 +1504,12 @@ slint::slint! {
                 stroke: root.dim; stroke-width: 1.3px; fill: transparent;
                 commands: "M1 1 L6 6 L11 1";
             }
-            pick-area := TouchArea { clicked => { root.pick-open = !root.pick-open; } }
+            pick-area := TouchArea {
+                clicked => {
+                    root.pick-open = !root.pick-open;
+                    if (root.pick-open) { root.chat-log-open = false; }
+                }
+            }
         }
         // The engine's control is not drawn here: it is a card in Settings, where he asked
         // for it twice. What used to be a pill at this spot is that card now.
@@ -2111,6 +2116,7 @@ slint::slint! {
             strip-area := TouchArea {
                 clicked => {
                     root.chat-log-open = !root.chat-log-open;
+                    if (root.chat-log-open) { root.pick-open = false; }
                     // Read when it is opened rather than at start-up: a strip nobody opens asks
                     // the engine for nothing.
                     if (root.chat-log-open) { root.logs_load(); }
@@ -2127,7 +2133,10 @@ slint::slint! {
                 // A small popover, not a wide card: 300px, rows of 22 and a step down in type,
                 // because the whole cluster - rules and panel - is one element and he judged it
                 // unreasonably big in a 1600px window.
-                x: root.col-x + 8px; y: 44px; width: 300px;
+                // Below the control that opened it, not over it: the pill runs to y 82 and a
+                // panel at 44 printed «تلقائي» and its chevron across the first log row. Same
+                // line as the model menu, so the two popovers share one left column.
+                x: root.col-x + 8px; y: 90px; width: 300px;
                 height: 10px + min(3, root.logs.length) * 22px;
                 border-radius: 10px;
                 background: sheet;
