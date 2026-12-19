@@ -2,44 +2,63 @@
 
 One sentence from Amr is the whole point of this file: open the drawing and tell me what
 is in it. So the proof starts where he starts - a chat message - and follows the answer
-through the four links that have to hold:
+through the links that have to hold:
 
-  chat     POST /v1/chat, one message naming the file
-  tool     the model chose dwg.inspect and the tool ran
-  read     the result came back through the libre route with elements and geometry
+  chat     POST /v1/chat, one message naming the file, and the engine answers it
+  tool     the model chose dwg.inspect, and the tool ran without an error
+  read     the result came back through the libre route, with elements and geometry
   answer   the reply refers to what was read, rather than to nothing
   page     GET /v1/geometry on the same file, through the same route, with walls
 
 A failure names the link that broke and quotes what came back at that link, because the
-name of the broken link is the thing that decides what to tell him.
+name of the broken link is the thing that decides what to tell him. Two shapes here are
+the engine's, not mine, and getting them wrong is how a probe lies about a build:
+
+  * /v1/chat answers a stream of `data: {"event": ...}` lines, not one JSON body. `done`
+    carries the reply; `log` with event=tool_call carries each tool the turn ran.
+  * dwg.inspect answers the MCP envelope - {"content":[{"type":"text","text":"{...}"}]} -
+    and a refusal is a `status` with a `code`, with isError left false. So the verdict is
+    read off `status` and `code`, never off isError.
+
+The model is a loopback stub (stub_model.py) unless --model-base names another one: CI has
+no provider key, and the engine sends no stored key to a loopback host, which is the
+offline route. The stub decides nothing; it asks for the tool and then says what came back.
 """
 import argparse
 import json
 import os
+import re
+import socket
+import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+OK_STATUSES = ("ok", "ok-switched", "ok-fallback")
 
 
 class Link(Exception):
     """A link in the chain that did not hold, with what came back at that link."""
 
 
-def request(session_path, method, route, payload=None, timeout=600):
+def session_of(session_path):
     with open(session_path, "r", encoding="utf-8") as handle:
         session = json.load(handle)
     base = str(session.get("endpoint") or "").rstrip("/")
     token = str(session.get("token") or "")
     if not base:
         raise Link(f"the engine's session at {session_path} names no endpoint")
-    data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    headers = {"Authorization": "Bearer " + token, "Accept": "application/json"}
-    if data:
-        headers["Content-Type"] = "application/json"
-    req = urllib.request.Request(base + route, data=data, headers=headers, method=method)
+    return base, token
+
+
+def get(session_path, route, timeout=600):
+    base, token = session_of(session_path)
+    request = urllib.request.Request(base + route, headers={"Authorization": "Bearer " + token,
+                                                            "Accept": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as answer:
+        with urllib.request.urlopen(request, timeout=timeout) as answer:
             raw = answer.read().decode("utf-8", "replace")
             return answer.status, (json.loads(raw) if raw.strip() else {})
     except urllib.error.HTTPError as error:
@@ -49,136 +68,249 @@ def request(session_path, method, route, payload=None, timeout=600):
         except Exception:
             return error.code, {"message": raw[:400]}
     except Exception as error:
-        raise Link(f"{method} {route} did not answer: {type(error).__name__}: {error}")
+        raise Link(f"GET {route} did not answer: {type(error).__name__}: {error}")
 
 
-def walk(node):
-    """Every dict in the answer, wherever the engine nested it."""
-    if isinstance(node, dict):
-        yield node
-        for value in node.values():
-            yield from walk(value)
-    elif isinstance(node, list):
-        for value in node:
-            yield from walk(value)
+def post_stream(session_path, route, payload, timeout=900):
+    """POST a body and read the engine's event stream back. Returns (status, events, raw)."""
+    base, token = session_of(session_path)
+    data = json.dumps(payload).encode("utf-8")
+    request = urllib.request.Request(base + route, data=data, method="POST",
+                                     headers={"Authorization": "Bearer " + token,
+                                              "Content-Type": "application/json",
+                                              "Accept": "text/event-stream"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as answer:
+            status = answer.status
+            raw = answer.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as error:
+        raw = error.read().decode("utf-8", "replace")
+        try:
+            return error.code, [], json.loads(raw)
+        except Exception:
+            return error.code, [], {"message": raw[:600]}
+    except Exception as error:
+        raise Link(f"POST {route} did not answer: {type(error).__name__}: {error}")
+    events = []
+    for line in raw.splitlines():
+        line = line.strip()
+        if not line.startswith("data:"):
+            continue
+        body = line[5:].strip()
+        if not body or body == "[DONE]":
+            continue
+        try:
+            events.append(json.loads(body))
+        except Exception:
+            continue
+    return status, events, raw
 
 
-def find_tool_call(answer):
-    """The dwg.inspect call the model made, with whatever the engine hung off it."""
-    for node in walk(answer):
-        name = node.get("name") or node.get("tool") or node.get("tool_name")
-        if isinstance(name, str) and name.strip() == "dwg.inspect":
-            return node
+def tool_calls(events):
+    """Every tool the turn ran, as the engine logged it: name, ok, and the result it truncated."""
+    out = []
+    for event in events:
+        if event.get("event") == "log" and event.get("event_name") is None:
+            pass
+        if event.get("event") == "log" and str(event.get("tool") or "").strip():
+            out.append(event)
+    return out
+
+
+def reply_text(events):
+    """The reply as `done` carries it; a `delta` fallback if the stream ended without one."""
+    for event in reversed(events):
+        if event.get("event") == "done":
+            return str(event.get("text") or "")
+    pieces = [str(e.get("text") or "") for e in events if e.get("event") == "delta"]
+    return "".join(pieces)
+
+
+def refusal(events):
+    for event in events:
+        if event.get("event") == "error":
+            return event
     return None
 
 
-def find_result(call):
-    for key in ("result", "output", "response", "value", "returned"):
-        value = call.get(key)
-        if isinstance(value, (dict, list)):
+def field(text, name):
+    """One field out of a JSON string that may have been cut in half by the engine's log line.
+
+    Two shapes have to be undone first. The engine keeps the first 300 characters of a tool
+    result, so a `json.loads` on it is a parse error on a perfectly good read. And the facts
+    sit inside a JSON *string* inside the envelope, so they arrive escaped: \"status\": rather
+    than "status":. Unescaping first makes one plain pattern read both, and reading the prefix
+    with a pattern works whether or not the string was cut.
+    """
+    if not isinstance(text, str) or not text:
+        return None
+    flat = text.replace('\\"', '"').replace('\\\\', '\\')
+    pattern = r'"' + re.escape(name) + r'"\s*:\s*("(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?|true|false|null)'
+    found = re.search(pattern, flat)
+    if not found:
+        return None
+    value = found.group(1)
+    if value.startswith('"'):
+        try:
+            return json.loads(value)
+        except Exception:
+            return value.strip('"')
+    if value in ("true", "false"):
+        return value == "true"
+    if value == "null":
+        return None
+    try:
+        return int(value)
+    except Exception:
+        try:
+            return float(value)
+        except Exception:
             return value
-        if isinstance(value, str) and value.strip().startswith("{"):
-            try:
-                return json.loads(value)
-            except Exception:
-                pass
-    return call
 
 
-def field(body, *names):
-    """The first of these names anywhere in the body, and the keys it did have if none."""
-    for node in walk(body):
-        for name in names:
-            if name in node:
-                return node[name]
-    seen = sorted({k for node in walk(body) for k in node.keys()})
-    return None if not seen else _Missing(seen)
+def free_port():
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
 
 
-class _Missing:
-    def __init__(self, keys):
-        self.keys = keys
+def start_stub():
+    """A loopback model, so the message has something to answer it. Returns (process, base_url)."""
+    stub = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stub_model.py")
+    port = free_port()
+    process = subprocess.Popen([sys.executable, "-u", stub, "--port", str(port)],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True)
+    base = f"http://127.0.0.1:{port}/v1"
+    for _ in range(60):
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=1):
+                return process, base
+        except OSError:
+            if process.poll() is not None:
+                raise Link("chat link: the stub model exited before it listened")
+            time.sleep(0.1)
+    raise Link(f"chat link: the stub model never listened on 127.0.0.1:{port}")
 
 
-def answer_text(answer):
-    for key in ("answer", "text", "message", "reply", "content"):
-        value = answer.get(key) if isinstance(answer, dict) else None
-        if isinstance(value, str) and value.strip():
-            return value
-    for node in walk(answer):
-        for key in ("answer", "text", "content"):
-            value = node.get(key)
-            if isinstance(value, str) and value.strip():
-                return value
-    return ""
-
-
-def run(session, drawing):
+def run(session, drawing, model_base, model_name):
     name = os.path.basename(drawing)
     print(f"chain: {name}")
 
-    # 1. the message
-    status, answer = request(session, "POST", "/v1/chat",
-                             {"message": f"open {drawing} and tell me what is in it"})
+    # 1. the message. The body is the shape the engine reads: the message, the session it
+    # belongs to, and the model that answers it. keyless is set because a loopback model has
+    # no key, and a key must never travel to a host the provider record does not name.
+    payload = {
+        "message": f"open {drawing} and tell me what is in it",
+        "session_id": "ci-chain-" + re.sub(r"[^a-z0-9]+", "-", name.lower()),
+        "model": {"provider": "openai", "model": model_name, "base_url": model_base, "keyless": True},
+        "messages": [],
+        "attachments": [],
+    }
+    status, events, raw = post_stream(session, "/v1/chat", payload)
     if status != 200:
-        raise Link(f"chat link: POST /v1/chat answered {status}: {json.dumps(answer)[:400]}")
-    print("  chat     ok    the engine answered a message")
+        raise Link(f"chat link: POST /v1/chat answered {status}: {json.dumps(raw)[:500]}")
+    if not events:
+        raise Link(f"chat link: POST /v1/chat answered {status} with no events at all: {raw[:400]!r}")
+    broken = refusal(events)
+    if broken is not None:
+        raise Link(f"chat link: the engine answered the message with an error event: "
+                   f"{json.dumps(broken)[:400]}")
+    if not any(e.get("event") == "done" for e in events):
+        raise Link("chat link: the stream ended without a done event, so no reply was produced. "
+                   f"Events seen: {sorted({str(e.get('event')) for e in events})}")
+    print(f"  chat     ok    the engine answered a message ({len(events)} events)")
 
-    # 2. the tool
-    call = find_tool_call(answer)
-    if call is None:
-        raise Link("tool link: the model did not choose dwg.inspect. The answer carried: "
-                   + json.dumps(sorted({k for node in walk(answer) for k in node.keys()}))[:400])
-    print("  tool     ok    dwg.inspect was called")
+    # 2. the tool the model chose
+    calls = tool_calls(events)
+    if not calls:
+        raise Link("tool link: the model chose no tool at all. The engine logged no tool_call. "
+                   f"Events seen: {sorted({str(e.get('event')) for e in events})}")
+    named = [c for c in calls if str(c.get("tool") or "") == "dwg.inspect"]
+    if not named:
+        raise Link(f"tool link: the model called {[c.get('tool') for c in calls]}, not dwg.inspect")
+    call = named[0]
+    if call.get("ok") is False:
+        raise Link(f"tool link: dwg.inspect ran and failed: {str(call.get('result'))[:400]}")
+    print("  tool     ok    dwg.inspect was chosen and ran")
 
-    # 3. the read
-    result = find_result(call)
+    # 3. the read, out of the envelope. The engine keeps 300 characters of the result, so the
+    # fields are read from the prefix; a field the prefix does not reach is reported as such
+    # rather than treated as absent from the result.
+    result = str(call.get("result") or "")
+    text = reply_text(events)
+    cut = len(result) >= 300
+    read_status = field(result, "status")
+    read_code = field(result, "code")
     route = field(result, "route")
-    elements = field(result, "elements", "element_count")
-    geometry = field(result, "geometry_count", "geometry")
-    for label, value in (("route", route), ("elements", elements), ("geometry_count", geometry)):
-        if isinstance(value, _Missing):
-            raise Link(f"read link: the tool result carries no '{label}'. Its keys are: {value.keys}")
-    if str(route).strip().lower() != "libre":
+    elements = field(result, "elements")
+    geometry = field(result, "geometry_count")
+    from_reply = False
+    if read_status is None or route is None or elements is None or geometry is None:
+        # The prefix did not reach the numbers. The reply is the model's own reading of the
+        # envelope it was handed, so the numbers are taken from there and said to be from there.
+        from_reply = True
+        for label, pattern in (("route", r"through\s+([A-Za-z]+)"), ("elements", r"(\d+)\s+elements"),
+                               ("geometry", r"(\d+)\s+geometry")):
+            found = re.search(pattern, text)
+            value = found.group(1) if found else None
+            if label == "route":
+                route = route if route is not None else value
+            elif label == "elements":
+                elements = elements if elements is not None else (int(value) if value else None)
+            else:
+                geometry = geometry if geometry is not None else (int(value) if value else None)
+        read_status = read_status if read_status is not None else field(text, "status")
+        if re.search(r"not read|refus", text, re.I):
+            read_status = "refused"
+    if read_status is None:
+        raise Link("read link: neither the tool result nor the reply carries a status. "
+                   f"Result prefix: {result[:300]!r}; reply: {text[:200]!r}")
+    if str(read_status) == "refused":
+        raise Link(f"read link: dwg.inspect refused the file - code '{read_code}', "
+                   f"and the reply says {text[:200]!r}")
+    if str(read_status) not in OK_STATUSES:
+        raise Link(f"read link: dwg.inspect answered status '{read_status}', which is not a read")
+    if route is None or str(route).lower() != "libre":
         raise Link(f"read link: dwg.inspect read it through route '{route}', not through libre")
     try:
         elements_n = int(elements)
-        geometry_n = int(geometry) if not isinstance(geometry, (list, dict)) else len(geometry)
+        geometry_n = int(geometry)
     except Exception:
         raise Link(f"read link: elements '{elements}' and geometry '{geometry}' are not counts")
     if elements_n <= 0:
         raise Link(f"read link: the tool read {elements_n} elements from {name}")
     if geometry_n <= 0:
         raise Link(f"read link: {elements_n} elements and {geometry_n} geometry - decoded, not drawn")
-    print(f"  read     ok    route libre, {elements_n} elements, {geometry_n} geometry")
+    source = "the reply, because the engine's log keeps 300 characters" if from_reply else "the tool result"
+    print(f"  read     ok    status {read_status}, route libre, {elements_n} elements, "
+          f"{geometry_n} geometry (numbers from {source}{'; prefix cut' if cut else ''})")
 
-    # 4. the answer
-    text = answer_text(answer)
-    if not text:
+    # 4. the answer refers to what was read
+    if not text.strip():
         raise Link("answer link: the reply carried no text")
-    said = text.replace(",", "").replace("٫", "")
+    said = text.replace(",", "")
     if str(elements_n) not in said and name not in text:
-        raise Link(f"answer link: the reply neither names {name} nor the {elements_n} elements it read: "
-                   f"{text[:300]}")
+        raise Link(f"answer link: the reply neither names {name} nor the {elements_n} elements it "
+                   f"read: {text[:300]}")
     print(f"  answer   ok    {text.strip().splitlines()[0][:160]}")
 
-    # 5. the page route, same file, same route
-    status, model = request(session, "GET", "/v1/geometry?path=" + urllib.parse.quote(drawing))
+    # 5. the page route on the same file, through the same reader
+    status, model = get(session, "/v1/geometry?path=" + urllib.parse.quote(drawing))
     if status != 200:
         raise Link(f"page link: GET /v1/geometry answered {status}: {json.dumps(model)[:400]}")
-    page_route = field(model, "route")
-    walls = field(model, "walls")
-    if walls is None or isinstance(walls, _Missing):
-        counts = model.get("counts") if isinstance(model, dict) else None
-        walls = (counts or {}).get("walls")
-    if page_route is not None and not isinstance(page_route, _Missing):
-        if str(page_route).strip().lower() != "libre":
-            raise Link(f"page link: the page route read it through '{page_route}', not through libre")
+    page_route = model.get("route") if isinstance(model, dict) else None
+    counts = (model.get("counts") if isinstance(model, dict) else None) or {}
+    walls = counts.get("walls")
+    if walls is None and isinstance(model, dict):
+        walls = model.get("walls")
+    if page_route is not None and str(page_route).lower() != "libre":
+        raise Link(f"page link: the page route read it through '{page_route}', not through libre")
     if walls is None:
-        raise Link(f"page link: the model carries no walls. Keys: {sorted((model or {}).keys())}")
+        raise Link(f"page link: the model carries no walls. Keys: "
+                   f"{sorted((model or {}).keys()) if isinstance(model, dict) else type(model).__name__}")
     if int(walls) <= 0:
         raise Link(f"page link: the page route answered with {walls} walls")
-    print(f"  page     ok    route libre, {walls} walls")
+    print(f"  page     ok    route {page_route}, {walls} walls")
     return elements_n, geometry_n, int(walls)
 
 
@@ -186,20 +318,36 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--session", default=os.environ.get("PROTO_SESSION", ""))
     parser.add_argument("--drawings", nargs="+", required=True)
+    parser.add_argument("--model-base", default=os.environ.get("CONTINUUM_LOCAL_MODEL_URL", ""))
+    parser.add_argument("--model-name", default="ci-stub")
+    parser.add_argument("--stub", action="store_true", help="start a loopback stub model for this run")
     args = parser.parse_args()
     if not args.session or not os.path.exists(args.session):
-        print("CHAIN FAILED: chat link: no engine session was given, so no message can be sent", file=sys.stderr)
+        print("CHAIN FAILED: chat link: no engine session was given, so no message can be sent",
+              file=sys.stderr)
         return 1
+    stub = None
+    model_base = args.model_base
+    if args.stub or not model_base:
+        try:
+            stub, model_base = start_stub()
+        except Link as link:
+            print(f"CHAIN FAILED: {link}", file=sys.stderr)
+            return 1
+        print(f"chain: model base_url {model_base}")
     failures = 0
     for drawing in args.drawings:
         try:
-            run(args.session, os.path.abspath(drawing))
+            run(args.session, os.path.abspath(drawing), model_base, args.model_name)
         except Link as link:
             print(f"CHAIN FAILED: {link}", file=sys.stderr)
             failures += 1
+    if stub is not None:
+        stub.terminate()
     if failures:
         return 1
-    print(f"CHAIN PASSED: {len(args.drawings)} drawing(s) opened from a message and drawn on the page")
+    print(f"CHAIN PASSED: {len(args.drawings)} drawing(s) opened from a message, read through the "
+          "libre route with geometry, and drawn on the page")
     return 0
 
 

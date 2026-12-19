@@ -4046,7 +4046,10 @@ jobs:
         # chain is proved on the bytes that reach him rather than on a checkout of the tree.
         if: ${{ inputs.chain }}
         env:
-          CONTINUUM_CHAT_OFFLINE: '1'
+          # The tool set is fixed for this step so the model's choice is a choice among real
+          # tools, and the model itself is a loopback stub: CI has no provider key and the
+          # engine sends no stored key to a loopback base_url, which is the offline route.
+          CONTINUUM_TOOL_MODE: 'fixed'
         run: |
           $ErrorActionPreference = 'Stop'
           $app = (Resolve-Path 'package').Path
@@ -4097,7 +4100,7 @@ jobs:
           }
           Write-Host ("chain: {0} drawing(s), {1} to {2}" -f $files.Count, $files[0], $files[-1])
 
-          & (Join-Path $app 'py\python.exe') .github/scripts/chain_proof.py --session $session --drawings @files
+          & (Join-Path $app 'py\python.exe') .github/scripts/chain_proof.py --session $session --drawings @files --stub
           $chain = $LASTEXITCODE
           if (-not $engine.HasExited) { Stop-Process -Id $engine.Id -Force -ErrorAction SilentlyContinue }
           if ($chain -ne 0) {
