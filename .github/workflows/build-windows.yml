@@ -68,6 +68,13 @@ on:
         description: "Local model for the tool-choice step: qwen3-0.6b-q4_k_m or qwen3-1.7b-q4_k_m"
         type: string
         default: "qwen3-0.6b-q4_k_m"
+      prompt_pair:
+        # Two arms on whichever model toolchoice_model names: the tools parameter as the app
+        # sends it, and no tools at all. The question is whether the block's damage is a property
+        # of this model at this size or of the block itself, so the model is the variable.
+        description: "Two arms (tools parameter vs nothing) on the model under test"
+        type: boolean
+        default: false
       prompt_cuts:
         # The same question with the tools block shrunk two ways - six tools with one-line
         # descriptions, and the three a drawing question needs with full descriptions - against
@@ -4465,6 +4472,16 @@ jobs:
           Get-Process llama-server -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           ("offline: the local model answered from the payload's llama.cpp with downloads switched off - provider {0}, {1} characters" -f $done.provider, $text.Length) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
+      - name: Local model weights cache - the 4B, fetched once, for the size experiment
+        # Amr set the ceiling at 2 GB and the 4B measured 1,785 MiB peak, so it is inside what he
+        # approved. The weights are not on the runner: this keeps them between runs rather than
+        # pulling 2.5 GB every time.
+        if: ${{ always() && (inputs.chain || inputs.publish) }}
+        uses: actions/cache@v4
+        with:
+          path: C:\qwen4
+          key: qwen3-4b-q4-k-m-f6f85177
+
       - name: Local model weights cache - the 0.6B, fetched once, for the tool-choice proof
         if: ${{ always() && inputs.chain }}
         uses: actions/cache@v4
@@ -4503,6 +4520,11 @@ jobs:
               cached = 'C:\qwen0\Qwen3-0.6B-Q4_K_M.gguf'
               file = 'Qwen3-0.6B-Q4_K_M.gguf'
               url = 'https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf' }
+            'qwen3-4b-q4_k_m' = @{ bytes = 2497281312
+              sha = 'f6f851777709861056efcdad3af01da38b31223a3ba26e61a4f8bf3a2195813a'
+              cached = 'C:\qwen4\Qwen3-4B-Q4_K_M.gguf'
+              file = 'Qwen3-4B-Q4_K_M.gguf'
+              url = 'https://huggingface.co/unsloth/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf' }
             'qwen3-1.7b-q4_k_m' = @{ bytes = 1107409472
               sha = 'b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897'
               cached = 'C:\qwen\Qwen3-1.7B-Q4_K_M.gguf'
@@ -4584,9 +4606,12 @@ jobs:
           # The rendered prompt, when it is asked for. A second server with the app's own flags
           # plus -v: the app's server is untouched, and this one differs by verbosity and port.
           # Run before the throw below, so a failed choice still yields the prompt that caused it.
-          if ("${{ inputs.prompt_dump }}" -eq 'true' -or "${{ inputs.prompt_matrix }}" -eq 'true' -or "${{ inputs.prompt_cuts }}" -eq 'true') {
+          if ("${{ inputs.prompt_dump }}" -eq 'true' -or "${{ inputs.prompt_matrix }}" -eq 'true' -or "${{ inputs.prompt_cuts }}" -eq 'true' -or "${{ inputs.prompt_pair }}" -eq 'true') {
             $renderThinking = if ("${{ inputs.toolchoice_thinking }}" -eq 'true') { 'on' } else { 'off' }
             $renderArgs = @()
+            if ("${{ inputs.prompt_pair }}" -eq 'true') {
+              $renderArgs += @('--pair', '--plain-repeats', '6', '--out', (Join-Path $env:RUNNER_TEMP 'prompt-arms.txt'))
+            }
             if ("${{ inputs.prompt_cuts }}" -eq 'true') {
               $renderArgs += @('--cuts', '--plain-repeats', '6', '--out', (Join-Path $env:RUNNER_TEMP 'prompt-arms.txt'))
             }
@@ -4619,7 +4644,7 @@ jobs:
       - name: The arms' answers, as a file somebody can open
         # The evidence for the prompt experiment: every arm's answers and the rendered prompt
         # for each request, uploaded rather than left in a log nobody without a token can read.
-        if: ${{ always() && (inputs.prompt_matrix || inputs.prompt_cuts) }}
+        if: ${{ always() && (inputs.prompt_matrix || inputs.prompt_cuts || inputs.prompt_pair) }}
         uses: actions/upload-artifact@v4
         with:
           name: prompt-arms

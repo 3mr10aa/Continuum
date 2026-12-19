@@ -75,6 +75,8 @@ def main():
     parser.add_argument("--plain-repeats", type=int, default=6)
     parser.add_argument("--matrix", "--arms", action="store_true", dest="matrix",
                         help="four arms that separate the schemas from the template's preamble")
+    parser.add_argument("--pair", action="store_true",
+                        help="two arms - the tools parameter and nothing - on the model under test")
     parser.add_argument("--cuts", action="store_true",
                         help="the same question with the tools block shrunk two ways, plus a control")
     parser.add_argument("--out", default="", help="where to write the arms' answers")
@@ -125,6 +127,48 @@ def main():
                                             "tools": tools}, timeout=30)
                 status, body = (200, json.dumps(answer, ensure_ascii=False)) if "error" not in answer else (0, answer["error"])
             print(f"render: {door} answered {status}: {str(body)[:200]!r}")
+
+        if args.pair:
+            # Two arms, one variable: the model. The tools parameter as the app sends it, and no
+            # tools at all - the same question, the same sampling, the same everything else. This
+            # is the question tonight's data points at: is the Arabic damage a property of the
+            # 1.7B at its size, or of the block itself?
+            report = [f"model {args.model}, max_tokens {args.max_tokens}, temperature "
+                      f"{args.temperature}, {args.plain_repeats} independent draws per arm "
+                      f"(seed = repeat index), question: {PLAIN}"]
+            print(report[0])
+            for label, specs in (("tools parameter", tools), ("nothing", None)):
+                characters = len(json.dumps(specs, ensure_ascii=False)) if specs else 0
+                contaminated = 0
+                for repeat in range(args.plain_repeats):
+                    payload = {"model": "render",
+                               "messages": [{"role": "system", "content": SYSTEM},
+                                            {"role": "user", "content": PLAIN}],
+                               "temperature": args.temperature,
+                               "seed": repeat + 1,
+                               "max_tokens": args.max_tokens,
+                               "chat_template_kwargs": {"enable_thinking": args.thinking == "on"}}
+                    if specs:
+                        payload["tools"] = specs
+                        payload["tool_choice"] = "auto"
+                    again = post(base + "/v1/chat/completions", payload)
+                    said = ((again.get("choices") or [{}])[0] or {}).get("message") or {}
+                    text = str(said.get("content") or "")
+                    bad = [ch for ch in text if ("a" <= ch.lower() <= "z")]
+                    if bad:
+                        contaminated += 1
+                    line = (f"pair [{label}] tools-json {characters} chars, repeat {repeat + 1} "
+                            f"seed {repeat + 1}: {'CONTAMINATED' if bad else 'clean'} :: {text[:200]}")
+                    print("render: " + line)
+                    report.append(line)
+                summary = (f"pair [{label}]: tools-json {characters} characters, "
+                           f"{contaminated} of {args.plain_repeats} contaminated")
+                print("render: " + summary)
+                report.append(summary)
+            if args.out:
+                with open(args.out, "w", encoding="utf-8") as handle:
+                    handle.write("\n".join(report) + "\n")
+                print(f"render: the pair written to {args.out}")
 
         if args.cuts:
             # A curve rather than a yes or no: the same question, the same sampling, and the
@@ -258,7 +302,7 @@ def main():
                 with open(args.out, "w", encoding="utf-8") as handle:
                     handle.write("\n".join(report) + "\n")
                 print(f"render: the arms written to {args.out}")
-        elif not args.cuts:
+        elif not (args.cuts or args.pair):
             prompt = f"افتح الملف {args.drawing} وقولي فيه إيه."
             body = {"model": "render", "messages": [{"role": "system", "content": SYSTEM},
                                                     {"role": "user", "content": prompt}],
