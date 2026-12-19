@@ -3643,6 +3643,87 @@ jobs:
             "evidence: every picture the artifact must carry is there" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           }
 
+      - name: The stock previous release upgrades itself to this build, with nothing of ours added
+        # The claim Amr was given in his own language: the build on his machine installs this one by
+        # itself. That is 0.5.2's own updater, its own launcher and its own feed resolution, with no
+        # copy-over, no preloaded setup and no planted state - the opposite of the two steps above,
+        # which prove the updater this build ships. Both claims matter and they are not the same.
+        # A stable build does not see a prerelease, so this can only run once this version IS the
+        # stable release: in the publishing run it says so and skips, and the run after the promote
+        # is the one that proves it.
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.prove_update }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $rels = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases?per_page=30"
+          $current = [version]$env:CONTINUUM_VERSION
+          $previous = $rels |
+            Where-Object { -not $_.draft -and -not $_.prerelease -and $_.tag_name -match '^v\d+\.\d+\.\d+$' -and [version]$_.tag_name.Substring(1) -lt $current } |
+            Sort-Object { [version]$_.tag_name.Substring(1) } -Descending | Select-Object -First 1
+          if (-not $previous) { Write-Host "no earlier stable release exists"; exit 0 }
+          $stableThis = @($rels | Where-Object { -not $_.draft -and -not $_.prerelease -and $_.tag_name -eq "v$env:CONTINUUM_VERSION" -and (@($_.assets) | Where-Object { $_.name -eq 'latest.json' }) }).Count -gt 0
+          if (-not $stableThis) {
+            Write-Host "SKIPPED: v$env:CONTINUUM_VERSION is not a stable release yet, and a stable build does not see a prerelease."
+            Write-Host "SKIPPED: this claim is proved by the run made after the promote, not by this one."
+            "stock upgrade: SKIPPED - this build is a prerelease, so the build on his machine cannot see it yet" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            exit 0
+          }
+          $prevVersion = $previous.tag_name.Substring(1)
+          $asset = $previous.assets | Where-Object { $_.name -like 'Continuum-Setup-*.exe' } | Select-Object -First 1
+          if (-not $asset) { throw "release $($previous.tag_name) carries no setup exe" }
+          $prevSetup = Join-Path $env:RUNNER_TEMP $asset.name
+          curl.exe -sSL -o $prevSetup $asset.browser_download_url
+          if ($LASTEXITCODE -ne 0) { throw "downloading the previous installer failed" }
+          $log = Join-Path $env:RUNNER_TEMP 'stock-install.log'
+          $p = Start-Process -FilePath $prevSetup -PassThru -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=$log")
+          if (-not $p.WaitForExit(600000)) { throw 'installing the stock previous release did not finish' }
+          if ($p.ExitCode -ne 0) { throw "installing the stock previous release exited $($p.ExitCode); see $log" }
+          $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
+          $installed = (Get-Content (Join-Path $dir 'version.txt') -Raw).Trim()
+          if ($installed -ne $prevVersion) { throw "the previous installer put $installed on the machine, not $prevVersion" }
+
+          # Nothing of ours is added. If either of these exists, the step is proving itself.
+          Remove-Item (Join-Path $dir 'data\update-state.json') -Force -ErrorAction SilentlyContinue
+          Get-ChildItem (Join-Path $dir 'updates') -Filter '*.exe' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+          $shipped = (Get-FileHash (Join-Path $dir 'update.ps1') -Algorithm SHA256).Hash
+          $ours = (Get-FileHash (Join-Path 'package' 'update.ps1') -Algorithm SHA256).Hash
+          if ($shipped -eq $ours) { throw "the installed updater is this build's, not the stock one: the step would be proving the wrong thing" }
+          Write-Host "stock upgrade: $installed is installed with its own update.ps1 ($shipped), and this build's is $ours"
+
+          # What the shortcut does: the launcher, on its own, with no arguments from us.
+          $vbs = Join-Path $dir 'Continuum.vbs'
+          if (-not (Test-Path $vbs)) { throw "the install has no Continuum.vbs, so there is no shortcut path to run" }
+          $started = Get-Date
+          Start-Process -FilePath (Join-Path $env:WINDIR 'System32\wscript.exe') -ArgumentList @("`"$vbs`"") | Out-Null
+          $deadline = (Get-Date).AddSeconds(1200)
+          $now = $installed
+          while ((Get-Date) -lt $deadline) {
+            Start-Sleep -Seconds 10
+            $now = (Get-Content (Join-Path $dir 'version.txt') -Raw).Trim()
+            if ($now -eq $env:CONTINUUM_VERSION) { break }
+            $check = Get-Content (Join-Path $dir 'data\update-check.log') -Raw -ErrorAction SilentlyContinue
+            $apply = Get-Content (Join-Path $dir 'data\update-apply.log') -Raw -ErrorAction SilentlyContinue
+            if ($apply -match 'error') { Write-Host $apply }
+          }
+          $elapsed = [int]((Get-Date) - $started).TotalSeconds
+          Write-Host "stock upgrade: after $elapsed seconds version.txt says $now"
+          if ($now -ne $env:CONTINUUM_VERSION) {
+            Write-Host "--- update-check.log ---"; Get-Content (Join-Path $dir 'data\update-check.log') -ErrorAction SilentlyContinue | Select-Object -Last 20
+            Write-Host "--- update-apply.log ---"; Get-Content (Join-Path $dir 'data\update-apply.log') -ErrorAction SilentlyContinue | Select-Object -Last 30
+            throw "the stock $installed did not upgrade itself to $env:CONTINUUM_VERSION; it is $now after $elapsed seconds"
+          }
+          # And the app is back: the setup's relaunch, on the new version.
+          $up = $false
+          $deadline = (Get-Date).AddSeconds(180)
+          while ((Get-Date) -lt $deadline) {
+            if (@(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir, 'OrdinalIgnoreCase') -and $_.ProcessName -like '*continuum-ui*' }).Count -gt 0) { $up = $true; break }
+            Start-Sleep -Seconds 3
+          }
+          if (-not $up) { throw "the stock upgrade installed $env:CONTINUUM_VERSION but no window came back" }
+          Write-Host "stock upgrade: the build on his machine installed this one by itself and the window came back"
+          "stock upgrade: $prevVersion -> $env:CONTINUUM_VERSION by itself, with its own updater and no state file planted, window back up" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir, 'OrdinalIgnoreCase') } | Stop-Process -Force -ErrorAction SilentlyContinue
+
       - name: Upload the installer and the feed
         if: always()
         uses: actions/upload-artifact@v4
