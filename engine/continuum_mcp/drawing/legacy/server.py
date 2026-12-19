@@ -670,18 +670,78 @@ def slim(payload):
 
 
 def tool_dwg_inspect(arguments):
-    dwg = arguments.get("dwg_path", "")
-    # Route by what the file is. A DWG is read here, on this machine, through the DWG router -
-    # it needs no Revit and no AutoCAD. Only an .rvt goes to the Revit bridge, and a .dxf down
-    # the existing path. The result names the route that ran, so nobody has to guess which.
-    if str(dwg).lower().endswith(".dwg"):
-        return _inspect_dwg(dwg, arguments)
-    dump = arguments.get("dump_path") or (os.path.splitext(dwg)[0] + ".dump.json")
-    result = run_job("inspect", dwg, dump=dump)
+    drawing = str(arguments.get("dwg_path", ""))
+    suffix = os.path.splitext(drawing)[1].lower()
+    # Route by what the file is, and only by that. A .dwg and a .dxf are both read here, on this
+    # machine, with our own reader - neither needs Revit or AutoCAD, and neither needs anything
+    # running. Only an .rvt goes to the Revit bridge. Before this, a .dxf fell through to the
+    # Revit path and came back as "No Revit executable is configured" - a refusal about the
+    # wrong program for a file that never needed it. The result names the route that ran, so
+    # nobody has to guess which one answered.
+    if suffix == ".dwg":
+        return _inspect_dwg(drawing, arguments)
+    if suffix == ".dxf":
+        return _inspect_dxf(drawing, arguments)
+    if suffix != ".rvt":
+        return {"status": "refused", "code": "not_a_drawing",
+                "message": (f"{os.path.basename(drawing) or drawing} is not a drawing this build "
+                            f"reads: it takes a .dwg or a .dxf here, and a .rvt through Revit.")}
+    dump = arguments.get("dump_path") or (os.path.splitext(drawing)[0] + ".dump.json")
+    result = run_job("inspect", drawing, dump=dump)
     if result.get("status") == "ok":
         result["dump"] = dump
         result["layers"] = [event.get("detail") for event in read_log(result["log"])["events"]
                             if str(event.get("step", "")).startswith("inspect:")]
+    return result
+
+
+def _inspect_dxf(path, arguments):
+    """A DXF read by our own walk of its ENTITIES section - no converter, no Revit.
+
+    The same reader the DWG route uses on what dwg2dxf hands it, so a person who exports a DXF
+    and a person who opens the DWG beside it are not told two different things about one
+    drawing.
+    """
+    from continuum_mcp.drawing.dwg_route import dxf_geometry
+
+    if not os.path.exists(path):
+        return {"status": "refused", "code": "no_such_file",
+                "message": f"no such file: {path}"}
+    try:
+        got = dxf_geometry(path)
+    except Exception as exc:
+        return {"status": "refused", "code": "dxf_read_failed", "message": str(exc)[:400]}
+    entities = got.get("entities") or []
+    layers: dict[str, int] = {}
+    classes: dict[str, int] = {}
+    for entity in entities:
+        layer = str(entity.get("layer") or "")
+        layers[layer] = layers.get(layer, 0) + 1
+        kind = str(entity.get("type") or "")
+        classes[kind] = classes.get(kind, 0) + 1
+    blocks = int(got.get("block_elements") or 0)
+    if not entities and not blocks:
+        return {"status": "refused", "code": "no_geometry",
+                "message": (f"{os.path.basename(path)} has no entities in model or paper space: "
+                            f"it is not unreadable, it has nothing drawn in it")}
+    drawable = got.get("drawable") or []
+    result = {
+        "status": "blocks_only" if not entities and blocks else "ok",
+        "route": "dxf",
+        "version": "",
+        "version_name": "DXF",
+        "elements": len(entities),
+        "geometry_count": int(got.get("geometry_count") or 0),
+        "geometry": [{"type": e.get("type"), "layer": e.get("layer"),
+                      "points": e.get("points")} for e in drawable[:2000]],
+        "layers": [{"layer": name, "curves": count}
+                   for name, count in sorted(layers.items(), key=lambda kv: (-kv[1], kv[0]))],
+        "classes": dict(sorted(classes.items(), key=lambda kv: (-kv[1], kv[0]))),
+        "blocks": blocks,
+    }
+    if result["status"] == "blocks_only":
+        result["message"] = (f"the drawing's content is inside blocks and none of it is placed: "
+                             f"{blocks} entities sit in block definitions")
     return result
 
 
@@ -893,16 +953,17 @@ TOOLS = [
         "name": "dwg.inspect",
         "description": "Open a drawing and report what is in it: every layer with its curve "
                        "count, the curve classes, and the element type the mapping table gives "
-                       "it. It is a read: nothing of the person's is changed, and the only file "
-                       "it writes is its own run record under runs/<run_id>/. In this build it "
-                       "reads through the Revit add-in, so it needs Revit running with the "
-                       "add-in installed; a drawing it cannot read comes back as a named "
-                       "refusal, never as an empty success. Run it before model.build so "
+                       "it. It is a read: nothing of the person's is changed. It takes a .dwg "
+                       "or a .dxf and reads both here, on this machine, with our own reader - "
+                       "neither needs Revit or AutoCAD, and nothing has to be running. Only a "
+                       ".rvt goes to the Revit bridge, and that one does need Revit running "
+                       "with the add-in installed. A drawing it cannot read comes back as a "
+                       "named refusal, never as an empty success. Run it before model.build so "
                        "refusals are known before any element exists.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "dwg_path": {"type": "string", "description": "Absolute path to the DWG"},
+                "dwg_path": {"type": "string", "description": "Absolute path to the drawing: a .dwg or a .dxf, or a .rvt for the Revit bridge"},
                 "dump_path": {"type": "string", "description": "Where to write the dump JSON"},
             },
             "required": ["dwg_path"],
