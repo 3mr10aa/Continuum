@@ -2110,9 +2110,14 @@ slint::slint! {
             background: strip-area.has-hover ? fill-hover : transparent;
             // Measured from the left whatever the language is: the rules are a mark, not text,
             // so they do not mirror with the layout.
-            Rectangle { x: 0px; y: 0px; width: 96px; height: 2px; border-radius: 1px; background: root.dim; opacity: 0.75; }
-            Rectangle { x: 0px; y: 8px; width: 69px; height: 2px; border-radius: 1px; background: root.dim; opacity: 0.55; }
-            Rectangle { x: 0px; y: 16px; width: 46px; height: 2px; border-radius: 1px; background: root.dim; opacity: 0.4; }
+            // Full strength, and graduated by thickness rather than by fading. Opacity was the
+            // wrong tool twice over: on the light page the three measured 3.41, 2.33 and 1.80:1,
+            // and a rule at 1.80:1 is invisible. `ink-muted` at full strength is 4.55:1 on the
+            // light page and `dim` at full strength 5.89:1, so the mark reads in both themes and
+            // the graduation lives in the weight of the stroke.
+            Rectangle { x: 0px; y: 0px; width: 96px; height: 3px; border-radius: 1px; background: root.light ? ink-muted : root.dim; }
+            Rectangle { x: 0px; y: 9px; width: 69px; height: 2px; border-radius: 1px; background: root.light ? ink-muted : root.dim; }
+            Rectangle { x: 0px; y: 17px; width: 46px; height: 1px; border-radius: 1px; background: root.light ? ink-muted : root.dim; }
             strip-area := TouchArea {
                 clicked => {
                     root.chat-log-open = !root.chat-log-open;
