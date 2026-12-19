@@ -187,7 +187,7 @@ def tool_route(payload, drawing, workdir):
         json.dump(project, handle)
     try:
         space = Workspace(root)
-        space.unified_build_model("project.json")
+        built = space.unified_build_model("project.json")
     except Exception as error:
         raise Failure(f"the tool route failed: {type(error).__name__}: {error}")
     document, model = space.document, space.model
@@ -207,6 +207,9 @@ def tool_route(payload, drawing, workdir):
         return None, "refused the file - " + "; ".join(refused), False
     if counts.get("elements", 0) <= 0 and len(elements) <= 0:
         return None, (f"decoded nothing: no elements and no objects ({sources_note(counts)}; "
+                      f"the builder returned {built.get('elements')} elements, {built.get('objects')} "
+                      f"objects, unrecognized layers {built.get('unrecognized_layers')}, notes "
+                      f"{built.get('notes')}; "
                       f"{reader_probe(payload, drawing) or 'the reader was not asked'})"), False
     notes = [f"{row.get('filename')}: {row.get('records_note')}" for row in (counts.get("sources") or {}).values()
              if row.get("records_note")]

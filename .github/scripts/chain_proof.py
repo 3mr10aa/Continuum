@@ -110,14 +110,15 @@ def post_stream(session_path, route, payload, timeout=900):
 
 
 def tool_calls(events):
-    """Every tool the turn ran, as the engine logged it: name, ok, and the result it truncated."""
-    out = []
-    for event in events:
-        if event.get("event") == "log" and event.get("event_name") is None:
-            pass
-        if event.get("event") == "log" and str(event.get("tool") or "").strip():
-            out.append(event)
-    return out
+    """Every tool the turn ran, as the engine logged it: name, ok, and the result it truncated.
+
+    The engine builds each streamed payload as {"event": <name>} and then merges the fields
+    into it, so a log line written as emit("log", {"event": "tool_call", ...}) reaches the
+    wire as event == "tool_call", not "log". Reading for "log" is why a turn that ran the tool
+    was reported as a model that chose nothing.
+    """
+    return [event for event in events
+            if str(event.get("event")) == "tool_call" and str(event.get("tool") or "").strip()]
 
 
 def reply_text(events):
