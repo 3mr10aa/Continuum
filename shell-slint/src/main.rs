@@ -124,6 +124,10 @@ slint::slint! {
         text: string,
         row: int,
         col: int,
+        // The width this cell's column is allowed. Without it a cell has no width constraint,
+        // so it never wraps: the column simply grows to the longest line and a long note runs
+        // leftwards across the table instead of folding inside its own column.
+        w: length,
     }
 
     // A line of prose (kind 0) or a whole table (kind 1). One grid per table is what lets a
@@ -1681,6 +1685,7 @@ slint::slint! {
                                     spacing: 8px;
                                     for c in b.cells : Text {
                                         row: c.row; col: c.col;
+                                        width: c.w;
                                         text: c.text; color: root.ink; font-size: 13px;
                                         wrap: word-wrap; vertical-alignment: top;
                                         horizontal-alignment: root.is-rtl ? right : left;
@@ -10489,13 +10494,30 @@ fn rows_of(text: &str) -> slint::ModelRc<Block> {
             }),
             md::Block::Table(rows) => {
                 let cols = rows.first().map(|r| r.len()).unwrap_or(0);
+                // Column widths come from the content, with a ceiling. The ceiling is the
+                // half that was missing: a column as wide as its widest line never wraps, so a
+                // long note grew the column instead of folding inside it. Capped, the cell
+                // wraps, the row takes the height of its tallest wrapped cell, and the table's
+                // height is the sum of its rows.
+                let mut widths = vec![70.0f32; cols];
+                for row in rows.iter() {
+                    for (c, text) in row.iter().enumerate() {
+                        let at = cols - 1 - c;
+                        let est = 12.0 + text.chars().count() as f32 * 6.6;
+                        if est > widths[at] {
+                            widths[at] = est.min(260.0);
+                        }
+                    }
+                }
                 let mut cells: Vec<Cell> = Vec::new();
                 for (r, row) in rows.iter().enumerate() {
                     for (c, text) in row.iter().enumerate() {
+                        let at = cols - 1 - c;
                         cells.push(Cell {
                             text: text.clone().into(),
                             row: r as i32,
-                            col: (cols - 1 - c) as i32,
+                            col: at as i32,
+                            w: widths[at],
                         });
                     }
                 }
