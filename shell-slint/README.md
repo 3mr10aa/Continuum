@@ -46,3 +46,16 @@ Every run starts from a fresh prefs folder. A leftover conversation from an
 earlier run is drawn in front of a fixture, and the frame then describes the
 harness rather than the app: sixteen rows of old history once made a correct
 append look like an out-of-order list.
+
+**A harness that can silently ignore its own input will one day report a
+confident zero.** On 2026-12-19 a stub read a "force this state" file through a
+path helper it had never imported; the read failed, the failure was caught, and
+every request was answered from the stub's own default. The delete button then
+removed nothing and said so, in a correct sentence, about the wrong machine - and
+the frame looked like a defect in the app. Four frames that morning described the
+harness rather than the app: a stale build, a crop boundary, a leftover prefs
+folder, and this. Two habits cover all four. Make the harness fail loudly rather
+than quietly (a missing import or an unreadable file should stop the run, not
+fall through to a default), and make it say what it did in a log you read before
+you read the picture: the stub's line `delete answered deleted_bytes=0
+present_before=False` was the whole diagnosis in seven words.
