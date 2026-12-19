@@ -10116,12 +10116,17 @@ fn main() -> Result<(), slint::PlatformError> {
             if !ui.get_wipe_armed() {
                 let names: Vec<String> = wipe_targets().iter()
                     .map(|p| p.to_string_lossy().to_string()).collect();
+                let model_note = engine_data_dir()
+                    .and_then(|dir| local_model_note(&dir))
+                    .unwrap_or_else(|| (String::new(), String::new()));
                 ui.set_wipe_armed(true);
                 ui.set_storage_status(trf(
-                    format!("المسح الكامل بيشيل: {}. يعني ملفات البرنامج نفسه ومجلد البيانات معاهم. الملف اللي شغّال دلوقتي مش هيتشال، لأن البرنامج مش بيقدر يمسح نفسه. مفيش رجوع. اضغط «أكّد المسح الكامل» لو ده اللي عايزه.",
-                            if names.is_empty() { "—".to_string() } else { names.join(" و ") }),
-                    format!("the full wipe removes: {}. That is the program's own files, and the data folder with them. The file that is running now is not removed - a program cannot delete itself. There is no undo. Press \"Confirm full wipe\" if that is what you want.",
-                            if names.is_empty() { "-".to_string() } else { names.join(" and ") })).into());
+                    format!("المسح الكامل بيشيل: {}. يعني ملفات البرنامج نفسه ومجلد البيانات معاهم. {}. الملف اللي شغّال دلوقتي مش هيتشال، لأن البرنامج مش بيقدر يمسح نفسه. مفيش رجوع. اضغط «أكّد المسح الكامل» لو ده اللي عايزه.",
+                            if names.is_empty() { "—".to_string() } else { names.join(" و ") },
+                            model_note.0),
+                    format!("the full wipe removes: {}. That is the program's own files, and the data folder with them. {}. The file that is running now is not removed - a program cannot delete itself. There is no undo. Press \"Confirm full wipe\" if that is what you want.",
+                            if names.is_empty() { "-".to_string() } else { names.join(" and ") },
+                            model_note.1)).into());
                 return;
             }
             ui.set_wipe_armed(false);
@@ -12988,6 +12993,39 @@ fn wipe_plan() -> Vec<String> {
 /// installed into. The running executable is never removed - a program cannot delete the file
 /// it is running from - and the answer names it with that reason rather than skipping it
 /// quietly.
+/// The local model files a full wipe would take, with their size, because a confirmation that
+/// says only "the data folder" hides the one file the person cannot replace: on a machine with
+/// no network a wiped model cannot be fetched again, and the sentence that warns him has to say
+/// so rather than leaving it to be discovered afterwards.
+fn local_model_note(dir: &std::path::Path) -> Option<(String, String)> {
+    let mut found: Vec<(String, u64)> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(dir.join("models")) {
+        for entry in rd.flatten() {
+            let path = entry.path();
+            let name = path.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+            if !name.to_lowercase().ends_with(".gguf") {
+                continue;
+            }
+            if let Ok(meta) = path.metadata() {
+                if meta.is_file() {
+                    found.push((name, meta.len()));
+                }
+            }
+        }
+    }
+    if found.is_empty() {
+        return None;
+    }
+    found.sort_by(|a, b| b.1.cmp(&a.1));
+    let total: u64 = found.iter().map(|(_, bytes)| *bytes).sum();
+    let biggest = &found[0].0;
+    let mib = total as f64 / (1024.0 * 1024.0);
+    Some((
+        format!("ومعاهم موديل الموديل المحلي: {biggest} ({mib:.0} ميجابايت)، ومش هينفع يتحمّل تاني من غير إنترنت."),
+        format!("and with them the local model file: {biggest} ({mib:.0} MB), which cannot be downloaded again without a network."),
+    ))
+}
+
 fn wipe_targets() -> Vec<std::path::PathBuf> {
     let mut out: Vec<std::path::PathBuf> = Vec::new();
     if let Some(data) = engine_data_dir() {

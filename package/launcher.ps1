@@ -65,11 +65,14 @@ if (Test-Path (Join-Path $dwg 'dwg2dxf.exe')) {
 # The version this folder was installed as. version.txt is written by the build, shipped by
 # the installer and replaced by the next update, so it is the one number the window, the
 # installer's Programs and Features entry and the update check all agree on.
-# The local model's runtime ships in this folder too. The engine's own default is a relative
-# path it would download when it is missing, and on a machine with no network that download is
-# the error the person sees instead of an answer. Naming the binary outright removes both
-# questions at once: no working directory decides where the engine looks, and Clear local data
-# cannot take the runtime with it, because it is not in the data folder.
+# The local model's runtime ships in this folder too. The engine's own default is a path under
+# the app's data folder, and when nothing is there it tries to download the build - which on a
+# machine with no network is the error the person sees instead of an answer. Naming the binary
+# outright settles it: the engine reads CONTINUUM_LOCAL_LLAMA_BINARY before it looks in any
+# directory, so neither the working directory nor a change of where the data folder is can
+# move the runtime out from under it. Clear local data deletes a named list - settings,
+# session, key store, cache, logs - and this folder is not in it. The full wipe does remove it,
+# and its own confirmation now names the model file and says it cannot come back offline.
 $llama = Join-Path $app 'llama\b13269\llama-server.exe'
 if (Test-Path $llama) {
   $env:CONTINUUM_LOCAL_LLAMA_BINARY = $llama
