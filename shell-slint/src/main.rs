@@ -7749,6 +7749,10 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_weak = ui.as_weak();
         let note_timer = note_timer.clone();
         ui.on_msg_copy(move |text: slint::SharedString| {
+            // What was copied and how much of it, on the log: on a machine with no clipboard
+            // the press has to leave a trace that it reached this handler with the right words.
+            eprintln!("copy: {} char(s): {}", text.chars().count(),
+                      text.chars().take(24).collect::<String>());
             let said = if clip::copy(&text.to_string()) {
                 trf("اتنسخ".to_string(), "copied".to_string())
             } else {
@@ -7876,6 +7880,8 @@ fn main() -> Result<(), slint::PlatformError> {
             while vm.row_count() as i32 > at {
                 vm.remove((vm.row_count() - 1) as usize);
             }
+            eprintln!("retry: asking again for row {}: {}", seq,
+                      question.chars().take(24).collect::<String>());
             ui.set_copy_note(trf("بسأل تاني…".to_string(), "asking again…".to_string()).into());
             ui.invoke_send(question.into());
         });
@@ -7893,6 +7899,8 @@ fn main() -> Result<(), slint::PlatformError> {
             // The words go back into the field with the cursor's place, and the question is
             // gone from the transcript: pressing send writes it again, edited. Nothing is
             // sent until the person presses send.
+            eprintln!("edit: {} char(s) back into the box: {}", question.chars().count(),
+                      question.chars().take(24).collect::<String>());
             ui.set_draft(question.into());
             ui.set_copy_note(trf("عدّل كلامك واضغط إرسال.".to_string(),
                                  "edit the words, then press send.".to_string()).into());
