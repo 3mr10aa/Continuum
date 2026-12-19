@@ -21,6 +21,7 @@ systematic.
 """
 import argparse
 import json
+import re
 import os
 import socket
 import subprocess
@@ -72,6 +73,8 @@ def main():
     parser.add_argument("--log", default="", help="where to keep the server's own output")
     parser.add_argument("--thinking", choices=("on", "off"), default="off")
     parser.add_argument("--plain-repeats", type=int, default=2)
+    parser.add_argument("--matrix", action="store_true",
+                        help="the plain question twice with the tools block and twice without it")
     args = parser.parse_args()
 
     with open(args.tools, "r", encoding="utf-8") as handle:
@@ -115,24 +118,43 @@ def main():
                 status, body = (200, json.dumps(answer, ensure_ascii=False)) if "error" not in answer else (0, answer["error"])
             print(f"render: {door} answered {status}: {str(body)[:200]!r}")
 
-        prompt = f"افتح الملف {args.drawing} وقولي فيه إيه."
-        body = {"model": "render", "messages": [{"role": "system", "content": SYSTEM},
-                                                {"role": "user", "content": prompt}],
-                "tools": tools, "tool_choice": "auto", "temperature": 0, "max_tokens": 256,
-                "chat_template_kwargs": {"enable_thinking": args.thinking == "on"}}
-        answer = post(base + "/v1/chat/completions", body)
-        message = ((answer.get("choices") or [{}])[0] or {}).get("message") or {}
-        print("render: the drawing case answered:")
-        print("    " + json.dumps(message, ensure_ascii=False)[:600])
+        if args.matrix:
+            # Two arms, one difference: the tools block. Same model, same weights, same system
+            # message, same question, same sampling. If the foreign word appears only with the
+            # tools block, the block is what breaks the answer; if it appears in both, the
+            # tokenizer is doing it and the tools block is innocent.
+            for label, with_tools in (("plain with tools", True), ("plain without tools", False)):
+                for repeat in range(args.plain_repeats):
+                    payload = {"model": "render",
+                               "messages": [{"role": "system", "content": SYSTEM},
+                                            {"role": "user", "content": PLAIN}],
+                               "temperature": 0, "max_tokens": 64,
+                               "chat_template_kwargs": {"enable_thinking": args.thinking == "on"}}
+                    if with_tools:
+                        payload["tools"] = tools
+                        payload["tool_choice"] = "auto"
+                    again = post(base + "/v1/chat/completions", payload)
+                    said = ((again.get("choices") or [{}])[0] or {}).get("message") or {}
+                    print(f"render: {label}, run {repeat + 1}: {json.dumps(said, ensure_ascii=False)[:300]}")
+        else:
+            prompt = f"افتح الملف {args.drawing} وقولي فيه إيه."
+            body = {"model": "render", "messages": [{"role": "system", "content": SYSTEM},
+                                                    {"role": "user", "content": prompt}],
+                    "tools": tools, "tool_choice": "auto", "temperature": 0, "max_tokens": 256,
+                    "chat_template_kwargs": {"enable_thinking": args.thinking == "on"}}
+            answer = post(base + "/v1/chat/completions", body)
+            message = ((answer.get("choices") or [{}])[0] or {}).get("message") or {}
+            print("render: the drawing case answered:")
+            print("    " + json.dumps(message, ensure_ascii=False)[:600])
 
-        for i in range(args.plain_repeats):
-            again = post(base + "/v1/chat/completions",
-                         {"model": "render", "messages": [{"role": "system", "content": SYSTEM},
-                                                          {"role": "user", "content": PLAIN}],
-                          "temperature": 0, "max_tokens": 64,
-                          "chat_template_kwargs": {"enable_thinking": args.thinking == "on"}})
-            said = ((again.get("choices") or [{}])[0] or {}).get("message") or {}
-            print(f"render: plain case {i + 1} answered: {json.dumps(said, ensure_ascii=False)[:300]}")
+            for i in range(args.plain_repeats):
+                again = post(base + "/v1/chat/completions",
+                             {"model": "render", "messages": [{"role": "system", "content": SYSTEM},
+                                                              {"role": "user", "content": PLAIN}],
+                              "temperature": 0, "max_tokens": 64,
+                              "chat_template_kwargs": {"enable_thinking": args.thinking == "on"}})
+                said = ((again.get("choices") or [{}])[0] or {}).get("message") or {}
+                print(f"render: plain case {i + 1} answered: {json.dumps(said, ensure_ascii=False)[:300]}")
     finally:
         try:
             process.terminate()
@@ -141,9 +163,30 @@ def main():
             pass
         handle.close()
 
-    # The server writes the formatted prompt itself. Print the region around it rather than the
-    # whole log: the loader's output is hundreds of lines and the prompt is what we came for.
-    lines = open(log_path, encoding="utf-8", errors="replace").read().splitlines()
+    # Every prompt the server built, decoded from its own log record. One per request: the
+    # record carries "prompt" as the exact string it handed the model, which is the only place
+    # the template's work is visible.
+    raw = open(log_path, encoding="utf-8", errors="replace").read()
+    prompts = []
+    for match in re.finditer(r'"prompt":"', raw):
+        start = match.end() - 1
+        end = raw.find('","generated"', start)
+        if end < 0:
+            continue
+        try:
+            prompts.append(json.loads(raw[start:end + 1]))
+        except Exception:
+            continue
+    for number, text in enumerate(prompts, 1):
+        print(f"render: the prompt the server built for request {number} ({len(text)} characters), verbatim:")
+        for line in text.splitlines():
+            print("    " + line)
+        print("render: --- end of prompt ---")
+    if prompts:
+        return 0
+
+    # Nothing decoded: fall back to the region around the formatted prompt in the log.
+    lines = raw.splitlines()
     marks = [i for i, line in enumerate(lines) if "<|im_start|>" in line or "chat template" in line.lower()]
     if marks:
         start = max(0, marks[0] - 5)

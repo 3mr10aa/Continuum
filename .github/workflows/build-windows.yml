@@ -68,6 +68,14 @@ on:
         description: "Local model for the tool-choice step: qwen3-0.6b-q4_k_m or qwen3-1.7b-q4_k_m"
         type: string
         default: "qwen3-0.6b-q4_k_m"
+      prompt_matrix:
+        # The same question twice with the tools block and twice without it, same model, same
+        # weights, same sampling - and every rendered prompt dumped from the server's own log.
+        # If the foreign word appears only in the tools arm, the block is what breaks the
+        # answer; if it appears in both, the tokenizer is doing it on its own.
+        description: "Two-arm test: the plain Arabic question with and without the tools block"
+        type: boolean
+        default: false
       prompt_dump:
         # Starts a second llama-server beside the app's - same binary, same weights, same
         # template flags, plus -v - and prints the region of its log where it writes the
@@ -4568,9 +4576,11 @@ jobs:
           # The rendered prompt, when it is asked for. A second server with the app's own flags
           # plus -v: the app's server is untouched, and this one differs by verbosity and port.
           # Run before the throw below, so a failed choice still yields the prompt that caused it.
-          if ("${{ inputs.prompt_dump }}" -eq 'true') {
+          if ("${{ inputs.prompt_dump }}" -eq 'true' -or "${{ inputs.prompt_matrix }}" -eq 'true') {
             $renderThinking = if ("${{ inputs.toolchoice_thinking }}" -eq 'true') { 'on' } else { 'off' }
-            & $py .github/scripts/prompt_render.py --binary $server --model $weights --tools $tools --drawing $drawing --log (Join-Path $env:RUNNER_TEMP 'render-server.log') --thinking $renderThinking
+            $renderArgs = @()
+            if ("${{ inputs.prompt_matrix }}" -eq 'true') { $renderArgs += @('--matrix') }
+            & $py .github/scripts/prompt_render.py --binary $server --model $weights --tools $tools --drawing $drawing --log (Join-Path $env:RUNNER_TEMP 'render-server.log') --thinking $renderThinking @renderArgs
             if ($LASTEXITCODE -ne 0) { Write-Host 'render: the prompt dump did not finish; the tool-choice verdict stands on its own lines above.' }
           }
           if ($choice -ne 0) { throw "TOOLCHOICE FAILED for build $env:CONTINUUM_VERSION: the lines above are the model's own answers, and they are the finding." }
