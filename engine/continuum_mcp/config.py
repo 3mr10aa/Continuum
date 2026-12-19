@@ -1,5 +1,7 @@
 """Validated configuration. Secrets are never included in repr output."""
 from __future__ import annotations
+import os
+import sys
 from pathlib import Path
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -117,3 +119,46 @@ class Settings(BaseSettings):
         return [Path(p.strip()).expanduser().resolve() for p in self.workspace_roots.split(";") if p.strip()]
 
 settings = Settings()
+
+
+# The local model's two folders, as the defaults name them. A default that is relative is
+# resolved against whatever working directory the engine happens to be started in, and on a
+# machine where the launcher starts it somewhere else that is a folder the person's weights are
+# not in - which is how a 1.03 GB file on disk reads as absent.
+DEFAULT_MODELS_DIR = Path("./data/models")
+DEFAULT_LLAMA_DIR = Path("./data/llama/b13269")
+
+
+def app_data_dir() -> Path:
+    """The folder this app owns on this machine, resolved without the process's cwd.
+
+    %LOCALAPPDATA%\\Continuum\\data on Windows - the folder settings.json is written into and the
+    one the weights were found in - ~/.local/share/continuum/data on Linux, and
+    ~/Library/Application Support/Continuum/data on macOS. CONTINUUM_DATA_DIR wins over all
+    three, because a test or a portable install has to be able to say where its data is.
+    """
+    override = os.environ.get("CONTINUUM_DATA_DIR", "").strip()
+    if override:
+        return Path(override)
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        return Path(base) / "Continuum" / "data"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "Continuum" / "data"
+    return Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share")) / "continuum" / "data"
+
+
+def resolve_local_dir(configured: Path, *, default: Path, name: str) -> Path:
+    """A local-model folder, with the app's own data folder ahead of the relative default.
+
+    An explicit setting wins: somebody who named a folder meant that folder. Otherwise the
+    app's own data folder is used when it already exists - that is where a person's files
+    actually are, and it does not move with the working directory - and the relative default
+    stays as the fallback for a tree that has never had one. Nothing is moved or deleted:
+    this only decides which folder is read.
+    """
+    configured = Path(configured)
+    if configured != default:
+        return configured
+    absolute = app_data_dir() / name
+    return absolute if absolute.is_dir() else default

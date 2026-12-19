@@ -750,7 +750,13 @@ def build_local_runtime(log=None):
     question in is the sort of thing that makes a weak machine feel broken.
     """
     from .local_runtime import DEFAULT_MODEL, LocalRuntime, read_choice
-    common = dict(models_dir=settings.local_models_dir, llama_dir=settings.local_llama_dir,
+    from .config import DEFAULT_LLAMA_DIR, DEFAULT_MODELS_DIR, resolve_local_dir
+    # Resolved before the runtime sees them: a relative default follows the working directory,
+    # and the launcher decides that, not this engine.
+    models_dir = resolve_local_dir(settings.local_models_dir, default=DEFAULT_MODELS_DIR, name="models")
+    llama_dir = resolve_local_dir(settings.local_llama_dir, default=DEFAULT_LLAMA_DIR,
+                                  name="llama/b13269")
+    common = dict(models_dir=models_dir, llama_dir=llama_dir,
                   binary=settings.local_llama_binary, threads=settings.local_threads,
                   context=settings.local_context, gpu_layers=settings.local_gpu_layers,
                   allow_download=settings.local_allow_download,
@@ -758,7 +764,7 @@ def build_local_runtime(log=None):
                   idle_seconds=settings.local_idle_seconds, runlog=log)
     # The tier the person chose in Settings outlives the process: it is read here, before the
     # configuration default, so the app opens on the model they picked last time.
-    chosen = read_choice(settings.local_models_dir, settings.local_model)
+    chosen = read_choice(models_dir, settings.local_model)
     try:
         return LocalRuntime(model=chosen, **common)
     except KeyError as exc:
