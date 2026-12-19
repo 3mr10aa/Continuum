@@ -376,6 +376,14 @@ in this repository. The 2026-12-07 run against that supplied vocabulary passed 1
    a person and the wrong number to call a latency or to compare with a narrower measurement. Two
    numbers measured differently are two facts, not a regression.
 
+19. **A column floor that always fits can still be unreadable.** The floor under a table's columns is
+   now an equal share of the row, `min(60, available / cols)`, so a table of any width lands inside the
+   bubble instead of being clipped. That settles the row and moves the failure rather than removing it:
+   twenty columns at 632 of room is 31px each, which wraps a two-letter Arabic word onto two lines and
+   turns the table into a ladder of single letters. No floor fixes that, because a floor low enough to
+   fit at every count is unreadably narrow at high counts. A table that wide needs a decision above the
+   floor: scroll inside the bubble, or show fewer columns and say how many were left out.
+
 
 
 ## Build order for the next model

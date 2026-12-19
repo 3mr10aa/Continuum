@@ -413,6 +413,12 @@ slint::slint! {
         // surface for stills, the same flag the iced shell reads; on screen the window
         // keeps its transparent background.
         in property <bool> solid: false;
+        // The transcript's two heights, readable from Rust. The scroll bar is drawn only when
+        // the content is taller than the box it sits in, and a two-pixel line at 45% over a
+        // gradient is not something a pixel scan can be trusted to find: the numbers say
+        // whether the bar's condition holds, and the frame says whether it was drawn.
+        in property <length> bar-content-h: transcript-body.height;
+        in property <length> bar-box-h: transcript-box.height;
         background: root.solid ? #0a0f16 : transparent;
         // No fixed width or height: the window follows the size it is given, the person
         // can resize it, and the layout is drawn for the width it actually has. A fixed
@@ -679,6 +685,21 @@ slint::slint! {
         in property <bool> local-busy: false;
         callback local_pick(string);
         callback local_cancel();
+        // Whether anything of the engine is on the disk at all, and the two presses of the
+        // delete: the first names what goes, the second is the confirmation.
+        in property <bool> local-on-disk: false;
+        in-out property <bool> local-delete-armed: false;
+        callback local_delete();
+        // A downloaded update waiting for his press. Nothing installs on its own: the
+        // prompt and the Settings line are the only two ways in.
+        in-out property <bool> update-open: false;
+        in property <bool> update-ready: false;
+        in property <string> update-version: "";
+        in property <string> update-line: "";
+        in property <bool> update-applying: false;
+        callback update_load();
+        callback update_apply();
+        callback update_later();
         in property <string> local-url;
         callback local_load();
         in property <string> terms-count;
@@ -1254,7 +1275,7 @@ slint::slint! {
                             if (tab.screen == 1) { root.workspace_load(); }
                             if (tab.screen == 3) { root.reports_load(); }
                             if (tab.screen == 6) { root.logs_load(); }
-                            if (tab.screen == 7) { root.settings_load(); root.local_load(); root.terms_add(""); }
+                            if (tab.screen == 7) { root.settings_load(); root.local_load(); root.terms_add(""); root.engine_refresh(); }
                             if (tab.screen == 8) { root.about_load(); }
                         }
                     }
@@ -1467,56 +1488,8 @@ slint::slint! {
             }
             pick-area := TouchArea { clicked => { root.pick-open = !root.pick-open; } }
         }
-        Rectangle {
-            // The engine's state is a Settings concern: it is not drawn on the chat surface
-            // at all. He said it twice, and the long sentence he circled was itself part of
-            // what distracted him from the conversation.
-            visible: false;
-            // The pill hugs its own content: the button and the state word sit next to each
-            // other with one small gap, and the pill is exactly as wide as the two of them.
-            // It used to be a fixed 230 with the word centred in a box twice its size, which
-            // put a hole between a state and the control that acts on it.
-            property <length> pill-w: 50px + engine-label.preferred-width;
-            // And it sits in the same cluster as the model picker, one gap away: in RTL the
-            // picker stays rightmost and this sits to its left; in LTR the other way round.
-            // Both are the same kind of fact - what is running, and what it will answer with.
-            x: root.is-rtl
-                ? root.col-x + root.col-w - 196px - 8px - self.pill-w
-                : root.col-x + 196px + 8px;
-            y: 26px; width: self.pill-w; height: 30px;
-            border-radius: 15px;
-            background: eng-area.has-hover ? fill-hover : transparent;
-            border-width: 1px; border-color: hairline;
-            engine-label := Text {
-                x: root.is-rtl ? 46px : 12px; y: 0; height: parent.height; vertical-alignment: center;
-                width: self.preferred-width;
-                text: root.engine-state-line;
-                color: root.engine-up || root.engine-starting ? root.dim : #e0b36a;
-                font-size: 10.5px; horizontal-alignment: root.is-rtl ? right : left;
-            }
-            Rectangle {
-                x: root.is-rtl ? 6px : parent.width - 40px; y: 5px; width: 34px; height: 20px;
-                border-radius: 10px;
-                // While the engine is starting the face says what is happening and is not pressable:
-                // a button reading «شغل» over a start already in flight reads as a broken button.
-                background: root.engine-starting ? #ffffff14 : (root.engine-up ? #ffffff22 : accent);
-                Text {
-                    x: 0; y: 3px; width: parent.width;
-                    text: root.engine-starting
-                        ? (root.lang == "en" ? "starting…" : "بيبدأ…")
-                        : (root.engine-up ? (root.lang == "en" ? "Stop" : "وقف") : (root.lang == "en" ? "Start" : "شغل"));
-                    color: root.engine-starting ? root.dim : root.ink;
-                    font-size: 9.5px; horizontal-alignment: center;
-                }
-            }
-            // Not pressable while a start is in flight: the control itself is disabled, not only
-            // the outcome of pressing it.
-            eng-area := TouchArea {
-                enabled: !root.engine-starting;
-                mouse-cursor: root.engine-starting ? not-allowed : pointer;
-                clicked => { root.engine_toggle(); }
-            }
-        }
+        // The engine's control is not drawn here: it is a card in Settings, where he asked
+        // for it twice. What used to be a pill at this spot is that card now.
 
         // The transcript scrolls itself. The rows sit in a clipped box and their offset is a
         // property this file owns, so "the newest row is in view" is one subtraction rather
@@ -2108,6 +2081,78 @@ slint::slint! {
                     spacing: 14px;
                     alignment: start;
 
+                    // ---- an update already on the disk. Quiet, one line, and it applies
+                    // only when pressed: a declined prompt must never be a dead end.
+                    if root.update-ready : Rectangle {
+                        border-radius: 12px; background: panel;
+                        border-width: 1px; border-color: hairline;
+                        HorizontalLayout {
+                            padding-left: 12px; padding-right: 12px;
+                            padding-top: 10px; padding-bottom: 10px;
+                            spacing: 8px;
+                            Text {
+                                text: root.update-version; color: root.ink; font-size: 11.5px;
+                                horizontal-alignment: root.is-rtl ? right : left; vertical-alignment: center;
+                                overflow: elide; horizontal-stretch: 1;
+                            }
+                            Rectangle {
+                                width: 72px; height: 26px; border-radius: 13px;
+                                background: root.update-applying ? #ffffff14 : accent;
+                                border-width: 1px; border-color: hairline-strong;
+                                Text {
+                                    x: 0; y: 6px; width: parent.width;
+                                    text: root.update-applying
+                                        ? (root.lang == "en" ? "applying…" : "بيتحدّث…")
+                                        : (root.lang == "en" ? "Apply" : "تطبيق");
+                                    color: root.ink; font-size: 10px; horizontal-alignment: center;
+                                }
+                                TouchArea { enabled: !root.update-applying; clicked => { root.update_apply(); } }
+                            }
+                        }
+                    }
+
+                    // ---- the engine: whether it is running, and the one control that starts
+                    // or stops it. It lives here, not over the chat: he asked for it off the
+                    // conversation twice, and this is the page a person looks in for it.
+                    Rectangle {
+                        border-radius: 12px; background: panel;
+                        border-width: 1px; border-color: hairline;
+                        VerticalLayout {
+                            padding-left: 12px; padding-right: 12px;
+                            padding-top: 10px; padding-bottom: 10px;
+                            spacing: 6px;
+                            alignment: start;
+                            Text {
+                                text: root.lang == "en" ? "Engine" : "المحرّك"; color: root.ink; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left;
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text {
+                                    text: root.engine-state-line; color: root.dim; font-size: 11px;
+                                    horizontal-alignment: root.is-rtl ? right : left; vertical-alignment: center;
+                                    overflow: elide; horizontal-stretch: 1;
+                                }
+                                Rectangle {
+                                    width: 64px; height: 24px; border-radius: 12px;
+                                    background: root.engine-starting ? #ffffff14 : (root.engine-up ? control : accent);
+                                    border-width: 1px; border-color: hairline-strong;
+                                    Text {
+                                        x: 0; y: 5px; width: parent.width;
+                                        text: root.engine-starting
+                                            ? (root.lang == "en" ? "starting…" : "بيبدأ…")
+                                            : (root.engine-up ? (root.lang == "en" ? "Stop" : "وقف") : (root.lang == "en" ? "Start" : "شغل"));
+                                        color: root.ink; font-size: 10px; horizontal-alignment: center;
+                                    }
+                                    eng-area := TouchArea {
+                                        enabled: !root.engine-starting;
+                                        mouse-cursor: root.engine-starting ? not-allowed : pointer;
+                                        clicked => { root.engine_toggle(); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     // ---- automation: the state the engine recorded, and the one control
                     // that takes authority away. The revoke button and both notes live
                     // inside the panel, so a note that wraps to two lines makes the card
@@ -2400,6 +2445,24 @@ slint::slint! {
                                     }
                                     TouchArea { clicked => { root.local_cancel(); } }
                                 }
+                                // Deleting the engine is two presses of one button: the first
+                                // names what goes and how much disk comes back, the second is
+                                // the confirmation. Same pattern as the clear below, because a
+                                // second dialog would be a second thing to learn.
+                                if root.local-on-disk || root.local-delete-armed : Rectangle {
+                                    width: 120px; height: 24px;
+                                    border-radius: 12px;
+                                    background: root.local-delete-armed ? accent : control;
+                                    border-width: 1px; border-color: hairline-strong;
+                                    Text {
+                                        x: 0; y: 5px; width: parent.width;
+                                        text: root.local-delete-armed
+                                            ? (root.lang == "en" ? "Confirm delete" : "أكّد المسح")
+                                            : (root.lang == "en" ? "Delete the engine" : "امسح المحرّك");
+                                        color: root.ink; font-size: 10px; horizontal-alignment: center;
+                                    }
+                                    TouchArea { clicked => { root.local_delete(); } }
+                                }
                             }
                         }
                     }
@@ -2466,7 +2529,7 @@ slint::slint! {
                             spacing: 8px;
                             alignment: start;
                             Text {
-                                text: root.lang == "en" ? "Language" : "اللغة"; color: root.ink; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left;
+                                text: root.lang == "en" ? "Interface language" : "لغة الواجهة"; color: root.ink; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left;
                             }
                             HorizontalLayout {
                                 spacing: 8px;
@@ -4433,7 +4496,67 @@ slint::slint! {
                 TouchArea { clicked => { root.attach-pick(); } }
             }
         }
+        // ---- a downloaded update, waiting for his press -------------------------
+        // The updater used to install on every start and close the copy he had open, in the
+        // middle of his work. Nothing installs now unless this card is pressed, and «بعدين»
+        // keeps it out of the way for the rest of the session - the next start asks again.
+        if root.update-open : Rectangle {
+            x: 0; y: 0; width: parent.width; height: parent.height;
+            background: #000000cc;
+            scrim := TouchArea { }
+            Rectangle {
+                x: (parent.width - 460px) / 2; y: (parent.height - 230px) / 2;
+                width: 460px; height: self.card-h;
+                property <length> card-h: 230px;
+                border-radius: 16px; background: panel;
+                border-width: 1px; border-color: hairline-strong;
+                VerticalLayout {
+                    padding-left: 20px; padding-right: 20px;
+                    padding-top: 18px; padding-bottom: 16px;
+                    spacing: 10px;
+                    alignment: start;
+                    Text {
+                        text: root.lang == "en" ? "An update is ready" : "تحديث جاهز";
+                        color: root.ink; font-size: 14px;
+                        horizontal-alignment: root.is-rtl ? right : left;
+                    }
+                    Text {
+                        text: root.update-version; color: root.ink; font-size: 12px;
+                        horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
+                    }
+                    Text {
+                        text: root.update-line; color: root.dim; font-size: 11px;
+                        horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 8px;
+                        Rectangle {
+                            width: 96px; height: 30px; border-radius: 15px;
+                            background: fill-rest;
+                            border-width: 1px; border-color: hairline-strong;
+                            Text { x: 0; y: 8px; width: parent.width; text: root.lang == "en" ? "Later" : "بعدين"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
+                            TouchArea { clicked => { root.update_later(); } }
+                        }
+                        Rectangle {
+                            width: 116px; height: 30px; border-radius: 15px;
+                            background: root.update-applying ? #ffffff14 : accent;
+                            border-width: 1px; border-color: hairline-strong;
+                            Text {
+                                x: 0; y: 8px; width: parent.width;
+                                text: root.update-applying
+                                    ? (root.lang == "en" ? "applying…" : "بيتحدّث…")
+                                    : (root.lang == "en" ? "Update now" : "حدّث دلوقتي");
+                                color: root.ink; font-size: 11px; horizontal-alignment: center;
+                            }
+                            TouchArea { enabled: !root.update-applying; clicked => { root.update_apply(); } }
+                        }
+                    }
+                }
+            }
+        }
     }
+
 }
 
 /// The window's size and place come from the shell's own prefs file, never from
@@ -6352,6 +6475,153 @@ fn about_version() -> String {
     format!("Continuum {}", env!("CARGO_PKG_VERSION"))
 }
 
+/// Where the app lives: its own folder first, then the one above it. The installer's
+/// state file and version.txt both sit in that folder, and neither is typed into the shell.
+fn app_dirs() -> Vec<std::path::PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(d) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
+        if let Some(up) = d.parent() {
+            dirs.push(up.to_path_buf());
+        }
+        dirs.push(d);
+    }
+    dirs
+}
+
+/// The version this copy is, from version.txt beside the exe. The frame harness may name
+/// one, because the build it runs is not an install and has no version.txt.
+fn app_version() -> String {
+    #[cfg(feature = "frames")]
+    if let Ok(v) = std::env::var("PROTO_APP_VERSION") {
+        if !v.trim().is_empty() {
+            return v.trim().to_string();
+        }
+    }
+    for d in app_dirs() {
+        if let Ok(t) = std::fs::read_to_string(d.join("version.txt")) {
+            let t = t.trim().to_string();
+            if !t.is_empty() {
+                return t;
+            }
+        }
+    }
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+/// Is `candidate` a newer version than `current`? Compared field by field as numbers, so
+/// 0.5.10 is newer than 0.5.9 and not older, which a string comparison gets wrong.
+fn version_is_newer(candidate: &str, current: &str) -> bool {
+    let parse = |v: &str| -> Vec<u64> {
+        v.trim().trim_start_matches('v').split('.')
+            .map(|p| p.chars().take_while(|c| c.is_ascii_digit()).collect::<String>())
+            .map(|p| p.parse::<u64>().unwrap_or(0))
+            .collect()
+    };
+    let a = parse(candidate);
+    let b = parse(current);
+    for i in 0..a.len().max(b.len()) {
+        let x = a.get(i).copied().unwrap_or(0);
+        let y = b.get(i).copied().unwrap_or(0);
+        if x != y {
+            return x > y;
+        }
+    }
+    false
+}
+
+/// A downloaded update waiting for a press, or nothing. The installer lane's rule, kept
+/// exactly: complete must be true, ready must be a non-empty version, and it must be newer
+/// than this copy. A file that cannot be parsed, or that is missing a field, is nothing
+/// waiting rather than an error to show - it is written while the app may be reading it.
+fn update_waiting() -> Option<(String, u64, String)> {
+    let mut paths: Vec<std::path::PathBuf> = Vec::new();
+    #[cfg(feature = "frames")]
+    if let Ok(p) = std::env::var("PROTO_UPDATE_STATE") {
+        paths.push(std::path::PathBuf::from(p));
+    }
+    if paths.is_empty() {
+        paths = app_dirs().into_iter().map(|d| d.join("data").join("update-state.json")).collect();
+    }
+    for path in paths {
+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { return None };
+        let complete = v.get("complete").and_then(|x| x.as_bool()).unwrap_or(false);
+        let ready = v.get("ready").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+        if !complete || ready.is_empty() {
+            return None;
+        }
+        if !version_is_newer(&ready, &app_version()) {
+            return None;
+        }
+        let size = v.get("size").and_then(|x| x.as_u64()).unwrap_or(0);
+        let failed = v.get("last_error").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+        return Some((ready, size, failed));
+    }
+    None
+}
+
+/// The prompt's sentence: what pressing does, in his words and with the number that is
+/// known. A failed attempt says so and says the file is still there to try again.
+fn update_sentence(version: &str, size: u64, failed: &str) -> String {
+    if !failed.is_empty() {
+        return trf(
+            format!("التحديث {version} جاهز على الجهاز، وآخر محاولة فشلت: {failed}. الملف لسه موجود، وينفع نجرّب تاني."),
+            format!("Update {version} is on this machine and the last attempt failed: {failed}. The file is still here, so it can be tried again."),
+        );
+    }
+    let mib = size / (1 << 20);
+    let size_line = if mib > 0 {
+        trf(format!(" ({} ميجا)", digits(&mib.to_string())), format!(" ({mib} MiB)"))
+    } else {
+        String::new()
+    };
+    trf(
+        format!("التحديث {version}{size_line} اتحمّل وخلص. التطبيق بيقفل البرنامج ويفتحه تاني على النسخة الجديدة؛ لحد ما تضغط، مفيش حاجة بتتغير."),
+        format!("Update {version}{size_line} is downloaded and verified. Applying closes the app and opens it again on the new version; nothing changes until you press it."),
+    )
+}
+
+/// Apply through the updater, never the setup file: update.ps1 -Apply re-checks the size and
+/// the sha256 of what is on disk, closes the app politely, installs silently, checks
+/// version.txt and relaunches. Starting the setup directly skips all of that.
+fn update_apply_now() -> (i32, String) {
+    let dir = match std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
+        Some(d) => d,
+        None => return (-1, trf("مش لاقي مكان البرنامج".to_string(), "cannot find where the app is".to_string())),
+    };
+    let script = dir.join("update.ps1");
+    let script = if script.exists() {
+        script
+    } else {
+        match dir.parent().map(|p| p.join("update.ps1")) {
+            Some(p) if p.exists() => p,
+            _ => return (-1, trf(format!("مفيش update.ps1 جنب البرنامج ({})", script.display()),
+                                 format!("no update.ps1 beside the app ({})", script.display()))),
+        }
+    };
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let out = std::process::Command::new("powershell")
+            .arg("-NoProfile").arg("-ExecutionPolicy").arg("Bypass")
+            .arg("-File").arg(&script)
+            .arg("-AppDir").arg(&dir)
+            .arg("-Apply")
+            .creation_flags(0x08000000)
+            .output();
+        return match out {
+            Ok(o) => (o.status.code().unwrap_or(-1),
+                      String::from_utf8_lossy(&o.stdout).trim().to_string()),
+            Err(e) => (-1, format!("{e}")),
+        };
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (&script, &dir);
+        (-1, tr("التحديث بيتطبق على ويندوز بس", "applying an update is Windows-only").to_string())
+    }
+}
+
 /// The updater's own answer, never a guess: exit 0 is up to date, 10 is a newer
 /// version, 2 is an error, and the updater's own words are carried up as they are.
 fn about_update() -> (i32, String) {
@@ -7699,6 +7969,101 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 Err(why) => println!("chat fixture: {path} could not be used: {why}"),
             }
+        }
+    }
+
+    // The local model's controls, driven by name instead of by a mouse: a frame harness has
+    // no reliable way to hit a 24px button, and a click that misses looks exactly like a
+    // control that does nothing. One step every three seconds, in the order given.
+    #[cfg(feature = "frames")]
+    if let Ok(script) = std::env::var("PROTO_LOCAL_ACTION") {
+        let ui_weak = ui.as_weak();
+        std::thread::spawn(move || {
+            for step in script.split(',') {
+                let step = step.trim().to_string();
+                if step.is_empty() {
+                    continue;
+                }
+                std::thread::sleep(std::time::Duration::from_secs(3));
+                let ui_weak = ui_weak.clone();
+                let step_for_loop = step.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = ui_weak.upgrade() else { return };
+                    match step_for_loop.as_str() {
+                        "select" => ui.invoke_local_pick("qwen3-1.7b-q4_k_m".into()),
+                        "cancel" => ui.invoke_local_cancel(),
+                        "delete" => ui.invoke_local_delete(),
+                        other => eprintln!("PROTO_LOCAL_ACTION: unknown step {other}"),
+                    }
+                });
+            }
+        });
+    }
+
+    // The transcript's own order, printed rather than read off a frame: every row's index,
+    // who it belongs to, and the first words of it. A frame can show a list out of order and
+    // cannot say whether the data or the label is wrong; this can.
+    #[cfg(feature = "frames")]
+    if std::env::var("PROTO_ROWS_DUMP").is_ok() {
+        let dump = {
+            let rows = rows.clone();
+            move |tag: &'static str| {
+                println!("ROWS {tag} count={}", rows.row_count());
+                for i in 0..rows.row_count() {
+                    if let Some(m) = rows.row_data(i) {
+                        let t: String = m.text.chars().take(28).collect();
+                        println!("ROWS {tag} [{i}] mine={} {t}", m.mine);
+                    }
+                }
+            }
+        };
+        let before = dump.clone();
+        slint::Timer::single_shot(std::time::Duration::from_millis(2500), move || before("before"));
+        let after = dump.clone();
+        slint::Timer::single_shot(std::time::Duration::from_millis(9000), move || after("after"));
+        // A row arriving on its own, with no press in front of it: the case an answer makes
+        // when the person has scrolled up to read something and it lands anyway.
+        if let Ok(text) = std::env::var("PROTO_APPEND_TEXT") {
+            let at = std::env::var("PROTO_APPEND_MS").ok()
+                .and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(4500);
+            let rows_append = rows.clone();
+            slint::Timer::single_shot(std::time::Duration::from_millis(at), move || {
+                let pics: Vec<Pic> = Vec::new();
+                rows_append.push(Msg {
+                    mine: false, text: text.clone().into(), model: "stub/model".into(),
+                    tokens: 0, note: "".into(), image: "".into(),
+                    picture: slint::Image::default(), blocks: rows_of(&text),
+                    pics: std::rc::Rc::new(slint::VecModel::from(pics)).into(),
+                });
+                println!("APPENDED a row at {at}ms: {text}");
+            });
+        }
+
+        // The bar's numbers, printed on the same schedule as the rows: whether its condition
+        // holds is a fact about two heights, not about two pixels.
+        {
+            let ui_bar = ui.as_weak();
+            let say = move |tag: &'static str| {
+                if let Some(ui) = ui_bar.upgrade() {
+                    let content = ui.get_bar_content_h();
+                    let boxh = ui.get_bar_box_h();
+                    println!("BAR {tag} content={content:.1} box={boxh:.1} should_draw={}", content > boxh);
+                }
+            };
+            let a = say.clone();
+            slint::Timer::single_shot(std::time::Duration::from_millis(2600), move || a("before"));
+            let b = say.clone();
+            slint::Timer::single_shot(std::time::Duration::from_millis(4200), move || b("after"));
+        }
+        // A send without a mouse, so the insertion point is proved by the same call the
+        // send button makes.
+        if let Ok(text) = std::env::var("PROTO_SEND_TEXT") {
+            let ui_send = ui.as_weak();
+            let at = std::env::var("PROTO_SEND_MS").ok()
+                .and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(3000);
+            slint::Timer::single_shot(std::time::Duration::from_millis(at), move || {
+                if let Some(ui) = ui_send.upgrade() { ui.invoke_send(text.clone().into()); }
+            });
         }
     }
 
@@ -9305,7 +9670,10 @@ fn main() -> Result<(), slint::PlatformError> {
         let beat_in = beat.clone();
         beat_in.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(4), move || {
             let Some(ui) = ui_weak.upgrade() else { return };
-            if ui.get_screen() != 0 {
+            // The page that shows the engine's state is the chat and Settings: the control
+            // lives in Settings now, so the beat has to follow it there.
+            let screen = ui.get_screen();
+            if screen != 0 && screen != 7 {
                 return;
             }
             ui.invoke_engine_refresh();
@@ -9665,6 +10033,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_local_busy(state == "preparing");
                 ui.set_local_state(if note.is_empty() { state } else { note }.into());
                 ui.set_local_url(url.into());
+                ui.set_local_delete_armed(false);
+                ui.set_local_on_disk(local_footprint().2);
             });
         });
     }
@@ -9794,6 +10164,132 @@ fn main() -> Result<(), slint::PlatformError> {
                 let shown = if !said.is_empty() { said } else if !line.is_empty() { line } else { note };
                 ui.set_local_state(shown.into());
                 ui.set_local_busy(state == "preparing");
+                // A cancel is the opposite of a delete: the engine is still there, minus the
+                // partial file. The armed delete, if any, is no longer what the person meant.
+                ui.set_local_delete_armed(false);
+                ui.set_local_on_disk(local_footprint().2);
+            });
+        });
+    }
+    {
+        // A downloaded update, read at launch and again after an apply returns. «بعدين» is
+        // remembered for this session only, so the next start asks once more and a person is
+        // never nagged twice in one sitting.
+        let dismissed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let ui_weak = ui.as_weak();
+        let d1 = dismissed.clone();
+        ui.on_update_load(move || {
+            let d = d1.clone();
+            off(ui_weak.clone(), move || update_waiting(), move |ui, waiting| {
+                match waiting {
+                    Some((version, size, failed)) => {
+                        // The card's title already says an update is ready; this line names
+                        // the version and nothing else, or the two lines say it twice.
+                        ui.set_update_version(version.clone().into());
+                        ui.set_update_line(update_sentence(&version, size, &failed).into());
+                        ui.set_update_ready(true);
+                        ui.set_update_open(!d.load(std::sync::atomic::Ordering::Relaxed));
+                    }
+                    None => {
+                        ui.set_update_ready(false);
+                        ui.set_update_open(false);
+                    }
+                }
+            });
+        });
+        let ui_weak = ui.as_weak();
+        let d2 = dismissed.clone();
+        ui.on_update_later(move || {
+            d2.store(true, std::sync::atomic::Ordering::Relaxed);
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_update_open(false);
+            }
+        });
+        let ui_weak = ui.as_weak();
+        ui.on_update_apply(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            ui.set_update_applying(true);
+            let ui_weak = ui_weak.clone();
+            off(ui_weak, || {
+                let (code, said) = update_apply_now();
+                (code, said, update_waiting())
+            }, move |ui, (code, said, waiting)| {
+                ui.set_update_applying(false);
+                match waiting {
+                    // Still waiting after an apply: the updater said why, and the file is
+                    // still on disk. The line carries its own words rather than mine.
+                    Some((version, size, failed)) => {
+                        let why = if failed.is_empty() { said } else { failed };
+                        ui.set_update_line(update_sentence(&version, size, &why).into());
+                        ui.set_update_ready(true);
+                        ui.set_update_open(true);
+                    }
+                    None => {
+                        // ready is null now: the file was applied or there is nothing left to
+                        // offer, and the prompt must not come back on the next launch either.
+                        ui.set_update_ready(false);
+                        ui.set_update_open(false);
+                        ui.set_update_line(String::new().into());
+                        ui.set_update_version(String::new().into());
+                        if code != 0 {
+                            println!("update apply: exit {code} {said}");
+                        }
+                    }
+                }
+            });
+        });
+    }
+    ui.invoke_update_load();
+    {
+        // Deleting the local engine. The first press says what goes and how much disk comes
+        // back, and touches nothing; the second is the confirmation, and the sentence after
+        // it carries the bytes the engine says it actually unlinked.
+        let ui_weak = ui.as_weak();
+        ui.on_local_delete(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if !ui.get_local_delete_armed() {
+                let (display, bytes, present) = local_footprint();
+                let mib = bytes / (1 << 20);
+                let line = if present || bytes > 0 {
+                    trf(format!("هيتشال المحرّك المحلي ({display}): {} ميجا أوزان، ومعاها ملفات التشغيل. اضغط «أكّد المسح» تأكيد.",
+                                digits(&mib.to_string())),
+                        format!("this removes the local engine ({display}): {mib} MiB of weights, and the runtime files with them. Press \"Confirm delete\" to confirm."))
+                } else {
+                    trf("المحرّك المحلي مش على الجهاز، فمفيش حاجة تتمسح.".to_string(),
+                        "the local engine is not on this machine, so there is nothing to delete.".to_string())
+                };
+                ui.set_local_delete_armed(true);
+                ui.set_local_state(line.into());
+                return;
+            }
+            ui.set_local_delete_armed(false);
+            let ui_weak = ui_weak.clone();
+            off(ui_weak, || {
+                match http("POST", "/v1/local/delete", None) {
+                    Ok((200, v)) => {
+                        let bytes = v.as_ref().and_then(|x| x.get("local"))
+                            .and_then(|l| l.get("deleted_bytes")).and_then(|x| x.as_u64()).unwrap_or(0);
+                        let mib = bytes / (1 << 20);
+                        let said = if bytes > 0 {
+                            trf(format!("اتمسح المحرّك المحلي، ورجع {} ميجا على القرص.",
+                                        digits(&mib.to_string())),
+                                format!("the local engine is gone; {} MiB came back to the disk.", mib))
+                        } else {
+                            trf("مفيش حاجة تتمسح، المحرّك مش على الجهاز.".to_string(),
+                                "nothing to delete; the local engine is not on this machine.".to_string())
+                        };
+                        (said, local_tiers().0, local_footprint().2)
+                    }
+                    Ok((code, _)) => (
+                        trf(format!("المحرّك رد ({code})"), format!("the engine answered ({code})")),
+                        local_tiers().0, local_footprint().2),
+                    Err(error) => (error, local_tiers().0, local_footprint().2),
+                }
+            }, move |ui, (said, rows, present)| {
+                ui.set_tiers(std::rc::Rc::new(slint::VecModel::from(rows)).into());
+                ui.set_local_state(said.into());
+                ui.set_local_on_disk(present);
+                ui.set_local_busy(false);
             });
         });
     }
@@ -10688,22 +11184,28 @@ fn rows_of(text: &str) -> slint::ModelRc<Block> {
                 // every cell wraps a little more rather than being cut.
                 let gap = 8.0f32;
                 let available = TABLE_BUBBLE_W - gap * (cols.saturating_sub(1)) as f32;
+                // The floor a column may shrink to. It was a flat 60px, which is fine up to
+                // ten columns and impossible past that: eleven columns need 660 against 640
+                // of room and twelve need 720 against 632, so the row could not fit and the
+                // transcript box clipped it. An equal share of the row is the widest floor
+                // that still lets any table fit, so the floor is whichever is smaller.
+                let floor = 60.0f32.min(available / cols.max(1) as f32);
                 let total: f32 = widths.iter().sum();
                 if total > available && total > 0.0 {
                     let scale = available / total;
                     for w in widths.iter_mut() {
-                        *w = (*w * scale).max(60.0);
+                        *w = (*w * scale).max(floor);
                     }
                     let mut sum: f32 = widths.iter().sum();
                     while sum > available + 0.5 {
                         let widest = widths
                             .iter()
                             .enumerate()
-                            .filter(|(_, w)| **w > 60.0)
+                            .filter(|(_, w)| **w > floor)
                             .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal))
                             .map(|(i, _)| i);
                         let Some(i) = widest else { break };
-                        let take = (sum - available).min(widths[i] - 60.0);
+                        let take = (sum - available).min(widths[i] - floor);
                         widths[i] -= take;
                         sum -= take;
                     }
@@ -11490,9 +11992,12 @@ fn age_unit(n: u64, ar_one: &str, ar_two: &str, ar_few: &str, ar_many: &str, en_
     } else if n == 2 {
         trf(ar_two.to_string(), format!("2 {en_many}"))
     } else if n <= 10 {
-        trf(format!("{n} {ar_few}"), format!("{n} {en_many}"))
+        // The count in the page's own digits, the same way every other count on the page is
+        // written: a card reading «آخر نداء رد · 3 أيام» beside a chip reading «٣» is two
+        // numbering systems on one screen.
+        trf(format!("{} {ar_few}", digits(&format!("{n}"))), format!("{n} {en_many}"))
     } else {
-        trf(format!("{n} {ar_many}"), format!("{n} {en_many}"))
+        trf(format!("{} {ar_many}", digits(&format!("{n}"))), format!("{n} {en_many}"))
     }
 }
 
@@ -12600,7 +13105,7 @@ fn load_automation() -> (String, String, String, String, bool) {
             (state.into(), sentence_line, when_line, note.into(), on)
         }
         None => (
-            tr("لسه ماتسجلش حاجة", "nothing recorded yet").into(),
+            tr("مفيش تشغيل تلقائي متسجل", "no auto-run recorded").into(),
             String::new(),
             String::new(),
             tr("المحرّك مالوش سجل تشغيل تلقائي لحد دلوقتي. تفتحه بكلامك في المحادثة: «شغل الموافقة تلقائي».", "The engine has no auto-run record yet. Turn it on with your words in the chat: «شغل الموافقة تلقائي».").into(),
@@ -13042,9 +13547,15 @@ fn local_said(local: Option<&serde_json::Value>) -> String {
     let weights = get("weights_bytes").and_then(|x| x.as_u64()).unwrap_or(0);
     let present = get("weights_present").and_then(|x| x.as_bool()).unwrap_or(false);
     match state {
-        "preparing" if total > 0 =>
-            trf(format!("بيتحمّل: {} من {} ميجا", mib(received), mib(total)),
-                format!("downloading: {} of {} MiB", mib(received), mib(total))),
+        "preparing" if total > 0 => {
+            // The percentage sits beside the megabytes, never instead of them: a figure that
+            // moves in whole percent says the download is alive, and the two byte counts say
+            // how much of it is left. Every number in the sentence goes through digits().
+            let pct = received * 100 / total.max(1);
+            trf(format!("بيتحمّل: {}٪ · {} من {} ميجا", digits(&pct.to_string()),
+                        digits(&mib(received).to_string()), digits(&mib(total).to_string())),
+                format!("downloading: {pct}% · {} of {} MiB", mib(received), mib(total)))
+        }
         "preparing" =>
             tr("بيتحمّل…", "downloading…"),
         "ready" =>
@@ -13054,7 +13565,7 @@ fn local_said(local: Option<&serde_json::Value>) -> String {
         "failed" =>
             tr("الموديل وقف بعد ما اشتغل", "the model stopped after it had started"),
         "stopped" if present =>
-            trf(format!("{display} جاهز على القرص ({} ميجا)", mib(weights)),
+            trf(format!("{display} جاهز على القرص ({} ميجا)", digits(&mib(weights).to_string())),
                 format!("{display} is ready on disk ({} MiB)", mib(weights))),
         "absent" =>
             trf(format!("{display} مش على الجهاز لسه؛ بيتحمّل لما تختاره"),
@@ -13079,6 +13590,20 @@ fn local_now() -> (String, u64, u64, String) {
         .and_then(|p| p.get("total")).and_then(|x| x.as_u64()).unwrap_or(0);
     let said = local_said(local);
     (state, received, total, said)
+}
+
+/// What the engine's store holds right now: the tier's own display name, the bytes the
+/// manifest pins for it, and whether those bytes are on this machine. The delete's first
+/// press names the space from here; the second press answers with what was really removed.
+fn local_footprint() -> (String, u64, bool) {
+    let Ok((200, v)) = http("GET", "/v1/local", None) else {
+        return (String::new(), 0, false);
+    };
+    let local = v.as_ref().and_then(|x| x.get("local"));
+    let display = local.and_then(|l| l.get("display")).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let bytes = local.and_then(|l| l.get("weights_bytes")).and_then(|x| x.as_u64()).unwrap_or(0);
+    let present = local.and_then(|l| l.get("weights_present")).and_then(|x| x.as_bool()).unwrap_or(false);
+    (display, bytes, present)
 }
 
 fn local_line() -> (String, String) {
