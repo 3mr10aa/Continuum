@@ -123,6 +123,34 @@ def page_route(session_path, drawing):
     return summary, None
 
 
+def reader_probe(payload, drawing):
+    """What the reader itself says about the file, asked without this gate's own project.
+
+    When the unified route produces nothing, two very different things are possible: the
+    reader cannot read the file, or the project this gate hands it was not understood. This
+    line tells them apart instead of leaving the next reader to guess.
+    """
+    if not str(drawing).lower().endswith(".dwg"):
+        return ""
+    try:
+        from continuum_mcp.drawing.dwg_route import read_dwg
+        record = read_dwg(drawing, include_geometry=False)
+    except Exception as error:  # noqa: BLE001 - the reason is the answer
+        return f"asked on its own, the reader raised {type(error).__name__}: {error}"
+    return (f"asked on its own, the reader says route {record.get('path')}, "
+            f"{record.get('elements', 0)} elements, {record.get('geometry_count', 0)} geometry"
+            + (", blocks_only" if record.get("blocks_only") else ""))
+
+
+def sources_note(counts):
+    rows = []
+    for row in (counts.get("sources") or {}).values():
+        rows.append(f"{row.get('filename')}: verdict {row.get('verdict')}, "
+                    f"records_in {row.get('records_in')}, read {row.get('records_read')}, "
+                    f"{row.get('records_note') or row.get('refusal_reason') or 'no note'}")
+    return "; ".join(rows) if rows else "the ledger carries no source at all"
+
+
 def blocks_only_note(payload, drawing):
     """Why a DWG drew nothing, when the reason is that its content sits inside blocks."""
     if not str(drawing).lower().endswith(".dwg"):
@@ -178,7 +206,8 @@ def tool_route(payload, drawing, workdir):
     if refused:
         return None, "refused the file - " + "; ".join(refused), False
     if counts.get("elements", 0) <= 0 and len(elements) <= 0:
-        return None, "decoded nothing: no elements and no objects", False
+        return None, (f"decoded nothing: no elements and no objects ({sources_note(counts)}; "
+                      f"{reader_probe(payload, drawing) or 'the reader was not asked'})"), False
     notes = [f"{row.get('filename')}: {row.get('records_note')}" for row in (counts.get("sources") or {}).values()
              if row.get("records_note")]
     if not drawn:
