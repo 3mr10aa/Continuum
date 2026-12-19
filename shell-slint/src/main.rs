@@ -6928,7 +6928,8 @@ fn query_escape(path: &str) -> String {
 /// recognisable carries the layers it saw in that message, and those are the fact.
 fn core_refusal(code: &str, message: &str) -> (String, String) {
     let line = match code {
-        "dwg_needs_cloud" => "الـDWG مش بيتقرأ على الجهاز ده: مساره Autodesk Design Automation بمفتاح APS وشبكة، أو احفظه DXF وافتحه.",
+        "dwg_no_converter" => "الـDWG ماتقراش: مفيش محوّل dwg2dxf على الجهاز ده، والملف زي ما هو. الرسمة مش فاضية — المحوّل هو الناقص.",
+        "dwg_convert_failed" => "الـDWG ماتقراش: المحوّل اشتغل ووقف. السبب تحت، والملف زي ما هو.",
         "ifc_needs_cloud" => "الـIFC مالوش قارئ على الجهاز ده: بيتقرأ على السحابة بـAutodesk Model Derivative.",
         "rvt_needs_product" => "ملف Revit بيتقرأ جوه Revit نفسه، والقارئ ده متسجّل إنه مااتجربش. مش هيفتح هنا.",
         "no_reader" => "الامتداد ده مالوش قارئ في النسخة دي.",
@@ -14070,9 +14071,15 @@ mod loader_tests {
         );
         assert!(line.contains("طبقة"), "{line}");
         assert!(detail.contains("A-ANNO-TEXT"), "{detail}");
-        // A DWG names the route that can read it, so the next question is answerable.
-        let (dwg, _) = core_refusal("dwg_needs_cloud", "x");
-        assert!(dwg.contains("Design Automation"), "{dwg}");
+        // A DWG with no converter says which file it left unread and that the drawing is not
+        // empty, and it no longer sends the person off to convert it by hand.
+        let (dwg, _) = core_refusal(
+            "dwg_no_converter",
+            "dwg2dxf is not available, so plan.dwg was not read. The drawing is not empty; the converter is missing.",
+        );
+        assert!(dwg.contains("dwg2dxf"), "{dwg}");
+        assert!(dwg.contains("المحوّل"), "{dwg}");
+        assert!(!dwg.contains("احفظه DXF"), "{dwg}");
         let (_, kept) = core_refusal("something_new", "engine said so");
         assert_eq!(kept, "engine said so");
     }

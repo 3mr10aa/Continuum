@@ -8,17 +8,21 @@ and the MCP tools see the same model from the same code.
 
 What it refuses, and why the refusal is the point:
 
-* `.dwg` has no local reader anywhere in this tree. It is read through Autodesk
-  Design Automation (an APS token and a network) or through the Revit drawing
-  server (Revit installed). Naming that is the difference between a page that
-  says "not on this machine" and a page that draws nothing.
+* `.dwg` is converted here, on this machine, by dwg2dxf (LibreDWG), and the converted
+  copy is read down the same DXF path. A converter that is not installed is named as
+  the reason, with the file it left unread: a missing converter is never answered with
+  an empty model, and the drawing he opened is only ever read, never written to.
 * `.ifc` has no reader at all. IFC is read through APS Model Derivative, cloud.
 * A file with no walls and no columns is not an empty model: it is a refusal
   that names the layers that were there, so the next question is answerable.
 """
 from __future__ import annotations
 
+import os
 import re
+import shutil
+import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -38,12 +42,6 @@ class GeometryRefused(Exception):
 
 # The formats that are real, and what stands between this machine and them.
 CLOUD_ONLY = {
-    ".dwg": (
-        "dwg_needs_cloud",
-        "A DWG is not read on this machine: this build has no local DWG reader. "
-        "A DWG is read through Autodesk Design Automation (an APS token and a network) "
-        "or through the Revit drawing server (Revit installed). Save it as DXF to open it here.",
-    ),
     ".ifc": (
         "ifc_needs_cloud",
         "An IFC is not read on this machine: this build has no IFC reader. "
@@ -121,37 +119,46 @@ def _counts(model: dict) -> dict:
     }
 
 
-def _dwg_to_dxf(file: Path) -> tuple[Path, str]:
-    """Convert a DWG to a DXF beside it in a temp folder, or refuse with the reason.
+def _dwg_to_dxf(file: Path) -> tuple[Path, Path]:
+    """A DWG -> (a DXF in a scratch folder of our own, that folder). Raises GeometryRefused.
 
-    The converter is looked up the way the handover contract says: DWG2DXF in the environment
-    first, then dwg2dxf on PATH. Nothing is installed from here and nothing is guessed.
+    The converter is looked up the way the hand-over contract says: DWG2DXF in the environment
+    first, then dwg2dxf on PATH. Nothing is installed from here and nothing is guessed. The
+    converted copy goes into a fresh temp folder, never beside the original: the drawing he
+    opened is only ever read, and the caller removes the folder when the read is done, on
+    every path including the failures.
     """
-    import os
-    import shutil
-    import subprocess
-    import tempfile
-
     tool = os.environ.get("DWG2DXF") or shutil.which("dwg2dxf")
     if not tool:
+        # One sentence for this failure, shared with the reader in drawing/dwg_route.py: the
+        # file named, and the distinction between an empty drawing and a missing converter.
         raise GeometryRefused(
             "dwg_no_converter",
-            "no DWG converter is installed on this machine: dwg2dxf was not found on PATH, "
-            "so this DWG cannot be converted to read it here.",
+            f"dwg2dxf is not available, so {file.name} was not read. "
+            "The drawing is not empty; the converter is missing.",
         )
     out_dir = Path(tempfile.mkdtemp(prefix="continuum-dwg-"))
     out = out_dir / (file.stem + ".dxf")
     try:
         done = subprocess.run([tool, "-o", str(out), str(file)], capture_output=True, timeout=300)
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise GeometryRefused("dwg_convert_failed", f"{file.name} could not be converted: {exc}")
-    if done.returncode != 0 or not out.exists():
-        said = (done.stderr or b"").decode("utf-8", "replace").strip().splitlines()
+        shutil.rmtree(out_dir, ignore_errors=True)
         raise GeometryRefused(
             "dwg_convert_failed",
-            f"{file.name} could not be converted: " + (said[-1] if said else f"dwg2dxf exited {done.returncode}"),
+            f"dwg2dxf could not run, so {file.name} was not read. "
+            f"The drawing is not empty; the conversion failed ({exc}).",
         )
-    return out, "libre"
+    if done.returncode != 0 or not out.exists():
+        said = (done.stderr or b"").decode("utf-8", "replace").strip().splitlines()
+        shutil.rmtree(out_dir, ignore_errors=True)
+        raise GeometryRefused(
+            "dwg_convert_failed",
+            f"dwg2dxf ran and failed, so {file.name} was not read. The drawing is not empty; "
+            "the conversion failed ("
+            + (said[-1] if said else f"dwg2dxf exited {done.returncode}")
+            + ").",
+        )
+    return out, out_dir
 
 
 def read_drawing(path: str, wall_height: float = 3000.0) -> dict:
@@ -166,24 +173,37 @@ def read_drawing(path: str, wall_height: float = 3000.0) -> dict:
         raise GeometryRefused("not_a_file", f"{named} is not a file")
 
     suffix = file.suffix.lower()
+    source = file
     route = "dxf"
+    scratch = None
     if suffix == ".dwg":
         # A DWG used to be refused here with "save it as DXF to open it here" - the app asking
         # the person to do the conversion it should do. It converts internally now, through
-        # dwg2dxf, and the converted file goes down the same DXF path below. Only a converter
-        # that is genuinely absent, a file that is not a DWG, or a read that finds no geometry
-        # is allowed to surface, and each of those names the file and the reason.
-        file, route = _dwg_to_dxf(file)
+        # dwg2dxf, and the converted copy goes down the same DXF path below. Only a converter
+        # that is genuinely absent, a converter that fails, or a read that finds no geometry is
+        # allowed to surface, and each of those names the file and says it was not read.
+        file, scratch = _dwg_to_dxf(source)
+        route = "libre"
         suffix = ".dxf"
-    if suffix in CLOUD_ONLY:
-        code, message = CLOUD_ONLY[suffix]
-        raise GeometryRefused(code, message)
-    if suffix != ".dxf":
-        raise GeometryRefused(
-            "unsupported_format",
-            f"this reads .dxf; {suffix or 'the path has no suffix'} was given",
-        )
+    try:
+        if suffix in CLOUD_ONLY:
+            code, message = CLOUD_ONLY[suffix]
+            raise GeometryRefused(code, message)
+        if suffix != ".dxf":
+            raise GeometryRefused(
+                "unsupported_format",
+                f"this reads .dxf; {suffix or 'the path has no suffix'} was given",
+            )
+        return _model_from_dxf(file, wall_height, source, route)
+    finally:
+        # The scratch copy exists only for this read. Every path leaves it removed, and the
+        # original was never opened for writing at all.
+        if scratch is not None:
+            shutil.rmtree(scratch, ignore_errors=True)
 
+
+def _model_from_dxf(file: Path, wall_height: float, source: Path, route: str) -> dict:
+    """A DXF on disk -> the canonical model. Raises GeometryRefused."""
     # The program's own reader, imported here so the engine and the MCP tools
     # cannot drift: one reader, one recognition, one verification.
     from .programs.autodesk.tools.dxf import read_dxf
@@ -204,15 +224,17 @@ def read_drawing(path: str, wall_height: float = 3000.0) -> dict:
         raise GeometryRefused(
             "no_elements",
             "no walls and no columns were recognised in "
-            f"{file.name}; its layers are: {', '.join(layers[:8]) or 'none named'}",
+            f"{source.name}; its layers are: {', '.join(layers[:8]) or 'none named'}",
         )
     check = verify(model)
     unknown = definitions.apply(unknown_elements(entities))
     return {
         "ok": True,
-        "path": str(file),
+        # The file he opened, not the scratch copy the converter made: that one is gone by the
+        # time this returns.
+        "path": str(source),
         "route": route,
-        "name": file.stem,
+        "name": source.stem,
         "schema": model.get("schema", SCHEMA),
         "units": model.get("units", "mm"),
         "model": model,

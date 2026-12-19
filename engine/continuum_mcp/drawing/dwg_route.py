@@ -100,12 +100,18 @@ def classify(path: str) -> dict:
 # ---------------------------------------------------------------------------------------------
 # Tools
 
-def _tool(name: str, env_var: str) -> str:
+def _tool(name: str, env_var: str, path: str) -> str:
+    """The converter, or the one sentence the whole app says when it is missing.
+
+    The page route and this reader must not say two different things about one failure: a
+    person who meets both learns to trust neither. File named, and the distinction made
+    between a drawing with nothing in it and a drawing nothing could open.
+    """
     p = os.environ.get(env_var) or shutil.which(name)
     if not p or not os.path.exists(p):
         raise DwgRouteError(
-            f"{name} is not available: set {env_var} to its path or put it on PATH. "
-            f"The drawing was not read; this is not an empty drawing.", EXIT_TOOL_MISSING)
+            f"{name} is not available, so {os.path.basename(path)} was not read. "
+            f"The drawing is not empty; the converter is missing.", EXIT_TOOL_MISSING)
     return p
 
 
@@ -228,7 +234,7 @@ def dxf_geometry(dxf_path: str) -> dict:
 
 
 def libre_route(path: str, timeout: int) -> dict:
-    dwg2dxf = _tool("dwg2dxf", "DWG2DXF")
+    dwg2dxf = _tool("dwg2dxf", "DWG2DXF", path)
     fd, tmp = tempfile.mkstemp(suffix=".dxf")
     os.close(fd)
     try:

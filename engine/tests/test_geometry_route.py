@@ -22,6 +22,28 @@ SAMPLE = ROOT / "continuum_mcp" / "programs" / "autodesk" / "examples" / "sample
 PROVIDERS = ROOT / "continuum_mcp" / "data" / "providers.json"
 
 
+class mock_environ:
+    """Patch os.environ for the duration of a call, restoring every key it touched."""
+
+    def __init__(self, **values):
+        self.values = values
+        self.saved = {}
+
+    def __enter__(self):
+        for key, value in self.values.items():
+            self.saved[key] = os.environ.get(key)
+            os.environ[key] = value
+        return self
+
+    def __exit__(self, *exc):
+        for key, was in self.saved.items():
+            if was is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = was
+        return False
+
+
 class FakeCaller:
     def call(self, **_kw):
         return {"provider": "p", "model": "m", "status": 200, "text": "x", "usage": {}}
@@ -60,22 +82,113 @@ class ReadTests(unittest.TestCase):
             read_drawing("")
         self.assertEqual(caught.exception.code, "no_path")
 
-    def test_a_dwg_is_converted_here_and_only_a_missing_converter_surfaces(self):
-        """A DWG is no longer refused with "save it as DXF": the app converts it itself.
+    def test_a_dwg_with_no_converter_is_named_and_says_it_was_not_read(self):
+        """A DWG with no converter is not an empty drawing and not a request to the person.
 
-        What this can assert on a machine with no converter is the refusal that is genuinely
-        allowed to surface - dwg2dxf absent - and that it names the converter rather than
-        asking the person to do the work.
+        What the page must say: which file, that it was not read, and why. What it must not
+        say any more: "save it as DXF" - the conversion is the app's job. The converter is
+        forced absent here, so this case pins the absent branch on a machine that has one.
         """
-        import shutil
-        if shutil.which("dwg2dxf") or os.environ.get("DWG2DXF"):
-            self.skipTest("a DWG converter is installed here; this case is the absent one")
-        with tempfile.NamedTemporaryFile(suffix=".dwg") as f:
-            with self.assertRaises(GeometryRefused) as caught:
-                read_drawing(f.name)
+        from unittest import mock
+        with tempfile.NamedTemporaryFile(suffix=".dwg", delete=False) as f:
+            f.write(b"AC1015" + b"\0" * 64)
+            name = f.name
+        try:
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("DWG2DXF", None)
+                with mock.patch("shutil.which", return_value=None):
+                    with self.assertRaises(GeometryRefused) as caught:
+                        read_drawing(name)
+        finally:
+            os.unlink(name)
         self.assertEqual(caught.exception.code, "dwg_no_converter")
-        self.assertIn("dwg2dxf", caught.exception.message)
-        self.assertNotIn("Save it as DXF", caught.exception.message)
+        # One sentence, the same one the reader in drawing/dwg_route.py says.
+        self.assertEqual(
+            caught.exception.message,
+            f"dwg2dxf is not available, so {Path(name).name} was not read. "
+            "The drawing is not empty; the converter is missing.",
+        )
+
+    def _fake_converter(self, folder: Path, dxf: str, code: int = 0) -> Path:
+        """A stand-in dwg2dxf: it records the arguments it was given and writes what it is told.
+
+        The route under test is the app's own - it finds this on PATH exactly as it would find
+        the real one - so nothing about the lookup or the call shape is stubbed out.
+        """
+        log = folder / "calls.log"
+        script = folder / "dwg2dxf"
+        script.write_text(
+            "#!%s\n"
+            "import sys, json, pathlib\n"
+            "args = sys.argv[1:]\n"
+            "pathlib.Path(%r).open('a').write(json.dumps(args) + chr(10))\n"
+            "out = args[args.index('-o') + 1]\n"
+            "pathlib.Path(out).write_text(%r)\n"
+            "sys.exit(%d)\n" % (sys.executable, str(log), dxf, code)
+        )
+        script.chmod(0o755)
+        return log
+
+    def test_a_converter_on_path_reads_the_dwg_and_leaves_nothing_behind(self):
+        """The converted path really runs, and it costs the person nothing on disk.
+
+        Two parallel lines on a wall layer is a trivial DXF, and it is enough to prove the
+        route: the model comes back through the same reader as any DXF, the record says the
+        libre route ran, the original's bytes are untouched, and the scratch copy the
+        converter wrote is gone before read_drawing returns.
+        """
+        trivial = ("0\nSECTION\n2\nENTITIES\n"
+                   "0\nLINE\n8\nWALL\n10\n0\n20\n0\n11\n4000\n21\n0\n"
+                   "0\nLINE\n8\nWALL\n10\n0\n20\n200\n11\n4000\n21\n200\n"
+                   "0\nENDSEC\n0\nEOF\n")
+        before_scratch = set(Path(tempfile.gettempdir()).glob("continuum-dwg-*"))
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            dwg = root / "ground floor.dwg"
+            dwg.write_bytes(b"AC1015" + b"\0" * 64)
+            was = dwg.stat()
+            log = self._fake_converter(root, trivial)
+            with mock_environ(PATH=str(root) + os.pathsep + os.environ.get("PATH", ""),
+                              DWG2DXF=""):
+                out = read_drawing(str(dwg))
+            calls = [json.loads(line) for line in log.read_text().strip().splitlines()]
+            after = dwg.stat()
+            raw = dwg.read_bytes()
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["route"], "libre")
+        self.assertEqual(out["path"], str(dwg))
+        self.assertEqual(out["name"], "ground floor")
+        self.assertGreaterEqual(out["counts"]["walls"], 1)
+        # The converter was given the drawing he opened, and wrote somewhere of the route's
+        # choosing rather than beside it.
+        self.assertEqual(len(calls), 1)
+        self.assertIn(str(dwg), calls[0])
+        written = calls[0][calls[0].index("-o") + 1]
+        self.assertIn("continuum-dwg-", written)
+        self.assertFalse(Path(written).exists())
+        # His file is the same file: same bytes, same size, same modification time.
+        self.assertEqual(after.st_size, was.st_size)
+        self.assertEqual(after.st_mtime_ns, was.st_mtime_ns)
+        self.assertEqual(raw, b"AC1015" + b"\0" * 64)
+        # No scratch folder survives this read, not even an empty one.
+        self.assertEqual(set(Path(tempfile.gettempdir()).glob("continuum-dwg-*")), before_scratch)
+
+    def test_a_converter_that_fails_names_the_file_and_cleans_up(self):
+        """A converter that runs and fails is a refusal with its reason, not a 500 and not a leak."""
+        before_scratch = set(Path(tempfile.gettempdir()).glob("continuum-dwg-*"))
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            dwg = root / "site plan.dwg"
+            dwg.write_bytes(b"AC1015" + b"\0" * 64)
+            self._fake_converter(root, "", code=3)
+            with mock_environ(PATH=str(root) + os.pathsep + os.environ.get("PATH", ""),
+                              DWG2DXF=""):
+                with self.assertRaises(GeometryRefused) as caught:
+                    read_drawing(str(dwg))
+        self.assertEqual(caught.exception.code, "dwg_convert_failed")
+        self.assertIn("site plan.dwg", caught.exception.message)
+        self.assertIn("was not read", caught.exception.message)
+        self.assertEqual(set(Path(tempfile.gettempdir()).glob("continuum-dwg-*")), before_scratch)
 
     def test_ifc_is_refused_with_its_own_reason(self):
         with tempfile.NamedTemporaryFile(suffix=".ifc") as f:
