@@ -4310,6 +4310,110 @@ jobs:
           Get-Process llama-server -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           ("offline: the local model answered from the payload's llama.cpp with downloads switched off - provider {0}, {1} characters" -f $done.provider, $text.Length) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
+      - name: Local model weights cache - the 0.6B, fetched once, for the tool-choice proof
+        if: ${{ always() && inputs.chain }}
+        uses: actions/cache@v4
+        with:
+          path: C:\qwen0
+          key: qwen3-0.6b-q4-k-m-ac2d9771
+
+      - name: The model chooses the tool - the real 0.6B, and its own payload printed
+        # The chain below runs a stub: a loopback server that answers by calling dwg.inspect,
+        # because CI has no provider key. That proves the harness carries a tool call and runs
+        # it; it proves nothing about a model choosing one, and the stub's own docstring says so.
+        #
+        # This asks the real pinned Qwen3 0.6B through the engine's own llama-server, with the
+        # tool list the engine itself offers, and prints the model's message payload verbatim -
+        # the tool_calls array, not a summary. Two cases must hold: a message naming a DWG makes
+        # it call dwg.inspect by name, and a plain question makes it call nothing.
+        #
+        # --selftest then demands the tool on the plain question and requires that to fail. A
+        # check that cannot fail proves nothing, so the run carries its own attempt to break it.
+        #
+        # If the 0.6B cannot choose reliably, this step says so with its payload attached. That
+        # is a finding about the model, not a reason to loosen the assertion.
+        if: ${{ always() && inputs.chain }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app    = (Resolve-Path 'package').Path
+          $data   = Join-Path $env:RUNNER_TEMP 'choice-data'
+          $models = Join-Path $data 'models'
+          New-Item -ItemType Directory -Force -Path $models | Out-Null
+          $bytes = 396705472
+          $sha   = 'ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a'
+          $cached = 'C:\qwen0\Qwen3-0.6B-Q4_K_M.gguf'
+          $weights = Join-Path $models 'Qwen3-0.6B-Q4_K_M.gguf'
+          if (-not (Test-Path $cached) -or (Get-Item $cached).Length -ne $bytes) {
+            New-Item -ItemType Directory -Force -Path 'C:\qwen0' | Out-Null
+            curl.exe -sSL -o $cached 'https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf'
+            if ($LASTEXITCODE -ne 0) { throw 'the 0.6B weights could not be fetched for the tool-choice proof' }
+          }
+          $got = (Get-FileHash $cached -Algorithm SHA256).Hash.ToLower()
+          if ($got -ne $sha) { throw "the 0.6B weights hash to $got, and the manifest pins $sha" }
+          Copy-Item $cached $weights -Force
+          $server = Join-Path $app 'llama\b13269\llama-server.exe'
+          if (-not (Test-Path $server)) { throw 'TOOLCHOICE FAILED at the runtime link: the payload carries no llama-server.exe' }
+          $env:CONTINUUM_DATA_DIR             = $data
+          $env:CONTINUUM_LOCAL_MODELS_DIR     = $models
+          $env:CONTINUUM_LOCAL_LLAMA_BINARY   = $server
+          $env:CONTINUUM_LOCAL_MODEL          = 'qwen3-0.6b-q4_k_m'
+          $env:CONTINUUM_LOCAL_ALLOW_DOWNLOAD = '0'
+          $env:CONTINUUM_API_SESSION_PATH     = Join-Path $data 'session.json'
+          $env:CONTINUUM_KEY_STORE_DIR        = Join-Path $data 'secrets'
+          $env:CONTINUUM_ALLOW_PLAINTEXT_KEYS = '1'
+          $session = Join-Path $data 'session.json'
+          Remove-Item $session -Force -ErrorAction SilentlyContinue
+          $engine = Start-Process -FilePath (Join-Path $app 'py\python.exe') -ArgumentList '-m','continuum_mcp','--api-only' -WorkingDirectory $app -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP 'choice-engine.out') -RedirectStandardError (Join-Path $env:RUNNER_TEMP 'choice-engine.err')
+          $deadline = (Get-Date).AddSeconds(120)
+          while (-not (Test-Path $session) -and (Get-Date) -lt $deadline -and -not $engine.HasExited) { Start-Sleep -Seconds 2 }
+          if (-not (Test-Path $session)) {
+            Get-Content (Join-Path $env:RUNNER_TEMP 'choice-engine.err') -ErrorAction SilentlyContinue | Write-Host
+            throw 'TOOLCHOICE FAILED at the engine link: it published no session.json'
+          }
+          $s = Get-Content $session -Raw | ConvertFrom-Json
+          $headers = @{ Authorization = "Bearer $($s.token)"; 'Content-Type' = 'application/json' }
+          # The engine starts its own llama-server with its own flags: -m, -c, --jinja, -a and the
+          # chat-template kwargs that turn Qwen3's thinking off. Hand-rolling that here would
+          # test a different server from the one the app runs.
+          try { Invoke-WebRequest -Uri "$($s.endpoint)/v1/local/prepare" -Method Post -Headers $headers -Body '{}' -UseBasicParsing -TimeoutSec 60 | Out-Null } catch { }
+          $local = $null
+          $deadline = (Get-Date).AddSeconds(240)
+          while ((Get-Date) -lt $deadline) {
+            $state = (Invoke-WebRequest -Uri "$($s.endpoint)/v1/local" -Headers $headers -UseBasicParsing -TimeoutSec 10).Content | ConvertFrom-Json
+            if ($state.local.state -eq 'ready' -and $state.local.base_url) { $local = $state.local; break }
+            if ($state.local.state -eq 'failed') { throw ("TOOLCHOICE FAILED at the model link: the engine's local runtime says " + $state.local.error) }
+            Start-Sleep -Seconds 3
+          }
+          if (-not $local) { throw 'TOOLCHOICE FAILED at the model link: the local runtime never became ready' }
+          Write-Host ("model: " + $local.model + " served at " + $local.base_url)
+          $tools = Join-Path $env:RUNNER_TEMP 'tools.json'
+          & (Join-Path $app 'py\python.exe') -c "import json,sys; from continuum_mcp.agent.chat_tools import chat_registry, tool_specs; sys.stdout.write(json.dumps(tool_specs(chat_registry()), ensure_ascii=False))" | Out-File -FilePath $tools -Encoding utf8NoBOM
+          if (-not (Test-Path $tools) -or (Get-Item $tools).Length -lt 100) { throw 'TOOLCHOICE FAILED at the tools link: the engine offered no tool specs' }
+          # A drawing to name in the prompt: the same file the chain uses, checked the same way.
+          $manifest = Get-Content ci/drawings/manifest.json -Raw | ConvertFrom-Json
+          $case = $manifest.cases | Where-Object { $_.acad_version -eq 'R14' } | Select-Object -First 1
+          $drawing = Join-Path $env:RUNNER_TEMP $case.file
+          if (-not (Test-Path $drawing)) {
+            curl.exe -sSL -o $drawing ($manifest.sources.'libredwg-test-data'.base + $case.file)
+            if ($LASTEXITCODE -ne 0) { throw "the drawing $($case.file) could not be fetched" }
+          }
+          $got = (Get-FileHash $drawing -Algorithm SHA256).Hash.ToLower()
+          if ($got -ne $case.sha256) { throw "$($case.file) hashes to $got, and the manifest pins $($case.sha256)" }
+          $py = Join-Path $app 'py\python.exe'
+          & $py .github/scripts/model_choice.py --base-url $local.base_url --model $local.model --tools $tools --drawing $drawing
+          $choice = $LASTEXITCODE
+          if ($choice -ne 0) { throw "TOOLCHOICE FAILED for build $env:CONTINUUM_VERSION: the lines above are the model's own answers, and they are the finding." }
+          & $py .github/scripts/model_choice.py --base-url $local.base_url --model $local.model --tools $tools --drawing $drawing --selftest
+          if ($LASTEXITCODE -ne 0) { throw 'TOOLCHOICE FAILED at the selftest: the check passed a prompt that cannot call the tool, so it cannot fail.' }
+          # And the same model through the engine's own chat route, so the choice is proved on the
+          # path the person uses and not only on the server underneath it.
+          & $py .github/scripts/chain_proof.py --session $session --drawings $drawing --model-base $local.base_url --model-name $local.model
+          $chain = $LASTEXITCODE
+          Stop-Process -Id $engine.Id -Force -ErrorAction SilentlyContinue
+          Get-Process llama-server -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          if ($chain -ne 0) { throw "TOOLCHOICE FAILED at the engine chain: the model chose the tool, and the engine route named above did not carry it." }
+          "tool choice: the real 0.6B called dwg.inspect on the drawing and nothing on the plain question, and the same choice carried through /v1/chat" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
       - name: Upload the installer and the feed
         if: always()
         uses: actions/upload-artifact@v4
