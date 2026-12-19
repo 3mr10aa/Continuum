@@ -7680,6 +7680,37 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     }
 
+    // The transcript's own order, printed rather than read off a frame: every row's index,
+    // who it belongs to, and the first words of it. A frame can show a list out of order and
+    // cannot say whether the data or the label is wrong; this can.
+    #[cfg(feature = "frames")]
+    if std::env::var("PROTO_ROWS_DUMP").is_ok() {
+        let dump = {
+            let rows = rows.clone();
+            move |tag: &'static str| {
+                println!("ROWS {tag} count={}", rows.row_count());
+                for i in 0..rows.row_count() {
+                    if let Some(m) = rows.row_data(i) {
+                        let t: String = m.text.chars().take(28).collect();
+                        println!("ROWS {tag} [{i}] mine={} {t}", m.mine);
+                    }
+                }
+            }
+        };
+        let before = dump.clone();
+        slint::Timer::single_shot(std::time::Duration::from_millis(2500), move || before("before"));
+        let after = dump.clone();
+        slint::Timer::single_shot(std::time::Duration::from_millis(9000), move || after("after"));
+        // A send without a mouse, so the insertion point is proved by the same call the
+        // send button makes.
+        if let Ok(text) = std::env::var("PROTO_SEND_TEXT") {
+            let ui_send = ui.as_weak();
+            slint::Timer::single_shot(std::time::Duration::from_millis(3000), move || {
+                if let Some(ui) = ui_send.upgrade() { ui.invoke_send(text.clone().into()); }
+            });
+        }
+    }
+
     // The menu: the two fixed entries, then every model the person's own providers
     // list. Nothing here is invented; an empty provider list leaves the two entries.
     {
