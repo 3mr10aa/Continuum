@@ -3003,6 +3003,12 @@ jobs:
           $installed = (Get-Content (Join-Path $dir 'version.txt') -Raw).Trim()
           if ($installed -ne $prevVersion) { throw "the previous installer put $installed on the machine, not $prevVersion" }
           Remove-Item (Join-Path $dir 'data\update-state.json') -Force -ErrorAction SilentlyContinue
+          # The installed previous release carries ITS OWN updater, which knows nothing of
+          # -Download. What is being proved is the updater this build ships, so that copy is the
+          # one that runs here - and that is also the honest limit of the change: the first
+          # arrival of it is installed by the old launcher, and the asking begins after it.
+          Copy-Item (Join-Path (Resolve-Path 'package').Path 'update.ps1') (Join-Path $dir 'update.ps1') -Force
+          Write-Host "download-only proof: this build's update.ps1 is in place at $dir"
           Write-Host "download-only proof: $installed installed, this build is $env:CONTINUUM_VERSION"
 
           # The app that is open while the update arrives. It must still be open afterwards.
@@ -3067,6 +3073,9 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
+          # The same copy the download-only step puts in place: this build's updater, because the
+          # previous release's knows nothing of -Download and would fail on the switch.
+          Copy-Item (Join-Path (Resolve-Path 'package').Path 'update.ps1') (Join-Path $dir 'update.ps1') -Force
           $updater = Join-Path $dir 'update.ps1'
           $statePath = Join-Path $dir 'data\update-state.json'
           $stamp = Join-Path $dir 'version.txt'
