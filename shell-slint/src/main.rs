@@ -2474,7 +2474,7 @@ slint::slint! {
                             spacing: 8px;
                             alignment: start;
                             Text {
-                                text: root.lang == "en" ? "Language" : "اللغة"; color: root.ink; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left;
+                                text: root.lang == "en" ? "Interface language" : "لغة الواجهة"; color: root.ink; font-size: 12px; horizontal-alignment: root.is-rtl ? right : left;
                             }
                             HorizontalLayout {
                                 spacing: 8px;
@@ -12532,7 +12532,7 @@ fn load_automation() -> (String, String, String, String, bool) {
             (state.into(), sentence_line, when_line, note.into(), on)
         }
         None => (
-            tr("لسه ماتسجلش حاجة", "nothing recorded yet").into(),
+            tr("مفيش تشغيل تلقائي متسجل", "no auto-run recorded").into(),
             String::new(),
             String::new(),
             tr("المحرّك مالوش سجل تشغيل تلقائي لحد دلوقتي. تفتحه بكلامك في المحادثة: «شغل الموافقة تلقائي».", "The engine has no auto-run record yet. Turn it on with your words in the chat: «شغل الموافقة تلقائي».").into(),
