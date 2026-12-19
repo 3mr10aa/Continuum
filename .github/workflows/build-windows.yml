@@ -4386,16 +4386,16 @@ jobs:
           # The engine starts its own llama-server with its own flags: -m, -c, --jinja, -a and the
           # chat-template kwargs that turn Qwen3's thinking off. Hand-rolling that here would
           # test a different server from the one the app runs.
-          try { Invoke-WebRequest -Uri "$($s.endpoint)/v1/local/prepare" -Method Post -Headers $headers -Body '{}' -UseBasicParsing -TimeoutSec 60 | Out-Null } catch { }
-          $local = $null
-          $deadline = (Get-Date).AddSeconds(240)
-          while ((Get-Date) -lt $deadline) {
-            $state = (Invoke-WebRequest -Uri "$($s.endpoint)/v1/local" -Headers $headers -UseBasicParsing -TimeoutSec 10).Content | ConvertFrom-Json
-            if ($state.local.state -eq 'ready' -and $state.local.base_url) { $local = $state.local; break }
-            if ($state.local.state -eq 'failed') { throw ("TOOLCHOICE FAILED at the model link: the engine's local runtime says " + $state.local.error) }
-            Start-Sleep -Seconds 3
+          #
+          # /v1/local/prepare only puts the files on disk - it leaves the runtime at "stopped"
+          # and starts nothing, so waiting there for "ready" waits forever. One chat with no
+          # model named is what starts it, on the path a person's message takes.
+          $warm = @{ message = 'مرحبا'; session_id = 'toolchoice-warmup' } | ConvertTo-Json -Compress
+          $null = Invoke-WebRequest -Uri "$($s.endpoint)/v1/chat" -Method Post -Headers $headers -Body $warm -UseBasicParsing -TimeoutSec 600
+          $local = ((Invoke-WebRequest -Uri "$($s.endpoint)/v1/local" -Headers $headers -UseBasicParsing -TimeoutSec 10).Content | ConvertFrom-Json).local
+          if (-not $local.base_url) {
+            throw ("TOOLCHOICE FAILED at the model link: the engine answered a chat and names no local server. state '" + $local.state + "', error '" + $local.error + "', note '" + $local.note + "'")
           }
-          if (-not $local) { throw 'TOOLCHOICE FAILED at the model link: the local runtime never became ready' }
           Write-Host ("model: " + $local.model + " served at " + $local.base_url)
           $tools = Join-Path $env:RUNNER_TEMP 'tools.json'
           & (Join-Path $app 'py\python.exe') -c "import json,sys; from continuum_mcp.agent.chat_tools import chat_registry, tool_specs; sys.stdout.write(json.dumps(tool_specs(chat_registry()), ensure_ascii=False))" | Out-File -FilePath $tools -Encoding utf8NoBOM
