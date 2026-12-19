@@ -262,6 +262,9 @@ jobs:
           foreach ($r in $required) { if (-not (Test-Path $r)) { throw "the tree is missing $r" } }
 
           # One version, one place. The shell's package version is what the window shows,
+          # How the number moves, in Amr's words: it increments by one in the last place, and at
+          # nine it carries. 0.5.1, 0.5.2 ... 0.5.9, then 0.6.0. No names, no suffixes, no dates,
+          # nothing else in the string. A fix is a new version, and no old release is ever deleted.
           # what the installer is named after, what version.txt carries and what the update
           # feed compares, so a release is a change to this line and nothing else.
           $cargo = Get-Content 'shell-slint/Cargo.toml' -Raw
