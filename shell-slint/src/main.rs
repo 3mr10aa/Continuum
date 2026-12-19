@@ -10587,8 +10587,33 @@ fn ask_image(prompt: &str, status: Option<&dyn Fn(&str)>) -> (String, String) {
                 // the sentence above it already says what happened, and this app carries
                 // minimal copy. Same rule the voice line follows.
                 eprintln!("image: every provider refused; the engine said: {why}");
+                // What the screen says is built from the chain's facts, because "every
+                // provider refused" was a verdict the chain could not support: an Arabic
+                // prompt that nothing translated is our gap, not the providers' refusal.
+                let arabic = frame.get("arabic").and_then(|x| x.as_bool()).unwrap_or(false);
+                let translated = frame.get("translated").and_then(|x| x.as_bool()).unwrap_or(false);
+                let reasons: Vec<String> = frame.get("reasons").and_then(|x| x.as_array())
+                    .map(|rows| rows.iter()
+                        .filter_map(|r| {
+                            let p = r.get("provider").and_then(|x| x.as_str())?;
+                            let w = r.get("why").and_then(|x| x.as_str()).unwrap_or("");
+                            Some(format!("{p}: {w}"))
+                        })
+                        .collect())
+                    .unwrap_or_default();
+                if !reasons.is_empty() {
+                    eprintln!("image: the chain's reasons: {}", reasons.join(" | "));
+                }
+                if arabic && !translated {
+                    return (
+                        tr("مفيش صورة: مزوّدين الصور بيقروا إنجليزي بس، ومفيش موديل نص شغّال يترجم طلبك. اكتب الطلب بالإنجليزي، أو شغّل موديل نص.",
+                           "No picture: the image providers read English only, and no text model is running to translate your request. Write the request in English, or start a text model.").to_string(),
+                        String::new(),
+                    );
+                }
                 return (
-                    tr("مفيش صورة دلوقتي: كل مزوّدين الصور رفضوا.", "No picture right now: every image provider refused.").to_string(),
+                    tr("مفيش صورة دلوقتي: المزوّدين رفضوا الطلب، والسبب اتسجل في السجل.",
+                       "No picture right now: the providers refused the request; the reason is in the log.").to_string(),
                     String::new(),
                 );
             }

@@ -150,6 +150,7 @@ def chain(prompt: str, *, key: str | None = None, deadline_s: float = 240.0,
     translator is given; without one the step says so rather than pretending.
     """
     original = prompt
+    reasons: list[dict] = []
     arabic = any("\u0600" <= ch <= "\u06ff" for ch in prompt)
     translated = None
     if arabic and translate is not None:
@@ -168,6 +169,7 @@ def chain(prompt: str, *, key: str | None = None, deadline_s: float = 240.0,
         try:
             data, mime = flux(space, prompt, steps=steps)
         except Exception as exc:  # noqa: BLE001 - the reason travels to the shell
+            reasons.append({"provider": name, "why": str(exc)})
             yield {"provider": name, "state": "failed", "why": str(exc)}
             continue
         yield {"provider": name, "state": "done", "mime": mime, "watermark": False,
@@ -181,11 +183,19 @@ def chain(prompt: str, *, key: str | None = None, deadline_s: float = 240.0,
         return
     except Exception as exc:  # noqa: BLE001 - the reason travels to the shell
         first = str(exc)
+    reasons.append({"provider": "pollinations", "why": first})
     yield {"provider": "pollinations", "state": "failed", "why": first}
     # AI Horde is deliberately not on this path (main, 14 December 2026: the
     # person's rule). Its anonymous queue is about 1100 requests, which is over an
     # hour whatever the model, and a free key does not move it - priority is
     # kudos, not keys. The functions above stay so the next person can see what it
     # was and why it was taken out, not so it can be switched back on quietly.
+    # The chain's own answer carries the facts, not a verdict: which providers were tried,
+    # each one's own words, and whether the prompt was Arabic with nothing to translate it.
+    # The shell builds its one line from these; "every provider refused" was a claim the
+    # chain could not support - a 402 from one and an empty space from another are not the
+    # same refusal, and a prompt nobody translated is not a provider's fault at all.
     yield {"provider": "chain", "state": "exhausted",
+           "arabic": arabic, "translated": bool(translated),
+           "reasons": reasons,
            "why": "every keyless image provider refused"}
