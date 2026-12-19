@@ -413,6 +413,12 @@ slint::slint! {
         // surface for stills, the same flag the iced shell reads; on screen the window
         // keeps its transparent background.
         in property <bool> solid: false;
+        // The transcript's two heights, readable from Rust. The scroll bar is drawn only when
+        // the content is taller than the box it sits in, and a two-pixel line at 45% over a
+        // gradient is not something a pixel scan can be trusted to find: the numbers say
+        // whether the bar's condition holds, and the frame says whether it was drawn.
+        in property <length> bar-content-h: transcript-body.height;
+        in property <length> bar-box-h: transcript-box.height;
         background: root.solid ? #0a0f16 : transparent;
         // No fixed width or height: the window follows the size it is given, the person
         // can resize it, and the layout is drawn for the width it actually has. A fixed
@@ -7701,11 +7707,47 @@ fn main() -> Result<(), slint::PlatformError> {
         slint::Timer::single_shot(std::time::Duration::from_millis(2500), move || before("before"));
         let after = dump.clone();
         slint::Timer::single_shot(std::time::Duration::from_millis(9000), move || after("after"));
+        // A row arriving on its own, with no press in front of it: the case an answer makes
+        // when the person has scrolled up to read something and it lands anyway.
+        if let Ok(text) = std::env::var("PROTO_APPEND_TEXT") {
+            let at = std::env::var("PROTO_APPEND_MS").ok()
+                .and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(4500);
+            let rows_append = rows.clone();
+            slint::Timer::single_shot(std::time::Duration::from_millis(at), move || {
+                let pics: Vec<Pic> = Vec::new();
+                rows_append.push(Msg {
+                    mine: false, text: text.clone().into(), model: "stub/model".into(),
+                    tokens: 0, note: "".into(), image: "".into(),
+                    picture: slint::Image::default(), blocks: rows_of(&text),
+                    pics: std::rc::Rc::new(slint::VecModel::from(pics)).into(),
+                });
+                println!("APPENDED a row at {at}ms: {text}");
+            });
+        }
+
+        // The bar's numbers, printed on the same schedule as the rows: whether its condition
+        // holds is a fact about two heights, not about two pixels.
+        {
+            let ui_bar = ui.as_weak();
+            let say = move |tag: &'static str| {
+                if let Some(ui) = ui_bar.upgrade() {
+                    let content = ui.get_bar_content_h();
+                    let boxh = ui.get_bar_box_h();
+                    println!("BAR {tag} content={content:.1} box={boxh:.1} should_draw={}", content > boxh);
+                }
+            };
+            let a = say.clone();
+            slint::Timer::single_shot(std::time::Duration::from_millis(2600), move || a("before"));
+            let b = say.clone();
+            slint::Timer::single_shot(std::time::Duration::from_millis(4200), move || b("after"));
+        }
         // A send without a mouse, so the insertion point is proved by the same call the
         // send button makes.
         if let Ok(text) = std::env::var("PROTO_SEND_TEXT") {
             let ui_send = ui.as_weak();
-            slint::Timer::single_shot(std::time::Duration::from_millis(3000), move || {
+            let at = std::env::var("PROTO_SEND_MS").ok()
+                .and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(3000);
+            slint::Timer::single_shot(std::time::Duration::from_millis(at), move || {
                 if let Some(ui) = ui_send.upgrade() { ui.invoke_send(text.clone().into()); }
             });
         }
