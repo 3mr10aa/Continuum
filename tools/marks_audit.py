@@ -28,7 +28,11 @@ ASSETS = ROOT / "shell-slint" / "assets" / "providers"
 SOURCES = ASSETS / "SOURCES.json"
 CATALOGUE = ROOT / "shell-slint" / "assets" / "providers.merged.json"
 
-CARD = (12, 16, 22)   # the card a mark is drawn on, #0c1016
+# The surface a mark is drawn on. Every mark sits on its own fixed light plate - the same
+# surface in both themes - so the ink is measured against the plate and not against the card.
+# A logo drawn for a white page is invisible on a dark card, and lifting its colour would be
+# recolouring somebody else's mark; a plate is what every application does instead.
+CARD = (242, 243, 245)   # the plate a mark is drawn on, #f2f3f5
 FLOOR = 3.0           # a graphic needs 3:1 against what it sits on to read at a glance
 INK_ALPHA = 16        # below this the pixel is the anti-aliased edge, not the ink
 
@@ -140,21 +144,28 @@ def main() -> int:
         if not asset.exists():
             problems.append(f"{pid}: the record names a file and there is none")
             continue
-        ink = ink_of(asset)
+        # The file is opaque now - the mark is drawn on its plate - so the ink is the colour
+        # recorded when the plate was added. Measuring the flattened file would measure the
+        # plate against itself.
+        recorded = row.get("ink_rgb")
+        ink = tuple(recorded) if recorded else ink_of(asset)
         if ink is None:
             problems.append(f"{pid}: no ink above {INK_ALPHA} alpha")
             continue
-        ratio = contrast(ink, CARD)
+        # Each mark is drawn on its own plate, recorded beside it, and that plate is what its
+        # ink is measured against: a dark mark on a light plate, a light mark on a dark one.
+        plate = tuple(row.get("plate_rgb") or CARD)
+        ratio = contrast(ink, plate)
         if ratio >= FLOOR:
             continue
         if args.fix:
             to, k = lift(asset, ink)
-            row["lifted"] = {"why": f"ink {list(ink)} read {ratio:.2f}:1 on the card {list(CARD)}, below the {FLOOR}:1 floor",
+            row["lifted"] = {"why": f"ink {list(ink)} read {ratio:.2f}:1 on its plate {list(plate)}, below the {FLOOR}:1 floor",
                              "factor": k, "from": list(ink), "to": list(to),
-                             "contrast_after": round(contrast(to, CARD), 2)}
+                             "contrast_after": round(contrast(to, plate), 2)}
             lifted.append((pid, ink, to, k))
         else:
-            problems.append(f"{pid}: ink {list(ink)} reads {ratio:.2f}:1 on the card, below the {FLOOR}:1 floor")
+            problems.append(f"{pid}: ink {list(ink)} reads {ratio:.2f}:1 on its plate {list(plate)}, below the {FLOOR}:1 floor")
 
     if args.fix and lifted:
         doc["counts"] = {"drawn": len(doc["marks"]), "no_mark": len(doc["no_mark"]), "letter_mark": len(doc["letter_mark_only"])}
