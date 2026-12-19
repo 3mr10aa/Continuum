@@ -75,6 +75,8 @@ def main():
     parser.add_argument("--plain-repeats", type=int, default=6)
     parser.add_argument("--matrix", "--arms", action="store_true", dest="matrix",
                         help="four arms that separate the schemas from the template's preamble")
+    parser.add_argument("--cuts", action="store_true",
+                        help="the same question with the tools block shrunk two ways, plus a control")
     parser.add_argument("--out", default="", help="where to write the arms' answers")
     parser.add_argument("--temperature", type=float, default=0.7,
                         help="the same for every arm; zero makes repeats copies of each other")
@@ -123,6 +125,73 @@ def main():
                                             "tools": tools}, timeout=30)
                 status, body = (200, json.dumps(answer, ensure_ascii=False)) if "error" not in answer else (0, answer["error"])
             print(f"render: {door} answered {status}: {str(body)[:200]!r}")
+
+        if args.cuts:
+            # A curve rather than a yes or no: the same question, the same sampling, and the
+            # tools parameter every time - only how much non-Arabic text the block carries
+            # changes. The template's own framing is used for every arm because the four-arm
+            # run showed it is the least damaging way to deliver a block (1 of 6 against 5 of 6
+            # for the same schemas pasted into the system message).
+            def shorten(spec):
+                copy = json.loads(json.dumps(spec))
+                inner = copy.get("function") or {}
+                description = str(inner.get("description") or "")
+                first = description.split(". ")[0].strip()
+                if len(first) > 90:
+                    first = first[:87].rstrip() + "..."
+                inner["description"] = first
+                copy["function"] = inner
+                return copy
+
+            def named(spec):
+                return str((spec.get("function") or {}).get("name") or "")
+
+            keep = ("dwg.inspect", "model.build", "run.status")
+            three = [spec for spec in tools if named(spec) in keep] or tools[:3]
+            cuts = [
+                ("six tools, full descriptions", tools),
+                ("six tools, one-line descriptions", [shorten(spec) for spec in tools]),
+                ("three tools, full descriptions", three),
+                ("nothing", None),
+            ]
+            report = [f"model {args.model}, max_tokens {args.max_tokens}, temperature "
+                      f"{args.temperature}, {args.plain_repeats} independent draws per arm "
+                      f"(seed = repeat index), question: {PLAIN}"]
+            print(report[0])
+            for label, specs in cuts:
+                characters = len(json.dumps(specs, ensure_ascii=False)) if specs else 0
+                contaminated = 0
+                for repeat in range(args.plain_repeats):
+                    payload = {"model": "render",
+                               "messages": [{"role": "system", "content": SYSTEM},
+                                            {"role": "user", "content": PLAIN}],
+                               "temperature": args.temperature,
+                               "seed": repeat + 1,
+                               "max_tokens": args.max_tokens,
+                               "chat_template_kwargs": {"enable_thinking": args.thinking == "on"}}
+                    if specs:
+                        payload["tools"] = specs
+                        payload["tool_choice"] = "auto"
+                    again = post(base + "/v1/chat/completions", payload)
+                    said = ((again.get("choices") or [{}])[0] or {}).get("message") or {}
+                    text = str(said.get("content") or "")
+                    bad = [ch for ch in text if ("a" <= ch.lower() <= "z")]
+                    if bad:
+                        contaminated += 1
+                    line = (f"cut [{label}] tools-json {characters} chars, repeat {repeat + 1} "
+                            f"seed {repeat + 1}: {'CONTAMINATED' if bad else 'clean'} :: {text[:200]}")
+                    print("render: " + line)
+                    report.append(line)
+                summary = (f"cut [{label}]: tools-json {characters} characters, "
+                           f"{contaminated} of {args.plain_repeats} contaminated")
+                print("render: " + summary)
+                report.append(summary)
+            if args.out:
+                with open(args.out, "w", encoding="utf-8") as handle:
+                    handle.write("\n".join(report) + "\n")
+                print(f"render: the cuts written to {args.out}")
+            else:
+                pass
 
         if args.matrix:
             # Four arms, and one variable per arm boundary. The point is that "the tools block"
@@ -189,7 +258,7 @@ def main():
                 with open(args.out, "w", encoding="utf-8") as handle:
                     handle.write("\n".join(report) + "\n")
                 print(f"render: the arms written to {args.out}")
-        else:
+        elif not args.cuts:
             prompt = f"افتح الملف {args.drawing} وقولي فيه إيه."
             body = {"model": "render", "messages": [{"role": "system", "content": SYSTEM},
                                                     {"role": "user", "content": prompt}],

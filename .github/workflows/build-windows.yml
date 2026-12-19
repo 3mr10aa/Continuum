@@ -68,6 +68,14 @@ on:
         description: "Local model for the tool-choice step: qwen3-0.6b-q4_k_m or qwen3-1.7b-q4_k_m"
         type: string
         default: "qwen3-0.6b-q4_k_m"
+      prompt_cuts:
+        # The same question with the tools block shrunk two ways - six tools with one-line
+        # descriptions, and the three a drawing question needs with full descriptions - against
+        # the full six and a control. A curve, not a yes or no: only the amount of non-Arabic
+        # text in the block changes.
+        description: "Shrink the tools block two ways and measure the contamination rate"
+        type: boolean
+        default: false
       prompt_matrix:
         # The same question twice with the tools block and twice without it, same model, same
         # weights, same sampling - and every rendered prompt dumped from the server's own log.
@@ -4576,9 +4584,12 @@ jobs:
           # The rendered prompt, when it is asked for. A second server with the app's own flags
           # plus -v: the app's server is untouched, and this one differs by verbosity and port.
           # Run before the throw below, so a failed choice still yields the prompt that caused it.
-          if ("${{ inputs.prompt_dump }}" -eq 'true' -or "${{ inputs.prompt_matrix }}" -eq 'true') {
+          if ("${{ inputs.prompt_dump }}" -eq 'true' -or "${{ inputs.prompt_matrix }}" -eq 'true' -or "${{ inputs.prompt_cuts }}" -eq 'true') {
             $renderThinking = if ("${{ inputs.toolchoice_thinking }}" -eq 'true') { 'on' } else { 'off' }
             $renderArgs = @()
+            if ("${{ inputs.prompt_cuts }}" -eq 'true') {
+              $renderArgs += @('--cuts', '--plain-repeats', '6', '--out', (Join-Path $env:RUNNER_TEMP 'prompt-arms.txt'))
+            }
             if ("${{ inputs.prompt_matrix }}" -eq 'true') {
               # Six independent draws per arm, temperature above zero and a seed per repeat:
               # two greedy repeats at temperature 0 are one observation, not two. The answers
@@ -4608,7 +4619,7 @@ jobs:
       - name: The arms' answers, as a file somebody can open
         # The evidence for the prompt experiment: every arm's answers and the rendered prompt
         # for each request, uploaded rather than left in a log nobody without a token can read.
-        if: ${{ always() && inputs.prompt_matrix }}
+        if: ${{ always() && (inputs.prompt_matrix || inputs.prompt_cuts) }}
         uses: actions/upload-artifact@v4
         with:
           name: prompt-arms
