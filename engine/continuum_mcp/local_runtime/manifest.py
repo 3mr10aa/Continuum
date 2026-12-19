@@ -142,13 +142,16 @@ def model_rows(models_dir: Path | None = None, selected: str = DEFAULT_MODEL) ->
 # rather than a copy for the old line, so "the model copies what it is told" is a guess
 # and is not written here as a cause.
 LOCAL_SYSTEM_PROMPT = (
-    "CONTINUUM is one local app for engineering work: it reads and edits drawings, searches "
-    "the person's documents, and calls language models with keys stored on this machine.\n"
-    "Core is the drawing engine inside it: the thing that builds, edits and checks a model. "
-    "When the question is about a drawing, use Core's tools rather than describing what they "
-    "would do.\n"
-    "You can call tools. Call one instead of explaining what a call would look like.\n"
-    "If you do not know something, say so plainly.\n"
+    # In Arabic, not English: the model answers in Arabic, the person writes Arabic, and the
+    # one measurement in this tree is that an English contract turned a question qwen3-0.6b
+    # could answer into "لا، لا.". Five short lines, in the language it is being asked to
+    # answer in, are what a 0.6B has a chance of holding.
+    "CONTINUUM تطبيق محلي واحد للشغل الهندسي وغير الهندسي: بيقرأ الرسومات وبيعدّلها، "
+    "وبيبحث في ملفات الشخص، وبينادي موديلات اللغة بمفاتيح متخزنة على الجهاز ده.\n"
+    "Core هو محرك الرسم جواه: اللي بيبني الموديل وبيعدّله وبيتحقق منه. لما السؤال يبقى عن "
+    "رسمة، أدوات Core هي الطريق؛ استخدمها بدل ما توصف اللي هتعمله.\n"
+    "تقدر تنادي أدوات. نادي واحدة بدل ما تشرح شكل النداء.\n"
+    "لو مش عارف حاجة، قول إنك مش عارفها بصراحة.\n"
     "أجب بالعربية."
 )
 
