@@ -1,110 +1,223 @@
-"""The gate: a drawing of his must be drawn, not merely decoded.
+"""The gate: a drawing must be drawn, on both routes, on every version band.
 
-Amr asked whether the app could take a drawing out of AutoCAD and bring it into Core,
-and the answer that came back was 21,404 elements decoded, 265 classes, 0 unknown, and
-zero geometry. Elements are not shapes, and "the data was read, the geometry is pending"
-is the sentence that let that ship. This gate exists so it cannot ship again.
+A build reported 21,404 elements decoded, 265 classes, 0 unknown - and drew nothing.
+Elements are not shapes, and "the data was read, the geometry is pending" is the
+sentence that let that ship. This gate exists so it cannot ship again.
 
-It asks the app's own route - the same GET /v1/geometry the Core page calls when a person
-opens a file - for each drawing listed in ci/drawings/manifest.json, and fails when:
+It runs two routes on the same file, because the failure happened on one of them and
+the other one would have refused instead:
 
-  * the manifest names no file for a version he owns, because a gate that skips a version
-    is a gate over the versions that happened to be convenient;
-  * the app refuses the file, and the refusal is printed with the version and the file;
-  * the model carries no walls and no columns, which is the decoded-and-not-drawn case.
+  page  GET /v1/geometry - the route the Core page calls when a person opens a file.
+        It must answer with walls and columns, and the picture that goes with it is
+        taken by core_shot.py.
+  tool  the unified reader the element ledger belongs to: DWG through LibreDWG's
+        dwg2dxf, then elements, then the model. It must produce elements AND
+        elements that carry a footprint. Elements with no footprints are the exact
+        shape of the defect: decoded, named, drawn nowhere.
 
-The picture is a separate proof and is taken by core_shot.py, which fails when the page
-draws nothing where the drawing must be. Both are needed: a model with shapes that the
-page cannot draw is the same empty screen to the person looking at it.
+The files are never Amr's in the repository. In CI they are LibreDWG's own test
+drawings, fetched at run time and checked against the sha256 in the manifest. On his
+machine they are his own, from a folder he names, never committed and never uploaded.
 
-What this does not prove: that the shapes are the right shapes. Nobody has read his
-drawing and compared it with the screen here. It proves something was drawn, in the
-right number to be a drawing rather than a frame.
+Every failure names the route, the version, the file and the source.
 """
+import argparse
+import hashlib
 import json
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
 
 
 class Failure(Exception):
-    """A gate that did not pass, with the version and the file a person needs to fix it."""
+    """A gate that did not pass, with the route, version, file and source a person needs."""
 
 
-def engine_call(session_path, drawing):
+def fetch(url, expected_sha, expected_bytes, destination):
+    """The file at url, verified against the sha the manifest pins it to."""
+    if os.path.exists(destination):
+        with open(destination, "rb") as handle:
+            digest = hashlib.sha256(handle.read()).hexdigest()
+        if digest == expected_sha:
+            return destination
+    request = urllib.request.Request(url, headers={"User-Agent": "continuum-gate"})
+    try:
+        with urllib.request.urlopen(request, timeout=300) as answer:
+            payload = answer.read()
+    except Exception as error:
+        raise Failure(f"could not fetch {url}: {type(error).__name__}: {error}")
+    digest = hashlib.sha256(payload).hexdigest()
+    if expected_sha and digest != expected_sha:
+        raise Failure(f"{url} hashes to {digest}, and the manifest pins {expected_sha}; the file changed under the gate")
+    if expected_bytes and len(payload) != expected_bytes:
+        raise Failure(f"{url} is {len(payload)} bytes, and the manifest pins {expected_bytes}")
+    with open(destination, "wb") as handle:
+        handle.write(payload)
+    return destination
+
+
+def resolve(case, manifest, workdir, drawings_dir):
+    """Where the drawing for this case is, and where it came from."""
+    source = case.get("source") or "libredwg-test-data"
+    if case.get("path"):
+        path = os.path.abspath(case["path"])
+        if not os.path.exists(path):
+            raise Failure(f"{case.get('acad_version')}: {path} is named in the manifest and is not on this machine "
+                          f"(source: {source}). The gate cannot run on a file it does not have.")
+        return path, source
+    named = case.get("file")
+    if not named:
+        raise Failure(f"{case.get('acad_version')}: the manifest names no file for this version (source: {source})")
+    if drawings_dir:
+        candidate = os.path.join(drawings_dir, named)
+        if not os.path.exists(candidate):
+            raise Failure(f"{case.get('acad_version')}: {named} is not in {drawings_dir} (source: {source})")
+        return candidate, source
+    base = (manifest.get("sources", {}).get(source) or {}).get("base") or ""
+    if not base:
+        raise Failure(f"{case.get('acad_version')}: the manifest names no download base for source {source}")
+    return fetch(base + named, case.get("sha256"), case.get("bytes"), os.path.join(workdir, named)), source
+
+
+def page_route(session_path, drawing):
+    """GET /v1/geometry: what the Core page asks for when a person opens a file."""
     with open(session_path, "r", encoding="utf-8") as handle:
         session = json.load(handle)
     base = str(session.get("endpoint") or "").rstrip("/")
     token = str(session.get("token") or "")
     if not base:
-        raise Failure(f"the engine's session at {session_path} names no endpoint, so no drawing can be opened")
+        raise Failure("the engine's session names no endpoint, so the page route cannot be asked anything")
     url = base + "/v1/geometry?path=" + urllib.parse.quote(drawing)
     request = urllib.request.Request(url, headers={"Authorization": "Bearer " + token})
     try:
-        with urllib.request.urlopen(request, timeout=180) as answer:
-            return answer.status, json.load(answer)
+        with urllib.request.urlopen(request, timeout=300) as answer:
+            code, body = answer.status, json.load(answer)
     except urllib.error.HTTPError as error:
-        body = error.read().decode("utf-8", "replace")
+        text = error.read().decode("utf-8", "replace")
         try:
-            return error.code, json.loads(body)
+            body = json.loads(text)
         except Exception:
-            return error.code, {"message": body[:400]}
+            body = {"message": text[:400]}
+        code = error.code
     except Exception as error:
-        raise Failure(f"the engine could not be asked about {drawing}: {type(error).__name__}: {error}")
-
-
-def check(session_path, case):
-    version = str(case.get("acad_version") or "unstated")
-    named = case.get("file")
-    if not named:
-        raise Failure(
-            f"{version}: no drawing is named for this version in ci/drawings/manifest.json. "
-            "The gate runs on his real drawings, one per version he owns, and it cannot run on "
-            "a file it does not have. Nothing about this build is known until that file is there.")
-    drawing = os.path.abspath(named)
-    if not os.path.exists(drawing):
-        raise Failure(f"{version}: {named} is in the manifest and is not in the tree, so the gate cannot open it")
-    code, body = engine_call(session_path, drawing)
-    name = os.path.basename(drawing)
+        raise Failure(f"the page route could not be asked: {type(error).__name__}: {error}")
     if code != 200:
-        raise Failure(
-            f"{version}, {name}: the app did not draw it ({code} {body.get('code', '')}) - "
-            f"{body.get('message', '')}")
+        return None, f"refused it ({code} {body.get('code', '')}): {body.get('message', '')}"
     counts = body.get("counts") or {}
-    walls = int(counts.get("walls") or 0)
-    columns = int(counts.get("columns") or 0)
-    openings = int(counts.get("openings") or 0)
-    print(f"{version}: {name} -> walls {walls}, columns {columns}, openings {openings}, "
-          f"layers {len(body.get('layers') or [])}")
+    walls, columns = int(counts.get("walls") or 0), int(counts.get("columns") or 0)
+    summary = (f"walls {walls}, columns {columns}, openings {counts.get('openings')}, "
+               f"beams {counts.get('beams')}")
     if walls + columns <= 0:
-        raise Failure(
-            f"{version}, {name}: the drawing was decoded and nothing was drawn "
-            f"(walls {walls}, columns {columns}). Elements are not shapes.")
-    return walls + columns
+        return None, f"answered with a model and no shapes ({summary})"
+    return summary, None
+
+
+def tool_route(payload, drawing, workdir):
+    """The unified reader: DWG through dwg2dxf, then the element ledger, then the model."""
+    if payload and payload not in sys.path:
+        sys.path.insert(0, payload)
+    try:
+        from continuum_mcp.programs.unified.contract import ledger
+        from continuum_mcp.programs.unified.server import Workspace
+    except Exception as error:
+        raise Failure(f"the tool route's own code could not be imported from {payload}: {type(error).__name__}: {error}")
+
+    # The reader takes a project file, with the drawings beside it.
+    root = tempfile.mkdtemp(dir=workdir, prefix="tool-")
+    copied = os.path.join(root, os.path.basename(drawing))
+    shutil.copyfile(drawing, copied)
+    project = {"name": "gate", "levels": [{"id": "L00", "name": "L00", "elevation": 0, "height": 3200}],
+               "drawings": [{"file": os.path.basename(copied), "id": "gate", "discipline": "arch", "level": "L00"}]}
+    project_path = os.path.join(root, "project.json")
+    with open(project_path, "w", encoding="utf-8") as handle:
+        json.dump(project, handle)
+    try:
+        space = Workspace(root)
+        space.unified_build_model("project.json")
+    except Exception as error:
+        raise Failure(f"the tool route failed: {type(error).__name__}: {error}")
+    document, model = space.document, space.model
+    counts = ledger(document)
+    elements = model.get("elements") or []
+    drawn = [e for e in elements if e.get("footprint")]
+    summary = (f"{counts.get('elements')} elements, {counts.get('objects')} objects, "
+               f"{counts.get('objects_unclassified')} unclassified, {len(drawn)} with a footprint")
+    # A source the reader refused is not "nothing was decoded": the reason is the answer, and it
+    # is the difference between a file with no drawing in it and a machine that cannot read one.
+    refused = [f"{row.get('filename')}: {row.get('refusal_reason') or row.get('records_note') or row.get('verdict')}"
+               for row in (counts.get("sources") or {}).values() if row.get("verdict") not in ("placed", "read", None)]
+    if refused:
+        return None, "refused the file - " + "; ".join(refused)
+    if counts.get("elements", 0) <= 0 and len(elements) <= 0:
+        return None, "decoded nothing: no elements and no objects"
+    if not drawn:
+        return None, (f"decoded and drew nothing ({summary}). Elements are not shapes: every element it "
+                      "built carries no footprint, which is the defect this gate exists for")
+    return summary, None
 
 
 def main():
-    if len(sys.argv) < 2:
-        print("usage: drawing_gate.py <session.json> [manifest.json]", file=sys.stderr)
-        return 2
-    session_path = sys.argv[1]
-    manifest_path = sys.argv[2] if len(sys.argv) > 2 else "ci/drawings/manifest.json"
-    try:
-        with open(manifest_path, "r", encoding="utf-8") as handle:
-            manifest = json.load(handle)
-        cases = manifest.get("cases") or []
-        if not cases:
-            raise Failure(f"{manifest_path} lists no drawings, so the gate would check nothing")
-        total = 0
-        for case in cases:
-            total += check(session_path, case)
-        print(f"GATE PASSED: {len(cases)} drawing(s), {total} wall(s) and column(s) drawn")
-        return 0
-    except Failure as failure:
-        print(f"GATE FAILED: {failure}", file=sys.stderr)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--manifest", default="ci/drawings/manifest.json")
+    parser.add_argument("--session", default=os.environ.get("PROTO_SESSION", ""))
+    parser.add_argument("--payload", default=os.path.join("package"))
+    parser.add_argument("--drawings-dir", default=os.environ.get("CONTINUUM_GATE_DRAWINGS", ""))
+    parser.add_argument("--work", default=os.path.join(tempfile.gettempdir(), "gate-drawings"))
+    parser.add_argument("--routes", default="")
+    parser.add_argument("--report", default="", help="where to write what each route did, for the frames")
+    args = parser.parse_args()
+
+    os.makedirs(args.work, exist_ok=True)
+    with open(args.manifest, "r", encoding="utf-8") as handle:
+        manifest = json.load(handle)
+    routes = [r.strip() for r in (args.routes or ",".join(manifest.get("routes") or ["page", "tool"])).split(",") if r.strip()]
+    cases = manifest.get("cases") or []
+    if not cases:
+        raise Failure(f"{args.manifest} lists no drawings, so the gate would check nothing")
+
+    failures = []
+    report = []
+    for case in cases:
+        version = str(case.get("acad_version") or "unstated")
+        drawing, source = resolve(case, manifest, args.work, args.drawings_dir)
+        name = os.path.basename(drawing)
+        print(f"--- {version} {name} (source: {source})")
+        row = {"acad_version": version, "file": drawing, "source": source}
+        for route in routes:
+            try:
+                if route == "page":
+                    if not args.session or not os.path.exists(args.session):
+                        raise Failure("no engine session was given, so the page route cannot be asked")
+                    summary, why = page_route(args.session, drawing)
+                elif route == "tool":
+                    summary, why = tool_route(args.payload, drawing, args.work)
+                else:
+                    raise Failure(f"'{route}' is not a route this gate knows; it runs page and tool")
+            except Failure as failure:
+                why, summary = str(failure), None
+            if why:
+                line = f"{route} route, {version}, {name}, source {source}: {why}"
+                print(f"  {route:5s} FAIL  {why}")
+                failures.append(line)
+                row[route] = {"ok": False, "why": why}
+            else:
+                print(f"  {route:5s} ok    {summary}")
+                row[route] = {"ok": True, "summary": summary}
+        report.append(row)
+    if args.report:
+        with open(args.report, "w", encoding="utf-8") as handle:
+            json.dump({"passed": not failures, "routes": routes, "cases": report}, handle, indent=1)
+    if failures:
+        for line in failures:
+            print(f"GATE FAILED: {line}", file=sys.stderr)
         return 1
+    print(f"GATE PASSED: {len(cases)} drawing(s) drawn on {', '.join(routes)}")
+    return 0
 
 
 if __name__ == "__main__":

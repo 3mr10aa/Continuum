@@ -3885,24 +3885,45 @@ jobs:
           # The stock launcher's own exit code is not this step's verdict; the assertions above are.
           exit 0
 
-      - name: GATE - a real drawing of his draws on screen, on the versions he owns
+      - name: GATE - a real drawing is drawn, on both routes, on every version band
         # The gate Amr asked for on 19 December, after a build reported 21,404 elements decoded,
         # 265 classes, 0 unknown - and drew nothing. Elements are not shapes, and "the data was
         # read, the geometry is pending" is the sentence that let it ship. This step is not
-        # gated on a flag and does not continue on error: a build that cannot draw one of his
-        # drawings does not go to him, and a missing drawing is a failure rather than a skip.
+        # gated on a flag and does not continue on error: a build that cannot draw a drawing
+        # does not go to him, and a missing drawing is a failure rather than a skip.
         #
-        # Two proofs, because either alone passes the failure that happened:
-        #   the model  - the app's own GET /v1/geometry, the route the Core page calls when a
-        #                person opens a file, must answer with walls and columns;
-        #   the screen - core_shot.py opens the same file through the page, photographs the
-        #                running window, and fails when the drawing area has no ink or the
-        #                journal records no row for the file.
+        # Two routes on the same file, because the failure happened on one and the other would
+        # have refused instead: the page route is GET /v1/geometry, the route the Core page calls
+        # when a person opens a file; the tool route is the unified reader the element ledger
+        # belongs to, with the DWG handed to LibreDWG's dwg2dxf first.
+        #
+        # The files are not his. In CI they are LibreDWG's own test drawings, fetched here and
+        # checked against the sha256 the manifest pins; his own run uses his folder and never
+        # commits anything. Every failure names the route, the version, the file and the source.
         run: |
           $ErrorActionPreference = 'Stop'
           $app = (Resolve-Path 'package').Path
           $exe = Join-Path $app 'shell\continuum-ui.exe'
           if (-not (Test-Path $exe)) { throw "no shell at $exe, so the gate has nothing to open a drawing in" }
+          $manifest = Get-Content ci/drawings/manifest.json -Raw | ConvertFrom-Json
+
+          # The converter, which is how a DWG becomes readable at all: the tool route hands the
+          # DWG to dwg2dxf and reads the DXF it writes. Pinned and hashed like every other
+          # download here, because a converter that changes under the gate changes the answer.
+          $conv = $manifest.converter
+          $zip = Join-Path $env:RUNNER_TEMP 'libredwg-win64.zip'
+          curl.exe -sSL -o $zip $conv.url
+          if ($LASTEXITCODE -ne 0) { throw "the LibreDWG build could not be fetched from $($conv.url)" }
+          $got = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ($got -ne $conv.sha256) { throw "the LibreDWG build hashes to $got, and the manifest pins $($conv.sha256)" }
+          $convDir = Join-Path $env:RUNNER_TEMP 'libredwg'
+          Expand-Archive -Path $zip -DestinationPath $convDir -Force
+          $dwg2dxf = Get-ChildItem -Path $convDir -Recurse -Filter $conv.exe | Select-Object -First 1
+          if (-not $dwg2dxf) { throw "the LibreDWG build carries no $($conv.exe)" }
+          $env:PATH = $dwg2dxf.DirectoryName + ';' + $env:PATH
+          Write-Host "converter: $($dwg2dxf.FullName)"
+
+          # The engine, because the page route is the engine's route and not a local read.
           $data = Join-Path $app 'data'
           New-Item -ItemType Directory -Force -Path $data | Out-Null
           $env:CONTINUUM_DATA_DIR         = $data
@@ -3919,42 +3940,53 @@ jobs:
             -RedirectStandardError (Join-Path $env:RUNNER_TEMP 'gate-engine.err')
           $deadline = (Get-Date).AddSeconds(120)
           while (-not (Test-Path $session) -and (Get-Date) -lt $deadline -and -not $engine.HasExited) { Start-Sleep -Seconds 2 }
-          if (-not (Test-Path $session)) { throw "the engine published no session.json, so the gate cannot ask the app about a drawing" }
+          if (-not (Test-Path $session)) { throw "the engine published no session.json, so the gate cannot ask the page route anything" }
           $env:PROTO_SESSION = $session
-          Add-Type -AssemblyName System.Windows.Forms
-          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } catch { "Set-DisplayResolution did not run: $($_.Exception.Message)" }
-          Start-Sleep -Seconds 3
-          python -m pip install --quiet pillow
-          if ($LASTEXITCODE -ne 0) { throw "pillow did not install" }
           $env:PYTHONUTF8 = '1'
           $env:PYTHONIOENCODING = 'utf-8'
           New-Item -ItemType Directory -Force -Path out | Out-Null
 
-          # The model: every drawing in the manifest, through the route the page uses.
-          python .github/scripts/drawing_gate.py $session ci/drawings/manifest.json
-          if ($LASTEXITCODE -ne 0) { throw "GATE FAILED on the model for build $env:CONTINUUM_VERSION (exit $LASTEXITCODE): the line above names the version and the file" }
+          # Both routes, every version band. The report says which cases drew, so the frames
+          # below are taken of drawings that are actually on the screen rather than of nothing.
+          $report = Join-Path $env:RUNNER_TEMP 'gate-report.json'
+          $gate = 0
+          & (Join-Path $app 'py\python.exe') .github/scripts/drawing_gate.py --manifest ci/drawings/manifest.json `
+            --session $session --payload $app --work (Join-Path $env:RUNNER_TEMP 'gate-drawings') --report $report
+          $gate = $LASTEXITCODE
 
-          # The screen: the same drawings opened through the page, photographed, and checked for
-          # ink where the drawing must be. One frame per version, kept as an artifact so the
-          # picture can be looked at before the build goes to him.
-          $manifest = Get-Content ci/drawings/manifest.json -Raw | ConvertFrom-Json
-          foreach ($case in $manifest.cases) {
-            $file = (Resolve-Path $case.file).Path
-            $leaf = Split-Path $file -Leaf
-            Write-Host "opening $($case.acad_version): $leaf"
-            $started = Get-Date
-            python .github/scripts/core_shot.py $exe plan $file
-            if ($LASTEXITCODE -ne 0) { throw "GATE FAILED on the screen for build $env:CONTINUUM_VERSION, $($case.acad_version), ${leaf}: the app opened it and the drawing is not drawn (exit $LASTEXITCODE)" }
-            $shot = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'core-plan-window.png' |
-                      Where-Object { $_.LastWriteTime -gt $started } | Sort-Object LastWriteTime | Select-Object -Last 1)
-            if ($shot.Count -eq 0) { throw "GATE FAILED: no frame was written for $($case.acad_version), $leaf" }
-            $name = "gate-$($case.acad_version)-$([System.IO.Path]::GetFileNameWithoutExtension($file)).png"
-            Copy-Item $shot[0].FullName (Join-Path 'out' $name) -Force
-            Write-Host ("gate frame: {0} {1} bytes" -f $name, (Get-Item (Join-Path 'out' $name)).Length)
-            "gate: $($case.acad_version) $leaf drawn and photographed, $name" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          # The picture, for every case whose page route drew something. A frame of a drawing the
+          # page could not draw would be a picture of an empty page, which is the thing this gate
+          # exists to refuse, so only drawn cases are photographed.
+          $drawn = @()
+          if (Test-Path $report) {
+            $drawn = @((Get-Content $report -Raw | ConvertFrom-Json).cases | Where-Object { $_.page.ok })
+          }
+          if ($drawn.Count -gt 0) {
+            Add-Type -AssemblyName System.Windows.Forms
+            try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } catch { "Set-DisplayResolution did not run: $($_.Exception.Message)" }
+            Start-Sleep -Seconds 3
+            python -m pip install --quiet pillow
+            if ($LASTEXITCODE -ne 0) { throw "pillow did not install" }
+            foreach ($case in $drawn) {
+              $leaf = Split-Path $case.file -Leaf
+              Write-Host "photographing $($case.acad_version): $leaf"
+              $started = Get-Date
+              python .github/scripts/core_shot.py $exe plan $case.file
+              if ($LASTEXITCODE -ne 0) { throw "GATE FAILED on the screen, page route, $($case.acad_version), ${leaf}: the model drew and the page did not (exit $LASTEXITCODE)" }
+              $shot = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'core-plan-window.png' |
+                        Where-Object { $_.LastWriteTime -gt $started } | Sort-Object LastWriteTime | Select-Object -Last 1)
+              if ($shot.Count -eq 0) { throw "GATE FAILED: no frame was written for $($case.acad_version), $leaf" }
+              $name = "gate-$($case.acad_version)-$([System.IO.Path]::GetFileNameWithoutExtension($leaf)).png"
+              Copy-Item $shot[0].FullName (Join-Path 'out' $name) -Force
+              Write-Host ("gate frame: {0} {1} bytes" -f $name, (Get-Item (Join-Path 'out' $name)).Length)
+              "gate: $($case.acad_version) $leaf drawn and photographed, $name" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            }
           }
           if (-not $engine.HasExited) { Stop-Process -Id $engine.Id -Force -ErrorAction SilentlyContinue }
-          "GATE PASSED: every drawing in ci/drawings/manifest.json was drawn by build $env:CONTINUUM_VERSION, and the frames are in this run's artifact" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if ($gate -ne 0) {
+            throw "GATE FAILED for build $env:CONTINUUM_VERSION: the line above names the route, the version, the file and the source. This build does not go to him."
+          }
+          "GATE PASSED: every version band in ci/drawings/manifest.json was drawn on both routes by build $env:CONTINUUM_VERSION" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: Upload the installer and the feed
         if: always()
