@@ -10015,6 +10015,15 @@ fn main() -> Result<(), slint::PlatformError> {
         // sends the id and shows what the engine says afterwards.
         let ui_weak = ui.as_weak();
         ui.on_local_pick(move |id: slint::SharedString| {
+            // One start at a time. A second press while a download is in flight used to ask the
+            // engine to prepare again; now it says so and touches nothing.
+            if let Some(ui) = ui_weak.upgrade() {
+                if ui.get_local_busy() {
+                    ui.set_local_state(tr("في تحميل شغّال بالفعل — استنى يخلص أو اضغط «أوقف».",
+                                          "a download is already running - let it finish, or press Stop").to_string().into());
+                    return;
+                }
+            }
             let id = id.to_string();
             let ui_for_poll = ui_weak.clone();
             off(ui_weak.clone(), move || {
@@ -13391,7 +13400,22 @@ fn local_said(local: Option<&serde_json::Value>) -> String {
     let state = get("state").and_then(|x| x.as_str()).unwrap_or("");
     let error = get("error").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
     if !error.is_empty() {
-        return trf(format!("التحميل وقف: {error}"), format!("the download stopped: {error}"));
+        // The engine's own sentence is English and belongs in the log; the card says what
+        // happened in his language, and the exact words are one grep away.
+        eprintln!("local model failed: {error}");
+        let low = error.to_lowercase();
+        let said = if low.contains("downloads are turned off") || low.contains("not on this machine") {
+            tr("التحميل مقفول على الجهاز ده، والموديل مش موجود.", "downloads are off on this machine, and the model is not here.").to_string()
+        } else if low.contains("sha256") || low.contains("pins") {
+            tr("الملف اللي وصل مش مطابق للبصمة، فاتشال. جرّب تاني.", "the file that arrived did not match its hash, so it was removed. Try again.").to_string()
+        } else if low.contains("http") || low.contains("connection") || low.contains("timed out") {
+            tr("التحميل وقف: المزوّد مردّش. جرّب تاني بعد شوية.", "the download stopped: the provider did not answer. Try again in a while.").to_string()
+        } else if low.contains("no pinned") {
+            tr("مفيش نسخة من محرّك التشغيل مناسبة للجهاز ده.", "there is no runtime build for this machine.").to_string()
+        } else {
+            tr("التحميل وقف — السبب اتسجل في السجل.", "the download stopped - the reason is in the log.").to_string()
+        };
+        return said;
     }
     let mib = |n: u64| n / (1 << 20);
     let received = get("progress").and_then(|p| p.get("received")).and_then(|x| x.as_u64()).unwrap_or(0);
