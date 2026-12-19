@@ -194,7 +194,13 @@ def tool_route(payload, drawing, workdir):
     project = {"name": "gate", "levels": [{"id": "L00", "name": "L00", "elevation": 0, "height": 3200}],
                "drawings": [{"file": os.path.basename(copied), "id": "gate", "discipline": "arch",
                              "level": "L00"}],
-               "unit_rules": {"gate": "mm"}}
+               "unit_rules": {"gate": "mm"},
+               # The sample is a drawing of a table, on layers called TAVOLO - Italian for
+               # table - and no built-in rule names that. Elements are built from classified
+               # layers, so without this the builder makes objects and no elements, which is
+               # what a person sees as a drawing that opens and measures nothing. This is the
+               # statement a person makes on the Core page: these layers are areas.
+               "layers": [{"match": r"TAVOLO", "category": "space", "discipline": "arch"}]}
     project_path = os.path.join(root, "project.json")
     with open(project_path, "w", encoding="utf-8") as handle:
         json.dump(project, handle)
