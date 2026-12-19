@@ -3799,6 +3799,12 @@ jobs:
           $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
           $installed = (Get-Content (Join-Path $dir 'version.txt') -Raw).Trim()
           if ($installed -ne $prevVersion) { throw "the previous installer put $installed on the machine, not $prevVersion" }
+          # The stamp this build's installer writes, left behind by the silent install above, says
+          # this build beside a version.txt that says $prevVersion. The stock updater reads that
+          # pair as an install that did not finish and reports the installed version as 0.0.0, so
+          # it would offer the update to a machine that is up to date. A $prevVersion machine has
+          # no such file, and neither does this one.
+          Remove-Item (Join-Path $dir 'install-complete.txt') -Force -ErrorAction SilentlyContinue
 
           # Nothing of ours is added. If either of these exists, the step is proving itself.
           Remove-Item (Join-Path $dir 'data\update-state.json') -Force -ErrorAction SilentlyContinue
@@ -3808,9 +3814,36 @@ jobs:
           if ($shipped -eq $ours) { throw "the installed updater is this build's, not the stock one: the step would be proving the wrong thing" }
           Write-Host "stock upgrade: $installed is installed with its own update.ps1 ($shipped), and this build's is $ours"
 
+          # The list endpoint, not only the release itself. The stock copy resolves its feed from
+          # releases?per_page=40, and that answer can lag a PATCH by a few seconds: the check that
+          # ran 24 seconds after the promote still saw this tag as a prerelease, skipped it, and
+          # picked 0.5.2 - the update was never offered because the list had not caught up. The
+          # proof waits for the list itself to report this tag as published.
+          $seen = @()
+          for ($i = 0; $i -lt 60; $i++) {
+            $list = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases?per_page=40"
+            $seen = @($list | Where-Object { $_.tag_name -eq "v$env:CONTINUUM_VERSION" -and -not $_.prerelease -and -not $_.draft })
+            if ($seen.Count -gt 0) { break }
+            Start-Sleep -Seconds 3
+          }
+          if ($seen.Count -eq 0) { throw "the release list still reports v$env:CONTINUUM_VERSION as a prerelease, so the stock copy cannot see it and this proof cannot run" }
+          Write-Host "stock upgrade: the release list reports v$env:CONTINUUM_VERSION as a published release, which is what the stock updater reads"
+
           # What the shortcut does: the launcher, on its own, with no arguments from us.
           $vbs = Join-Path $dir 'Continuum.vbs'
           if (-not (Test-Path $vbs)) { throw "the install has no Continuum.vbs, so there is no shortcut path to run" }
+          # A real machine starts the shortcut from Explorer. Here the step runs under PowerShell 7,
+          # and the launcher hands its environment down to Windows PowerShell 5.1, which then
+          # inherits PowerShell 7's PSModulePath and cannot find its own Get-FileHash: the stock copy
+          # failed on exactly that in this run - 'The term Get-FileHash is not recognized' - after
+          # its download had completed. The module path is set to what a machine started from
+          # Explorer gives the launcher, so the proof measures the product and not this runner's
+          # parent process.
+          $env:PSModulePath = @(
+            (Join-Path $env:ProgramFiles 'WindowsPowerShell\Modules'),
+            (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\Modules')
+          ) -join ';'
+          Write-Host "stock upgrade: the launcher is started with a machine's own module path, so Windows PowerShell finds its own cmdlets"
           $started = Get-Date
           Start-Process -FilePath (Join-Path $env:WINDIR 'System32\wscript.exe') -ArgumentList @("`"$vbs`"") | Out-Null
           $deadline = (Get-Date).AddSeconds(1200)
