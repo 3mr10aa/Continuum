@@ -273,7 +273,24 @@ function Get-Version([string]$text) {
 function Get-InstalledVersion([string]$dir) {
   $f = Join-Path $dir 'version.txt'
   if (-not (Test-Path $f)) { return [version]'0.0.0' }
-  return Get-Version ((Get-Content $f -Raw).Trim())
+  $stamp = (Get-Content $f -Raw).Trim()
+  # version.txt is written before the payload finishes, so on its own it is a claim rather than
+  # a fact: an install cut after it leaves a folder that says the new version and holds half of
+  # it, and believing that stamp means answering "up to date" for ever. The installer writes
+  # install-complete.txt as its very last file, and deletes it before it starts. A stamp without
+  # a matching sentinel is therefore an install that did not finish, and the honest answer is
+  # "older than anything the feed offers", so the update is offered again and repairs it.
+  $sentinel = Join-Path $dir 'install-complete.txt'
+  if (-not (Test-Path $sentinel)) {
+    Write-Note "update: version.txt says $stamp but there is no install-complete.txt, so the last install did not finish"
+    return [version]'0.0.0'
+  }
+  $done = (Get-Content $sentinel -Raw).Trim()
+  if ($done -ne $stamp) {
+    Write-Note "update: version.txt says $stamp and install-complete.txt says $done, so the last install did not finish"
+    return [version]'0.0.0'
+  }
+  return Get-Version $stamp
 }
 
 # The feed to read, found from the release list rather than from /releases/latest/.
@@ -357,12 +374,42 @@ if (-not $AppDir) { $AppDir = Split-Path -Parent $MyInvocation.MyCommand.Path }
 if (-not (Test-Path $AppDir)) { throw "the app folder does not exist: $AppDir" }
 Set-LogFile $AppDir
 
+# One updater at a time. Two instances would share updates\Continuum-Setup-<v>.exe.part (a fixed
+# name, so the second download fails) and data\update-state.json (written in place, so a reader
+# can catch it half-written). The lock is an exclusive handle on a file: no privileges needed, and
+# a second instance leaves quietly instead of fighting.
+$lockPath = Join-Path (Join-Path $AppDir 'data') 'update.lock'
+try {
+  if (-not (Test-Path (Split-Path -Parent $lockPath))) { New-Item -ItemType Directory -Force -Path (Split-Path -Parent $lockPath) | Out-Null }
+  $lock = [System.IO.File]::Open($lockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+} catch {
+  Write-Note 'update: another updater holds the lock, so this one does nothing'
+  exit 0
+}
+
 $installed = Get-InstalledVersion $AppDir
 Write-Note "update: installed $installed"
 
 # Six hours between checks. A launch is not an excuse to ask GitHub a question, and an
 # update found now will still be there in an hour.
 $stateFile = Join-Path (Join-Path $AppDir 'data') 'update-state.json'
+# A reader polls this file, so it is never written in place: the bytes go to a temp name in the
+# same folder and are renamed over the real one, which on NTFS is a single operation. A reader
+# therefore sees either the old file or the new one, never half of either.
+function Write-State($fields) {
+  try {
+    $json = $fields | ConvertTo-Json
+    $tmp = "$stateFile.tmp"
+    [System.IO.File]::WriteAllText($tmp, $json, [System.Text.UTF8Encoding]::new($false))
+    if (Test-Path $stateFile) {
+      [System.IO.File]::Replace($tmp, $stateFile, $null)
+    } else {
+      [System.IO.File]::Move($tmp, $stateFile)
+    }
+  } catch {
+    Write-Note "update: could not write the state file: $($_.Exception.Message)"
+  }
+}
 # A check on a timer is throttled; a person pressing a button is not. -Download and -Apply
 # are only ever reached because someone asked, so they always look.
 if (-not $Force -and -not $Download -and -not $Apply) {
@@ -377,6 +424,38 @@ if (-not $Force -and -not $Download -and -not $Apply) {
         exit 0
       }
     } catch { }
+  }
+}
+
+# What a failed apply has to leave behind: the old version still installed (Inno rolls back its
+# own files, but nothing here relies on that silently), the downloaded setup still on disk, the
+# reason in the state file for the app to show, and the window the apply closed opened again.
+# These are script-scope because the outer catch is where an unexpected failure lands.
+$script:setupPath = $null
+$script:latestText = $null
+$script:sha = $null
+$script:size = 0
+$script:closedApp = @()
+function Set-Failed([string]$why) {
+  if (-not $script:latestText) { return }
+  Write-State @{ last_check = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); latest = $script:latestText;
+     ready = $script:latestText; setup = $script:setupPath; sha256 = $script:sha; size = $script:size;
+     downloaded_at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); complete = ($script:setupPath -ne $null);
+     last_error = $why }
+}
+function Reopen-InstalledVersion {
+  if ($script:closedApp.Count -eq 0) { return }
+  $bat = Join-Path $AppDir 'Continuum.bat'
+  $vbs = Join-Path $AppDir 'Continuum.vbs'
+  try {
+    if (Test-Path $vbs) {
+      Start-Process -FilePath (Join-Path $env:WINDIR 'System32\wscript.exe') -ArgumentList @("`"$vbs`"") | Out-Null
+    } elseif (Test-Path $bat) {
+      Start-Process -FilePath $bat -WindowStyle Hidden | Out-Null
+    }
+    Write-Note 'update: the app that the failed update closed has been opened again'
+  } catch {
+    Write-Note "update: could not reopen the app: $($_.Exception.Message)"
   }
 }
 
@@ -420,8 +499,7 @@ try {
   try {
     $dir = Join-Path $AppDir 'data'
     if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
-    @{ last_check = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); latest = $latestText } | ConvertTo-Json |
-      Set-Content -Path $stateFile -Encoding utf8
+    Write-State @{ last_check = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); latest = $latestText }
   } catch { }
 
   if ($latest -le $installed) {
@@ -457,11 +535,10 @@ try {
   # Remember what is waiting, so the app can offer it on its own terms. The setup stays on
   # disk: a person who says "later" is not asked to download 209 MB again.
   try {
-    @{ last_check = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); latest = $latestText;
+    Write-State @{ last_check = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); latest = $latestText;
        ready = $latestText; setup = $setup; sha256 = $sha; size = $size;
        downloaded_at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); complete = $true;
-       last_error = $null } | ConvertTo-Json |
-      Set-Content -Path $stateFile -Encoding utf8
+       last_error = $null }
   } catch { }
 
   if ($Download -and -not $Apply) {
@@ -487,18 +564,15 @@ try {
   # A failed apply must not cost the person the download: the setup stays on disk, the state
   # file keeps saying it is ready, and the reason is written down for the app to show. The
   # only thing that removes the setup is a verified success.
-  function Set-Failed([string]$why) {
-    try {
-      @{ last_check = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); latest = $latestText;
-         ready = $latestText; setup = $setup; sha256 = $sha; size = $size;
-         downloaded_at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); complete = $true;
-         last_error = $why } | ConvertTo-Json |
-        Set-Content -Path $stateFile -Encoding utf8
-    } catch { }
-  }
+  $script:setupPath = $setup
+  $script:latestText = $latestText
+  $script:sha = $sha
+  $script:size = $size
+  $script:closedApp = $wasOpen
   $p = Start-Process -FilePath $setup -PassThru -ArgumentList $setupArgs
   if (-not $p.WaitForExit($Timeout * 1000)) {
     Set-Failed "the installer did not finish within $Timeout seconds"
+    Reopen-InstalledVersion
     throw "the installer did not finish within $Timeout seconds; see $setupLog"
   }
   if ($p.ExitCode -ne 0) {
@@ -506,12 +580,14 @@ try {
     # more than an exit number nobody can act on.
     foreach ($line in @(Get-Content $setupLog -Tail 12 -ErrorAction SilentlyContinue)) { Write-Note "update: setup log: $line" }
     Set-Failed "the installer exited with $($p.ExitCode)"
+    Reopen-InstalledVersion
     throw "the installer exited with $($p.ExitCode); see $setupLog"
   }
 
   $now = Get-InstalledVersion $AppDir
   if ($now -ne $latest) {
     Set-Failed "the installer finished but version.txt says $now"
+    Reopen-InstalledVersion
     throw "the installer finished but version.txt says $now, not $latest; see $setupLog"
   }
   Remove-Item $setup -Force -ErrorAction SilentlyContinue
@@ -520,11 +596,10 @@ try {
   # check's timestamp, so the next launch neither offers this update again nor asks GitHub
   # the same question within the hour.
   try {
-    @{ last_check = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); latest = $now;
+    Write-State @{ last_check = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); latest = $now;
        ready = $null; setup = $null; sha256 = $null; size = $null;
        downloaded_at = $null; complete = $null; last_error = $null;
-       applied = $now; applied_at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() } | ConvertTo-Json |
-      Set-Content -Path $stateFile -Encoding utf8
+       applied = $now; applied_at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }
   } catch { }
 
   # The setup opened the app again on the new version because it was open when the update
@@ -536,6 +611,11 @@ try {
 }
 catch {
   Write-Note "update: error $($_.Exception.Message)"
+  # Anything that got this far with a setup in hand leaves the same trail: the reason in the
+  # state file, the download kept, and the window opened again. A setup deleted or quarantined
+  # between the hash check and the launch lands here, and used to leave ready set with no error.
+  Set-Failed $_.Exception.Message
+  Reopen-InstalledVersion
   # Last line, so it is the one left in front of the person: Arabic, no path, and written as
   # UTF-8 so it survives the pipe to the window.
   Write-Utf8 ("التحديث ما اتمش: {0} النسخة اللي عندك شغالة زي ما هي، والتفاصيل محفوظة في سجل التحديث جوه مجلد البرنامج." -f (Get-PlainReason $_.Exception.Message))

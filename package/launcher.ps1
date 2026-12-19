@@ -52,6 +52,23 @@ if (Test-Path $sculta) {
 # installer's Programs and Features entry and the update check all agree on.
 $versionFile = Join-Path $app 'version.txt'
 $appVersion = if (Test-Path $versionFile) { (Get-Content $versionFile -Raw).Trim() } else { '0.0.0' }
+# version.txt is written before the payload is finished, so on its own it is a claim. The setup
+# writes install-complete.txt as its last file and deletes it before it starts, so a stamp without
+# a matching sentinel means the last install did not finish - the window then says so instead of
+# presenting a half-written folder as this version, and the updater is left to offer the update
+# again rather than believing the stamp.
+$sentinelFile = Join-Path $app 'install-complete.txt'
+$stampTrusted = $true
+if (Test-Path $versionFile) {
+  if (-not (Test-Path $sentinelFile)) {
+    $stampTrusted = $false
+  } elseif (((Get-Content $sentinelFile -Raw).Trim()) -ne $appVersion) {
+    $stampTrusted = $false
+  }
+}
+if (-not $stampTrusted) {
+  Write-Host 'The last install did not finish, so this folder may be incomplete. The update will offer to repair it.' -ForegroundColor Yellow
+}
 Write-Host "Continuum $appVersion"
 
 # The update check runs before the engine and the shell start, and it DOWNLOADS ONLY. Installing
