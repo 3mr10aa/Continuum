@@ -3186,6 +3186,12 @@ jobs:
           $installed = (Get-Content (Join-Path $dir 'version.txt') -Raw).Trim()
           Write-Host "installed the previous release: version.txt says $installed"
           if ($installed -ne $prevVersion) { throw "the previous installer put $installed on the machine, not $prevVersion" }
+          # This step proves the apply path of the updater THIS BUILD ships. Installing the
+          # previous release put that release's own update.ps1 in the folder, so this build's
+          # copy is put back before anything is applied - otherwise the step would prove the old
+          # updater and report on a script it did not run.
+          Copy-Item (Join-Path (Resolve-Path 'package').Path 'update.ps1') (Join-Path $dir 'update.ps1') -Force
+          Write-Host "update-path proof: this build's update.ps1 is in place at $dir"
 
           # What the update has to prove about FILES, not only about a version number: the
           # program's files are replaced, files this version ships and the next one does not
