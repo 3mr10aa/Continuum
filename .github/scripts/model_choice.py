@@ -87,8 +87,13 @@ def props(base_url):
     thinking block it never closes, is visible here and nowhere else - the request body is the
     input to it, and the answer is the output, but the middle is the server's.
     """
+    # The server's own routes sit at its root, not under /v1 - asking /v1/props answers 404 and
+    # reads like a door that is not there, which is what a wrong path should never look like.
+    root = base_url.rstrip("/")
+    if root.endswith("/v1"):
+        root = root[:-3]
     try:
-        with urllib.request.urlopen(base_url.rstrip("/") + "/props", timeout=20) as answer:
+        with urllib.request.urlopen(root + "/props", timeout=20) as answer:
             return json.load(answer)
     except Exception as error:
         return {"error": f"{type(error).__name__}: {error}"}
@@ -105,7 +110,10 @@ def rendered(base_url, messages, tools):
     route = "/apply-template"
     try:
         body = {"messages": messages, "tools": tools}
-        request = urllib.request.Request(base_url.rstrip("/") + route,
+        root = base_url.rstrip("/")
+        if root.endswith("/v1"):
+            root = root[:-3]
+        request = urllib.request.Request(root + route,
                                          data=json.dumps(body).encode("utf-8"), method="POST",
                                          headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(request, timeout=30) as answer:

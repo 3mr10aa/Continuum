@@ -96,6 +96,20 @@ def chat(session_path, message, chat_id, model_base, model_name, ticket=""):
     return events
 
 
+def surface_of(events):
+    """What the chat says it offered this turn: the tools, the mode, and why.
+
+    The route emits this before the model answers. A call that comes back "there is no tool
+    called X" is the surface saying X was not on it, and the reason is in this event - so the
+    failure names the surface instead of leaving the reader to guess at the model id.
+    """
+    for event in events:
+        if event.get("event") == "notice" and "tools" in event:
+            return {"tools": event.get("tools"), "mode": event.get("tool_mode"),
+                    "why": event.get("tool_mode_why"), "said": event.get("said")}
+    return None
+
+
 def the_call(events, tool):
     """The one tool call the turn ran, as the engine logged it, and its result unpacked."""
     calls = tool_calls(events)
@@ -186,6 +200,10 @@ def run(args):
         # 1. no ticket. The engine must refuse in Arabic, name a ticket, and write nothing.
         events = chat(args.session, f"write the file {relative}", args.chat_id,
                       model_base, args.model_name)
+        surface = surface_of(events)
+        if surface is not None:
+            print(f"ticket: the chat offered {surface['tools']} in {surface['mode']} mode "
+                  f"({surface['why']})")
         call, whole, text = the_call(events, args.write_tool)
         if call.get("ok") is not False:
             raise Link(f"{args.write_tool} ran with no ticket at all: ok={call.get('ok')}. "
@@ -321,7 +339,11 @@ def main():
                         help="a path one of the --also tools would have written; it must be "
                              "unchanged after the refused call")
     parser.add_argument("--chat-id", default="ci-ticket-proof")
-    parser.add_argument("--model-name", default="ci-stub")
+    # A name with a parameter count on purpose: the chat picks its surface from the model id, and
+    # a name with no size in it gets code mode - two tools that reach the registry from inside a
+    # program, and no direct tool for a call to name. The ticket gate lives on the fixed surface,
+    # which is what a person's 1.7B model gets, so the stub is named like one.
+    parser.add_argument("--model-name", default="ci-stub-1.7b")
     parser.add_argument("--selftest", action="store_true")
     args = parser.parse_args()
     if not args.session:
