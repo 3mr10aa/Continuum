@@ -750,6 +750,9 @@ slint::slint! {
         callback settings_revoke(string);
         in-out property <bool> menu-open: false;
         in-out property <bool> pick-open: false;
+        // The log strip at the top of the conversation: closed by default, opened by a
+        // press on its own three rules, closed by a second press or by a press anywhere else.
+        in-out property <bool> chat-log-open: false;
         in property <[ModelRow]> model-rows;
         in-out property <string> chosen-label: root.lang == "en" ? "Automatic" : "تلقائي";
         in-out property <string> chosen-provider: "";
@@ -1344,19 +1347,34 @@ slint::slint! {
             background: transparent;
             TouchArea { clicked => { root.pick-open = false; } }
             Rectangle {
-                x: root.is-rtl ? root.col-x + root.col-w - 340px : root.col-x;
-                y: 62px;
-                width: 340px;
-                height: min(400px, 16px + root.model-rows.length * 46px);
+                // Under the control that opens it and on the same edge: it used to open on the
+                // opposite side of the conversation from its own pill, which reads as a panel
+                // that belongs to something else. Narrow enough to be a menu rather than a
+                // slab, and never taller than the automatic row plus three models, so it ends
+                // above the conversation instead of running down it.
+                // Under the pill, on the same left edge, opening into the empty left of the
+                // window rather than over the words: the conversation's own bubbles start at
+                // the reading edge on the right, and this panel never reaches them.
+                x: root.col-x + 8px;
+                y: 90px;
+                width: 300px;
+                // Tall enough for four rows and no taller, and the rows inside scroll: a fixed
+                // cap squeezed every row into half a line, which is what printed one model's
+                // name through the row beneath it.
+                height: min(240px, 20px + root.model-rows.length * 46px);
                 border-radius: 14px;
-                background: panel;
+                // Opaque, because it opens over the conversation: `panel` is 66% by design and
+                // the rows of the transcript read straight through the menu in the frame.
+                background: sheet;
                 border-width: 1px; border-color: hairline-strong;
                 Rectangle {
                     x: 1px; y: 1px; width: parent.width - 2px; height: 1px;
                     background: @linear-gradient(90deg, rule 0%, glow 22%, glow 78%, rule 100%);
                 }
+                ScrollView {
+                    x: 1px; y: 9px; width: parent.width - 2px; height: parent.height - 18px;
                 VerticalLayout {
-                    x: 8px; y: 8px; width: parent.width - 16px;
+                    width: parent.width;
                     spacing: 0px;
                     for row in root.model-rows : Rectangle {
                         height: 46px;
@@ -1388,6 +1406,7 @@ slint::slint! {
                             }
                         }
                     }
+                }
                 }
             }
         }
@@ -1463,12 +1482,15 @@ slint::slint! {
         // This is that control back, in the same pill as the rest of the shell.
         Rectangle {
             visible: root.screen == 0 && !root.menu-open;
-            // On the chat's own left wall, inside its area, one short label - not in a strip
-            // above the chat, and not in a corner at the bottom of the window.
-            x: root.col-x + 4px;
-            y: 78px;
-            width: root.wall-w - 12px; height: 30px;
-            border-radius: 15px;
+            // Far left of the content area, on the same left margin as the three graduated
+            // rules and directly under them, so the rules and this control read as one
+            // left-hand column. His word on the other placement was that it was still in the
+            // wrong place and that its menu landed on the conversation: the conversation is on
+            // the right, so the control lives on the left and its menu opens into empty space.
+            x: root.col-x + 8px;
+            y: 54px;
+            width: root.wall-w - 12px; height: 28px;
+            border-radius: 14px;
             background: pick-area.has-hover ? fill-hover : control;
             border-width: 1px; border-color: hairline;
             // The word is readable without opening anything: it is the whole point of
@@ -1486,7 +1508,12 @@ slint::slint! {
                 stroke: root.dim; stroke-width: 1.3px; fill: transparent;
                 commands: "M1 1 L6 6 L11 1";
             }
-            pick-area := TouchArea { clicked => { root.pick-open = !root.pick-open; } }
+            pick-area := TouchArea {
+                clicked => {
+                    root.pick-open = !root.pick-open;
+                    if (root.pick-open) { root.chat-log-open = false; }
+                }
+            }
         }
         // The engine's control is not drawn here: it is a card in Settings, where he asked
         // for it twice. What used to be a pill at this spot is that card now.
@@ -2067,6 +2094,83 @@ slint::slint! {
         dropper := DropArea {
             x: 0; y: 0; width: parent.width; height: parent.height;
             dropped(event) => { root.drop-files(event.data); return event.proposed-action; }
+        }
+
+        // ---- the log strip: three graduated rules, and the last three engine rows under them ----
+        // A new surface, not a moved one. The chat had log text only inside the transcript - the
+        // grey model line under a bubble and the orange line a refusal prints - and neither is a
+        // strip. This is one: three rules of decreasing length at the top of the conversation, on
+        // the left and running left-to-right against the app's Arabic layout, the way the
+        // applications he compares this to lay out a status strip. One press opens the last three
+        // engine rows under it, a second press closes it, and a press anywhere else closes it.
+        // No scrim, no second window, and the transcript is untouched.
+        if root.screen == 0 && !root.menu-open : Rectangle {
+            // Three graduated rules, small and exact: 96px, then 72%, then 48% of it, 2px thick
+            // and 6px apart. They were 300/216/144 and read as a banner; his word was that they
+            // were far too big and that they should be شيك - light and precise, not ornate.
+            // Left-aligned on the pill's own margin so the cluster reads as one small mark.
+            x: root.col-x + 8px; y: 20px; width: 104px; height: 18px;
+            border-radius: 5px;
+            background: strip-area.has-hover ? fill-hover : transparent;
+            // Measured from the left whatever the language is: the rules are a mark, not text,
+            // so they do not mirror with the layout.
+            // Full strength, and graduated by thickness rather than by fading. Opacity was the
+            // wrong tool twice over: on the light page the three measured 3.41, 2.33 and 1.80:1,
+            // and a rule at 1.80:1 is invisible. `ink-muted` at full strength is 4.55:1 on the
+            // light page and `dim` at full strength 5.89:1, so the mark reads in both themes and
+            // the graduation lives in the weight of the stroke.
+            Rectangle { x: 0px; y: 0px; width: 96px; height: 3px; border-radius: 1px; background: root.light ? ink-muted : root.dim; }
+            Rectangle { x: 0px; y: 9px; width: 69px; height: 2px; border-radius: 1px; background: root.light ? ink-muted : root.dim; }
+            Rectangle { x: 0px; y: 17px; width: 46px; height: 1px; border-radius: 1px; background: root.light ? ink-muted : root.dim; }
+            strip-area := TouchArea {
+                clicked => {
+                    root.chat-log-open = !root.chat-log-open;
+                    if (root.chat-log-open) { root.pick-open = false; }
+                    // Read when it is opened rather than at start-up: a strip nobody opens asks
+                    // the engine for nothing.
+                    if (root.chat-log-open) { root.logs_load(); }
+                }
+            }
+        }
+        if root.chat-log-open && root.screen == 0 : Rectangle {
+            x: 0; y: 0; width: parent.width; height: parent.height;
+            background: transparent;
+            // Anywhere else closes it, and this is declared before the panel so the panel's own
+            // rows sit above it and keep their presses.
+            TouchArea { clicked => { root.chat-log-open = false; } }
+            Rectangle {
+                // A small popover, not a wide card: 300px, rows of 22 and a step down in type,
+                // because the whole cluster - rules and panel - is one element and he judged it
+                // unreasonably big in a 1600px window.
+                // Below the control that opened it, not over it: the pill runs to y 82 and a
+                // panel at 44 printed «تلقائي» and its chevron across the first log row. Same
+                // line as the model menu, so the two popovers share one left column.
+                x: root.col-x + 8px; y: 90px; width: 300px;
+                height: 10px + min(3, root.logs.length) * 22px;
+                border-radius: 10px;
+                background: sheet;
+                border-width: 1px; border-color: hairline-strong;
+                // The last three rows, placed by their own index rather than by a layout: a
+                // layout with hidden children spaced them 40 then 26 and pushed the third row
+                // past the card's edge. Three rows, three fixed lines, no arithmetic in a
+                // layout engine that is not doing the arithmetic the way this file assumes.
+                for row[i] in root.logs : Rectangle {
+                    visible: i >= root.logs.length - 3;
+                    x: 7px;
+                    y: 5px + (i - (root.logs.length - 3)) * 22px;
+                    width: parent.width - 14px;
+                    height: 22px;
+                    background: transparent;
+                    Text {
+                        x: 0; y: 0; width: parent.width; height: 22px;
+                        text: row.event + "  " + row.detail;
+                        color: root.dim; font-size: 9.5px;
+                        font-family: "DejaVu Sans Mono";
+                        horizontal-alignment: left; vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
         }
 
         Text {
@@ -3733,18 +3837,25 @@ slint::slint! {
                         // popup's mark uses. The card body still opens the popup, so nothing is
                         // lost - but a person who presses the logo expecting the provider is no
                         // longer sent somewhere else.
-                        if row.has-mark && row.site != "" : Rectangle {
+                        card-area := TouchArea {
+                            clicked => {
+                                root.keys_pop(row.id);
+                                root.keys_models_load(row.id);
+                            }
+                        }
+                        // The mark is a link on every provider, branded or not, and it is
+                        // declared after the card's own area so the press lands on it: in this
+                        // tree the later element takes the press, and a link under the card was
+                        // a link a person could not press. A provider with no logo used to have
+                        // no link at all - the tile was a picture - so someone with no key for
+                        // it had no way to reach the page that gives them one. The tile and the
+                        // letter tile are the same press, in the same place.
+                        if row.site != "" : Rectangle {
                             x: root.is-rtl ? parent.width - 48px : 8px; y: 12px;
                             width: 40px; height: 40px; border-radius: 8px;
                             background: mark-hit.has-hover ? #ffffff18 : transparent;
                             mark-hit := TouchArea {
                                 clicked => { root.open_link(row.site); }
-                            }
-                        }
-                        card-area := TouchArea {
-                            clicked => {
-                                root.keys_pop(row.id);
-                                root.keys_models_load(row.id);
                             }
                         }
                     }
@@ -8918,6 +9029,69 @@ fn main() -> Result<(), slint::PlatformError> {
     // A list to photograph without an engine: enough providers to overflow the page, so the
     // scroll can be driven and measured rather than assumed.
     #[cfg(feature = "frames")]
+    // A frame of the log strip needs rows to draw and the engine is not running in the harness,
+    // so the rows are planted here the way the keys rows are. Three, because three is what the
+    // strip shows; a fourth is planted on purpose so "the last three" is a thing that can fail.
+    if let Ok(n) = std::env::var("PROTO_LOG_ROWS") {
+        let ui_weak = ui.as_weak();
+        let count: usize = n.trim().parse().unwrap_or(4);
+        let rows: Vec<LogRow> = (1..=count)
+            .map(|i| LogRow {
+                event: format!("step-{i}").into(),
+                detail: match i % 4 {
+                    1 => "read the drawing".into(),
+                    2 => "recognise: 5 walls, 4 columns".into(),
+                    3 => "verify: ok".into(),
+                    _ => "journal written".into(),
+                },
+            })
+            .collect();
+        // Repeating rather than one shot: opening the strip asks the engine for the log, and
+        // with no engine running the harness would draw the empty answer instead of its own
+        // fixture. A frames-only timer that keeps the rows planted is what makes the frame a
+        // frame of the strip rather than a frame of an empty panel.
+        let planted = std::rc::Rc::new(slint::VecModel::from(rows));
+        let keep = slint::Timer::default();
+        keep.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(700), move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_logs(planted.clone().into());
+            }
+        });
+        std::mem::forget(keep);
+    }
+    // Real providers by their real ids, for a frame of the marks: the numbered fixture above
+    // has no mark files behind it, so a frame of it says nothing about whether a provider's own
+    // icon loads.
+    if let Ok(list) = std::env::var("PROTO_KEYS_IDS") {
+        let ui_weak = ui.as_weak();
+        let ids: Vec<String> = list.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+        let rows: Vec<KeyRow> = ids.iter().map(|id| {
+            let image = provider_mark(id);
+            KeyRow {
+                id: id.clone().into(),
+                label: id.clone().into(),
+                state: "verified".into(),
+                callable: true,
+                detail: "".into(),
+                light: 1,
+                has_mark: image.is_some(),
+                mark_image: image.unwrap_or_default(),
+                site: format!("https://{id}.example/keys").into(),
+                site_label: format!("{id}.example").into(),
+                mark: id.chars().next().unwrap_or('P').to_uppercase().to_string().into(),
+                tint: slint::Color::from_rgb_u8(120, 140, 170),
+                fingerprint: "".into(),
+                has_key: false,
+                models_count: 3,
+                models_listed: true,
+            }
+        }).collect();
+        slint::Timer::single_shot(std::time::Duration::from_millis(1200), move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_keys(std::rc::Rc::new(slint::VecModel::from(rows)).into());
+            }
+        });
+    }
     if let Ok(n) = std::env::var("PROTO_KEYS_ROWS") {
         // After the engine's own reload lands, or the empty answer replaces the fixture.
         let ui_seed = ui.as_weak();
@@ -9429,7 +9603,12 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_logs_load(move || {
             off(ui_weak.clone(), || load_log(300), |ui, (rows, status)| {
                 if let Some(vm) = ui.get_logs().as_any().downcast_ref::<slint::VecModel<LogRow>>() {
-                    vm.set_vec(rows);
+                    // An engine that answers nothing does not empty the strip. The rows already
+                    // read are the last thing that happened, and replacing them with nothing is
+                    // what made the open panel a blank capsule with no explanation in it.
+                    if !rows.is_empty() || vm.row_count() == 0 {
+                        vm.set_vec(rows);
+                    }
                 }
                 ui.set_log_status(status.into());
             });
@@ -13548,6 +13727,19 @@ fn set_ticked(provider: &str, model: &str, on: bool) {
     let _ = std::fs::write(&path, v.to_string());
 }
 
+/// The state word beside a local tier, from the engine's own answer.
+///
+/// One function, so the sentence can be tested without a window: `downloaded` is the engine's
+/// disk check and nothing else may stand in for it.
+fn local_row_state(mib: u64, on_disk: bool) -> String {
+    if on_disk {
+        trf(format!("محلي · على الجهاز · {mib} ميجا"), format!("local · on disk · {mib} MiB"))
+    } else {
+        trf(format!("محلي · بيتحمّل لما تختاره · {mib} ميجا"),
+            format!("local · downloads when chosen · {mib} MiB"))
+    }
+}
+
 fn provider_models() -> Vec<ModelRow> {
     let mut out = Vec::new();
     // The models Amr settled on come first, and they read their state from the engine:
@@ -13564,14 +13756,17 @@ fn provider_models() -> Vec<ModelRow> {
                 let display = m.get("display").and_then(|x| x.as_str()).unwrap_or(id);
                 let mib = m.get("mib").and_then(|x| x.as_u64()).unwrap_or(0);
                 let selected = m.get("selected").and_then(|x| x.as_bool()).unwrap_or(false);
-                let on_disk = m.get("weights_present").and_then(|x| x.as_bool()).unwrap_or(false);
+                // `downloaded` is what the engine's rows carry, and it is the engine's own
+                // disk check: the file exists in the models folder and its size is the pinned
+                // size. This asked for `weights_present`, which only exists on the runtime's
+                // status object and never on a tier row, so the answer was false for every
+                // tier on every machine - including a machine with the 1.7B weights sitting on
+                // disk. The size beside it stays the manifest's number, which is the model's
+                // size and is honest as a size; the word on disk comes from the disk.
+                let on_disk = m.get("downloaded").and_then(|x| x.as_bool()).unwrap_or(false);
                 let tier = m.get("tier_ar").and_then(|x| x.as_str())
                     .or_else(|| m.get("tier_en").and_then(|x| x.as_str())).unwrap_or("");
-                let where_ = if on_disk {
-                    trf(format!("محلي · على الجهاز · {mib} ميجا"), format!("local · on disk · {mib} MiB"))
-                } else {
-                    trf(format!("محلي · بيتحمّل لما تختاره · {mib} ميجا"), format!("local · downloads when chosen · {mib} MiB"))
-                };
+                let where_ = local_row_state(mib, on_disk);
                 let sub = if tier.is_empty() { where_ } else { format!("{tier} · {where_}") };
                 out.push(ModelRow {
                     label: if selected {
@@ -13662,7 +13857,15 @@ fn local_said(local: Option<&serde_json::Value>) -> String {
         // happened in his language, and the exact words are one grep away.
         eprintln!("local model failed: {error}");
         let low = error.to_lowercase();
-        let said = if low.contains("downloads are turned off") || low.contains("not on this machine") {
+        let said = if get("offline").and_then(|x| x.as_bool()).unwrap_or(false)
+            || low.contains("no network") || low.contains("getaddrinfo") || low.contains("connecterror")
+        {
+            // No network is a fact, not a failure: the engine refused to start a download and
+            // nothing was attempted. The transport exception it used to print here - the raw
+            // `ConnectError: [Errno 11001] getaddrinfo failed` - belongs in the log above.
+            tr("مفيش شبكة، فالموديل ما اتنزّلش. جرّب لما النت يرجع.",
+               "there is no network, so the model was not downloaded. Try again when it is back.").to_string()
+        } else if low.contains("downloads are turned off") || low.contains("not on this machine") {
             tr("التحميل مقفول على الجهاز ده، والموديل مش موجود.", "downloads are off on this machine, and the model is not here.").to_string()
         } else if low.contains("sha256") || low.contains("pins") {
             tr("الملف اللي وصل مش مطابق للبصمة، فاتشال. جرّب تاني.", "the file that arrived did not match its hash, so it was removed. Try again.").to_string()
@@ -14316,6 +14519,18 @@ mod loader_tests {
         assert!(!e.contains(' ') && !e.contains('\\') && !e.contains(':'), "{e}");
         assert_eq!(e.matches("%20").count(), 2);
         assert!(e.starts_with("C%3A%5CUsers%5CAmr"), "{e}");
+    }
+
+    /// A tier on disk and a tier that is not are two different sentences, and the disk is the
+    /// engine's answer, not this file's opinion.
+    #[test]
+    fn a_local_row_says_on_disk_only_when_the_engine_says_downloaded() {
+        let here = local_row_state(1056, true);
+        let absent = local_row_state(1056, false);
+        assert_ne!(here, absent);
+        assert!(here.contains("على الجهاز") || here.contains("on disk"), "{here}");
+        assert!(absent.contains("بيتحمّل") || absent.contains("downloads when chosen"), "{absent}");
+        assert!(here.contains("1056") && absent.contains("1056"), "{here} / {absent}");
     }
 
     /// The refusal keeps the engine's own words. For a DXF with nothing recognisable,

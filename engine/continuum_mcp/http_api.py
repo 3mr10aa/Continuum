@@ -437,6 +437,21 @@ def next_model(app, model: dict, *, tried: set | None = None,
             "why": "the previous model id was refused by the provider"}
 
 
+def offline_local_model(app, picture: bool) -> dict | None:
+    """The local model when this machine has no network, or None to carry on as before.
+
+    Offline means local, immediately: no provider is tried, nothing is waited on, and the local
+    route is the first move rather than the thing reached after a ConnectError. A picture is the
+    one exception - the local model reads text only - and then the caller's refusal says so.
+    """
+    from . import netcheck
+    local = getattr(app, "local_runtime", None)
+    if local is None or picture or netcheck.online():
+        return None
+    return {"provider": LOCAL_PROVIDER_ID, "model": local.model_id, "keyless": True,
+            "why": "the machine has no network, so the local model answers"}
+
+
 def hub_decision(app, question: str, *, budget: float | None = None) -> dict:
     """What the hub contributed to this answer, and which of the five states it is in.
 
@@ -1631,6 +1646,16 @@ class ApiServer:
                                                     "this machine; no provider was consulted and no key "
                                                     "was spent"})
                     if not model:
+                        # Offline first, before any provider is asked: the machine's own answer
+                        # decides the route, not a timeout.
+                        offline = offline_local_model(app, picture)
+                        if offline:
+                            model = offline
+                            app.run_log.append({"event": "local_model_offline",
+                                                "model": offline["model"],
+                                                "said": "the machine has no network, so no provider "
+                                                        "was tried and the local model answers"})
+                    if not model:
                         model = routed_model(app, body) or auto_model(app)
                     if not model and local is not None and not picture:
                         # The promise is that the app answers with no key at all, so on a
@@ -2192,7 +2217,27 @@ class ApiServer:
                             text, finish_reason, usage, latency = "", "", {}, None
                             outcome = {"status": None, "text": "", "choices": 0, "tool_calls": []}
                             continue
-                        emit("error", {"code": "provider_error", "message": f"{type(exc).__name__}: {exc}"})
+                        # The chat never prints a class name or a transport error. What reaches
+                        # the transcript is one sentence in his language that says what happened
+                        # and what he can do; the exception itself goes to the run log, where a
+                        # reader who wants it can find it, and never to the conversation. He saw
+                        # `ModelCallError: pollinations/openai stream failed: ConnectError` as if
+                        # it were an answer.
+                        from . import netcheck
+                        if not netcheck.online():
+                            code = "no_network"
+                            said = ("مفيش شبكة، والموديل المحلي مش جاهز. وصّل النت أو نزّل الموديل "
+                                    "المحلي من الإعدادات، وبعدها ابعت تاني.")
+                        elif isinstance(exc, ModelCallError) and exc.status in (401, 403):
+                            code = "key_refused"
+                            said = ("المزوّد رفض المفتاح. راجع المفتاح على صفحة المفاتيح، وبعدها ابعت تاني.")
+                        else:
+                            code = "provider_error"
+                            said = "الموديل ما ردّش. جرّب تاني، أو غيّر الموديل من زر «تلقائي»."
+                        app.run_log.append({"event": "model_call_failed", "code": code,
+                                            "error": f"{type(exc).__name__}: {exc}"})
+                        emit("error", {"code": code, "message": said,
+                                       "detail": f"{type(exc).__name__}: {exc}"})
                         break
 
         return Handler

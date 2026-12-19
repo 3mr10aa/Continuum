@@ -117,6 +117,9 @@ class LocalRuntime:
         self.context = context or int(self.spec.get("context") or 2048)
         self.gpu_layers = gpu_layers
         self.allow_download = allow_download
+        # True when a download was refused because the machine has no network: the screen says
+        # that in his language instead of printing a transport exception.
+        self._offline = False
         self.start_timeout = start_timeout
         self.idle_seconds = idle_seconds
         self.runlog = runlog
@@ -215,6 +218,7 @@ class LocalRuntime:
                 "models": self.available(),
                 "progress": dict(self._progress),
                 "error": self._error,
+                "offline": self._offline,
                 "note": self._note,
                 "measured": self.spec.get("measured", {}),
                 "last_used": self._last_used,
@@ -242,6 +246,18 @@ class LocalRuntime:
         path = self.weights_path
         return path.exists() and path.stat().st_size == int(self.spec["bytes"])
 
+    def _refuse_offline(self, what: str) -> None:
+        """Nothing is downloaded on a machine with no network.
+
+        The attempt is the defect: offline, a download waits for DNS, fails with
+        `ConnectError: [Errno 11001] getaddrinfo failed`, and that English exception reached the
+        screen beside a «التحميل وقف» label. Asking first costs a second and says something true.
+        """
+        from .. import netcheck
+        if not netcheck.online():
+            self._offline = True
+            raise ArtefactError(f"{what} was not downloaded: this machine has no network")
+
     def _ensure_binary(self) -> str:
         existing = self.binary_path
         if existing:
@@ -251,6 +267,7 @@ class LocalRuntime:
             raise ArtefactError(f"No pinned llama.cpp build for this platform ({os.name}).")
         if not self.allow_download:
             raise ArtefactError("The llama.cpp runtime is not on this machine and downloads are turned off.")
+        self._refuse_offline("the llama.cpp runtime")
         url = LLAMA_RELEASE.format(build=LLAMA_BUILD, asset=asset["asset"])
         archive = self.runtime_dir / asset["asset"]
         download(url, archive, expected_bytes=asset["bytes"], expected_sha256=asset["sha256"],
@@ -265,6 +282,7 @@ class LocalRuntime:
             return self.weights_path
         if not self.allow_download:
             raise ArtefactError(f"{self.spec['file']} is not on this machine and downloads are turned off.")
+        self._refuse_offline(self.spec["file"])
         download(str(self.spec["url"]), self.weights_path, expected_bytes=int(self.spec["bytes"]),
                  expected_sha256=str(self.spec["sha256"]), progress=self._progress_from(str(self.spec["display"])))
         self._record("local_runtime_weights", {"model": self.model_id, "bytes": int(self.spec["bytes"]),
