@@ -4342,7 +4342,7 @@ jobs:
             # absent: the chain step may already have written it on this machine, and a file
             # that is there and unchanged is the same evidence as a file that was never made.
             $job = Join-Path $env:LOCALAPPDATA 'RevitDwgSeed\job.txt'
-            & $py .github/scripts/ticket_proof.py --session $session --workspace $work --write-tool workspace_write --also 'model.build:{}' --also 'drawing.export:{}' --also-watch $job --selftest
+            & $py .github/scripts/ticket_proof.py --session $session --workspace $work --engine (Join-Path $app 'engine') --write-tool workspace_write --also 'model.build:{}' --also 'drawing.export:{}' --also-watch $job --selftest
             $proof = $LASTEXITCODE
           } finally {
             if (-not $engine.HasExited) { Stop-Process -Id $engine.Id -Force -ErrorAction SilentlyContinue }

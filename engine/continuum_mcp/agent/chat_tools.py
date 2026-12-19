@@ -119,9 +119,16 @@ def execute_call(registry: ToolRegistry, call: dict, seen: set | None = None, *,
         # is spent once.
         from . import tickets
         from .write_gate import classify, refusal, sentence_ar
+        # The ticket is bound to the call's name and arguments, so it is handed the normalised
+        # call and not the raw one. `fingerprint` reads call["name"] and call["arguments"], and a
+        # model's call arrives as {"function": {"name", "arguments"}} - so passing the raw call
+        # gave every such call the same fingerprint, and one ticket would have approved any tool
+        # on that chat with any arguments. The ticket gate proved it: model.build and
+        # drawing.export, called with no arguments, were handed the same ticket number.
+        bound = {"name": name, "arguments": args}
         allowed = False
         if ticket:
-            why = tickets.spend(ticket, call, chat_id)
+            why = tickets.spend(ticket, bound, chat_id)
             if why is not None:
                 return {"tool": name, "ok": False,
                         "content": json.dumps({"error": "needs_approval", "message": why,
@@ -139,7 +146,7 @@ def execute_call(registry: ToolRegistry, call: dict, seen: set | None = None, *,
                         raise
                     said = str(exc)
             if said:
-                tid = tickets.request(call, chat_id, name, classify(spec))
+                tid = tickets.request(bound, chat_id, name, classify(spec))
                 return {"tool": name, "ok": False,
                         "content": json.dumps({"error": "needs_approval",
                                                "message": sentence_ar(spec, tid),

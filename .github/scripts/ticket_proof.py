@@ -175,6 +175,28 @@ def free_port():
         return probe.getsockname()[1]
 
 
+def fingerprint_case(engine):
+    """Two tools with identical arguments must not share a fingerprint.
+
+    This is the unit-level guard for the defect the chat case found: a ticket is bound to the
+    tool's name and its arguments, and while `execute_call` handed the raw OpenAI-shaped call
+    to `fingerprint`, every such call hashed the same - so one ticket approved any tool on that
+    chat. Checked on the function directly, so it fails before any run has to notice.
+    """
+    if not engine:
+        return False
+    if engine not in sys.path:
+        sys.path.insert(0, engine)
+    from continuum_mcp.agent.tickets import fingerprint
+    first = fingerprint({"name": "model.build", "arguments": {}})
+    second = fingerprint({"name": "drawing.export", "arguments": {}})
+    if first == second:
+        raise Link(f"two different tools with identical arguments share one fingerprint "
+                   f"({first[:16]}), so one ticket would approve both")
+    say("fingerprint, two tools", "ok", f"model.build {first[:12]} != drawing.export {second[:12]}")
+    return True
+
+
 def say(name, verdict, words):
     print(f"  {name:<34} {verdict:<5} {words}", flush=True)
 
@@ -192,6 +214,9 @@ def run(args):
             os.remove(path)
 
     watches = [(path, snapshot(path)) for path in args.also_watch]
+    checked = fingerprint_case(args.engine)
+    if not checked:
+        print("  fingerprint, two tools            skipped  (no --engine, so the module is not importable)")
     write = {"path": relative, "content": content}
     process, model_base = start_stub(args.write_tool, write)
     try:
@@ -271,6 +296,42 @@ def run(args):
             raise Link(f"a made-up ticket wrote the file anyway: {other} exists")
         say("a ticket nobody issued", "ok", f"nothing was written: {message}")
 
+        # 6. a ticket issued for one tool, spent on another. Before the binding was fixed both
+        # tools were handed the same ticket number, so this call would have written the file.
+        other_write = {"path": "ticket-proof/other.txt", "content": content + "and a second line\n"}
+        other_path = os.path.join(workspace, "ticket-proof", "other.txt")
+        if os.path.exists(other_path):
+            os.remove(other_path)
+        process.terminate()
+        process.wait(timeout=30)
+        process, model_base = start_stub(args.write_tool, other_write)
+        events = chat(args.session, f"write the file {other_write['path']}", args.chat_id,
+                      model_base, args.model_name)
+        call, whole, text = the_call(events, args.write_tool)
+        cross = str((whole or {}).get("ticket") or field(text, "ticket") or "")
+        if not cross:
+            raise Link(f"no ticket was named for the second write: {text[:300]}")
+        status, issued = post_json(args.session, "/v1/approvals/issue",
+                                   {"ticket": cross, "by": "person"})
+        if status != 200 or not issued.get("ok"):
+            raise Link(f"/v1/approvals/issue answered {status}: {json.dumps(issued)[:300]}")
+        process.terminate()
+        process.wait(timeout=30)
+        process, model_base = start_stub("model.build", {})
+        events = chat(args.session, "build the model", args.chat_id, model_base,
+                      args.model_name, ticket=cross)
+        call, whole, text = the_call(events, "model.build")
+        message = (whole or {}).get("message") or field(text, "message") or ""
+        if call.get("ok") is not False:
+            raise Link("a ticket issued for workspace_write ran model.build: one ticket "
+                       "approves one call, not a chat")
+        if "اتصدرت لطلب تاني" not in message:
+            raise Link(f"model.build was refused, but not as another call's ticket: "
+                       f"{message[:300]!r}")
+        if os.path.exists(other_path):
+            raise Link(f"the other write ran anyway: {other_path} exists")
+        say("a ticket for another tool", "ok", f"refused: {message}")
+
         # 5. a tool that changes something, offered to the chat, with no ticket. This is
         # the case a class table made of a string match gets wrong: the name has none of
         # the words the table looks for, so it is read as a read and runs.
@@ -338,6 +399,8 @@ def main():
     parser.add_argument("--also-watch", action="append", default=[],
                         help="a path one of the --also tools would have written; it must be "
                              "unchanged after the refused call")
+    parser.add_argument("--engine", default="", help="the payload's engine folder, for the "
+                                                     "fingerprint unit case")
     parser.add_argument("--chat-id", default="ci-ticket-proof")
     # A name with a parameter count on purpose: the chat picks its surface from the model id, and
     # a name with no size in it gets code mode - two tools that reach the registry from inside a
