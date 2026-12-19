@@ -488,6 +488,21 @@ def listed_models_within(app, provider: str, budget: float = 2.0) -> list:
     return [row.get("id") for row in rows if isinstance(row, dict) and row.get("id")]
 
 
+def offline_local_model(app, picture: bool) -> dict | None:
+    """The local model when this machine has no network, or None to carry on as before.
+
+    Offline means local, immediately: no provider is tried, nothing is waited on, and the local
+    route is the first move rather than the thing reached after a ConnectError. A picture is the
+    one exception - the local model reads text only - and then the caller's refusal says so.
+    """
+    from . import netcheck
+    local = getattr(app, "local_runtime", None)
+    if local is None or picture or netcheck.online():
+        return None
+    return {"provider": LOCAL_PROVIDER_ID, "model": local.model_id, "keyless": True,
+            "why": "the machine has no network, so the local model answers"}
+
+
 def hub_decision(app, question: str, *, budget: float | None = None) -> dict:
     """What the hub contributed to this answer, and which of the five states it is in.
 
@@ -1760,6 +1775,16 @@ class ApiServer:
                                             "said": "the local model answered because its files are on "
                                                     "this machine; no provider was consulted and no key "
                                                     "was spent"})
+                    if not model:
+                        # Offline first, before any provider is asked: the machine's own answer
+                        # decides the route, not a timeout.
+                        offline = offline_local_model(app, picture)
+                        if offline:
+                            model = offline
+                            app.run_log.append({"event": "local_model_offline",
+                                                "model": offline["model"],
+                                                "said": "the machine has no network, so no provider "
+                                                        "was tried and the local model answers"})
                     if not model:
                         model = routed_model(app, body) or auto_model(app)
                     if not model and local is not None and not picture:
