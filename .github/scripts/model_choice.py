@@ -45,10 +45,10 @@ def post(base_url, payload, timeout=300):
         raise SystemExit(f"MODEL FAILED: the model server did not answer: {type(error).__name__}: {error}")
 
 
-def ask(base_url, model, tools, prompt):
+def ask(base_url, model, tools, prompt, tool_choice="auto"):
     body = {"model": model, "messages": [{"role": "system", "content": SYSTEM},
                                          {"role": "user", "content": prompt}],
-            "tools": tools, "tool_choice": "auto", "temperature": 0, "max_tokens": 512}
+            "tools": tools, "tool_choice": tool_choice, "temperature": 0, "max_tokens": 512}
     answer = post(base_url, body)
     choices = answer.get("choices") or []
     if not choices:
@@ -88,6 +88,8 @@ def main():
     parser.add_argument("--tools", required=True, help="the tool specs, as the engine offers them")
     parser.add_argument("--drawing", required=True)
     parser.add_argument("--plain", default="ما هي عاصمة مصر؟ اكتب سطر واحد.")
+    parser.add_argument("--tool-choice", default="auto",
+                        help="auto (the product's own request) or required (can it call at all?)")
     parser.add_argument("--selftest", action="store_true",
                         help="require the plain prompt to call the tool, and fail when it does not")
     args = parser.parse_args()
@@ -95,7 +97,8 @@ def main():
     with open(args.tools, "r", encoding="utf-8") as handle:
         tools = json.load(handle)
     offered = [str((spec.get("function") or {}).get("name") or "") for spec in tools]
-    print(f"model: {args.model} at {args.base_url}; tools offered: {offered}")
+    print(f"model: {args.model} at {args.base_url}; tools offered: {offered}; "
+          f"tool_choice {args.tool_choice}")
 
     drawing_prompt = f"افتح الملف {args.drawing} وقولي فيه إيه."
     failures = 0
@@ -113,6 +116,26 @@ def main():
             return 1
         print(f"SELFTEST PASSED: the check went red on a prompt that cannot call the tool - {detail}")
         return 0
+
+    if args.tool_choice == "required":
+        # One question only: can this model emit a tool call at all? It is not a proof that the
+        # model would choose one, so it is not a case that can pass or fail the product claim -
+        # it separates "cannot call" from "will not choose", and the tool it picks is printed
+        # rather than asserted.
+        print(f"case drawing (tool_choice required): {drawing_prompt}")
+        message = ask(args.base_url, args.model, tools, drawing_prompt, tool_choice="required")
+        names = called(message)
+        said = str(message.get("content") or "").strip()
+        if names:
+            print(f"  required  ok    it emitted a tool call: {names}. It said: {said[:160]!r}")
+            print(f"REQUIRED PASSED: {args.model} can call a tool when the request demands one; "
+                  f"it chose {names}")
+            return 0
+        print(f"  required  FAIL  it emitted no tool call even when the request demanded one. "
+              f"It said: {said[:200]!r}")
+        print(f"REQUIRED FAILED: {args.model} emits no tool call even with tool_choice required",
+              file=sys.stderr)
+        return 1
 
     for label, prompt, expect in (("drawing", drawing_prompt, "dwg.inspect"),
                                   ("plain", args.plain, "none")):
