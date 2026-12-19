@@ -9032,6 +9032,39 @@ fn main() -> Result<(), slint::PlatformError> {
         });
         std::mem::forget(keep);
     }
+    // Real providers by their real ids, for a frame of the marks: the numbered fixture above
+    // has no mark files behind it, so a frame of it says nothing about whether a provider's own
+    // icon loads.
+    if let Ok(list) = std::env::var("PROTO_KEYS_IDS") {
+        let ui_weak = ui.as_weak();
+        let ids: Vec<String> = list.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+        let rows: Vec<KeyRow> = ids.iter().map(|id| {
+            let image = provider_mark(id);
+            KeyRow {
+                id: id.clone().into(),
+                label: id.clone().into(),
+                state: "verified".into(),
+                callable: true,
+                detail: "".into(),
+                light: 1,
+                has_mark: image.is_some(),
+                mark_image: image.unwrap_or_default(),
+                site: format!("https://{id}.example/keys").into(),
+                site_label: format!("{id}.example").into(),
+                mark: id.chars().next().unwrap_or('P').to_uppercase().to_string().into(),
+                tint: slint::Color::from_rgb_u8(120, 140, 170),
+                fingerprint: "".into(),
+                has_key: false,
+                models_count: 3,
+                models_listed: true,
+            }
+        }).collect();
+        slint::Timer::single_shot(std::time::Duration::from_millis(1200), move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_keys(std::rc::Rc::new(slint::VecModel::from(rows)).into());
+            }
+        });
+    }
     if let Ok(n) = std::env::var("PROTO_KEYS_ROWS") {
         // After the engine's own reload lands, or the empty answer replaces the fixture.
         let ui_seed = ui.as_weak();
