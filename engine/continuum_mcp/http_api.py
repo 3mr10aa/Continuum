@@ -52,7 +52,8 @@ class RequestTooLarge(ValueError):
 # Providers that answered a request carrying a system message with a refusal. Kept
 # for the life of the process so the extra attempt is paid once per provider.
 _SYSTEM_REFUSERS: set[str] = set()
-from .knowledge.hub import HubError, HubReader, hub_context
+from .knowledge.hub import local_hub, HubError, HubReader, hub_context
+from .knowledge.hub import _where as where_in
 from .config import settings
 from .security.keystate import KeyStateRegistry
 from .security.model_call import ModelCallError, answered_call, unanswered_status
@@ -480,9 +481,11 @@ def hub_decision(app, question: str, *, budget: float | None = None) -> dict:
                         "answer needs the hub, say that it has no match rather than answering from "
                         "general knowledge.", "error": ""}
     lines = ["The knowledge hub matched these passages. Use them, and name the file each fact came "
-             "from:"]
+             "from, with where in it the passage sits:"]
     for hit in hits:
-        lines.append(f"- {hit['file']} ({hit.get('chars', 0)} characters): {hit['excerpt']}")
+        # Where in the document, in a unit the document really has: a page only where it carries
+        # page breaks, a line range and its heading otherwise. Never a page invented for a .txt.
+        lines.append(f"- {hit['file']}{where_in(hit.get('locator') or {})}: {hit['excerpt']}")
     return {"state": "attached", "attached": hits, "note": "\n".join(lines), "error": ""}
 
 
@@ -517,7 +520,13 @@ class ApiApp:
         self.version = version
         # One reader, built from the one configuration value. None when no hub is configured, and
         # then the retrieval step does nothing and says nothing.
-        self.hub = HubReader(hub_url) if (hub_url := getattr(settings, "hub_url", "")) else None
+        # A link when one is set, otherwise the folder this machine owns. Both answer the same
+        # three calls, so everything downstream is unchanged; None only when there is nothing to
+        # read, and then the hub says `not_configured` rather than pretending it searched.
+        if hub_url := getattr(settings, "hub_url", ""):
+            self.hub = HubReader(hub_url)
+        else:
+            self.hub = local_hub(getattr(settings, "knowledge_dir", Path("./data/knowledge")))
         # The index is what makes the first question of a session fast. It is built in the
         # background on first use, and a question never waits longer than the budget for it.
         self.hub_index = None

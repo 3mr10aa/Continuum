@@ -23,6 +23,10 @@ class Settings(BaseSettings):
     # not in a log line, not in an error message. `hub.redact()` strips it before anything is
     # written, and the reader never needs a Google credential because the access is the link's.
     hub_url: str = ""
+    # The hub a fresh install actually has: a folder on this machine. `hub_url` wins when it is
+    # set, and with neither the hub is `not_configured` - never `no_match`, which would claim a
+    # base was searched when there was nothing to search.
+    knowledge_dir: Path = Path("./data/knowledge")
     # How long a question may wait for a cold index before the answer says the base is still being
     # read. A timeout must never be reported as "no match".
     hub_budget_seconds: float = 8.0

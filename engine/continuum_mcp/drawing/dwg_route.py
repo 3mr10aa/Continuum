@@ -126,8 +126,15 @@ def _env() -> dict:
 # ---------------------------------------------------------------------------------------------
 # The LibreDWG route: dwg2dxf for geometry, then our own DXF walk.
 
-DRAWABLE = {"LINE", "LWPOLYLINE", "POLYLINE", "VERTEX", "ARC", "CIRCLE", "ELLIPSE", "SPLINE",
+DRAWABLE = {"LINE", "LWPOLYLINE", "POLYLINE", "ARC", "CIRCLE", "ELLIPSE", "SPLINE",
             "TEXT", "MTEXT", "POINT", "SOLID", "3DFACE", "HATCH", "INSERT"}
+
+# A DXF writes a polyline as POLYLINE, then one VERTEX per point, then SEQEND. That is one entity
+# with its vertices, not N+2 entities: the library reader counts it as one, so counting the
+# vertices separately made this route look 752 and 1,307 elements ahead on two drawings where the
+# two readers had actually read exactly the same polylines. The vertices are folded into the
+# polyline they belong to and the terminator is not an entity at all.
+POLYLINE_CHILDREN = {"VERTEX", "SEQEND"}
 
 
 def _num(v):
@@ -152,10 +159,24 @@ def dxf_geometry(dxf_path: str) -> dict:
     expect_sec = False
     cur = None
     pairs: list[tuple[str, str]] = []
-    paper = False
+    block_elements = 0
 
     def flush():
+        nonlocal block_elements
+        if cur and sec == "BLOCKS" and cur in DRAWABLE:
+            block_elements += 1
+            return
         if not cur or sec != "ENTITIES":
+            return
+        if cur in POLYLINE_CHILDREN:
+            if cur == "VERTEX" and entities and entities[-1]["type"] == "POLYLINE":
+                last10 = None
+                for code, val in pairs:
+                    if code == "10":
+                        last10 = _num(val)
+                    elif code == "20" and last10 is not None:
+                        entities[-1].setdefault("points", []).append([last10, _num(val)])
+                        last10 = None
             return
         e = {"type": cur}
         g = {}
@@ -230,7 +251,8 @@ def dxf_geometry(dxf_path: str) -> dict:
 
     drawable = [e for e in entities if e["type"] in DRAWABLE and (e.get("points") or e.get("insert_at"))]
     return {"entities": entities, "drawable": drawable,
-            "elements": len(entities), "geometry_count": len(drawable)}
+            "elements": len(entities), "geometry_count": len(drawable),
+            "block_elements": block_elements}
 
 
 def libre_route(path: str, timeout: int) -> dict:
@@ -245,8 +267,17 @@ def libre_route(path: str, timeout: int) -> dict:
             return {"route": "libre", "ok": False, "elements": 0, "geometry_count": 0,
                     "reason": f"dwg2dxf exited {p.returncode}: {tail}".strip()}
         g = dxf_geometry(tmp)
+        if g["elements"] == 0 and g["block_elements"] > 0:
+            # Everything in this drawing lives inside block definitions: model and paper space are
+            # empty. That is content, not an empty drawing, and calling it no-geometry would be
+            # the same lie in the other direction.
+            return {"route": "libre", "ok": True, "elements": g["block_elements"],
+                    "geometry_count": g["block_elements"], "entities": [], "blocks_only": True,
+                    "reason": f"model and paper space are empty; {g['block_elements']} entities sit "
+                              f"in block definitions and are not placed"}
         return {"route": "libre", "ok": True, "elements": g["elements"],
-                "geometry_count": g["geometry_count"], "entities": g["drawable"], "reason": None}
+                "geometry_count": g["geometry_count"], "entities": g["drawable"],
+                "block_elements": g["block_elements"], "reason": None}
     except subprocess.TimeoutExpired:
         return {"route": "libre", "ok": False, "elements": 0, "geometry_count": 0,
                 "reason": f"dwg2dxf did not finish within {timeout}s"}
@@ -288,13 +319,19 @@ def read_dwg(path: str, *, native=None, include_geometry: bool = True, timeout: 
 
     attempts = []
     chosen = None
+    blocks_only = None
     for name in order:
         r = (native_route(path, native, timeout) if name == "native"
              else libre_route(path, timeout))
         attempts.append({k: v for k, v in r.items() if k != "entities"})
         if r["ok"] and r["geometry_count"] > 0:
+            if r.get("blocks_only"):
+                blocks_only = r
+                continue
             chosen = r
             break
+    if chosen is None and blocks_only is not None:
+        chosen = blocks_only
 
     record = {
         "file": os.path.basename(path),
@@ -339,6 +376,8 @@ def read_dwg(path: str, *, native=None, include_geometry: bool = True, timeout: 
         })
         if include_geometry:
             record["geometry"] = chosen.get("entities") or []
+        if chosen.get("blocks_only"):
+            record["blocks_only"] = True
         return record
 
     record["status"] = "no-geometry"

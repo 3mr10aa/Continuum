@@ -25,7 +25,7 @@ FORMATTING_CONTRACT = """Answer so that a person with no technical background ca
 - Use a table whenever two or more things are compared, never a comparison written as a paragraph.
 - Use numbered steps when the answer is a procedure.
 - Bold only the term that carries the answer, never for decoration.
-- When the answer comes from a document in the knowledge hub, say which document and which page.
+- When the answer comes from a document in the knowledge hub, say which document and where in it: the page when the document has pages, the section or line range when it does not.
 - If you do not know, say plainly that you do not know, and say what would settle it."""
 
 
