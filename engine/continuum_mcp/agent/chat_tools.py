@@ -13,6 +13,8 @@ Nothing here decides which tools exist. That is the caller's registry.
 """
 from __future__ import annotations
 
+import logging
+
 import asyncio
 import json
 
@@ -233,6 +235,11 @@ CHAT_TOOL_ALLOW = (
     "model.build",      # the real operation: native elements built from the drawing's curves
     "drawing.export",   # something the person can look at afterwards
     "run.status",       # whether the operation worked, in the run's own words
+    # A write, on purpose: the ticket needs something on this route to refuse. Without it the
+    # chat could not write anything, so the approval path was never exercised where a person
+    # actually is - and the two tools above that do write were running because their names did
+    # not say so.
+    "workspace_write",
     # One Autodesk read tool, and the reason is a five-day-old gate: until one of the program's
     # forty is reachable from a chat request, "the app can call Autodesk" is a claim nobody has
     # tested. products is 234 characters and answers what the program can talk to, with no
@@ -360,7 +367,13 @@ def registry_with_platform(base: ToolRegistry | None = None) -> ToolRegistry:
         handler = _platform_handler(tool)
         if handler is None:
             continue
-        permission = MUTATING_TOOLS.get(name, "read")
+        from .tool_classes import declared
+        permission, where = declared(name)
+        if where == "undeclared":
+            # Said out loud, in the log, rather than assumed read: a tool nobody has classed is
+            # the shape of the bug that let model.build run without approval.
+            logging.getLogger("continuum.tools").warning(
+                "undeclared tool class: %s - classed %s, which asks for approval", name, permission)
         registry.register(ToolSpec(
             name=name, handler=handler, permission=permission,
             requires_approval=permission != "read",
@@ -412,8 +425,12 @@ def registry_with_drawing(base: ToolRegistry | None = None) -> ToolRegistry:
         # A tool whose name says it writes, deletes, saves or creates changes the document;
         # everything else reads it. This is a naming rule on the drawing server's own verbs,
         # and a tool it adds later is gated until it is looked at rather than the reverse.
-        writes = any(word in name for word in ("write", "create", "delete", "save", "apply",
-                                               "insert", "place", "update", "set_", "move"))
+        from .tool_classes import declared
+        kind, where = declared(name)
+        if where in ("undeclared", "name-rule"):
+            logging.getLogger("continuum.tools").warning(
+                "drawing tool %s has no declared class (fell back to %s)", name, where)
+        writes = kind != "read"
         registry.register(ToolSpec(name=name,
                                    handler=(lambda n: lambda **kw: call_drawing_tool(n, kw))(name),
                                    permission="write" if writes else "read",

@@ -83,6 +83,39 @@ def _legacy():
     return module
 
 
+# What each drawing tool does, declared per tool the way programs/autodesk/gate.py declares its
+# own: an explicit class for every name in the table, and a test that fails when a tool is added
+# without one. The naming rule this replaces ("write" if the name contains write/create/save...)
+# classed model.build and drawing.export as reads, because neither name contains any of those
+# words, so two tools that change something ran with no approval at all.
+#
+# The class follows each tool's own description: dwg.inspect says "It is a read: nothing of the
+# person's is changed"; model.build says "It writes: <base>/job.txt, runs/<run_id>/ and the model
+# Revit saves at output".
+DRAWING_TOOLS = {
+    "dwg.inspect": "read",
+    "model.build": "mutate",
+    "rebar.generate": "mutate",
+    "drawing.export": "mutate",
+    "map.list": "read",
+    "map.set": "mutate",
+    "run.manifest": "read",
+    "entities.list": "read",
+    "run.status": "read",
+    "run.log": "read",
+    "questions.catalog": "read",
+    "questions.pending": "read",
+    "questions.answer": "mutate",
+    "knowledge.list": "read",
+    "knowledge.propose": "mutate",
+    "knowledge.test": "read",
+    "knowledge.promote": "mutate",
+    "knowledge.coverage": "read",
+    "run.resume": "mutate",
+    "plan.renew": "mutate",
+}
+
+
 def drawing_tool_table() -> list:
     """The drawing server's own tool table: names, descriptions, input schemas."""
     return list(_legacy().TOOLS)
