@@ -68,6 +68,13 @@ on:
         description: "Local model for the tool-choice step: qwen3-0.6b-q4_k_m or qwen3-1.7b-q4_k_m"
         type: string
         default: "qwen3-0.6b-q4_k_m"
+      toolchoice_thinking:
+        # The manifest sends enable_thinking false. This asks the same question with it true:
+        # if the model calls the tool only when its reasoning block is open, the template is
+        # rendering our request wrongly, and that would be a bug in every local answer.
+        description: "Send chat_template_kwargs enable_thinking true, and print the request body"
+        type: boolean
+        default: false
       toolchoice_required:
         # An experiment, not a gate. "required" forces a tool call, so it answers one question
         # only: can this model emit a tool call at all? It says nothing about whether the model
@@ -4476,7 +4483,9 @@ jobs:
           $py = Join-Path $app 'py\python.exe'
           $mode = if ("${{ inputs.toolchoice_required }}" -eq 'true') { 'required' } else { 'auto' }
           Write-Host ("tool choice: model $choice_model, tool_choice $mode")
-          & $py .github/scripts/model_choice.py --base-url $local.base_url --model $local.model --tools $tools --drawing $drawing --tool-choice $mode
+          $extra = @()
+          if ("${{ inputs.toolchoice_thinking }}" -eq 'true') { $extra += @('--thinking', 'on', '--dump-request') }
+          & $py .github/scripts/model_choice.py --base-url $local.base_url --model $local.model --tools $tools --drawing $drawing --tool-choice $mode @extra
           $choice = $LASTEXITCODE
           if ($choice -ne 0) { throw "TOOLCHOICE FAILED for build $env:CONTINUUM_VERSION: the lines above are the model's own answers, and they are the finding." }
           # The selftest belongs to the auto run: with tool_choice required the plain prompt is

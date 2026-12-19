@@ -45,10 +45,27 @@ def post(base_url, payload, timeout=300):
         raise SystemExit(f"MODEL FAILED: the model server did not answer: {type(error).__name__}: {error}")
 
 
-def ask(base_url, model, tools, prompt, tool_choice="auto"):
+def ask(base_url, model, tools, prompt, tool_choice="auto", thinking=None, dump=False):
     body = {"model": model, "messages": [{"role": "system", "content": SYSTEM},
                                          {"role": "user", "content": prompt}],
             "tools": tools, "tool_choice": tool_choice, "temperature": 0, "max_tokens": 512}
+    # The manifest turns Qwen3's reasoning off for this app. Sending the flag explicitly is how a
+    # run asks whether the template honours it: the same request, one keyword different.
+    if thinking is not None:
+        body["chat_template_kwargs"] = {"enable_thinking": bool(thinking)}
+    if dump:
+        # What the server actually received. The template is applied inside the server, so this
+        # array plus the template from /props is everything that decides the rendered prompt.
+        print("  the exact request body, as it went over the wire:")
+        for line in json.dumps({"messages": body["messages"],
+                                "tool_choice": body["tool_choice"],
+                                "chat_template_kwargs": body.get("chat_template_kwargs"),
+                                "temperature": body["temperature"],
+                                "max_tokens": body["max_tokens"]},
+                               ensure_ascii=False, indent=1).splitlines():
+            print("    " + line)
+        print(f"    tools: {len(tools)} specs, "
+              f"{[str((t.get('function') or {}).get('name') or '') for t in tools]}")
     answer = post(base_url, body)
     choices = answer.get("choices") or []
     if not choices:
@@ -58,6 +75,20 @@ def ask(base_url, model, tools, prompt, tool_choice="auto"):
     for line in json.dumps(message, ensure_ascii=False, indent=1).splitlines():
         print("    " + line)
     return message
+
+
+def props(base_url):
+    """The server's own view of the model: its chat template, as it will apply it.
+
+    A template that renders tools into a block the model does not act on, or that opens a
+    thinking block it never closes, is visible here and nowhere else - the request body is the
+    input to it, and the answer is the output, but the middle is the server's.
+    """
+    try:
+        with urllib.request.urlopen(base_url.rstrip("/") + "/props", timeout=20) as answer:
+            return json.load(answer)
+    except Exception as error:
+        return {"error": f"{type(error).__name__}: {error}"}
 
 
 def called(message):
@@ -88,6 +119,10 @@ def main():
     parser.add_argument("--tools", required=True, help="the tool specs, as the engine offers them")
     parser.add_argument("--drawing", required=True)
     parser.add_argument("--plain", default="ما هي عاصمة مصر؟ اكتب سطر واحد.")
+    parser.add_argument("--thinking", choices=("on", "off"), default=None,
+                        help="send chat_template_kwargs enable_thinking true/false with the request")
+    parser.add_argument("--dump-request", action="store_true",
+                        help="print the exact request body for each case")
     parser.add_argument("--tool-choice", default="auto",
                         help="auto (the product's own request) or required (can it call at all?)")
     parser.add_argument("--selftest", action="store_true",
@@ -98,7 +133,21 @@ def main():
         tools = json.load(handle)
     offered = [str((spec.get("function") or {}).get("name") or "") for spec in tools]
     print(f"model: {args.model} at {args.base_url}; tools offered: {offered}; "
-          f"tool_choice {args.tool_choice}")
+          f"tool_choice {args.tool_choice}; thinking {args.thinking or 'not sent'}")
+    thinking = None if args.thinking is None else (args.thinking == "on")
+    seen = props(args.base_url)
+    if seen.get("error"):
+        print(f"props: the server did not answer /props: {seen['error']}")
+    else:
+        template = str(seen.get("chat_template") or "")
+        print(f"props: chat template {len(template)} characters; "
+              f"mentions tools: {'tools' in template}; "
+              f"mentions enable_thinking: {'enable_thinking' in template}; "
+              f"mentions tool_call: {'tool_call' in template}")
+        if template:
+            print("props: the template the server applies, verbatim:")
+            for line in template.splitlines():
+                print("    " + line)
 
     drawing_prompt = f"افتح الملف {args.drawing} وقولي فيه إيه."
     failures = 0
@@ -123,7 +172,8 @@ def main():
         # it separates "cannot call" from "will not choose", and the tool it picks is printed
         # rather than asserted.
         print(f"case drawing (tool_choice required): {drawing_prompt}")
-        message = ask(args.base_url, args.model, tools, drawing_prompt, tool_choice="required")
+        message = ask(args.base_url, args.model, tools, drawing_prompt, tool_choice="required",
+                      thinking=thinking, dump=args.dump_request)
         names = called(message)
         said = str(message.get("content") or "").strip()
         if names:
@@ -140,7 +190,8 @@ def main():
     for label, prompt, expect in (("drawing", drawing_prompt, "dwg.inspect"),
                                   ("plain", args.plain, "none")):
         print(f"case {label}: {prompt}")
-        message = ask(args.base_url, args.model, tools, prompt)
+        message = ask(args.base_url, args.model, tools, prompt, thinking=thinking,
+                      dump=args.dump_request)
         ok, detail = check(message, expect, prompt)
         print(f"  {label:7s} {'ok  ' if ok else 'FAIL'}  {detail}")
         if not ok:
