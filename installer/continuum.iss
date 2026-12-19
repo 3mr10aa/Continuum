@@ -130,6 +130,7 @@ Source: "..\package\continuum_mcp\*"; DestDir: "{app}\continuum_mcp"; Flags: rec
 Source: "..\package\continuum_tokens\*"; DestDir: "{app}\continuum_tokens"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\package\autodesk_mcp\*"; DestDir: "{app}\autodesk_mcp"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\package\voice\*"; DestDir: "{app}\voice"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "..\package\dwg\*"; DestDir: "{app}\dwg"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\package\data\*"; DestDir: "{app}\data"; Flags: recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "..\package\workspace\*"; DestDir: "{app}\workspace"; Flags: recursesubdirs createallsubdirs skipifsourcedoesntexist
 ; The speech model. It is already quantised, and quantised weights do not compress: running

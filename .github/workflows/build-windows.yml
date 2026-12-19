@@ -1122,6 +1122,51 @@ jobs:
           Write-Host "assembled: $((Get-ChildItem $app -Recurse -File | Measure-Object).Count) files under $app"
           Write-Host "package size: $([math]::Round((Get-ChildItem $app -Recurse -File | Measure-Object Length -Sum).Sum / 1MB, 1)) MB"
 
+      - name: The DWG converter goes into the payload - LibreDWG's dwg2dxf, pinned and hashed
+        # Amr's drawings are DWG, and nothing in this tree reads a DWG without a converter. It is
+        # LibreDWG's dwg2dxf, the official Windows release of 0.15.9622, fetched here and checked
+        # file by file against the sha256 in ci/drawings/manifest.json - the same pin the gate
+        # uses, so the binary the gate proves and the binary that ships are the same bytes.
+        #
+        # It is GPL-3.0-or-later. The licence text and the source offer travel beside it in the
+        # payload (package/dwg/COPYING and SOURCE-OFFER.txt), CREDITS.md names it, and
+        # PROVENANCE.txt records the version, the download and the hash of every file that ships.
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $manifest = Get-Content ci/drawings/manifest.json -Raw | ConvertFrom-Json
+          $conv = $manifest.converter
+          $zip = Join-Path $env:RUNNER_TEMP 'libredwg-payload.zip'
+          curl.exe -sSL -o $zip $conv.url
+          if ($LASTEXITCODE -ne 0) { throw "the LibreDWG build could not be fetched from $($conv.url)" }
+          $got = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ($got -ne $conv.sha256) { throw "the LibreDWG archive hashes to $got, and the manifest pins $($conv.sha256)" }
+          $staging = Join-Path $env:RUNNER_TEMP 'libredwg-payload'
+          Remove-Item $staging -Recurse -Force -ErrorAction SilentlyContinue
+          Expand-Archive -Path $zip -DestinationPath $staging -Force
+          $dest = 'package/dwg'
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          $lines = @("LibreDWG $($conv.version) - dwg2dxf for Windows x64",
+                     "downloaded from $($conv.url)",
+                     "archive sha256 $($conv.sha256)",
+                     "licence $($conv.licence); source $($conv.source)",
+                     "",
+                     "file sha256 bytes")
+          foreach ($f in $conv.files) {
+            $src = Get-ChildItem -Path $staging -Recurse -Filter $f.name | Select-Object -First 1
+            if (-not $src) { throw "the LibreDWG archive carries no $($f.name), which the payload needs" }
+            $hash = (Get-FileHash $src.FullName -Algorithm SHA256).Hash.ToLower()
+            if ($hash -ne $f.sha256) { throw "$($f.name) hashes to $hash, and the manifest pins $($f.sha256)" }
+            Copy-Item $src.FullName (Join-Path $dest $f.name) -Force
+            $bytes = (Get-Item (Join-Path $dest $f.name)).Length
+            $lines += ("{0} {1} {2}" -f $f.name, $hash, $bytes)
+            Write-Host ("converter: {0} {1} bytes, sha256 {2}" -f $f.name, $bytes, $hash)
+          }
+          $lines -join "`n" | Out-File -FilePath (Join-Path $dest 'PROVENANCE.txt') -Encoding utf8NoBOM
+          foreach ($rel in @('dwg/dwg2dxf.exe','dwg/libredwg-0.dll','dwg/libiconv-2.dll','dwg/libpcre2-8-0.dll','dwg/libpcre2-16-0.dll','dwg/COPYING','dwg/SOURCE-OFFER.txt','dwg/PROVENANCE.txt')) {
+            if (-not (Test-Path (Join-Path 'package' $rel))) { throw "the payload is missing $rel" }
+          }
+          "converter: LibreDWG $($conv.version) dwg2dxf ships in the payload with its licence, its source offer and its hashes" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
       - name: CHECK - every import the payload needs is in the payload
         # IFC reading shipped inert because ifcopenshell was never in the lock and the two tests
         # that need it skipped, so the suite certified nothing. This asks the payload's own
@@ -2068,7 +2113,7 @@ jobs:
           # engine\scripts\voice_smoke.py was never installed because no [Files] line names it.
           Remove-Item 'package/engine' -Recurse -Force -ErrorAction SilentlyContinue
           if (Test-Path 'package/engine') { throw 'the payload still carries engine\scripts\voice_smoke.py, a build harness that must not ship' }
-          foreach ($rel in @('shell/continuum-ui.exe','shell/msvcp140.dll','shell/vcruntime140.dll','shell/vcruntime140_1.dll','py/python.exe','py/pythonw.exe','Continuum.vbs','Continuum.bat','launcher.ps1','update.ps1','version.txt','py/Lib/site-packages/win32/win32api.pyd','py/pywintypes312.dll')) {
+          foreach ($rel in @('shell/continuum-ui.exe','shell/msvcp140.dll','shell/vcruntime140.dll','shell/vcruntime140_1.dll','py/python.exe','py/pythonw.exe','Continuum.vbs','Continuum.bat','launcher.ps1','update.ps1','version.txt','py/Lib/site-packages/win32/win32api.pyd','py/pywintypes312.dll','dwg/dwg2dxf.exe','dwg/libredwg-0.dll','dwg/COPYING','dwg/SOURCE-OFFER.txt','dwg/PROVENANCE.txt')) {
             if (-not (Test-Path (Join-Path 'package' $rel))) { throw "the payload is missing $rel" }
           }
           Write-Host "payload cleaned: no session, no secrets, no bytecode, and every file the shortcuts need is there"
@@ -3908,20 +3953,14 @@ jobs:
           $manifest = Get-Content ci/drawings/manifest.json -Raw | ConvertFrom-Json
 
           # The converter, which is how a DWG becomes readable at all: the tool route hands the
-          # DWG to dwg2dxf and reads the DXF it writes. Pinned and hashed like every other
-          # download here, because a converter that changes under the gate changes the answer.
-          $conv = $manifest.converter
-          $zip = Join-Path $env:RUNNER_TEMP 'libredwg-win64.zip'
-          curl.exe -sSL -o $zip $conv.url
-          if ($LASTEXITCODE -ne 0) { throw "the LibreDWG build could not be fetched from $($conv.url)" }
-          $got = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
-          if ($got -ne $conv.sha256) { throw "the LibreDWG build hashes to $got, and the manifest pins $($conv.sha256)" }
-          $convDir = Join-Path $env:RUNNER_TEMP 'libredwg'
-          Expand-Archive -Path $zip -DestinationPath $convDir -Force
-          $dwg2dxf = Get-ChildItem -Path $convDir -Recurse -Filter $conv.exe | Select-Object -First 1
-          if (-not $dwg2dxf) { throw "the LibreDWG build carries no $($conv.exe)" }
-          $env:PATH = $dwg2dxf.DirectoryName + ';' + $env:PATH
-          Write-Host "converter: $($dwg2dxf.FullName)"
+          # DWG to dwg2dxf and reads the DXF it writes. This is the copy that ships in the payload,
+          # not a second download - so the gate proves the binary that reaches him, and a missing
+          # one is named here rather than discovered by him.
+          $dwg2dxf = Join-Path $app 'dwg\dwg2dxf.exe'
+          if (-not (Test-Path $dwg2dxf)) { throw "the payload carries no dwg2dxf.exe at $dwg2dxf, so a DWG cannot be read at all" }
+          $env:PATH = (Split-Path $dwg2dxf -Parent) + ';' + $env:PATH
+          $env:DWG2DXF = $dwg2dxf
+          Write-Host "converter: $dwg2dxf"
 
           # The engine, because the page route is the engine's route and not a local read.
           $data = Join-Path $app 'data'

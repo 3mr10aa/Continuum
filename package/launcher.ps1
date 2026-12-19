@@ -47,6 +47,21 @@ if (Test-Path $sculta) {
   Write-Host 'The geometry kernel is not in this folder, so اعمل سوليد will refuse by name.' -ForegroundColor DarkYellow
 }
 
+# The DWG converter ships in this folder too, because a DWG is the format Amr's drawings are
+# in and nothing here reads one without it. Two names for the same binary: PATH, which is what
+# the reader's own lookup asks first, and DWG2DXF, which names it outright so a machine with a
+# different converter on PATH still gets the one this build was proved with. With no file here
+# the reader refuses by name and says the drawing was not read, which is the sentence that
+# matters: an empty page and an unread file are not the same thing.
+$dwg = Join-Path $app 'dwg'
+if (Test-Path (Join-Path $dwg 'dwg2dxf.exe')) {
+  $env:DWG2DXF = Join-Path $dwg 'dwg2dxf.exe'
+  if (($env:PATH -split ';') -notcontains $dwg) { $env:PATH = $dwg + ';' + $env:PATH }
+} else {
+  Remove-Item Env:DWG2DXF -ErrorAction SilentlyContinue
+  Write-Host 'The DWG converter is not in this folder, so a DWG cannot be read here.' -ForegroundColor DarkYellow
+}
+
 # The version this folder was installed as. version.txt is written by the build, shipped by
 # the installer and replaced by the next update, so it is the one number the window, the
 # installer's Programs and Features entry and the update check all agree on.

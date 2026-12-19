@@ -1,0 +1,40 @@
+LibreDWG's dwg2dxf, which ships in this payload
+==============================================
+
+What it is
+  dwg2dxf.exe converts a DWG drawing into DXF so the app can read and draw it.
+  It is part of GNU LibreDWG. The build in this folder is the official Windows
+  release of LibreDWG 0.15.9622:
+
+    https://github.com/LibreDWG/libredwg/releases/download/0.15.9622/libredwg-0.15.9622-win64.zip
+
+Licence
+  GNU LibreDWG is free software under the GNU General Public License, version 3
+  or (at your option) any later version. The full text is in COPYING beside this
+  file, and it is also carried in the app's notices (CREDITS.md).
+
+  Because this app ships the binary, it also ships the offer the GPL requires:
+  the complete corresponding source is the LibreDWG release the binary came from,
+
+    https://github.com/LibreDWG/libredwg/tree/0.15.9622
+
+  and the exact release archive that matches this build is
+
+    https://github.com/LibreDWG/libredwg/releases/download/0.15.9622/libredwg-0.15.9622.tar.gz
+
+  If that source is ever unavailable, write to the address in CREDITS.md and a
+  copy will be provided. The archive is the same version, the same tag, and it
+  is the source this binary was built from.
+
+What ships, and what each file is
+  dwg2dxf.exe        the converter itself
+  libredwg-0.dll     LibreDWG's library, which the converter loads
+  libiconv-2.dll     character set conversion, used by the library
+  libpcre2-8-0.dll   regular expressions, used by the library
+  libpcre2-16-0.dll  the 16-bit build of the same
+  COPYING            the GPL version 3 text
+  PROVENANCE.txt     the version, the download it came from, and the sha256 of
+                     every file above, written by the build that fetched them
+
+Nothing else of LibreDWG is in this payload. The converter is called with a file
+path and writes a DXF beside it; the app reads that DXF and nothing else.
