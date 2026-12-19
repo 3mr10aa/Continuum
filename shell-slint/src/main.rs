@@ -10637,22 +10637,28 @@ fn rows_of(text: &str) -> slint::ModelRc<Block> {
                 // every cell wraps a little more rather than being cut.
                 let gap = 8.0f32;
                 let available = TABLE_BUBBLE_W - gap * (cols.saturating_sub(1)) as f32;
+                // The floor a column may shrink to. It was a flat 60px, which is fine up to
+                // ten columns and impossible past that: eleven columns need 660 against 640
+                // of room and twelve need 720 against 632, so the row could not fit and the
+                // transcript box clipped it. An equal share of the row is the widest floor
+                // that still lets any table fit, so the floor is whichever is smaller.
+                let floor = 60.0f32.min(available / cols.max(1) as f32);
                 let total: f32 = widths.iter().sum();
                 if total > available && total > 0.0 {
                     let scale = available / total;
                     for w in widths.iter_mut() {
-                        *w = (*w * scale).max(60.0);
+                        *w = (*w * scale).max(floor);
                     }
                     let mut sum: f32 = widths.iter().sum();
                     while sum > available + 0.5 {
                         let widest = widths
                             .iter()
                             .enumerate()
-                            .filter(|(_, w)| **w > 60.0)
+                            .filter(|(_, w)| **w > floor)
                             .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal))
                             .map(|(i, _)| i);
                         let Some(i) = widest else { break };
-                        let take = (sum - available).min(widths[i] - 60.0);
+                        let take = (sum - available).min(widths[i] - floor);
                         widths[i] -= take;
                         sum -= take;
                     }
@@ -11439,9 +11445,12 @@ fn age_unit(n: u64, ar_one: &str, ar_two: &str, ar_few: &str, ar_many: &str, en_
     } else if n == 2 {
         trf(ar_two.to_string(), format!("2 {en_many}"))
     } else if n <= 10 {
-        trf(format!("{n} {ar_few}"), format!("{n} {en_many}"))
+        // The count in the page's own digits, the same way every other count on the page is
+        // written: a card reading «آخر نداء رد · 3 أيام» beside a chip reading «٣» is two
+        // numbering systems on one screen.
+        trf(format!("{} {ar_few}", digits(&format!("{n}"))), format!("{n} {en_many}"))
     } else {
-        trf(format!("{n} {ar_many}"), format!("{n} {en_many}"))
+        trf(format!("{} {ar_many}", digits(&format!("{n}"))), format!("{n} {en_many}"))
     }
 }
 
