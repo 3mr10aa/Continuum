@@ -67,6 +67,12 @@ def execute_call(registry: ToolRegistry, call: dict, seen: set | None = None, *,
     the behaviour it had.
     """
     fn = call.get("function") or {}
+    # Two shapes arrive in practice: the OpenAI one, {"function": {"name", "arguments"}},
+    # and the short one, {"name", "arguments"}. Reading only the first turned a model's
+    # honest tool call into an empty name and an "unknown_tool" answer, which reads as a
+    # model that cannot pick a tool. Normalised here, before anything looks at it.
+    if not fn.get("name") and call.get("name"):
+        fn = {"name": call.get("name"), "arguments": call.get("arguments")}
     name = str(fn.get("name") or "")
     args = fn.get("arguments")
     if isinstance(args, str):

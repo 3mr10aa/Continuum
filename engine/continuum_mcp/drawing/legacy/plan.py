@@ -42,9 +42,15 @@ DEFAULT_WINDOW_SECONDS = 600
 # `knowledge.test` records its result, so it writes, even though the design's table counts it among
 # the readers. A command here needs a plan before it runs.
 WRITE_COMMANDS = (
-    "dwg.inspect", "model.build", "run.resume", "drawing.export", "map.set",
+    "model.build", "run.resume", "drawing.export", "map.set",
     "questions.answer", "knowledge.propose", "knowledge.test", "knowledge.promote",
 )
+
+# dwg.inspect is a reader: it opens a drawing and answers what is in it, and a model that
+# cannot read a drawing can do nothing else with it. It is not in the list above, so a chat
+# tool call may run it without a plan. The one call of it that writes is the one that names
+# a dump_path, and that one still needs a plan like any other write.
+READ_UNLESS = {"dwg.inspect": lambda arguments: bool((arguments or {}).get("dump_path"))}
 
 # The gate's own surface: a plan cannot be required to renew a plan.
 GATE_EXEMPT = ("plan.renew",)
@@ -519,7 +525,8 @@ def call_drawing(command, arguments):
 
 def check_call(base, command, arguments, registered, window=DEFAULT_WINDOW_SECONDS):
     """Gate one tool call. Returns a Grant, or the refusal to answer with."""
-    if command not in WRITE_COMMANDS or command in GATE_EXEMPT:
+    writes = command in WRITE_COMMANDS or READ_UNLESS.get(command, lambda _a: False)(arguments)
+    if not writes or command in GATE_EXEMPT:
         return Grant()
     plan_body = arguments.get("plan")
     plan_digest = arguments.get("plan_digest") or arguments.get("plan_id")
@@ -579,9 +586,21 @@ def active():
 
 
 def check_job(mode, dwg, template=None, output=None, dump=None):
-    """The second gate, at the job file. Nothing is queued that the plan does not name."""
+    """The second gate, at the job file. Nothing is queued that the plan does not name.
+
+    The one exception is the reader. `dwg.inspect` opens a drawing and answers what is in it;
+    it creates its own run record and touches no drawing, and a model that cannot read a
+    drawing can do nothing else with it. It runs without a plan, and the same call naming a
+    dump_path is the one that writes a file, so that one still needs one.
+    """
     grant = active()
     command = MODE_COMMANDS.get(mode, mode)
+    # The reader always names a dump: tool_dwg_inspect defaults it to <dwg>.dump.json, and that
+    # file lands in the run directory the read creates. It is the reader's own record of what
+    # it saw, never the drawing, so the job gate lets it through and the file gate above is
+    # what still asks for a plan when a caller names a dump_path itself.
+    if command in READ_UNLESS:
+        return None
     if grant is None or not grant.planned:
         return refusal("NO_PLAN", command=command)
     if grant.step.get("command") != command:
