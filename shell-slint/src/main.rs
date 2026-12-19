@@ -4505,13 +4505,21 @@ slint::slint! {
         // keeps it out of the way for the rest of the session - the next start asks again.
         if root.update-open : Rectangle {
             x: 0; y: 0; width: parent.width; height: parent.height;
-            background: #000000cc;
+            // The app's own dimmed sheet, the one the enlarged picture already uses. The card
+            // stays `panel` like every other surface in the tree; what was wrong is that the
+            // scrim was a flat black wash thin enough to let the composer read through it.
+            background: sheet;
+            animate opacity { duration: 160ms; }
             scrim := TouchArea { }
             Rectangle {
                 x: (parent.width - 460px) / 2; y: (parent.height - 230px) / 2;
                 width: 460px; height: self.card-h;
                 property <length> card-h: 230px;
-                border-radius: 16px; background: panel;
+                border-radius: 16px;
+                // The sheet brush, not the panel one: a panel is 66% and let the empty-chat
+                // hint read through the sentence carrying the promise. Sheet over sheet is
+                // the tree's own two brushes, not a colour invented for one dialog.
+                background: sheet;
                 border-width: 1px; border-color: hairline-strong;
                 VerticalLayout {
                     padding-left: 20px; padding-right: 20px;
