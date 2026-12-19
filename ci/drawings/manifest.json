@@ -1,0 +1,25 @@
+{
+  "why": "The gate needs real drawings of Amr's, one per version he owns. A build that decodes a drawing and draws nothing does not ship, and no fixture of ours can stand in for his files: the failure was that his versions are older than the reader's, and a synthetic file would hide exactly that.",
+  "cases": [
+    {
+      "acad_version": "R14",
+      "file": null,
+      "note": "the oldest he owns"
+    },
+    {
+      "acad_version": "2008",
+      "file": null,
+      "note": "the main set"
+    },
+    {
+      "acad_version": "2013",
+      "file": null,
+      "note": "the main set"
+    },
+    {
+      "acad_version": "2014",
+      "file": null,
+      "note": "the newest he owns"
+    }
+  ]
+}

@@ -3885,6 +3885,77 @@ jobs:
           # The stock launcher's own exit code is not this step's verdict; the assertions above are.
           exit 0
 
+      - name: GATE - a real drawing of his draws on screen, on the versions he owns
+        # The gate Amr asked for on 19 December, after a build reported 21,404 elements decoded,
+        # 265 classes, 0 unknown - and drew nothing. Elements are not shapes, and "the data was
+        # read, the geometry is pending" is the sentence that let it ship. This step is not
+        # gated on a flag and does not continue on error: a build that cannot draw one of his
+        # drawings does not go to him, and a missing drawing is a failure rather than a skip.
+        #
+        # Two proofs, because either alone passes the failure that happened:
+        #   the model  - the app's own GET /v1/geometry, the route the Core page calls when a
+        #                person opens a file, must answer with walls and columns;
+        #   the screen - core_shot.py opens the same file through the page, photographs the
+        #                running window, and fails when the drawing area has no ink or the
+        #                journal records no row for the file.
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app = (Resolve-Path 'package').Path
+          $exe = Join-Path $app 'shell\continuum-ui.exe'
+          if (-not (Test-Path $exe)) { throw "no shell at $exe, so the gate has nothing to open a drawing in" }
+          $data = Join-Path $app 'data'
+          New-Item -ItemType Directory -Force -Path $data | Out-Null
+          $env:CONTINUUM_DATA_DIR         = $data
+          $env:CONTINUUM_API_SESSION_PATH = Join-Path $data 'session.json'
+          $env:CONTINUUM_KEY_STORE_DIR    = Join-Path $data 'secrets'
+          $env:CONTINUUM_ALLOW_PLAINTEXT_KEYS = '1'
+          $env:CONTINUUM_SCULTA = Join-Path (Resolve-Path '.').Path 'package\sculta\sculta.exe'
+          if (-not (Test-Path $env:CONTINUUM_SCULTA)) { $env:CONTINUUM_SCULTA = Join-Path (Join-Path $env:LOCALAPPDATA 'Continuum') 'sculta\sculta.exe' }
+          $session = Join-Path $data 'session.json'
+          Remove-Item $session -Force -ErrorAction SilentlyContinue
+          $engine = Start-Process -FilePath (Join-Path $app 'py\python.exe') -ArgumentList '-m','continuum_mcp','--api-only' -WorkingDirectory $app `
+            -PassThru -WindowStyle Hidden `
+            -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP 'gate-engine.out') `
+            -RedirectStandardError (Join-Path $env:RUNNER_TEMP 'gate-engine.err')
+          $deadline = (Get-Date).AddSeconds(120)
+          while (-not (Test-Path $session) -and (Get-Date) -lt $deadline -and -not $engine.HasExited) { Start-Sleep -Seconds 2 }
+          if (-not (Test-Path $session)) { throw "the engine published no session.json, so the gate cannot ask the app about a drawing" }
+          $env:PROTO_SESSION = $session
+          Add-Type -AssemblyName System.Windows.Forms
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } catch { "Set-DisplayResolution did not run: $($_.Exception.Message)" }
+          Start-Sleep -Seconds 3
+          python -m pip install --quiet pillow
+          if ($LASTEXITCODE -ne 0) { throw "pillow did not install" }
+          $env:PYTHONUTF8 = '1'
+          $env:PYTHONIOENCODING = 'utf-8'
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+
+          # The model: every drawing in the manifest, through the route the page uses.
+          python .github/scripts/drawing_gate.py $session ci/drawings/manifest.json
+          if ($LASTEXITCODE -ne 0) { throw "GATE FAILED on the model for build $env:CONTINUUM_VERSION (exit $LASTEXITCODE): the line above names the version and the file" }
+
+          # The screen: the same drawings opened through the page, photographed, and checked for
+          # ink where the drawing must be. One frame per version, kept as an artifact so the
+          # picture can be looked at before the build goes to him.
+          $manifest = Get-Content ci/drawings/manifest.json -Raw | ConvertFrom-Json
+          foreach ($case in $manifest.cases) {
+            $file = (Resolve-Path $case.file).Path
+            $leaf = Split-Path $file -Leaf
+            Write-Host "opening $($case.acad_version): $leaf"
+            $started = Get-Date
+            python .github/scripts/core_shot.py $exe plan $file
+            if ($LASTEXITCODE -ne 0) { throw "GATE FAILED on the screen for build $env:CONTINUUM_VERSION, $($case.acad_version), ${leaf}: the app opened it and the drawing is not drawn (exit $LASTEXITCODE)" }
+            $shot = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'core-plan-window.png' |
+                      Where-Object { $_.LastWriteTime -gt $started } | Sort-Object LastWriteTime | Select-Object -Last 1)
+            if ($shot.Count -eq 0) { throw "GATE FAILED: no frame was written for $($case.acad_version), $leaf" }
+            $name = "gate-$($case.acad_version)-$([System.IO.Path]::GetFileNameWithoutExtension($file)).png"
+            Copy-Item $shot[0].FullName (Join-Path 'out' $name) -Force
+            Write-Host ("gate frame: {0} {1} bytes" -f $name, (Get-Item (Join-Path 'out' $name)).Length)
+            "gate: $($case.acad_version) $leaf drawn and photographed, $name" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
+          if (-not $engine.HasExited) { Stop-Process -Id $engine.Id -Force -ErrorAction SilentlyContinue }
+          "GATE PASSED: every drawing in ci/drawings/manifest.json was drawn by build $env:CONTINUUM_VERSION, and the frames are in this run's artifact" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
       - name: Upload the installer and the feed
         if: always()
         uses: actions/upload-artifact@v4
@@ -3902,6 +3973,7 @@ jobs:
             out/chat-*.png
             out/arena-*.png
             out/storage-list-*.png
+            out/gate-*.png
           # error, not warn: this step is the deliverable. A missing picture is a named gap
           # and must not fail the run, but zero files means the installer was never built,
           # and a step that reports success while uploading nothing reads as done.
