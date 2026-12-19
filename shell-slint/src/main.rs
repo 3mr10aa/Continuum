@@ -1350,9 +1350,12 @@ slint::slint! {
                 // above the conversation instead of running down it.
                 x: root.is-rtl ? root.col-x + root.col-w - 300px
                                : root.col-x + root.wall-w;
-                y: 58px;
+                y: 62px;
                 width: 300px;
-                height: min(220px, 16px + root.model-rows.length * 46px);
+                // Tall enough for four rows and no taller, and the rows inside scroll: a fixed
+                // cap squeezed every row into half a line, which is what printed one model's
+                // name through the row beneath it.
+                height: min(240px, 20px + root.model-rows.length * 46px);
                 border-radius: 14px;
                 // Opaque, because it opens over the conversation: `panel` is 66% by design and
                 // the rows of the transcript read straight through the menu in the frame.
@@ -1362,8 +1365,10 @@ slint::slint! {
                     x: 1px; y: 1px; width: parent.width - 2px; height: 1px;
                     background: @linear-gradient(90deg, rule 0%, glow 22%, glow 78%, rule 100%);
                 }
+                ScrollView {
+                    x: 1px; y: 9px; width: parent.width - 2px; height: parent.height - 18px;
                 VerticalLayout {
-                    x: 8px; y: 8px; width: parent.width - 16px;
+                    width: parent.width;
                     spacing: 0px;
                     for row in root.model-rows : Rectangle {
                         height: 46px;
@@ -1395,6 +1400,7 @@ slint::slint! {
                             }
                         }
                     }
+                }
                 }
             }
         }
@@ -1504,11 +1510,18 @@ slint::slint! {
         // The transcript scrolls itself. The rows sit in a clipped box and their offset is a
         // property this file owns, so "the newest row is in view" is one subtraction rather
         // than a request to a container that may or may not honour it.
+        // The room the open model menu takes at the top of the conversation. The transcript
+        // moves down by exactly that much, so the first row is never under the menu: the
+        // defect he named was a panel over the conversation, and a shorter panel over the
+        // first row would be the same defect, smaller.
+        property <length> menu-push: root.pick-open
+            ? min(240px, 20px + root.model-rows.length * 46px) + 8px
+            : 0px;
         transcript-box := Rectangle {
             visible: root.screen == 0 && !root.menu-open;
-            x: root.col-x + root.wall-w; y: 70px;
+            x: root.col-x + root.wall-w; y: 70px + root.menu-push;
             width: root.col-w - root.wall-w;
-            height: parent.height - 190px;
+            height: parent.height - 190px - root.menu-push;
             clip: true;
             background: transparent;
             // The wheel and the drag, under the rows: a scroll event a row did not take
@@ -2088,14 +2101,16 @@ slint::slint! {
         // engine rows under it, a second press closes it, and a press anywhere else closes it.
         // No scrim, no second window, and the transcript is untouched.
         if root.screen == 0 && !root.menu-open : Rectangle {
-            x: root.col-x + 8px; y: 22px; width: 116px; height: 22px;
+            // Three graduated rules, not an icon in a corner: 300px, then 72%, then 48% of it.
+            // The width is the point - at 104px the three read as a glyph rather than a system.
+            x: root.col-x + 8px; y: 20px; width: 316px; height: 26px;
             border-radius: 7px;
             background: strip-area.has-hover ? fill-hover : transparent;
-            // The full width, then 72%, then 48%, measured from the left whatever the language
-            // is: the rules are a mark, not text, so they do not mirror with the layout.
-            Rectangle { x: 0px; y: 4px; width: 104px; height: 2px; border-radius: 1px; background: root.dim; opacity: 0.7; }
-            Rectangle { x: 0px; y: 10px; width: 75px; height: 2px; border-radius: 1px; background: root.dim; opacity: 0.55; }
-            Rectangle { x: 0px; y: 16px; width: 50px; height: 2px; border-radius: 1px; background: root.dim; opacity: 0.4; }
+            // Measured from the left whatever the language is: the rules are a mark, not text,
+            // so they do not mirror with the layout.
+            Rectangle { x: 0px; y: 5px; width: 300px; height: 2px; border-radius: 1px; background: root.dim; opacity: 0.7; }
+            Rectangle { x: 0px; y: 12px; width: 216px; height: 2px; border-radius: 1px; background: root.dim; opacity: 0.55; }
+            Rectangle { x: 0px; y: 19px; width: 144px; height: 2px; border-radius: 1px; background: root.dim; opacity: 0.4; }
             strip-area := TouchArea {
                 clicked => {
                     root.chat-log-open = !root.chat-log-open;
@@ -2112,26 +2127,31 @@ slint::slint! {
             // rows sit above it and keep their presses.
             TouchArea { clicked => { root.chat-log-open = false; } }
             Rectangle {
-                x: root.col-x + 8px; y: 50px; width: 360px;
-                height: 12px + min(3, root.logs.length) * 32px;
+                x: root.col-x + 8px; y: 56px; width: 520px;
+                // Three rows of 32 and the panel's own 8px of padding, top and bottom: a height
+                // worked out for 12px of padding put the third row outside the card.
+                height: 16px + min(3, root.logs.length) * 34px;
                 border-radius: 12px;
                 background: sheet;
                 border-width: 1px; border-color: hairline-strong;
-                VerticalLayout {
-                    x: 10px; y: 6px; width: parent.width - 20px;
-                    spacing: 2px;
-                    for row[i] in root.logs : Rectangle {
-                        visible: i >= root.logs.length - 3;
-                        height: 30px;
-                        background: transparent;
-                        Text {
-                            x: 0; y: 0; width: parent.width; height: 30px;
-                            text: row.event + "  " + row.detail;
-                            color: root.dim; font-size: 10.5px;
-                            font-family: "DejaVu Sans Mono";
-                            horizontal-alignment: left; vertical-alignment: center;
-                            overflow: elide;
-                        }
+                // The last three rows, placed by their own index rather than by a layout: a
+                // layout with hidden children spaced them 40 then 26 and pushed the third row
+                // past the card's edge. Three rows, three fixed lines, no arithmetic in a
+                // layout engine that is not doing the arithmetic the way this file assumes.
+                for row[i] in root.logs : Rectangle {
+                    visible: i >= root.logs.length - 3;
+                    x: 10px;
+                    y: 8px + (i - (root.logs.length - 3)) * 34px;
+                    width: parent.width - 20px;
+                    height: 30px;
+                    background: transparent;
+                    Text {
+                        x: 0; y: 0; width: parent.width; height: 30px;
+                        text: row.event + "  " + row.detail;
+                        color: root.dim; font-size: 10.5px;
+                        font-family: "DejaVu Sans Mono";
+                        horizontal-alignment: left; vertical-alignment: center;
+                        overflow: elide;
                     }
                 }
             }
@@ -9516,7 +9536,12 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_logs_load(move || {
             off(ui_weak.clone(), || load_log(300), |ui, (rows, status)| {
                 if let Some(vm) = ui.get_logs().as_any().downcast_ref::<slint::VecModel<LogRow>>() {
-                    vm.set_vec(rows);
+                    // An engine that answers nothing does not empty the strip. The rows already
+                    // read are the last thing that happened, and replacing them with nothing is
+                    // what made the open panel a blank capsule with no explanation in it.
+                    if !rows.is_empty() || vm.row_count() == 0 {
+                        vm.set_vec(rows);
+                    }
                 }
                 ui.set_log_status(status.into());
             });
