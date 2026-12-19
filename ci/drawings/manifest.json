@@ -151,7 +151,8 @@
     "page",
     "tool"
    ],
-   "why": "a plan with walls, doors and glazing on A-WALL, A-DOOR and A-GLAZ: the drawing the unified route builds elements with footprints from, and the same plan the Core frames show drawn"
+   "why": "a plan with walls, doors and glazing on A-WALL, A-DOOR and A-GLAZ: the drawing the unified route builds elements with footprints from, and the same plan the Core frames show drawn. It is not asked of the chain: dwg.inspect on a DXF goes to the Revit route and refuses with NO_SESSION without Revit installed, which is a fact about that route and not about the reader, and the chain is about opening a DWG from a message",
+   "chain": false
   }
  ]
 }

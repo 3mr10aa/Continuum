@@ -4193,6 +4193,10 @@ jobs:
           $work = Join-Path $env:RUNNER_TEMP 'chain-drawings'
           New-Item -ItemType Directory -Force -Path $work | Out-Null
           foreach ($case in $manifest.cases) {
+            # A case can say it is not asked of the chain. The DXF plan is one: dwg.inspect on a
+            # DXF goes to the Revit route and refuses without Revit, which is a fact about that
+            # route, not about the reader, and the chain is about opening a DWG from a message.
+            if ($case.chain -eq $false) { continue }
             if ($case.path) {
               # A file the repository owns: used where it is, and checked against the manifest
               # the same way a downloaded one is.
