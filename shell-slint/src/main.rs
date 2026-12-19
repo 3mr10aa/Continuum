@@ -4215,7 +4215,11 @@ slint::slint! {
                     // do, and an answer is cut at the same line in all of them. A card that
                     // grew with its own answer made a ragged row and a different cut on each
                     // card, which is what the four-card frame showed.
-                    height: min(row-h, 420px);
+                    // The row fills the strip between the header and the ask bar, as his
+                    // reference does, with a floor so a short window does not collapse the
+                    // cards into strips. The empty foot under a short answer is then the
+                    // card's own quiet rather than a number anyone picked.
+                    height: max(240px, row-h);
                     border-radius: 12px; background: panel;
                     border-width: 1px; border-color: hairline;
 
