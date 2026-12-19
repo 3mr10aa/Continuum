@@ -109,7 +109,10 @@ def execute_call(registry: ToolRegistry, call: dict, seen: set | None = None, *,
                                           ensure_ascii=False)}
         seen.add(fingerprint)
     try:
-        validate_arguments(spec.input_schema, args)
+        # Approval first, then the arguments, then the handler. The other order told a person
+        # "Missing required argument: template" when the true answer was "this needs your
+        # approval", and it described the tool's argument shape to whoever asked before anyone
+        # had agreed the call should run.
         # A ticket is the person's approval for this one call. It is checked before the class
         # gate and it is the only thing that can carry a write through on a path where writes
         # are otherwise refused: it names the tool, the exact arguments and the chat, and it
@@ -142,6 +145,7 @@ def execute_call(registry: ToolRegistry, call: dict, seen: set | None = None, *,
                                                "message": sentence_ar(spec, tid),
                                                "ticket": tid, "said": said},
                                               ensure_ascii=False)}
+        validate_arguments(spec.input_schema, args)
     except Exception as exc:
         # The class name is the useful part and the message is written for a person, so both
         # go back; nothing from the environment is included.

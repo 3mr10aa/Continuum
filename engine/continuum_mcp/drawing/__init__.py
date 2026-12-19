@@ -60,6 +60,11 @@ DRAWING_TOOLS = {
 }
 
 
+# The name the drawing server is loaded under. Its own relative imports resolve against it, so
+# it is the real package path rather than a bare label.
+LOADED_NAME = "continuum_mcp.drawing.legacy.server"
+
+
 def _legacy():
     """Import the drawing server from its own directory, once.
 
@@ -67,19 +72,27 @@ def _legacy():
     tree root, and a bare import would hand back that module - which has no tool table - depending
     on what else has already been imported.
     """
-    if "revit_dwg_seed" in sys.modules:
-        return sys.modules["revit_dwg_seed"]
+    if LOADED_NAME in sys.modules:
+        return sys.modules[LOADED_NAME]
     path = str(LEGACY_DIR)
     if path not in sys.path:
         sys.path.insert(0, path)
-    spec = importlib.util.spec_from_file_location("revit_dwg_seed", LEGACY_DIR / "server.py")
+    # Loaded under its real package path, not under a bare name. The server does its own
+    # relative imports (`from ..dwg_route import read_dwg`, the DWG reader the inspector
+    # needs), and a module with no package cannot resolve one: every dwg.inspect call through
+    # the chat answered "attempted relative import with no known parent package" before any
+    # model was involved. The dotted name gives the module its package, so `..dwg_route`
+    # resolves from the packaged tree and not from whatever directory the process started in.
+    spec = importlib.util.spec_from_file_location(LOADED_NAME, LEGACY_DIR / "server.py")
     module = importlib.util.module_from_spec(spec)
-    sys.modules["revit_dwg_seed"] = module
+    sys.modules[LOADED_NAME] = module
     try:
         spec.loader.exec_module(module)
     except Exception:
-        sys.modules.pop("revit_dwg_seed", None)
+        sys.modules.pop(LOADED_NAME, None)
         raise
+    # The old name stays as an alias: anything that looked the module up by it keeps working.
+    sys.modules.setdefault("revit_dwg_seed", module)
     return module
 
 
