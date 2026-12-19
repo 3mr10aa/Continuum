@@ -141,7 +141,16 @@ def model_rows(models_dir: Path | None = None, selected: str = DEFAULT_MODEL) ->
 # is not established: an independent run of the same weights on Linux gave a poor reply
 # rather than a copy for the old line, so "the model copies what it is told" is a guess
 # and is not written here as a cause.
-LOCAL_SYSTEM_PROMPT = "أجب بالعربية."
+LOCAL_SYSTEM_PROMPT = (
+    "CONTINUUM is one local app for engineering work: it reads and edits drawings, searches "
+    "the person's documents, and calls language models with keys stored on this machine.\n"
+    "Core is the drawing engine inside it: the thing that builds, edits and checks a model. "
+    "When the question is about a drawing, use Core's tools rather than describing what they "
+    "would do.\n"
+    "You can call tools. Call one instead of explaining what a call would look like.\n"
+    "If you do not know something, say so plainly.\n"
+    "أجب بالعربية."
+)
 
 # The 135M and 270M models are not offered here on purpose. Measured: the 135M one
 # repeats the question back, and the 270M one is fluent and says almost nothing

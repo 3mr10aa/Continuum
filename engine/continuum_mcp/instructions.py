@@ -40,7 +40,7 @@ GROUPS = {
                 "model and quantities, the live desktop bridge, the Revit bundle, CSI lookup",
     "models": "call models, run panels, debates, arenas and chains",
     "keys": "store, check and rotate provider keys, and the automation record",
-    "core": "discovery and health",
+    "system": "discovery, health and the server itself",
 }
 
 # Which group a tool belongs to, by prefix then by name. A tool that matches nothing lands
@@ -88,7 +88,19 @@ def group_of(name: str) -> str:
     if name in NAME_GROUPS:
         return NAME_GROUPS[name]
     head = name.split("_")[0].split(".")[0]
-    return PREFIXES.get(head, "core")
+    return PREFIXES.get(head, "system")
+
+
+def chat_instructions(tool_names) -> str:
+    """The same block for a chat turn: the MCP-only paragraph left out.
+
+    The paragraph it drops describes `run_log_read` and `/v1/history`, which are MCP
+    endpoints a chat caller never has. Everything a chat model needs - what the application
+    is, what Core is, the groups, the formatting contract, the write ticket, the automation
+    rule - is kept, because it is the same block and the two must not drift.
+    """
+    paragraphs = build_instructions(tool_names).split("\n\n")
+    return "\n\n".join(p for p in paragraphs if not p.startswith("Every model call, tool call"))
 
 
 def build_instructions(tool_names) -> str:
@@ -100,6 +112,10 @@ def build_instructions(tool_names) -> str:
         "CONTINUUM: one local application for engineering and non-engineering work. "
         "It reads and edits drawings, indexes documents, and calls language models through "
         "keys stored on this machine.",
+        "",
+        "Core is the drawing engine inside it: the thing that builds, edits and checks a "
+        "model. When a question is about a drawing, Core's tools are the way to answer it - "
+        "use them rather than describing what they would do.",
         "",
         "Tools, by purpose:",
     ]

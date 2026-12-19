@@ -287,8 +287,13 @@ class FormattingContractTests(unittest.TestCase):
                 response.read()
             sent = fake.seen[-1]["messages"]
         self.assertEqual(sent[0]["role"], "system")
-        self.assertEqual(sent[0]["content"], FORMATTING_CONTRACT,
-                         "the chat path sent a different contract from the instructions")
+        # The chat path now sends the identity block the MCP routes send, with the
+        # formatting contract inside it. Before this, the chat model was told how to
+        # format an answer and never what application it was answering inside.
+        self.assertTrue(sent[0]["content"].startswith("CONTINUUM:"),
+                        "the chat path did not send the identity block")
+        self.assertIn(FORMATTING_CONTRACT, sent[0]["content"],
+                      "the chat path's block lost the formatting contract")
 
     def test_a_callers_own_system_message_follows_ours_and_is_not_dropped(self):
         from continuum_mcp.instructions import FORMATTING_CONTRACT
@@ -305,7 +310,8 @@ class FormattingContractTests(unittest.TestCase):
             with urllib.request.urlopen(request, timeout=20) as response:
                 response.read()
             sent = fake.seen[-1]["messages"]
-        self.assertEqual(sent[0]["content"], FORMATTING_CONTRACT, "ours is not first")
+        self.assertTrue(sent[0]["content"].startswith("CONTINUUM:"), "ours is not first")
+        self.assertIn(FORMATTING_CONTRACT, sent[0]["content"])
         # ed55ea3 "Terms: one list in one place, sent to every model" put the vocabulary
         # note in as a second system message of ours, between the contract and the
         # caller's own. What this test is for is the caller's message surviving intact,

@@ -17,7 +17,7 @@ from .agent.mutations import require_approval
 from .exceptions import ApprovalRequired
 from .security.keystore import KeyStoreError
 from .security.redaction import redact, redact_obj
-from .instructions import FORMATTING_CONTRACT
+from .instructions import FORMATTING_CONTRACT, chat_instructions
 from . import terms as vocabulary
 from .core_geometry import GeometryRefused, read_drawing
 from .solid import SolidRefused, extrude
@@ -1738,8 +1738,18 @@ class ApiServer:
                 # models that can read them. The vocabulary note is ours either way: the same
                 # words spelled the same way.
                 incoming = list(messages)
-                messages = [{"role": "system",
-                             "content": LOCAL_SYSTEM_PROMPT if local_route else FORMATTING_CONTRACT}]
+                # The chat route now carries the identity the MCP routes always had: what this
+                # application is, what Core is, and what the registry can do. A local model gets
+                # the compact block instead - a 0.6B cannot hold the full one - and if the block
+                # cannot be built the formatting contract is still sent, so a chat answers.
+                if local_route:
+                    identity = LOCAL_SYSTEM_PROMPT
+                else:
+                    try:
+                        identity = chat_instructions(app.chat_catalogue().names())
+                    except Exception:  # noqa: BLE001 - a chat without the block still answers
+                        identity = FORMATTING_CONTRACT
+                messages = [{"role": "system", "content": identity}]
                 if not local_route:
                     messages.append({"role": "system", "content": vocabulary.vocabulary_note()})
                 messages += incoming
