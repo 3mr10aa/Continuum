@@ -3124,6 +3124,8 @@ jobs:
         # a stamp without its sentinel (the power-loss case), two updaters on one folder, and an
         # apply that fails after it has closed the window.
         if: ${{ github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.prove_update) }}
+        env:
+          PROOF_FEED: ${{ inputs.feed }}
         run: |
           $ErrorActionPreference = 'Stop'
           $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
@@ -3136,6 +3138,25 @@ jobs:
           $sentinel = Join-Path $dir 'install-complete.txt'
           $installed = (Get-Content $stamp -Raw).Trim()
           if (-not (Test-Path $statePath)) { throw "the download step left no update-state.json to work from" }
+          # The state the download step left, read once and kept: the checks below rewrite this
+          # file, and part three is about the setup that is already on disk, not about whatever
+          # the last check wrote over it.
+          $state0 = Get-Content $statePath -Raw | ConvertFrom-Json
+          $setup = [string]$state0.setup
+          if (-not $setup -or -not (Test-Path $setup)) {
+            throw "the download step left no downloaded setup to fail on: the state names '$setup'"
+          }
+          # The machine here is a stable one - version.txt says this build, with no prerelease
+          # marker - so a stable feed is all it may see, and while this build is a prerelease the
+          # feed it must be asked is the proof feed by name, the way the steps either side of this
+          # one ask it. Without that the checks below answered about 0.5.2 and the answers were
+          # compared against this build.
+          $feedArgs = @()
+          if (-not $env:PROOF_FEED -and $env:PROOF_FEED_DEFAULT) { $env:PROOF_FEED = $env:PROOF_FEED_DEFAULT }
+          if ($env:PROOF_FEED) {
+            $feedArgs = @('-Feed', $env:PROOF_FEED)
+            Write-Host "failure paths: asking $($env:PROOF_FEED) instead of the default feed"
+          }
 
           # 1. THE POWER-LOSS CASE. version.txt is written before the payload finishes, so a cut
           # leaves a folder that claims the new version and holds half of it. The updater must not
@@ -3143,7 +3164,7 @@ jobs:
           Copy-Item $stamp (Join-Path $env:RUNNER_TEMP 'stamp.backup') -Force
           Set-Content -Path $stamp -Value $env:CONTINUUM_VERSION -Encoding ascii -NoNewline
           Remove-Item $sentinel -Force -ErrorAction SilentlyContinue
-          $out = & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $updater -AppDir $dir -Check -Force 2>&1 | Out-String
+          $out = & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $updater -AppDir $dir -Check -Force @feedArgs 2>&1 | Out-String
           $code = $LASTEXITCODE
           Write-Host $out
           if ($out -notmatch 'install-complete.txt') { throw "a cut install was not named: the updater believed a stamp with no sentinel" }
@@ -3156,7 +3177,7 @@ jobs:
           $lockPath = Join-Path $dir 'data\update.lock'
           $held = [System.IO.File]::Open($lockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
           try {
-            $out2 = & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $updater -AppDir $dir -Check -Force 2>&1 | Out-String
+            $out2 = & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $updater -AppDir $dir -Check -Force @feedArgs 2>&1 | Out-String
             $code2 = $LASTEXITCODE
             Write-Host $out2
             if ($code2 -ne 0) { throw "a second updater exited $code2 while the lock was held, expected 0" }
@@ -3168,9 +3189,10 @@ jobs:
           # or re-fetch it - the same shape as a setup quarantined or deleted between the hash check
           # and the launch. The old version must stay installed, the download must survive, the
           # reason must reach the state file, and the window the apply closed must come back.
-          $state = Get-Content $statePath -Raw | ConvertFrom-Json
-          $setup = [string]$state.setup
-          if (-not $setup -or -not (Test-Path $setup)) { throw "no downloaded setup to fail on" }
+          # The checks above rewrote the state file; the apply below is about the download the
+          # previous step made, so the state that describes it is put back first. Without this the
+          # apply was asked to fail on a download the state file no longer named.
+          $state0 | ConvertTo-Json -Depth 6 | Set-Content -Path $statePath -Encoding utf8NoBOM
           $bat = Join-Path $dir 'Continuum.bat'
           $session = Join-Path $dir 'data\session.json'
           Remove-Item $session -Force -ErrorAction SilentlyContinue
@@ -3185,7 +3207,7 @@ jobs:
           if ($before -eq 0) { throw "the app did not open, so a failed apply has nothing to reopen" }
           $hold = [System.IO.File]::Open($setup, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::None)
           try {
-            $out3 = & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $updater -AppDir $dir -Apply -Force -Timeout 60 2>&1 | Out-String
+            $out3 = & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $updater -AppDir $dir -Apply -Force -Timeout 60 @feedArgs 2>&1 | Out-String
             $code3 = $LASTEXITCODE
             Write-Host $out3
             if ($code3 -ne 2) { throw "the failed apply exited $code3, expected 2" }
