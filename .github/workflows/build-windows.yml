@@ -61,6 +61,20 @@ on:
         description: "Feed URL for the update proof (empty = this project's latest release)"
         type: string
         default: ""
+      toolchoice_model:
+        # Which pinned local model the tool-choice step asks. The tier a person installs is the
+        # tier whose behaviour is the product's behaviour, so this is an input rather than a
+        # constant: the 0.6B was the first answer and it echoed the prompt instead of calling.
+        description: "Local model for the tool-choice step: qwen3-0.6b-q4_k_m or qwen3-1.7b-q4_k_m"
+        type: string
+        default: "qwen3-0.6b-q4_k_m"
+      toolchoice_required:
+        # An experiment, not a gate. "required" forces a tool call, so it answers one question
+        # only: can this model emit a tool call at all? It says nothing about whether the model
+        # would choose one, which is what the auto run measures.
+        description: "Ask the tool-choice model with tool_choice required (can it call at all?)"
+        type: boolean
+        default: false
       chain:
         # The sentence Amr asked in: open the drawing and tell me what is in it. On by default,
         # because a build that cannot answer it has not proved the thing he asked for. The chat
@@ -4350,24 +4364,44 @@ jobs:
           $data   = Join-Path $env:RUNNER_TEMP 'choice-data'
           $models = Join-Path $data 'models'
           New-Item -ItemType Directory -Force -Path $models | Out-Null
-          $bytes = 396705472
-          $sha   = 'ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a'
-          $cached = 'C:\qwen0\Qwen3-0.6B-Q4_K_M.gguf'
-          $weights = Join-Path $models 'Qwen3-0.6B-Q4_K_M.gguf'
+          # Both pinned models, with the byte count and hash the manifest carries. The model
+          # under test is an input; a name that is not in this table stops the step rather than
+          # silently testing whichever weights happened to be on the runner.
+          $table = @{
+            'qwen3-0.6b-q4_k_m' = @{ bytes = 396705472
+              sha = 'ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a'
+              cached = 'C:\qwen0\Qwen3-0.6B-Q4_K_M.gguf'
+              file = 'Qwen3-0.6B-Q4_K_M.gguf'
+              url = 'https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf' }
+            'qwen3-1.7b-q4_k_m' = @{ bytes = 1107409472
+              sha = 'b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897'
+              cached = 'C:\qwen\Qwen3-1.7B-Q4_K_M.gguf'
+              file = 'Qwen3-1.7B-Q4_K_M.gguf'
+              url = 'https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf' }
+          }
+          $choice_model = "${{ inputs.toolchoice_model }}"
+          if (-not $table.ContainsKey($choice_model)) {
+            throw ("TOOLCHOICE FAILED at the model name: '$choice_model' is not one of " + ($table.Keys -join ', '))
+          }
+          $pick  = $table[$choice_model]
+          $bytes = $pick.bytes
+          $sha   = $pick.sha
+          $cached = $pick.cached
+          $weights = Join-Path $models $pick.file
           if (-not (Test-Path $cached) -or (Get-Item $cached).Length -ne $bytes) {
-            New-Item -ItemType Directory -Force -Path 'C:\qwen0' | Out-Null
-            curl.exe -sSL -o $cached 'https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf'
-            if ($LASTEXITCODE -ne 0) { throw 'the 0.6B weights could not be fetched for the tool-choice proof' }
+            New-Item -ItemType Directory -Force -Path (Split-Path $cached) | Out-Null
+            curl.exe -sSL -o $cached $pick.url
+            if ($LASTEXITCODE -ne 0) { throw "the weights for $choice_model could not be fetched for the tool-choice proof" }
           }
           $got = (Get-FileHash $cached -Algorithm SHA256).Hash.ToLower()
-          if ($got -ne $sha) { throw "the 0.6B weights hash to $got, and the manifest pins $sha" }
+          if ($got -ne $sha) { throw "the weights for $choice_model hash to $got, and the manifest pins $sha" }
           Copy-Item $cached $weights -Force
           $server = Join-Path $app 'llama\b13269\llama-server.exe'
           if (-not (Test-Path $server)) { throw 'TOOLCHOICE FAILED at the runtime link: the payload carries no llama-server.exe' }
           $env:CONTINUUM_DATA_DIR             = $data
           $env:CONTINUUM_LOCAL_MODELS_DIR     = $models
           $env:CONTINUUM_LOCAL_LLAMA_BINARY   = $server
-          $env:CONTINUUM_LOCAL_MODEL          = 'qwen3-0.6b-q4_k_m'
+          $env:CONTINUUM_LOCAL_MODEL          = $choice_model
           $env:CONTINUUM_LOCAL_ALLOW_DOWNLOAD = '0'
           $env:CONTINUUM_API_SESSION_PATH     = Join-Path $data 'session.json'
           $env:CONTINUUM_KEY_STORE_DIR        = Join-Path $data 'secrets'
@@ -4411,10 +4445,16 @@ jobs:
           $got = (Get-FileHash $drawing -Algorithm SHA256).Hash.ToLower()
           if ($got -ne $case.sha256) { throw "$($case.file) hashes to $got, and the manifest pins $($case.sha256)" }
           $py = Join-Path $app 'py\python.exe'
-          & $py .github/scripts/model_choice.py --base-url $local.base_url --model $local.model --tools $tools --drawing $drawing
+          $mode = if ("${{ inputs.toolchoice_required }}" -eq 'true') { 'required' } else { 'auto' }
+          Write-Host ("tool choice: model $choice_model, tool_choice $mode")
+          & $py .github/scripts/model_choice.py --base-url $local.base_url --model $local.model --tools $tools --drawing $drawing --tool-choice $mode
           $choice = $LASTEXITCODE
           if ($choice -ne 0) { throw "TOOLCHOICE FAILED for build $env:CONTINUUM_VERSION: the lines above are the model's own answers, and they are the finding." }
-          & $py .github/scripts/model_choice.py --base-url $local.base_url --model $local.model --tools $tools --drawing $drawing --selftest
+          # The selftest belongs to the auto run: with tool_choice required the plain prompt is
+          # supposed to call something, so it could not tell a broken checker from a working one.
+          if ($mode -eq 'auto') {
+            & $py .github/scripts/model_choice.py --base-url $local.base_url --model $local.model --tools $tools --drawing $drawing --selftest
+          }
           if ($LASTEXITCODE -ne 0) { throw 'TOOLCHOICE FAILED at the selftest: the check passed a prompt that cannot call the tool, so it cannot fail.' }
           # And the same model through the engine's own chat route, so the choice is proved on the
           # path the person uses and not only on the server underneath it.
