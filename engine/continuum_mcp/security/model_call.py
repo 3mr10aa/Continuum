@@ -27,6 +27,14 @@ def sampling_for(messages: list) -> dict:
     return dict(SAMPLING)
 
 
+# How many times one streamed request is attempted, and the wait between attempts. A
+# ConnectError from a hosted provider is intermittent - he reported it from a real chat,
+# right after a message that had gone through - and a person should not have to press
+# anything for it. Short waits: this is a transient socket failure, not a rate limit.
+STREAM_ATTEMPTS = 3
+STREAM_RETRY_BACKOFF = (0.4, 0.9)
+
+
 class ModelCallError(RuntimeError):
     """A call that did not come back answered. Carries the status so a caller can record it."""
 
@@ -250,78 +258,94 @@ class ModelCaller:
             # that would refuse the field is left exactly as it was until one is measured
             # refusing it.
             payload["stream_options"] = {"include_usage": True}
-        try:
-            with httpx.Client(timeout=self.timeout) as client:
-                with client.stream("POST", url, headers=headers, json=payload) as response:
-                    status = response.status_code
-                    if status >= 400:
-                        self.runlog.append({"event": "model_call", "answered": False,
-                                            "provider": provider, "model": model,
-                                            "purpose": purpose, "status": status,
-                                            "error": f"HTTP {status}", "reply_chars": 0})
-                        raise ModelCallError(f"{provider}/{model} failed: HTTP {status}",
-                                             status=status, provider=provider, model=model)
-                    ctype = (response.headers.get("content-type") or "").lower()
-                    if "event-stream" not in ctype:
-                        # A provider that answers with one JSON body does not stream. Read it as a
-                        # normal completion rather than finding no deltas and calling it empty.
-                        body = json.loads(response.read() or b"{}")
-                        try:
-                            text_value = body["choices"][0]["message"]["content"] or ""
-                        except Exception:
-                            text_value = ""
-                        choices = body.get("choices") if isinstance(body, dict) else None
-                        outcome = {"provider": provider, "model": model, "latency_ms": None,
-                                   "usage": (body or {}).get("usage") or {}, "text": text_value,
-                                   "status": status,
-                                   "choices": len(choices) if isinstance(choices, list) else 0,
-                                   "tool_calls": (choices[0]["message"].get("tool_calls") if choices else []) or [],
-                                   "finish_reason": (choices[0].get("finish_reason") if choices else "") or ""}
-                        outcome["latency_ms"] = round((time.time() - started) * 1000)
-                        outcome["answered"] = answered_call(outcome)
-                        self.runlog.append({"event": "model_call", "answered": outcome["answered"],
-                                            "provider": provider, "model": model, "purpose": purpose,
-                                            "status": status, "latency_ms": outcome["latency_ms"],
-                                            "reply_chars": len(outcome["text"]), "error": None})
-                        yield ("finish", outcome)
-                        return
-                    for line in response.iter_lines():
-                        if not line:
-                            continue
-                        line = line.strip()
-                        if line.startswith("data:"):
-                            line = line[5:].strip()
-                        else:
-                            continue
-                        if line == "[DONE]":
-                            break
-                        try:
-                            obj = json.loads(line)
-                        except ValueError:
-                            continue
-                        if obj.get("usage"):
-                            usage = obj["usage"]
-                        choices = obj.get("choices") or []
-                        if not choices:
-                            continue
-                        choice = choices[0] or {}
-                        delta = choice.get("delta") or {}
-                        piece = delta.get("content")
-                        if isinstance(piece, str) and piece:
-                            pieces.append(piece)
-                            yield ("delta", piece)
-                        if delta.get("tool_calls"):
-                            _absorb_tool_deltas(tool_calls, delta["tool_calls"])
-                        if choice.get("finish_reason"):
-                            finish_reason = choice["finish_reason"]
-        except ModelCallError:
-            raise
-        except Exception as exc:
-            self.runlog.append({"event": "model_call", "answered": False, "provider": provider,
-                                "model": model, "purpose": purpose, "status": status,
-                                "error": type(exc).__name__, "reply_chars": 0})
-            raise ModelCallError(f"{provider}/{model} stream failed: {type(exc).__name__}",
-                                 status=status, provider=provider, model=model) from exc
+        for attempt in range(1, STREAM_ATTEMPTS + 1):
+            try:
+                with httpx.Client(timeout=self.timeout) as client:
+                    with client.stream("POST", url, headers=headers, json=payload) as response:
+                        status = response.status_code
+                        if status >= 400:
+                            self.runlog.append({"event": "model_call", "answered": False,
+                                                "provider": provider, "model": model,
+                                                "purpose": purpose, "status": status,
+                                                "error": f"HTTP {status}", "reply_chars": 0})
+                            raise ModelCallError(f"{provider}/{model} failed: HTTP {status}",
+                                                 status=status, provider=provider, model=model)
+                        ctype = (response.headers.get("content-type") or "").lower()
+                        if "event-stream" not in ctype:
+                            # A provider that answers with one JSON body does not stream. Read it as a
+                            # normal completion rather than finding no deltas and calling it empty.
+                            body = json.loads(response.read() or b"{}")
+                            try:
+                                text_value = body["choices"][0]["message"]["content"] or ""
+                            except Exception:
+                                text_value = ""
+                            choices = body.get("choices") if isinstance(body, dict) else None
+                            outcome = {"provider": provider, "model": model, "latency_ms": None,
+                                       "usage": (body or {}).get("usage") or {}, "text": text_value,
+                                       "status": status,
+                                       "choices": len(choices) if isinstance(choices, list) else 0,
+                                       "tool_calls": (choices[0]["message"].get("tool_calls") if choices else []) or [],
+                                       "finish_reason": (choices[0].get("finish_reason") if choices else "") or ""}
+                            outcome["latency_ms"] = round((time.time() - started) * 1000)
+                            outcome["answered"] = answered_call(outcome)
+                            self.runlog.append({"event": "model_call", "answered": outcome["answered"],
+                                                "provider": provider, "model": model, "purpose": purpose,
+                                                "status": status, "latency_ms": outcome["latency_ms"],
+                                                "reply_chars": len(outcome["text"]), "error": None,
+                                            "attempts": attempt})
+                            yield ("finish", outcome)
+                            return
+                        for line in response.iter_lines():
+                            if not line:
+                                continue
+                            line = line.strip()
+                            if line.startswith("data:"):
+                                line = line[5:].strip()
+                            else:
+                                continue
+                            if line == "[DONE]":
+                                break
+                            try:
+                                obj = json.loads(line)
+                            except ValueError:
+                                continue
+                            if obj.get("usage"):
+                                usage = obj["usage"]
+                            choices = obj.get("choices") or []
+                            if not choices:
+                                continue
+                            choice = choices[0] or {}
+                            delta = choice.get("delta") or {}
+                            piece = delta.get("content")
+                            if isinstance(piece, str) and piece:
+                                pieces.append(piece)
+                                yield ("delta", piece)
+                            if delta.get("tool_calls"):
+                                _absorb_tool_deltas(tool_calls, delta["tool_calls"])
+                            if choice.get("finish_reason"):
+                                finish_reason = choice["finish_reason"]
+            except ModelCallError:
+                raise
+            except Exception as exc:
+                # The failure he hit in a real chat: an intermittent ConnectError, right after
+                # a message that had gone through. Nothing has reached the screen yet - no
+                # delta has been yielded - so the same request can be made again without the
+                # person seeing a doubled answer. Once a piece has gone out, a retry would
+                # print the reply twice, so from that point the error is the honest answer.
+                retryable = not pieces and attempt < STREAM_ATTEMPTS
+                self.runlog.append({"event": "model_call_retry" if retryable else "model_call",
+                                    "answered": False, "provider": provider, "model": model,
+                                    "purpose": purpose, "status": status, "attempt": attempt,
+                                    "of": STREAM_ATTEMPTS, "error": type(exc).__name__,
+                                    "reply_chars": 0})
+                if not retryable:
+                    raise ModelCallError(f"{provider}/{model} stream failed: {type(exc).__name__}",
+                                         status=status, provider=provider, model=model) from exc
+                time.sleep(STREAM_RETRY_BACKOFF[min(attempt, len(STREAM_RETRY_BACKOFF)) - 1])
+                # A fresh attempt carries nothing over from the one that failed.
+                status, pieces, finish_reason, usage, tool_calls = None, [], "", {}, []
+            else:
+                break
         text = "".join(pieces)
         latency_ms = round((time.time() - started) * 1000)
         assembled = _assemble_tool_calls(tool_calls)
@@ -339,5 +363,8 @@ class ModelCaller:
                             "reply_chars": len(text), "finish_reason": finish_reason,
                             "prompt_tokens": usage.get("prompt_tokens"),
                             "completion_tokens": usage.get("completion_tokens"),
-                            "total_tokens": usage.get("total_tokens"), "error": None})
+                            "total_tokens": usage.get("total_tokens"), "error": None,
+                            # One row says it, so a person reading the log can tell a call
+                            # that recovered from a clean one without reading two lines.
+                            "attempts": attempt, "recovered": attempt > 1})
         yield ("finish", outcome)
