@@ -400,22 +400,58 @@ class LocalRuntime:
         return any(resolved == root or root in resolved.parents for root in roots)
 
     def _sweep(self, target: Path, roots) -> tuple:
-        """Unlink one file or one tree, and count only the bytes that really left the disk."""
+        """Unlink one file or one tree, and count only the bytes that really left the disk.
+
+        Two rules this exists for. A symlink is unlinked as a link and counts as nothing:
+        `stat` follows it, so counting with `stat` would report the target's size while the
+        target stayed on disk - a number that lies about space that never came back. And a
+        directory is checked against the roots *before* it is walked, because on Windows a
+        junction is a directory that is not a symlink: walking first would enumerate
+        whatever it points at, refuse every path inside it, and put the lot in the answer.
+        """
         target = Path(target)
         if not target.exists() and not target.is_symlink():
             return 0, []
         if not self._inside(target, roots):
             return 0, [str(target)]
         freed, refused = 0, []
-        if target.is_dir() and not target.is_symlink():
-            for path in sorted(target.rglob("*")):
+        if target.is_symlink():
+            try:
+                target.unlink()
+            except OSError as exc:
+                refused.append(f"{target}: {exc}")
+            return freed, refused
+        if not target.is_dir():
+            try:
+                size = target.lstat().st_size
+                target.unlink()
+                freed += size
+            except OSError as exc:
+                refused.append(f"{target}: {exc}")
+            return freed, refused
+        dirs = []
+        stack = [target]
+        while stack:
+            current = stack.pop()
+            if not self._inside(current, roots):
+                # Never walked: a junction to a profile would otherwise be enumerated whole.
+                refused.append(str(current))
+                continue
+            dirs.append(current)
+            try:
+                entries = sorted(current.iterdir())
+            except OSError as exc:
+                refused.append(f"{current}: {exc}")
+                continue
+            for path in entries:
                 if path.is_symlink():
-                    # The link only: a link inside the tree may point anywhere, and unlinking
-                    # it removes the link, never what it points at.
                     try:
                         path.unlink()
                     except OSError as exc:
                         refused.append(f"{path}: {exc}")
+                    continue
+                if path.is_dir():
+                    stack.append(path)
                     continue
                 if not path.is_file():
                     continue
@@ -423,27 +459,16 @@ class LocalRuntime:
                     refused.append(str(path))
                     continue
                 try:
-                    size = path.stat().st_size
+                    size = path.lstat().st_size
                     path.unlink()
                     freed += size
                 except OSError as exc:
                     refused.append(f"{path}: {exc}")
-            for path in sorted((p for p in target.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
-                try:
-                    path.rmdir()
-                except OSError:
-                    pass
+        for path in sorted(dirs, key=lambda p: len(p.parts), reverse=True):
             try:
-                target.rmdir()
+                path.rmdir()
             except OSError:
                 pass
-        else:
-            try:
-                size = target.stat().st_size
-                target.unlink()
-                freed += size
-            except OSError as exc:
-                refused.append(f"{target}: {exc}")
         return freed, refused
 
     def delete(self) -> dict:

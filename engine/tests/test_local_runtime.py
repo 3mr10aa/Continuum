@@ -723,6 +723,64 @@ class DeleteTests(unittest.TestCase):
         self.assertEqual(len(refused), 1)
         self.assertTrue(outside.exists())
 
+    def test_a_symlinked_file_counts_as_nothing_and_the_target_survives(self):
+        """The number on the screen is the point of the feature, so a link may not report
+        its target's size: stat follows the link and unlink removes only the link."""
+        runtime = self._runtime()
+        runtime.weights_path.parent.mkdir(parents=True, exist_ok=True)
+        target = self.root / "outside-the-store.bin"
+        target.write_bytes(b"x" * 1000)
+        link = runtime.weights_path
+        link.symlink_to(target)
+        freed, refused = runtime._sweep(link, runtime._owned_roots())
+        self.assertEqual(freed, 0)
+        self.assertFalse(link.exists() and not link.is_symlink())
+        self.assertTrue(target.exists(), "the file the link pointed at was deleted")
+        self.assertEqual(target.stat().st_size, 1000)
+
+    def test_a_symlinked_directory_outside_the_roots_is_unlinked_never_walked(self):
+        runtime = self._runtime()
+        outside_dir = self.root / "somebody-elses-folder"
+        outside_dir.mkdir()
+        (outside_dir / "their-file").write_bytes(b"keep me too")
+        link = runtime.llama_dir
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(outside_dir, target_is_directory=True)
+        freed, refused = runtime._sweep(link, runtime._owned_roots())
+        self.assertEqual(freed, 0)
+        self.assertTrue((outside_dir / "their-file").exists())
+
+    def test_a_directory_link_inside_the_runtime_folder_is_skipped_not_walked(self):
+        runtime = self._runtime()
+        runtime.runtime_dir.mkdir(parents=True, exist_ok=True)
+        outside_dir = self.root / "elsewhere"
+        outside_dir.mkdir()
+        for i in range(20):
+            (outside_dir / f"f{i}").write_bytes(b"y" * 10)
+        (runtime.runtime_dir / "junction-like").symlink_to(outside_dir, target_is_directory=True)
+        freed, refused = runtime._sweep(runtime.runtime_dir, runtime._owned_roots())
+        self.assertTrue(all(str(outside_dir) not in r for r in refused),
+                        "the link was walked instead of skipped")
+        self.assertEqual(len(list(outside_dir.glob("f*"))), 20)
+
+    def test_a_weights_path_through_a_symlinked_parent_is_judged_where_it_resolves(self):
+        """The rule is resolved containment, not the shape of the path that got there.
+
+        A store whose own root is a link resolves into the folder it points at, and that
+        folder is then the store: deleting there removes what the store holds, which is the
+        file the person asked to delete. What must never happen is a path that resolves
+        outside every root, and that is what the other three cases hold.
+        """
+        runtime = self._runtime()
+        real = self.root / "store-elsewhere"
+        real.mkdir()
+        (real / runtime.weights_path.name).write_bytes(b"z" * 512)
+        runtime.models_dir.symlink_to(real, target_is_directory=True)
+        freed, refused = runtime._sweep(runtime.weights_path, runtime._owned_roots())
+        self.assertEqual(freed, 512)
+        self.assertEqual(refused, [])
+        self.assertFalse((real / runtime.weights_path.name).exists())
+
     def test_a_cancel_also_removes_the_llama_archives_own_partial(self):
         runtime = self._runtime()
         runtime.runtime_dir.mkdir(parents=True, exist_ok=True)
