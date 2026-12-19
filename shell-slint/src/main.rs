@@ -3448,9 +3448,12 @@ slint::slint! {
             }
             Text {
                 x: root.col-x; y: 42px; width: root.col-w;
+                // The reassurance only. What a card on his own screen does is not the app's to
+                // tell him; that the key is stored in the engine and never comes back is a fact
+                // he cannot see for himself, and it is why a write-only field is safe to use.
                 text: root.lang == "en"
-                    ? "Press a provider to put a key in it. The key is stored in the engine and never comes back to this screen."
-                    : "دوس على المزوّد عشان تحط مفتاحه. المفتاح بيتخزن في المحرّك ومش بيرجع للشاشة تاني.";
+                    ? "The key is stored in the engine and never comes back to this screen."
+                    : "المفتاح بيتخزن في المحرّك ومش بيرجع للشاشة تاني.";
                 color: root.dim; font-size: 11px;
                 horizontal-alignment: root.is-rtl ? right : left;
             }
@@ -3671,7 +3674,7 @@ slint::slint! {
                     // The card's height is the window's (below), so its y is measured from that
                     // same height: with a y worked out for a 420 card, the bottom of the card sat
                     // off the window and the list ended at an edge with no border under it.
-                    x: (parent.width - 560px) / 2; y: 20px;
+                    x: (parent.width - 560px) / 2; y: (parent.height - self.height) / 2;
                     // 460 elided long model ids at the same point, so two different models read
                     // as one row twice. The card is wide enough for the ids a provider actually
                     // uses.
@@ -3688,9 +3691,12 @@ slint::slint! {
                     property <length> y-master: y-search + 34px;
                     property <length> y-bands: y-master + 24px;
                     property <length> y-list: y-bands + 26px;
-                    // The window's own height, not a number chosen for a screenshot: a list
-                    // that clips is a list where a person cannot see what he is choosing.
-                    height: parent.height - 40px;
+                    // As tall as its content needs, with a floor so a short list is still a
+                    // card, and the window as its ceiling - past that the list scrolls inside,
+                    // which is what keeps a long list from clipping without an empty panel
+                    // under six models.
+                    property <length> list-need: max(60px, (root.key-models.length * 28) * 1px + 8px);
+                    height: min(max(y-list + list-need + 26px, 300px), parent.height - 40px);
                     border-radius: 14px;
                     background: #0e131b;
                     border-width: 1px; border-color: hairline-strong;
