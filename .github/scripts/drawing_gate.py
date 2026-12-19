@@ -151,6 +151,13 @@ def sources_note(counts):
     return "; ".join(rows) if rows else "the ledger carries no source at all"
 
 
+def placements_note(document):
+    rows = []
+    for row in document.get("placements") or []:
+        rows.append(f"source {row.get('source_id')}: {row.get('state')} ({row.get('reason') or 'no reason given'})")
+    return "; ".join(rows) if rows else "the document carries no placement"
+
+
 def blocks_only_note(payload, drawing):
     """Why a DWG drew nothing, when the reason is that its content sits inside blocks."""
     if not str(drawing).lower().endswith(".dwg"):
@@ -180,8 +187,14 @@ def tool_route(payload, drawing, workdir):
     root = tempfile.mkdtemp(dir=workdir, prefix="tool-")
     copied = os.path.join(root, os.path.basename(drawing))
     shutil.copyfile(drawing, copied)
+    # A DWG converted to DXF declares no unit, and the builder does not place a drawing whose
+    # unit is neither declared nor established by a rule - it says so and builds nothing. That
+    # is the app being honest, not the reader failing: the rule below is the same statement a
+    # person makes on the Core page when the drawing carries no unit of its own.
     project = {"name": "gate", "levels": [{"id": "L00", "name": "L00", "elevation": 0, "height": 3200}],
-               "drawings": [{"file": os.path.basename(copied), "id": "gate", "discipline": "arch", "level": "L00"}]}
+               "drawings": [{"file": os.path.basename(copied), "id": "gate", "discipline": "arch",
+                             "level": "L00"}],
+               "unit_rules": {"gate": "mm"}}
     project_path = os.path.join(root, "project.json")
     with open(project_path, "w", encoding="utf-8") as handle:
         json.dump(project, handle)
@@ -207,6 +220,7 @@ def tool_route(payload, drawing, workdir):
         return None, "refused the file - " + "; ".join(refused), False
     if counts.get("elements", 0) <= 0 and len(elements) <= 0:
         return None, (f"decoded nothing: no elements and no objects ({sources_note(counts)}; "
+                      f"placement: {placements_note(document)}; "
                       f"the builder returned {built.get('elements')} elements, {built.get('objects')} "
                       f"objects, unrecognized layers {built.get('unrecognized_layers')}, notes "
                       f"{built.get('notes')}; "
