@@ -2096,16 +2096,18 @@ slint::slint! {
         // engine rows under it, a second press closes it, and a press anywhere else closes it.
         // No scrim, no second window, and the transcript is untouched.
         if root.screen == 0 && !root.menu-open : Rectangle {
-            // Three graduated rules, not an icon in a corner: 300px, then 72%, then 48% of it.
-            // The width is the point - at 104px the three read as a glyph rather than a system.
-            x: root.col-x + 8px; y: 16px; width: 316px; height: 26px;
-            border-radius: 7px;
+            // Three graduated rules, small and exact: 96px, then 72%, then 48% of it, 2px thick
+            // and 6px apart. They were 300/216/144 and read as a banner; his word was that they
+            // were far too big and that they should be شيك - light and precise, not ornate.
+            // Left-aligned on the pill's own margin so the cluster reads as one small mark.
+            x: root.col-x + 8px; y: 20px; width: 104px; height: 18px;
+            border-radius: 5px;
             background: strip-area.has-hover ? fill-hover : transparent;
             // Measured from the left whatever the language is: the rules are a mark, not text,
             // so they do not mirror with the layout.
-            Rectangle { x: 0px; y: 5px; width: 300px; height: 2px; border-radius: 1px; background: root.dim; opacity: 0.7; }
-            Rectangle { x: 0px; y: 12px; width: 216px; height: 2px; border-radius: 1px; background: root.dim; opacity: 0.55; }
-            Rectangle { x: 0px; y: 19px; width: 144px; height: 2px; border-radius: 1px; background: root.dim; opacity: 0.4; }
+            Rectangle { x: 0px; y: 0px; width: 96px; height: 2px; border-radius: 1px; background: root.dim; opacity: 0.75; }
+            Rectangle { x: 0px; y: 8px; width: 69px; height: 2px; border-radius: 1px; background: root.dim; opacity: 0.55; }
+            Rectangle { x: 0px; y: 16px; width: 46px; height: 2px; border-radius: 1px; background: root.dim; opacity: 0.4; }
             strip-area := TouchArea {
                 clicked => {
                     root.chat-log-open = !root.chat-log-open;
@@ -2122,11 +2124,12 @@ slint::slint! {
             // rows sit above it and keep their presses.
             TouchArea { clicked => { root.chat-log-open = false; } }
             Rectangle {
-                x: root.col-x + 8px; y: 56px; width: 520px;
-                // Three rows of 32 and the panel's own 8px of padding, top and bottom: a height
-                // worked out for 12px of padding put the third row outside the card.
-                height: 16px + min(3, root.logs.length) * 34px;
-                border-radius: 12px;
+                // A small popover, not a wide card: 300px, rows of 22 and a step down in type,
+                // because the whole cluster - rules and panel - is one element and he judged it
+                // unreasonably big in a 1600px window.
+                x: root.col-x + 8px; y: 44px; width: 300px;
+                height: 10px + min(3, root.logs.length) * 22px;
+                border-radius: 10px;
                 background: sheet;
                 border-width: 1px; border-color: hairline-strong;
                 // The last three rows, placed by their own index rather than by a layout: a
@@ -2135,15 +2138,15 @@ slint::slint! {
                 // layout engine that is not doing the arithmetic the way this file assumes.
                 for row[i] in root.logs : Rectangle {
                     visible: i >= root.logs.length - 3;
-                    x: 10px;
-                    y: 8px + (i - (root.logs.length - 3)) * 34px;
-                    width: parent.width - 20px;
-                    height: 30px;
+                    x: 7px;
+                    y: 5px + (i - (root.logs.length - 3)) * 22px;
+                    width: parent.width - 14px;
+                    height: 22px;
                     background: transparent;
                     Text {
-                        x: 0; y: 0; width: parent.width; height: 30px;
+                        x: 0; y: 0; width: parent.width; height: 22px;
                         text: row.event + "  " + row.detail;
-                        color: root.dim; font-size: 10.5px;
+                        color: root.dim; font-size: 9.5px;
                         font-family: "DejaVu Sans Mono";
                         horizontal-alignment: left; vertical-alignment: center;
                         overflow: elide;
