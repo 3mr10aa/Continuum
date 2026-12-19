@@ -3850,7 +3850,11 @@ jobs:
           $now = $installed
           while ((Get-Date) -lt $deadline) {
             Start-Sleep -Seconds 10
-            $now = (Get-Content (Join-Path $dir 'version.txt') -Raw).Trim()
+            # version.txt is gone for a moment while the installer replaces the files, and a
+            # missing file here is the install in progress rather than a failure: the first run of
+            # this loop died two seconds in, on exactly that, with the install already underway.
+            $now = $installed
+            try { $now = (Get-Content (Join-Path $dir 'version.txt') -Raw -ErrorAction Stop).Trim() } catch { }
             if ($now -eq $env:CONTINUUM_VERSION) { break }
             $check = Get-Content (Join-Path $dir 'data\update-check.log') -Raw -ErrorAction SilentlyContinue
             $apply = Get-Content (Join-Path $dir 'data\update-apply.log') -Raw -ErrorAction SilentlyContinue
@@ -3872,6 +3876,10 @@ jobs:
           }
           if (-not $up) { throw "the stock upgrade installed $env:CONTINUUM_VERSION but no window came back" }
           Write-Host "stock upgrade: the build on his machine installed this one by itself and the window came back"
+          # And the app's own record of what it did, so "it upgraded itself" is not taken on the
+          # strength of a version number: the download, the verify and the apply are its lines.
+          Write-Host "stock upgrade: the app's own update log, last 15 lines"
+          Get-Content (Join-Path $dir 'data\update.log') -ErrorAction SilentlyContinue | Select-Object -Last 15 | ForEach-Object { Write-Host "  $_" }
           "stock upgrade: $prevVersion -> $env:CONTINUUM_VERSION by itself, with its own updater and no state file planted, window back up" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir, 'OrdinalIgnoreCase') } | Stop-Process -Force -ErrorAction SilentlyContinue
           # The stock launcher's own exit code is not this step's verdict; the assertions above are.
