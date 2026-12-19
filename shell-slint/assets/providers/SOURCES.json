@@ -4,15 +4,15 @@
  "rights": "These are the providers' own marks. They are trademarks of their owners, not licensed assets, and no licence is claimed for them.",
  "rendered_by": "each SVG is rasterised to a 64px PNG with the fill forced to white so it reads on this page; the SVG is kept beside it for provenance",
  "counts": {
-  "drawn": 391,
+  "drawn": 327,
   "no_mark": 22,
-  "letter_mark": 48
+  "letter_mark": 116
  },
  "marks": {
   "302ai": {
    "provider": "302ai",
    "display_name": "302.AI",
-   "ok": true,
+   "ok": false,
    "asset": "providers/302ai.png",
    "svg": "providers/svg/302ai.svg",
    "source": "models.dev",
@@ -20,7 +20,7 @@
    "png_sha256": "282b85a89af8b96bd963fa07bb41beec5e3057b206e8c4e17edffdeafb229910",
    "ink": 0.782,
    "stored_bytes": 4243,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -31,7 +31,8 @@
     159,
     159
    ],
-   "ink_contrast_on_plate": 7.2
+   "ink_contrast_on_plate": 7.2,
+   "why": "ink does not read on the one chip, so the provider keeps its letter tile"
   },
   "abacus": {
    "provider": "abacus",
@@ -44,7 +45,7 @@
    "png_sha256": "f6e04836074d2f4d6f19d49f739d126a4c2f3b3360ce43efb2291b82a9aae4f7",
    "ink": 0.258,
    "stored_bytes": 2347,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -68,7 +69,7 @@
    "png_sha256": "e9f8711b941f85123b28f5cefa174c2a9b6699ba5b41fd28b25542d4dce61970",
    "ink": 0.194,
    "stored_bytes": 846,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -92,7 +93,7 @@
    "png_sha256": "c1bd6b76c621bbb3fc6439443227cc58fa036ba337614a2c756b9b11963f1728",
    "ink": 0.172,
    "stored_bytes": 1391,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -116,7 +117,7 @@
    "png_sha256": "3e4e7c9a5b6b21bc99d45999532f722da9ab896826cd187a94d126bf2edacc32",
    "ink": 0.467,
    "stored_bytes": 2937,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -140,7 +141,7 @@
    "png_sha256": "73977a0037e5752fd7caafb5ff474f40fb15742c4aff7dc44755842d5a20f578",
    "ink": 0.449,
    "stored_bytes": 3220,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -164,7 +165,7 @@
    "png_sha256": "f5341228adb612a2cf447ccb1ea8fc0e3b896c593f08b38cdb56606eef8f08c9",
    "ink": 0.316,
    "stored_bytes": 1980,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -188,7 +189,7 @@
    "png_sha256": "fd7c00f2f7276260cd92715b724b7a4f5878a254bf68f2ac2c6e1412d768dd54",
    "ink": 0.871,
    "stored_bytes": 1556,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -212,7 +213,7 @@
    "png_sha256": "04402e1d173848272aacecb1aa8faba8354ac1a4da1779197894dc34ac78e2cf",
    "ink": 0.262,
    "stored_bytes": 726,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -236,7 +237,7 @@
    "png_sha256": "eae7cc6268178cf536c5068592a7c350093561068913218d9c32b06a8a021cff",
    "ink": 0.598,
    "stored_bytes": 1540,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -260,7 +261,7 @@
    "png_sha256": "d752845f4877d0a9a7188645f9f1dd0e414012815505c5789c44fe24efd9880a",
    "ink": 0.479,
    "stored_bytes": 2413,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -284,7 +285,7 @@
    "png_sha256": "d1cee64e74f39a339cc2b7cb713a9ac034d2044305c59e3b2610722033ecf1d0",
    "ink": 0.628,
    "stored_bytes": 1112,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -308,7 +309,7 @@
    "png_sha256": "c7c8fbaff1fcc9f89a35ee2abd632c5bbb1571950e8b30e6245a9dc332c69c35",
    "ink": 0.193,
    "stored_bytes": 1761,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -332,7 +333,7 @@
    "png_sha256": "81cea8dcc66a9eff5b54342f39fe861daf105f2d5e50f69db1ab9238df64552b",
    "ink": 0.714,
    "stored_bytes": 2619,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -356,7 +357,7 @@
    "png_sha256": "81cea8dcc66a9eff5b54342f39fe861daf105f2d5e50f69db1ab9238df64552b",
    "ink": 0.714,
    "stored_bytes": 2619,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -380,7 +381,7 @@
    "png_sha256": "e2c11f119db6c66dee28e0bda6f2bc6c1a84e8489c3bcb427f31cfb8b978b0e0",
    "ink": 0.218,
    "stored_bytes": 1560,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -404,7 +405,7 @@
    "png_sha256": "a86a4f4e039d1ab26b1807f687124fd50566096a84981da4a0f58b219588f792",
    "ink": 0.609,
    "stored_bytes": 8209,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -428,7 +429,7 @@
    "png_sha256": "c5ed4710e13c3f709724d36323644b74ce7bf89bc4ebf56e75a7d1351d5a41aa",
    "ink": 0.379,
    "stored_bytes": 2636,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -452,7 +453,7 @@
    "png_sha256": "c746bba9e87b0953de1c89e00f4b7c687dd9e041b13a7e48571bc2ee2f0a5859",
    "ink": 0.135,
    "stored_bytes": 965,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -476,7 +477,7 @@
    "png_sha256": "280064111fa4f603f095219235f1a4d7e519b2eec239e088fdbaefc503f0b1ed",
    "ink": 0.124,
    "stored_bytes": 678,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -500,7 +501,7 @@
    "png_sha256": "0bb06a9911dacee18ce2d4baa106df3eb8307e2c5f818930093a1523bb0aad4e",
    "ink": 0.491,
    "stored_bytes": 1523,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -524,7 +525,7 @@
    "png_sha256": "ab79f63430587e94cb9e53bf72745011c94509a8b0898507d8b1a32bb3859c4d",
    "ink": 0.19,
    "stored_bytes": 1896,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -537,30 +538,6 @@
    ],
    "ink_contrast_on_plate": 4.08
   },
-  "amazon-bedrock": {
-   "provider": "amazon-bedrock",
-   "display_name": "Amazon Bedrock",
-   "ok": true,
-   "asset": "providers/amazon-bedrock.png",
-   "svg": "providers/svg/amazon-bedrock.svg",
-   "source": "models.dev",
-   "svg_sha256": "a149a5678ce2b5d821759aabca7b815867027a8231a76723b3673580e8177a60",
-   "png_sha256": "7f92733a3848e3eeecfdd0d22ff35460d38cefb718a5ca3016fd635414dd4828",
-   "ink": 0.543,
-   "stored_bytes": 6016,
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    26,
-    40,
-    69
-   ],
-   "ink_contrast_on_plate": 13.2
-  },
   "amazon_nova": {
    "provider": "amazon_nova",
    "display_name": "amazon_nova",
@@ -572,7 +549,7 @@
    "png_sha256": "3136453294b7c8bed0c550a9a554e3e5724245a272ba42c47fc73e2ef4074014",
    "ink": 0.41,
    "stored_bytes": 3345,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -596,7 +573,7 @@
    "png_sha256": "b78d2acf2ab2e4c83b837f6e1235322995b3f7dac81d52f915483e7c4cbc1dd1",
    "ink": 0.614,
    "stored_bytes": 4288,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -620,7 +597,7 @@
    "png_sha256": "31aa55a526fd97d9342699a858367b4cc6baeae94cb513157f808fdcc0d96d06",
    "ink": 0.207,
    "stored_bytes": 1546,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -644,7 +621,7 @@
    "png_sha256": "31aa55a526fd97d9342699a858367b4cc6baeae94cb513157f808fdcc0d96d06",
    "ink": 0.207,
    "stored_bytes": 1546,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -668,7 +645,7 @@
    "png_sha256": "208f84282d3563c6a7b25bb8f0cb54426f10eb39de7a01bf705856931b5aacf7",
    "ink": 0.144,
    "stored_bytes": 1723,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -692,7 +669,7 @@
    "png_sha256": "31f803be7dba3a041241273ab03f104f9e57419a89c6d7b135a9883f3586d221",
    "ink": 0.284,
    "stored_bytes": 2127,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -716,7 +693,7 @@
    "png_sha256": "ccd4681e63eea0c81f860262e39fbb6388fc951309568c2f5dcc534b186b9601",
    "ink": 0.363,
    "stored_bytes": 2263,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -729,30 +706,6 @@
    ],
    "ink_contrast_on_plate": 8.89
   },
-  "anyscale": {
-   "provider": "anyscale",
-   "display_name": "anyscale",
-   "ok": true,
-   "asset": "providers/anyscale.png",
-   "svg": "providers/svg/anyscale.svg",
-   "source": "models.dev",
-   "svg_sha256": "c0d5ba61c5248bee216d12dbbecbfdb9e8ac5a8e4718d4345794d61ae5929917",
-   "png_sha256": "7b32b594ea3493165324ada46389e01f5f863f3fd8d04da8b176dbe44f6bd68a",
-   "ink": 0.543,
-   "stored_bytes": 4438,
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    0,
-    54,
-    136
-   ],
-   "ink_contrast_on_plate": 10.04
-  },
   "apiko": {
    "provider": "apiko",
    "display_name": "APIKO",
@@ -764,7 +717,7 @@
    "png_sha256": "bfd976214b1ae87348584b9ae89cbadafc84eb3325a32d2e462fa10d8cf0b5c4",
    "ink": 0.122,
    "stored_bytes": 920,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -788,7 +741,7 @@
    "png_sha256": "78abc48fdc401d820277741fbc28280b1c0335a7163ce29aa674edc43f54f05e",
    "ink": 0.343,
    "stored_bytes": 2915,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -801,54 +754,6 @@
    ],
    "ink_contrast_on_plate": 5.67
   },
-  "assemblyai": {
-   "provider": "assemblyai",
-   "display_name": "assemblyai",
-   "ok": true,
-   "asset": "providers/assemblyai.png",
-   "svg": "providers/svg/assemblyai.svg",
-   "source": "models.dev",
-   "svg_sha256": "77b042c7432be780de00d431e27e1226f08bcc772663bd187fd05783c39fee22",
-   "png_sha256": "0e0b0e96c1f7aa21f981166cf696ff5881feb5b1a92706b2c3afa74e3c8aeb80",
-   "ink": 0.543,
-   "stored_bytes": 5025,
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    39,
-    56,
-    138
-   ],
-   "ink_contrast_on_plate": 9.37
-  },
-  "auriko": {
-   "provider": "auriko",
-   "display_name": "Auriko",
-   "ok": true,
-   "asset": "providers/auriko.png",
-   "svg": "providers/svg/auriko.svg",
-   "source": "models.dev",
-   "svg_sha256": "f2ec3b627b7566e33a2e8b859decedff17604a93e88da298045f09fce43e2a75",
-   "png_sha256": "c04e66818a0a517ced70173c5264522bda4b0d700cb78095c0449c02119e8190",
-   "ink": 0.148,
-   "stored_bytes": 1629,
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    66,
-    66,
-    66
-   ],
-   "ink_contrast_on_plate": 9.05
-  },
   "autarcho": {
    "provider": "autarcho",
    "display_name": "Autarcho",
@@ -860,7 +765,7 @@
    "png_sha256": "4a0b29f4c65f590bff4539cca74be30c002b2c6e60c870813d32edd4e2262fd9",
    "ink": 0.276,
    "stored_bytes": 2147,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -873,30 +778,6 @@
    ],
    "ink_contrast_on_plate": 6.61
   },
-  "aws_polly": {
-   "provider": "aws_polly",
-   "display_name": "aws_polly",
-   "ok": true,
-   "asset": "providers/aws_polly.png",
-   "svg": "providers/svg/aws_polly.svg",
-   "source": "models.dev",
-   "svg_sha256": "b23f044479fe5c80f7df0a9515f969e5ea710c5f40d26dffa08969a0151731f3",
-   "png_sha256": "834c5ada1c7c27f467957aa160d54c1c3c4542369076dc4d1997d538695ed0f1",
-   "ink": 0.457,
-   "stored_bytes": 3347,
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    86,
-    74,
-    57
-   ],
-   "ink_contrast_on_plate": 7.77
-  },
   "azure": {
    "provider": "azure",
    "display_name": "Azure",
@@ -908,7 +789,7 @@
    "png_sha256": "5b74a48729e57aa033117f97b1b71bc02316e7e0c957466d2058741896f549e3",
    "ink": 0.27,
    "stored_bytes": 1957,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -932,7 +813,7 @@
    "png_sha256": "a850df2706b710dc77526c70e320182d49c169430a98d7ce0c1d95d874b1d7f9",
    "ink": 0.266,
    "stored_bytes": 2417,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -956,7 +837,7 @@
    "png_sha256": "001d19b82797f5ae9f7bffdda97f09b07134e49ecc0ad506048899d0ca3af22a",
    "ink": 0.254,
    "stored_bytes": 1437,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -969,30 +850,6 @@
    ],
    "ink_contrast_on_plate": 6.37
   },
-  "bedrock": {
-   "provider": "bedrock",
-   "display_name": "bedrock",
-   "ok": true,
-   "asset": "providers/bedrock.png",
-   "svg": "providers/svg/bedrock.svg",
-   "source": "models.dev",
-   "svg_sha256": "a149a5678ce2b5d821759aabca7b815867027a8231a76723b3673580e8177a60",
-   "png_sha256": "7f92733a3848e3eeecfdd0d22ff35460d38cefb718a5ca3016fd635414dd4828",
-   "ink": 0.543,
-   "stored_bytes": 6016,
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    26,
-    40,
-    69
-   ],
-   "ink_contrast_on_plate": 13.2
-  },
   "berget": {
    "provider": "berget",
    "display_name": "Berget.AI",
@@ -1004,7 +861,7 @@
    "png_sha256": "d07b9c10c652a5690366cb4481e9505b11a412233992844eedb98c51fcadefd2",
    "ink": 0.275,
    "stored_bytes": 2319,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1028,7 +885,7 @@
    "png_sha256": "3c3df8523bf1b3b8d3f9b08c239e471e62b9bc36774ce8620011397fd5741fe0",
    "ink": 0.422,
    "stored_bytes": 2525,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1052,7 +909,7 @@
    "png_sha256": "817fefa92758ea3d97c5b254075bf6675bed5b08d994644a31bad47eed2a2422",
    "ink": 0.382,
    "stored_bytes": 1681,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1076,7 +933,7 @@
    "png_sha256": "1b54a4f3434b7a701eea441c4a361c96954b2cc5593f22db98f2fdac362a4e02",
    "ink": 0.099,
    "stored_bytes": 1069,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1100,7 +957,7 @@
    "png_sha256": "5f7f2f195998014a4b591f0c130a8d994fb98234e526755227ddb9d9ddfe2911",
    "ink": 0.465,
    "stored_bytes": 2775,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1113,30 +970,6 @@
    ],
    "ink_contrast_on_plate": 11.99
   },
-  "brave": {
-   "provider": "brave",
-   "display_name": "Brave Search",
-   "ok": true,
-   "asset": "providers/brave.png",
-   "svg": "providers/svg/brave.svg",
-   "source": "models.dev",
-   "svg_sha256": "76ec345aefa225be34525da172d62c7a7ae80280bc062dc9776e24187b9d110c",
-   "png_sha256": "c46e4ce120cea7c32dc1f5dff5383c6e40ce479b3c0897a0e96c77dd12ecfa85",
-   "ink": 0.68,
-   "stored_bytes": 4569,
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    135,
-    32,
-    0
-   ],
-   "ink_contrast_on_plate": 8.46
-  },
   "bumo": {
    "provider": "bumo",
    "display_name": "Bumo Router",
@@ -1148,7 +981,7 @@
    "png_sha256": "f72f9639e5d02738a324883fb73e3a2b2283dddc323cd6e515c2d9b93610be42",
    "ink": 0.409,
    "stored_bytes": 2960,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1172,7 +1005,7 @@
    "png_sha256": "6027d9ba38279ef560abfa404cf993fe2e03a5a016b681913dfd5ba78cf4a036",
    "ink": 0.682,
    "stored_bytes": 1410,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1196,7 +1029,7 @@
    "png_sha256": "b107787e27a2c0a938d6ddbba2f8ee7e83a7b4fd54c6c1090bec60755787c194",
    "ink": 0.302,
    "stored_bytes": 578,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1220,7 +1053,7 @@
    "png_sha256": "8cbc8776800f4a485784711a159600dc19b3bfc613bbb896487fbf810cdf1373",
    "ink": 0.291,
    "stored_bytes": 2261,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1244,7 +1077,7 @@
    "png_sha256": "c11eb7afb36897669c09a97192b1a943c7d3045b42636887fbddcf9aff17adf1",
    "ink": 0.393,
    "stored_bytes": 2948,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1268,7 +1101,7 @@
    "png_sha256": "6f9155633326a6c2209eb6a95e71ce730afe0b247115afebbca42ef7ebb81b4f",
    "ink": 0.446,
    "stored_bytes": 1293,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1292,7 +1125,7 @@
    "png_sha256": "b285c5df16e4ca18bee97257a9465111ec6ec1ad7600df21a4199da24bdc2fb6",
    "ink": 0.293,
    "stored_bytes": 1244,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1316,7 +1149,7 @@
    "png_sha256": "4ae49464125151b5cbe27309194584539481911ec38e8c2d79867077db8826ed",
    "ink": 0.327,
    "stored_bytes": 2668,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1340,7 +1173,7 @@
    "png_sha256": "5220a1a19b22a1deec409e48d9757e6a5d060242e4bfa6fdcff323f9bd502718",
    "ink": 0.475,
    "stored_bytes": 2364,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1364,7 +1197,7 @@
    "png_sha256": "7d0d9e4a598f7c60906b916295659e6f21c7f148181c8bb035b02bf3012ba100",
    "ink": 0.476,
    "stored_bytes": 1735,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1388,7 +1221,7 @@
    "png_sha256": "26718f7bd8543c63e983d4f4cf253c8c5fb58dd876612fdbcb62bd0aab10fcbb",
    "ink": 0.392,
    "stored_bytes": 2924,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1412,7 +1245,7 @@
    "png_sha256": "89590601897ccda8415a6f4bd31db343b8830de8542a85de1ea5a5572401f174",
    "ink": 0.359,
    "stored_bytes": 823,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1436,7 +1269,7 @@
    "png_sha256": "ca21a378bba800bcd1fca67ac79f4339b41f8b5b6c2f0899419b82b776b7faaa",
    "ink": 0.389,
    "stored_bytes": 2080,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1460,7 +1293,7 @@
    "png_sha256": "26718f7bd8543c63e983d4f4cf253c8c5fb58dd876612fdbcb62bd0aab10fcbb",
    "ink": 0.392,
    "stored_bytes": 2924,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1484,7 +1317,7 @@
    "png_sha256": "26718f7bd8543c63e983d4f4cf253c8c5fb58dd876612fdbcb62bd0aab10fcbb",
    "ink": 0.392,
    "stored_bytes": 2924,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1508,7 +1341,7 @@
    "png_sha256": "b3c38de2f392431299de725a5884edc8b7279d88c28212c3d2d7ab60e6292415",
    "ink": 0.428,
    "stored_bytes": 1903,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1532,7 +1365,7 @@
    "png_sha256": "502ff1ea58a134a45f7b1502cc15d725aeefe6fba590dae827640584d359c51f",
    "ink": 0.792,
    "stored_bytes": 2108,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1556,7 +1389,7 @@
    "png_sha256": "283883d1df66fdc69ce4bd45ca26eec8953c527456ad2d7dcf7796e2275fb2b0",
    "ink": 0.214,
    "stored_bytes": 2605,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1580,7 +1413,7 @@
    "png_sha256": "a786616484971e64e18784d6afdd91391b89682755d3eb6654c722dcaa61ea24",
    "ink": 0.275,
    "stored_bytes": 549,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1604,7 +1437,7 @@
    "png_sha256": "4e01aeb73b2f9adc30c22ab7b467066efb6339ec3536113499f2fb56aa81ce87",
    "ink": 0.431,
    "stored_bytes": 3210,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1628,7 +1461,7 @@
    "png_sha256": "c5ed2d6a54590a3c09f8afd02a7805d51c07cf852376a7cf39c1d424690323e9",
    "ink": 0.196,
    "stored_bytes": 1163,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1652,7 +1485,7 @@
    "png_sha256": "e66bedaf9a5d8713bdc59e5efeedabfa95ef833fd68e3c6551df5faf58706755",
    "ink": 0.396,
    "stored_bytes": 1237,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1676,7 +1509,7 @@
    "png_sha256": "042bf51a6e605e08b4fa93547c0184cb7357c8d299df078d973ddda3de28c555",
    "ink": 0.268,
    "stored_bytes": 2186,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1689,30 +1522,6 @@
    ],
    "ink_contrast_on_plate": 6.78
   },
-  "dashscope": {
-   "provider": "dashscope",
-   "display_name": "dashscope",
-   "ok": true,
-   "asset": "providers/dashscope.png",
-   "svg": "providers/svg/dashscope.svg",
-   "source": "models.dev",
-   "svg_sha256": "73ea97baf919edb3d888a77cd45b21574e190a80124a59e199ea6953a28a959c",
-   "png_sha256": "cdb6fcf4816ac29aa96f4aac5c9f0a4307a8ad1d0b1f226f5d9fd1f72ec42cb5",
-   "ink": 0.441,
-   "stored_bytes": 2992,
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    121,
-    50,
-    0
-   ],
-   "ink_contrast_on_plate": 8.34
-  },
   "databricks": {
    "provider": "databricks",
    "display_name": "Databricks",
@@ -1724,7 +1533,7 @@
    "png_sha256": "7ea343a37ccbea33cfc759934d25cca371ef74579d6b750bd821bdfef525346a",
    "ink": 0.465,
    "stored_bytes": 3939,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1737,30 +1546,6 @@
    ],
    "ink_contrast_on_plate": 3.96
   },
-  "deepinfra": {
-   "provider": "deepinfra",
-   "display_name": "Deep Infra",
-   "ok": true,
-   "asset": "providers/deepinfra.png",
-   "svg": "providers/svg/deepinfra.svg",
-   "source": "models.dev",
-   "svg_sha256": "92a894969e86e850b4dc274ae4f99bacadf16313945b8280f8194c443019c179",
-   "png_sha256": "5415923cca0096fc37978434b52e4df3b2f2e11d2a872e7913298b1543aa3336",
-   "ink": 0.359,
-   "stored_bytes": 2807,
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    86,
-    86,
-    86
-   ],
-   "ink_contrast_on_plate": 6.61
-  },
   "deepseek": {
    "provider": "deepseek",
    "display_name": "DeepSeek",
@@ -1772,7 +1557,7 @@
    "png_sha256": "52dade350cb14e3a4feb53ac2e4e7bc149b79060c785ab228be08b7fda2fb76c",
    "ink": 0.326,
    "stored_bytes": 2321,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1796,7 +1581,7 @@
    "png_sha256": "f9e6dd1c55e4c47f685cdb8ae154ab4a5c36d09376f3d0fb848a268e2e944a65",
    "ink": 0.316,
    "stored_bytes": 2314,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1820,7 +1605,7 @@
    "png_sha256": "081006d8831b8efb9081e935864e1ae57842138f6c1208ea080c74be5fcb40f4",
    "ink": 0.143,
    "stored_bytes": 1390,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1844,7 +1629,7 @@
    "png_sha256": "844e2340bcf242c3ea31e3750f8368b5111034bd1a34c80211ed17272e03d9be",
    "ink": 0.407,
    "stored_bytes": 3156,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1868,7 +1653,7 @@
    "png_sha256": "f472c774fff0f1f1524971b83fd5f08fe5a4af5b74c4fd5ddb9893937da68f75",
    "ink": 0.662,
    "stored_bytes": 1701,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1892,7 +1677,7 @@
    "png_sha256": "49274f9d88c6c53c25490b9e52c961c85c8aeb11788ef326395a83bfde8eb83c",
    "ink": 0.225,
    "stored_bytes": 992,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1916,7 +1701,7 @@
    "png_sha256": "5f1ad1f0cc0a4742fe16ec3866ef7bfccc841dd7b7f1201462798ef14130ce8e",
    "ink": 0.499,
    "stored_bytes": 2008,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1940,7 +1725,7 @@
    "png_sha256": "9ba80a79305b5bad020b16364101e316479d94cc943a90b44d84c2aa99925046",
    "ink": 0.66,
    "stored_bytes": 1250,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1964,7 +1749,7 @@
    "png_sha256": "03425d9dcd40fc02fc691dd847cf98d26f6e25f0fafb3dfad454ce3f035c453c",
    "ink": 0.5,
    "stored_bytes": 247,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -1988,7 +1773,7 @@
    "png_sha256": "5c2ecca337f0825587850815c5f15e62ceccfd7283572cef5a5f73bb2ae8d0c6",
    "ink": 0.433,
    "stored_bytes": 3297,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -2012,7 +1797,7 @@
    "png_sha256": "ab98371861cfb2796ae564d2df86f128ce2c4398bb601efe79888310dacc685a",
    "ink": 0.624,
    "stored_bytes": 1898,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -2036,7 +1821,7 @@
    "png_sha256": "a72e31c69da8a2b3c0356053d6423e2c190b5be0626a4582b7daa8a0b5bcb1d5",
    "ink": 0.625,
    "stored_bytes": 2990,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -2049,45 +1834,6 @@
    ],
    "ink_contrast_on_plate": 5.82
   },
-  "exa": {
-   "provider": "exa",
-   "display_name": "Exa",
-   "ok": true,
-   "asset": "providers/exa.png",
-   "svg": "providers/svg/exa.svg",
-   "source": "models.dev",
-   "svg_sha256": "8d8113b2d6796bc680cccba6578a1487e49407adf08bbe20fccd949b59a8371a",
-   "png_sha256": "99e648c2c06ed41862e01a9b5b2e3c12e222e7a1089a98c468de6b9b057301c9",
-   "ink": 0.642,
-   "stored_bytes": 4631,
-   "lifted": {
-    "why": "ink [31, 64, 237] read 2.74:1 on the card [12, 16, 22], below the 3.0:1 floor",
-    "factor": 1.1,
-    "from": [
-     31,
-     64,
-     237
-    ],
-    "to": [
-     34,
-     70,
-     255
-    ],
-    "contrast_after": 3.08
-   },
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    18,
-    36,
-    133
-   ],
-   "ink_contrast_on_plate": 11.7
-  },
   "ezkielyna": {
    "provider": "ezkielyna",
    "display_name": "Ezkielyna",
@@ -2099,7 +1845,7 @@
    "png_sha256": "61e96c2464de151fd84c2becc47b59d77ca27eaf80283cfaaabc652bc77f9a26",
    "ink": 0.671,
    "stored_bytes": 1368,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -2112,30 +1858,6 @@
    ],
    "ink_contrast_on_plate": 11.51
   },
-  "fal_ai": {
-   "provider": "fal_ai",
-   "display_name": "fal_ai",
-   "ok": true,
-   "asset": "providers/fal_ai.png",
-   "svg": "providers/svg/fal_ai.svg",
-   "source": "models.dev",
-   "svg_sha256": "577d952ac6f863d6b0dd129918597692230b2fe0633cb4ea0e0a5085aa3f8c7d",
-   "png_sha256": "331f0b441bfd2763e5c651211b52c3ae3d44f332fc807fa4c23add1c9763b480",
-   "ink": 0.567,
-   "stored_bytes": 4146,
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    148,
-    4,
-    45
-   ],
-   "ink_contrast_on_plate": 8.17
-  },
   "fastrouter": {
    "provider": "fastrouter",
    "display_name": "FastRouter",
@@ -2147,7 +1869,7 @@
    "png_sha256": "ecc4473dddfca60b076b4ea3a48fe99dc2be8005475fbfbdcfeafbc92059da85",
    "ink": 0.227,
    "stored_bytes": 1585,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -2171,7 +1893,7 @@
    "png_sha256": "7f849003ee82256f96f1126518ce6c1941bb3997da6b30225e64fd25c38d34c3",
    "ink": 0.215,
    "stored_bytes": 1379,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -2184,147 +1906,6 @@
    ],
    "ink_contrast_on_plate": 11.28
   },
-  "firecrawl": {
-   "provider": "firecrawl",
-   "display_name": "Firecrawl",
-   "ok": true,
-   "asset": "providers/firecrawl.png",
-   "svg": "providers/svg/firecrawl.svg",
-   "source": "models.dev",
-   "svg_sha256": "98993b111d1cb75edd0b1ce3a1e8bd3f85dcf5548072ffb959ac97ffe69ade59",
-   "png_sha256": "2ed5412a1f9d511b778d917cc8b0172288cea4b85fc8ca74129f0c8dbeb8c41b",
-   "ink": 0.485,
-   "stored_bytes": 3256,
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    164,
-    50,
-    0
-   ],
-   "ink_contrast_on_plate": 6.23
-  },
-  "fireworks-ai": {
-   "provider": "fireworks-ai",
-   "display_name": "Fireworks AI",
-   "ok": true,
-   "asset": "providers/fireworks-ai.png",
-   "svg": "providers/svg/fireworks-ai.svg",
-   "source": "models.dev",
-   "svg_sha256": "f1c4782b86bc03a36323fd68ad6cc376c6b2ebe57b701cc958ebd6b8d37effd6",
-   "png_sha256": "0e65122266e593a127e8201db83b4a77df9b40aebd7fa7124424b5ba163907a0",
-   "ink": 0.344,
-   "stored_bytes": 3599,
-   "lifted": {
-    "why": "ink [108, 33, 255] read 3.00:1 on the card [12, 16, 22], below the 3.0:1 floor",
-    "factor": 1.15,
-    "from": [
-     108,
-     33,
-     255
-    ],
-    "to": [
-     124,
-     38,
-     255
-    ],
-    "contrast_after": 3.25
-   },
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    40,
-    13,
-    83
-   ],
-   "ink_contrast_on_plate": 14.86
-  },
-  "fireworks": {
-   "provider": "fireworks",
-   "display_name": "fireworks",
-   "ok": true,
-   "asset": "providers/fireworks.png",
-   "svg": "providers/svg/fireworks.svg",
-   "source": "models.dev",
-   "svg_sha256": "f1c4782b86bc03a36323fd68ad6cc376c6b2ebe57b701cc958ebd6b8d37effd6",
-   "png_sha256": "0e65122266e593a127e8201db83b4a77df9b40aebd7fa7124424b5ba163907a0",
-   "ink": 0.344,
-   "stored_bytes": 3599,
-   "lifted": {
-    "why": "ink [108, 33, 255] read 3.00:1 on the card [12, 16, 22], below the 3.0:1 floor",
-    "factor": 1.15,
-    "from": [
-     108,
-     33,
-     255
-    ],
-    "to": [
-     124,
-     38,
-     255
-    ],
-    "contrast_after": 3.25
-   },
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    40,
-    13,
-    83
-   ],
-   "ink_contrast_on_plate": 14.86
-  },
-  "fireworks_ai-embedding-models": {
-   "provider": "fireworks_ai-embedding-models",
-   "display_name": "fireworks_ai-embedding-models",
-   "ok": true,
-   "asset": "providers/fireworks_ai-embedding-models.png",
-   "svg": "providers/svg/fireworks_ai-embedding-models.svg",
-   "source": "models.dev",
-   "svg_sha256": "f1c4782b86bc03a36323fd68ad6cc376c6b2ebe57b701cc958ebd6b8d37effd6",
-   "png_sha256": "0e65122266e593a127e8201db83b4a77df9b40aebd7fa7124424b5ba163907a0",
-   "ink": 0.344,
-   "stored_bytes": 3599,
-   "lifted": {
-    "why": "ink [108, 33, 255] read 3.00:1 on the card [12, 16, 22], below the 3.0:1 floor",
-    "factor": 1.15,
-    "from": [
-     108,
-     33,
-     255
-    ],
-    "to": [
-     124,
-     38,
-     255
-    ],
-    "contrast_after": 3.25
-   },
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    40,
-    13,
-    83
-   ],
-   "ink_contrast_on_plate": 14.86
-  },
   "fortytwo": {
    "provider": "fortytwo",
    "display_name": "Fortytwo",
@@ -2336,7 +1917,7 @@
    "png_sha256": "590df6fd2edea9493ce829d27f37e4a9d569fa5ea242fab71da80eed88106c60",
    "ink": 0.191,
    "stored_bytes": 835,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -2360,7 +1941,7 @@
    "png_sha256": "0dbf08408afaaca57343f292d783ce4bce4073b081aba66a347da5f9718ca8e4",
    "ink": 0.828,
    "stored_bytes": 2053,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -2384,7 +1965,7 @@
    "png_sha256": "201bb9ff11848948d6bbc37cb71082e5f0c12923eadf28072129566abeb6ad54",
    "ink": 0.295,
    "stored_bytes": 1953,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -2408,7 +1989,7 @@
    "png_sha256": "201bb9ff11848948d6bbc37cb71082e5f0c12923eadf28072129566abeb6ad54",
    "ink": 0.295,
    "stored_bytes": 1953,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -2432,7 +2013,7 @@
    "png_sha256": "152f34746e65f89f24a3586bdb6182ab927c4c5c803caa63b8f286482fc2c6fe",
    "ink": 0.524,
    "stored_bytes": 2515,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -2456,7 +2037,7 @@
    "png_sha256": "a699ecbfde291c8e6a0a182f2a63a99ef9a8f02754b2686c76cc41c35808673a",
    "ink": 0.479,
    "stored_bytes": 1056,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -2480,7 +2061,7 @@
    "png_sha256": "3e3a574d0bc74b7562add9d078a3bb19b6947038116795921e1301eea16493e0",
    "ink": 0.315,
    "stored_bytes": 2416,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -2504,7 +2085,7 @@
    "png_sha256": "e1854424acfb1b478be567394106b15551a791e7109ea154debceba5e5b33f47",
    "ink": 0.124,
    "stored_bytes": 1061,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -2528,7 +2109,7 @@
    "png_sha256": "a41c06a46183f22edd5fb8347986d9c788fff96d9ce32c0f6eb896c7953e9be4",
    "ink": 0.404,
    "stored_bytes": 2249,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -2552,7 +2133,7 @@
    "png_sha256": "a41c06a46183f22edd5fb8347986d9c788fff96d9ce32c0f6eb896c7953e9be4",
    "ink": 0.404,
    "stored_bytes": 2249,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -2576,7 +2157,7 @@
    "png_sha256": "d472a0e3df39c21fb8f012df2009acc6bfe2747ecdea0b52537439d649d74058",
    "ink": 0.221,
    "stored_bytes": 1924,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -2589,78 +2170,6 @@
    ],
    "ink_contrast_on_plate": 8.5
   },
-  "google-vertex-anthropic": {
-   "provider": "google-vertex-anthropic",
-   "display_name": "Vertex (Anthropic)",
-   "ok": true,
-   "asset": "providers/google-vertex-anthropic.png",
-   "svg": "providers/svg/google-vertex-anthropic.svg",
-   "source": "models.dev",
-   "svg_sha256": "40f8bb6f7aca8d80ce2b0bd0d976e8e3ddeada3719758d262ea20075c11ad764",
-   "png_sha256": "54078e8b8f447f9db3a064b6764ee32c13c1ccc005237c2cabdbcfa833dea891",
-   "ink": 0.59,
-   "stored_bytes": 6105,
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    36,
-    50,
-    74
-   ],
-   "ink_contrast_on_plate": 11.6
-  },
-  "google-vertex": {
-   "provider": "google-vertex",
-   "display_name": "Vertex",
-   "ok": true,
-   "asset": "providers/google-vertex.png",
-   "svg": "providers/svg/google-vertex.svg",
-   "source": "models.dev",
-   "svg_sha256": "40f8bb6f7aca8d80ce2b0bd0d976e8e3ddeada3719758d262ea20075c11ad764",
-   "png_sha256": "54078e8b8f447f9db3a064b6764ee32c13c1ccc005237c2cabdbcfa833dea891",
-   "ink": 0.59,
-   "stored_bytes": 6105,
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    36,
-    50,
-    74
-   ],
-   "ink_contrast_on_plate": 11.6
-  },
-  "google": {
-   "provider": "google",
-   "display_name": "Google Gemini",
-   "ok": true,
-   "asset": "providers/google.png",
-   "svg": "providers/svg/google.svg",
-   "source": "models.dev",
-   "svg_sha256": "8ab0a9bafec11f7e69bcb9fc4ffd8f1bc927d1ddcbbb6ff36dee5ae8b5a9d602",
-   "png_sha256": "21ed09344fdd91a9f2617d4ef5e656adb45295642118d56238943a07c33630d4",
-   "ink": 0.443,
-   "stored_bytes": 6164,
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    61,
-    92,
-    117
-   ],
-   "ink_contrast_on_plate": 6.33
-  },
   "graphn": {
    "provider": "graphn",
    "display_name": "GraphN",
@@ -2672,7 +2181,7 @@
    "png_sha256": "3e11942425a4852e4084b0f3b74bff32dd6e85efd531361a37eb3bb115ff1db5",
    "ink": 0.561,
    "stored_bytes": 2667,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -2696,7 +2205,7 @@
    "png_sha256": "a3715a077a4654864769dc39f1cb7331b5a8088bee1f9b3bd57880aec54436bd",
    "ink": 0.377,
    "stored_bytes": 1407,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -2720,7 +2229,7 @@
    "png_sha256": "b70f494de4eb01a187c79b6e607fa47480a0df9805f9f0e8612f2a87fa4b34e8",
    "ink": 0.266,
    "stored_bytes": 2139,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -2744,7 +2253,7 @@
    "png_sha256": "4db0e565a59f5f05fea8d60238dcc6337617667fe8ac091ccdd7d648a87d64c0",
    "ink": 0.421,
    "stored_bytes": 2767,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -2768,7 +2277,7 @@
    "png_sha256": "1eabdfd636c96e34e7721cef27603b0aa00347841f39af3f6e1af5be4769a3ca",
    "ink": 0.675,
    "stored_bytes": 1976,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -2792,7 +2301,7 @@
    "png_sha256": "5f213c15d683c73c98a0153a8aefe9bd021b063525ead0e1ad337dba2cbebca8",
    "ink": 0.346,
    "stored_bytes": 2867,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -2816,7 +2325,7 @@
    "png_sha256": "f11ff8add8e874b09e704614f3c9b8cb2311cd3d792be1ade7638e9728b38125",
    "ink": 0.528,
    "stored_bytes": 2136,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -2840,7 +2349,7 @@
    "png_sha256": "5d0a0ef0cf8116f2825f36f5485b2ccbec7f4838edd0b0e0519562673b75dd6d",
    "ink": 0.431,
    "stored_bytes": 1207,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -2864,7 +2373,7 @@
    "png_sha256": "40ac5a339d3e44c9e6e4d73c6b3cb6a013cfd3625c04a3d5ddd7d09587ce6577",
    "ink": 0.502,
    "stored_bytes": 1498,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -2877,30 +2386,6 @@
    ],
    "ink_contrast_on_plate": 13.64
   },
-  "hubris": {
-   "provider": "hubris",
-   "display_name": "Hubris",
-   "ok": true,
-   "asset": "providers/hubris.png",
-   "svg": "providers/svg/hubris.svg",
-   "source": "models.dev",
-   "svg_sha256": "55a1ba2308ff1901d24d5026286f23aa4264bbc30f6f6a370ebe4dd07c9fe469",
-   "png_sha256": "59553ee7b809a01da943887cd7c7f296a1d8be8c230a6b7f11e4ca61e7d02ded",
-   "ink": 0.229,
-   "stored_bytes": 2359,
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    84,
-    84,
-    84
-   ],
-   "ink_contrast_on_plate": 6.82
-  },
   "huggingface": {
    "provider": "huggingface",
    "display_name": "Hugging Face Router",
@@ -2912,7 +2397,7 @@
    "png_sha256": "5f213c15d683c73c98a0153a8aefe9bd021b063525ead0e1ad337dba2cbebca8",
    "ink": 0.346,
    "stored_bytes": 2867,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -2936,7 +2421,7 @@
    "png_sha256": "6cca1cf3fa944602df2c11ee9627320932144761f1d6dc8bb4d957ff27521e7f",
    "ink": 0.244,
    "stored_bytes": 432,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -2960,7 +2445,7 @@
    "png_sha256": "4329caedad3d4791b0e20d6432051ca0a4b6834ed88aa5c46d0964db0f4630ca",
    "ink": 0.213,
    "stored_bytes": 1537,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -2973,30 +2458,6 @@
    ],
    "ink_contrast_on_plate": 4.83
   },
-  "hyperbolic": {
-   "provider": "hyperbolic",
-   "display_name": "hyperbolic",
-   "ok": true,
-   "asset": "providers/hyperbolic.png",
-   "svg": "providers/svg/hyperbolic.svg",
-   "source": "models.dev",
-   "svg_sha256": "459ebd5a986f2ba3dded01c29b97fb708893064ba64f5aa2131fd9690b32f503",
-   "png_sha256": "f1640d31ea7221ffe2d64f55f13006a04325abbb05a8720e1ba60ee08cc91925",
-   "ink": 0.664,
-   "stored_bytes": 4983,
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    55,
-    47,
-    145
-   ],
-   "ink_contrast_on_plate": 9.56
-  },
   "inception": {
    "provider": "inception",
    "display_name": "Inception",
@@ -3008,7 +2469,7 @@
    "png_sha256": "a87bc202ba0105391ab608f02d57203695c62e2371471c251e8ab46019a1fa47",
    "ink": 0.303,
    "stored_bytes": 1774,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3032,7 +2493,7 @@
    "png_sha256": "23e276eaa0864194eb4a5c56136c26d8a278bf047657e7d38d53003477b823b2",
    "ink": 0.921,
    "stored_bytes": 990,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3056,7 +2517,7 @@
    "png_sha256": "1ada78e10d477cf4da2e2f9332f70ee2e06c62f34fc660d24a18164c359a70ca",
    "ink": 0.108,
    "stored_bytes": 817,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3080,7 +2541,7 @@
    "png_sha256": "7fc02461a87b8c95b27d07e1650f02774efd64e39631da229d4c308574bbd980",
    "ink": 0.951,
    "stored_bytes": 1557,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3104,7 +2565,7 @@
    "png_sha256": "cc8b1504e3589c679f3ee3aa28b9199d1fdbaa1b0028c82327e36a304c2634c3",
    "ink": 0.145,
    "stored_bytes": 1762,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3128,7 +2589,7 @@
    "png_sha256": "e96217c14bf6f42f0a36f8c370b4702bec489206f0f99438632cbc187c3ef3c2",
    "ink": 0.451,
    "stored_bytes": 1111,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3152,7 +2613,7 @@
    "png_sha256": "9e8b878285138a5bc95eacbc0044e99dc727fdab02977a3eb15e5326917aff5e",
    "ink": 0.207,
    "stored_bytes": 2167,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3176,7 +2637,7 @@
    "png_sha256": "7e4b8b27a028bbaf44c446b396ca6de4ce5450183a7a4bcaf083214991b338f5",
    "ink": 0.317,
    "stored_bytes": 1903,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3200,7 +2661,7 @@
    "png_sha256": "411d32e11c6d3b27eeb2b7b0222007a5af6d518eab253da82f243d373fec3783",
    "ink": 0.137,
    "stored_bytes": 884,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3224,7 +2685,7 @@
    "png_sha256": "b7ab525fe3b0038f969f0d62802f10019bd38937739ef91b9d649b766275e574",
    "ink": 0.251,
    "stored_bytes": 814,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3248,7 +2709,7 @@
    "png_sha256": "38a298698fa9a4e82b781fd88e0bcacf1a3e850b49fa2374a19dbae5153044b2",
    "ink": 0.206,
    "stored_bytes": 1266,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3272,7 +2733,7 @@
    "png_sha256": "6bbcdffa86cd6c85019164f579e117a187b8c82ee062a6265e630d45275bdc04",
    "ink": 0.417,
    "stored_bytes": 554,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3296,7 +2757,7 @@
    "png_sha256": "edc40d0dc4e24a491781c5ec85d8c8b0d576a9c838f798d62996d1d10318e654",
    "ink": 0.436,
    "stored_bytes": 1655,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3320,7 +2781,7 @@
    "png_sha256": "7f074d4f1676da2e9d8027b60ca6651155ae68ff14713011f55ece92e36b3f1e",
    "ink": 0.444,
    "stored_bytes": 2150,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3344,7 +2805,7 @@
    "png_sha256": "087e956efb30fa831a0757bb8536ec5e5770d7a7be9b393f7ac7f3f6fa497392",
    "ink": 0.545,
    "stored_bytes": 1062,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3368,7 +2829,7 @@
    "png_sha256": "1908f33594ff341bc3b5e3c35a7bfa25bf3249994ccfe9cd662d1eda047a9924",
    "ink": 0.523,
    "stored_bytes": 1944,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3392,7 +2853,7 @@
    "png_sha256": "3ef7e2cc887a178a2b6a977227eaaf24ae7a6d47235846c00054fe9e5d57150c",
    "ink": 0.718,
    "stored_bytes": 3484,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3416,7 +2877,7 @@
    "png_sha256": "045fef983f50e77093511f7badb5360e64cdc151aa9f503ee1d62dee0d0a1a26",
    "ink": 0.233,
    "stored_bytes": 2139,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3440,7 +2901,7 @@
    "png_sha256": "f67dbd7741698c7483cfcc152638cc670514dc1d370743cc8ebe312418eada7b",
    "ink": 0.26,
    "stored_bytes": 1852,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3464,7 +2925,7 @@
    "png_sha256": "9b6ac609a702de9e38bd9abb1c0253eed5564d280987ec260237370974c64585",
    "ink": 0.372,
    "stored_bytes": 2736,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3488,7 +2949,7 @@
    "png_sha256": "a9ee3817080ed47a42e907964854bde02fa6bd1d972966b2da9eb659ec5db480",
    "ink": 0.406,
    "stored_bytes": 2844,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3512,7 +2973,7 @@
    "png_sha256": "a9ee3817080ed47a42e907964854bde02fa6bd1d972966b2da9eb659ec5db480",
    "ink": 0.406,
    "stored_bytes": 2844,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3536,7 +2997,7 @@
    "png_sha256": "83c7ba65acb434863a45c047a4fd4b1ab30280ab066f997cdb8af177b111168d",
    "ink": 0.493,
    "stored_bytes": 886,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3560,7 +3021,7 @@
    "png_sha256": "19b554a07db796f603d67969a1025ba9a4d977c64a770429843a56d32f92b669",
    "ink": 0.444,
    "stored_bytes": 1150,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3584,7 +3045,7 @@
    "png_sha256": "77555e27f5eeb6227a04eff4194842051450df8809496834c5f5c9690282e79c",
    "ink": 0.489,
    "stored_bytes": 2211,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3608,7 +3069,7 @@
    "png_sha256": "fd207b51fe6a6f98cf09982ab07d57037b9e83e623f42c882555248eac37a85c",
    "ink": 0.402,
    "stored_bytes": 1393,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3632,7 +3093,7 @@
    "png_sha256": "7119ea8335f511e42b5f6b13d70257a49b7edd09fca7209bede1f334743d0981",
    "ink": 0.158,
    "stored_bytes": 1256,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3656,7 +3117,7 @@
    "png_sha256": "f9e32d9ac4e326a6eb59d787c997dd9397b9b2c55c25f6d43de1b509e800a491",
    "ink": 0.319,
    "stored_bytes": 1810,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3680,7 +3141,7 @@
    "png_sha256": "288c58d2416b5bfcde6dcd6a1fad7e31fbbe62e7d56ec8c2fb27a4fb35705eff",
    "ink": 0.35,
    "stored_bytes": 1126,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3704,7 +3165,7 @@
    "png_sha256": "1a49c492ed14ef87d6b18441922f2acc9a1dcdc55d7678000207c9c4586ee4e3",
    "ink": 0.538,
    "stored_bytes": 2268,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3728,7 +3189,7 @@
    "png_sha256": "fc93f4fa94ec24f5061c34bfa37630ad3a3a8be2d3b2eb1a0154e8a9fe4ab23d",
    "ink": 0.224,
    "stored_bytes": 1808,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3752,7 +3213,7 @@
    "png_sha256": "f8d8a587ff1c5d2c7d7a27b88f9472963bf3fee763f74ee98ae9493e610e9682",
    "ink": 0.235,
    "stored_bytes": 1356,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3776,7 +3237,7 @@
    "png_sha256": "4aba18e678c58fa62b17431caea779a790197a036191e220d09de343427eb1b1",
    "ink": 0.771,
    "stored_bytes": 2731,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3800,7 +3261,7 @@
    "png_sha256": "b92820e01367430b9331989fcf8e8a938c92fcad4456b0e9b8c5cb00a2c90602",
    "ink": 0.298,
    "stored_bytes": 1682,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3824,7 +3285,7 @@
    "png_sha256": "192a070a5cfabc830c9de5a105f77b1990f913f7e29e9b24ed6eb5ba323666e3",
    "ink": 0.821,
    "stored_bytes": 2258,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3848,7 +3309,7 @@
    "png_sha256": "b6a50d106f6d79f853bb48d68594d8c64890ea45f5f39bcfaed2c05f5a779d42",
    "ink": 0.502,
    "stored_bytes": 1114,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3872,7 +3333,7 @@
    "png_sha256": "c7167c9f2aafde54eb3ea7bcf10d090e397a596e495f38f55cdbf519d7106303",
    "ink": 0.329,
    "stored_bytes": 2152,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3896,7 +3357,7 @@
    "png_sha256": "4e3e91852279588ec9fce2020e92a97e812fb910a4758b238827dc17a297a482",
    "ink": 0.3,
    "stored_bytes": 1983,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3920,7 +3381,7 @@
    "png_sha256": "8bf79520c88c8ddf31639e39a7e5c9340f4663fedf58be2b4efd798b8fb15c68",
    "ink": 0.419,
    "stored_bytes": 2877,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3944,7 +3405,7 @@
    "png_sha256": "677da80fdec4922c1d33a37af286535e0744bc1c567e71d278cf4a810ff4960b",
    "ink": 0.475,
    "stored_bytes": 685,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3968,7 +3429,7 @@
    "png_sha256": "1292202412a9e12a18b179e4ddd2876c1496ebd4c7fe142bccf2f6b6c6695d1e",
    "ink": 0.18,
    "stored_bytes": 307,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -3992,7 +3453,7 @@
    "png_sha256": "97ab9808bffa0eb111f6eeb16daa155a1b0c426fccc7c25c2733a995742e8c85",
    "ink": 0.502,
    "stored_bytes": 2011,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4005,30 +3466,6 @@
    ],
    "ink_contrast_on_plate": 15.0
   },
-  "meganova": {
-   "provider": "meganova",
-   "display_name": "MegaNova",
-   "ok": true,
-   "asset": "providers/meganova.png",
-   "svg": "providers/svg/meganova.svg",
-   "source": "models.dev",
-   "svg_sha256": "b99696dfe2c6e70b961d3a13e14e49ed3143240eb1b80e2015d7427cdad9fcb5",
-   "png_sha256": "4b0579f3d9fd102f39698686e0cb4098a5613e0e6640cd70a2c892221475c95a",
-   "ink": 0.222,
-   "stored_bytes": 2062,
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    56,
-    56,
-    56
-   ],
-   "ink_contrast_on_plate": 10.56
-  },
   "melious": {
    "provider": "melious",
    "display_name": "Melious",
@@ -4040,7 +3477,7 @@
    "png_sha256": "8d3035dc93b1972ba9bdd93f46bd7207b27fe7fe9dca8f89d224a91bbcea1b81",
    "ink": 0.832,
    "stored_bytes": 909,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4064,7 +3501,7 @@
    "png_sha256": "6d0c68a59c744f660ee2e9d449cc6b4fa95be081ab3259985e1b8929f2de8178",
    "ink": 0.404,
    "stored_bytes": 1176,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4088,7 +3525,7 @@
    "png_sha256": "f625d6be0a04d8a252c1e90056c8652c189952a4a0a9904335e782905e583af8",
    "ink": 0.301,
    "stored_bytes": 2516,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4112,7 +3549,7 @@
    "png_sha256": "f625d6be0a04d8a252c1e90056c8652c189952a4a0a9904335e782905e583af8",
    "ink": 0.301,
    "stored_bytes": 2516,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4136,7 +3573,7 @@
    "png_sha256": "67376cdec36892a13dca4b88b52ad2ea798c01684efb5af76b445eaf95047b73",
    "ink": 0.319,
    "stored_bytes": 1730,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4160,7 +3597,7 @@
    "png_sha256": "61f3cd06229e8ea3336a35ba9fd1befaa80eff62aa889894f3c291ded7b9d488",
    "ink": 0.322,
    "stored_bytes": 1580,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4184,7 +3621,7 @@
    "png_sha256": "0b31a7ec317598fc5686009713bb6425d452925015ca1e7895dfeaa7e9dd1ad4",
    "ink": 0.51,
    "stored_bytes": 2154,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4208,7 +3645,7 @@
    "png_sha256": "4ba5509b246386a7e598309683138e7d986363d14258660360b6fc7c78904342",
    "ink": 0.729,
    "stored_bytes": 3197,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4232,7 +3669,7 @@
    "png_sha256": "ef255a4d6dd8b1e49c0471481993e8036882279328ef805f667d16649412ef4e",
    "ink": 0.698,
    "stored_bytes": 924,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4256,7 +3693,7 @@
    "png_sha256": "7fd682a92b9007567ea18e4d630b70ba73af6c9c35089d8b4e087ff081621af8",
    "ink": 0.444,
    "stored_bytes": 2838,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4280,7 +3717,7 @@
    "png_sha256": "a64d13f3c640b189eb35b61324ee36a310199a43d60302f3224cba8382422cb8",
    "ink": 0.851,
    "stored_bytes": 1758,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4304,7 +3741,7 @@
    "png_sha256": "c83c989da20556890be86a0e872e81c95f3a2773ff25c249314d1e8495b28080",
    "ink": 0.26,
    "stored_bytes": 2148,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4328,7 +3765,7 @@
    "png_sha256": "84c3fa870a363ad27f2f5e6a76fd354f3728add19a50804ee437c5d69205ef0c",
    "ink": 0.445,
    "stored_bytes": 2250,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4352,7 +3789,7 @@
    "png_sha256": "9c627d0f4f0025d395dbf1de80809e005a34aaffda694e6f1fb7936527a10758",
    "ink": 0.436,
    "stored_bytes": 2923,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4376,7 +3813,7 @@
    "png_sha256": "9707494c6113031a98cc65b87fc1aa74a9554e0b1f9c2945438c980f07eede40",
    "ink": 0.799,
    "stored_bytes": 3199,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4400,7 +3837,7 @@
    "png_sha256": "9707494c6113031a98cc65b87fc1aa74a9554e0b1f9c2945438c980f07eede40",
    "ink": 0.799,
    "stored_bytes": 3199,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4424,7 +3861,7 @@
    "png_sha256": "d70d053b8adcf497a8c4d9205765e29fb811a8d53859370d6e469c5a6fedcfdc",
    "ink": 0.564,
    "stored_bytes": 4019,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4448,7 +3885,7 @@
    "png_sha256": "4d360427a4bc6dd052ce9405908bfd90d32dc00b08d2fd0e0c5200fac4452750",
    "ink": 0.661,
    "stored_bytes": 747,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4472,7 +3909,7 @@
    "png_sha256": "5f9db9af5ca6b1c4780ba316415fdc59d6b85a4e2b345142ec5051e13e8eae0b",
    "ink": 0.222,
    "stored_bytes": 1742,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4496,7 +3933,7 @@
    "png_sha256": "97b67c4e3cdc4acd09e206d6a07dc595a7019aad09581bdfb7c630b99a7ecd6d",
    "ink": 0.339,
    "stored_bytes": 3185,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4520,7 +3957,7 @@
    "png_sha256": "8c975e6e2c88b1cafe630abaf9fc5d07c8a09951644b9a2094c351b8aaaabd0f",
    "ink": 0.865,
    "stored_bytes": 1255,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4544,7 +3981,7 @@
    "png_sha256": "f1e12c2bd9d185c70763de3d7e6f2f70c749551ec35fd673ee7dd5a7f324957c",
    "ink": 0.331,
    "stored_bytes": 1914,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4568,7 +4005,7 @@
    "png_sha256": "4f68f6f6501745b90e3c6f74e1fbeb3a3ced0ed96fb9cf1ee8c5fa7680dfad1e",
    "ink": 0.309,
    "stored_bytes": 557,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4592,7 +4029,7 @@
    "png_sha256": "27e14929d7efe820d0c19ed61c87869125e1c54087f0968ae08b21b47c0f5e3c",
    "ink": 0.36,
    "stored_bytes": 2711,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4616,7 +4053,7 @@
    "png_sha256": "735a92d83f04e7fbdd949ee5e3167368fda24184a3f6960b7fd01670651a4f3f",
    "ink": 0.459,
    "stored_bytes": 3713,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4640,7 +4077,7 @@
    "png_sha256": "fc5bef9366952f31dd41c357e63b407c78f214a59f8e458522d193dd615e6bbd",
    "ink": 0.24,
    "stored_bytes": 1788,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4664,7 +4101,7 @@
    "png_sha256": "60bb400b1a6172c2e0f89052f6e0ea0205c97d52243e18e7a7a6d8d4b5060e2f",
    "ink": 0.33,
    "stored_bytes": 1698,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4688,7 +4125,7 @@
    "png_sha256": "3136453294b7c8bed0c550a9a554e3e5724245a272ba42c47fc73e2ef4074014",
    "ink": 0.41,
    "stored_bytes": 3345,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4712,7 +4149,7 @@
    "png_sha256": "bf5e59382562fa226368a908764974e56d49972b60abf9cdaf4916c7105a85f1",
    "ink": 0.36,
    "stored_bytes": 3754,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4736,7 +4173,7 @@
    "png_sha256": "bf5e59382562fa226368a908764974e56d49972b60abf9cdaf4916c7105a85f1",
    "ink": 0.36,
    "stored_bytes": 3754,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4760,7 +4197,7 @@
    "png_sha256": "6453858f0725451c720966cb53c4777d5c9ecfc9249240bb23e8c700f0af8d54",
    "ink": 0.36,
    "stored_bytes": 2012,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4784,7 +4221,7 @@
    "png_sha256": "3e4c6386a3fb7f1114c4b457f11222bffcf79b099198858485a0fee8f1769073",
    "ink": 0.372,
    "stored_bytes": 2709,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4808,7 +4245,7 @@
    "png_sha256": "24ebe3a8e1ab4a31c399571db016826765f56f94b7ba2c9c1106147b5e8b5c31",
    "ink": 0.261,
    "stored_bytes": 3139,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4832,7 +4269,7 @@
    "png_sha256": "fc5e1b9cc4e1fb441940ecd0f6829a9e1c43237d255e0d55f0e3a868b01ee383",
    "ink": 0.336,
    "stored_bytes": 1757,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4856,7 +4293,7 @@
    "png_sha256": "432ce093daba427223d1dacc4bb7ae1f488c9c828c566506f2bf0b1a7a494444",
    "ink": 0.461,
    "stored_bytes": 2296,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4869,54 +4306,6 @@
    ],
    "ink_contrast_on_plate": 10.26
   },
-  "ollama-cloud": {
-   "provider": "ollama-cloud",
-   "display_name": "Ollama Cloud",
-   "ok": true,
-   "asset": "providers/ollama-cloud.png",
-   "svg": "providers/svg/ollama-cloud.svg",
-   "source": "models.dev",
-   "svg_sha256": "3a268218fb2e6e81fa31df70f70b51331625047794db81db21d35359428fae7a",
-   "png_sha256": "bcf657eb3184391973c545bc65f7ce1ae2cc01987c9dcdb836a9761c756c0d0c",
-   "ink": 0.437,
-   "stored_bytes": 2549,
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    84,
-    84,
-    84
-   ],
-   "ink_contrast_on_plate": 6.82
-  },
-  "ollama": {
-   "provider": "ollama",
-   "display_name": "Ollama Cloud",
-   "ok": true,
-   "asset": "providers/ollama.png",
-   "svg": "providers/svg/ollama.svg",
-   "source": "models.dev",
-   "svg_sha256": "3a268218fb2e6e81fa31df70f70b51331625047794db81db21d35359428fae7a",
-   "png_sha256": "bcf657eb3184391973c545bc65f7ce1ae2cc01987c9dcdb836a9761c756c0d0c",
-   "ink": 0.437,
-   "stored_bytes": 2549,
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    84,
-    84,
-    84
-   ],
-   "ink_contrast_on_plate": 6.82
-  },
   "openai": {
    "provider": "openai",
    "display_name": "OpenAI",
@@ -4928,7 +4317,7 @@
    "png_sha256": "c11eb7afb36897669c09a97192b1a943c7d3045b42636887fbddcf9aff17adf1",
    "ink": 0.393,
    "stored_bytes": 2948,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4952,7 +4341,7 @@
    "png_sha256": "ad11da880bd8b280cc8f0014a5c6114439c7bf958ddf123928d1223dcbe506af",
    "ink": 0.458,
    "stored_bytes": 922,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -4976,7 +4365,7 @@
    "png_sha256": "c6f68875a0cc29e5d29333ee39733bdaca034ed655658ac2125cc0ea93ee36ce",
    "ink": 0.4,
    "stored_bytes": 1483,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -5000,7 +4389,7 @@
    "png_sha256": "da17b88823fe20186f81f331f736955a85fdbaab2c1245431c794c99861a75cb",
    "ink": 0.345,
    "stored_bytes": 1776,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -5024,7 +4413,7 @@
    "png_sha256": "8a16cc90d73e485a6e7e79b017f351aa0658a0d4e1da67e51ac83aa4b2928eee",
    "ink": 0.355,
    "stored_bytes": 1538,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -5048,7 +4437,7 @@
    "png_sha256": "e17af005bbff53bab6684eae5df2b01772932ad759b24662989189768286852c",
    "ink": 0.439,
    "stored_bytes": 959,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -5072,7 +4461,7 @@
    "png_sha256": "7154e6e10aa377f33fcd27e99c422ce49609ab2fd563224413e7758cd73bfb8b",
    "ink": 0.368,
    "stored_bytes": 975,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -5096,7 +4485,7 @@
    "png_sha256": "9503511fc362e9ceac7a0935e6a9847e5981ff1b283a7eed2f00777d705cf7f6",
    "ink": 0.579,
    "stored_bytes": 1300,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -5120,7 +4509,7 @@
    "png_sha256": "90ed3695e2631de47b4b7848372d77a06b06f5ea92227269a6b0fb4c9a93c156",
    "ink": 0.351,
    "stored_bytes": 2600,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -5144,7 +4533,7 @@
    "png_sha256": "90ed3695e2631de47b4b7848372d77a06b06f5ea92227269a6b0fb4c9a93c156",
    "ink": 0.351,
    "stored_bytes": 2600,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -5168,7 +4557,7 @@
    "png_sha256": "90ed3695e2631de47b4b7848372d77a06b06f5ea92227269a6b0fb4c9a93c156",
    "ink": 0.351,
    "stored_bytes": 2600,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -5192,7 +4581,7 @@
    "png_sha256": "e3d04135377bd1bd3dfb0a490d29f95e8b64581324aa2ef85f82ca41876102d6",
    "ink": 0.18,
    "stored_bytes": 686,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -5216,7 +4605,7 @@
    "png_sha256": "23d4e5d634e17075200bd2d67e84381d8db676105b21ee9b8bff7e65f392c3b0",
    "ink": 0.153,
    "stored_bytes": 1159,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -5240,7 +4629,7 @@
    "png_sha256": "aa4c5eaec1f5899914e48f12fbcc3242791d8490b1ce16cdaa84d75dbfb22f47",
    "ink": 0.176,
    "stored_bytes": 1453,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -5264,7 +4653,7 @@
    "png_sha256": "80d462282887d9ad67f36a331e99272a04c38fd340d7e8ad1d7753625ea5eb8f",
    "ink": 0.346,
    "stored_bytes": 2143,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -5288,7 +4677,7 @@
    "png_sha256": "c3c5d835463a0987d2537ae6788c46457f09048430115adc932b01d435d668dc",
    "ink": 0.675,
    "stored_bytes": 3028,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -5312,7 +4701,7 @@
    "png_sha256": "9db1778a22f4c28ff3c161766c56bb3a35ff093a765372a16f806f4c8e47b4ac",
    "ink": 0.451,
    "stored_bytes": 2791,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -5336,7 +4725,7 @@
    "png_sha256": "f7c45de1f67b91903fffb5b9021adf9aa9e81903f23e3cd640ee18fdf2d8bbe9",
    "ink": 0.226,
    "stored_bytes": 737,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -5360,7 +4749,7 @@
    "png_sha256": "86b4033a03f3584d199e8010fce38d1c872c08565cfda63d7b5f85a4b25a4f8b",
    "ink": 0.239,
    "stored_bytes": 742,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -5384,7 +4773,7 @@
    "png_sha256": "a51c4e2d337d8e2da9c3142f30b702db207124eaafc901d1a9721c0ba1179395",
    "ink": 0.21,
    "stored_bytes": 1480,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -5408,7 +4797,7 @@
    "png_sha256": "eb6d1e0a0a9cc3012a55ad3de9835837f50e28f02ad9ca8386a7fdd14dd6c3cb",
    "ink": 0.34,
    "stored_bytes": 1129,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -5421,45 +4810,6 @@
    ],
    "ink_contrast_on_plate": 14.31
   },
-  "qianfan": {
-   "provider": "qianfan",
-   "display_name": "Baidu Qianfan",
-   "ok": true,
-   "asset": "providers/qianfan.png",
-   "svg": "providers/svg/qianfan.svg",
-   "source": "models.dev",
-   "svg_sha256": "1059750a2069aec6080ff48732931e87a99bd3d22db3e8471cebe255b6014b75",
-   "png_sha256": "3cb937a272ad288d336e52d2813039dbe0e374fc98f4e72774e4086c83140a9d",
-   "ink": 0.654,
-   "stored_bytes": 5594,
-   "lifted": {
-    "why": "ink [41, 50, 225] read 2.40:1 on the card [12, 16, 22], below the 3.0:1 floor",
-    "factor": 1.3,
-    "from": [
-     41,
-     50,
-     225
-    ],
-    "to": [
-     53,
-     65,
-     255
-    ],
-    "contrast_after": 3.04
-   },
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    27,
-    33,
-    131
-   ],
-   "ink_contrast_on_plate": 11.88
-  },
   "qihang-ai": {
    "provider": "qihang-ai",
    "display_name": "QiHang",
@@ -5471,7 +4821,7 @@
    "png_sha256": "21b7cc451f4dd79bbb3fbd769d8b2031ee98374d4b4b85d93a30031fa435e195",
    "ink": 0.548,
    "stored_bytes": 3156,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -5495,7 +4845,7 @@
    "png_sha256": "ca024b528870e9b795f99d3624ea138c84c7295e415825a982202d5bfa080af2",
    "ink": 0.263,
    "stored_bytes": 2095,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -5519,7 +4869,7 @@
    "png_sha256": "9b051c866a18738d61336a348789fee05dfa13c303e4c6bdcf10afa25127bef0",
    "ink": 0.296,
    "stored_bytes": 743,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -5532,84 +4882,6 @@
    ],
    "ink_contrast_on_plate": 13.12
   },
-  "qwen_ai_platform": {
-   "provider": "qwen_ai_platform",
-   "display_name": "qwen_ai_platform",
-   "ok": true,
-   "asset": "providers/qwen_ai_platform.png",
-   "svg": "providers/svg/qwen_ai_platform.svg",
-   "source": "models.dev",
-   "svg_sha256": "a158a0e3ed5b541e4f91384ece02c3acf0a0d81b7b11a46d77bafb248b09e32c",
-   "png_sha256": "d0289b8eaabf61120ec932804ac88034523e102d3881f65e99642423880abc6e",
-   "ink": 0.699,
-   "stored_bytes": 4230,
-   "lifted": {
-    "why": "ink [8, 45, 255] read 2.57:1 on the card [12, 16, 22], below the 3.0:1 floor",
-    "factor": 1.55,
-    "from": [
-     8,
-     45,
-     255
-    ],
-    "to": [
-     12,
-     70,
-     255
-    ],
-    "contrast_after": 3.03
-   },
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    7,
-    45,
-    164
-   ],
-   "ink_contrast_on_plate": 9.85
-  },
-  "qwencloud": {
-   "provider": "qwencloud",
-   "display_name": "qwencloud",
-   "ok": true,
-   "asset": "providers/qwencloud.png",
-   "svg": "providers/svg/qwencloud.svg",
-   "source": "models.dev",
-   "svg_sha256": "a158a0e3ed5b541e4f91384ece02c3acf0a0d81b7b11a46d77bafb248b09e32c",
-   "png_sha256": "d0289b8eaabf61120ec932804ac88034523e102d3881f65e99642423880abc6e",
-   "ink": 0.699,
-   "stored_bytes": 4230,
-   "lifted": {
-    "why": "ink [8, 45, 255] read 2.57:1 on the card [12, 16, 22], below the 3.0:1 floor",
-    "factor": 1.55,
-    "from": [
-     8,
-     45,
-     255
-    ],
-    "to": [
-     12,
-     70,
-     255
-    ],
-    "contrast_after": 3.03
-   },
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    7,
-    45,
-    164
-   ],
-   "ink_contrast_on_plate": 9.85
-  },
   "radeon": {
    "provider": "radeon",
    "display_name": "AMD Radeon Cloud TokenFactory",
@@ -5621,7 +4893,7 @@
    "png_sha256": "31aa55a526fd97d9342699a858367b4cc6baeae94cb513157f808fdcc0d96d06",
    "ink": 0.207,
    "stored_bytes": 1546,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -5645,7 +4917,7 @@
    "png_sha256": "674de0d57c1775704254f751d515c655a9aa7f93b8633e9107f22a97d9360d36",
    "ink": 0.62,
    "stored_bytes": 1282,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -5669,7 +4941,7 @@
    "png_sha256": "c85ca828b2400ca15c4b355a5598ea91a976890b6b4500e9454c04f8a69e7716",
    "ink": 0.267,
    "stored_bytes": 1385,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -5693,7 +4965,7 @@
    "png_sha256": "b314bb192d142a94ddf93d76615fff24ea23f2d4020105cafd04d6eae0639dcb",
    "ink": 0.279,
    "stored_bytes": 2063,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -5732,7 +5004,7 @@
     ],
     "contrast_after": 19.07
    },
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -5756,7 +5028,7 @@
    "png_sha256": "7afbb30df15b92d4f301066d78f3592f69c494e2e87d3fc7aafd64fe9d7c0774",
    "ink": 0.837,
    "stored_bytes": 3207,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -5780,7 +5052,7 @@
    "png_sha256": "ff5fb0bc6bc9ff294435044183dc0519d698cc45e32e4336fcbf9044dc871751",
    "ink": 0.667,
    "stored_bytes": 1797,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -5804,7 +5076,7 @@
    "png_sha256": "79e760e69bc8ed11f4dabe3a95faca927595d74eb0ae9a0336bfb749da94174f",
    "ink": 0.361,
    "stored_bytes": 2006,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -5828,7 +5100,7 @@
    "png_sha256": "1edd88bcc6e0cd04e892abb6dbecf78f577a9085f2dcde2a5b102477ba03af41",
    "ink": 0.604,
    "stored_bytes": 2718,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -5852,7 +5124,7 @@
    "png_sha256": "1a7437af1a31ba76ddad406a1a8289ae85727cb894d86a6ae3ce1627401aa899",
    "ink": 0.808,
    "stored_bytes": 1998,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -5865,30 +5137,6 @@
    ],
    "ink_contrast_on_plate": 13.12
   },
-  "sagemaker": {
-   "provider": "sagemaker",
-   "display_name": "sagemaker",
-   "ok": true,
-   "asset": "providers/sagemaker.png",
-   "svg": "providers/svg/sagemaker.svg",
-   "source": "models.dev",
-   "svg_sha256": "b23f044479fe5c80f7df0a9515f969e5ea710c5f40d26dffa08969a0151731f3",
-   "png_sha256": "834c5ada1c7c27f467957aa160d54c1c3c4542369076dc4d1997d538695ed0f1",
-   "ink": 0.457,
-   "stored_bytes": 3347,
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    86,
-    74,
-    57
-   ],
-   "ink_contrast_on_plate": 7.77
-  },
   "sagg": {
    "provider": "sagg",
    "display_name": "SAGG",
@@ -5900,7 +5148,7 @@
    "png_sha256": "68bde3bcb6752a60bcdaad5baf48ff4aca1d59e43e941cb410ea3a0d13121006",
    "ink": 0.38,
    "stored_bytes": 2005,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -5913,30 +5161,6 @@
    ],
    "ink_contrast_on_plate": 5.38
   },
-  "sakana": {
-   "provider": "sakana",
-   "display_name": "Sakana AI",
-   "ok": true,
-   "asset": "providers/sakana.png",
-   "svg": "providers/svg/sakana.svg",
-   "source": "models.dev",
-   "svg_sha256": "a635d8f584502c97d16b7682664c2420331c770445ae181f1c2673d6d97d0f38",
-   "png_sha256": "7ae84ccac83bea5ce9099121d1599e1ecd18a0ed13af27aa74458249ed1890c4",
-   "ink": 0.432,
-   "stored_bytes": 4592,
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    78,
-    2,
-    0
-   ],
-   "ink_contrast_on_plate": 14.19
-  },
   "salad-cloud": {
    "provider": "salad-cloud",
    "display_name": "SaladCloud AI Gateway",
@@ -5948,7 +5172,7 @@
    "png_sha256": "a814cd5c1979846d1420c39d3c50f110fab4e85e5a04768f79e2da7903328aa4",
    "ink": 0.384,
    "stored_bytes": 1775,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -5972,7 +5196,7 @@
    "png_sha256": "77d58cb9bd52f08071b134dc4edee9021df00432f7a898f0877e2b87ceadb869",
    "ink": 0.416,
    "stored_bytes": 2128,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -5996,7 +5220,7 @@
    "png_sha256": "d14302deed37f27ab9e3039b070358e66437870901c48ecf803b35ef8c7c7118",
    "ink": 0.596,
    "stored_bytes": 2286,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -6020,7 +5244,7 @@
    "png_sha256": "9d71d0bf000ed6e4673efaeeb5bede5db4e5a47cc11c0a9b3bbd9935e24d49b4",
    "ink": 0.354,
    "stored_bytes": 3487,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -6044,7 +5268,7 @@
    "png_sha256": "2e3f48bc1881bd8b00e49d69187eeacc9380475517bcd9f46586b7f991d68ee1",
    "ink": 0.187,
    "stored_bytes": 759,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -6068,7 +5292,7 @@
    "png_sha256": "5f132535a838393ba46f0888ad31e150b28f1e3b5fd6cda697cc763d9788539f",
    "ink": 0.394,
    "stored_bytes": 2256,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -6092,7 +5316,7 @@
    "png_sha256": "3b1125340c70dc086f00aa53f00b0a90bdb1be9229471a3419e8470e97adf57f",
    "ink": 0.738,
    "stored_bytes": 1216,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -6116,7 +5340,7 @@
    "png_sha256": "b72a1eba8aed4af22ddf532f30175e8d89476ab1f72281bc9f6a71b6c381e71a",
    "ink": 0.646,
    "stored_bytes": 1625,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -6140,7 +5364,7 @@
    "png_sha256": "a8614c7cf15f3471f63376c9a017d22295ca2dba6f926a3ca8409b784992da11",
    "ink": 0.511,
    "stored_bytes": 2572,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -6164,7 +5388,7 @@
    "png_sha256": "aa1ddd24399e66b3526e61e2f47bcd1e15b5a8af354d4c951a2483d406bc1ba7",
    "ink": 0.224,
    "stored_bytes": 904,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -6177,54 +5401,6 @@
    ],
    "ink_contrast_on_plate": 8.4
   },
-  "snowflake-cortex": {
-   "provider": "snowflake-cortex",
-   "display_name": "Snowflake Cortex",
-   "ok": true,
-   "asset": "providers/snowflake-cortex.png",
-   "svg": "providers/svg/snowflake-cortex.svg",
-   "source": "models.dev",
-   "svg_sha256": "f9e4d625d1563a0228fc738e3903c72a200da1aa75d156dac46c31067be0b314",
-   "png_sha256": "ee50e6e88034a066c46a1415f8a0864226d7b7c6dd7d46b60a06acf0077583b1",
-   "ink": 0.797,
-   "stored_bytes": 5111,
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    18,
-    81,
-    112
-   ],
-   "ink_contrast_on_plate": 7.76
-  },
-  "snowflake": {
-   "provider": "snowflake",
-   "display_name": "snowflake",
-   "ok": true,
-   "asset": "providers/snowflake.png",
-   "svg": "providers/svg/snowflake.svg",
-   "source": "models.dev",
-   "svg_sha256": "f9e4d625d1563a0228fc738e3903c72a200da1aa75d156dac46c31067be0b314",
-   "png_sha256": "ee50e6e88034a066c46a1415f8a0864226d7b7c6dd7d46b60a06acf0077583b1",
-   "ink": 0.797,
-   "stored_bytes": 5111,
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    18,
-    81,
-    112
-   ],
-   "ink_contrast_on_plate": 7.76
-  },
   "sokkan": {
    "provider": "sokkan",
    "display_name": "SOKKAN Router",
@@ -6236,7 +5412,7 @@
    "png_sha256": "b9e4d5d4f06eb055d08b86cfa7d8e3af8b6f52c57ff716ae2de8f8432a0f6d22",
    "ink": 0.242,
    "stored_bytes": 1997,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -6260,7 +5436,7 @@
    "png_sha256": "849da5dbd86ae4e891113f71bf7d76bad07cf050f23dccd1059e17327e40bd55",
    "ink": 0.313,
    "stored_bytes": 2596,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -6273,30 +5449,6 @@
    ],
    "ink_contrast_on_plate": 6.53
   },
-  "stability": {
-   "provider": "stability",
-   "display_name": "stability",
-   "ok": true,
-   "asset": "providers/stability.png",
-   "svg": "providers/svg/stability.svg",
-   "source": "models.dev",
-   "svg_sha256": "61c4593effe20b4fa1f0811861bb6ac199348d955b21a5c3f719bc07c9d27d3a",
-   "png_sha256": "ca0cb1719464c488c5c1bdc9aa2c92e5c1c243942546363cd6af1b843b42e629",
-   "ink": 0.456,
-   "stored_bytes": 4607,
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    87,
-    42,
-    115
-   ],
-   "ink_contrast_on_plate": 9.53
-  },
   "stackit": {
    "provider": "stackit",
    "display_name": "STACKIT",
@@ -6308,7 +5460,7 @@
    "png_sha256": "11553411bf3a8014e32a4f83c37a295e517a677c4199ac75468de324b02abca1",
    "ink": 0.217,
    "stored_bytes": 897,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -6332,7 +5484,7 @@
    "png_sha256": "591c1f44de54e2fd1a1edac393bb928875e35b077289f215a2dbc07397578fdf",
    "ink": 0.259,
    "stored_bytes": 854,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -6356,7 +5508,7 @@
    "png_sha256": "d28a00ce46226c4a0dd74313fcd9862b84929f8b8d0adfa0ca6bc21624e0c021",
    "ink": 0.731,
    "stored_bytes": 2640,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -6380,7 +5532,7 @@
    "png_sha256": "d28a00ce46226c4a0dd74313fcd9862b84929f8b8d0adfa0ca6bc21624e0c021",
    "ink": 0.731,
    "stored_bytes": 2640,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -6404,7 +5556,7 @@
    "png_sha256": "020bf25e497c4757223f9d4e31811e5d38bc2e3faa4eda9477ef43b96937125c",
    "ink": 0.158,
    "stored_bytes": 1632,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -6417,30 +5569,6 @@
    ],
    "ink_contrast_on_plate": 9.72
   },
-  "streamlake": {
-   "provider": "streamlake",
-   "display_name": "streamlake",
-   "ok": true,
-   "asset": "providers/streamlake.png",
-   "svg": "providers/svg/streamlake.svg",
-   "source": "models.dev",
-   "svg_sha256": "29d922732dd3e5c1ebdc83829e03f6502ecf00d341bdc96f9ba066c9b3e65e03",
-   "png_sha256": "493f5417744f2daf37d9247440b356b0605304a969f18bc90dbd72a7a01f597f",
-   "ink": 0.677,
-   "stored_bytes": 4221,
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    19,
-    72,
-    164
-   ],
-   "ink_contrast_on_plate": 7.59
-  },
   "subconscious": {
    "provider": "subconscious",
    "display_name": "Subconscious",
@@ -6452,7 +5580,7 @@
    "png_sha256": "3410a988f658afa65e9772e6b889aaa2ec59756ccd20980e9e839c716ae4acde",
    "ink": 0.471,
    "stored_bytes": 2028,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -6476,7 +5604,7 @@
    "png_sha256": "0a06b12acae8ac42c430c6fa759de3c221c5c441bd31250ef219ca5062c0ec35",
    "ink": 0.4,
    "stored_bytes": 2378,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -6500,7 +5628,7 @@
    "png_sha256": "6f972fb7756733c21a9546f8679dc90e603def28cebebb57078e962d148c6f6d",
    "ink": 0.374,
    "stored_bytes": 1061,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -6524,7 +5652,7 @@
    "png_sha256": "93f85a4ec8fc9d4d1ee159e47529491000ec38904da38f86eeda84d4012c76f2",
    "ink": 0.602,
    "stored_bytes": 3335,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -6537,30 +5665,6 @@
    ],
    "ink_contrast_on_plate": 12.61
   },
-  "tavily": {
-   "provider": "tavily",
-   "display_name": "Tavily",
-   "ok": true,
-   "asset": "providers/tavily.png",
-   "svg": "providers/svg/tavily.svg",
-   "source": "models.dev",
-   "svg_sha256": "2dec98b9ce5a9dd1edc52d4f8a4de7bbabe82f710dd224931f19c6bf5e3ccaff",
-   "png_sha256": "00d53c64092a3efdf66ec1476b7e7ed5898758736148e5a69386c2af0111398b",
-   "ink": 0.439,
-   "stored_bytes": 4977,
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    110,
-    86,
-    80
-   ],
-   "ink_contrast_on_plate": 6.08
-  },
   "teamorouter": {
    "provider": "teamorouter",
    "display_name": "TeamoRouter",
@@ -6572,7 +5676,7 @@
    "png_sha256": "37a06c70bbfc516af53dc562268f50e5907a03a5bfad9b33275671dd5eff5d66",
    "ink": 0.509,
    "stored_bytes": 2712,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -6596,7 +5700,7 @@
    "png_sha256": "2a219a62d79c2bec52b330035ecc2b166f5b226c3a54219644a790109cb3c693",
    "ink": 0.347,
    "stored_bytes": 1958,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -6609,93 +5713,6 @@
    ],
    "ink_contrast_on_plate": 12.99
   },
-  "tencent-token-plan-intl": {
-   "provider": "tencent-token-plan-intl",
-   "display_name": "Tencent Token Plan (International)",
-   "ok": true,
-   "asset": "providers/tencent-token-plan-intl.png",
-   "svg": "providers/svg/tencent-token-plan-intl.svg",
-   "source": "models.dev",
-   "svg_sha256": "f860dae064a3afd24970efd2bc5892f39438526bf52c3a9748f61fc05c1cfd58",
-   "png_sha256": "f97ef194e74cc097b8b8abbbc7a67922b3ae1bd9194457abb8243dbde1d1c88b",
-   "ink": 0.45,
-   "stored_bytes": 4360,
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    0,
-    71,
-    108
-   ],
-   "ink_contrast_on_plate": 8.93
-  },
-  "tencent-tokenhub": {
-   "provider": "tencent-tokenhub",
-   "display_name": "Tencent TokenHub",
-   "ok": true,
-   "asset": "providers/tencent-tokenhub.png",
-   "svg": "providers/svg/tencent-tokenhub.svg",
-   "source": "models.dev",
-   "svg_sha256": "f860dae064a3afd24970efd2bc5892f39438526bf52c3a9748f61fc05c1cfd58",
-   "png_sha256": "f97ef194e74cc097b8b8abbbc7a67922b3ae1bd9194457abb8243dbde1d1c88b",
-   "ink": 0.45,
-   "stored_bytes": 4360,
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    0,
-    71,
-    108
-   ],
-   "ink_contrast_on_plate": 8.93
-  },
-  "tencent": {
-   "provider": "tencent",
-   "display_name": "tencent",
-   "ok": true,
-   "asset": "providers/tencent.png",
-   "svg": "providers/svg/tencent.svg",
-   "source": "models.dev",
-   "svg_sha256": "7c370ad4b75e3f30d0fa7da71f90466a0ee95a887189479aa9df414079b50eb6",
-   "png_sha256": "e2748b5e6105ac3dc68a47921e00bb5431201f447ff8368691dbaef580932787",
-   "ink": 0.42,
-   "stored_bytes": 3262,
-   "lifted": {
-    "why": "ink [0, 82, 217] read 2.91:1 on the card [12, 16, 22], below the 3.0:1 floor",
-    "factor": 1.05,
-    "from": [
-     0,
-     82,
-     217
-    ],
-    "to": [
-     0,
-     86,
-     228
-    ],
-    "contrast_after": 3.13
-   },
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    0,
-    51,
-    136
-   ],
-   "ink_contrast_on_plate": 10.34
-  },
   "tensorx": {
    "provider": "tensorx",
    "display_name": "TensorX",
@@ -6707,7 +5724,7 @@
    "png_sha256": "b42dc4ede6d3d93b52572803770ac24411458d30f4d210983300360cc9018bd9",
    "ink": 0.308,
    "stored_bytes": 1857,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -6731,7 +5748,7 @@
    "png_sha256": "6c43fb15d440b4b75360986c5dcab9e3eb8720cf28a9fe5b38ae87dc74ba4300",
    "ink": 0.471,
    "stored_bytes": 1482,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -6755,7 +5772,7 @@
    "png_sha256": "16aeb61e065aeb6b96fcb41a84f2d287fda7d0153ffad13cd62a4985716aa206",
    "ink": 0.367,
    "stored_bytes": 2558,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -6779,7 +5796,7 @@
    "png_sha256": "54685d28c67645f331daa291d2f3e54d141d60c1f6ee33cd8363fe47721a4779",
    "ink": 0.17,
    "stored_bytes": 1167,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -6803,7 +5820,7 @@
    "png_sha256": "372334a75b0aac0461122802691fdd52a9d1b806bc445322ce9139d092081067",
    "ink": 0.155,
    "stored_bytes": 1091,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -6827,7 +5844,7 @@
    "png_sha256": "b36b0900451b9bbe8c011d480528f322f3b9b83433a2b375a665f5151dc0b7a9",
    "ink": 0.341,
    "stored_bytes": 1536,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -6851,7 +5868,7 @@
    "png_sha256": "e1425bda8c21d40dd1aec9781c269c18297ba3ee9ee40e9990ca3a8f7e6c2fa7",
    "ink": 0.11,
    "stored_bytes": 375,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -6875,7 +5892,7 @@
    "png_sha256": "c9da2cfd3b65bcdb60df20ba6a9df93c30dec1848dac03c2882250ef4e850ff4",
    "ink": 0.715,
    "stored_bytes": 5149,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -6899,7 +5916,7 @@
    "png_sha256": "9bef158ae4d7cd095e7a4aeff41dca430d9017939d7af83ba8d30218a2db3882",
    "ink": 0.449,
    "stored_bytes": 1928,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -6923,7 +5940,7 @@
    "png_sha256": "954670971852b5655631a7248cf44cb0a172708cdd34bebfe8892bdef328914b",
    "ink": 0.135,
    "stored_bytes": 1141,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -6947,7 +5964,7 @@
    "png_sha256": "832afd67dcf2b706692da687bf8843de30620ff44832337dc94f7182759621a3",
    "ink": 0.447,
    "stored_bytes": 1106,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -6971,7 +5988,7 @@
    "png_sha256": "1878627e9ecb1b5a4dd1946d90f7f5dec92bc3b8418080de9209f41b4894352b",
    "ink": 0.522,
    "stored_bytes": 992,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -6995,7 +6012,7 @@
    "png_sha256": "c9998cb25461df1919dd2955501530dafc20b4a77455fbe5ae5cfbfd7ad01fcd",
    "ink": 0.285,
    "stored_bytes": 1774,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -7019,7 +6036,7 @@
    "png_sha256": "6f920dd031fa4fa443dc051b8b1492c37e977e512b8543bb79bda1b5b9538ddc",
    "ink": 0.213,
    "stored_bytes": 1896,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -7043,7 +6060,7 @@
    "png_sha256": "c9aaec9e4e025acb09217bc5fd204fa238ded9800d4948956863ad8544de29fd",
    "ink": 0.378,
    "stored_bytes": 1332,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -7067,7 +6084,7 @@
    "png_sha256": "547d98310dbb24e9ed58879581d06bdb8cb950ea2e8d2aea7eb26b994b0b04c5",
    "ink": 0.408,
    "stored_bytes": 886,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -7091,7 +6108,7 @@
    "png_sha256": "4d669a83dd799b797bb53af50583d31ae20a543f5335c42e1c84f8ff906f02a2",
    "ink": 0.461,
    "stored_bytes": 3113,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -7115,7 +6132,7 @@
    "png_sha256": "eb5877a60669fef083f1a938664f209da251770cebdcca4e6e0f96cc921bee94",
    "ink": 0.181,
    "stored_bytes": 876,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -7139,7 +6156,7 @@
    "png_sha256": "13543544384b7d491720f05c67b0be5434fa1e90b99bb50a880d9b4047bdfcc2",
    "ink": 0.34,
    "stored_bytes": 1386,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -7163,7 +6180,7 @@
    "png_sha256": "7c81e822626d06eac64397d5c81719e74d5dc94ac8ecb13531e21239f9579deb",
    "ink": 0.251,
    "stored_bytes": 640,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -7187,7 +6204,7 @@
    "png_sha256": "b07d70ec1d27fbb01c302195581de61837d6f3b994bc29ead67e3bd4ad812259",
    "ink": 0.233,
    "stored_bytes": 2263,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -7211,7 +6228,7 @@
    "png_sha256": "5425e05e65a7d550ade973b94cd2fcba663355423d550e0747a620fa7d04e3d1",
    "ink": 0.318,
    "stored_bytes": 1102,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -7224,30 +6241,6 @@
    ],
    "ink_contrast_on_plate": 8.02
   },
-  "upstage": {
-   "provider": "upstage",
-   "display_name": "Upstage",
-   "ok": true,
-   "asset": "providers/upstage.png",
-   "svg": "providers/svg/upstage.svg",
-   "source": "models.dev",
-   "svg_sha256": "206e23f9143cd308998cddae36b674651d7435eebc357c596dacb2b39228a485",
-   "png_sha256": "610a22fd21f843fae713f39707fb9c5eb754a095977af91f14c3182a5e6f0e0a",
-   "ink": 0.524,
-   "stored_bytes": 3888,
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    67,
-    62,
-    112
-   ],
-   "ink_contrast_on_plate": 8.75
-  },
   "v0": {
    "provider": "v0",
    "display_name": "v0",
@@ -7259,7 +6252,7 @@
    "png_sha256": "2002da7dc4dfb1b365c083360579cdcf47bdfa4da184328b01a6234f41f38864",
    "ink": 0.413,
    "stored_bytes": 2242,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -7283,7 +6276,7 @@
    "png_sha256": "805b716e9d58f02c75064e04bc5812ece5846399924703763d903d6dc9518fac",
    "ink": 0.406,
    "stored_bytes": 3412,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -7307,7 +6300,7 @@
    "png_sha256": "a32e89da238cbbb89135d11f058c7383ea7988f82f4c7959d4edbf07cb6c8e73",
    "ink": 0.307,
    "stored_bytes": 2755,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -7331,7 +6324,7 @@
    "png_sha256": "700f96235d5c77eea75c71667b3d5eb67b1550127d03d9cfd7bd3ad14b4c23f1",
    "ink": 0.308,
    "stored_bytes": 1368,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -7355,7 +6348,7 @@
    "png_sha256": "fd0af6f747f515b5e0202b71cc8d051f790d649e864250cee16cc3f75b1ebb8c",
    "ink": 0.113,
    "stored_bytes": 1178,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -7368,30 +6361,6 @@
    ],
    "ink_contrast_on_plate": 7.12
   },
-  "vertex_ai": {
-   "provider": "vertex_ai",
-   "display_name": "vertex_ai",
-   "ok": true,
-   "asset": "providers/vertex_ai.png",
-   "svg": "providers/svg/vertex_ai.svg",
-   "source": "models.dev",
-   "svg_sha256": "40f8bb6f7aca8d80ce2b0bd0d976e8e3ddeada3719758d262ea20075c11ad764",
-   "png_sha256": "54078e8b8f447f9db3a064b6764ee32c13c1ccc005237c2cabdbcfa833dea891",
-   "ink": 0.59,
-   "stored_bytes": 6105,
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    36,
-    50,
-    74
-   ],
-   "ink_contrast_on_plate": 11.6
-  },
   "vispark": {
    "provider": "vispark",
    "display_name": "Vispark",
@@ -7403,7 +6372,7 @@
    "png_sha256": "d1fffe34a001a6a63d234939750acf356dd3408d1386f7240a3aa580d89b50ee",
    "ink": 0.448,
    "stored_bytes": 2628,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -7427,7 +6396,7 @@
    "png_sha256": "30678a02a2ab4d9eb70d03500ba458551641666cae24f1ed786249b2b7721390",
    "ink": 0.627,
    "stored_bytes": 2858,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -7451,7 +6420,7 @@
    "png_sha256": "bd494b65c7c3b27e9a9479dad130e27ed65d23a40871d20002b8b46c71d8d85c",
    "ink": 0.422,
    "stored_bytes": 1724,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -7464,46 +6433,6 @@
    ],
    "ink_contrast_on_plate": 11.51
   },
-  "voyage": {
-   "provider": "voyage",
-   "display_name": "voyage",
-   "ok": true,
-   "asset": "providers/voyage.png",
-   "svg": "providers/svg/voyage.svg",
-   "source": "models.dev",
-   "svg_sha256": "96423656ee32fb76eba43b9030612c997889b056912ddbc9b249f960adb2e333",
-   "png_sha256": "1d9f9aabd9074286b98fb6acbf3944aa2aa6c88d2681ce08b5d78c210d9e79b8",
-   "ink": 0.371,
-   "stored_bytes": 4487,
-   "note": "its own icon with the fill forced to white: the file draws in black, which is invisible on this page",
-   "lifted": {
-    "why": "ink [1, 105, 116] read 2.97:1 on the card [12, 16, 22], below the 3.0:1 floor",
-    "factor": 1.15,
-    "from": [
-     1,
-     105,
-     116
-    ],
-    "to": [
-     1,
-     121,
-     134
-    ],
-    "contrast_after": 3.71
-   },
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    1,
-    57,
-    64
-   ],
-   "ink_contrast_on_plate": 11.39
-  },
   "vultr": {
    "provider": "vultr",
    "display_name": "Vultr",
@@ -7515,7 +6444,7 @@
    "png_sha256": "242c7ec1907e13dd623ca2146c74aa6fceb7356fafef7605c4094a5a0611b671",
    "ink": 0.291,
    "stored_bytes": 1926,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -7539,7 +6468,7 @@
    "png_sha256": "6af444bb1440479d907342c8dea0ea886fea71bf68e63776ef2240d3fde756c3",
    "ink": 0.095,
    "stored_bytes": 1231,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -7563,7 +6492,7 @@
    "png_sha256": "e9e03f4e858e55982005cc54f44b4c889370590cfee7d92783f7719693a5444d",
    "ink": 0.555,
    "stored_bytes": 3763,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -7587,7 +6516,7 @@
    "png_sha256": "98453739f3e7379e201cd3b4398c3cea9d64d515597721a61e9bf541f265cac4",
    "ink": 0.292,
    "stored_bytes": 1564,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -7600,30 +6529,6 @@
    ],
    "ink_contrast_on_plate": 12.86
   },
-  "watsonx": {
-   "provider": "watsonx",
-   "display_name": "watsonx.ai",
-   "ok": true,
-   "asset": "providers/watsonx.png",
-   "svg": "providers/svg/watsonx.svg",
-   "source": "models.dev",
-   "svg_sha256": "62c37af8c3f191572921197a29c90687079e62d3033f503faae59cdc96af0fb2",
-   "png_sha256": "aabfa64b7fa300f657750b4ee504ed68a8462e4b7bb02387214ec793df5f3266",
-   "ink": 0.422,
-   "stored_bytes": 1759,
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    70,
-    70,
-    70
-   ],
-   "ink_contrast_on_plate": 8.5
-  },
   "watt": {
    "provider": "watt",
    "display_name": "Watt Cloud",
@@ -7635,7 +6540,7 @@
    "png_sha256": "249c7a1b801aa4d3038086a8f9af874d054311b13d484b8649aa83e659fc0ffa",
    "ink": 0.208,
    "stored_bytes": 1474,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -7659,7 +6564,7 @@
    "png_sha256": "3ed193be3c07a3f8942c38b223236208732bc8caf650f161fbaa5ed6e10a6ee1",
    "ink": 0.33,
    "stored_bytes": 2145,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -7672,54 +6577,6 @@
    ],
    "ink_contrast_on_plate": 7.56
   },
-  "xfyun": {
-   "provider": "xfyun",
-   "display_name": "iFlytek Spark",
-   "ok": true,
-   "asset": "providers/xfyun.png",
-   "svg": "providers/svg/xfyun.svg",
-   "source": "models.dev",
-   "svg_sha256": "4068581452b808e4d9f8c5b43b42d324512d6801de26e57cf848125c28db85bc",
-   "png_sha256": "df150c8bdfb133adcec92110e363bdb357b4ec03debaee867daa9cc196078578",
-   "ink": 0.611,
-   "stored_bytes": 6801,
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    49,
-    82,
-    114
-   ],
-   "ink_contrast_on_plate": 7.33
-  },
-  "xiaomi": {
-   "provider": "xiaomi",
-   "display_name": "Xiaomi",
-   "ok": true,
-   "asset": "providers/xiaomi.png",
-   "svg": "providers/svg/xiaomi.svg",
-   "source": "models.dev",
-   "svg_sha256": "b04ad7dad52af2212c4567daf0ee6856f2c4625c92c680a27f9880295d558b71",
-   "png_sha256": "7860e902a6e83ce7ffee7941f911724fedd7d17b1147560a4f1b400f0d060471",
-   "ink": 0.444,
-   "stored_bytes": 2183,
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    74,
-    74,
-    74
-   ],
-   "ink_contrast_on_plate": 7.98
-  },
   "xpersona": {
    "provider": "xpersona",
    "display_name": "Xpersona",
@@ -7731,7 +6588,7 @@
    "png_sha256": "5cd7b77cf5ed78a1cdc7d21a546e4e548ba45fb860abf589afa3fdc77359f92f",
    "ink": 0.251,
    "stored_bytes": 1770,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -7755,7 +6612,7 @@
    "png_sha256": "2c39414e255007b454538495f5a54836e79807f63dffa5d4085acac0a54344b8",
    "ink": 0.352,
    "stored_bytes": 2685,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -7779,7 +6636,7 @@
    "png_sha256": "f9e32d9ac4e326a6eb59d787c997dd9397b9b2c55c25f6d43de1b509e800a491",
    "ink": 0.319,
    "stored_bytes": 1810,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -7804,7 +6661,7 @@
    "ink": 0.332,
    "stored_bytes": 2379,
    "note": "its own icon with the fill forced to white: the file draws in black, which is invisible on this page",
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -7828,7 +6685,7 @@
    "png_sha256": "823042be92567b3a0c1b3481ec25f6fa97234449e0573c2cdf0ebd441afd6db3",
    "ink": 0.263,
    "stored_bytes": 1436,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -7852,7 +6709,7 @@
    "png_sha256": "de59c600dfa940224a4df1f99e4f48a5996c12a531bc0b1e09c17fb0ecb18af5",
    "ink": 0.843,
    "stored_bytes": 5475,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -7876,7 +6733,7 @@
    "png_sha256": "1be55de2911ad00a29ce4ce4bfd2768aa67127af807e45b3fff9d8178443b598",
    "ink": 0.334,
    "stored_bytes": 1964,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -7889,54 +6746,6 @@
    ],
    "ink_contrast_on_plate": 10.93
   },
-  "zhipu": {
-   "provider": "zhipu",
-   "display_name": "Zhipu (Z.ai / bigmodel.cn)",
-   "ok": true,
-   "asset": "providers/zhipu.png",
-   "svg": "providers/svg/zhipu.svg",
-   "source": "models.dev",
-   "svg_sha256": "8174e65ff71647d5c705c920c953a82bd723d9e3e42887bdd4ffc9dfe51207a0",
-   "png_sha256": "db231a9f99177592681d9a6a21e7935cb2fa9769ae661d7db01d9cec77a27571",
-   "ink": 0.388,
-   "stored_bytes": 5306,
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    16,
-    26,
-    74
-   ],
-   "ink_contrast_on_plate": 14.91
-  },
-  "zhipuai": {
-   "provider": "zhipuai",
-   "display_name": "Zhipu AI",
-   "ok": true,
-   "asset": "providers/zhipuai.png",
-   "svg": "providers/svg/zhipuai.svg",
-   "source": "models.dev",
-   "svg_sha256": "8174e65ff71647d5c705c920c953a82bd723d9e3e42887bdd4ffc9dfe51207a0",
-   "png_sha256": "db231a9f99177592681d9a6a21e7935cb2fa9769ae661d7db01d9cec77a27571",
-   "ink": 0.388,
-   "stored_bytes": 5306,
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    16,
-    26,
-    74
-   ],
-   "ink_contrast_on_plate": 14.91
-  },
   "zro": {
    "provider": "zro",
    "display_name": "Zro (MoonMath.ai)",
@@ -7948,7 +6757,7 @@
    "png_sha256": "83008020677838c14c26494e42ea8db30393574a0099abdff5c42a73bfbe63a4",
    "ink": 0.325,
    "stored_bytes": 1008,
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -7961,30 +6770,6 @@
    ],
    "ink_contrast_on_plate": 12.99
   },
-  "libertai": {
-   "provider": "libertai",
-   "display_name": "libertai",
-   "ok": true,
-   "asset": "providers/libertai.png",
-   "source": "the provider's own site",
-   "url": "https://libertai.io/favicon.ico",
-   "kind": "site-icon",
-   "fetched": "2026-12-19",
-   "png_sha256": "e8ba0886c9af959f9ea00fd374271fce6eb6ee38ca850123abfea07875b23c7e",
-   "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
-   "plate_rgb": [
-    12,
-    16,
-    22
-   ],
-   "ink_rgb": [
-    186,
-    156,
-    250
-   ],
-   "ink_contrast_on_plate": 8.37
-  },
   "plugsky": {
    "provider": "plugsky",
    "display_name": "Plugsky",
@@ -7996,18 +6781,18 @@
    "fetched": "2026-12-19",
    "png_sha256": "fe7a0888191178d4950cde36fb4fb5dd17fb9a5b807b5e12d1b7ad3772a4ccc4",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
+   "plate": "own",
    "plate_rgb": [
-    12,
+    4,
     16,
-    22
+    24
    ],
    "ink_rgb": [
-    54,
-    154,
-    177
+    64,
+    180,
+    206
    ],
-   "ink_contrast_on_plate": 5.82
+   "ink_contrast_on_plate": 7.91
   },
   "runinfra": {
    "provider": "runinfra",
@@ -8020,18 +6805,18 @@
    "fetched": "2026-12-19",
    "png_sha256": "6741001a5065a540163eac7482932db6f440d2a31e83084f88cd18da95f4bda3",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "light",
+   "plate": "own",
    "plate_rgb": [
-    242,
-    243,
-    245
+    27,
+    25,
+    19
    ],
    "ink_rgb": [
-    83,
-    82,
-    77
+    213,
+    212,
+    211
    ],
-   "ink_contrast_on_plate": 7.05
+   "ink_contrast_on_plate": 11.87
   },
   "serpsearch": {
    "provider": "serpsearch",
@@ -8044,18 +6829,18 @@
    "fetched": "2026-12-19",
    "png_sha256": "b733a3daab67ef3912be2085c99ee16a4444f0ca3ff756d6b9ca9910fab1085b",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
+   "plate": "own",
    "plate_rgb": [
-    12,
-    16,
-    22
+    87,
+    13,
+    248
    ],
    "ink_rgb": [
-    110,
-    47,
-    245
+    212,
+    193,
+    253
    ],
-   "ink_contrast_on_plate": 3.08
+   "ink_contrast_on_plate": 4.56
   },
   "soniox": {
    "provider": "soniox",
@@ -8068,18 +6853,18 @@
    "fetched": "2026-12-19",
    "png_sha256": "fb7e7cee4fbf903ae8e57d1cff89aba64a42abea654b90f8acbeb78cba780b6f",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
+   "plate": "own",
    "plate_rgb": [
-    12,
-    16,
-    22
+    255,
+    255,
+    255
    ],
    "ink_rgb": [
-    194,
-    199,
-    214
+    64,
+    81,
+    130
    ],
-   "ink_contrast_on_plate": 11.29
+   "ink_contrast_on_plate": 7.73
   },
   "typecast": {
    "provider": "typecast",
@@ -8092,18 +6877,18 @@
    "fetched": "2026-12-19",
    "png_sha256": "85284c63b5f258ac30243b0fb26ed20c4fef6a4e562f987881cd2c1738a5d13a",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
+   "plate": "own",
    "plate_rgb": [
-    12,
-    16,
-    22
+    255,
+    255,
+    255
    ],
    "ink_rgb": [
-    221,
-    217,
-    218
+    90,
+    75,
+    79
    ],
-   "ink_contrast_on_plate": 13.63
+   "ink_contrast_on_plate": 8.22
   },
   "wafer.ai": {
    "provider": "wafer.ai",
@@ -8116,18 +6901,18 @@
    "fetched": "2026-12-19",
    "png_sha256": "9561db5c7b87f17822900fd4e70e15c1d27233977b949bcbc355765b68e5e375",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
+   "plate": "own",
    "plate_rgb": [
-    12,
-    16,
-    22
+    255,
+    255,
+    255
    ],
    "ink_rgb": [
-    226,
-    226,
-    226
+    43,
+    43,
+    43
    ],
-   "ink_contrast_on_plate": 14.72
+   "ink_contrast_on_plate": 14.16
   },
   "dreamprompting": {
    "provider": "dreamprompting",
@@ -8140,42 +6925,18 @@
    "fetched": "2026-12-19",
    "png_sha256": "88e81106495d1e0c7a3f5aefc8bf72d91d89d333a0c2b5dca216fb5170fad646",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "light",
+   "plate": "own",
    "plate_rgb": [
-    242,
-    243,
-    245
+    10,
+    10,
+    11
    ],
    "ink_rgb": [
-    55,
-    55,
-    56
+    215,
+    215,
+    215
    ],
-   "ink_contrast_on_plate": 10.71
-  },
-  "lucidity": {
-   "provider": "lucidity",
-   "display_name": "Lucidity Composite",
-   "ok": true,
-   "asset": "providers/lucidity.png",
-   "source": "the provider's own site",
-   "url": "https://lucidity.sh/favicon.ico",
-   "kind": "site-icon",
-   "fetched": "2026-12-19",
-   "png_sha256": "646e6f1bffdd9884290f527043487090af89514ba387c4ad2231247d8f314bdd",
-   "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    40,
-    45,
-    45
-   ],
-   "ink_contrast_on_plate": 12.58
+   "ink_contrast_on_plate": 13.75
   },
   "meragpt": {
    "provider": "meragpt",
@@ -8188,18 +6949,18 @@
    "fetched": "2026-12-19",
    "png_sha256": "206b9d0b5c719677318858dfa139b076eb6aec37e025e8990542a2aec12ce835",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "light",
+   "plate": "own",
    "plate_rgb": [
-    242,
-    243,
-    245
+    10,
+    10,
+    10
    ],
    "ink_rgb": [
-    54,
-    54,
-    54
+    207,
+    207,
+    207
    ],
-   "ink_contrast_on_plate": 10.88
+   "ink_contrast_on_plate": 12.71
   },
   "nabh": {
    "provider": "nabh",
@@ -8212,18 +6973,18 @@
    "fetched": "2026-12-19",
    "png_sha256": "9ccff9d8b77a619f96644300c141dd4c47f90b4932120231cd440af060b760b0",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "light",
+   "plate": "own",
    "plate_rgb": [
-    242,
-    243,
-    245
+    11,
+    14,
+    35
    ],
    "ink_rgb": [
-    26,
-    39,
-    72
+    70,
+    114,
+    192
    ],
-   "ink_contrast_on_plate": 13.25
+   "ink_contrast_on_plate": 4.02
   },
   "routeway": {
    "provider": "routeway",
@@ -8236,42 +6997,18 @@
    "fetched": "2026-12-19",
    "png_sha256": "54e6271c88aeb42e66392910378db6edd4c2f6519ae81e3a30c5307f994c6c25",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
+   "plate": "own",
    "plate_rgb": [
-    12,
-    16,
-    22
+    255,
+    255,
+    255
    ],
    "ink_rgb": [
-    106,
-    106,
-    159
+    89,
+    89,
+    148
    ],
-   "ink_contrast_on_plate": 3.79
-  },
-  "waterfall": {
-   "provider": "waterfall",
-   "display_name": "Waterfall",
-   "ok": true,
-   "asset": "providers/waterfall.png",
-   "source": "the provider's own site",
-   "url": "https://getwaterfall.org/favicon.ico",
-   "kind": "site-icon",
-   "fetched": "2026-12-19",
-   "png_sha256": "89502884dd45c628ff9edfe78c115963b04845cf151077b1e2b4dfe7ef09e123",
-   "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    34,
-    34,
-    34
-   ],
-   "ink_contrast_on_plate": 14.33
+   "ink_contrast_on_plate": 6.4
   },
   "abliteration-ai": {
    "provider": "abliteration-ai",
@@ -8284,18 +7021,18 @@
    "fetched": "2026-12-19",
    "png_sha256": "4f5e9b7cdc50b00976da47d8bc9636cfd72d235936c0b1fd2e1878c81024625b",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
+   "plate": "own",
    "plate_rgb": [
-    12,
-    16,
-    22
+    236,
+    232,
+    230
    ],
    "ink_rgb": [
-    207,
-    204,
-    202
+    78,
+    77,
+    76
    ],
-   "ink_contrast_on_plate": 11.93
+   "ink_contrast_on_plate": 6.93
   },
   "aclide": {
    "provider": "aclide",
@@ -8308,66 +7045,18 @@
    "fetched": "2026-12-19",
    "png_sha256": "c812e0f049ad2ec48176224634ffdfa75573cab3f85b5fddeed2596fb94564fc",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
+   "plate": "own",
    "plate_rgb": [
-    12,
-    16,
-    22
+    255,
+    255,
+    255
    ],
    "ink_rgb": [
-    201,
-    201,
-    201
+    105,
+    105,
+    105
    ],
-   "ink_contrast_on_plate": 11.51
-  },
-  "aihorde": {
-   "provider": "aihorde",
-   "display_name": "AI Horde",
-   "ok": true,
-   "asset": "providers/aihorde.png",
-   "source": "the provider's own site",
-   "url": "https://aihorde.net/apple-touch-icon.png",
-   "kind": "site-icon",
-   "fetched": "2026-12-19",
-   "png_sha256": "ce666c79ab8e64e13b8318ece136ef1490f3370b2a711930f7b990626f1570e3",
-   "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
-   "plate_rgb": [
-    12,
-    16,
-    22
-   ],
-   "ink_rgb": [
-    199,
-    225,
-    248
-   ],
-   "ink_contrast_on_plate": 14.12
-  },
-  "ainative": {
-   "provider": "ainative",
-   "display_name": "AINative Studio",
-   "ok": true,
-   "asset": "providers/ainative.png",
-   "source": "the provider's own site",
-   "url": "https://ainative.studio/apple-touch-icon.png",
-   "kind": "site-icon",
-   "fetched": "2026-12-19",
-   "png_sha256": "e1a1c94fe82b10e0fbbbac8f9177dddaae457441ca4dd92225b99ed6af530cf6",
-   "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    68,
-    48,
-    140
-   ],
-   "ink_contrast_on_plate": 9.24
+   "ink_contrast_on_plate": 5.49
   },
   "apify": {
    "provider": "apify",
@@ -8380,7 +7069,7 @@
    "fetched": "2026-12-19",
    "png_sha256": "16208953c84d0b672a16c1d0c8b8625d3d5af0a43b0a2b496d3dad03e6cf604d",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -8404,18 +7093,18 @@
    "fetched": "2026-12-19",
    "png_sha256": "60aeb6fdd7c13d2a1b4c286ba418c41d404beb10e53f9d1343f2239bbf1a23b7",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "light",
+   "plate": "own",
    "plate_rgb": [
-    242,
-    243,
-    245
+    0,
+    0,
+    0
    ],
    "ink_rgb": [
-    11,
-    9,
-    6
+    147,
+    118,
+    74
    ],
-   "ink_contrast_on_plate": 17.91
+   "ink_contrast_on_plate": 4.93
   },
   "bai": {
    "provider": "bai",
@@ -8428,7 +7117,7 @@
    "fetched": "2026-12-19",
    "png_sha256": "9e31d5c5edf4acf683c72095098953702d5d77ee9f6b230daa7a6763184b84e9",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -8441,30 +7130,6 @@
    ],
    "ink_contrast_on_plate": 4.02
   },
-  "beatapi": {
-   "provider": "beatapi",
-   "display_name": "BeatAPI",
-   "ok": true,
-   "asset": "providers/beatapi.png",
-   "source": "the provider's own site",
-   "url": "https://beatapi.io/apple-touch-icon.png",
-   "kind": "site-icon",
-   "fetched": "2026-12-19",
-   "png_sha256": "3b37da434864ddc38c38eeb13fd04135702695c6dcb5de699f0a7636d6ff9d6b",
-   "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    8,
-    30,
-    81
-   ],
-   "ink_contrast_on_plate": 14.39
-  },
   "blockrun": {
    "provider": "blockrun",
    "display_name": "BlockRun",
@@ -8476,18 +7141,18 @@
    "fetched": "2026-12-19",
    "png_sha256": "f06888ad8b8e86cf419238367c2c836fe26758f9d4b8e992ef30120bff1cff04",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
+   "plate": "own",
    "plate_rgb": [
-    12,
-    16,
-    22
+    255,
+    255,
+    255
    ],
    "ink_rgb": [
-    207,
-    207,
-    207
+    40,
+    40,
+    40
    ],
-   "ink_contrast_on_plate": 12.24
+   "ink_contrast_on_plate": 14.74
   },
   "clod": {
    "provider": "clod",
@@ -8500,18 +7165,18 @@
    "fetched": "2026-12-19",
    "png_sha256": "cd78d10cb00d60151d3d95de39f7fdddbe0f83ddc7c60314d162e0795c0fc8e7",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
+   "plate": "own",
    "plate_rgb": [
-    12,
-    16,
-    22
+    255,
+    185,
+    116
    ],
    "ink_rgb": [
-    240,
-    175,
-    110
+    91,
+    67,
+    42
    ],
-   "ink_contrast_on_plate": 10.04
+   "ink_contrast_on_plate": 5.46
   },
   "cortecs": {
    "provider": "cortecs",
@@ -8524,18 +7189,18 @@
    "fetched": "2026-12-19",
    "png_sha256": "0b1b7363dd974800c6a1717e77abb0f6ae125b72aee550bf0c7beaf19ff8bf83",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "light",
+   "plate": "own",
    "plate_rgb": [
-    242,
-    243,
-    245
+    0,
+    51,
+    129
    ],
    "ink_rgb": [
-    34,
-    78,
-    145
+    193,
+    206,
+    225
    ],
-   "ink_contrast_on_plate": 7.37
+   "ink_contrast_on_plate": 7.36
   },
   "engy": {
    "provider": "engy",
@@ -8548,7 +7213,7 @@
    "fetched": "2026-12-19",
    "png_sha256": "03c3d0d53060426c57658945007581d2b377fbf40f5ae84ac7078257cdc63315",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -8561,30 +7226,6 @@
    ],
    "ink_contrast_on_plate": 3.46
   },
-  "freeai": {
-   "provider": "freeai",
-   "display_name": "Free.ai",
-   "ok": true,
-   "asset": "providers/freeai.png",
-   "source": "the provider's own site",
-   "url": "https://free.ai/favicon.ico",
-   "kind": "site-icon",
-   "fetched": "2026-12-19",
-   "png_sha256": "afe22fe97e5f7ce551a5b97a9b8c6c5d98e1dcb497f964511862e1415bb11a70",
-   "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
-   "plate_rgb": [
-    12,
-    16,
-    22
-   ],
-   "ink_rgb": [
-    38,
-    167,
-    86
-   ],
-   "ink_contrast_on_plate": 6.12
-  },
   "gizmo": {
    "provider": "gizmo",
    "display_name": "Gizmo",
@@ -8596,7 +7237,7 @@
    "fetched": "2026-12-19",
    "png_sha256": "9a39e4e63e7cf946eb9ad5998f958572ff6dc6cadd72f21f6216b7cb8bd862a5",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -8620,42 +7261,18 @@
    "fetched": "2026-12-19",
    "png_sha256": "eec7026c433b07f0905270a5f3bc2be2752d7367e1aeb341222174dfa7c8975b",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "light",
+   "plate": "own",
    "plate_rgb": [
-    242,
-    243,
-    245
+    0,
+    0,
+    0
    ],
    "ink_rgb": [
-    38,
-    38,
-    38
+    222,
+    222,
+    222
    ],
-   "ink_contrast_on_plate": 13.63
-  },
-  "inco": {
-   "provider": "inco",
-   "display_name": "Inco",
-   "ok": true,
-   "asset": "providers/inco.png",
-   "source": "the provider's own site",
-   "url": "https://inco.ai/apple-touch-icon.png",
-   "kind": "site-icon",
-   "fetched": "2026-12-19",
-   "png_sha256": "5443c4126d342f443d23bb29fa6b625c15a3643b5d6ad890b7391a3473fc172a",
-   "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
-   "plate_rgb": [
-    12,
-    16,
-    22
-   ],
-   "ink_rgb": [
-    246,
-    161,
-    141
-   ],
-   "ink_contrast_on_plate": 9.44
+   "ink_contrast_on_plate": 15.61
   },
   "inferbase": {
    "provider": "inferbase",
@@ -8668,7 +7285,7 @@
    "fetched": "2026-12-19",
    "png_sha256": "e47243a150ad67a0b53f7ac590b1c7cc90fa375e687e182bc49798df68f2155d",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -8681,54 +7298,6 @@
    ],
    "ink_contrast_on_plate": 4.44
   },
-  "keenable": {
-   "provider": "keenable",
-   "display_name": "Keenable",
-   "ok": true,
-   "asset": "providers/keenable.png",
-   "source": "the provider's own site",
-   "url": "https://keenable.ai/favicon.ico",
-   "kind": "site-icon",
-   "fetched": "2026-12-19",
-   "png_sha256": "38fdf0fe5c37bf6a8c913721c11bbc83bbb224657677d9c3b1efde1df14e2c0b",
-   "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    3,
-    78,
-    210
-   ],
-   "ink_contrast_on_plate": 6.25
-  },
-  "keln": {
-   "provider": "keln",
-   "display_name": "Keln",
-   "ok": true,
-   "asset": "providers/keln.png",
-   "source": "the provider's own site",
-   "url": "https://keln.ai/favicon.ico",
-   "kind": "site-icon",
-   "fetched": "2026-12-19",
-   "png_sha256": "335a326ef315945357a1a690bac7ace56ff0b447083849e89521098fb48b1093",
-   "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    17,
-    34,
-    177
-   ],
-   "ink_contrast_on_plate": 10.02
-  },
   "kenari": {
    "provider": "kenari",
    "display_name": "Kenari",
@@ -8740,23 +7309,23 @@
    "fetched": "2026-12-19",
    "png_sha256": "ac38130cad877f9bd08da89a3f508598164a766362a22a7212083936c238cc57",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "light",
+   "plate": "own",
    "plate_rgb": [
-    242,
-    243,
-    245
+    107,
+    26,
+    19
    ],
    "ink_rgb": [
-    146,
-    74,
-    17
+    224,
+    170,
+    13
    ],
-   "ink_contrast_on_plate": 5.89
+   "ink_contrast_on_plate": 5.57
   },
   "kiosapi": {
    "provider": "kiosapi",
    "display_name": "KiosAPI",
-   "ok": true,
+   "ok": false,
    "asset": "providers/kiosapi.png",
    "source": "the provider's own site",
    "url": "https://kiosapi.id/favicon.png",
@@ -8764,18 +7333,19 @@
    "fetched": "2026-12-19",
    "png_sha256": "1d0637a0a05d962875578fddfaa8cd6d42919fbbb6db7a553034e127a4603ec0",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
+   "plate": "own",
    "plate_rgb": [
-    12,
-    16,
-    22
+    139,
+    92,
+    246
    ],
    "ink_rgb": [
-    151,
-    109,
-    245
+    247,
+    243,
+    254
    ],
-   "ink_contrast_on_plate": 5.29
+   "ink_contrast_on_plate": 3.87,
+   "why": "ink does not read on the one chip, so the provider keeps its letter tile"
   },
   "linkup": {
    "provider": "linkup",
@@ -8788,42 +7358,18 @@
    "fetched": "2026-12-19",
    "png_sha256": "9bfa6b72802fbd080814c119c5be1fd416d077d56439d81ee8c90e95edb2eb88",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "light",
+   "plate": "own",
    "plate_rgb": [
-    242,
-    243,
-    245
+    0,
+    0,
+    0
    ],
    "ink_rgb": [
-    23,
-    23,
-    23
+    174,
+    174,
+    174
    ],
-   "ink_contrast_on_plate": 16.15
-  },
-  "llm7": {
-   "provider": "llm7",
-   "display_name": "LLM7.io",
-   "ok": true,
-   "asset": "providers/llm7.png",
-   "source": "the provider's own site",
-   "url": "https://llm7.io/apple-touch-icon.png",
-   "kind": "site-icon",
-   "fetched": "2026-12-19",
-   "png_sha256": "19305bf5ea375836e2aea07ff078fbdbf97bc78eb2dbc0ba8fcb7d9b699f3899",
-   "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    22,
-    50,
-    105
-   ],
-   "ink_contrast_on_plate": 11.16
+   "ink_contrast_on_plate": 9.47
   },
   "meldport": {
    "provider": "meldport",
@@ -8836,18 +7382,18 @@
    "fetched": "2026-12-19",
    "png_sha256": "c4417fa6e1dbf281ac1151fe2e64715977280c5bb2ee6bc6e0c22ec131d3654c",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
+   "plate": "own",
    "plate_rgb": [
-    12,
-    16,
-    22
+    23,
+    35,
+    44
    ],
    "ink_rgb": [
-    102,
-    110,
-    116
+    232,
+    233,
+    234
    ],
-   "ink_contrast_on_plate": 3.68
+   "ink_contrast_on_plate": 13.15
   },
   "moondream": {
    "provider": "moondream",
@@ -8860,18 +7406,18 @@
    "fetched": "2026-12-19",
    "png_sha256": "f6f2e8559b48c52810fa53d2d08404c869def37b3fd12be1af56b7af7a681cee",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
+   "plate": "own",
    "plate_rgb": [
-    12,
-    16,
-    22
+    255,
+    255,
+    255
    ],
    "ink_rgb": [
-    218,
-    218,
-    218
+    118,
+    118,
+    119
    ],
-   "ink_contrast_on_plate": 13.64
+   "ink_contrast_on_plate": 4.54
   },
   "nutrient": {
    "provider": "nutrient",
@@ -8884,18 +7430,18 @@
    "fetched": "2026-12-19",
    "png_sha256": "b23c57edb97d46729e7c9b8410c9a846ae9bb074eb3cbdb5cf70175bc7c78328",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
+   "plate": "own",
    "plate_rgb": [
-    12,
-    16,
-    22
+    255,
+    255,
+    255
    ],
    "ink_rgb": [
-    232,
-    232,
-    232
+    67,
+    62,
+    62
    ],
-   "ink_contrast_on_plate": 15.56
+   "ink_contrast_on_plate": 10.51
   },
   "orcarouter": {
    "provider": "orcarouter",
@@ -8908,42 +7454,18 @@
    "fetched": "2026-12-19",
    "png_sha256": "20769f58bd5a44842322796c3bc8112d702c25c83c8906147b8b9c0872972451",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
+   "plate": "own",
    "plate_rgb": [
-    12,
-    16,
-    22
+    255,
+    255,
+    255
    ],
    "ink_rgb": [
-    193,
-    213,
-    244
+    66,
+    128,
+    222
    ],
-   "ink_contrast_on_plate": 12.79
-  },
-  "outcrawl": {
-   "provider": "outcrawl",
-   "display_name": "Outcrawl",
-   "ok": true,
-   "asset": "providers/outcrawl.png",
-   "source": "the provider's own site",
-   "url": "https://outcrawl.ai/apple-touch-icon.png",
-   "kind": "site-icon",
-   "fetched": "2026-12-19",
-   "png_sha256": "56e7dd9c82eff8fd67fc7163860bb029b98cb91a67e14c9688de32d5d091a0b4",
-   "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    42,
-    33,
-    119
-   ],
-   "ink_contrast_on_plate": 11.95
+   "ink_contrast_on_plate": 3.91
   },
   "ovh": {
    "provider": "ovh",
@@ -8956,18 +7478,18 @@
    "fetched": "2026-12-19",
    "png_sha256": "b5fd8fa4214b3a41b4347f4ed3428f530ccaf95cef56a92d7ca73e2182511c1e",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "light",
+   "plate": "own",
    "plate_rgb": [
-    242,
-    243,
-    245
+    0,
+    14,
+    156
    ],
    "ink_rgb": [
-    44,
-    56,
-    173
+    230,
+    232,
+    246
    ],
-   "ink_contrast_on_plate": 8.31
+   "ink_contrast_on_plate": 11.17
   },
   "parallel": {
    "provider": "parallel",
@@ -8980,7 +7502,7 @@
    "fetched": "2026-12-19",
    "png_sha256": "92cb4c588f29c4ab24c14d55b652807af7da34a2458ee624388a1f6fdb6fb98b",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -8993,82 +7515,10 @@
    ],
    "ink_contrast_on_plate": 9.09
   },
-  "pendra": {
-   "provider": "pendra",
-   "display_name": "Pendra",
-   "ok": true,
-   "asset": "providers/pendra.png",
-   "source": "the provider's own site",
-   "url": "https://pendra.ai/apple-touch-icon.png",
-   "kind": "site-icon",
-   "fetched": "2026-12-19",
-   "png_sha256": "76032930c8994dd246ea8d05b3e318af77726543c31b59fb15d12ee49944c397",
-   "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    145,
-    59,
-    21
-   ],
-   "ink_contrast_on_plate": 6.66
-  },
-  "proxystacks": {
-   "provider": "proxystacks",
-   "display_name": "ProxyStacks Relay",
-   "ok": true,
-   "asset": "providers/proxystacks.png",
-   "source": "the provider's own site",
-   "url": "https://proxystacks.com/favicon.ico",
-   "kind": "site-icon",
-   "fetched": "2026-12-19",
-   "png_sha256": "fcd13dda7a8fb2941735803266a20bb0c923507081e59d9ed78ad4800d176db8",
-   "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    23,
-    23,
-    23
-   ],
-   "ink_contrast_on_plate": 16.15
-  },
-  "puter": {
-   "provider": "puter",
-   "display_name": "Puter",
-   "ok": true,
-   "asset": "providers/puter.png",
-   "source": "the provider's own site",
-   "url": "https://puter.com/favicon.ico",
-   "kind": "site-icon",
-   "fetched": "2026-12-19",
-   "png_sha256": "3f63da1507bc1eca3e1f710baa4d384804526d20bc8560092eb4caafacd2a529",
-   "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    45,
-    57,
-    223
-   ],
-   "ink_contrast_on_plate": 6.85
-  },
   "requesty": {
    "provider": "requesty",
    "display_name": "Requesty",
-   "ok": true,
+   "ok": false,
    "asset": "providers/requesty.png",
    "source": "the provider's own site",
    "url": "https://www.requesty.ai/apple-touch-icon.png",
@@ -9076,7 +7526,7 @@
    "fetched": "2026-12-19",
    "png_sha256": "6fa4218bf97f4796b309f56d31c93fcb77bc3b62855f09980a23295745a2d804",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -9087,7 +7537,8 @@
     127,
     243
    ],
-   "ink_contrast_on_plate": 4.94
+   "ink_contrast_on_plate": 4.94,
+   "why": "ink does not read on the one chip, so the provider keeps its letter tile"
   },
   "router9": {
    "provider": "router9",
@@ -9100,18 +7551,18 @@
    "fetched": "2026-12-19",
    "png_sha256": "c1fe207f5fd8cbdcc7e7b7ef23245a55dfd74fa77920ef9359e7deddde9e1f8c",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "light",
+   "plate": "own",
    "plate_rgb": [
-    242,
-    243,
-    245
+    35,
+    31,
+    28
    ],
    "ink_rgb": [
-    78,
-    63,
-    54
+    202,
+    158,
+    129
    ],
-   "ink_contrast_on_plate": 9.06
+   "ink_contrast_on_plate": 6.79
   },
   "sail": {
    "provider": "sail",
@@ -9124,23 +7575,23 @@
    "fetched": "2026-12-19",
    "png_sha256": "78358afe3fc088c9e134af54fcddacf54f935f6214c90c3df1ff57b3707edb8e",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
+   "plate": "own",
    "plate_rgb": [
-    12,
-    16,
-    22
+    44,
+    70,
+    129
    ],
    "ink_rgb": [
-    79,
-    100,
-    149
+    198,
+    204,
+    218
    ],
-   "ink_contrast_on_plate": 3.26
+   "ink_contrast_on_plate": 5.67
   },
   "simplellm": {
    "provider": "simplellm",
    "display_name": "`https://api.simplellm.eu/v1`",
-   "ok": true,
+   "ok": false,
    "asset": "providers/simplellm.png",
    "source": "the provider's own site",
    "url": "https://simplellm.eu/apple-touch-icon.png",
@@ -9148,18 +7599,19 @@
    "fetched": "2026-12-19",
    "png_sha256": "51ac2a76782c37743029247b5b8ae0278686cb0dfe7c645987ac964ae841a95b",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
+   "plate": "own",
    "plate_rgb": [
-    12,
-    16,
-    22
+    37,
+    99,
+    235
    ],
    "ink_rgb": [
-    45,
-    104,
-    234
+    199,
+    215,
+    250
    ],
-   "ink_contrast_on_plate": 3.89
+   "ink_contrast_on_plate": 3.58,
+   "why": "ink does not read on the one chip, so the provider keeps its letter tile"
   },
   "speechify": {
    "provider": "speechify",
@@ -9172,42 +7624,18 @@
    "fetched": "2026-12-19",
    "png_sha256": "77637d51f6d8b9769dab800d033aa5d4094f7e6b69c63606db05beac0b60d5be",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
+   "plate": "own",
    "plate_rgb": [
-    12,
-    16,
-    22
+    46,
+    67,
+    250
    ],
    "ink_rgb": [
-    74,
-    92,
-    249
+    225,
+    227,
+    253
    ],
-   "ink_contrast_on_plate": 3.8
-  },
-  "speka": {
-   "provider": "speka",
-   "display_name": "Speka",
-   "ok": true,
-   "asset": "providers/speka.png",
-   "source": "the provider's own site",
-   "url": "https://speka.me/apple-touch-icon.png",
-   "kind": "site-icon",
-   "fetched": "2026-12-19",
-   "png_sha256": "b397b1cdb5f76b03b0762b81feb3d8fe973ac5e034da312ef490ae33a76faa2f",
-   "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    24,
-    62,
-    41
-   ],
-   "ink_contrast_on_plate": 10.75
+   "ink_contrast_on_plate": 5.03
   },
   "synthetic": {
    "provider": "synthetic",
@@ -9220,18 +7648,18 @@
    "fetched": "2026-12-19",
    "png_sha256": "dabe2342669c699a91c2779ff9978e5d4d0a7dd29c574e7fff34cf3c0124b307",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
+   "plate": "own",
    "plate_rgb": [
-    12,
-    16,
-    22
+    255,
+    255,
+    255
    ],
    "ink_rgb": [
-    223,
-    223,
-    223
+    85,
+    85,
+    85
    ],
-   "ink_contrast_on_plate": 14.31
+   "ink_contrast_on_plate": 7.46
   },
   "tokenreply": {
    "provider": "tokenreply",
@@ -9244,18 +7672,18 @@
    "fetched": "2026-12-19",
    "png_sha256": "b464b31a6ef51fb67d38149fc8199c7c8af384a3a29a4064410708e9143b277e",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
+   "plate": "own",
    "plate_rgb": [
-    12,
-    16,
-    22
+    244,
+    145,
+    181
    ],
    "ink_rgb": [
-    194,
-    119,
-    150
+    64,
+    52,
+    69
    ],
-   "ink_contrast_on_plate": 5.79
+   "ink_contrast_on_plate": 5.33
   },
   "uplinkswitch": {
    "provider": "uplinkswitch",
@@ -9268,42 +7696,18 @@
    "fetched": "2026-12-19",
    "png_sha256": "0db027625f9d2e894fb594cddad189769f40ea187428ec80f274871f7536e170",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "light",
+   "plate": "own",
    "plate_rgb": [
-    242,
-    243,
-    245
+    11,
+    11,
+    11
    ],
    "ink_rgb": [
-    74,
-    54,
-    8
+    227,
+    158,
+    1
    ],
-   "ink_contrast_on_plate": 10.38
-  },
-  "varosity": {
-   "provider": "varosity",
-   "display_name": "Varosity",
-   "ok": true,
-   "asset": "providers/varosity.png",
-   "source": "the provider's own site",
-   "url": "https://varosity.ai/favicon.ico",
-   "kind": "site-icon",
-   "fetched": "2026-12-19",
-   "png_sha256": "89502884dd45c628ff9edfe78c115963b04845cf151077b1e2b4dfe7ef09e123",
-   "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    34,
-    34,
-    34
-   ],
-   "ink_contrast_on_plate": 14.33
+   "ink_contrast_on_plate": 8.58
   },
   "xkiro": {
    "provider": "xkiro",
@@ -9316,18 +7720,18 @@
    "fetched": "2026-12-19",
    "png_sha256": "36382eb49c5fc32b9dd045968e4529d5945b3cccd17cbb2a38386c3a8feaba94",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "light",
+   "plate": "own",
    "plate_rgb": [
-    242,
-    243,
-    245
+    12,
+    13,
+    13
    ],
    "ink_rgb": [
-    30,
-    39,
-    34
+    96,
+    144,
+    114
    ],
-   "ink_contrast_on_plate": 13.82
+   "ink_contrast_on_plate": 5.31
   },
   "rime": {
    "provider": "rime",
@@ -9340,18 +7744,18 @@
    "fetched": "2026-12-19",
    "png_sha256": "7514547030de958c5e765bb1a9e2055288974a80835e01bda7dff700dc9ce9a0",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "light",
+   "plate": "own",
    "plate_rgb": [
-    242,
-    243,
-    245
+    31,
+    27,
+    25
    ],
    "ink_rgb": [
-    66,
-    62,
-    58
+    170,
+    164,
+    156
    ],
-   "ink_contrast_on_plate": 9.54
+   "ink_contrast_on_plate": 6.92
   },
   "logfare": {
    "provider": "logfare",
@@ -9364,7 +7768,7 @@
    "fetched": "2026-12-19",
    "png_sha256": "3f3b616308b0f9922d3d4e02af6dc157f31c2def46266bbf570b1617cc4f8030",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -9388,42 +7792,18 @@
    "fetched": "2026-12-19",
    "png_sha256": "0e2b4eb7e47c59ce0488680b6f2fad776e8f22fe661f55962423682a1bce980d",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
+   "plate": "own",
    "plate_rgb": [
-    12,
-    16,
-    22
+    250,
+    250,
+    250
    ],
    "ink_rgb": [
-    164,
-    164,
-    164
+    60,
+    60,
+    60
    ],
-   "ink_contrast_on_plate": 7.65
-  },
-  "cline-pass": {
-   "provider": "cline-pass",
-   "display_name": "ClinePass",
-   "ok": true,
-   "asset": "providers/cline-pass.png",
-   "source": "the provider's own site",
-   "url": "https://cline.bot/assets/branding/favicons/favicon-16x16.png",
-   "kind": "site-icon",
-   "fetched": "2026-12-19",
-   "png_sha256": "b54c502f10c2ca1896a1a5b46cd8e14922ce642a41244e1b77d43a9657d30e0b",
-   "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    20,
-    20,
-    26
-   ],
-   "ink_contrast_on_plate": 16.52
+   "ink_contrast_on_plate": 10.57
   },
   "electronhub": {
    "provider": "electronhub",
@@ -9436,7 +7816,7 @@
    "fetched": "2026-12-19",
    "png_sha256": "5798b0221bda76c5b06d617eb9975d744594dce26579d5eb088b02ee162085ef",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -9449,54 +7829,6 @@
    ],
    "ink_contrast_on_plate": 4.15
   },
-  "hpc-ai": {
-   "provider": "hpc-ai",
-   "display_name": "HPC-AI",
-   "ok": true,
-   "asset": "providers/hpc-ai.png",
-   "source": "the provider's own site",
-   "url": "https://hpc-ai.com/favicon_en.ico",
-   "kind": "site-icon",
-   "fetched": "2026-12-19",
-   "png_sha256": "3f77c841b678b6859888b4bccecc735ddf10a71312ba633b643415934b63fe77",
-   "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
-   "plate_rgb": [
-    12,
-    16,
-    22
-   ],
-   "ink_rgb": [
-    31,
-    134,
-    142
-   ],
-   "ink_contrast_on_plate": 4.41
-  },
-  "silvr": {
-   "provider": "silvr",
-   "display_name": "SilvR AI",
-   "ok": true,
-   "asset": "providers/silvr.png",
-   "source": "the provider's own site",
-   "url": "https://silvrai.net/icon.png?icon.2xw23imirr1ei.png",
-   "kind": "site-icon",
-   "fetched": "2026-12-19",
-   "png_sha256": "342ee6da04b2e210029707f43764111f4473584b880ef41f1729eefbf812f454",
-   "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "light",
-   "plate_rgb": [
-    242,
-    243,
-    245
-   ],
-   "ink_rgb": [
-    100,
-    84,
-    111
-   ],
-   "ink_contrast_on_plate": 6.22
-  },
   "tinyfish": {
    "provider": "tinyfish",
    "display_name": "TinyFish",
@@ -9508,7 +7840,7 @@
    "fetched": "2026-12-19",
    "png_sha256": "b093efce62f0fcf3980e887909eb4b5ee4ccbc9c0770ca30f640eb6c0392a49d",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -9532,7 +7864,7 @@
    "fetched": "2026-12-19",
    "png_sha256": "1e3ffbf36cf1b87274c1c8f711048ac46c5776ddccb4b4e464b4eaa982bdabda",
    "what_it_is": "the icon the provider's own page serves for itself, rasterised to 64px; no mark is drawn or invented here",
-   "plate": "dark",
+   "plate": "chip",
    "plate_rgb": [
     12,
     16,
@@ -9637,53 +7969,121 @@
   }
  },
  "letter_mark_only": [
-  "bazaarlink",
-  "nace",
-  "powertokens",
-  "seltz",
-  "blaze",
-  "experiential",
-  "freeinference",
-  "jamai",
-  "nara",
-  "sealion",
+  "302ai",
+  "aihorde",
+  "ainative",
   "airforce",
   "aisense",
+  "amazon-bedrock",
+  "anyscale",
+  "assemblyai",
+  "auriko",
+  "aws_polly",
+  "bazaarlink",
+  "beatapi",
+  "bedrock",
   "bespoke",
+  "blaze",
+  "brave",
   "cartesia",
   "classifierdev",
+  "cline-pass",
   "cognition",
   "custom",
+  "dashscope",
   "deepgram",
+  "deepinfra",
+  "exa",
+  "experiential",
+  "fal_ai",
+  "firecrawl",
+  "fireworks",
+  "fireworks-ai",
+  "fireworks_ai-embedding-models",
+  "freeai",
+  "freeinference",
   "freetts",
   "gigachat",
+  "google",
+  "google-vertex",
+  "google-vertex-anthropic",
   "gradient_ai",
   "gradium",
   "halx",
   "heroku",
+  "hpc-ai",
+  "hubris",
+  "hyperbolic",
+  "inco",
+  "jamai",
+  "keenable",
+  "keln",
+  "kiosapi",
   "kyma",
   "laya",
   "lemonade",
+  "libertai",
   "llamagate",
+  "llm7",
   "llmkiwi",
+  "lucidity",
+  "meganova",
+  "nace",
+  "nara",
   "navy",
   "novai",
   "nscale",
+  "ollama",
+  "ollama-cloud",
   "onomeo",
   "openinfer",
+  "outcrawl",
+  "pendra",
   "pinstripes",
+  "powertokens",
+  "proxystacks",
   "publicai",
+  "puter",
+  "qianfan",
+  "qwen_ai_platform",
+  "qwencloud",
+  "requesty",
   "resetdata",
   "roboflow",
   "runwayml",
+  "sagemaker",
+  "sakana",
   "sap-ai-core",
   "scaledown",
+  "sealion",
+  "seltz",
   "septor",
+  "silvr",
+  "simplellm",
+  "snowflake",
+  "snowflake-cortex",
   "speechflow",
+  "speka",
+  "stability",
+  "streamlake",
   "sttai",
   "tanod",
+  "tavily",
+  "tencent",
+  "tencent-token-plan-intl",
+  "tencent-tokenhub",
   "tensormesh",
+  "upstage",
+  "varosity",
+  "vertex_ai",
   "voidai",
+  "voyage",
+  "waterfall",
+  "watsonx",
+  "xfyun",
+  "xiaomi",
+  "zhipu",
+  "zhipuai",
   "zoom_ai"
  ],
  "removed": {
@@ -9771,13 +8171,13 @@
   ]
  },
  "plates": {
-  "what_this_is": "every mark is drawn on a fixed plate of its own, so its ink is measured against that plate rather than against a card that changes with the theme",
-  "light": "#f2f3f5 for a mark whose ink is dark",
-  "dark": "#0c1016 for a mark whose ink is light",
-  "why": "the marks are third-party artwork; lifting their colour would be recolouring somebody else's logo, and one plate colour cannot serve both a white mark and a black one",
+  "what_this_is": "one chip colour (#0c1016) under every mark in both themes; a mark whose own artwork already carries a light background keeps it, so it is not a tile inside a tile",
+  "chip": "#0c1016",
+  "floor": 3.0,
   "counts": {
-   "light": 73,
-   "dark": 318
+   "on_chip": 292,
+   "own_background": 35,
+   "fell_back_to_letter": 64
   }
  }
 }
