@@ -13465,6 +13465,19 @@ fn set_ticked(provider: &str, model: &str, on: bool) {
     let _ = std::fs::write(&path, v.to_string());
 }
 
+/// The state word beside a local tier, from the engine's own answer.
+///
+/// One function, so the sentence can be tested without a window: `downloaded` is the engine's
+/// disk check and nothing else may stand in for it.
+fn local_row_state(mib: u64, on_disk: bool) -> String {
+    if on_disk {
+        trf(format!("محلي · على الجهاز · {mib} ميجا"), format!("local · on disk · {mib} MiB"))
+    } else {
+        trf(format!("محلي · بيتحمّل لما تختاره · {mib} ميجا"),
+            format!("local · downloads when chosen · {mib} MiB"))
+    }
+}
+
 fn provider_models() -> Vec<ModelRow> {
     let mut out = Vec::new();
     // The models Amr settled on come first, and they read their state from the engine:
@@ -13481,14 +13494,17 @@ fn provider_models() -> Vec<ModelRow> {
                 let display = m.get("display").and_then(|x| x.as_str()).unwrap_or(id);
                 let mib = m.get("mib").and_then(|x| x.as_u64()).unwrap_or(0);
                 let selected = m.get("selected").and_then(|x| x.as_bool()).unwrap_or(false);
-                let on_disk = m.get("weights_present").and_then(|x| x.as_bool()).unwrap_or(false);
+                // `downloaded` is what the engine's rows carry, and it is the engine's own
+                // disk check: the file exists in the models folder and its size is the pinned
+                // size. This asked for `weights_present`, which only exists on the runtime's
+                // status object and never on a tier row, so the answer was false for every
+                // tier on every machine - including a machine with the 1.7B weights sitting on
+                // disk. The size beside it stays the manifest's number, which is the model's
+                // size and is honest as a size; the word on disk comes from the disk.
+                let on_disk = m.get("downloaded").and_then(|x| x.as_bool()).unwrap_or(false);
                 let tier = m.get("tier_ar").and_then(|x| x.as_str())
                     .or_else(|| m.get("tier_en").and_then(|x| x.as_str())).unwrap_or("");
-                let where_ = if on_disk {
-                    trf(format!("محلي · على الجهاز · {mib} ميجا"), format!("local · on disk · {mib} MiB"))
-                } else {
-                    trf(format!("محلي · بيتحمّل لما تختاره · {mib} ميجا"), format!("local · downloads when chosen · {mib} MiB"))
-                };
+                let where_ = local_row_state(mib, on_disk);
                 let sub = if tier.is_empty() { where_ } else { format!("{tier} · {where_}") };
                 out.push(ModelRow {
                     label: if selected {
@@ -14233,6 +14249,18 @@ mod loader_tests {
         assert!(!e.contains(' ') && !e.contains('\\') && !e.contains(':'), "{e}");
         assert_eq!(e.matches("%20").count(), 2);
         assert!(e.starts_with("C%3A%5CUsers%5CAmr"), "{e}");
+    }
+
+    /// A tier on disk and a tier that is not are two different sentences, and the disk is the
+    /// engine's answer, not this file's opinion.
+    #[test]
+    fn a_local_row_says_on_disk_only_when_the_engine_says_downloaded() {
+        let here = local_row_state(1056, true);
+        let absent = local_row_state(1056, false);
+        assert_ne!(here, absent);
+        assert!(here.contains("على الجهاز") || here.contains("on disk"), "{here}");
+        assert!(absent.contains("بيتحمّل") || absent.contains("downloads when chosen"), "{absent}");
+        assert!(here.contains("1056") && absent.contains("1056"), "{here} / {absent}");
     }
 
     /// The refusal keeps the engine's own words. For a DXF with nothing recognisable,
