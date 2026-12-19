@@ -453,7 +453,9 @@ slint::slint! {
         in property <[Conv]> convs;
         in property <string> conv-count;
         in-out property <string> conv-query;
-        in-out property <bool> conv-open: true;
+        // The list of conversations starts folded away: the chat opens on the conversation
+        // itself, and the one control in the rail brings the list in and takes it away.
+        in-out property <bool> conv-open: false;
         in property <string> conv-sel;
         // Where the column's own search field is, and what it is searching.
         callback conv_filter(string);
@@ -1143,45 +1145,12 @@ slint::slint! {
                     }
                 }
             }
-            // The way the column folds away, at its foot: one row, the same height as a
-            // conversation, with a mark that says which way it will go.
-            Rectangle {
-                x: 6px; y: parent.height - 36px; width: parent.width - 12px; height: 28px;
-                border-radius: 10px;
-                // Opaque, so the list passes under the foot of the column instead of
-                // showing through the word that folds it away.
-                background: fold.has-hover ? fill-hover : rail;
-                Text {
-                    x: 10px; y: 0; height: 28px; width: parent.width - 34px;
-                    vertical-alignment: center;
-                    text: root.lang == "en" ? "Hide list" : "اخفِ القائمة";
-                    color: ink-muted; font-size: 10.5px;
-                    horizontal-alignment: root.is-rtl ? right : left;
-                }
-                Path {
-                    x: root.is-rtl ? 8px : parent.width - 20px; y: 10px; width: 12px; height: 8px;
-                    viewbox-width: 12; viewbox-height: 8;
-                    stroke: ink-muted; stroke-width: 1.3px; fill: transparent;
-                    commands: root.is-rtl ? "M1 1 L6 6 L11 1" : "M1 1 L6 6 L11 1";
-                }
-                fold := TouchArea { clicked => { root.conv_toggle(); } }
-            }
+            // The row that folded the column away used to live here, at the column's foot.
+            // There is one control for the list now and it is in the rail, so this column
+            // carries nothing of its own that opens or closes it.
         }
-        // With the column folded away there has to be a way back: the same mark, alone in
-        // the same place, and it opens the column again.
-        if root.screen == 0 && !root.conv-open : Rectangle {
-            x: root.hist-x; y: 8px; width: 28px; height: 28px;
-            border-radius: 14px;
-            background: openc.has-hover ? fill-hover : rail;
-            border-width: 1px; border-color: rail-edge;
-            Path {
-                x: 8px; y: 10px; width: 12px; height: 8px;
-                viewbox-width: 12; viewbox-height: 8;
-                stroke: openc.has-hover ? root.ink : root.dim; stroke-width: 1.3px; fill: transparent;
-                commands: "M1 1 L6 6 L11 1";
-            }
-            openc := TouchArea { clicked => { root.conv_toggle(); } }
-        }
+        // The way back to the column is in the rail, drawn after it: one control that opens
+        // the list and closes it, in the same place in both states.
 
         // ---- the rail: the old app's own numbers, not approximations of them.
         // From shell-push src/rail.rs, measured off the approved frame: panel 184 x 519
@@ -1318,6 +1287,25 @@ slint::slint! {
             }
         }
 
+        // ---- the one control for the list, inside the rail ----
+        // It opens the column and closes it, and it stays in the same place in both states.
+        // Drawn after the rail because in this tree z-order is declaration order: declared
+        // before it, the rail's own panel would sit on top of it and eat the press.
+        if root.screen == 0 : Rectangle {
+            x: root.is-rtl ? root.width - 192px + 6px : 162px;
+            y: 14px;
+            width: 24px; height: 24px;
+            border-radius: 12px;
+            background: listc.has-hover ? fill-hover : transparent;
+            Path {
+                x: 6px; y: 8px; width: 12px; height: 8px;
+                viewbox-width: 12; viewbox-height: 8;
+                stroke: listc.has-hover ? root.ink : root.dim; stroke-width: 1.3px; fill: transparent;
+                commands: "M1 1 L6 6 L11 1";
+            }
+            listc := TouchArea { clicked => { root.conv_toggle(); } }
+        }
+
         // ---- the list the pill opens ----
         // Automatic is the first row and not only the word in the pill, and choosing it
         // clears provider, model and base together, so no stale model survives behind it.
@@ -1399,12 +1387,44 @@ slint::slint! {
         // It is on the reading edge, beside the rail, which is where the applications he
         // compares this to put their list, and it folds away to nothing.
         property <length> hist-w: 252px;
+        // The column sits on the edge opposite the rail - the rail is on the reading edge,
+        // so the list opens at the window's left in Arabic and at its right in English - and
+        // its width comes out of the conversation column. Because the column starts folded
+        // away, the chat opens at the full width and opening the list moves nothing but the
+        // chat's own width.
         property <length> hist-span: (root.conv-open && root.screen == 0) ? root.hist-w + 8px : 0px;
         property <length> hist-x: root.is-rtl
-            ? root.width - 8px - 184px - 8px - root.hist-w
-            : 8px + 184px + 8px;
-        property <length> col-x: root.is-rtl ? 24px : 200px + root.hist-span;
-        property <length> col-w: root.width - 176px - 48px - root.hist-span;
+            ? 8px
+            : root.width - 8px - root.hist-w;
+        property <length> col-x: root.is-rtl ? 24px + root.hist-span : 200px;
+        property <length> col-w: root.width - 224px - root.hist-span;
+        // The wall the chat's own controls live on: inside the chat's area, at its left
+        // edge, so nothing sits above the chat and nothing is tucked into a bottom corner.
+        property <length> wall-w: 136px;
+        // The transcript's own scroll. Both containers in this toolkit read a written
+        // viewport and ignored the write - measured: a real max-y of ~1658 and a viewport-y
+        // that stayed 0 after every assignment - so the offset is a property here, written
+        // by the wheel, the drag and the follow rule, and read by one `y`.
+        in-out property <length> chat-scroll: 0px;
+        in-out property <bool> chat-follow: true;
+        // The wheel and the drag, as they arrive, for the log: a silent handler and a handler
+        // that never ran look identical from a frame.
+        callback scrolled(length);
+        // One scroll step, in one place: the wheel, the drag and the frames hook all call
+        // this, so a hook that moves the view proves the same arithmetic the wheel uses.
+        public function scroll-by(d: length) {
+            root.chat-scroll = clamp(root.chat-scroll + d, 0px, max(0px, transcript-body.height - transcript-box.height));
+            root.chat-follow = root.chat-scroll >= max(0px, transcript-body.height - transcript-box.height) - 1px;
+            root.chat-scrolling = true;
+        }
+        property <bool> chat-scrolling: false;
+        // The bar fades a moment after the last movement: a still transcript carries nothing
+        // that is not saying something, and a moving one says there is more.
+        Timer {
+            interval: 600ms;
+            running: root.chat-scrolling;
+            triggered => { root.chat-scrolling = false; }
+        }
 
         // ---- what answers, above the chat ----
         // He asked for both halves and got neither: automatic is the mode the app already
@@ -1415,9 +1435,11 @@ slint::slint! {
         // This is that control back, in the same pill as the rest of the shell.
         Rectangle {
             visible: root.screen == 0 && !root.menu-open;
-            x: root.is-rtl ? root.col-x + root.col-w - 196px : root.col-x;
-            y: 26px;
-            width: 196px; height: 30px;
+            // On the chat's own left wall, inside its area, one short label - not in a strip
+            // above the chat, and not in a corner at the bottom of the window.
+            x: root.col-x + 4px;
+            y: 78px;
+            width: root.wall-w - 12px; height: 30px;
             border-radius: 15px;
             background: pick-area.has-hover ? fill-hover : control;
             border-width: 1px; border-color: hairline;
@@ -1439,7 +1461,10 @@ slint::slint! {
             pick-area := TouchArea { clicked => { root.pick-open = !root.pick-open; } }
         }
         Rectangle {
-            visible: root.screen == 0 && !root.menu-open;
+            // The engine's state is a Settings concern: it is not drawn on the chat surface
+            // at all. He said it twice, and the long sentence he circled was itself part of
+            // what distracted him from the conversation.
+            visible: false;
             // The pill hugs its own content: the button and the state word sit next to each
             // other with one small gap, and the pill is exactly as wide as the two of them.
             // It used to be a fixed 230 with the word centred in a box twice its size, which
@@ -1486,14 +1511,58 @@ slint::slint! {
             }
         }
 
-        ScrollView {
+        // The transcript scrolls itself. The rows sit in a clipped box and their offset is a
+        // property this file owns, so "the newest row is in view" is one subtraction rather
+        // than a request to a container that may or may not honour it.
+        transcript-box := Rectangle {
             visible: root.screen == 0 && !root.menu-open;
-            x: root.col-x; y: 70px;
-            width: root.col-w;
+            x: root.col-x + root.wall-w; y: 70px;
+            width: root.col-w - root.wall-w;
             height: parent.height - 190px;
-            VerticalLayout {
+            clip: true;
+            background: transparent;
+            // The wheel and the drag, under the rows: a scroll event a row did not take
+            // reaches this, and a press on a row's own mark still belongs to the row.
+            transcript-keys := TouchArea {
+                property <length> drag-from: 0px;
+                property <bool> drag-now: false;
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.up) { self.drag-now = false; }
+                }
+                moved => {
+                    if (self.pressed) {
+                        if (!self.drag-now) { self.drag-now = true; self.drag-from = self.mouse-y; }
+                        root.scroll-by(-(self.mouse-y - self.drag-from));
+                        self.drag-from = self.mouse-y;
+                    } else {
+                        self.drag-now = false;
+                    }
+                }
+                scroll-event(event) => {
+                    if (event.delta-y != 0) {
+                        root.scrolled(event.delta-y);
+                        // A wheel-up arrives as a positive delta and means "earlier", and the
+                        // offset is measured downward from the top, so the sign flips here.
+                        root.scroll-by(-event.delta-y);
+                        return accept;
+                    }
+                    reject
+                }
+            }
+            transcript-body := VerticalLayout {
+                y: -root.chat-scroll;
+                width: parent.width;
+                height: self.preferred-height;
                 spacing: 14px;
                 alignment: start;
+                // The newest row is the bottom of the content, so following it is this one
+                // subtraction. When the person has scrolled up, the view stays where they put
+                // it and only the clamp moves it.
+                changed height => {
+                    root.chat-scroll = root.chat-follow
+                        ? max(0px, self.height - parent.height)
+                        : min(root.chat-scroll, max(0px, self.height - parent.height));
+                }
                 for m[i] in root.messages : Rectangle {
                     // The row is as tall as what it holds. It used to be a fixed 100px,
                     // so a long answer ran over the rows below it, and the model line -
@@ -1501,7 +1570,7 @@ slint::slint! {
                     // nobody could read it. A layout gives the row its height, and the
                     // line follows the last line of the reply. The layout does the work
                     // rather than a fixed height.
-                    width: root.col-w - 20px;
+                    width: parent.width - 8px;
                     background: transparent;
                     VerticalLayout {
                         spacing: 6px;
@@ -1695,7 +1764,7 @@ slint::slint! {
                 }
                 if root.pending != "" : Rectangle {
                     height: 24px;
-                    width: root.col-w - 20px;
+                    width: parent.width - 8px;
                     background: transparent;
                     Text {
                         x: 0; y: 2px; width: parent.width;
@@ -1703,6 +1772,19 @@ slint::slint! {
                         horizontal-alignment: root.is-rtl ? right : left; wrap: no-wrap; overflow: elide;
                     }
                 }
+            }
+            // The bar: the only sign that there is more above or below. It is at the reading
+            // edge, has no track and no arrows, and fades when nothing is moving.
+            if transcript-body.height > parent.height : Rectangle {
+                property <length> bar-h: max(28px, parent.height * parent.height / max(1px, transcript-body.height));
+                x: root.is-rtl ? parent.width - 3px : 1px;
+                y: (parent.height - self.bar-h) * (root.chat-scroll / max(1px, transcript-body.height - parent.height));
+                width: 2px;
+                height: self.bar-h;
+                border-radius: 1px;
+                background: root.ink;
+                opacity: root.chat-scrolling ? 0.45 : 0.0;
+                animate opacity { duration: 240ms; }
             }
         }
 
@@ -5323,52 +5405,31 @@ fn voice_refusal(code: u32, msg: &str) -> String {
     let missing_binary = said.contains("whisper binary")
         || said.contains("whisper-cli")
         || said.contains("backend_not_built");
-    // One rule for every branch below: a branch may add what to do about a failure, but it
-    // must never say the same thing the engine already said. The transport branch was the
-    // one he photographed; the binary and the model branch repeated the engine's own claim
-    // in their first half, so a build without the binary printed the same sentence twice.
-    // The app speaks Arabic, so a branch that knows what to say says it in Arabic and the
-    // engine's English sentence goes to the log. The quote is kept only when the engine's
-    // words add something the Arabic does not already say.
-    let repeats = (missing_binary && (said.contains("whisper binary") || said.contains("not in this build")))
-        || (missing_model && (said.contains("voice model") || said.contains("not installed")));
-    if repeats {
+    // One rule for every branch below: the screen is Arabic, and the engine's own words go
+    // to the log. A branch says what happened and what to do about it in Arabic; the raw
+    // sentence, which is the engine's and is in English, is one line up in the log. The
+    // branch decides rather than a match against the wording, because a differently worded
+    // engine message used to put the quote back on the screen - and the transport branch
+    // and the generic refusal put it there on every wording.
+    if !msg.is_empty() {
         eprintln!("voice: the engine said: {msg}");
     }
     if code == 0 {
-        // The message this branch is handed already is this sentence, word for word (the
-        // transport error says "cannot reach the engine"), and prefixing it printed the same
-        // sentence twice on the line above the input. When it already says it, the message
-        // is the whole line.
-        if said.contains("مش قادر أوصل للمحرّك") || said.contains("cannot reach the engine") {
-            msg.to_string()
-        } else {
-            trf(format!("مش قادر أوصل للمحرّك: {msg}"), format!("cannot reach the engine: {msg}"))
-        }
+        // Nothing answered, so there is no engine sentence to act on: what a person needs
+        // is that the app could not reach the engine, and where the detail is.
+        tr("مش قادر أوصل للمحرّك — التفاصيل في سجل المحرّك.",
+           "cannot reach the engine - the details are in the engine log").to_string()
     } else if missing_binary {
-        if repeats {
-            tr("برنامج الصوت مش جوه النسخة دي، ومن غيره الميك مش هيشتغل.",
-               "the whisper binary is not in this build, and the mic cannot work without it").to_string()
-        } else {
-            trf(
-                format!("برنامج الصوت مش جوه النسخة دي، ومن غيره الميك مش هيشتغل. ({msg})"),
-                format!("the whisper binary is not in this build, and the mic cannot work without it ({msg})"),
-            )
-        }
+        tr("برنامج الصوت مش جوه النسخة دي، ومن غيره الميك مش هيشتغل.",
+           "the whisper binary is not in this build, and the mic cannot work without it").to_string()
     } else if missing_model {
-        if repeats {
-            tr("موديل الصوت مش متثبت أو مش في مكانه — نزّله من الإعدادات، وبعدها الميك شغّال.",
-               "the voice model is not installed or not where it should be - download one from Settings and the mic works").to_string()
-        } else {
-            trf(
-                format!("موديل الصوت مش متثبت أو مش في مكانه — نزّله من الإعدادات، وبعدها الميك شغّال. ({msg})"),
-                format!("the voice model is not installed or not where it should be - download one from Settings and the mic works ({msg})"),
-            )
-        }
+        tr("موديل الصوت مش متثبت أو مش في مكانه — نزّله من الإعدادات، وبعدها الميك شغّال.",
+           "the voice model is not installed or not where it should be - download one from Settings and the mic works").to_string()
     } else if code == 200 {
         tr("مسمعتش كلام في التسجيل.", "no speech in the recording").to_string()
     } else {
-        trf(format!("المحرّك رفض التسجيل ({code}): {msg}"), format!("the engine refused the recording ({code}): {msg}"))
+        trf(format!("المحرّك رفض التسجيل ({code}) — التفاصيل في سجل المحرّك."),
+            format!("the engine refused the recording ({code}) - the details are in the engine log")).to_string()
     }
 }
 
@@ -7313,6 +7374,24 @@ fn main() -> Result<(), slint::PlatformError> {
         msg_id.store(next, std::sync::atomic::Ordering::Relaxed);
     }
 
+    // The refusal note, driven from the environment. A press cannot reach the engine on a
+    // platform with no recorder, so the one line that must never carry the engine's English
+    // sentence is photographed through the same two functions the press calls - voice_refusal
+    // and put_note - instead of a copy of them. Behind the frames feature like the other
+    // hooks, so the release binary does not carry the name.
+    #[cfg(feature = "frames")]
+    if let Ok(which) = std::env::var("PROTO_VOICE_NOTE") {
+        // The value picks the branch: "transport" is the code-0 failure, anything else the
+        // engine's own refusal. Both go through voice_refusal and put_note, the same two
+        // functions the press calls.
+        let (code, msg) = if which == "transport" {
+            (0, "connection reset by peer")
+        } else {
+            (503, "The whisper binary is not in this build: expected /opt/continuum/whisper/whisper-cli")
+        };
+        put_note(&ui, 0, voice_refusal(code, msg));
+    }
+
     // ---- the history column ------------------------------------------------------------
     // Every conversation on disk, newest first, and the four things a person does to the
     // list: open one, start one, remove one (asked first), and search it. The column reads
@@ -7332,7 +7411,11 @@ fn main() -> Result<(), slint::PlatformError> {
             std::rc::Rc::new(move |ui: &AppWindow| {
                 let en = ui.get_lang().as_str() == "en";
                 let rows_ = conv_rows(&files.borrow(), &sel.borrow(), &ask.borrow(), &query.borrow(), en);
-                ui.set_conv_count(format!("{}", files.borrow().len()).into());
+                // The number is what the list is showing, not how many files exist: a
+                // filter that leaves one row under a header that says eight is the header
+                // arguing with the list.
+                let shown = rows_.iter().filter(|r| !r.head).count();
+                ui.set_conv_count(format!("{shown}").into());
                 ui.set_conv_sel(sel.borrow().clone().into());
                 ui.set_convs(slint::ModelRc::new(slint::VecModel::from(rows_)));
             })
@@ -7367,6 +7450,11 @@ fn main() -> Result<(), slint::PlatformError> {
                 msg_id.store(next, std::sync::atomic::Ordering::Relaxed);
                 rows.set_vec(saved.iter().map(msg_from_saved).collect::<Vec<Msg>>());
                 if let Some(ui) = ui_weak.upgrade() {
+                    // A conversation opens where a person starts reading it: at the newest
+                    // row. The offset is the transcript's own property now, so it is reset
+                    // here rather than left where the last conversation was scrolled to.
+                    ui.set_chat_follow(true);
+                    ui.set_chat_scroll(0.0);
                     draw(&ui);
                 }
             });
@@ -7683,6 +7771,10 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_weak = ui.as_weak();
         let note_timer = note_timer.clone();
         ui.on_msg_copy(move |text: slint::SharedString| {
+            // What was copied and how much of it, on the log: on a machine with no clipboard
+            // the press has to leave a trace that it reached this handler with the right words.
+            eprintln!("copy: {} char(s): {}", text.chars().count(),
+                      text.chars().take(24).collect::<String>());
             let said = if clip::copy(&text.to_string()) {
                 trf("اتنسخ".to_string(), "copied".to_string())
             } else {
@@ -7810,6 +7902,8 @@ fn main() -> Result<(), slint::PlatformError> {
             while vm.row_count() as i32 > at {
                 vm.remove((vm.row_count() - 1) as usize);
             }
+            eprintln!("retry: asking again for row {}: {}", seq,
+                      question.chars().take(24).collect::<String>());
             ui.set_copy_note(trf("بسأل تاني…".to_string(), "asking again…".to_string()).into());
             ui.invoke_send(question.into());
         });
@@ -7827,6 +7921,8 @@ fn main() -> Result<(), slint::PlatformError> {
             // The words go back into the field with the cursor's place, and the question is
             // gone from the transcript: pressing send writes it again, edited. Nothing is
             // sent until the person presses send.
+            eprintln!("edit: {} char(s) back into the box: {}", question.chars().count(),
+                      question.chars().take(24).collect::<String>());
             ui.set_draft(question.into());
             ui.set_copy_note(trf("عدّل كلامك واضغط إرسال.".to_string(),
                                  "edit the words, then press send.".to_string()).into());
@@ -7844,6 +7940,16 @@ fn main() -> Result<(), slint::PlatformError> {
     let msg_id_send = msg_id.clone();
     let last_sent = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
     let last_sent_for_reply = last_sent.clone();
+    ui.on_scrolled(move |d: f32| { eprintln!("scroll event: {d}"); });
+    // The frames hook: the same scroll function the wheel calls, driven from Rust, so a
+    // frame that moves proves the arithmetic without an input device in the way.
+    #[cfg(feature = "frames")]
+    if let Ok(v) = std::env::var("PROTO_SCROLL_DELTA") {
+        if let Ok(d) = v.trim().parse::<f32>() {
+            ui.invoke_scroll_by(d);
+            eprintln!("scroll hook: delta {d} applied");
+        }
+    }
     ui.on_send(move |text: slint::SharedString| {
         let t = text.to_string();
         if t.trim().is_empty() {
@@ -7870,6 +7976,10 @@ fn main() -> Result<(), slint::PlatformError> {
             // One line, in the answer's own place: the bottom of the screen keeps
             // its room for the other screens' notes.
             ui.set_pending(tr("ببعت للمحرّك…", "Sending to the engine…").into());
+            // Sending is a request to see the newest row: a person who had scrolled up to
+            // read something gets brought back to their own message, and the transcript's
+            // follow rule does the moving when the row lands.
+            ui.set_chat_follow(true);
         }
         if let Some(ui) = ui_weak.upgrade() {
             ui.set_chips(std::rc::Rc::new(slint::VecModel::from(Vec::<Chip>::new())).into());
