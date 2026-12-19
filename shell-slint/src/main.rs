@@ -690,6 +690,16 @@ slint::slint! {
         in property <bool> local-on-disk: false;
         in-out property <bool> local-delete-armed: false;
         callback local_delete();
+        // A downloaded update waiting for his press. Nothing installs on its own: the
+        // prompt and the Settings line are the only two ways in.
+        in-out property <bool> update-open: false;
+        in property <bool> update-ready: false;
+        in property <string> update-version: "";
+        in property <string> update-line: "";
+        in property <bool> update-applying: false;
+        callback update_load();
+        callback update_apply();
+        callback update_later();
         in property <string> local-url;
         callback local_load();
         in property <string> terms-count;
@@ -2066,6 +2076,36 @@ slint::slint! {
                 VerticalLayout {
                     spacing: 14px;
                     alignment: start;
+
+                    // ---- an update already on the disk. Quiet, one line, and it applies
+                    // only when pressed: a declined prompt must never be a dead end.
+                    if root.update-ready : Rectangle {
+                        border-radius: 12px; background: panel;
+                        border-width: 1px; border-color: hairline;
+                        HorizontalLayout {
+                            padding-left: 12px; padding-right: 12px;
+                            padding-top: 10px; padding-bottom: 10px;
+                            spacing: 8px;
+                            Text {
+                                text: root.update-version; color: root.ink; font-size: 11.5px;
+                                horizontal-alignment: root.is-rtl ? right : left; vertical-alignment: center;
+                                overflow: elide; horizontal-stretch: 1;
+                            }
+                            Rectangle {
+                                width: 72px; height: 26px; border-radius: 13px;
+                                background: root.update-applying ? #ffffff14 : accent;
+                                border-width: 1px; border-color: hairline-strong;
+                                Text {
+                                    x: 0; y: 6px; width: parent.width;
+                                    text: root.update-applying
+                                        ? (root.lang == "en" ? "applying…" : "بيتحدّث…")
+                                        : (root.lang == "en" ? "Apply" : "تطبيق");
+                                    color: root.ink; font-size: 10px; horizontal-alignment: center;
+                                }
+                                TouchArea { enabled: !root.update-applying; clicked => { root.update_apply(); } }
+                            }
+                        }
+                    }
 
                     // ---- the engine: whether it is running, and the one control that starts
                     // or stops it. It lives here, not over the chat: he asked for it off the
@@ -4441,7 +4481,67 @@ slint::slint! {
                 TouchArea { clicked => { root.attach-pick(); } }
             }
         }
+        // ---- a downloaded update, waiting for his press -------------------------
+        // The updater used to install on every start and close the copy he had open, in the
+        // middle of his work. Nothing installs now unless this card is pressed, and «بعدين»
+        // keeps it out of the way for the rest of the session - the next start asks again.
+        if root.update-open : Rectangle {
+            x: 0; y: 0; width: parent.width; height: parent.height;
+            background: #000000cc;
+            scrim := TouchArea { }
+            Rectangle {
+                x: (parent.width - 460px) / 2; y: (parent.height - 230px) / 2;
+                width: 460px; height: self.card-h;
+                property <length> card-h: 230px;
+                border-radius: 16px; background: panel;
+                border-width: 1px; border-color: hairline-strong;
+                VerticalLayout {
+                    padding-left: 20px; padding-right: 20px;
+                    padding-top: 18px; padding-bottom: 16px;
+                    spacing: 10px;
+                    alignment: start;
+                    Text {
+                        text: root.lang == "en" ? "An update is ready" : "تحديث جاهز";
+                        color: root.ink; font-size: 14px;
+                        horizontal-alignment: root.is-rtl ? right : left;
+                    }
+                    Text {
+                        text: root.update-version; color: root.ink; font-size: 12px;
+                        horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
+                    }
+                    Text {
+                        text: root.update-line; color: root.dim; font-size: 11px;
+                        horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 8px;
+                        Rectangle {
+                            width: 96px; height: 30px; border-radius: 15px;
+                            background: fill-rest;
+                            border-width: 1px; border-color: hairline-strong;
+                            Text { x: 0; y: 8px; width: parent.width; text: root.lang == "en" ? "Later" : "بعدين"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
+                            TouchArea { clicked => { root.update_later(); } }
+                        }
+                        Rectangle {
+                            width: 116px; height: 30px; border-radius: 15px;
+                            background: root.update-applying ? #ffffff14 : accent;
+                            border-width: 1px; border-color: hairline-strong;
+                            Text {
+                                x: 0; y: 8px; width: parent.width;
+                                text: root.update-applying
+                                    ? (root.lang == "en" ? "applying…" : "بيتحدّث…")
+                                    : (root.lang == "en" ? "Update now" : "حدّث دلوقتي");
+                                color: root.ink; font-size: 11px; horizontal-alignment: center;
+                            }
+                            TouchArea { enabled: !root.update-applying; clicked => { root.update_apply(); } }
+                        }
+                    }
+                }
+            }
+        }
     }
+
 }
 
 /// The window's size and place come from the shell's own prefs file, never from
@@ -6358,6 +6458,153 @@ fn about_version() -> String {
         }
     }
     format!("Continuum {}", env!("CARGO_PKG_VERSION"))
+}
+
+/// Where the app lives: its own folder first, then the one above it. The installer's
+/// state file and version.txt both sit in that folder, and neither is typed into the shell.
+fn app_dirs() -> Vec<std::path::PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(d) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
+        if let Some(up) = d.parent() {
+            dirs.push(up.to_path_buf());
+        }
+        dirs.push(d);
+    }
+    dirs
+}
+
+/// The version this copy is, from version.txt beside the exe. The frame harness may name
+/// one, because the build it runs is not an install and has no version.txt.
+fn app_version() -> String {
+    #[cfg(feature = "frames")]
+    if let Ok(v) = std::env::var("PROTO_APP_VERSION") {
+        if !v.trim().is_empty() {
+            return v.trim().to_string();
+        }
+    }
+    for d in app_dirs() {
+        if let Ok(t) = std::fs::read_to_string(d.join("version.txt")) {
+            let t = t.trim().to_string();
+            if !t.is_empty() {
+                return t;
+            }
+        }
+    }
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+/// Is `candidate` a newer version than `current`? Compared field by field as numbers, so
+/// 0.5.10 is newer than 0.5.9 and not older, which a string comparison gets wrong.
+fn version_is_newer(candidate: &str, current: &str) -> bool {
+    let parse = |v: &str| -> Vec<u64> {
+        v.trim().trim_start_matches('v').split('.')
+            .map(|p| p.chars().take_while(|c| c.is_ascii_digit()).collect::<String>())
+            .map(|p| p.parse::<u64>().unwrap_or(0))
+            .collect()
+    };
+    let a = parse(candidate);
+    let b = parse(current);
+    for i in 0..a.len().max(b.len()) {
+        let x = a.get(i).copied().unwrap_or(0);
+        let y = b.get(i).copied().unwrap_or(0);
+        if x != y {
+            return x > y;
+        }
+    }
+    false
+}
+
+/// A downloaded update waiting for a press, or nothing. The installer lane's rule, kept
+/// exactly: complete must be true, ready must be a non-empty version, and it must be newer
+/// than this copy. A file that cannot be parsed, or that is missing a field, is nothing
+/// waiting rather than an error to show - it is written while the app may be reading it.
+fn update_waiting() -> Option<(String, u64, String)> {
+    let mut paths: Vec<std::path::PathBuf> = Vec::new();
+    #[cfg(feature = "frames")]
+    if let Ok(p) = std::env::var("PROTO_UPDATE_STATE") {
+        paths.push(std::path::PathBuf::from(p));
+    }
+    if paths.is_empty() {
+        paths = app_dirs().into_iter().map(|d| d.join("data").join("update-state.json")).collect();
+    }
+    for path in paths {
+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { return None };
+        let complete = v.get("complete").and_then(|x| x.as_bool()).unwrap_or(false);
+        let ready = v.get("ready").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+        if !complete || ready.is_empty() {
+            return None;
+        }
+        if !version_is_newer(&ready, &app_version()) {
+            return None;
+        }
+        let size = v.get("size").and_then(|x| x.as_u64()).unwrap_or(0);
+        let failed = v.get("last_error").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+        return Some((ready, size, failed));
+    }
+    None
+}
+
+/// The prompt's sentence: what pressing does, in his words and with the number that is
+/// known. A failed attempt says so and says the file is still there to try again.
+fn update_sentence(version: &str, size: u64, failed: &str) -> String {
+    if !failed.is_empty() {
+        return trf(
+            format!("التحديث {version} جاهز على الجهاز، وآخر محاولة فشلت: {failed}. الملف لسه موجود، وينفع نجرّب تاني."),
+            format!("Update {version} is on this machine and the last attempt failed: {failed}. The file is still here, so it can be tried again."),
+        );
+    }
+    let mib = size / (1 << 20);
+    let size_line = if mib > 0 {
+        trf(format!(" ({} ميجا)", digits(&mib.to_string())), format!(" ({mib} MiB)"))
+    } else {
+        String::new()
+    };
+    trf(
+        format!("التحديث {version}{size_line} اتحمّل وخلص. التطبيق بيقفل البرنامج ويفتحه تاني على النسخة الجديدة؛ لحد ما تضغط، مفيش حاجة بتتغير."),
+        format!("Update {version}{size_line} is downloaded and verified. Applying closes the app and opens it again on the new version; nothing changes until you press it."),
+    )
+}
+
+/// Apply through the updater, never the setup file: update.ps1 -Apply re-checks the size and
+/// the sha256 of what is on disk, closes the app politely, installs silently, checks
+/// version.txt and relaunches. Starting the setup directly skips all of that.
+fn update_apply_now() -> (i32, String) {
+    let dir = match std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
+        Some(d) => d,
+        None => return (-1, trf("مش لاقي مكان البرنامج".to_string(), "cannot find where the app is".to_string())),
+    };
+    let script = dir.join("update.ps1");
+    let script = if script.exists() {
+        script
+    } else {
+        match dir.parent().map(|p| p.join("update.ps1")) {
+            Some(p) if p.exists() => p,
+            _ => return (-1, trf(format!("مفيش update.ps1 جنب البرنامج ({})", script.display()),
+                                 format!("no update.ps1 beside the app ({})", script.display()))),
+        }
+    };
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let out = std::process::Command::new("powershell")
+            .arg("-NoProfile").arg("-ExecutionPolicy").arg("Bypass")
+            .arg("-File").arg(&script)
+            .arg("-AppDir").arg(&dir)
+            .arg("-Apply")
+            .creation_flags(0x08000000)
+            .output();
+        return match out {
+            Ok(o) => (o.status.code().unwrap_or(-1),
+                      String::from_utf8_lossy(&o.stdout).trim().to_string()),
+            Err(e) => (-1, format!("{e}")),
+        };
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (&script, &dir);
+        (-1, tr("التحديث بيتطبق على ويندوز بس", "applying an update is Windows-only").to_string())
+    }
 }
 
 /// The updater's own answer, never a guess: exit 0 is up to date, 10 is a newer
@@ -9823,6 +10070,75 @@ fn main() -> Result<(), slint::PlatformError> {
             });
         });
     }
+    {
+        // A downloaded update, read at launch and again after an apply returns. «بعدين» is
+        // remembered for this session only, so the next start asks once more and a person is
+        // never nagged twice in one sitting.
+        let dismissed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let ui_weak = ui.as_weak();
+        let d1 = dismissed.clone();
+        ui.on_update_load(move || {
+            let d = d1.clone();
+            off(ui_weak.clone(), move || update_waiting(), move |ui, waiting| {
+                match waiting {
+                    Some((version, size, failed)) => {
+                        // The card's title already says an update is ready; this line names
+                        // the version and nothing else, or the two lines say it twice.
+                        ui.set_update_version(version.clone().into());
+                        ui.set_update_line(update_sentence(&version, size, &failed).into());
+                        ui.set_update_ready(true);
+                        ui.set_update_open(!d.load(std::sync::atomic::Ordering::Relaxed));
+                    }
+                    None => {
+                        ui.set_update_ready(false);
+                        ui.set_update_open(false);
+                    }
+                }
+            });
+        });
+        let ui_weak = ui.as_weak();
+        let d2 = dismissed.clone();
+        ui.on_update_later(move || {
+            d2.store(true, std::sync::atomic::Ordering::Relaxed);
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_update_open(false);
+            }
+        });
+        let ui_weak = ui.as_weak();
+        ui.on_update_apply(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            ui.set_update_applying(true);
+            let ui_weak = ui_weak.clone();
+            off(ui_weak, || {
+                let (code, said) = update_apply_now();
+                (code, said, update_waiting())
+            }, move |ui, (code, said, waiting)| {
+                ui.set_update_applying(false);
+                match waiting {
+                    // Still waiting after an apply: the updater said why, and the file is
+                    // still on disk. The line carries its own words rather than mine.
+                    Some((version, size, failed)) => {
+                        let why = if failed.is_empty() { said } else { failed };
+                        ui.set_update_line(update_sentence(&version, size, &why).into());
+                        ui.set_update_ready(true);
+                        ui.set_update_open(true);
+                    }
+                    None => {
+                        // ready is null now: the file was applied or there is nothing left to
+                        // offer, and the prompt must not come back on the next launch either.
+                        ui.set_update_ready(false);
+                        ui.set_update_open(false);
+                        ui.set_update_line(String::new().into());
+                        ui.set_update_version(String::new().into());
+                        if code != 0 {
+                            println!("update apply: exit {code} {said}");
+                        }
+                    }
+                }
+            });
+        });
+    }
+    ui.invoke_update_load();
     {
         // Deleting the local engine. The first press says what goes and how much disk comes
         // back, and touches nothing; the second is the confirmation, and the sentence after
