@@ -420,11 +420,11 @@ slint::slint! {
         // and wears the Info mark, the one the old rail defined and never showed.
         in-out property <[Tab]> shown-tabs: [
             { screen: 0, ar: "المحادثة", en: "Chat" },
+            { screen: 5, ar: "الساحة", en: "Arena" },
             { screen: 1, ar: "مساحة العمل", en: "Workspace" },
             { screen: 2, ar: "النواة", en: "Core" },
             { screen: 3, ar: "التقارير", en: "Reports" },
             { screen: 4, ar: "المفاتيح", en: "Keys" },
-            { screen: 5, ar: "الساحة", en: "Arena" },
             { screen: 6, ar: "السجل", en: "Log" },
             { screen: 7, ar: "الإعدادات", en: "Settings" },
             { screen: 8, ar: "حول", en: "About" },
@@ -433,11 +433,11 @@ slint::slint! {
         callback rail_filter(string);
         in property <[Tab]> tabs: [
             { screen: 0, ar: "المحادثة", en: "Chat" },
+            { screen: 5, ar: "الساحة", en: "Arena" },
             { screen: 1, ar: "مساحة العمل", en: "Workspace" },
             { screen: 2, ar: "النواة", en: "Core" },
             { screen: 3, ar: "التقارير", en: "Reports" },
             { screen: 4, ar: "المفاتيح", en: "Keys" },
-            { screen: 5, ar: "الساحة", en: "Arena" },
             { screen: 6, ar: "السجل", en: "Log" },
             { screen: 7, ar: "الإعدادات", en: "Settings" },
             { screen: 8, ar: "حول", en: "About" },
@@ -13436,4 +13436,48 @@ font-family:'Segoe UI','Noto Sans Arabic',system-ui,sans-serif;font-size:15px;li
     let path = dir.join(format!("continuum-chat-{stamp}.html"));
     std::fs::write(&path, html).map_err(|e| e.to_string())?;
     Ok((path, images, missing.len()))
+}
+
+/// The clipboard round trip, on the only platform that has one.
+///
+/// This does not run on the machine the interface is developed on - `clip` is a Windows API
+/// and the other build returns false by construction. It is here so the Windows build proves
+/// the claim instead of assuming it: the same call the copy mark makes, then a read back
+/// through user32 to see what the clipboard actually holds. NOT RUN on the development
+/// machine, and not to be read as passing until it has run on Windows.
+#[cfg(all(test, windows))]
+mod clipboard_round_trip {
+    use std::ffi::c_void;
+    #[link(name = "user32")]
+    extern "system" {
+        fn OpenClipboard(h: *mut c_void) -> i32;
+        fn GetClipboardData(fmt: u32) -> *mut c_void;
+        fn CloseClipboard() -> i32;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GlobalLock(mem: *mut c_void) -> *mut c_void;
+        fn GlobalUnlock(mem: *mut c_void) -> i32;
+    }
+
+    #[test]
+    fn what_was_copied_is_what_the_clipboard_holds() {
+        let said = "رسالة رقم 12 في المحادثة";
+        assert!(super::clip::copy(said), "the copy itself failed");
+        unsafe {
+            assert!(OpenClipboard(std::ptr::null_mut()) != 0, "the clipboard would not open");
+            let handle = GetClipboardData(13); // CF_UNICODETEXT
+            assert!(!handle.is_null(), "the clipboard holds no unicode text");
+            let start = GlobalLock(handle) as *const u16;
+            assert!(!start.is_null(), "the clipboard's memory would not lock");
+            let mut len = 0usize;
+            while *start.add(len) != 0 {
+                len += 1;
+            }
+            let got = String::from_utf16_lossy(std::slice::from_raw_parts(start, len));
+            GlobalUnlock(handle);
+            CloseClipboard();
+            assert_eq!(got, said, "the clipboard holds something else");
+        }
+    }
 }
