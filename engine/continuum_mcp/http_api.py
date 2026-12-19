@@ -1362,6 +1362,15 @@ class ApiServer:
                     return self._send(200, {"ok": True, "terms": current,
                                             "note": vocabulary.vocabulary_note(),
                                             "prompt": vocabulary.transcription_prompt()})
+                if rest == ["approvals", "issue"]:
+                    # The person pressed the card, or said yes in his own words. This is
+                    # the only place a ticket becomes spendable, and the model cannot
+                    # reach it: it has no bearer token, and it has no tool that calls it.
+                    from .agent import tickets
+                    body = self._body() or {}
+                    said = tickets.issue(str(body.get("ticket") or ""),
+                                         by=str(body.get("by") or "person"))
+                    return self._send(200 if said.get("ok") else 409, said)
                 if rest == ["permissions", "grant"]:
                     # The second door to the same gate the MCP tool permission_grant
                     # opens, with the same lock. A permission that only an MCP tool
@@ -2049,7 +2058,9 @@ class ApiServer:
                                 convo.append({"role": "assistant", "content": text or None,
                                               "tool_calls": pending})
                                 for call in pending:
-                                    got = execute_call(surface.registry, call, seen)
+                                    got = execute_call(surface.registry, call, seen,
+                                                   ticket=str(body.get("ticket") or ""),
+                                                   chat_id=str(body.get("session_id") or ""))
                                     audit.append({"tool": got["tool"], "ok": got["ok"],
                                                   "result": got["content"][:300]})
                                     # Each call is named as it happens: a turn that runs a

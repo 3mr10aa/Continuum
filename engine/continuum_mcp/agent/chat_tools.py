@@ -53,7 +53,8 @@ def tool_specs(registry: ToolRegistry) -> list[dict]:
 
 
 def execute_call(registry: ToolRegistry, call: dict, seen: set | None = None, *,
-                 allow_writes: bool = False) -> dict:
+                 allow_writes: bool = False, ticket: str = "",
+                 chat_id: str = "") -> dict:
     """Run one tool call and return what the model should be told.
 
     Never raises for a tool's own failure: a model that is told "the tool failed and here is
@@ -107,15 +108,38 @@ def execute_call(registry: ToolRegistry, call: dict, seen: set | None = None, *,
         seen.add(fingerprint)
     try:
         validate_arguments(spec.input_schema, args)
-        if allow_writes:
-            from .write_gate import refusal
-            said = refusal(spec)
-            if said:
+        # A ticket is the person's approval for this one call. It is checked before the class
+        # gate and it is the only thing that can carry a write through on a path where writes
+        # are otherwise refused: it names the tool, the exact arguments and the chat, and it
+        # is spent once.
+        from . import tickets
+        from .write_gate import classify, refusal, sentence_ar
+        allowed = False
+        if ticket:
+            why = tickets.spend(ticket, call, chat_id)
+            if why is not None:
                 return {"tool": name, "ok": False,
-                        "content": json.dumps({"error": "needs_approval", "message": said},
+                        "content": json.dumps({"error": "needs_approval", "message": why,
+                                               "ticket": ticket}, ensure_ascii=False)}
+            allowed = True
+        if not allowed:
+            said = None
+            if allow_writes:
+                said = refusal(spec)
+            else:
+                try:
+                    PolicyEngine().authorize(spec, approved=False)
+                except Exception as exc:
+                    if classify(spec) not in ("write", "destructive", "spend"):
+                        raise
+                    said = str(exc)
+            if said:
+                tid = tickets.request(call, chat_id, name, classify(spec))
+                return {"tool": name, "ok": False,
+                        "content": json.dumps({"error": "needs_approval",
+                                               "message": sentence_ar(spec, tid),
+                                               "ticket": tid, "said": said},
                                               ensure_ascii=False)}
-        else:
-            PolicyEngine().authorize(spec, approved=False)
     except Exception as exc:
         # The class name is the useful part and the message is written for a person, so both
         # go back; nothing from the environment is included.

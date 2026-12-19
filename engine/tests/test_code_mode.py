@@ -204,9 +204,14 @@ class WriteAuthorityTests(unittest.TestCase):
         self.assertIn("pay.call", out["content"])
 
     def test_the_old_path_still_refuses_an_approval_gated_tool(self):
+        # Still refused, still in words a person can read, and now with a ticket the same call
+        # can be re-issued with. The English reason is kept in `said` for the log.
         out = self.call("draw.build")
         self.assertFalse(out["ok"])
-        self.assertIn("ApprovalRequired", out["content"])
+        said = json.loads(out["content"])
+        self.assertEqual(said["error"], "needs_approval")
+        self.assertIn("draw.build", said["message"])
+        self.assertTrue(said["ticket"].startswith("tk-"))
 
 
 class ModeChoiceTests(unittest.TestCase):
