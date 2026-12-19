@@ -4456,7 +4456,7 @@ jobs:
           path: C:\qwen0
           key: qwen3-0.6b-q4-k-m-ac2d9771
 
-      - name: The model chooses the tool - the real 0.6B, and its own payload printed
+      - name: The model chooses the tool - the pinned local model, and its own payload printed
         # The chain below runs a stub: a loopback server that answers by calling dwg.inspect,
         # because CI has no provider key. That proves the harness carries a tool call and runs
         # it; it proves nothing about a model choosing one, and the stub's own docstring says so.
