@@ -3718,18 +3718,25 @@ slint::slint! {
                         // popup's mark uses. The card body still opens the popup, so nothing is
                         // lost - but a person who presses the logo expecting the provider is no
                         // longer sent somewhere else.
-                        if row.has-mark && row.site != "" : Rectangle {
+                        card-area := TouchArea {
+                            clicked => {
+                                root.keys_pop(row.id);
+                                root.keys_models_load(row.id);
+                            }
+                        }
+                        // The mark is a link on every provider, branded or not, and it is
+                        // declared after the card's own area so the press lands on it: in this
+                        // tree the later element takes the press, and a link under the card was
+                        // a link a person could not press. A provider with no logo used to have
+                        // no link at all - the tile was a picture - so someone with no key for
+                        // it had no way to reach the page that gives them one. The tile and the
+                        // letter tile are the same press, in the same place.
+                        if row.site != "" : Rectangle {
                             x: root.is-rtl ? parent.width - 48px : 8px; y: 12px;
                             width: 40px; height: 40px; border-radius: 8px;
                             background: mark-hit.has-hover ? #ffffff18 : transparent;
                             mark-hit := TouchArea {
                                 clicked => { root.open_link(row.site); }
-                            }
-                        }
-                        card-area := TouchArea {
-                            clicked => {
-                                root.keys_pop(row.id);
-                                root.keys_models_load(row.id);
                             }
                         }
                     }
