@@ -36,7 +36,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-OK_STATUSES = ("ok", "ok-switched", "ok-fallback")
+# A read that succeeded: the chosen route answered, or a fallback route did, or the drawing's
+# content is all inside block definitions - counted and not placed. blocks_only is a read, not
+# an empty file and not a no_geometry failure, so it is accepted here and asserted separately.
+OK_STATUSES = ("ok", "ok-switched", "ok-fallback", "blocks_only")
 
 
 class Link(Exception):
@@ -279,11 +282,18 @@ def run(session, drawing, model_base, model_name):
         raise Link(f"read link: elements '{elements}' and geometry '{geometry}' are not counts")
     if elements_n <= 0:
         raise Link(f"read link: the tool read {elements_n} elements from {name}")
-    if geometry_n <= 0:
-        raise Link(f"read link: {elements_n} elements and {geometry_n} geometry - decoded, not drawn")
-    source = "the reply, because the engine's log keeps 300 characters" if from_reply else "the tool result"
-    print(f"  read     ok    status {read_status}, route libre, {elements_n} elements, "
-          f"{geometry_n} geometry (numbers from {source}{'; prefix cut' if cut else ''})")
+    blocks_only = str(read_status) == "blocks_only"
+    if blocks_only:
+        # Asserted on its own terms: the file has content and none of it is placed, which is a
+        # different sentence from an empty file. The count is the proof it was read.
+        print(f"  read     ok    blocks_only: {elements_n} entities inside block definitions, "
+              f"none placed (route libre)")
+    else:
+        if geometry_n <= 0:
+            raise Link(f"read link: {elements_n} elements and {geometry_n} geometry - decoded, not drawn")
+        source = "the reply, because the engine's log keeps 300 characters" if from_reply else "the tool result"
+        print(f"  read     ok    status {read_status}, route libre, {elements_n} elements, "
+              f"{geometry_n} geometry (numbers from {source}{'; prefix cut' if cut else ''})")
 
     # 4. the answer refers to what was read
     if not text.strip():
@@ -308,9 +318,16 @@ def run(session, drawing, model_base, model_name):
     if walls is None:
         raise Link(f"page link: the model carries no walls. Keys: "
                    f"{sorted((model or {}).keys()) if isinstance(model, dict) else type(model).__name__}")
-    if int(walls) <= 0:
+    if int(walls) <= 0 and not blocks_only:
         raise Link(f"page link: the page route answered with {walls} walls")
-    print(f"  page     ok    route {page_route}, {walls} walls")
+    if int(walls) <= 0 and blocks_only:
+        # The tool route said the content sits inside block definitions, so nothing is placed
+        # for the page to draw. The page is still asserted: it answered a model, on this file,
+        # through the same reader - and it is said out loud that the zero is the file's shape.
+        print(f"  page     ok    route {page_route}, 0 walls - the file's content is inside blocks, "
+              f"so nothing is placed to draw")
+    else:
+        print(f"  page     ok    route {page_route}, {walls} walls")
     return elements_n, geometry_n, int(walls)
 
 

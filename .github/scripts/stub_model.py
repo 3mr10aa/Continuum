@@ -100,6 +100,9 @@ class Handler(BaseHTTPRequestHandler):
         status = data.get("status")
         if status == "refused":
             answer = (f"the drawing was not read: {data.get('code')} - {data.get('message') or data.get('detail') or ''}").strip()
+        elif status == "blocks_only":
+            answer = (f"{path or 'the drawing'} has {data.get('elements')} entities inside block definitions "
+                      f"and none of them is placed")
         elif status:
             answer = (f"{path or 'the drawing'} read through {data.get('route')}: "
                       f"{data.get('elements')} elements, {data.get('geometry_count')} geometry")

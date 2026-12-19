@@ -4036,6 +4036,10 @@ jobs:
           "GATE PASSED: every version band in ci/drawings/manifest.json was drawn on both routes by build $env:CONTINUUM_VERSION" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: The chain - one message, a drawing read, the page showing it
+        # always(): the chain is a diagnostic as much as a proof. If the gate above went red,
+        # this step still runs and names its own links, so one run carries both facts instead
+        # of hiding the second behind the first.
+        if: ${{ always() && inputs.chain }}
         # The sentence Amr asked in his own words: open the drawing and tell me what is in it.
         # Four links, each asserted and each named when it breaks, because the name of the broken
         # link is what decides what to tell him: the message went in, the model chose dwg.inspect,
@@ -4044,7 +4048,6 @@ jobs:
         #
         # It runs on the payload the installer ships, with the payload's own converter, so the
         # chain is proved on the bytes that reach him rather than on a checkout of the tree.
-        if: ${{ inputs.chain }}
         env:
           # The tool set is fixed for this step so the model's choice is a choice among real
           # tools, and the model itself is a loopback stub: CI has no provider key and the
