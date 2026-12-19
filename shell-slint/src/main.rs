@@ -1348,9 +1348,11 @@ slint::slint! {
                 // that belongs to something else. Narrow enough to be a menu rather than a
                 // slab, and never taller than the automatic row plus three models, so it ends
                 // above the conversation instead of running down it.
-                x: root.is-rtl ? root.col-x + root.col-w - 300px
-                               : root.col-x + root.wall-w;
-                y: 62px;
+                // Under the pill, on the same left edge, opening into the empty left of the
+                // window rather than over the words: the conversation's own bubbles start at
+                // the reading edge on the right, and this panel never reaches them.
+                x: root.col-x + 8px;
+                y: 90px;
                 width: 300px;
                 // Tall enough for four rows and no taller, and the rows inside scroll: a fixed
                 // cap squeezed every row into half a line, which is what printed one model's
@@ -1476,13 +1478,13 @@ slint::slint! {
         // This is that control back, in the same pill as the rest of the shell.
         Rectangle {
             visible: root.screen == 0 && !root.menu-open;
-            // On the conversation's own header line, at the leading edge of the transcript it
-            // governs - not floating on the empty wall to the left of it, which is where it
-            // was: 136px of nothing beside it, aligned to nothing above it. Its centre line is
-            // the header's, and its edge is the edge of the rows it decides.
-            x: root.is-rtl ? root.col-x + root.col-w - (root.wall-w - 12px)
-                           : root.col-x + root.wall-w;
-            y: 24px;
+            // Far left of the content area, on the same left margin as the three graduated
+            // rules and directly under them, so the rules and this control read as one
+            // left-hand column. His word on the other placement was that it was still in the
+            // wrong place and that its menu landed on the conversation: the conversation is on
+            // the right, so the control lives on the left and its menu opens into empty space.
+            x: root.col-x + 8px;
+            y: 54px;
             width: root.wall-w - 12px; height: 28px;
             border-radius: 14px;
             background: pick-area.has-hover ? fill-hover : control;
@@ -1510,18 +1512,11 @@ slint::slint! {
         // The transcript scrolls itself. The rows sit in a clipped box and their offset is a
         // property this file owns, so "the newest row is in view" is one subtraction rather
         // than a request to a container that may or may not honour it.
-        // The room the open model menu takes at the top of the conversation. The transcript
-        // moves down by exactly that much, so the first row is never under the menu: the
-        // defect he named was a panel over the conversation, and a shorter panel over the
-        // first row would be the same defect, smaller.
-        property <length> menu-push: root.pick-open
-            ? min(240px, 20px + root.model-rows.length * 46px) + 8px
-            : 0px;
         transcript-box := Rectangle {
             visible: root.screen == 0 && !root.menu-open;
-            x: root.col-x + root.wall-w; y: 70px + root.menu-push;
+            x: root.col-x + root.wall-w; y: 70px;
             width: root.col-w - root.wall-w;
-            height: parent.height - 190px - root.menu-push;
+            height: parent.height - 190px;
             clip: true;
             background: transparent;
             // The wheel and the drag, under the rows: a scroll event a row did not take
@@ -2103,7 +2098,7 @@ slint::slint! {
         if root.screen == 0 && !root.menu-open : Rectangle {
             // Three graduated rules, not an icon in a corner: 300px, then 72%, then 48% of it.
             // The width is the point - at 104px the three read as a glyph rather than a system.
-            x: root.col-x + 8px; y: 20px; width: 316px; height: 26px;
+            x: root.col-x + 8px; y: 16px; width: 316px; height: 26px;
             border-radius: 7px;
             background: strip-area.has-hover ? fill-hover : transparent;
             // Measured from the left whatever the language is: the rules are a mark, not text,
