@@ -2763,6 +2763,17 @@ jobs:
           if (-not $state.ready) { throw "the installed app sees no installed voice model: $($state | ConvertTo-Json -Depth 6 -Compress)" }
           # The installed window's own path, cold: the engine, registry, runner and model the
           # installer put on disk, and the window that talks to them.
+          #
+          # The clip is English, so the window is told the language is English. Without a prefs
+          # file the window falls back to the language of the person's last own messages -
+          # Arabic when there are none - and asks the engine for "ar", which in this registry is
+          # Metro, an Arabic CTC model. An English clip through Metro gives the same short line
+          # every time, and that is exactly what five runs reported: this step was measuring the
+          # Arabic route against English audio and calling the result a voice failure. CHECK 6
+          # sets the same thing the same way; this is the installed copy of it.
+          $prefs = Join-Path $env:RUNNER_TEMP 'installed-voice-prefs.json'
+          @{ voice_lang = 'en' } | ConvertTo-Json -Compress | Set-Content -Path $prefs -Encoding utf8NoBOM
+          $env:PROTO_PREFS = $prefs
           $env:PROTO_SESSION = $session
           $env:PROTO_VOICE_TEST = (Join-Path $env:RUNNER_TEMP 'jfk.wav')
           # The clip is transcribed twice in this one job, cold then warm, because a single
