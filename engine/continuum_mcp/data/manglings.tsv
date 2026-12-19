@@ -1,0 +1,15 @@
+# What the recogniser says when it means a term, and what it meant.
+#
+# The lexicon carries correct spellings, and a recogniser does not produce correct spellings: his own
+# clip came back with رفي for Revit and أوتووك for AutoCAD. No list of correct terms can match those,
+# so this file carries the mangled form as an exact key on the left - an exact match, which cannot
+# touch ordinary Arabic - and the term it meant on the right.
+#
+# Every row carries the clip it came from and the words it was heard in, so a bad pair can be found
+# and removed rather than defended. A form goes in only when it is not a plausible Arabic word on its
+# own: رفي is safe, a real word that resembles a term is not.
+#
+# Columns: mangled	canonical	clip	evidence	added
+رفي	Revit	audio-874e8f97-117f5f45.wav	"هنشتغل على رفي" - the clip says Revit	2026-12-18
+أوتووك	AutoCAD	audio-874e8f97-117f5f45.wav	"وعلى أوتووك" - the clip says AutoCAD	2026-12-18
+m سي بي	MCB	audio-874e8f97-117f5f45.wav	"وعلى m سي بي" - the clip says MCB	2026-12-18

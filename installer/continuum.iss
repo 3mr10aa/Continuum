@@ -82,6 +82,9 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 ;                    again and it is 574 MB of it. Anything the owner put there himself is not
 ;                    touched.
 ;   {app}\updates    the downloaded setup and its log
+; The sentinel that says "this install finished" goes first, so that a setup interrupted at any
+; point after this leaves a folder whose stamp is not believed and whose update is offered again.
+Type: files; Name: "{app}\install-complete.txt"
 Type: filesandordirs; Name: "{app}\shell"
 Type: filesandordirs; Name: "{app}\py"
 Type: filesandordirs; Name: "{app}\continuum_mcp"
@@ -114,7 +117,6 @@ Source: "..\package\*.vbs"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\package\*.bat"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\package\*.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\package\*.py"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\package\version.txt"; DestDir: "{app}"; Flags: ignoreversion
 ; The publication date, written by the same build step that writes version.txt. The About
 ; page labels it "تاريخ النشر" and shows no row at all when it is missing, so a stale or
 ; absent date can never be presented as this build's publication.
@@ -128,6 +130,7 @@ Source: "..\package\continuum_mcp\*"; DestDir: "{app}\continuum_mcp"; Flags: rec
 Source: "..\package\continuum_tokens\*"; DestDir: "{app}\continuum_tokens"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\package\autodesk_mcp\*"; DestDir: "{app}\autodesk_mcp"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\package\voice\*"; DestDir: "{app}\voice"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "..\package\dwg\*"; DestDir: "{app}\dwg"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\package\data\*"; DestDir: "{app}\data"; Flags: recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "..\package\workspace\*"; DestDir: "{app}\workspace"; Flags: recursesubdirs createallsubdirs skipifsourcedoesntexist
 ; The speech model. It is already quantised, and quantised weights do not compress: running
@@ -140,6 +143,15 @@ Source: "..\package\models\*"; DestDir: "{app}\models"; Flags: recursesubdirs cr
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\NOTICE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\CREDITS.md"; DestDir: "{app}"; Flags: ignoreversion
+
+; The version stamp, and then the sentinel that says the install finished - in that order, as
+; the last two lines of this section. Inno writes the entries in the order they appear, so a
+; cut before version.txt leaves the previous version's stamp in place and the updater offers the
+; update again, and a cut after it leaves a stamp with no sentinel, which the launcher and the
+; updater both refuse to believe (see Get-InstalledVersion in update.ps1). Without this order a
+; folder could claim the new version while holding half of it, and answer "up to date" for ever.
+Source: "..\package\version.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\package\install-complete.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Dirs]
 Name: "{app}\data"

@@ -7,7 +7,7 @@ that are in the clip.
 
 Usage: python3 voice_smoke.py <model.bin> <clip.wav> <expected-substring> [binary]
 """
-import base64, json, os, subprocess, sys, tempfile, time, urllib.error, urllib.request
+import base64, json, os, re, subprocess, sys, tempfile, time, urllib.error, urllib.request
 from pathlib import Path
 
 def main() -> int:
@@ -32,10 +32,15 @@ def main() -> int:
     if not target.exists():
         import shutil
         shutil.copyfile(model, target)
+    # The language is declared and sent, because "auto" is a decision now and not a detection:
+    # with no detector in the build the engine answers Arabic for "auto", and an entry that
+    # declares no languages is an entry no language can pick. This clip is English and the model
+    # is the English one, so both say so.
     (data / "voice_models.json").write_text(json.dumps({
         "selected": "smoke",
         "models": [{"id": "smoke", "label": "smoke", "backend": "whisper-ggml",
-                    "file": f"voice/{model.name}", "size_bytes": target.stat().st_size}]}))
+                    "file": f"voice/{model.name}", "languages": ["en"],
+                    "size_bytes": target.stat().st_size}]}))
     env = dict(os.environ)
     # The engine is imported from the tree this script sits in, not from the working
     # directory: the packaged app keeps it somewhere the hosted interpreter does not
@@ -66,7 +71,7 @@ def main() -> int:
         # A raw WAV gets "Request body is not valid JSON", which looks like a model fault
         # and is not one.
         payload = json.dumps({"audio_b64": base64.b64encode(clip.read_bytes()).decode(),
-                              "language": "auto"}).encode()
+                              "language": "en"}).encode()
         req = urllib.request.Request(
             f"http://127.0.0.1:{info['port']}/v1/audio/transcribe",
             data=payload,
@@ -82,7 +87,18 @@ def main() -> int:
         text = body.get("text") or ""
         print(f"TRANSCRIPT ({time.time() - started:.1f}s): {text!r}")
         print(f"MODEL {body.get('model')} BACKEND {body.get('backend')} LANG {body.get('language')}")
-        ok = expected.lower() in text.lower()
+        # Words, not punctuation. The recogniser punctuates differently once it is given an
+        # initial prompt - 0.4.10 came back with "ask, not, what your country can do for you" -
+        # and a check that fails on a comma is checking the decoder's style rather than whether
+        # it heard the words. The words are the thing the clip is for.
+        def words(value: str) -> list[str]:
+            return re.findall(r"[a-z0-9']+", value.lower())
+
+        haystack, needle = " ".join(words(text)), " ".join(words(expected))
+        ok = needle in haystack
+        if not ok:
+            print(f"  words heard: {haystack!r}")
+            print(f"  words wanted: {needle!r}")
         print("VOICE OK" if ok else f"VOICE FAIL: expected {expected!r} in the transcript")
         return 0 if ok else 1
     finally:

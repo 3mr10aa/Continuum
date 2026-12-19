@@ -47,16 +47,49 @@ if (Test-Path $sculta) {
   Write-Host 'The geometry kernel is not in this folder, so اعمل سوليد will refuse by name.' -ForegroundColor DarkYellow
 }
 
+# The DWG converter ships in this folder too, because a DWG is the format Amr's drawings are
+# in and nothing here reads one without it. Two names for the same binary: PATH, which is what
+# the reader's own lookup asks first, and DWG2DXF, which names it outright so a machine with a
+# different converter on PATH still gets the one this build was proved with. With no file here
+# the reader refuses by name and says the drawing was not read, which is the sentence that
+# matters: an empty page and an unread file are not the same thing.
+$dwg = Join-Path $app 'dwg'
+if (Test-Path (Join-Path $dwg 'dwg2dxf.exe')) {
+  $env:DWG2DXF = Join-Path $dwg 'dwg2dxf.exe'
+  if (($env:PATH -split ';') -notcontains $dwg) { $env:PATH = $dwg + ';' + $env:PATH }
+} else {
+  Remove-Item Env:DWG2DXF -ErrorAction SilentlyContinue
+  Write-Host 'The DWG converter is not in this folder, so a DWG cannot be read here.' -ForegroundColor DarkYellow
+}
+
 # The version this folder was installed as. version.txt is written by the build, shipped by
 # the installer and replaced by the next update, so it is the one number the window, the
 # installer's Programs and Features entry and the update check all agree on.
 $versionFile = Join-Path $app 'version.txt'
 $appVersion = if (Test-Path $versionFile) { (Get-Content $versionFile -Raw).Trim() } else { '0.0.0' }
+# version.txt is written before the payload is finished, so on its own it is a claim. The setup
+# writes install-complete.txt as its last file and deletes it before it starts, so a stamp without
+# a matching sentinel means the last install did not finish - the window then says so instead of
+# presenting a half-written folder as this version, and the updater is left to offer the update
+# again rather than believing the stamp.
+$sentinelFile = Join-Path $app 'install-complete.txt'
+$stampTrusted = $true
+if (Test-Path $versionFile) {
+  if (-not (Test-Path $sentinelFile)) {
+    $stampTrusted = $false
+  } elseif (((Get-Content $sentinelFile -Raw).Trim()) -ne $appVersion) {
+    $stampTrusted = $false
+  }
+}
+if (-not $stampTrusted) {
+  Write-Host 'The last install did not finish, so this folder may be incomplete. The update will offer to repair it.' -ForegroundColor Yellow
+}
 Write-Host "Continuum $appVersion"
 
-# Update before the engine and the shell start, so nothing of ours is running while the
-# installer replaces files. update.ps1 runs from a copy in the temp folder for the same
-# reason: this folder must hold no open file when the setup writes to it.
+# The update check runs before the engine and the shell start, and it DOWNLOADS ONLY. Installing
+# closes whatever the person had open, so it is their press, made in the app, not something a
+# launcher does on its way past. update.ps1 runs from a copy in the temp folder because this
+# folder must hold no open file when a setup eventually does write to it.
 # CONTINUUM_NO_UPDATE=1 skips this (a machine kept on one build on purpose).
 $updater = Join-Path $app 'update.ps1'
 if ((Test-Path $updater) -and ($env:CONTINUUM_NO_UPDATE -ne '1')) {
@@ -71,16 +104,16 @@ if ((Test-Path $updater) -and ($env:CONTINUUM_NO_UPDATE -ne '1')) {
       -RedirectStandardOutput $checkLog -RedirectStandardError "$checkLog.err" -ArgumentList @(
       '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "`"$tmpUpdater`"", '-AppDir', "`"$app`"", '-Check', '-Timeout', '20')
     if ($check.ExitCode -eq 10) {
-      Write-Host 'A newer version is published. Installing it before the app opens...' -ForegroundColor Cyan
-      $applyLog = Join-Path $data 'update-apply.log'
-      $apply = Start-Process -FilePath $psExe -WindowStyle Hidden -Wait -PassThru `
-        -RedirectStandardOutput $applyLog -RedirectStandardError "$applyLog.err" -ArgumentList @(
-        '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "`"$tmpUpdater`"", '-AppDir', "`"$app`"", '-Apply', '-Force', '-Timeout', '900')
-      if ($apply.ExitCode -eq 10) {
-        $appVersion = if (Test-Path $versionFile) { (Get-Content $versionFile -Raw).Trim() } else { $appVersion }
-        Write-Host "Updated. Opening Continuum $appVersion." -ForegroundColor Green
-      } elseif ($apply.ExitCode -ne 0) {
-        Write-Host 'The update did not apply. Opening the version already installed.' -ForegroundColor Yellow
+      # A newer version is published. It is downloaded and verified here, and it is NOT
+      # installed: installing closes whatever the person had open, so it is their decision and
+      # the app asks them for it. The launcher never runs -Apply, on any path.
+      Write-Host 'A newer version is published. Downloading it now; it installs when you say so.' -ForegroundColor Cyan
+      $downloadLog = Join-Path $data 'update-download.log'
+      $download = Start-Process -FilePath $psExe -WindowStyle Hidden -Wait -PassThru `
+        -RedirectStandardOutput $downloadLog -RedirectStandardError "$downloadLog.err" -ArgumentList @(
+        '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "`"$tmpUpdater`"", '-AppDir', "`"$app`"", '-Download', '-Force', '-Timeout', '900')
+      if ($download.ExitCode -ne 10 -and $download.ExitCode -ne 0) {
+        Write-Host 'The update could not be downloaded. Opening the version already installed.' -ForegroundColor DarkYellow
       }
     } elseif ($check.ExitCode -ne 0) {
       Write-Host 'The update check did not answer. Opening the version already installed.' -ForegroundColor DarkYellow

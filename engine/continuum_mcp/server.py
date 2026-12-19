@@ -37,7 +37,7 @@ _TOOL_NAMES = [
     "provider_key_save","provider_key_status","run_log_read","permission_grant","permission_status",
     "clarify_check","model_call","panel_run","panel_discuss","arena_run","run_approve","run_get",
     "models_refresh","chain_run","run_recall","ping","aps_auth_status","workspace_list",
-    "workspace_read","workspace_write","knowledge_ingest","knowledge_search",
+    "workspace_read","workspace_write","solid_extrude","knowledge_ingest","knowledge_search",
     "knowledge_search_images","knowledge_search_by_image","knowledge_hub_search","web_search","web_fetch","web_ingest",
     "agent_run","agent_execute_plan","discover",
     "dwg.inspect","model.build","rebar.generate","drawing.export","map.list","map.set",
@@ -52,13 +52,18 @@ _TOOL_NAMES = [
     "dxf_extract","model_to_dxf","pipeline_dxf_roundtrip","local_status","local_extract","local_draw_model",
     "local_command","local_open","local_saveas","civil_alignments","civil_surfaces","csi_tree",
     "csi_lookup","csi_map","csi_gaps","csi_verify",
+    # The unified program's ten tools, in the order the program registers them.
+    "unified_status","unified_inspect_drawing","unified_build_model","unified_list_issues","unified_get_element","unified_quantities","unified_export","apps_list","apps_tools","apps_call",
 ]
 
 
 def _program_category(name: str) -> str:
     """Which program a tool belongs to, for `discover`'s category field."""
     from .programs.autodesk import AUTODESK_TOOLS
-    return "autodesk" if name in AUTODESK_TOOLS else "core"
+    from .programs.unified import PROGRAM_TOOLS as UNIFIED_TOOLS
+    if name in AUTODESK_TOOLS:
+        return "autodesk"
+    return "unified" if name in UNIFIED_TOOLS else "core"
 
 
 _REGISTRY = None
@@ -407,6 +412,24 @@ def create_mcp_server():
         """Inputs: relative path and result limit; output: workspace-relative file paths; limit: configured roots only and at most 500 entries."""
         return workspace().list_files(path,limit)
 
+    @mcp.tool(name="solid_extrude", description=(
+        "Turn a plan polygon into a closed solid with the geometry kernel, its openings cut out by a "
+        "real boolean. The same call the interface makes for «اعمل سوليد»: one kernel, one path. "
+        "Inputs: points (a closed plan ring in millimetres, at least three [x,y] pairs), holes "
+        "(optional list of rings to cut out), z0 and z1 (bottom and top in millimetres). Output: the "
+        "kernel's own report as JSON - a watertight manifold mesh, its bounding box and section area, "
+        "the thickness features it measured and its lint. Reads no file, writes no file, calls no "
+        "network. If the kernel is not on this machine the call refuses with sculta_missing and a "
+        "reason, never with an empty solid."))
+    def solid_extrude(points:list[list[float]],holes:list[list[list[float]]]|None=None,
+                      z0:float=0.0,z1:float=3000.0)->str:
+        from .solid import SolidRefused, extrude
+        try:
+            report = extrude(points, holes or [], z0, z1)
+        except SolidRefused as refused:
+            raise ValueError(f"{refused.code}: {refused.message}") from refused
+        return json.dumps(report, ensure_ascii=False, separators=(",", ":"))
+
     @mcp.tool()
     def workspace_read(path:str,max_chars:int=20000)->str:
         """Inputs: relative path and maximum characters; output: UTF-8 text; limit: regular files up to 1 MB and at most 50,000 characters."""
@@ -673,6 +696,7 @@ def create_mcp_server():
     _DISCOVER_CATEGORIES = {
         "ping": "core", "discover": "core", "aps_auth_status": "aps",
         "workspace_list": "workspace", "workspace_read": "workspace", "workspace_write": "workspace",
+        "solid_extrude": "core",
         "knowledge_ingest": "knowledge", "knowledge_search": "knowledge",
         "knowledge_search_images": "knowledge", "knowledge_search_by_image": "knowledge",
         "web_search": "web", "web_fetch": "web", "web_ingest": "web",
@@ -720,12 +744,17 @@ def create_mcp_server():
     from .collector import Collector
     from .drawing import register_drawing_tools
     from .programs.autodesk import register_autodesk_tools
+    from .programs.unified import register_unified_tools
     collector = Collector(settings.data_dir / "collector")
     register_drawing_tools(mcp, collector=collector,
                            base_dir=settings.revit_base_dir or str(settings.data_dir / "revit"),
                            revit_exe=settings.revit_exe or None)
     # The Autodesk program's forty tools: a folder the application loads, not a second server.
     register_autodesk_tools(mcp, collector=collector, home=str(settings.data_dir / "autodesk"))
+    # The unified program's ten tools: drawings in the first workspace root, other programs'
+    # servers only as the person lists them in <data_dir>/unified/apps.json.
+    register_unified_tools(mcp, workspace=str(settings.workspace_paths()[0]),
+                           apps_config=str(settings.data_dir / "unified" / "apps.json"))
     # The instructions are built again here, from the surface a client is actually offered.
     # The declaration still names the tools that came off the list above, and describing a
     # tool the client cannot see is the same drift as describing one that no longer exists.

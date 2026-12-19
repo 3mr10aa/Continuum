@@ -1,0 +1,10 @@
+{
+  "why": "The same gate, run on Amr's own machine against his own drawings. Copy this beside his files, fill in the paths and the version each one is, and run the gate with it. Nothing here is committed and nothing is uploaded: the run prints counts, and a picture is written only when --frame is asked for.",
+  "routes": ["page", "tool"],
+  "cases": [
+    {"acad_version": "R14",  "source": "his-machine", "path": "D:\\drawings\\plan-r14.dwg"},
+    {"acad_version": "2008", "source": "his-machine", "path": "D:\\drawings\\plan-2008.dwg"},
+    {"acad_version": "2013", "source": "his-machine", "path": "D:\\drawings\\plan-2013.dwg"},
+    {"acad_version": "2014", "source": "his-machine", "path": "D:\\drawings\\plan-2014.dwg"}
+  ]
+}

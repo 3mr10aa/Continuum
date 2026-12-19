@@ -9,10 +9,17 @@ name: voice-timings
 on:
   workflow_dispatch:
 
+# The voice bundle is a draft release, and a draft is not visible to a token without write access
+# to contents. The build carries the same permission for the same reason.
+permissions:
+  contents: write
+
 jobs:
   timings:
     runs-on: windows-latest
     timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - name: The runner and the clip
         shell: pwsh
@@ -110,3 +117,63 @@ jobs:
             if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
             if (Test-Path $log) { Get-Content $log | Where-Object { $_ -match 'load time|encode time|decode time|total time' } | ForEach-Object { Write-Host $_; "$_" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 } }
           }
+
+      - uses: actions/checkout@v4
+
+      - name: The prompt's effect on the English clip - the same clip twice, with it and without
+        shell: pwsh
+        # The verifier's hypothesis, measured rather than argued: a term list handed to whisper as an
+        # initial prompt could push the English transcript around, and a check that only asks whether
+        # the expected phrase appears would never notice. Same clip, same model, the same flags the
+        # app uses (-nt -np), one run with the prompt the engine builds now and one with none.
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = $env:RUNNER_TEMP
+          # The model the payload actually ships, from the bundle release by its tag through the
+          # list: /releases/tags/ answers 404 for a draft, and that bundle is a draft.
+          $m = Join-Path $root 'tiny.en-q4_0.bin'
+          if (-not (Test-Path $m)) {
+            $hdr = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+            $rels = Invoke-RestMethod -Headers $hdr -Uri 'https://api.github.com/repos/3mr10aa/Continuum/releases?per_page=100'
+            $rel = $rels | Where-Object { $_.tag_name -eq 'voice-bundle-0.4.2' } | Select-Object -First 1
+            if (-not $rel) { throw 'the voice bundle release voice-bundle-0.4.2 is not visible to this token' }
+            $asset = $rel.assets | Where-Object { $_.name -eq 'tiny.en-q4_0.bin' } | Select-Object -First 1
+            if (-not $asset) { throw 'the voice bundle has no tiny.en-q4_0.bin' }
+            Invoke-WebRequest -Uri $asset.url -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' } -OutFile $m -UseBasicParsing
+          }
+          Write-Host ("model: {0} bytes" -f (Get-Item $m).Length)
+          $cli = Join-Path $env:BIN 'whisper-cli.exe'
+          $repo = (Get-Location).Path
+          $prompt = ((& python -c "import sys; sys.path.insert(0, r'$repo\engine'); from continuum_mcp import terms; sys.stdout.write(terms.transcription_prompt())") -join '')
+          Write-Host ("prompt: {0} characters" -f $prompt.Length)
+          Write-Host "prompt text: $prompt"
+          $withPrompt = Join-Path $root 'with-prompt'
+          $noPrompt = Join-Path $root 'no-prompt'
+          # whisper's own words, and its exit code, kept rather than thrown away: the first cut of
+          # this piped both runs to Out-Null and then died on a missing .txt with nothing to say why.
+          # --prompt, not -p: in whisper.cpp's cli -p is --processors, so a term list handed to -p is
+          # read as a thread count and the process dies with 0xC0000409 (exit -1073740791), which is
+          # exactly what the first run of this step did. The engine passes --prompt, which is why the
+          # build's own clip came back punctuated rather than crashing.
+          $run1 = & $cli -m $m -f $env:CLIP -l en -nt -np --prompt $prompt -otxt -of $withPrompt 2>&1
+          $code1 = $LASTEXITCODE
+          Write-Host "run with prompt: exit $code1"
+          $run1 | ForEach-Object { Write-Host "  whisper: $_" }
+          $run2 = & $cli -m $m -f $env:CLIP -l en -nt -np -otxt -of $noPrompt 2>&1
+          $code2 = $LASTEXITCODE
+          Write-Host "run without prompt: exit $code2"
+          $run2 | ForEach-Object { Write-Host "  whisper: $_" }
+          if (-not (Test-Path "$withPrompt.txt") -or -not (Test-Path "$noPrompt.txt")) {
+            throw "whisper wrote no transcript: with prompt exit $code1, without exit $code2 (files: $((Get-ChildItem $root -Filter '*.txt').Name -join ', '))"
+          }
+          $a = (Get-Content "$withPrompt.txt" -Raw).Trim()
+          $b = (Get-Content "$noPrompt.txt" -Raw).Trim()
+          Write-Host "WITH PROMPT: $a"
+          Write-Host "WITHOUT:     $b"
+          "with prompt ($($prompt.Length) chars): $a" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          "without prompt: $b" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          $aFile = Join-Path $root 'with.txt'
+          $bFile = Join-Path $root 'without.txt'
+          Set-Content -Path $aFile -Value $a -Encoding utf8NoBOM
+          Set-Content -Path $bFile -Value $b -Encoding utf8NoBOM
+          & python (Join-Path $repo 'engine/scripts/word_diff.py') $aFile $bFile 2>&1 | ForEach-Object { Write-Host $_; "$_" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }

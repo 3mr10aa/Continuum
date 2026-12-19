@@ -259,7 +259,10 @@ class ModeChoiceTests(unittest.TestCase):
         self.assertEqual(out["status"], "completed")
         self.assertEqual(out["text"], "there are tools")
         self.assertTrue(out["tool_calls"][0]["ok"], out["tool_calls"])
-        self.assertIn('"result": 89', out["tool_calls"][0]["result"])
+        # The catalogue's size, read from the registry the surface was built on: a program that
+        # adds tools must not break this test, and the program still has to have run and seen all of them.
+        payload = json.loads(out["tool_calls"][0]["result"])
+        self.assertEqual(payload["result"], len(full.names()))
 
 
 class RouteTests(unittest.TestCase):

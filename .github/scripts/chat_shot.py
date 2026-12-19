@@ -175,12 +175,22 @@ def make_default_fixture(workdir):
             # a long cell's text ran over the row below it. The same fixture is rendered by the
             # build before this change and the build after it, so the two frames carry the same
             # words and the difference is the layout, not the content.
+            # Eight rows, with cells that wrap to several lines, because the row he complained
+            # about had one: a row must take the height of its tallest wrapped cell and no cell's
+            # text may run over the row beneath it. One row per line in the source so the table
+            # below is the table the app draws.
             {"mine": False, "model": "P1/a", "files": [],
              "text": "| البند | الكمية | ملاحظة |\n"
                      "|---|---|---|\n"
                      "| حديد تسليح 12 مم | ١٢٤ | الوصف ده طويل قصدًا، عشان يبان لو النص "
                      "بيتقطع أو بينزل على الصف اللي تحته في الجدول |\n"
-                     "| أسمنت | ٤٠ | كيس |"},
+                     "| أسمنت | ٤٠ | كيس |\n"
+                     "| رمل | ٨ م³ | توريد على مرحلتين، الأولى قبل الصب والتانية بعده |\n"
+                     "| زلط مقاس ٢ | ١٢ م³ | |\n"
+                     "| مياه | — | المعالجة سبعة أيام، والرش مرتين في اليوم صيفًا |\n"
+                     "| مادة معالجة | ٢٠ لتر | |\n"
+                     "| شبك تسليح | ٦ لفات | كل لفة ٢٠ متر، والمخزن استلم أربعة بس |\n"
+                     "| سلك رباط | ٣٠ كجم | |"},
         ]
     }
 

@@ -18,9 +18,17 @@ used here to check our work and is never required on his machine. **not used** m
 | S1 | whisper.cpp runner | `voice\whisper-cli.exe` with `whisper.dll`, `ggml.dll`, `ggml-base.dll` and the `ggml-cpu-*.dll` family: the program the engine calls to turn a WAV into text | ggml-org/whisper.cpp release b5907, x64 Windows build | MIT | Copyright (c) 2023-2026 The ggml authors | `LICENSE` at the root of ggml-org/whisper.cpp: "MIT License", first line of the copyright block |
 | S2 | Whisper large-v3-turbo, q5_0 quantised | `models\ggml-large-v3-turbo-q5_0-394221709cd5.bin`, 574,041,195 bytes, sha256 394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2: the speech model itself | OpenAI Whisper large-v3-turbo weights, converted to ggml and quantised by the ggml authors; file `ggml-large-v3-turbo-q5_0.bin` in ggerganov/whisper.cpp, shipped here under a name that carries the first 12 hex of its sha256 | MIT | The model card at openai/whisper-large-v3-turbo states `license: mit`; the conversion is distributed in ggerganov/whisper.cpp, whose card states `license: mit`, and the conversion code itself carries "Copyright (c) 2023-2026 The ggml authors" | Hugging Face model card metadata for both repositories, read 15 Dec 2026 |
 
+| S3 | GNU LibreDWG's `dwg2dxf` | `dwg\dwg2dxf.exe` with `libredwg-0.dll`, `libiconv-2.dll`, `libpcre2-8-0.dll` and `libpcre2-16-0.dll`: the converter that turns a DWG into the DXF the reader draws | LibreDWG 0.15.9622, the official Windows x64 release `libredwg-0.15.9622-win64.zip`, archive sha256 `3b80d3d3f1c000fa8d134eb7a360e5303a8519bcc2c7a82431a82e4bc09e069d`; each shipped file's own sha256 is in `dwg\PROVENANCE.txt` | GPL-3.0-or-later | Copyright (C) the LibreDWG authors, GNU Project | `COPYING` at the root of LibreDWG/libredwg, which is the GPL version 3 text and ships in the payload as `dwg\COPYING`; the tree states "GNU LibreDWG is free software; you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version." |
 Both are MIT, which enters a GPL-3.0 work without a condition beyond keeping the notice: the
 notices are in `NOTICE`, the whole file is installed beside the program and shown by the
 installer before it writes anything.
+
+S3 is GPL-3.0-or-later, the same licence as this program, so it combines with no condition
+beyond the ones we already carry: the licence text ships beside the binary as `dwg\COPYING`,
+the offer of the corresponding source ships as `dwg\SOURCE-OFFER.txt` (version, tag, and the
+exact archive that matches the binary), the version and the hash of every shipped file are in
+`dwg\PROVENANCE.txt`, and `NOTICE` names the component. It is the only GPL-3 component inside
+the payload that is not ours; the rest of section A is permissive.
 
 Everything else that ships is in section F: the Python runtime, the 50 Python packages, the
 native libraries, the two Rust interfaces and the installer engine, each with the version and

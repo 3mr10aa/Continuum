@@ -18,6 +18,17 @@ CREDITS.md. Where a component's licence requires a notice to travel with the
 program, that notice belongs here and is added at the moment the component is
 taken in.
 
+One component inside this application is itself GNU GPL software that is not ours:
+
+  GNU LibreDWG 0.15.9622 - dwg\dwg2dxf.exe and the LibreDWG library it loads
+  (libredwg-0.dll, libiconv-2.dll, libpcre2-8-0.dll, libpcre2-16-0.dll).
+  Copyright (C) the LibreDWG authors.
+  Licensed under the GNU General Public License, version 3 or any later version.
+  The full licence text is installed beside the binary as dwg\COPYING, and the
+  offer of the corresponding source - the version, the tag and the exact archive
+  it was built from - is installed as dwg\SOURCE-OFFER.txt. The version and the
+  sha256 of every file are in dwg\PROVENANCE.txt.
+
 Third-party notices that travel with the program
 ================================================
 

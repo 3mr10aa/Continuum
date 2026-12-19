@@ -13,10 +13,12 @@ Everything else about a program is its own business: its data files, its plugin 
 scripts, its tests and its documentation all live inside its folder, named for what they are,
 so the folder can be read without knowing this file.
 
-Today there is one program:
+Today there are two programs:
 
     autodesk/   the Autodesk tool set - AutoCAD, Civil 3D, Revit, APS, the offline DXF path,
                 the canonical model and quantities layer, the desktop bridge, the Revit bundle
+    unified/    many 2D drawings (one per discipline and level) read into one 3D model, the fixed
+                coordination report, IFC4 and BCF out, and a gateway to other programs' MCP servers
 
 Adding the next one is a folder and one line in `PROGRAMS`, not another entry point.
 """
@@ -27,6 +29,7 @@ from __future__ import annotations
 #: module) does not take the whole application down with it.
 PROGRAMS = {
     "autodesk": "continuum_mcp.programs.autodesk",
+    "unified": "continuum_mcp.programs.unified",
 }
 
 

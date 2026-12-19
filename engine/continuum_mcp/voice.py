@@ -231,6 +231,12 @@ def wav_facts(audio: bytes) -> dict:
             "seconds": round(seconds, 2), "bytes": len(audio)}
 
 
+#: Characters of the vocabulary sent as whisper's initial prompt. A tiny.en text context is
+#: 448 tokens and the decoder takes half of it, so this is well inside the budget: about 60
+#: terms, which is more than the built-in list and a person's usual additions.
+TERMS_PROMPT_LIMIT = 600
+
+
 def transcribe(audio_b64: str, language: str, settings) -> dict:
     """Base64 WAV in, text out. Raises VoiceError with a code the window can show."""
     if not audio_b64:
@@ -296,8 +302,52 @@ def transcribe(audio_b64: str, language: str, settings) -> dict:
             "no_backend",
             f"The installed model {entry.get('id')!r} uses a backend this engine does not have ({backend!r}).",
             status=503)
-    return {"text": text, "model": entry.get("id"), "backend": backend,
-            "seconds": facts["seconds"], "language": resolved}
+    # The glossary, applied to what the recogniser produced. One switch, so a run can be
+    # measured with it on and off; a failure here must never cost the transcript.
+    substitutions: list = []
+    if terms_correction_enabled(settings):
+        try:
+            from . import terms_correct
+            text, substitutions = terms_correct.correct_transcript(text)
+        except Exception:  # noqa: BLE001 - the glossary must not break transcription
+            substitutions = []
+    result = {"text": text, "model": entry.get("id"), "backend": backend,
+              "seconds": facts["seconds"], "language": resolved}
+    if substitutions:
+        result["terms_corrected"] = substitutions
+    return result
+
+
+def terms_correction_enabled(settings) -> bool:
+    """Whether the glossary is applied after the recogniser.
+
+    The setting is the default and the environment overrides it, because the measurement that
+    decides this needs both runs from one build: CONTINUUM_TERMS_CORRECT=0 turns it off.
+    """
+    override = os.environ.get("CONTINUUM_TERMS_CORRECT")
+    if override is not None:
+        return override.strip().lower() not in ("0", "false", "no", "off")
+    return bool(getattr(settings, "voice_terms_correct", True))
+
+
+def terms_prompt() -> str:
+    """The vocabulary as a decoder prompt: the same list every model and every transcription gets.
+
+    whisper.cpp reads it as its initial prompt and biases the decode toward those spellings.
+    It is capped because the decoder takes at most half its text context, and a person's own
+    list must not crowd out the audio's own context; the cap cuts at a comma so a term is
+    never half a term.
+    """
+    try:
+        from . import terms
+        text = terms.transcription_prompt()
+    except Exception:  # noqa: BLE001 - a missing vocabulary must not break transcription
+        return ""
+    text = (text or "").strip()
+    if len(text) <= TERMS_PROMPT_LIMIT:
+        return text
+    cut = text.rfind(",", 0, TERMS_PROMPT_LIMIT)
+    return text[: cut if cut > 0 else TERMS_PROMPT_LIMIT].rstrip(" ,")
 
 
 def _whisper_ggml(audio: bytes, entry: dict, language: str, settings) -> str:
@@ -327,6 +377,12 @@ def _whisper_ggml(audio: bytes, entry: dict, language: str, settings) -> str:
         out = Path(tmp) / "out"
         cmd = [str(binary), "-m", str(model), "-f", str(wav),
                "-l", lang, "-otxt", "-of", str(out), "-nt", "-np"]
+        # The person's engineering vocabulary, as whisper's initial prompt. Without this the
+        # list the Settings screen edits never reaches the recogniser, and adding a term
+        # changes nothing but a count on the page.
+        prompt = terms_prompt()
+        if prompt:
+            cmd += ["--prompt", prompt]
         try:
             proc = subprocess.run(cmd, capture_output=True, timeout=300)
         except subprocess.TimeoutExpired:

@@ -730,6 +730,10 @@ slint::slint! {
         // data, this takes the program.
         callback storage_wipe();
         in-out property <bool> wipe-armed: false;
+        // The list, in full, on one press: what a wipe would remove before it runs, and what it
+        // did remove after. His words are "names exactly what it deletes", and a count is not a
+        // name, so the names are always one press away.
+        callback storage_wipe_list();
         // Which language the mic asks for. Shown in Settings and nowhere else: he called a
         // switch beside the mic عك, and the choice belongs where a person looks for settings.
         in-out property <string> voice-lang: "ar";
@@ -2266,8 +2270,8 @@ slint::slint! {
                             // and a person should read that before pressing either one.
                             Text {
                                 text: root.lang == "en"
-                                    ? "Full wipe removes the program's own files: everything in the install folder except the exe that is running, and the data folder with it."
-                                    : "«مسح كامل» بيشيل ملفات البرنامج نفسها: كل حاجة في مجلد التثبيت ما عدا الملف اللي شغّال دلوقتي، ومعاهم مجلد البيانات.";
+                                    ? "Full wipe removes the program's own files: everything in the install folder except the exe that is running, and the data folder with it - which includes the downloaded models, English and Metro, so they would have to be downloaded again."
+                                    : "«مسح كامل» بيشيل ملفات البرنامج نفسها: كل حاجة في مجلد التثبيت ما عدا الملف اللي شغّال دلوقتي، ومعاهم مجلد البيانات. يعني الموديلات اللي اتنزّلت (موديل الإنجليزي وموديل المترو) هتتمسح كمان وهتحتاج تنزّلها تاني.";
                                 color: ink-muted; font-size: 10px;
                                 horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
                             }
@@ -2326,6 +2330,17 @@ slint::slint! {
                                         color: root.ink; font-size: 11px; horizontal-alignment: center;
                                     }
                                     wipe-press := TouchArea { clicked => { root.storage_wipe(); } }
+                                }
+                            }
+                            HorizontalLayout {
+                                alignment: end;
+                                Rectangle {
+                                    width: 150px; height: 30px;
+                                    border-radius: 15px;
+                                    background: list-press.pressed ? fill-strong : (list-press.has-hover ? fill-hover : fill-rest);
+                                    border-width: 1px; border-color: list-press.has-hover ? edge-hover : hairline-strong;
+                                    Text { x: 0; y: 7px; width: parent.width; text: root.lang == "en" ? "Show the list…" : "اعرض القائمة…"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
+                                    list-press := TouchArea { clicked => { root.storage_wipe_list(); } }
                                 }
                             }
                             if root.storage-status != "" : Text {
@@ -7602,6 +7617,13 @@ fn main() -> Result<(), slint::PlatformError> {
         // the other. Only an operation that was asked for counts here - the rest of this block
         // is printed information, not an assertion.
         let mut storage_failed: Option<String> = None;
+        // The list the card offers before a press, printed the way the page shows it, so the
+        // plan is proved against the files that then go rather than asserted in a comment.
+        if std::env::var("PROTO_WIPE_LIST").is_ok() {
+            for line in wipe_plan() {
+                println!("WIPE plan: {line}");
+            }
+        }
         if std::env::var("PROTO_WIPE").is_ok() {
             match storage_wipe(true) {
                 Ok(said) => println!("STORAGE wipe ok: {said}"),
@@ -9759,17 +9781,33 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 return;
             }
+            // Continuum.bat, not Continuum.exe: the installer has never shipped a Continuum.exe,
+            // so the pill's Start looked for a file that does not exist in any install and drew
+            // «مفيش مشغّل جنب البرنامج» every time. Continuum.bat is what the shortcut runs and
+            // what launcher.ps1 sits behind, so it is the same path a person's double-click takes.
             let launcher = std::env::current_exe().ok()
                 .and_then(|e| e.parent().map(|p| p.to_path_buf()))
                 .and_then(|p| p.parent().map(|p| p.to_path_buf()))
-                .map(|p| p.join("Continuum.exe"));
+                .map(|p| p.join("Continuum.bat"));
             match launcher {
                 Some(path) if path.exists() => {
                     // The pending state is set before the launcher exists, so nothing can spawn a
                     // second one - not a re-entrant press, not anything that runs between the two.
                     starting.store(true, std::sync::atomic::Ordering::Relaxed);
                     ui.set_engine_starting(true);
-                    match std::process::Command::new(&path).spawn() {
+                    // A .bat is not an executable: CreateProcess cannot start one, so it goes
+                    // through cmd. Everything else is spawned directly.
+                    let mut command = if path.extension()
+                        .map(|e| e.eq_ignore_ascii_case("bat") || e.eq_ignore_ascii_case("cmd"))
+                        .unwrap_or(false)
+                    {
+                        let mut c = std::process::Command::new("cmd");
+                        c.arg("/C").arg(&path);
+                        c
+                    } else {
+                        std::process::Command::new(&path)
+                    };
+                    match command.spawn() {
                         Ok(_) => {
                             ui.set_engine_state_line(tr("بيبدأ المحرّك…", "starting the engine…").into());
                             // The wait is bounded: a launcher that never brings an engine up must
@@ -9813,6 +9851,35 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+    // A press of the pill, through the callback the button calls, and the line the pill draws
+    // afterwards. This is the proof that the launcher path works without the shortcut: the same
+    // spawn, the same refresh, the same state line, and it exits non-zero if the engine never
+    // reaches running.
+    #[cfg(feature = "frames")]
+    if std::env::var("PROTO_ENGINE_PRESS").is_ok() {
+        ui.invoke_engine_toggle();
+        let ui_weak = ui.as_weak();
+        let ticks = std::rc::Rc::new(std::cell::Cell::new(0i32));
+        // An Rc, because slint::Timer is not Clone - the same shape the beat above uses.
+        let timer = std::rc::Rc::new(slint::Timer::default());
+        let timer_in = timer.clone();
+        timer_in.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(500), move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            ticks.set(ticks.get() + 1);
+            let line = ui.get_engine_state_line().to_string();
+            println!("ENGINE PRESS {}: up={} starting={} line={line}",
+                     ticks.get(), ui.get_engine_up(), ui.get_engine_starting());
+            if ui.get_engine_up() {
+                println!("ENGINE PRESS DONE: up=true line={line}");
+                std::process::exit(0);
+            }
+            if ticks.get() >= 60 {
+                println!("ENGINE PRESS DONE: up=false line={line}");
+                std::process::exit(1);
+            }
+        });
+        std::mem::forget(timer);
+    }
     {
         // One stored value, written where the mic path reads it. The card shows what the file
         // says rather than what was pressed, so the two cannot disagree after a restart.
@@ -9823,6 +9890,40 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(ui) = ui_weak.upgrade() {
                 ui.set_voice_lang(lang.into());
             }
+        });
+    }
+
+    {
+        // The list in full, on one press: what a wipe would remove before it runs, and what it
+        // removed after. His words are "names exactly what it deletes", and a count is not a
+        // name; this is where the names live without turning the status line into a wall.
+        let ui_weak = ui.as_weak();
+        ui.on_storage_wipe_list(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let last = LAST_WIPE_RESULT.lock().ok().and_then(|g| g.clone());
+            let text = match last {
+                Some((removed, kept)) => {
+                    let mut lines: Vec<String> = Vec::new();
+                    lines.push(trf(format!("اللي آخر مسح كامل شاله ({}):", removed.len()),
+                                    format!("what the last full wipe removed ({}):", removed.len())).to_string());
+                    lines.extend(removed);
+                    if !kept.is_empty() {
+                        lines.push(trf(format!("وفضل ({}):", kept.len()),
+                                       format!("left behind ({}):", kept.len())).to_string());
+                        lines.extend(kept);
+                    }
+                    lines.join("\n")
+                }
+                None => {
+                    let plan = wipe_plan();
+                    let mut lines: Vec<String> = vec![
+                        trf(format!("اللي المسح الكامل هيشيله دلوقتي ({}):", plan.len()),
+                            format!("what a full wipe would remove now ({}):", plan.len())).to_string()];
+                    lines.extend(plan);
+                    lines.join("\n")
+                }
+            };
+            ui.set_storage_status(text.into());
         });
     }
 
@@ -9869,7 +9970,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     let (bytes, files, entries) = storage_scan(&dir);
                     ui.set_storage_path(dir.to_string_lossy().to_string().into());
                     ui.set_storage_size(trf(
-                        format!("{} ملف · {}", files, human_bytes(bytes)),
+                        format!("{} ملف · {}", files, human_bytes_ar(bytes)),
                         format!("{files} file(s) · {}", human_bytes(bytes))).into());
                     ui.set_storage_facts(entries.into());
                     ui.set_storage_status("".into());
@@ -10399,6 +10500,29 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.invoke_about_load();
             }
         }
+    }
+    // The storage card, for the picture and for a harness: the wipe armed as if the first press
+    // had happened, and the list it offers shown in full. PROTO_STORAGE_LIST builds the list
+    // from what is on disk now; PROTO_STORAGE_LIST_FILE shows a list a run already produced,
+    // which is the only way to photograph the result of a wipe without performing another one.
+    #[cfg(feature = "frames")]
+    if std::env::var("PROTO_WIPE_ARMED").is_ok() {
+        ui.set_wipe_armed(true);
+    }
+    #[cfg(feature = "frames")]
+    if let Ok(path) = std::env::var("PROTO_STORAGE_LIST_FILE") {
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            ui.set_storage_status(text.into());
+        }
+    }
+    #[cfg(feature = "frames")]
+    if std::env::var("PROTO_STORAGE_LIST").is_ok() {
+        let plan = wipe_plan();
+        let mut lines: Vec<String> = vec![
+            trf(format!("اللي المسح الكامل هيشيله دلوقتي ({}):", plan.len()),
+                format!("what a full wipe would remove now ({}):", plan.len())).to_string()];
+        lines.extend(plan);
+        ui.set_storage_status(lines.join("\n").into());
     }
     // ---- النواة: the model page's own state, and everything it draws ----
     let core_state = std::sync::Arc::new(std::sync::Mutex::new(core::Core::default()));
@@ -12633,6 +12757,54 @@ fn storage_clear(confirmed: bool) -> Result<String, String> {
     Ok(said)
 }
 
+/// What the last full wipe removed and what it left, so the list press can show the result
+/// rather than a fresh plan. Held in memory only: the folder it describes may be gone.
+static LAST_WIPE_RESULT: std::sync::Mutex<Option<(Vec<String>, Vec<String>)>> =
+    std::sync::Mutex::new(None);
+
+/// Every path a full wipe would remove right now, in full. The running exe is listed too, with
+/// what happens to it: a list that leaves it out would be a list that does not add up.
+fn wipe_plan() -> Vec<String> {
+    fn walk(p: &std::path::Path, exe: &std::path::Path, out: &mut Vec<String>) {
+        let same_file = p == exe || p.canonicalize().ok().zip(exe.canonicalize().ok())
+            .map(|(a, b)| a == b).unwrap_or(false);
+        if same_file {
+            // The one line in this list that is a sentence rather than a path, so it is the
+            // one line that has to follow the interface's language: it was English inside an
+            // Arabic card, and the frame of the list before the press showed it.
+            let why = tr(
+                "(الملف اللي شغّال - البرنامج مش بيقدر يمسح نفسه)",
+                "(this is the file that is running - it will stay)",
+            );
+            out.push(format!("{} {}", p.display(), why));
+            return;
+        }
+        out.push(p.to_string_lossy().to_string());
+        if p.is_dir() {
+            if let Ok(rd) = std::fs::read_dir(p) {
+                let mut kids: Vec<std::path::PathBuf> = rd.flatten().map(|e| e.path()).collect();
+                kids.sort();
+                for k in kids {
+                    walk(&k, exe, out);
+                }
+            }
+        }
+    }
+    let exe = std::env::current_exe().unwrap_or_default();
+    let mut out: Vec<String> = Vec::new();
+    for t in wipe_targets() {
+        if t.exists() {
+            walk(&t, &exe, &mut out);
+        }
+    }
+    // The data folder is one of the targets and also sits inside the install folder, so the
+    // walk reaches it twice. A list that names the same file twice is not a list of what will be
+    // deleted, and the count it prints would be wrong by exactly the overlap.
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    out.retain(|line| seen.insert(line.clone()));
+    out
+}
+
 /// Everything a full wipe removes: the data folder the app is using, and the folder it was
 /// installed into. The running executable is never removed - a program cannot delete the file
 /// it is running from - and the answer names it with that reason rather than skipping it
@@ -12668,6 +12840,44 @@ fn wipe_targets() -> Vec<std::path::PathBuf> {
     out
 }
 
+/// Remove one entry of a full wipe, walking folders so that every file inside them is named.
+/// The path the process was started from and the path in the folder can differ in case or in
+/// their prefix on Windows, and the one entry that must never be touched is that file: both
+/// spellings are compared before anything is removed.
+fn wipe_remove(p: &std::path::Path, exe: &std::path::Path,
+               removed: &mut Vec<String>, kept: &mut Vec<String>) {
+    let same_file = p == exe || p.canonicalize().ok().zip(exe.canonicalize().ok())
+        .map(|(a, b)| a == b).unwrap_or(false);
+    if same_file {
+        kept.push(format!("{} ({})", p.display(),
+                          tr("الملف اللي شغّال - البرنامج مش بيقدر يمسح نفسه",
+                             "the file that is running - a program cannot delete itself")));
+        return;
+    }
+    if p.is_dir() {
+        match std::fs::read_dir(p) {
+            Ok(rd) => {
+                let mut kids: Vec<std::path::PathBuf> = rd.flatten().map(|e| e.path()).collect();
+                kids.sort();
+                for k in kids {
+                    wipe_remove(&k, exe, removed, kept);
+                }
+                // The folder itself goes once it is empty. A folder that still holds the running
+                // exe stays, and it is not reported again: the exe inside it already carries the
+                // reason, and "the folder could not be removed" next to it says nothing a person
+                // can act on.
+                let _ = std::fs::remove_dir(p);
+            }
+            Err(e) => kept.push(format!("{} ({e})", p.display())),
+        }
+        return;
+    }
+    match std::fs::remove_file(p) {
+        Ok(()) => removed.push(p.to_string_lossy().to_string()),
+        Err(e) => kept.push(format!("{} ({e})", p.display())),
+    }
+}
+
 /// The full wipe he asked for by name: every one of the program's own files, the data folder
 /// with them, removed after two confirmations and reported item by item. No key gate stands in
 /// front of it - a full wipe is not conditional on a provider holding a key, and a machine that
@@ -12689,41 +12899,77 @@ fn storage_wipe(confirmed: bool) -> Result<String, String> {
     let exe = std::env::current_exe().unwrap_or_default();
     let mut removed: Vec<String> = Vec::new();
     let mut kept: Vec<String> = Vec::new();
+    let mut groups: Vec<(String, usize)> = Vec::new();
     for t in &targets {
         if !t.exists() {
             continue;
         }
-        let Ok(rd) = std::fs::read_dir(t) else {
-            kept.push(format!("{} (could not be read)", t.display()));
-            continue;
-        };
-        let mut entries: Vec<std::path::PathBuf> = rd.flatten().map(|e| e.path()).collect();
-        entries.sort();
-        for p in entries {
-            // The path the process was started from and the path in the folder can differ in
-            // case or in their prefix on Windows, and the one entry that must never be touched
-            // is this one: both spellings are compared before anything is removed.
-            let same_file = p == exe || p.canonicalize().ok().zip(exe.canonicalize().ok())
-                .map(|(a, b)| a == b).unwrap_or(false);
-            if same_file {
-                kept.push(format!("{} (the file that is running - a program cannot delete itself)",
-                                  p.display()));
-                continue;
+        // One folder is removed one entry at a time rather than in a single recursive delete.
+        // The running exe sits inside the shell folder, so a recursive delete of that folder
+        // fails on the exe and reports the folder - which hides the one thing a person has to be
+        // told. Walking it names every file that went and leaves the exe as the one entry with a
+        // reason.
+        let before = removed.len();
+        match std::fs::read_dir(t) {
+            Ok(rd) => {
+                let mut entries: Vec<std::path::PathBuf> = rd.flatten().map(|e| e.path()).collect();
+                entries.sort();
+                for p in entries {
+                    wipe_remove(&p, &exe, &mut removed, &mut kept);
+                }
             }
-            let done = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
-            match done {
-                Ok(()) => removed.push(p.to_string_lossy().to_string()),
-                Err(e) => kept.push(format!("{} ({e})", p.display())),
-            }
+            Err(e) => kept.push(format!("{} ({})", t.display(),
+                                        tr("مش قادر أقراه", "could not be read"))),
         }
+        groups.push((t.to_string_lossy().to_string(), removed.len() - before));
+    }
+    // The whole list, every file, goes to the log as it happens. The status line names the
+    // groups and their counts; the names themselves are in the log and one press away on the
+    // card, so "names exactly what it deletes" is available without a status line nobody reads.
+    for p in &removed {
+        println!("WIPE removed: {p}");
+    }
+    for p in &kept {
+        println!("WIPE left: {p}");
+    }
+    if let Ok(mut slot) = LAST_WIPE_RESULT.lock() {
+        *slot = Some((removed.clone(), kept.clone()));
+    }
+    // The same list the card offers, written where a harness can show it again. The result of a
+    // wipe lives in the memory of the process that performed it, and the window that shows the
+    // result afterwards is a different process - so the picture of "after a wipe" needs the
+    // product's own words in a file, not a header somebody typed into a script.
+    #[cfg(feature = "frames")]
+    if let Ok(path) = std::env::var("PROTO_WIPE_RESULT_FILE") {
+        let mut lines: Vec<String> = Vec::new();
+        lines.push(trf(format!("اللي آخر مسح كامل شاله ({}):", removed.len()),
+                        format!("what the last full wipe removed ({}):", removed.len())).to_string());
+        lines.extend(removed.iter().cloned());
+        if !kept.is_empty() {
+            lines.push(trf(format!("وفضل ({}):", kept.len()),
+                           format!("left behind ({}):", kept.len())).to_string());
+            lines.extend(kept.iter().cloned());
+        }
+        let _ = std::fs::write(&path, lines.join("\n"));
     }
     let engine = match stopped {
         Some(pid) => trf(format!("المحرّك وقف (العملية {pid})"), format!("the engine stopped (process {pid})")),
         None => tr("مفيش محرّك شغّال، فمفيش حاجة اتوقفت", "no engine was running, so nothing was stopped").to_string(),
     };
+    // The status line names the groups and the count inside each, so it stays readable at any
+    // size, and it names the individual files while they are few enough to name.
+    let grouped: Vec<String> = groups.iter()
+        .filter(|(_, n)| *n > 0)
+        .map(|(t, n)| format!("{t} ({n})"))
+        .collect();
+    let listed = if removed.len() <= 12 {
+        removed.join(" · ")
+    } else {
+        grouped.join(" · ")
+    };
     let mut said = trf(
-        format!("{engine}. اتمسح {} عنصر: {}.", removed.len(), removed.join(" · ")),
-        format!("{engine}. {n} item(s) removed: {list}.", n = removed.len(), list = removed.join(" · "))).to_string();
+        format!("{engine}. اتمسح {} عنصر: {}.", removed.len(), listed),
+        format!("{engine}. {n} item(s) removed: {list}.", n = removed.len(), list = listed)).to_string();
     if !kept.is_empty() {
         said.push_str(&trf(
             format!(" وفضل {}: {}.", kept.len(), kept.join(" · ")),
@@ -12831,6 +13077,17 @@ fn storage_scan(dir: &std::path::Path) -> (u64, usize, String) {
 }
 
 /// Bytes as a person reads them. Two places at most, so a number in a panel stays a number.
+/// The same measurement in Arabic units. "47 B" in a line that reads right to left puts the
+/// unit on the wrong side of its number and looks like a letter that fell off something.
+fn human_bytes_ar(b: u64) -> String {
+    const KB: f64 = 1024.0;
+    let f = b as f64;
+    if f < KB { format!("{b} بايت") }
+    else if f < KB * KB { format!("{:.1} كيلو", f / KB) }
+    else if f < KB * KB * KB { format!("{:.1} ميجا", f / (KB * KB)) }
+    else { format!("{:.2} جيجا", f / (KB * KB * KB)) }
+}
+
 fn human_bytes(b: u64) -> String {
     const KB: f64 = 1024.0;
     let f = b as f64;

@@ -25,11 +25,54 @@ PATTERNS = [
     re.compile(r"""\$\w*[Vv]ersion\s*=\s*["']\d+\.\d+"""),
 ]
 
+# Any identifier that ends in "version", assigned a literal at the start of a
+# line, so a product number cannot hide behind a prefix (PROGRAM_VERSION = "0.1",
+# BUILD_VERSION = "2.0"). The patterns above would miss those.
+NAME_PATTERN = re.compile(
+    r"""^\s*([A-Za-z_][A-Za-z0-9_]*[Vv][Ee][Rr][Ss][Ii][Oo][Nn])\s*=\s*["']\d+\.\d+""", re.MULTILINE
+)
+
+# A format's own version is not the product's, and one of them has to be typed:
+# the glTF spec requires "2.0" in every file it writes. Named here by file and
+# by identifier, so it cannot be widened by renaming something else, and so a
+# second such literal anywhere else still fails the build.
+# The product package reads its version from a version.txt one level above it: in the payload
+# that is <app>\version.txt, and in a checkout it is engine\version.txt. Either place is a
+# source of the product's number, so either place has to carry the build's number. A stale
+# one there is the trap this closes - the app would report it and the updater would offer the
+# same update forever. Component packages keep their own version.txt beside themselves
+# (continuum_tokens is 1.0.0, the Autodesk tools are 0.3.0); those are not this number.
+PRODUCT_PACKAGE = "continuum_mcp"
+
+SPEC_VERSION_LITERALS = {
+    # glTF: the spec requires asset.version "2.0" in every file the exporter writes.
+    ("continuum_mcp/programs/unified/export_glb.py", "GLTF_ASSET_VERSION"),
+    # UTCP: the protocol manual and wire versions this engine speaks, not the product's.
+    ("continuum_mcp/utcp.py", "MANUAL_VERSION"),
+    ("continuum_mcp/utcp.py", "UTCP_VERSION"),
+    # The retired seed server's own wire version, which its serverInfo reports.
+    ("continuum_mcp/drawing/legacy/server.py", "WIRE_VERSION"),
+}
+
 SKIP_DIRS = {".git", "__pycache__", "build", "dist", ".venv", "node_modules", "data", "models"}
 SKIP_FILES = {"version.txt", "check-no-hardcoded-version.py"}
 # A lock file pins versions by design; it is not a source of the product's own.
 LOCK_FILES = {"cargo.lock", "package-lock.json", "poetry.lock", "pipfile.lock", "uv.lock", "pnpm-lock.yaml"}
 TEXT_SUFFIXES = {".py", ".ps1", ".psm1", ".iss", ".toml", ".json", ".yaml", ".yml", ".cfg"}
+
+
+def build_version() -> str:
+    """The number this build is, from the one place that decides it."""
+    repo = ROOT.parent
+    cargo = repo / "shell-slint" / "Cargo.toml"
+    if cargo.exists():
+        found = re.search(r'(?ms)^\[package\].*?^version\s*=\s*"([^"]+)"', cargo.read_text(encoding="utf-8"))
+        if found:
+            return found.group(1)
+    stamped = repo / "package" / "version.txt"
+    if stamped.exists():
+        return stamped.read_text(encoding="utf-8").strip()
+    raise SystemExit("cannot tell what version this build is: no shell-slint/Cargo.toml and no package/version.txt")
 
 
 def main() -> int:
@@ -62,6 +105,47 @@ def main() -> int:
                         continue
                     continue
                 hits.append(f"{path.relative_to(ROOT)}:{line}: {match.group(0).strip()}")
+        # The same check, for a number hidden behind a name that ends in "version".
+        # Python only: in a tool config, python_version = "3.11" is the toolchain's,
+        # and the product's own "version" key in JSON/TOML is already covered above.
+        if path.suffix.lower() != ".py":
+            continue
+        rel = path.relative_to(ROOT).as_posix()
+        reported = {h.split(":")[0] + ":" + h.split(":")[1] for h in hits}
+        for match in NAME_PATTERN.finditer(text):
+            line = text[: match.start()].count("\n") + 1
+            line_text = text.splitlines()[line - 1] if text else ""
+            if f"{rel}:{line}" in reported:
+                continue
+            if "version-literal: ok" in line_text:
+                product = path.relative_to(ROOT).parts[:1]
+                if product and product[0] in {"continuum_mcp", "shell"}:
+                    hits.append(f"{rel}:{line + 1}: the marker is not allowed in a product module")
+                continue
+            if (rel, match.group(1)) in SPEC_VERSION_LITERALS:
+                continue
+            hits.append(f"{rel}:{line}: {match.group(0).strip()}")
+    # Every file the product would read as its own version has to carry this build's number.
+    # Not every version.txt in the tree: the components' own are theirs, and this rule must not
+    # reach them. What it does reach is the stale one: engine/version.txt said 0.2.5 while the
+    # build was 0.4.6, so importing the engine from a checkout reported a release that is not
+    # running, and a packaging change that put the engine under <app>\engine\ would have made
+    # the app report it and offer the same update for ever.
+    wanted = build_version()
+    for source in (ROOT / "version.txt", ROOT / PRODUCT_PACKAGE / "version.txt"):
+        if not source.exists():
+            continue
+        said = source.read_text(encoding="utf-8").strip()
+        if said != wanted:
+            try:
+                named = source.relative_to(ROOT.parent).as_posix()
+            except ValueError:
+                named = str(source)
+            hits.append(
+                f"{named}: the product reads this file as its version, and it says "
+                f"{said!r} while this build is {wanted!r}"
+            )
+
     # One file only: a copy inside the package would be a second source for the
     # same number, and the two disagree at the first release.
     duplicates = [
@@ -80,7 +164,25 @@ def main() -> int:
         for hit in hits:
             print("  " + hit)
         return 1
-    print("no hardcoded version in any source file")
+    # What the package itself reports, from this tree. The file above is the source; this is
+    # the answer the app would give, and the two disagreeing is the defect.
+    import subprocess
+    import sys
+
+    said = subprocess.run(
+        [sys.executable, "-c", "import continuum_mcp; print(continuum_mcp.__version__)"],
+        cwd=str(ROOT), capture_output=True, text=True,
+    )
+    if said.returncode != 0:
+        print("the engine could not be imported to say its version:")
+        print(said.stderr.strip())
+        return 1
+    reported = said.stdout.strip()
+    if reported != wanted:
+        print("the engine reports a version that is not this build's:")
+        print(f"  engine reports {reported!r}, and this build is {wanted!r}")
+        return 1
+    print(f"no hardcoded version in any source file, and the engine reports {reported}")
     return 0
 
 
