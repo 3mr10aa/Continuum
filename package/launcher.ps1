@@ -65,6 +65,19 @@ if (Test-Path (Join-Path $dwg 'dwg2dxf.exe')) {
 # The version this folder was installed as. version.txt is written by the build, shipped by
 # the installer and replaced by the next update, so it is the one number the window, the
 # installer's Programs and Features entry and the update check all agree on.
+# The local model's runtime ships in this folder too. The engine's own default is a relative
+# path it would download when it is missing, and on a machine with no network that download is
+# the error the person sees instead of an answer. Naming the binary outright removes both
+# questions at once: no working directory decides where the engine looks, and Clear local data
+# cannot take the runtime with it, because it is not in the data folder.
+$llama = Join-Path $app 'llama\b13269\llama-server.exe'
+if (Test-Path $llama) {
+  $env:CONTINUUM_LOCAL_LLAMA_BINARY = $llama
+} else {
+  Remove-Item Env:CONTINUUM_LOCAL_LLAMA_BINARY -ErrorAction SilentlyContinue
+  Write-Host 'The local model runtime is not in this folder, so the local model would need a download.' -ForegroundColor DarkYellow
+}
+
 $versionFile = Join-Path $app 'version.txt'
 $appVersion = if (Test-Path $versionFile) { (Get-Content $versionFile -Raw).Trim() } else { '0.0.0' }
 # version.txt is written before the payload is finished, so on its own it is a claim. The setup

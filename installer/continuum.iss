@@ -90,6 +90,10 @@ Type: filesandordirs; Name: "{app}\py"
 Type: filesandordirs; Name: "{app}\continuum_mcp"
 Type: filesandordirs; Name: "{app}\continuum_tokens"
 Type: filesandordirs; Name: "{app}\autodesk_mcp"
+; The local model's runtime. Cleared like the program's own folders because it IS the
+; program's: a build that ships a different llama.cpp must not leave the previous
+; build's kernels beside the new server, and the server loads whichever it finds.
+Type: filesandordirs; Name: "{app}\llama"
 Type: files; Name: "{app}\*.ps1"
 Type: files; Name: "{app}\*.vbs"
 Type: files; Name: "{app}\*.bat"
@@ -131,6 +135,11 @@ Source: "..\package\continuum_tokens\*"; DestDir: "{app}\continuum_tokens"; Flag
 Source: "..\package\autodesk_mcp\*"; DestDir: "{app}\autodesk_mcp"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\package\voice\*"; DestDir: "{app}\voice"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\package\dwg\*"; DestDir: "{app}\dwg"; Flags: recursesubdirs createallsubdirs ignoreversion
+; The local model's runtime: llama.cpp's llama-server and the DLLs it needs. It ships
+; because the app promises an answer on a machine with no key AND no network - the
+; engine would otherwise try to download this build and fail where there is nothing to
+; download from. See package\llama\b13269\PROVENANCE.txt for every file and its hash.
+Source: "..\package\llama\*"; DestDir: "{app}\llama"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\package\data\*"; DestDir: "{app}\data"; Flags: recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "..\package\workspace\*"; DestDir: "{app}\workspace"; Flags: recursesubdirs createallsubdirs skipifsourcedoesntexist
 ; The speech model. It is already quantised, and quantised weights do not compress: running

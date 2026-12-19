@@ -2177,6 +2177,100 @@ jobs:
           $v = (Get-Item 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe').VersionInfo.ProductVersion
           Write-Host "Inno Setup $v"
 
+      - name: llama.cpp goes into the payload - the server, its DLLs and nothing else
+        # Amr is on an offline laptop with Qwen3-1.7B already on disk, and the app still ended in
+        # "model call error": nothing in the tree shipped a llama-server, so the engine tried to
+        # download b13269 and could not. The runtime now travels inside the installer, at the
+        # exact build the engine pins in local_runtime/manifest.py - the same release, the same
+        # archive, the same sha256 - so a machine with no network has one without fetching.
+        #
+        # The keep-list is named, not "everything": the archive also carries the cli, the bench,
+        # the quantiser, the vision tools, the RPC server and llama-connect.exe, which is 11.8 MB
+        # on its own and none of which the app runs. Every shipped file is pinned by its own
+        # sha256 here, so the bytes that reach him are the bytes this step checked.
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $build  = 'b13269'
+          $asset  = 'llama-b13269-bin-win-cpu-x64.zip'
+          $bytes  = 27236400
+          $sha    = 'a3e2427a5b3ad338328836e5a1567b3b93a0ac03a80551a3dc129255c45e5a8a'
+          $url    = "https://github.com/ggml-org/llama.cpp/releases/download/$build/$asset"
+          $pinned = [ordered]@{
+            'LICENSE-LLVM-OpenMP'      = 'fdad1758a9e1f9d5a81e18879b3406772115edc92c24bfa36b70c654f325e8e4'
+            'ggml-base.dll'            = '52c081d6a89f931a348460e50f4bedf8570be924e9d4e588ad87b2d3508773a9'
+            'ggml-cpu-alderlake.dll'   = '43b7ea0c30547c1c210854ef412daf3aaa7267face8b0492d811c3fee93c0534'
+            'ggml-cpu-cannonlake.dll'  = '17bb3ce55e8005987cb7e4de6561820b41a4fc5e7a2159cdd5865b3ab85aca21'
+            'ggml-cpu-cascadelake.dll' = '5195e64f46387f209e29b7ddfcaa149a494607d938955be8fbd104c9bc76fa60'
+            'ggml-cpu-cooperlake.dll'  = '85dda285afcae3f78dd859cc3106f12c3742589de6307b594d0062975cf85154'
+            'ggml-cpu-haswell.dll'     = 'ccdea2da69b3235f1cfecce9fca2c4c4a64f3059ac3a5b6757a99335c2ff8587'
+            'ggml-cpu-icelake.dll'     = 'f3bb8b6967a8992040e2da4bfe43e2e1495bb48a93c27d6a029a958b08cce9bd'
+            'ggml-cpu-ivybridge.dll'   = '27157ef5465bae682dc40a58ff1997e4351acc514fba45234b5c3836c15e9e71'
+            'ggml-cpu-piledriver.dll'  = '292885e64e26692547d035cae97e9df8a1934aedc001717c1a71d9940ba58b5e'
+            'ggml-cpu-sandybridge.dll' = 'c6312d1367254cd40840b45f60f2f756ba363e4f96e7a2474cc2cd0a9dfe2f72'
+            'ggml-cpu-sapphirerapids.dll' = 'e282207f0579a4e1e480cc9eaf243401ab76cf3d62ad063cdd7a8653ad7a36e8'
+            'ggml-cpu-skylakex.dll'    = '47aabe3ed1711c04ffdea847b39eee46c640cffc8e5d01c93420c32e17d66b19'
+            'ggml-cpu-sse42.dll'       = '224a597aac77c01030e376c9b54b510e0029b2afefdac283558857e227bed927'
+            'ggml-cpu-x64.dll'         = '278544c27b41c72d9e99a9e78382c12f64d9dd2cb71b80b6941537a26158fccd'
+            'ggml-cpu-zen4.dll'        = '42614f9ca59f1287a98c2256d7da7d6ca983a023be3ed97400339a7cec95e9bb'
+            'ggml.dll'                 = '67f692655a1cf592b78b918ce1b0e0e08107bd312ad12ca1e41b2d031d2bc0ce'
+            'libomp.dll'               = '1e4222f195d84e7355109d778e751dfe3c085e42c947f7fe3d7853181329dd40'
+            'llama-common.dll'         = 'b87c1153f88bb765fdda6072859f75473a5b46672d251d827b664c8f99c73c72'
+            'llama-server-impl.dll'    = '3a4d8013e4ec3defc9f9ef171ebf72e9b1485d58decdc96961105c48e6b27677'
+            'llama-server.exe'         = '51c54d87c7daa1a74fb5a4704ff1ce0b8f11f964f49e41b8df97e7c8e337e68c'
+            'llama.dll'                = 'e534d64505f4019084d5547e4285fae90a071112b009fc6bf776437458e5af69'
+            'mtmd.dll'                 = 'e5fb2a44c7a8d3f2b7dea2fb278d0139b38fa3b02da9af953ace01b20551821a'
+          }
+          $work = 'C:\llama'
+          $zip = Join-Path $work $asset
+          if (-not (Test-Path $zip) -or (Get-Item $zip).Length -ne $bytes) {
+            New-Item -ItemType Directory -Force -Path $work | Out-Null
+            curl.exe -sSL -o $zip $url
+            if ($LASTEXITCODE -ne 0) { throw "llama.cpp $build could not be fetched from $url" }
+          }
+          $got = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ($got -ne $sha) { throw "the llama.cpp archive hashes to $got, and the pin is $sha" }
+          $staging = Join-Path $env:RUNNER_TEMP 'llama-payload'
+          Remove-Item $staging -Recurse -Force -ErrorAction SilentlyContinue
+          Expand-Archive -Path $zip -DestinationPath $staging -Force
+          $dest = "package/llama/$build"
+          Remove-Item $dest -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          $lines = @("llama.cpp $build - llama-server for Windows x64, CPU build",
+                     "downloaded from $url",
+                     "archive $asset, $bytes bytes, sha256 $sha",
+                     "licence MIT (llama.cpp, ggml-org/llama.cpp LICENSE); libomp.dll is LLVM, Apache-2.0 WITH LLVM-exception",
+                     "",
+                     "file sha256 bytes")
+          $total = 0
+          foreach ($name in $pinned.Keys) {
+            $src = Get-ChildItem -Path $staging -Recurse -Filter $name | Select-Object -First 1
+            if (-not $src) { throw "the llama.cpp archive carries no $name, which the payload needs" }
+            $hash = (Get-FileHash $src.FullName -Algorithm SHA256).Hash.ToLower()
+            if ($hash -ne $pinned[$name]) { throw "$name hashes to $hash, and the payload pins $($pinned[$name])" }
+            Copy-Item $src.FullName (Join-Path $dest $name) -Force
+            $size = (Get-Item (Join-Path $dest $name)).Length
+            $total += $size
+            $lines += ("{0} {1} {2}" -f $name, $hash, $size)
+          }
+          $lines += ("", "total $total bytes in $($pinned.Count) files")
+          $lines -join "`n" | Out-File -FilePath (Join-Path $dest 'PROVENANCE.txt') -Encoding utf8NoBOM
+          $server = Join-Path $dest 'llama-server.exe'
+          if (-not (Test-Path $server)) { throw "the payload carries no llama-server.exe, so the local model has no runtime" }
+          Write-Host ("llama.cpp: {0} files, {1} bytes, llama-server.exe present" -f $pinned.Count, $total)
+          # The binary runs here before it is trusted to run there. A missing DLL on Windows is
+          # not a message, it is an exit code: 0xC0000135, the loader refusing to start the
+          # process at all. So the check is that the process started and said something - not
+          # that it liked the flag it was given, which is a different question and not this one.
+          $said = & $server --version 2>&1
+          $code = $LASTEXITCODE
+          $out = ($said | Out-String).Trim()
+          Write-Host $out
+          if ($code -eq -1073741515 -or $code -eq 3221225781) {
+            throw "llama-server.exe could not load its DLLs (exit $code): the payload is missing one"
+          }
+          if (-not $out) { throw "llama-server.exe printed nothing (exit $code), so it did not really run" }
+          "llama.cpp: $build llama-server ships in the payload, $($pinned.Count) files, $total bytes, and runs" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
       - name: Build the installer
         run: |
           & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' "/DAppVersion=$env:CONTINUUM_VERSION" 'installer/continuum.iss'
@@ -4113,6 +4207,102 @@ jobs:
             throw "CHAIN FAILED for build $env:CONTINUUM_VERSION: the line above names the link that broke."
           }
           "CHAIN PASSED: a message opened every drawing in ci/drawings/manifest.json, the tool read it through the libre route with geometry, and the page route answered with walls" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Local model weights cache - the 1.03 GB file, fetched once, not on every run
+        if: ${{ always() && (inputs.chain || inputs.publish) }}
+        uses: actions/cache@v4
+        with:
+          path: C:\qwen
+          key: qwen3-1.7b-q4-k-m-b139949c
+
+      - name: The local model answers offline - the runtime from the payload, nothing downloaded
+        # Amr is on a laptop with no network and Qwen3-1.7B already on disk, and the app ended in
+        # "model call error". The cause was that no llama-server shipped, so the engine tried to
+        # download one and could not. This step proves the other state: the runtime comes out of
+        # the payload, the weights are already there, downloads are switched off, and the model
+        # still answers.
+        #
+        # Three things make it a proof rather than a demonstration:
+        #   * CONTINUUM_LOCAL_ALLOW_DOWNLOAD=0 turns any download into an exception, so an answer
+        #     that arrives cannot have been fetched.
+        #   * CONTINUUM_LOCAL_LLAMA_DIR points at a folder that does not exist, so the engine's own
+        #     lookup finds nothing; only the named payload path can supply a binary.
+        #   * The running process's own path is read back and compared with the payload's binary.
+        if: ${{ always() && (inputs.chain || inputs.publish) }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app    = (Resolve-Path 'package').Path
+          $data   = Join-Path $env:RUNNER_TEMP 'offline-data'
+          $models = Join-Path $data 'models'
+          New-Item -ItemType Directory -Force -Path $models | Out-Null
+          $bytes  = 1107409472
+          $sha    = 'b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897'
+          $cached = 'C:\qwen\Qwen3-1.7B-Q4_K_M.gguf'
+          $weights = Join-Path $models 'Qwen3-1.7B-Q4_K_M.gguf'
+          if (-not (Test-Path $cached) -or (Get-Item $cached).Length -ne $bytes) {
+            New-Item -ItemType Directory -Force -Path 'C:\qwen' | Out-Null
+            curl.exe -sSL -o $cached 'https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf'
+            if ($LASTEXITCODE -ne 0) { throw 'the weights could not be fetched for the offline proof' }
+          }
+          $got = (Get-FileHash $cached -Algorithm SHA256).Hash.ToLower()
+          if ($got -ne $sha) { throw "the weights hash to $got, and the manifest pins $sha" }
+          Copy-Item $cached $weights -Force
+          $server = Join-Path $app 'llama\b13269\llama-server.exe'
+          if (-not (Test-Path $server)) { throw 'OFFLINE FAILED at the runtime link: the payload carries no llama-server.exe' }
+          $absent = Join-Path $env:RUNNER_TEMP 'no-llama-here'
+          Remove-Item $absent -Recurse -Force -ErrorAction SilentlyContinue
+          $env:CONTINUUM_DATA_DIR             = $data
+          $env:CONTINUUM_LOCAL_MODELS_DIR     = $models
+          $env:CONTINUUM_LOCAL_LLAMA_DIR      = $absent
+          $env:CONTINUUM_LOCAL_LLAMA_BINARY   = $server
+          $env:CONTINUUM_LOCAL_MODEL          = 'qwen3-1.7b-q4_k_m'
+          $env:CONTINUUM_LOCAL_ALLOW_DOWNLOAD = '0'
+          $env:CONTINUUM_API_SESSION_PATH     = Join-Path $data 'session.json'
+          $env:CONTINUUM_KEY_STORE_DIR        = Join-Path $data 'secrets'
+          $env:CONTINUUM_ALLOW_PLAINTEXT_KEYS = '1'
+          $session = Join-Path $data 'session.json'
+          Remove-Item $session -Force -ErrorAction SilentlyContinue
+          $engine = Start-Process -FilePath (Join-Path $app 'py\python.exe') -ArgumentList '-m','continuum_mcp','--api-only' -WorkingDirectory $app -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP 'offline-engine.out') -RedirectStandardError (Join-Path $env:RUNNER_TEMP 'offline-engine.err')
+          $deadline = (Get-Date).AddSeconds(120)
+          while (-not (Test-Path $session) -and (Get-Date) -lt $deadline -and -not $engine.HasExited) { Start-Sleep -Seconds 2 }
+          if (-not (Test-Path $session)) {
+            Get-Content (Join-Path $env:RUNNER_TEMP 'offline-engine.err') -ErrorAction SilentlyContinue | Write-Host
+            throw 'OFFLINE FAILED at the engine link: it published no session.json'
+          }
+          $s = Get-Content $session -Raw | ConvertFrom-Json
+          $headers = @{ Authorization = "Bearer $($s.token)"; 'Content-Type' = 'application/json' }
+          $body = @{ message = 'قل مرحبا في سطر واحد'; session_id = 'offline-local' } | ConvertTo-Json -Compress
+          $raw = (Invoke-WebRequest -Uri "$($s.endpoint)/v1/chat" -Method Post -Headers $headers -Body $body -TimeoutSec 900 -UseBasicParsing).Content
+          $events = @()
+          foreach ($line in ($raw -split "`n")) {
+            $t = $line.Trim()
+            if (-not $t.StartsWith('data:')) { continue }
+            $j = $t.Substring(5).Trim()
+            if (-not $j) { continue }
+            try { $events += ($j | ConvertFrom-Json) } catch { }
+          }
+          $done = $events | Where-Object { $_.event -eq 'done' } | Select-Object -Last 1
+          $err  = $events | Where-Object { $_.event -eq 'error' } | Select-Object -Last 1
+          if ($err) { throw ('OFFLINE FAILED at the answer link: the engine answered with an error event: ' + ($err | ConvertTo-Json -Compress)) }
+          if (-not $done) { throw 'OFFLINE FAILED at the answer link: the stream ended without a done event' }
+          $text = [string]$done.text
+          Write-Host ("local model: provider {0}, model {1}, {2} characters" -f $done.provider, $done.model, $text.Length)
+          Write-Host ("it said: " + $text.Trim())
+          if ($done.provider -ne 'continuum-local') { throw ("OFFLINE FAILED at the answer link: the reply came from '" + $done.provider + "', not from the local model") }
+          if ($text.Trim().Length -eq 0) { throw 'OFFLINE FAILED at the answer link: the local model answered with nothing' }
+          $proc = Get-Process llama-server -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $proc) { throw 'OFFLINE FAILED at the runtime link: no llama-server process was running' }
+          $running = $proc.Path
+          Write-Host ("llama-server running from: " + $running)
+          if ($running -ne $server) { throw ("OFFLINE FAILED at the runtime link: llama-server ran from '" + $running + "', not from the payload at '" + $server + "'") }
+          $runtime = Join-Path $data 'runtime'
+          if (Test-Path $runtime) {
+            $left = Get-ChildItem $runtime -File -ErrorAction SilentlyContinue
+            if ($left) { throw ('OFFLINE FAILED at the download link: the runtime folder holds ' + ($left.Name -join ', ') + ', and nothing was supposed to be fetched') }
+          }
+          Stop-Process -Id $engine.Id -Force -ErrorAction SilentlyContinue
+          Get-Process llama-server -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          ("offline: the local model answered from the payload's llama.cpp with downloads switched off - provider {0}, {1} characters" -f $done.provider, $text.Length) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: Upload the installer and the feed
         if: always()
