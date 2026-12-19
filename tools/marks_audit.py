@@ -120,8 +120,8 @@ def main() -> int:
     if not (args.check or args.fix):
         ap.error("one of --check or --fix is required")
 
-    doc = json.loads(SOURCES.read_text())
-    ids = {row["id"] for row in json.loads(CATALOGUE.read_text())["providers"]}
+    doc = json.loads(SOURCES.read_text(encoding="utf-8"))
+    ids = {row["id"] for row in json.loads(CATALOGUE.read_text(encoding="utf-8"))["providers"]}
     problems = []
 
     for key, name in (("drawn", "marks"), ("no_mark", "no_mark"), ("letter_mark", "letter_mark_only")):
@@ -158,7 +158,7 @@ def main() -> int:
 
     if args.fix and lifted:
         doc["counts"] = {"drawn": len(doc["marks"]), "no_mark": len(doc["no_mark"]), "letter_mark": len(doc["letter_mark_only"])}
-        SOURCES.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
+        SOURCES.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         for pid, ink, to, k in lifted:
             print(f"lifted {pid}: {list(ink)} -> {list(to)} (x{k})")
 

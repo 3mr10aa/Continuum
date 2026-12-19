@@ -79,6 +79,13 @@ env:
   CARGO_TERM_COLOR: always
   LIBCLANG_PATH: C:\Program Files\LLVM\bin
   PY_VER: 3.12.10
+  # Python on Windows opens a file as cp1252 unless it is told otherwise, so a script that reads
+  # a UTF-8 file holding a name with an accent or an Arabic letter dies on this runner and not on
+  # a Linux one. tools/marks_audit.py did exactly that and took the whole build with it. This
+  # makes UTF-8 the default for every Python process in the job, so the next script that forgets
+  # an encoding argument is not a red build.
+  PYTHONUTF8: '1'
+  PYTHONIOENCODING: 'utf-8'
   # The shipped model's identity is in its own filename: the first 12 hex of its sha256.
   # That is what makes an update cheap and a change visible. A model that did not change is
   # already on disk under the same name, so the installer leaves it alone (onlyifdoesntexist
