@@ -189,6 +189,22 @@ class AutomationDownstreamTests(unittest.TestCase):
         self.assertEqual(rows[0].get("scope"), "automation.execute")
         self.assertEqual(rows[0].get("run_id"), run_id)
 
+    def test_approving_a_run_with_no_verdict_is_refused_in_words(self):
+        # A crash where a refusal belongs: `record["arena"]` raised KeyError for a run that
+        # carries no verdict. Approving executes an arena result, so the answer is a refusal
+        # that says what is missing, in the same shape as the others and in the same log.
+        self.gate.set_automation(automatic=True, surface="settings")
+        run_id = self.awaiting_run(arena=False)
+        with self.assertRaises(PermissionDenied) as raised:
+            self.panel.approve(run_id)
+        self.assertIn("no arena verdict", str(raised.exception))
+        self.assertEqual(self.panel.get(run_id)["status"], "awaiting_approval",
+                         "a run with no verdict was marked executed")
+        rows = [r for r in self.log.read(limit=100) if r.get("event") == "permission_denied"]
+        self.assertTrue(rows, "the refusal was not written to the run log")
+        self.assertEqual(rows[0].get("run_id"), run_id)
+        self.assertIn("no arena verdict", rows[0].get("why", ""))
+
     def test_a_chat_setting_covers_that_chat_and_not_the_project(self):
         self.gate.set_automation(automatic=True, chat_id="chat-1", surface="settings")
         with self.assertRaises(PermissionDenied):
