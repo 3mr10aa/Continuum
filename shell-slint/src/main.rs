@@ -563,6 +563,9 @@ slint::slint! {
         in property <string> arena-head;
         in property <string> judge-state;
         in property <string> judge-head;
+        // What used to sit inside the table's rows: the counts. The reference's table is one
+        // row per answer with one number, so the rest of the story goes below it.
+        in property <string> judge-counts;
         in property <string> judge-reasons;
         in property <string> judge-winner;
         // What the composer asks: "ask the five" is words, "ask 5" is a form.
@@ -4116,23 +4119,30 @@ slint::slint! {
                         background: #ffffff0f;
                     }
                     Text {
-                        x: 0; y: 8px; width: parent.width - 74px;
+                        x: 0; y: 8px; width: parent.width - 44px;
                         text: row.name; color: #ffffffcc; font-size: 10px;
                         horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                     }
+                    // One number, as his reference draws it. The count of reviews that produced
+                    // it is below the table with the rest of the counts, not in the row.
                     Text {
-                        x: root.is-rtl ? parent.width - 70px : 36px; y: 8px; width: 34px;
-                        text: row.avg; color: root.dim; font-size: 10px; horizontal-alignment: left;
-                    }
-                    Text {
-                        x: root.is-rtl ? parent.width - 32px : 0px; y: 8px; width: 32px;
-                        text: row.got; color: #ffffff59; font-size: 9px; horizontal-alignment: left;
+                        x: root.is-rtl ? parent.width - 42px : 8px; y: 8px; width: 42px;
+                        text: row.avg; color: root.dim; font-size: 10px;
+                        horizontal-alignment: root.is-rtl ? left : right;
                     }
                 }
                 if root.scores.length == 0 : Text {
                     x: 12px; y: table-top; width: parent.width - 24px;
                     text: root.lang == "en" ? "The table fills after the first run." : "الجدول بيتملا بعد أول جولة.";
                     color: #ffffff59; font-size: 10px; horizontal-alignment: root.is-rtl ? right : left;
+                }
+                // The counts, below the table and not in its rows: the reference's silhouette is
+                // a letter and a number per line, and everything else is the panel's footnote.
+                if root.judge-counts != "" : Text {
+                    x: 12px; y: table-top + root.scores.length * table-step + 8px;
+                    width: parent.width - 24px;
+                    text: root.judge-counts; color: #ffffff59; font-size: 9px;
+                    horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                 }
 
                 // The verdict: the only control on this page that executes a model's
@@ -10324,9 +10334,11 @@ fn apply_arena(ui: &AppWindow, run: &serde_json::Value) -> String {
                          digits(&format!("{drawn}")), tr("إجابات", "answers"),
                          digits(&format!("{rounds}")), tr("جولات", "rounds"));
     ui.set_arena_head(counts.clone().into());
-    ui.set_judge_head(format!("{counts}:").into());
+    ui.set_judge_head(format!("{}: {}", tr("عدد الجولات", "rounds"), digits(&format!("{rounds}"))).into());
+    ui.set_judge_counts(counts.clone().into());
     ui.set_judge_state(v.judge_state.into());
-    ui.set_judge_head(v.judge_head.into());
+    // The panel's head is the round count, set above; `v.judge_head` carried the same counts
+    // that now live under the table, and writing it here overwrote the round count with them.
     ui.set_judge_reasons(v.judge_reasons.into());
     ui.set_judge_winner(v.judge_winner.into());
     ui.set_arena_engine(v.engine.into());
