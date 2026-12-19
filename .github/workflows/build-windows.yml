@@ -2714,6 +2714,14 @@ jobs:
         # from running, which are the checks this build exists to make.
         continue-on-error: true
         run: |
+          # It reports rather than gates, but a proof that fails and writes nothing leaves a
+          # summary that reads as a proof that passed - and this one failed in four runs in a row
+          # without a word in the summary. The line goes in first; then the step is red like any
+          # other, and continue-on-error is what keeps the run going.
+          trap {
+            "installed voice: FAILED, and this step does not gate the run - $($_.Exception.Message)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            exit 1
+          }
           $ErrorActionPreference = 'Stop'
           # The proof Amr asked for, on the installed tree and nothing else: the engine the
           # installer put on disk, the registry line it shipped, the whisper-cli.exe beside
