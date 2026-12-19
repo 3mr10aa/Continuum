@@ -4186,13 +4186,19 @@ jobs:
           $work = Join-Path $env:RUNNER_TEMP 'chain-drawings'
           New-Item -ItemType Directory -Force -Path $work | Out-Null
           foreach ($case in $manifest.cases) {
-            # The source key is 'libredwg-test-data': quoted, because PowerShell reads an
-            # unquoted hyphen as an operator and the step died at 'Unexpected token -test'
-            # before it ever reached the engine.
-            $target = Join-Path $work $case.file
-            if (-not (Test-Path $target)) {
-              curl.exe -sSL -o $target ($manifest.sources.'libredwg-test-data'.base + $case.file)
-              if ($LASTEXITCODE -ne 0) { throw "the drawing $($case.file) could not be fetched" }
+            if ($case.path) {
+              # A file the repository owns: used where it is, and checked against the manifest
+              # the same way a downloaded one is.
+              $target = (Resolve-Path $case.path).Path
+            } else {
+              # The source key is 'libredwg-test-data': quoted, because PowerShell reads an
+              # unquoted hyphen as an operator and the step died at 'Unexpected token -test'
+              # before it ever reached the engine.
+              $target = Join-Path $work $case.file
+              if (-not (Test-Path $target)) {
+                curl.exe -sSL -o $target ($manifest.sources.'libredwg-test-data'.base + $case.file)
+                if ($LASTEXITCODE -ne 0) { throw "the drawing $($case.file) could not be fetched" }
+              }
             }
             $got = (Get-FileHash $target -Algorithm SHA256).Hash.ToLower()
             if ($got -ne $case.sha256) { throw "$($case.file) hashes to $got, and the manifest pins $($case.sha256)" }

@@ -64,6 +64,17 @@ def fetch(url, expected_sha, expected_bytes, destination):
 def resolve(case, manifest, workdir, drawings_dir):
     """Where the drawing for this case is, and where it came from."""
     source = case.get("source") or "libredwg-test-data"
+    if case.get("path") and source == "repo-fixture":
+        # A file the repository owns. Its sha256 is checked the same way a downloaded one is, so
+        # the gate proves the bytes in the tree rather than whatever happens to be there.
+        path = os.path.abspath(case["path"])
+        if not os.path.exists(path):
+            raise Failure(f"{case.get('acad_version')}: {case['path']} is named in the manifest and is not in the tree")
+        with open(path, "rb") as handle:
+            digest = hashlib.sha256(handle.read()).hexdigest()
+        if case.get("sha256") and digest != case["sha256"]:
+            raise Failure(f"{case.get('acad_version')}: {case['path']} hashes to {digest}, and the manifest pins {case['sha256']}")
+        return path, source
     if case.get("path"):
         path = os.path.abspath(case["path"])
         if not os.path.exists(path):
@@ -275,7 +286,13 @@ def main():
         name = os.path.basename(drawing)
         print(f"--- {version} {name} (source: {source})")
         row = {"acad_version": version, "file": drawing, "source": source}
-        for route in routes:
+        # A case may name the routes it is asked of. The DWG bands are proved on the page route:
+        # their content is a table, and asking the element builder for a footprint would be asking
+        # it to invent a wall. The plan in the tree is asked of both.
+        case_routes = [r.strip() for r in (case.get("routes") or routes) if str(r).strip()]
+        if case.get("why"):
+            print(f"     why: {case['why']}")
+        for route in case_routes:
             try:
                 if route == "page":
                     if not args.session or not os.path.exists(args.session):
