@@ -68,6 +68,15 @@ on:
         description: "Local model for the tool-choice step: qwen3-0.6b-q4_k_m or qwen3-1.7b-q4_k_m"
         type: string
         default: "qwen3-0.6b-q4_k_m"
+      prompt_dump:
+        # Starts a second llama-server beside the app's - same binary, same weights, same
+        # template flags, plus -v - and prints the region of its log where it writes the
+        # formatted prompt. That text is the only place the template's work is visible: a
+        # system message that does not survive, a tool list that is never rendered, or
+        # thinking tags that do not balance, all show up there and nowhere else.
+        description: "Print the prompt the server renders for the drawing case (template diagnosis)"
+        type: boolean
+        default: false
       toolchoice_thinking:
         # The manifest sends enable_thinking false. This asks the same question with it true:
         # if the model calls the tool only when its reasoning block is open, the template is
@@ -4556,6 +4565,14 @@ jobs:
           if ("${{ inputs.toolchoice_thinking }}" -eq 'true') { $extra += @('--thinking', 'on', '--dump-request') }
           & $py .github/scripts/model_choice.py --base-url $local.base_url --model $local.model --tools $tools --drawing $drawing --tool-choice $mode @extra
           $choice = $LASTEXITCODE
+          # The rendered prompt, when it is asked for. A second server with the app's own flags
+          # plus -v: the app's server is untouched, and this one differs by verbosity and port.
+          # Run before the throw below, so a failed choice still yields the prompt that caused it.
+          if ("${{ inputs.prompt_dump }}" -eq 'true') {
+            $renderThinking = if ("${{ inputs.toolchoice_thinking }}" -eq 'true') { 'on' } else { 'off' }
+            & $py .github/scripts/prompt_render.py --binary $server --model $weights --tools $tools --drawing $drawing --log (Join-Path $env:RUNNER_TEMP 'render-server.log') --thinking $renderThinking
+            if ($LASTEXITCODE -ne 0) { Write-Host 'render: the prompt dump did not finish; the tool-choice verdict stands on its own lines above.' }
+          }
           if ($choice -ne 0) { throw "TOOLCHOICE FAILED for build $env:CONTINUUM_VERSION: the lines above are the model's own answers, and they are the finding." }
           # The selftest belongs to the auto run: with tool_choice required the plain prompt is
           # supposed to call something, so it could not tell a broken checker from a working one.
