@@ -61,6 +61,14 @@ on:
         description: "Feed URL for the update proof (empty = this project's latest release)"
         type: string
         default: ""
+      chain:
+        # The sentence Amr asked in: open the drawing and tell me what is in it. On by default,
+        # because a build that cannot answer it has not proved the thing he asked for. The chat
+        # link needs the engine's chat route and, on a machine with no provider, whatever
+        # offline mode that route documents.
+        description: "Prove the chain: a chat message opens a drawing and the page draws it. On by default."
+        type: boolean
+        default: true
   push:
     branches: ['ci/installer-updater']
 
@@ -4026,6 +4034,76 @@ jobs:
             throw "GATE FAILED for build $env:CONTINUUM_VERSION: the line above names the route, the version, the file and the source. This build does not go to him."
           }
           "GATE PASSED: every version band in ci/drawings/manifest.json was drawn on both routes by build $env:CONTINUUM_VERSION" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: The chain - one message, a drawing read, the page showing it
+        # The sentence Amr asked in his own words: open the drawing and tell me what is in it.
+        # Four links, each asserted and each named when it breaks, because the name of the broken
+        # link is what decides what to tell him: the message went in, the model chose dwg.inspect,
+        # the tool read it through the libre route with elements AND geometry, the reply refers to
+        # what was read, and the page route on the same file answers with walls.
+        #
+        # It runs on the payload the installer ships, with the payload's own converter, so the
+        # chain is proved on the bytes that reach him rather than on a checkout of the tree.
+        if: ${{ inputs.chain }}
+        env:
+          CONTINUUM_CHAT_OFFLINE: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app = (Resolve-Path 'package').Path
+          $data = Join-Path $app 'data'
+          New-Item -ItemType Directory -Force -Path $data | Out-Null
+          $env:CONTINUUM_DATA_DIR         = $data
+          $env:CONTINUUM_API_SESSION_PATH = Join-Path $data 'session.json'
+          $env:CONTINUUM_KEY_STORE_DIR    = Join-Path $data 'secrets'
+          $env:CONTINUUM_ALLOW_PLAINTEXT_KEYS = '1'
+          $env:CONTINUUM_SCULTA = Join-Path (Resolve-Path '.').Path 'package\sculta\sculta.exe'
+          if (-not (Test-Path $env:CONTINUUM_SCULTA)) { $env:CONTINUUM_SCULTA = Join-Path (Join-Path $env:LOCALAPPDATA 'Continuum') 'sculta\sculta.exe' }
+          $dwg2dxf = Join-Path $app 'dwg\dwg2dxf.exe'
+          if (-not (Test-Path $dwg2dxf)) { throw "CHAIN FAILED at the converter link: the payload carries no dwg2dxf.exe, so a DWG cannot be read at all" }
+          $env:PATH = (Split-Path $dwg2dxf -Parent) + ';' + $env:PATH
+          $env:DWG2DXF = $dwg2dxf
+          $session = Join-Path $data 'session.json'
+          Remove-Item $session -Force -ErrorAction SilentlyContinue
+          $engine = Start-Process -FilePath (Join-Path $app 'py\python.exe') -ArgumentList '-m','continuum_mcp','--api-only' -WorkingDirectory $app `
+            -PassThru -WindowStyle Hidden `
+            -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP 'chain-engine.out') `
+            -RedirectStandardError (Join-Path $env:RUNNER_TEMP 'chain-engine.err')
+          $deadline = (Get-Date).AddSeconds(120)
+          while (-not (Test-Path $session) -and (Get-Date) -lt $deadline -and -not $engine.HasExited) { Start-Sleep -Seconds 2 }
+          if (-not (Test-Path $session)) {
+            Write-Host '--- engine stderr ---'
+            Get-Content (Join-Path $env:RUNNER_TEMP 'chain-engine.err') -ErrorAction SilentlyContinue | Write-Host
+            throw "CHAIN FAILED at the engine link: it published no session.json"
+          }
+          $env:PROTO_SESSION = $session
+          $env:PYTHONUTF8 = '1'
+          $env:PYTHONIOENCODING = 'utf-8'
+
+          # One file per version band, the same manifest the gate uses, so the chain is proved
+          # on the versions he owns rather than on whichever one was handy.
+          $manifest = Get-Content ci/drawings/manifest.json -Raw | ConvertFrom-Json
+          $files = @()
+          $work = Join-Path $env:RUNNER_TEMP 'chain-drawings'
+          New-Item -ItemType Directory -Force -Path $work | Out-Null
+          foreach ($case in $manifest.cases) {
+            $target = Join-Path $work $case.file
+            if (-not (Test-Path $target)) {
+              curl.exe -sSL -o $target ($manifest.sources.libredwg-test-data.base + $case.file)
+              if ($LASTEXITCODE -ne 0) { throw "the drawing $($case.file) could not be fetched" }
+            }
+            $got = (Get-FileHash $target -Algorithm SHA256).Hash.ToLower()
+            if ($got -ne $case.sha256) { throw "$($case.file) hashes to $got, and the manifest pins $($case.sha256)" }
+            $files += $target
+          }
+          Write-Host ("chain: {0} drawing(s), {1} to {2}" -f $files.Count, $files[0], $files[-1])
+
+          & (Join-Path $app 'py\python.exe') .github/scripts/chain_proof.py --session $session --drawings @files
+          $chain = $LASTEXITCODE
+          if (-not $engine.HasExited) { Stop-Process -Id $engine.Id -Force -ErrorAction SilentlyContinue }
+          if ($chain -ne 0) {
+            throw "CHAIN FAILED for build $env:CONTINUUM_VERSION: the line above names the link that broke."
+          }
+          "CHAIN PASSED: a message opened every drawing in ci/drawings/manifest.json, the tool read it through the libre route with geometry, and the page route answered with walls" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: Upload the installer and the feed
         if: always()
