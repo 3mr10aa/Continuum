@@ -294,6 +294,10 @@ class LocalRuntime:
                 return self.status()
             if self._state == "preparing" and self._prepare_thread and self._prepare_thread.is_alive():
                 if not wait:
+                    # One start at a time. A second press while a download is in flight does not
+                    # start a second one, and says so rather than looking like a press that did
+                    # nothing - four failures in a row in one log came from exactly this.
+                    self._note = "في تحميل شغّال بالفعل — استنى يخلص أو أوقفه"
                     return self.status()
             else:
                 self._cancel.clear()

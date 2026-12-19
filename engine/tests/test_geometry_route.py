@@ -5,7 +5,7 @@ Autodesk program's own reader. Two things are asserted here that a shape test wo
 the model is the program's own output (same schema, same verify), and every format this
 build cannot read is refused by name rather than answered with an empty model.
 """
-import json, sys, tempfile, unittest
+import json, os, sys, tempfile, unittest
 import http.client
 from pathlib import Path
 
@@ -60,13 +60,22 @@ class ReadTests(unittest.TestCase):
             read_drawing("")
         self.assertEqual(caught.exception.code, "no_path")
 
-    def test_dwg_is_refused_with_the_route_that_can_read_it(self):
+    def test_a_dwg_is_converted_here_and_only_a_missing_converter_surfaces(self):
+        """A DWG is no longer refused with "save it as DXF": the app converts it itself.
+
+        What this can assert on a machine with no converter is the refusal that is genuinely
+        allowed to surface - dwg2dxf absent - and that it names the converter rather than
+        asking the person to do the work.
+        """
+        import shutil
+        if shutil.which("dwg2dxf") or os.environ.get("DWG2DXF"):
+            self.skipTest("a DWG converter is installed here; this case is the absent one")
         with tempfile.NamedTemporaryFile(suffix=".dwg") as f:
             with self.assertRaises(GeometryRefused) as caught:
                 read_drawing(f.name)
-        self.assertEqual(caught.exception.code, "dwg_needs_cloud")
-        self.assertIn("Design Automation", caught.exception.message)
-        self.assertIn("DXF", caught.exception.message)
+        self.assertEqual(caught.exception.code, "dwg_no_converter")
+        self.assertIn("dwg2dxf", caught.exception.message)
+        self.assertNotIn("Save it as DXF", caught.exception.message)
 
     def test_ifc_is_refused_with_its_own_reason(self):
         with tempfile.NamedTemporaryFile(suffix=".ifc") as f:

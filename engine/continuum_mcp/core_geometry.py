@@ -121,6 +121,39 @@ def _counts(model: dict) -> dict:
     }
 
 
+def _dwg_to_dxf(file: Path) -> tuple[Path, str]:
+    """Convert a DWG to a DXF beside it in a temp folder, or refuse with the reason.
+
+    The converter is looked up the way the handover contract says: DWG2DXF in the environment
+    first, then dwg2dxf on PATH. Nothing is installed from here and nothing is guessed.
+    """
+    import os
+    import shutil
+    import subprocess
+    import tempfile
+
+    tool = os.environ.get("DWG2DXF") or shutil.which("dwg2dxf")
+    if not tool:
+        raise GeometryRefused(
+            "dwg_no_converter",
+            "no DWG converter is installed on this machine: dwg2dxf was not found on PATH, "
+            "so this DWG cannot be converted to read it here.",
+        )
+    out_dir = Path(tempfile.mkdtemp(prefix="continuum-dwg-"))
+    out = out_dir / (file.stem + ".dxf")
+    try:
+        done = subprocess.run([tool, "-o", str(out), str(file)], capture_output=True, timeout=300)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise GeometryRefused("dwg_convert_failed", f"{file.name} could not be converted: {exc}")
+    if done.returncode != 0 or not out.exists():
+        said = (done.stderr or b"").decode("utf-8", "replace").strip().splitlines()
+        raise GeometryRefused(
+            "dwg_convert_failed",
+            f"{file.name} could not be converted: " + (said[-1] if said else f"dwg2dxf exited {done.returncode}"),
+        )
+    return out, "libre"
+
+
 def read_drawing(path: str, wall_height: float = 3000.0) -> dict:
     """A drawing's path -> {model, verify, counts, layers}. Raises GeometryRefused."""
     named = (path or "").strip()
@@ -133,6 +166,15 @@ def read_drawing(path: str, wall_height: float = 3000.0) -> dict:
         raise GeometryRefused("not_a_file", f"{named} is not a file")
 
     suffix = file.suffix.lower()
+    route = "dxf"
+    if suffix == ".dwg":
+        # A DWG used to be refused here with "save it as DXF to open it here" - the app asking
+        # the person to do the conversion it should do. It converts internally now, through
+        # dwg2dxf, and the converted file goes down the same DXF path below. Only a converter
+        # that is genuinely absent, a file that is not a DWG, or a read that finds no geometry
+        # is allowed to surface, and each of those names the file and the reason.
+        file, route = _dwg_to_dxf(file)
+        suffix = ".dxf"
     if suffix in CLOUD_ONLY:
         code, message = CLOUD_ONLY[suffix]
         raise GeometryRefused(code, message)
@@ -169,6 +211,7 @@ def read_drawing(path: str, wall_height: float = 3000.0) -> dict:
     return {
         "ok": True,
         "path": str(file),
+        "route": route,
         "name": file.stem,
         "schema": model.get("schema", SCHEMA),
         "units": model.get("units", "mm"),

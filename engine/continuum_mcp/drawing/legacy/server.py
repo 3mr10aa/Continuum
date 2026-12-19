@@ -671,6 +671,11 @@ def slim(payload):
 
 def tool_dwg_inspect(arguments):
     dwg = arguments.get("dwg_path", "")
+    # Route by what the file is. A DWG is read here, on this machine, through the DWG router -
+    # it needs no Revit and no AutoCAD. Only an .rvt goes to the Revit bridge, and a .dxf down
+    # the existing path. The result names the route that ran, so nobody has to guess which.
+    if str(dwg).lower().endswith(".dwg"):
+        return _inspect_dwg(dwg, arguments)
     dump = arguments.get("dump_path") or (os.path.splitext(dwg)[0] + ".dump.json")
     result = run_job("inspect", dwg, dump=dump)
     if result.get("status") == "ok":
@@ -678,6 +683,30 @@ def tool_dwg_inspect(arguments):
         result["layers"] = [event.get("detail") for event in read_log(result["log"])["events"]
                             if str(event.get("step", "")).startswith("inspect:")]
     return result
+
+
+def _inspect_dwg(path, arguments):
+    """A DWG read through the router: LibreDWG for the versions it handles, the native path
+    where it is better, and a loud refusal when no route produces geometry."""
+    from ..dwg_route import DwgRouteError, NoGeometryError, read_dwg
+
+    try:
+        record = read_dwg(path, include_geometry=bool(arguments.get("include_entities")))
+    except NoGeometryError as exc:
+        return {"status": "refused", "code": "no_geometry", "message": str(exc)}
+    except DwgRouteError as exc:
+        code = "dwg_no_converter" if getattr(exc, "code", 0) == 4 else "dwg_read_failed"
+        return {"status": "refused", "code": code, "message": str(exc)}
+    return {
+        "status": "ok",
+        "route": record.get("path") or "",
+        "version": record.get("version") or "",
+        "version_name": record.get("version_name") or "",
+        "elements": record.get("elements", 0),
+        "geometry_count": record.get("geometry_count", 0),
+        "geometry": record.get("geometry") or [],
+        "attempts": record.get("attempts") or [],
+    }
 
 
 def tool_model_build(arguments):
