@@ -2217,7 +2217,27 @@ class ApiServer:
                             text, finish_reason, usage, latency = "", "", {}, None
                             outcome = {"status": None, "text": "", "choices": 0, "tool_calls": []}
                             continue
-                        emit("error", {"code": "provider_error", "message": f"{type(exc).__name__}: {exc}"})
+                        # The chat never prints a class name or a transport error. What reaches
+                        # the transcript is one sentence in his language that says what happened
+                        # and what he can do; the exception itself goes to the run log, where a
+                        # reader who wants it can find it, and never to the conversation. He saw
+                        # `ModelCallError: pollinations/openai stream failed: ConnectError` as if
+                        # it were an answer.
+                        from . import netcheck
+                        if not netcheck.online():
+                            code = "no_network"
+                            said = ("مفيش شبكة، والموديل المحلي مش جاهز. وصّل النت أو نزّل الموديل "
+                                    "المحلي من الإعدادات، وبعدها ابعت تاني.")
+                        elif isinstance(exc, ModelCallError) and exc.status in (401, 403):
+                            code = "key_refused"
+                            said = ("المزوّد رفض المفتاح. راجع المفتاح على صفحة المفاتيح، وبعدها ابعت تاني.")
+                        else:
+                            code = "provider_error"
+                            said = "الموديل ما ردّش. جرّب تاني، أو غيّر الموديل من زر «تلقائي»."
+                        app.run_log.append({"event": "model_call_failed", "code": code,
+                                            "error": f"{type(exc).__name__}: {exc}"})
+                        emit("error", {"code": code, "message": said,
+                                       "detail": f"{type(exc).__name__}: {exc}"})
                         break
 
         return Handler

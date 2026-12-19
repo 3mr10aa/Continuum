@@ -13600,7 +13600,15 @@ fn local_said(local: Option<&serde_json::Value>) -> String {
         // happened in his language, and the exact words are one grep away.
         eprintln!("local model failed: {error}");
         let low = error.to_lowercase();
-        let said = if low.contains("downloads are turned off") || low.contains("not on this machine") {
+        let said = if get("offline").and_then(|x| x.as_bool()).unwrap_or(false)
+            || low.contains("no network") || low.contains("getaddrinfo") || low.contains("connecterror")
+        {
+            // No network is a fact, not a failure: the engine refused to start a download and
+            // nothing was attempted. The transport exception it used to print here - the raw
+            // `ConnectError: [Errno 11001] getaddrinfo failed` - belongs in the log above.
+            tr("مفيش شبكة، فالموديل ما اتنزّلش. جرّب لما النت يرجع.",
+               "there is no network, so the model was not downloaded. Try again when it is back.").to_string()
+        } else if low.contains("downloads are turned off") || low.contains("not on this machine") {
             tr("التحميل مقفول على الجهاز ده، والموديل مش موجود.", "downloads are off on this machine, and the model is not here.").to_string()
         } else if low.contains("sha256") || low.contains("pins") {
             tr("الملف اللي وصل مش مطابق للبصمة، فاتشال. جرّب تاني.", "the file that arrived did not match its hash, so it was removed. Try again.").to_string()
