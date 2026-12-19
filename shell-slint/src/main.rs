@@ -1893,6 +1893,24 @@ slint::slint! {
                 }
                 mic-area := TouchArea { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px; clicked => { root.mic(); } }
             }
+            // The microphone's language, on the control itself. A person speaking English
+            // into an Arabic-set mic had nothing on screen telling him so, and the first
+            // English sentence came back as an Arabic model's guess. One press flips it.
+            Rectangle {
+                x: root.is-rtl ? parent.width - 62px : 36px;
+                y: parent.height - 33px; width: 26px; height: 24px;
+                border-radius: 12px;
+                background: lang-area.has-hover ? fill-hover : transparent;
+                border-width: 1px; border-color: hairline;
+                Text {
+                    x: 0; y: 6px; width: parent.width;
+                    text: root.voice-lang == "en" ? "EN" : "ع";
+                    color: root.dim; font-size: 9.5px; horizontal-alignment: center;
+                }
+                lang-area := TouchArea {
+                    clicked => { root.voice_lang_pick(root.voice-lang == "en" ? "ar" : "en"); }
+                }
+            }
             // The level: four bars whose height is the peak of what the microphone is
             // hearing right now, measured on the capture thread and drawn here. They stand
             // on the pill's bottom edge and grow with his voice, so a press that is working
@@ -5604,6 +5622,79 @@ fn put_note(ui: &AppWindow, field: u8, line: String) {
     }
 }
 
+/// Letters of the script a clip is supposed to have been spoken in.
+fn arabic_letters(text: &str) -> usize {
+    text.chars().filter(|c| ('\u{0600}'..='\u{06FF}').contains(c)).count()
+}
+
+fn latin_letters(text: &str) -> usize {
+    text.chars().filter(|c| c.is_ascii_alphabetic()).count()
+}
+
+/// How much recognisable text a result carries: letters and digits, of any script.
+fn recognisable(text: &str) -> usize {
+    text.chars().filter(|c| c.is_alphanumeric()).count()
+}
+
+/// The Arabic model answered in Latin letters: it was the wrong model for what was said,
+/// and the transcript is its guess at a language it does not know.
+///
+/// Predominantly Latin, not purely: the real failure this exists for came back as
+/// "voice text soell أي نهر what for for you can do" - thirty Latin letters with two Arabic
+/// words in the middle, so a check for "no Arabic at all" would never have fired on it. A
+/// genuine Arabic transcript that happens to carry one English word stays well under the
+/// ratio, which is what keeps the second pass rare.
+fn wrong_script(text: &str, language: &str) -> bool {
+    language.to_ascii_lowercase().starts_with("ar")
+        && latin_letters(text) >= 3
+        && latin_letters(text) > arabic_letters(text)
+}
+
+/// One clip through the engine, with the fallback that makes an Arabic-set microphone honest.
+///
+/// The shell sends a concrete language, never "auto" (the detector left the payload on
+/// purpose), so an Arabic-set mic sends English speech to an Arabic CTC model and gets back
+/// nonsense with no second chance. When that happens - and only then, because a second pass
+/// costs a second full transcription of the same clip - the clip goes through the English
+/// model too, and the result with more recognisable text wins. A refusal on the second pass
+/// keeps the first answer: a fallback that can lose the answer it was rescuing is worse than
+/// none.
+fn transcribe_clip(bytes: &[u8], language: &str) -> Result<String, (u32, String)> {
+    let ask = |lang: &str| -> Result<String, (u32, String)> {
+        let body = serde_json::json!({ "audio_b64": b64(bytes), "language": lang });
+        match http_with_timeout("POST", "/v1/audio/transcribe", Some(&body), HTTP_MODEL_TIMEOUT_SECONDS) {
+            Ok((200, v)) => Ok(v.as_ref().and_then(|x| x.get("text")).and_then(|x| x.as_str())
+                .unwrap_or("").trim().to_string()),
+            Ok((code, v)) => {
+                let msg = v.as_ref().and_then(|x| x.get("error"))
+                    .and_then(|e| e.get("message")).and_then(|x| x.as_str())
+                    .or_else(|| v.as_ref().and_then(|x| x.get("message")).and_then(|x| x.as_str()))
+                    .unwrap_or("").to_string();
+                Err((code as u32, msg))
+            }
+            Err(e) => Err((0, e)),
+        }
+    };
+    let first = ask(language)?;
+    if !wrong_script(&first, language) {
+        return Ok(first);
+    }
+    match ask("en") {
+        Ok(second) => {
+            // The comparison is the app's own, not the engine's: whichever result carries more
+            // recognisable text is the one the person is shown.
+            let keep_second = recognisable(&second) > recognisable(&first);
+            println!("VOICE fallback: {language} gave \"{first}\", en gave \"{second}\", kept {}",
+                     if keep_second { "en" } else { language });
+            Ok(if keep_second { second } else { first })
+        }
+        Err((code, why)) => {
+            println!("VOICE fallback: en pass refused ({code}: {why}); keeping the {language} answer");
+            Ok(first)
+        }
+    }
+}
+
 /// One press of a microphone, wherever it is: starts recording, stops and transcribes, or
 /// says in Arabic why it cannot. The chat's pill also carries the accent and the meter while
 /// it records; the arena and the judge have only their own line, so their press says what it
@@ -5642,21 +5733,9 @@ fn voice_press(ui_weak: slint::Weak<AppWindow>,
                     )
                 }
             };
-            let body = serde_json::json!({ "audio_b64": b64(&bytes), "language": voice_lang_effective() });
-            match http_with_timeout("POST", "/v1/audio/transcribe", Some(&body), HTTP_MODEL_TIMEOUT_SECONDS) {
-                Ok((200, v)) => {
-                    let text = v.as_ref().and_then(|x| x.get("text")).and_then(|x| x.as_str())
-                        .unwrap_or("").trim().to_string();
-                    VoiceOutcome::Text(text)
-                }
-                Ok((code, v)) => {
-                    let msg = v.as_ref().and_then(|x| x.get("error"))
-                        .and_then(|e| e.get("message")).and_then(|x| x.as_str())
-                        .or_else(|| v.as_ref().and_then(|x| x.get("message")).and_then(|x| x.as_str()))
-                        .unwrap_or("").to_string();
-                    VoiceOutcome::Refused(code as u32, msg)
-                }
-                Err(e) => VoiceOutcome::Refused(0, e),
+            match transcribe_clip(&bytes, &voice_lang_effective()) {
+                Ok(text) => VoiceOutcome::Text(text),
+                Err((code, msg)) => VoiceOutcome::Refused(code, msg),
             }
         }, move |ui, out| {
             let _ = &ui_for_apply;
@@ -7608,28 +7687,14 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         };
         println!("VOICE wav: {} bytes from {}", bytes.len(), path);
-        let body = serde_json::json!({ "audio_b64": b64(&bytes), "language": voice_lang_effective() });
-        match http_with_timeout("POST", "/v1/audio/transcribe", Some(&body), HTTP_MODEL_TIMEOUT_SECONDS) {
-            Ok((200, v)) => {
-                let text = v.as_ref().and_then(|x| x.get("text")).and_then(|x| x.as_str())
-                    .unwrap_or("").trim().to_string();
-                if text.is_empty() {
-                    println!("VOICE refuse: {}", voice_refusal(200, ""));
-                } else {
-                    println!("VOICE text: {text}");
-                }
-            }
-            Ok((code, v)) => {
-                let msg = v.as_ref().and_then(|x| x.get("error"))
-                    .and_then(|e| e.get("message")).and_then(|x| x.as_str())
-                    .or_else(|| v.as_ref().and_then(|x| x.get("message")).and_then(|x| x.as_str()))
-                    .unwrap_or("").to_string();
-                println!("VOICE refuse: {}", voice_refusal(code as u32, &msg));
-            }
+        match transcribe_clip(&bytes, &voice_lang_effective()) {
+            Ok(text) if text.is_empty() => println!("VOICE refuse: {}", voice_refusal(200, "")),
+            Ok(text) => println!("VOICE text: {text}"),
             // Not a refusal, a failure to ask: the engine was not there. It is printed
             // differently so a check can tell "the voice path answered" from "nothing
             // was listening" - the second one passed a check for months.
-            Err(e) => println!("VOICE error: cannot reach the engine: {e}"),
+            Err((0, e)) => println!("VOICE error: cannot reach the engine: {e}"),
+            Err((code, msg)) => println!("VOICE refuse: {}", voice_refusal(code, &msg)),
         }
         return Ok(());
     }
