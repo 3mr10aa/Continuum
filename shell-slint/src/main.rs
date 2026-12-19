@@ -631,7 +631,7 @@ slint::slint! {
         // Which half of the list is showing: every provider, or the ones with a stored key.
         // A filter over the same rows, not a second page - same marks, same press.
         in-out property <bool> keys-saved-only;
-        in property <int> keys-saved-count;
+        in property <string> keys-saved-count;
         in-out property <bool> key-pop;
         in property <string> key-pop-name;
         in property <string> key-pop-site;
@@ -3668,7 +3668,10 @@ slint::slint! {
                 // The card. Narrow, because it holds one provider: a name, a link, a field and
                 // three actions. Pressing the dimmed area outside it closes it.
                 Rectangle {
-                    x: (parent.width - 560px) / 2; y: (parent.height - 420px) / 2;
+                    // The card's height is the window's (below), so its y is measured from that
+                    // same height: with a y worked out for a 420 card, the bottom of the card sat
+                    // off the window and the list ended at an edge with no border under it.
+                    x: (parent.width - 560px) / 2; y: 20px;
                     // 460 elided long model ids at the same point, so two different models read
                     // as one row twice. The card is wide enough for the ids a provider actually
                     // uses.
@@ -4844,7 +4847,7 @@ fn reload_keys(ui_weak: slint::Weak<AppWindow>) {
             *store = rows;
         }
         let saved = key_store().lock().map(|s| s.iter().filter(|r| r.has_key).count()).unwrap_or(0);
-        ui.set_keys_saved_count(saved as i32);
+        ui.set_keys_saved_count(digits(&format!("{saved}")).into());
         let shown = filter_keys(&ui.get_key_filter().to_lowercase(), ui.get_keys_saved_only());
         ui.set_keys(std::rc::Rc::new(slint::VecModel::from(shown)).into());
         if ui.get_key_sel().is_empty() {
@@ -4918,21 +4921,23 @@ fn refresh_key_models(ui: &AppWindow) {
     ui.set_key_size_axis(axis.into());
     ui.set_key_unknown(
         if unknown > 0 {
-            trf(format!("مش معروف · {unknown}"), format!("not known · {unknown}"))
+            trf(format!("مش معروف · {}", digits(&format!("{unknown}"))), format!("not known · {unknown}"))
         } else {
             trf("مش معروف".to_string(), "not known".to_string())
         }.into());
     ui.set_key_ticked_note(
-        trf(format!("محدَّد {ticked} من {total}"), format!("{ticked} of {total} ticked")).into());
+        trf(format!("محدَّد {} من {}", digits(&format!("{ticked}")), digits(&format!("{total}"))),
+            format!("{ticked} of {total} ticked")).into());
     ui.set_key_all_ticked(total > 0 && ticked == total);
     let all = model_store().lock().map(|s| s.len()).unwrap_or(0);
     ui.set_key_shown_note(
         if all == 0 {
             String::new()
         } else if total == all {
-            trf(format!("بيّن كل الـ {all}"), format!("showing all {all}")).into()
+            trf(format!("بيّن كل الـ {}", digits(&format!("{all}"))), format!("showing all {all}")).into()
         } else {
-            trf(format!("بيّن {total} من {all}"), format!("showing {total} of {all}")).into()
+            trf(format!("بيّن {} من {}", digits(&format!("{total}")), digits(&format!("{all}"))),
+                format!("showing {total} of {all}")).into()
         }.into());
 }
 
@@ -8542,7 +8547,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         }
                         refresh_key_models(&ui);
                         ui.set_key_models_status(
-                            trf("6 موديل من المزوّد".to_string(), "6 models from the provider".to_string()).into());
+                            trf(format!("{} موديل من المزوّد", digits("6")), "6 models from the provider".to_string()).into());
                         println!("KEYS MODELS seeded");
                     }
                 });
@@ -8663,7 +8668,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         let error = v.as_ref().and_then(|x| x.get("error"))
                             .and_then(|x| x.as_str()).unwrap_or("").to_string();
                         let status = if !models.is_empty() {
-                            trf(format!("{} موديل من المزوّد", models.len()),
+                            trf(format!("{} موديل من المزوّد", digits(&format!("{}", models.len()))),
                                 format!("{} models from the provider", models.len()))
                         } else if error == "no_key" {
                             trf("محتاج مفتاح للمزوّد ده الأول، وبعدها القايمة تتحمّل".to_string(),
