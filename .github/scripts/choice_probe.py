@@ -34,6 +34,8 @@ CI_SYSTEM = (
 QUESTIONS = [
     ("repo filename", "افتح الملف sample_plan.dxf وقولي فيه إيه."),
     ("absolute windows path", "افتح الملف D:\\a\\_temp\\example_r14.dwg وقولي فيه إيه."),
+    # The shape the app's own route sends in the chain proof, unchanged: English, absolute path.
+    ("english absolute path (what the app route sends)", "open D:\\a\\_temp\\example_r14.dwg and tell me what is in it"),
 ]
 GREETING = "مرحبا"
 
@@ -51,7 +53,7 @@ def main() -> int:
     parser.add_argument("--base-url", required=True)
     parser.add_argument("--spec", required=True, help="JSON with the app's tools and system line")
     parser.add_argument("--repeats", type=int, default=2)
-    parser.add_argument("--max-tokens", type=int, default=256)
+    parser.add_argument("--max-tokens", type=int, default=512)
     args = parser.parse_args()
 
     with open(args.spec, "r", encoding="utf-8") as handle:
@@ -62,10 +64,16 @@ def main() -> int:
         messages = [{"role": "system", "content": system}]
         messages.extend(history)
         messages.append({"role": "user", "content": question})
+        # The app's own sampling: its chat route sends temperature 0 and max_tokens 512, and a
+        # reply that hits the budget is reported as reply_cut_short. Asking with the same budget
+        # is what makes this comparable to the route rather than to the harness.
         payload = {"model": "probe", "messages": messages, "tools": tools, "tool_choice": "auto",
                    "temperature": temperature, "max_tokens": args.max_tokens,
                    "chat_template_kwargs": {"enable_thinking": False}}
-        return post(args.base_url, payload)["choices"][0]["message"]
+        choice = post(args.base_url, payload)["choices"][0]
+        message = dict(choice["message"])
+        message["_finish_reason"] = choice.get("finish_reason")
+        return message
 
     # One greeting exchange, from the app's own system line, used wherever history is the variable.
     greeting = post(args.base_url, {
@@ -89,9 +97,9 @@ def main() -> int:
             calls = [{"name": (call.get("function") or {}).get("name"),
                       "arguments": (call.get("function") or {}).get("arguments")}
                      for call in (message.get("tool_calls") or []) if call]
-            print("[%s | %s] draw %d: content=%r tool_calls=%s"
-                  % (label, path_label, repeat, (message.get("content") or "")[:160],
-                     json.dumps(calls, ensure_ascii=False)))
+            print("[%s | %s] draw %d: finish=%s content=%r tool_calls=%s"
+                  % (label, path_label, repeat, message.get("_finish_reason"),
+                     (message.get("content") or "")[:160], json.dumps(calls, ensure_ascii=False)))
     return 0
 
 
