@@ -1387,6 +1387,48 @@ jobs:
           if ($said -notmatch 'self-test ok') { throw "the CTC decoder self-test did not pass: $said" }
           "voice: the CTC decoder built against onnxruntime 1.20.1 and its self-test passed. The mel front end and the model files are not in this build, so this is not an accuracy result." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
+      - name: The self-test can fail - one expectation flipped, and the step would go red
+        # A check that cannot fail proves nothing, and "self-test ok" is a string the binary
+        # prints at the end. So one case's expected words are changed to something the decoder
+        # will not produce, metro is rebuilt, and the run must exit non-zero and print no
+        # "self-test ok". The source is put back and rebuilt before the next step, so what
+        # ships is the real one.
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $src = 'native/metro/main.cpp'
+          $backup = Join-Path $env:RUNNER_TEMP 'main.cpp.orig'
+          Copy-Item $src $backup -Force
+          $flipped = $false
+          try {
+            $text = Get-Content $src -Raw
+            $needle = '{"word in the margin waits", {1, 3}, {0, 90}, 100 * kFourth, {}, -1, {"a"}}'
+            if (-not $text.Contains($needle)) { throw 'the commit self-test case this check flips is not in main.cpp, so the failure path cannot be proved' }
+            $text = $text.Replace($needle, '{"word in the margin waits", {1, 3}, {0, 90}, 100 * kFourth, {}, -1, {"zzz"}}')
+            Set-Content -Path $src -Value $text -NoNewline
+            $flipped = $true
+            cmake --build build-metro --config Release | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "rebuilding metro with the flipped case failed ($LASTEXITCODE)" }
+            $exe = Get-ChildItem -Recurse build-metro -Filter 'metro.exe' | Select-Object -First 1
+            $said = (& $exe.FullName --self-test) 2>&1 | Out-String
+            $code = $LASTEXITCODE
+            Write-Host "self-test with one wrong expectation: exit $code"
+            Write-Host $said
+            if ($code -eq 0) { throw 'the self-test exited 0 with a wrong expectation, so passing it means nothing' }
+            if ($said -match 'self-test ok') { throw "the self-test printed 'self-test ok' while failing, so the step's check would pass on a broken build" }
+            Write-Host 'self-test: it fails when it should, and prints no self-test ok'
+            "self-test: one flipped expectation exits $code and prints no 'self-test ok'" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          } finally {
+            if ($flipped) {
+              Copy-Item $backup $src -Force
+              cmake --build build-metro --config Release | Out-Host
+              if ($LASTEXITCODE -ne 0) { throw "restoring and rebuilding metro failed ($LASTEXITCODE), so the binary is not the real one" }
+              $again = Get-ChildItem -Recurse build-metro -Filter 'metro.exe' | Select-Object -First 1
+              $said2 = (& $again.FullName --self-test) 2>&1 | Out-String
+              if ($LASTEXITCODE -ne 0 -or $said2 -notmatch 'self-test ok') { throw "the restored binary does not pass its own self-test: $said2" }
+              Write-Host 'self-test: the real binary is back and passes'
+            }
+          }
+
       - name: The geometry kernel, the pinned upstream build, checked against its own sha256
         run: |
           $ErrorActionPreference = 'Stop'
@@ -5745,6 +5787,18 @@ jobs:
             Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           if ($callableCode -eq 2) { throw "the callable file could not be imported, so its result says nothing either way" }
           Write-Host "callable through chat: exit $callableCode - recorded above, not a gate on this build"
+
+          # The live line: the process it opens, the chunk it refuses, the press it sweeps, and
+          # the machine with no engine. A skip here is not a pass - these tests need no model
+          # and no network, only the module the payload carries.
+          Copy-Item 'engine\tests\test_voice_stream.py' (Join-Path $engine 'tests') -Force
+          & $py $runner --file (Join-Path $engine 'tests\test_voice_stream.py') --label 'live line' --no-skips 2>&1 | Tee-Object -Variable liveline
+          $liveCode = $LASTEXITCODE
+          $liveline | Where-Object { $_ -match '^(live line|Traceback|  File |[A-Za-z]*Error)' } |
+            Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if ($liveCode -eq 3) { throw 'a live-line test skipped on the built tree, and a skip there is not a pass' }
+          if ($liveCode -ne 0) { throw "the live-line tests failed on the built tree; the names are above" }
+          Write-Host "live line: exit $liveCode"
 
       - name: The ticket gate - a write the chat asks for, and the person's yes
         # Amr's gate, in his words: a write with no ticket writes nothing and says so in
