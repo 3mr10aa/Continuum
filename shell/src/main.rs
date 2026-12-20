@@ -6890,14 +6890,20 @@ impl App {
                         return Task::perform(do_providers(), Msg::Providers);
                     }
                 }
-                let dt = self
+                // The raw gap between two ticks, and the clamped one that drives motion.
+                // The clamp belongs to the animation: one long frame must not throw a
+                // transition across the screen. It does not belong to the counter. Clamped,
+                // a window that froze for two seconds was written down as 12.5 fps, so the
+                // number that was supposed to show a slow screen could not show a stopped
+                // one. The counter reads the raw gap, so a freeze is recorded as a freeze.
+                let raw_dt = self
                     .last_tick
                     .map(|l| now.duration_since(l).as_secs_f32() * 1000.0)
-                    .unwrap_or(16.7)
-                    .clamp(0.0, 80.0);
+                    .unwrap_or(16.7);
+                let dt = raw_dt.clamp(0.0, 80.0);
                 self.last_tick = Some(now);
                 self.frames += 1;
-                self.frame_ms += dt as f64;
+                self.frame_ms += raw_dt as f64;
                 if self.frames >= 20 {
                     // A window of 20 frames, then the window starts again. The old line
                     // divided by every frame since the application started, so after a
