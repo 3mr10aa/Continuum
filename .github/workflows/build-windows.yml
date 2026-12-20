@@ -5363,6 +5363,16 @@ jobs:
           }
           "CHAIN PASSED: a message opened every drawing in ci/drawings/manifest.json, the tool read it through the libre route with geometry, and the page route answered with walls" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
+      - name: Local model weights cache - the 0.6B, for the attachments proof's local route
+        # The attachments proof runs on the product's own route now, and that route needs a model
+        # on disk. Same cache and key as the tool-choice proof, restored here because this step
+        # runs before it.
+        if: ${{ always() && inputs.chain }}
+        uses: actions/cache/restore@v4
+        with:
+          path: C:\qwen0
+          key: qwen3-0.6b-q4-k-m-ac2d9771
+
       - name: A drawing attached to a chat is read by the drawing reader, and the frame shows it
         # The complaint in its widest form: a drawing attached to the chat never reached the
         # reader. The contract knew images and text, so a DXF was refused as an unknown kind or
@@ -5393,29 +5403,25 @@ jobs:
           $env:CONTINUUM_DWG2DXF_PATH = $dwg2dxf
           Write-Host ("converter: {0}" -f $dwg2dxf)
 
-          # A loopback stub in echo mode: the reply is the text the engine gave the model, so the
-          # drawing line comes back with its route and counts and no model rewrites a number.
-          $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
-          $listener.Start(); $port = $listener.LocalEndpoint.Port; $listener.Stop()
-          $stub = Start-Process -FilePath (Join-Path $app 'py\python.exe') `
-            -ArgumentList '.github/scripts/stub_model.py','--port',"$port",'--echo' `
-            -WorkingDirectory (Resolve-Path '.').Path -PassThru -WindowStyle Hidden `
-            -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP 'attach-stub.out') `
-            -RedirectStandardError (Join-Path $env:RUNNER_TEMP 'attach-stub.err')
-          $modelBase = "http://127.0.0.1:$port/v1"
-          $deadline = (Get-Date).AddSeconds(60)
-          $stubUp = $false
-          while ((Get-Date) -lt $deadline) {
-            try { $null = Invoke-WebRequest -Uri "http://127.0.0.1:$port/v1/models" -UseBasicParsing -TimeoutSec 3; $stubUp = $true; break } catch { Start-Sleep -Seconds 1 }
+          # The product's own route, not a stub: the engine chooses, and with the 0.6B on disk it
+          # chooses continuum-local and starts its own server. A proof that leans on a stub is a
+          # proof of the stub, and a stub bug today made a real failure look like a pass.
+          $weights = 'C:\qwen0\Qwen3-0.6B-Q4_K_M.gguf'
+          if (-not (Test-Path $weights)) {
+            New-Item -ItemType Directory -Force -Path 'C:\qwen0' | Out-Null
+            curl.exe -sSL -o $weights 'https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf'
+            if ($LASTEXITCODE -ne 0) { throw 'ATTACHMENT FAILED at the weights link: the 0.6B could not be fetched' }
           }
-          if (-not $stubUp) {
-            # Without this the engine quietly went out to the keyless chain, and the proof read
-            # the absence of a model as the absence of a drawing line. A stub that never started
-            # is the first thing to rule out, not the last.
-            Write-Host '--- stub stderr ---'
-            Get-Content (Join-Path $env:RUNNER_TEMP 'attach-stub.err') -ErrorAction SilentlyContinue | Write-Host
-            throw 'ATTACHMENT FAILED at the stub link: the echo stub never answered on its port, so the engine had no model at the address it was given'
-          }
+          $models = Join-Path $data 'models'
+          New-Item -ItemType Directory -Force -Path $models | Out-Null
+          Copy-Item $weights (Join-Path $models 'Qwen3-0.6B-Q4_K_M.gguf') -Force
+          $server = Join-Path $app 'llama\b13269\llama-server.exe'
+          if (-not (Test-Path $server)) { throw 'ATTACHMENT FAILED at the runtime link: the payload carries no llama-server.exe' }
+          $env:CONTINUUM_LOCAL_MODELS_DIR     = $models
+          $env:CONTINUUM_LOCAL_LLAMA_BINARY   = $server
+          $env:CONTINUUM_LOCAL_MODEL          = 'qwen3-0.6b-q4_k_m'
+          $env:CONTINUUM_LOCAL_ALLOW_DOWNLOAD = '0'
+          Write-Host ("local route: {0} with {1}, no model named in the request" -f $server, $weights)
 
           $session = Join-Path $data 'session.json'
           Remove-Item $session -Force -ErrorAction SilentlyContinue
@@ -5443,10 +5449,9 @@ jobs:
 
           $fixture = Join-Path $env:RUNNER_TEMP 'chat-attachment-fixture.json'
           & (Join-Path $app 'py\python.exe') .github/scripts/attachment_proof.py --session $session `
-            --drawings $drawings --model-base $modelBase --fixture-out $fixture
+            --drawings $drawings --fixture-out $fixture
           $proof = $LASTEXITCODE
           if (-not $engine.HasExited) { Stop-Process -Id $engine.Id -Force -ErrorAction SilentlyContinue }
-          if (-not $stub.HasExited) { Stop-Process -Id $stub.Id -Force -ErrorAction SilentlyContinue }
           if ($proof -ne 0) {
             # The engine's own words when the proof is red: a step that says only "it failed"
             # makes the next reader re-run the whole build to find out why.
