@@ -7171,6 +7171,31 @@ fn lock_core(st: &std::sync::Mutex<core::Core>) -> std::sync::MutexGuard<'_, cor
 /// answer on the page: a model through load_file, or a refusal with its reason. The
 /// journal is written only when a real model really opened, so the clock tab is a
 /// record of reads that happened rather than a tab over nothing.
+/// The gate's counter line, on stdout, from the numbers the page's own header is drawn from.
+///
+/// The gate used to pass a run on the numbers the engine's route reported, and the frame of a
+/// real drawing came back with one rectangle on it and zeros in the header while the route said
+/// ten walls. A picture and a count that disagree cannot both be the truth, so the page prints
+/// its own numbers in one line a machine reads: the same fields `core_apply` puts on screen,
+/// never a second count and never a re-read of the engine. `points` is the drawn plan's own
+/// vertices - what the pixels are made of - because that is the number one rectangle gives away.
+///
+/// Off unless PROTO_GATE_COUNTERS is set, and behind the frames feature like the other test
+/// entry points: an app a person installs prints nothing, and a run that does not ask for the
+/// line gets no line at all rather than a line of zeros.
+#[cfg(feature = "frames")]
+fn gate_counters(c: &core::Core) {
+    if std::env::var("PROTO_GATE_COUNTERS").is_err() {
+        return;
+    }
+    let (walls, columns, beams, openings, points) = match c.model.as_ref() {
+        Some(m) => (m.walls.len(), m.columns.len(), m.beams.len(), m.openings.len(),
+                    c.plan.iter().map(|s| s.points.len()).sum::<usize>()),
+        None => (0, 0, 0, 0, 0),
+    };
+    println!("gate counters: walls={walls} columns={columns} beams={beams} openings={openings} points={points}");
+}
+
 fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<core::Core>>, path: String) {
     {
         let Some(ui) = ui.upgrade() else { return };
@@ -7218,6 +7243,10 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
                 }
             }
             core_apply(&ui, &mut c);
+            // After the page has been given the drawing, not before: the line describes what
+            // the header now says, and the last line a run prints is the one the gate reads.
+            #[cfg(feature = "frames")]
+            gate_counters(&c);
         });
     });
 }
@@ -10767,6 +10796,11 @@ fn main() -> Result<(), slint::PlatformError> {
     // ---- النواة: the model page's own state, and everything it draws ----
     let core_state = std::sync::Arc::new(std::sync::Mutex::new(core::Core::default()));
     core_wire(&ui, core_state.clone());
+    // The empty canvas says its own zeros, so a gate that opened nothing still gets a line and
+    // an empty picture is never read as a missing one. A load that follows prints its own line
+    // after it, and the last line is the one the gate reads.
+    #[cfg(feature = "frames")]
+    gate_counters(&lock_core(&core_state));
     // Both of these are test entry points: one loads a model from nowhere, the other chooses a
     // view. Behind the `frames` feature, which is off by default, so the app a person installs
     // carries neither and no environment variable can put a demo on their page.
