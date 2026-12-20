@@ -5,7 +5,7 @@ header, and never returned, logged or echoed. The run log gets the model name, t
 latency, the token counts and the HTTP status - never the key.
 """
 from __future__ import annotations
-import json, os, time
+import json, time
 
 
 # What every call asks for, explicitly. The server's own defaults decided this before and
@@ -22,12 +22,39 @@ SAMPLING = {"temperature": 0, "top_p": 1, "max_tokens": 512}
 # model that never emits an end token, so more room here costs nothing but the stop it keeps.
 TOOL_MAX_TOKENS = 4096
 
-# A measurement switch, and nothing else: with CONTINUUM_TOOL_THINKING=off a tool turn also asks
-# the local template not to think first (chat_template_kwargs.enable_thinking=false). It exists so
-# one build can be measured twice on one machine - the field on and off - instead of comparing two
-# builds. Unset, the request is exactly what it was: no such field is sent at all.
-def tool_thinking_off() -> bool:
-    return (os.environ.get("CONTINUUM_TOOL_THINKING") or "").strip().lower() == "off"
+# The local model runs with a context the engine knows (-c 2048 in local_runtime/manifest.py).
+# A budget larger than the room left after the prompt is not a budget: llama-server stops at once
+# with finish_reason "length" and no content, which the chat then reports as a reply cut short and
+# no tool call. So for a caller that knows its context the tool budget is what the context leaves.
+TOOL_MIN_TOKENS = 256
+PROMPT_MARGIN_TOKENS = 64
+CHARS_PER_TOKEN = 3.0
+
+
+def estimate_prompt_tokens(messages: list, tools: list | None = None) -> int:
+    """A deliberately pessimistic count of what the prompt will cost.
+
+    Three characters per token: English runs nearer four and Arabic nearer two, so this
+    over-counts rather than under-counts, which is the direction that leaves room.
+    """
+    chars = 0
+    for message in messages or []:
+        chars += len(str(message.get("content") or ""))
+        chars += len(str(message.get("name") or "")) + len(str(message.get("role") or ""))
+        for call in message.get("tool_calls") or []:
+            chars += len(json.dumps(call, ensure_ascii=False))
+        chars += 4
+    if tools:
+        chars += len(json.dumps(tools, ensure_ascii=False))
+    return int(chars / CHARS_PER_TOKEN) + 1
+
+
+def tool_budget(messages: list, tools: list | None, context: int | None) -> int:
+    """The output budget for this turn: the measured cap, or what the context leaves."""
+    if not context:
+        return TOOL_MAX_TOKENS
+    room = context - estimate_prompt_tokens(messages, tools) - PROMPT_MARGIN_TOKENS
+    return max(TOOL_MIN_TOKENS, min(TOOL_MAX_TOKENS, room))
 
 # The engine's own server. It is the one whose streamed replies arrive with no token
 # counts unless the request spells out that it wants them, and a counter that reads 0
@@ -36,7 +63,8 @@ def tool_thinking_off() -> bool:
 STREAM_USAGE_PROVIDER = "continuum-local"
 
 
-def sampling_for(messages: list, tools: list | None = None) -> dict:
+def sampling_for(messages: list, tools: list | None = None,
+                 context: int | None = None) -> dict:
     """The sampling block for one call. Nothing here depends on the provider.
 
     A turn that offers tools gets the larger cap, here rather than at one call site, so every
@@ -45,7 +73,7 @@ def sampling_for(messages: list, tools: list | None = None) -> dict:
     """
     block = dict(SAMPLING)
     if tools:
-        block["max_tokens"] = TOOL_MAX_TOKENS
+        block["max_tokens"] = tool_budget(messages, tools, context)
     return block
 
 
@@ -153,7 +181,8 @@ class ModelCaller:
     def call(self, *, provider: str, base_url: str, model: str, messages: list,
              api_key: str | None = None, path: str = "/chat/completions",
              extra_headers: dict | None = None, purpose: str = "", keyless: bool = False,
-             max_tokens: int | None = None, tools: list | None = None) -> dict:
+             max_tokens: int | None = None, tools: list | None = None,
+             context: int | None = None) -> dict:
         import httpx
         headers = {"Content-Type": "application/json"}
         if not keyless:
@@ -164,7 +193,7 @@ class ModelCaller:
         url = base_url.rstrip("/") + path
         started = time.time()
         status, body, error = None, {}, None
-        request_body = {"model": model, "messages": messages, **sampling_for(messages, tools)}
+        request_body = {"model": model, "messages": messages, **sampling_for(messages, tools, context)}
         # The program's own tools, when the caller has a registry to offer. Omitted entirely
         # rather than sent empty: a provider that sees "tools": [] may answer as though tools
         # were available and it chose none, and the tool_calls read below already exists for
@@ -172,8 +201,6 @@ class ModelCaller:
         if tools:
             request_body["tools"] = tools
             request_body["tool_choice"] = "auto"
-            if tool_thinking_off():
-                request_body["chat_template_kwargs"] = {"enable_thinking": False}
         # One call can need more room than the chat default: a reviewer scoring seven answers, or a
         # judge ranking eight, writes more than a chat turn and was being cut off mid-reply, which
         # then read as a model that would not answer.
@@ -249,7 +276,7 @@ class ModelCaller:
     def stream(self, *, provider: str, base_url: str, model: str, messages: list,
                api_key: str | None = None, path: str = "/chat/completions",
                extra_headers: dict | None = None, purpose: str = "", keyless: bool = False,
-               tools: list | None = None):
+               tools: list | None = None, context: int | None = None):
         """Yield ("delta", text) as each piece arrives, then ("finish", outcome).
 
         A real stream, not a reply cut into pieces afterwards: the person sees the first words
@@ -272,12 +299,10 @@ class ModelCaller:
         url = base_url.rstrip("/") + path
         started = time.time()
         status, pieces, finish_reason, usage, tool_calls = None, [], "", {}, []
-        payload = {"model": model, "messages": messages, "stream": True, **sampling_for(messages, tools)}
+        payload = {"model": model, "messages": messages, "stream": True, **sampling_for(messages, tools, context)}
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
-            if tool_thinking_off():
-                payload["chat_template_kwargs"] = {"enable_thinking": False}
         if provider == STREAM_USAGE_PROVIDER:
             # The token counts travel in the last chunk only when the request asks for
             # them. Sent to the engine's own server, which supports it; a hosted gateway
