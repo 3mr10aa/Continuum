@@ -5647,7 +5647,11 @@ jobs:
           if (-not (Test-Path $dwg2dxf)) { throw "TOOLCHOICE FAILED at the converter link: the payload carries no dwg2dxf.exe at $dwg2dxf" }
           $env:PATH = (Split-Path $dwg2dxf -Parent) + ';' + $env:PATH
           $env:DWG2DXF = $dwg2dxf
-          Write-Host ("converter: {0} (DWG2DXF set, its folder on PATH for the engine this step starts)" -f $dwg2dxf)
+          # Both routes to the converter, because the engine now has one lookup that reads them in
+          # order: the variable, then PATH, then the setting. The setting is set as well so a run
+          # that has to be read later says which converter it used without re-running anything.
+          $env:CONTINUUM_DWG2DXF_PATH = $dwg2dxf
+          Write-Host ("converter: {0} (DWG2DXF and CONTINUUM_DWG2DXF_PATH set, its folder on PATH, for the engine this step starts)" -f $dwg2dxf)
           $session = Join-Path $data 'session.json'
           Remove-Item $session -Force -ErrorAction SilentlyContinue
           $engine = Start-Process -FilePath (Join-Path $app 'py\python.exe') -ArgumentList '-m','continuum_mcp','--api-only' -WorkingDirectory $app -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP 'choice-engine.out') -RedirectStandardError (Join-Path $env:RUNNER_TEMP 'choice-engine.err')
