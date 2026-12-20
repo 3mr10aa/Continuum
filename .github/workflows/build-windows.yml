@@ -4469,10 +4469,21 @@ jobs:
 
           # Before: the same interpreter does reach out, so a failure below is the rule and not
           # a network that was down anyway.
+          # A probe whose failure is the point: its stderr is expected, so it is written to a
+          # file and read back rather than piped. PowerShell 7 turns a native command's stderr
+          # into a terminating error under ErrorActionPreference Stop, and the first run of this
+          # step went red on the very output it was waiting for.
           $probe = 'import socket; socket.create_connection(("1.1.1.1", 443), 5); print("reached")'
-          $before = & $py -c $probe 2>&1 | Out-String
-          Write-Host ("before the rule, the install's python says: {0}" -f ($before.Trim() -replace "`n", " | "))
-          if ($LASTEXITCODE -ne 0) { throw 'the install interpreter cannot reach the network even before the rule, so this run cannot tell a block from an outage' }
+          function Invoke-Probe($exe) {
+            $o = Join-Path $env:RUNNER_TEMP ("probe-{0}.out" -f [guid]::NewGuid().ToString('N'))
+            $e = "$o.err"
+            $p = Start-Process -FilePath $exe -ArgumentList @('-c', $probe) -Wait -PassThru -RedirectStandardOutput $o -RedirectStandardError $e
+            $said = ((Get-Content $o -Raw -ErrorAction SilentlyContinue) + " " + (Get-Content $e -Raw -ErrorAction SilentlyContinue)).Trim()
+            return [pscustomobject]@{ code = $p.ExitCode; said = ($said -replace "\s+", " ") }
+          }
+          $before = Invoke-Probe $py
+          Write-Host ("before the rule, the install's python says: {0}" -f $before.said)
+          if ($before.code -ne 0) { throw 'the install interpreter cannot reach the network even before the rule, so this run cannot tell a block from an outage' }
 
           # After: blocked by program. Nothing else on this machine is touched.
           New-NetFirewallRule -DisplayName 'continuum-offline-python' -Direction Outbound -Action Block -Program $py -Profile Any | Out-Null
@@ -4482,9 +4493,9 @@ jobs:
             if (-not $rule -or $rule.Enabled -ne 'True') { throw "the rule $name is not in force" }
             Write-Host ("rule in force: {0} -> {1}, enabled {2}" -f $name, $rule.Action, $rule.Enabled)
           }
-          $after = & $py -c $probe 2>&1 | Out-String
-          Write-Host ("after the rule, the same interpreter says: {0}" -f ($after.Trim() -replace "`n", " | "))
-          if ($LASTEXITCODE -eq 0) { throw 'the block did not take: the install interpreter still reached 1.1.1.1:443, so the next step would prove nothing about being offline' }
+          $after = Invoke-Probe $py
+          Write-Host ("after the rule, the same interpreter says: {0}" -f $after.said)
+          if ($after.code -eq 0) { throw 'the block did not take: the install interpreter still reached 1.1.1.1:443, so the next step would prove nothing about being offline' }
           "the network was taken away from {0} and {1} by program, and the same interpreter that reached 1.1.1.1:443 before cannot reach it now" -f $py, $llama | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: The upgraded install's own runtime answers the local model, with downloads off
@@ -4593,9 +4604,12 @@ jobs:
           $py = Join-Path $dir 'py\python.exe'
           if (-not (Test-Path $py)) { Write-Host 'no installed interpreter on this runner, so there is no network claim to re-check'; exit 0 }
           $probe = 'import socket; socket.create_connection(("1.1.1.1", 443), 5); print("reached")'
-          $back = & $py -c $probe 2>&1 | Out-String
-          Write-Host ("after the removal, the install's python says: {0}" -f ($back.Trim() -replace "`n", " | "))
-          if ($LASTEXITCODE -ne 0) { throw 'the network did not come back after the rules were removed' }
+          $o = Join-Path $env:RUNNER_TEMP 'probe-back.out'
+          $e = "$o.err"
+          $p = Start-Process -FilePath $py -ArgumentList @('-c', $probe) -Wait -PassThru -RedirectStandardOutput $o -RedirectStandardError $e
+          $back = ((Get-Content $o -Raw -ErrorAction SilentlyContinue) + " " + (Get-Content $e -Raw -ErrorAction SilentlyContinue)).Trim()
+          Write-Host ("after the removal, the install's python says: {0}" -f ($back -replace "\s+", " "))
+          if ($p.ExitCode -ne 0) { throw 'the network did not come back after the rules were removed' }
           "offline rules removed and the network is back: the install interpreter reaches 1.1.1.1:443 again" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: The update's third case - a stored pick the new build no longer has
