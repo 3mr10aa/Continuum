@@ -829,6 +829,7 @@ slint::slint! {
         // A press on the head's menu button, for the log: a frame cannot tell a press that
         // opened the four from a default that had them open already.
         callback head_pressed();
+        callback head_hit(int);
         // What the meter draws. The capture thread reports a peak from 0 to 1 and a speaking
         // voice sits near a tenth of that, so the raw number moved the bars by a pixel or two
         // and the meter looked dead. Five times, clamped, and each bar has its own span below.
@@ -2146,6 +2147,12 @@ slint::slint! {
         if root.screen == 0 && !root.menu-open : Rectangle {
             x: 24px; y: 16px; width: 640px; height: 28px;
             background: transparent;
+            // A hit test that says it was hit. The header takes no presses at all right now -
+            // the pill and the menu button both look dead - and a frame cannot say whether the
+            // row is not reached or the buttons are not on top of it. This logs, so the run can.
+            probe := TouchArea {
+                clicked => { root.head_hit(300); }
+            }
             HorizontalLayout {
                 spacing: 8px;
                 alignment: start;
@@ -9489,6 +9496,9 @@ fn main() -> Result<(), slint::PlatformError> {
             let ui_in = ui_weak.clone();
             ui.on_head_pressed(move || {
             eprintln!("head: menu pressed");
+        });
+        ui.on_head_hit(move |x: i32| {
+            eprintln!("head: click x={x}");
         });
         ui.on_avatar_tap(move || {
                 // A second press inside 300 ms is a double press, and a double press is the
