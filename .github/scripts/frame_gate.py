@@ -2,30 +2,37 @@
 
 The old assertion was on numbers from the page route, and it passed a build that photographed a
 canvas with one small rectangle on it. A route that answers with walls is not a screen that drew
-them. So this reads the picture:
+them. So this reads two things and refuses unless both agree:
 
-  baseline   the same app, same build, same view, with no drawing open - the empty canvas
-  coverage   the share of the canvas that differs from the baseline, so a surface that is part
-             of the page cancels out and only what the drawing put there is counted
-  shapes     connected regions of that difference, so one rectangle is one shape and a plan is
-             many
+  the picture   baseline = the same app, same build, same view, with no drawing open
+                coverage = the share of the canvas that differs from that baseline, so a surface
+                           that belongs to the page cancels out and only the drawing is counted
+                shapes   = connected regions of that difference, so one rectangle is one shape
+                           and a plan is many
 
-Two thresholds, both of them numbers chosen from frames that exist rather than from taste:
+  the counters  the line the app prints for that same frame, from the same process:
+                    gate counters: walls=N columns=N beams=N openings=N points=N
+                It is not read off the picture - there is no OCR on this runner - and it is not
+                recomputed here either: it is the app's own line about the counters it drew.
+
+Thresholds, chosen from frames that exist rather than from taste:
 
   MIN_COVERAGE  1.0%  a single chip like the one photographed on 20 December covers well under
                       0.2% of the canvas, and every drawing the repository's fixtures draw covers
-                      several percent. The gap between them is wide enough that the exact number
-                      does not decide the verdict; 1.0% sits inside it.
+                      several percent. The gap is wide enough that the exact number does not
+                      decide the verdict; 1.0% sits inside it.
   MIN_SHAPES    8     a drawing is many things; a canvas with one or two marks on it is not. The
                       fixtures produce tens of regions.
 
-The counters the app draws in its own header are NOT read here: they are glyphs, and there is no
-OCR on this runner. That gap is named in the gate's log rather than papered over - a frame with
-many shapes and zero counters would pass this check, and the next step is the app printing its
-counts to the log in the same run.
+The counters must be present, must not be all zero, and must agree with the picture in both
+directions: a frame with many shapes whose counters say zero fails, and so does a frame whose
+counters count something the picture does not show. A frame the app printed no counters for
+fails as "the app printed no counters" rather than passing quietly.
 """
+import os
+import re
 import sys
-from collections import Counter, deque
+from collections import deque
 
 from PIL import Image
 
@@ -34,6 +41,7 @@ MIN_SHAPES = 8
 TOP = 60
 RIGHT = 1160
 BOTTOM = 856
+FIELDS = ("walls", "columns", "beams", "openings", "points")
 
 
 def canvas(path):
@@ -43,7 +51,6 @@ def canvas(path):
 
 
 def differing(baseline, case):
-    """Pixels of the case that are not the baseline's, as a mask."""
     if baseline.size != case.size:
         raise SystemExit(f"the baseline is {baseline.size} and the frame is {case.size}; "
                          "two different window sizes cannot be compared")
@@ -73,11 +80,37 @@ def regions(mask, width, height):
     return count
 
 
+def counters_for(frame):
+    """The app's own counters line for this frame, or None when it printed none."""
+    stem = frame[:-4] if frame.lower().endswith(".png") else frame
+    sidecar = stem + ".counters"
+    if not os.path.exists(sidecar):
+        return None
+    with open(sidecar, encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            if line.strip().startswith("gate counters:"):
+                return line.strip()
+    return None
+
+
+def parse_counters(line):
+    values = {}
+    for name in FIELDS:
+        found = re.search(rf"\b{name}=(\d+)", line)
+        if not found:
+            return None
+        values[name] = int(found.group(1))
+    return values
+
+
 def main():
     if len(sys.argv) < 3:
         print("error: frame_gate.py <baseline.png> <case.png>...", file=sys.stderr)
         return 2
     baseline = canvas(sys.argv[1])
+    baseline_counters = counters_for(sys.argv[1])
+    if baseline_counters:
+        print(f"  baseline counters: {baseline_counters}")
     failed = []
     for path in sys.argv[2:]:
         mask, size = differing(baseline, canvas(path))
@@ -85,15 +118,32 @@ def main():
         ink = sum(sum(row) for row in mask)
         coverage = ink / (width * height)
         shapes = regions(mask, width, height)
-        verdict = "ok"
+        print(f"  frame {path}: coverage {coverage * 100:.2f}%, shapes {shapes}")
+
+        line = counters_for(path)
+        if line is None:
+            failed.append(f"{path}: the app printed no counters")
+            print("    counters: none - the app printed no gate counters line for this frame")
+            continue
+        values = parse_counters(line)
+        if values is None:
+            failed.append(f"{path}: the app printed no counters")
+            print(f"    counters: '{line}' is missing one of {', '.join(FIELDS)}")
+            continue
+        total = sum(values.values())
+        shown = ", ".join(f"{name} {values[name]}" for name in FIELDS)
+        print(f"    counters: {line} ({shown}, total {total})")
+
         if coverage < MIN_COVERAGE:
-            verdict = f"frame shows no drawing (coverage {coverage * 100:.2f}% under {MIN_COVERAGE * 100:.1f}%)"
-            failed.append(f"{path}: {verdict}")
-        elif shapes < MIN_SHAPES:
-            verdict = f"frame shows no drawing (shapes {shapes} under {MIN_SHAPES})"
-            failed.append(f"{path}: {verdict}")
-        print(f"  frame {path}: coverage {coverage * 100:.2f}%, shapes {shapes} -> {verdict}")
-    print("  the counters the app draws in its own header are not read: no OCR on this runner")
+            failed.append(f"{path}: frame shows no drawing (coverage {coverage * 100:.2f}% under {MIN_COVERAGE * 100:.1f}%)")
+        if shapes < MIN_SHAPES:
+            failed.append(f"{path}: frame shows no drawing (shapes {shapes} under {MIN_SHAPES})")
+        if total == 0:
+            failed.append(f"{path}: counters are all zero")
+        if shapes >= MIN_SHAPES and total == 0:
+            failed.append(f"{path}: the frame shows {shapes} shapes and the counters say zero")
+        if total > 0 and shapes < MIN_SHAPES:
+            failed.append(f"{path}: the counters say {total} and the frame shows {shapes} shape(s)")
     if failed:
         for line in failed:
             print(f"GATE FAILED on the screen: {line}")

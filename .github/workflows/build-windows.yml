@@ -5173,7 +5173,14 @@ jobs:
                        Where-Object { $_.LastWriteTime -gt $emptyStarted } | Sort-Object LastWriteTime | Select-Object -Last 1)
             if ($empty.Count -eq 0) { throw "GATE FAILED: no frame was written for the empty canvas" }
             Copy-Item $empty[0].FullName (Join-Path 'out' 'gate-baseline.png') -Force
-            Write-Host ("gate baseline: gate-baseline.png {0} bytes - the same build with nothing open" -f (Get-Item (Join-Path 'out' 'gate-baseline.png')).Length)
+            $emptyCounters = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'core-plan-counters.txt' |
+                               Where-Object { $_.LastWriteTime -gt $emptyStarted } | Sort-Object LastWriteTime | Select-Object -Last 1)
+            $emptyLine = 'none printed by the app'
+            if ($emptyCounters.Count -gt 0) {
+              Copy-Item $emptyCounters[0].FullName (Join-Path 'out' 'gate-baseline.counters') -Force
+              $emptyLine = (Get-Content (Join-Path 'out' 'gate-baseline.counters') -Raw).Trim()
+            }
+            Write-Host ("gate baseline: gate-baseline.png {0} bytes - the same build with nothing open, counters: {1}" -f (Get-Item (Join-Path 'out' 'gate-baseline.png')).Length, $emptyLine)
             $frames = @()
             foreach ($case in $drawn) {
               $leaf = Split-Path $case.file -Leaf
@@ -5188,6 +5195,18 @@ jobs:
               Copy-Item $shot[0].FullName (Join-Path 'out' $name) -Force
               $frames += (Join-Path 'out' $name)
               Write-Host ("gate frame: {0} {1} bytes" -f $name, (Get-Item (Join-Path 'out' $name)).Length)
+              # The counters the app printed for this same frame, from the same process. The gate
+              # refuses a frame without them instead of reading the picture as an empty drawing.
+              $caseCounters = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'core-plan-counters.txt' |
+                                Where-Object { $_.LastWriteTime -gt $started } | Sort-Object LastWriteTime | Select-Object -Last 1)
+              $counterPath = Join-Path 'out' (([System.IO.Path]::GetFileNameWithoutExtension($name)) + '.counters')
+              if ($caseCounters.Count -gt 0) {
+                Copy-Item $caseCounters[0].FullName $counterPath -Force
+                Write-Host ("gate counters: {0} {1}" -f $name, (Get-Content $counterPath -Raw).Trim())
+              } else {
+                Set-Content -Path $counterPath -Value '' -Encoding utf8
+                Write-Host ("gate counters: {0} none printed by the app" -f $name)
+              }
               "gate: $($case.acad_version) $leaf drawn and photographed, $name" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
             }
           }

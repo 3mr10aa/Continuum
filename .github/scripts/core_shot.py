@@ -248,9 +248,22 @@ def main() -> int:
     proc.terminate()
     log.close()
     print("pictures in:", outdir)
+
+    # The counters the page draws in its header, in the page's own words, straight from the app's
+    # stdout: gate counters: walls=N columns=N beams=N openings=N points=N. The gate does not read
+    # the glyphs off the picture (there is no OCR on this runner), so it reads the line the app
+    # printed for the same frame, from the same process. A frame without the line is a frame the
+    # gate refuses, and the sidecar below is how the frame check learns the difference between
+    # "the counters are zero" and "the app said nothing".
+    counters = ""
     with open(os.path.join(outdir, "app.log"), "r", encoding="utf-8", errors="replace") as handle:
         for line in handle:
             print("app:", line.rstrip())
+            if line.strip().startswith("gate counters:"):
+                counters = line.strip()
+    with open(os.path.join(outdir, f"core-{view}-counters.txt"), "w", encoding="utf-8") as handle:
+        handle.write(counters + "\n")
+    print("counters:", counters or "none printed by the app")
     return 0
 
 
