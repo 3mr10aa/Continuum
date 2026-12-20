@@ -128,7 +128,8 @@ def _dwg_to_dxf(file: Path) -> tuple[Path, Path]:
     opened is only ever read, and the caller removes the folder when the read is done, on
     every path including the failures.
     """
-    tool = os.environ.get("DWG2DXF") or shutil.which("dwg2dxf")
+    from .converters import converter_path
+    tool = converter_path("dwg2dxf", "DWG2DXF")
     if not tool:
         # One sentence for this failure, shared with the reader in drawing/dwg_route.py: the
         # file named, and the distinction between an empty drawing and a missing converter.

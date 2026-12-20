@@ -50,6 +50,13 @@ class Settings(BaseSettings):
     # than 4096 for room nothing needed. It is a setting, not a number in the source, because what
     # it costs is memory on the person's machine and that is theirs to spend.
     local_context: int = Field(default=4096, ge=0, le=32768)
+    # Where the DWG converter lives, for a process started without the environment variable that
+    # names it. The app's launcher starts the engine with an environment of its own, so a machine
+    # can have dwg2dxf installed and still hand the engine no way to find it - which is exactly
+    # what happened in the Windows run: the tool answered "dwg2dxf is not available" while the
+    # converter was on disk. Empty means "look at DWG2DXF and then PATH", as before.
+    dwg2dxf_path: str = ""
+    dwgread_path: str = ""
     local_gpu_layers: int = Field(default=0, ge=0, le=200)
     local_allow_download: bool = True
     # Nothing downloads until a tier is chosen. The person's own instruction, and the
