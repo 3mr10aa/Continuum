@@ -5539,6 +5539,21 @@ jobs:
               }
             }
           }
+          # The runtime's own counters, asked of the runtime: if the stream carried no usage
+          # block, this is where a prompt size still comes from, and if the server was started
+          # without --metrics it says so instead of printing nothing.
+          try {
+            $root = ($local.base_url -replace '/v1/?$', '')
+            $m = Invoke-WebRequest -Uri "$root/metrics" -UseBasicParsing -TimeoutSec 15
+            $lines = ($m.Content -split "`n") | Where-Object { $_ -match 'prompt_tokens|tokens_total|prompt_seconds|n_past' }
+            if ($lines) {
+              foreach ($line in ($lines | Select-Object -First 12)) { Write-Host ("llama-server counter: " + $line.Trim()) }
+            } else {
+              Write-Host "llama-server counter: /metrics answered 200 and named no prompt token counter"
+            }
+          } catch {
+            Write-Host ("llama-server counter: /metrics did not answer (" + $_.Exception.Message + "); the stream's usage block is the only token source on this run")
+          }
           Stop-Process -Id $engine.Id -Force -ErrorAction SilentlyContinue
           Get-Process llama-server -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           if ($chain -ne 0) { throw "TOOLCHOICE FAILED at the engine chain: the model chose the tool, and the engine route named above did not carry it." }

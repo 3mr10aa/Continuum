@@ -130,6 +130,33 @@ def reply_text(events):
     return "".join(pieces)
 
 
+def token_counts(events):
+    """The token counts the stream carries, with the event that carried them.
+
+    A prompt size is a number a person can check, so it belongs in the log rather than in a
+    sentence about the log. Only keys named exactly are read, and the event that carried each
+    one is kept: a count lifted out of a tool result would be a different number wearing the
+    same name, and the event name is how a reader tells them apart.
+    """
+    wanted = ("prompt_tokens", "completion_tokens", "total_tokens")
+    found = {}
+
+    def walk(node, event_name):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key in wanted and isinstance(value, (int, float)) and key not in found:
+                    found[key] = (int(value), event_name)
+                elif isinstance(value, (dict, list)):
+                    walk(value, event_name)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item, event_name)
+
+    for event in events:
+        walk(event, str(event.get("event")))
+    return found
+
+
 def refusal(events):
     for event in events:
         if event.get("event") == "error":
@@ -230,9 +257,15 @@ def run(session, drawing, model_base, model_name):
     # and a step that dies before printing them costs a whole run to learn nothing.
     text = reply_text(events)
     cut_short = [e for e in events if str(e.get("event")) == "reply_cut_short"]
+    counts = token_counts(events)
+    if "prompt_tokens" in counts:
+        prompt = f"{counts['prompt_tokens'][0]} (event {counts['prompt_tokens'][1]})"
+    else:
+        prompt = "absent (the stream carried no usage block)"
     print(f"  measure  tool_calls={len(calls)} "
           f"tools={[str(c.get('tool') or '') for c in calls]} "
           f"content_chars={len(text)} "
+          f"prompt_tokens={prompt} "
           f"reply_cut_short={'yes' if cut_short else 'no'} "
           f"events={sorted({str(e.get('event')) for e in events})}")
     print(f"  content  {text.strip()[:200]!r}")
