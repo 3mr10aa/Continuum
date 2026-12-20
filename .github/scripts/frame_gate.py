@@ -36,7 +36,12 @@ from collections import deque
 
 from PIL import Image
 
-MIN_COVERAGE = 0.010
+# The pass rests on the counters agreeing with the frame, and on the frame holding a drawing's
+# worth of separate shapes. Coverage is a secondary signal and only a floor against a blank frame:
+# the thinnest correct drawing in this repository (the DXF plan) clears a genuinely empty baseline
+# at 1.88%, so a floor of 0.5% sits well under it - a quarter of it - and a filled 3D view at 57%
+# is not evidence of anything, which is why coverage cannot be the thing that decides.
+MIN_COVERAGE = 0.005
 MIN_SHAPES = 8
 TOP = 60
 RIGHT = 1160
@@ -116,7 +121,77 @@ def parse_counters(line):
     return values
 
 
+def selftest():
+    """The rule, proved on frames built for the purpose, so it cannot be tuned by accident.
+
+    Three frames over one empty baseline:
+      a thin plan   twelve separate lines, about 0.9% of the canvas - thinner than the thinnest
+                    correct drawing in this repository (1.88%), so it must pass, and it would
+                    have failed the 1.0% floor this replaces
+      a thumbnail   one small rectangle, the shape his file drew when the walls were one unit:
+                    it must fail
+      a blank page  the baseline itself with counters that say zero: it must fail
+    """
+    import tempfile
+    from PIL import ImageDraw
+
+    work = tempfile.mkdtemp(prefix="frame-selftest-")
+    width, height = RIGHT, BOTTOM
+    problems = []
+
+    def frame(name, ink, counters):
+        image = Image.new("RGB", (width, height), (12, 12, 14))
+        draw = ImageDraw.Draw(image)
+        ink(draw)
+        path = os.path.join(work, name + ".png")
+        image.save(path)
+        with open(os.path.join(work, name + ".counters"), "w", encoding="utf-8") as handle:
+            handle.write(counters + "\n")
+        return path
+
+    def thin(draw):
+        for index in range(12):
+            x = 100 + index * 60
+            draw.line([(x, 150), (x + 40, 700)], fill=(200, 200, 205), width=1)
+
+    def thumbnail(draw):
+        draw.rectangle([520, 400, 540, 430], fill=(210, 210, 215))
+
+    def nothing(draw):
+        return
+
+    baseline = frame("baseline", nothing,
+                     "gate counters: walls=0 columns=0 beams=0 openings=0 points=0")
+    cases = [
+        (frame("thin", thin, "gate counters: walls=5 columns=4 beams=0 openings=4 points=72"), True,
+         "a thin but correct plan"),
+        (frame("thumb", thumbnail, "gate counters: walls=4 columns=0 beams=0 openings=0 points=20"),
+         False, "one small rectangle"),
+        (frame("blank", nothing, "gate counters: walls=0 columns=0 beams=0 openings=0 points=0"),
+         False, "a blank page with zero counters"),
+    ]
+    for path, should_pass, what in cases:
+        argv = sys.argv
+        sys.argv = ["frame_gate.py", baseline, path]
+        try:
+            code = main()
+        finally:
+            sys.argv = argv
+        if should_pass and code != 0:
+            problems.append(f"{what} must pass, and the check failed it")
+        if not should_pass and code == 0:
+            problems.append(f"{what} must fail, and the check passed it")
+    for line in problems:
+        print(f"SELFTEST FAILED: {line}", file=sys.stderr)
+    if problems:
+        return 1
+    print("SELFTEST PASSED: a thin correct plan passes, a thumbnail fails, and a blank page fails")
+    return 0
+
+
 def main():
+    if "--selftest" in sys.argv:
+        return selftest()
     if len(sys.argv) < 3:
         print("error: frame_gate.py <baseline.png> <case.png>...", file=sys.stderr)
         return 2

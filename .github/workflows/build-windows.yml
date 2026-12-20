@@ -5266,6 +5266,11 @@ jobs:
             Write-Host "GATE FAILED on the screen: frame shows no drawing (the page route drew nothing to photograph)"
             $gate = 1
           } elseif ($frames.Count -gt 0) {
+            # The rule itself is proved first, on frames built for it: a thin correct plan must
+            # pass, a single rectangle must fail, a blank page must fail. A check that can be
+            # tuned until a green run appears is not a check.
+            python .github/scripts/frame_gate.py --selftest
+            if ($LASTEXITCODE -ne 0) { throw "the frame check failed its own self-test, so no frame verdict it prints can be trusted" }
             python .github/scripts/frame_gate.py out/gate-baseline.png $frames
             if ($LASTEXITCODE -ne 0) { $gate = 1 }
           }

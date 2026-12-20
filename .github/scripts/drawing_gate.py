@@ -23,6 +23,7 @@ Every failure names the route, the version, the file and the source.
 """
 import argparse
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -262,50 +263,79 @@ def tool_route(payload, drawing, workdir):
 
 
 def selftest():
-    """The two cases that would have caught the wrong drew flag, run without an engine.
+    """The counting, proved on the manifests that would have caught each of its wrong versions.
 
-    A gate that fails a green page-only run is worse than a miscounted line, so the counting is
-    tested rather than reasoned about: two page cases that both drew must pass, and a page case
-    that drew nothing must fail.
+    A gate that fails a green run, or counts one case twice, is worse than a miscounted line: it
+    decides whether a build ships. So the cases run in process, with no engine:
+
+      two page cases that drew           -> passes, and says 2 of 2
+      one case on both routes, both drew -> passes, and says 1 of 1 (not 2 of 1)
+      two page cases, neither drew       -> fails
     """
+    import contextlib
     global page_route, tool_route, resolve
     problems = []
     work = tempfile.mkdtemp(prefix="gate-selftest-")
-    real_page, real_resolve = page_route, resolve
+    session_path = os.path.join(work, "session.json")
+    with open(session_path, "w", encoding="utf-8") as handle:
+        json.dump({"endpoint": "http://127.0.0.1:1", "token": "selftest"}, handle)
+    real_page, real_tool, real_resolve = page_route, tool_route, resolve
     resolve = lambda case, manifest, workdir, drawings_dir: (case["file"], "selftest")
 
-    def run(page_answer):
+    def run(cases, page_answer, tool_answer=None):
         global page_route, tool_route
         page_route = lambda session, drawing: page_answer(drawing)
-        tool_route = lambda payload, drawing, workdir: (None, "no tool route", None)
-        cases = [{"acad_version": "R14", "file": "a.dwg", "routes": ["page"]},
-                 {"acad_version": "2018", "file": "b.dwg", "routes": ["page"]}]
+        tool_route = (lambda payload, drawing, workdir: tool_answer(drawing)) if tool_answer \
+            else (lambda payload, drawing, workdir: (None, "no tool route", None))
         manifest_path = os.path.join(work, "manifest.json")
         with open(manifest_path, "w", encoding="utf-8") as handle:
             json.dump({"cases": cases}, handle)
-        session_path = os.path.join(work, "session.json")
-        with open(session_path, "w", encoding="utf-8") as handle:
-            json.dump({"endpoint": "http://127.0.0.1:1", "token": "selftest"}, handle)
         argv = sys.argv
         sys.argv = ["drawing_gate.py", "--manifest", manifest_path, "--session", session_path,
                     "--payload", "", "--work", work]
+        buffer = io.StringIO()
         try:
-            return main()
+            with contextlib.redirect_stdout(buffer):
+                code = main()
         finally:
             sys.argv = argv
+        return code, buffer.getvalue()
+
+    def drew(drawing):
+        return ("walls 4, columns 0", None, "walls 4, columns 0")
+
+    def empty(drawing):
+        return (None, "answered with a model and no shapes (walls 0)", None)
 
     try:
-        if run(lambda drawing: ("walls 4, columns 0", None, "walls 4, columns 0")) != 0:
+        code, out = run([{"acad_version": "R14", "file": "a.dwg", "routes": ["page"]},
+                         {"acad_version": "2018", "file": "b.dwg", "routes": ["page"]}], drew)
+        if code != 0:
             problems.append("a page-only manifest where every case drew must pass, and it failed")
-        if run(lambda drawing: (None, "answered with a model and no shapes (walls 0)", None)) == 0:
+        elif "2 of 2" not in out:
+            problems.append("two page cases that drew must count 2 of 2, and the line said: "
+                            + out.strip().splitlines()[-1][:200])
+
+        code, out = run([{"acad_version": "R14", "file": "both.dwg", "routes": ["page", "tool"]}],
+                        drew, drew)
+        if code != 0:
+            problems.append("a case proved on both routes must pass, and it failed")
+        elif "1 of 1" not in out:
+            problems.append("one case on two routes must count 1 of 1, and the line said: "
+                            + out.strip().splitlines()[-1][:200])
+
+        code, out = run([{"acad_version": "R14", "file": "a.dwg", "routes": ["page"]},
+                         {"acad_version": "2018", "file": "b.dwg", "routes": ["page"]}], empty)
+        if code == 0:
             problems.append("a page-only manifest where nothing drew must fail, and it passed")
     finally:
-        page_route, resolve = real_page, real_resolve
+        page_route, tool_route, resolve = real_page, real_tool, real_resolve
     for line in problems:
         print(f"SELFTEST FAILED: {line}", file=sys.stderr)
     if problems:
         return 1
-    print("SELFTEST PASSED: a green page-only run passes, and a page-only run that drew nothing fails")
+    print("SELFTEST PASSED: a green page-only run counts its cases, a case on both routes counts "
+          "once, and a run that drew nothing fails")
     return 0
 
 
@@ -347,6 +377,7 @@ def main():
         case_routes = [r.strip() for r in (case.get("routes") or routes) if str(r).strip()]
         if case.get("why"):
             print(f"     why: {case['why']}")
+        case_drew = False
         for route in case_routes:
             try:
                 if route == "page":
@@ -360,7 +391,9 @@ def main():
             except Failure as failure:
                 why, summary, _drew = str(failure), None, None
             if _drew:
-                drew.append(f"{version} {name}")
+                # A flag, not an entry: a case proved on two routes is one case, and appending
+                # inside this loop counted it twice - "10 of 9" on a manifest of nine.
+                case_drew = True
             if why:
                 line = f"{route} route, {version}, {name}, source {source}: {why}"
                 print(f"  {route:5s} FAIL  {why}")
@@ -369,6 +402,8 @@ def main():
             else:
                 print(f"  {route:5s} ok    {summary}")
                 row[route] = {"ok": True, "summary": summary}
+        if case_drew:
+            drew.append(f"{version} {name}")
         report.append(row)
     if args.report:
         with open(args.report, "w", encoding="utf-8") as handle:
