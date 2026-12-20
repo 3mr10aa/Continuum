@@ -122,8 +122,17 @@ def main():
         return 2
     baseline = canvas(sys.argv[1])
     baseline_counters = counters_for(sys.argv[1])
-    if baseline_counters:
-        print(f"  baseline counters: {baseline_counters}")
+    baseline_problem = ""
+    if not baseline_counters:
+        baseline_problem = "the baseline printed no counters"
+    else:
+        values = parse_counters(baseline_counters)
+        if values is None:
+            baseline_problem = f"the baseline counters line is incomplete: {baseline_counters}"
+        elif sum(values.values()) != 0:
+            baseline_problem = f"the baseline is not empty: {baseline_counters}"
+        else:
+            print(f"  baseline counters: {baseline_counters}")
     failed = []
     for path in sys.argv[2:]:
         mask, size = differing(baseline, canvas(path))
@@ -161,6 +170,13 @@ def main():
             failed.append(f"{path}: the frame shows {shapes} shapes and the counters say zero")
         if total > 0 and shapes < MIN_SHAPES:
             failed.append(f"{path}: the counters say {total} and the frame shows {shapes} shape(s)")
+    if baseline_problem:
+        # A baseline that draws something measures every frame against another drawing, and a
+        # frame can pass that comparison while showing nothing of its own. That is not a small
+        # risk: it happened on 20 December with the page's own demo on screen and zeros printed
+        # beside it. So the baseline's own counters have to say zero, and the run is red when
+        # they do not, whatever the frames say.
+        failed.insert(0, f"the baseline canvas is not empty ({baseline_problem})")
     if failed:
         for line in failed:
             print(f"GATE FAILED on the screen: {line}")
