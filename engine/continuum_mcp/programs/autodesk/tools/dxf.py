@@ -51,13 +51,14 @@ def unit_scale(pairs) -> dict:
         return {"insunits": insunits, "measurement": measurement, "declared": False,
                 "scale_to_mm": 1.0,
                 "rule": "the file declares no unit; $MEASUREMENT 1 (metric) so it is read as millimetres"}
-    if measurement == 0:
-        return {"insunits": insunits, "measurement": measurement, "declared": False,
-                "scale_to_mm": 25.4,
-                "rule": "the file declares no unit; $MEASUREMENT 0 (imperial) so it is read as inches"}
+    # $MEASUREMENT 0 is not a promise about the drawing: it is the default in a great many files,
+    # and turning it into a 25.4 multiplier would resize a drawing that is simply in millimetres
+    # into one that is wrong in a way that looks authoritative. Absent units stay undeclared, are
+    # read as millimetres, and say so; the per-element correction is where a mixed drawing is
+    # actually handled.
     return {"insunits": insunits, "measurement": measurement, "declared": False,
             "scale_to_mm": 1.0,
-            "rule": "the file declares no unit and no measurement system; it is read as millimetres"}
+            "rule": "the file declares no unit; it is read as millimetres, and this is a rule, not a measurement from the file"}
 
 
 def read_dxf(path: str) -> dict:
