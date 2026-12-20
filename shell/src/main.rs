@@ -6898,12 +6898,31 @@ impl App {
                 self.last_tick = Some(now);
                 self.frames += 1;
                 self.frame_ms += dt as f64;
-                if self.frames % 20 == 0 {
-                    eprintln!(
-                        "tick avg {:.2} ms over {} frames (target 16.7)",
-                        self.frame_ms / self.frames as f64,
-                        self.frames
+                if self.frames >= 20 {
+                    // A window of 20 frames, then the window starts again. The old line
+                    // divided by every frame since the application started, so after a
+                    // minute it reported the average of the whole session and could not
+                    // show a slow screen at all. It also went to stderr, which a windowed
+                    // build has nowhere to put: the same number now goes into the event
+                    // log, where the Log page and any measurement script can read it.
+                    let avg = self.frame_ms / self.frames as f64;
+                    let fps = if avg > 0.0 { 1000.0 / avg } else { 0.0 };
+                    event(
+                        "fps",
+                        serde_json::json!({
+                            "frames": self.frames,
+                            "avg_ms": (avg * 100.0).round() / 100.0,
+                            "fps": (fps * 10.0).round() / 10.0,
+                            "tab": self.tab,
+                            "target_ms": 16.7,
+                        }),
                     );
+                    eprintln!(
+                        "fps {:.1} (avg {:.2} ms over {} frames, target 16.7)",
+                        fps, avg, self.frames
+                    );
+                    self.frames = 0;
+                    self.frame_ms = 0.0;
                 }
                 let seg_target = if self.core_profile {
                     0.0

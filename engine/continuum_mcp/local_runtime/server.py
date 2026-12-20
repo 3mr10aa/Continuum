@@ -24,7 +24,8 @@ import time
 from pathlib import Path
 
 from .fetch import ArtefactError, download, extract
-from .manifest import (DEFAULT_MODEL, LLAMA_BUILD, LLAMA_RELEASE, MODELS,
+from .manifest import (DEFAULT_MODEL, LLAMA_BUILD, LLAMA_GPU_ASSETS, LLAMA_RELEASE, MODELS,
+                      backend_assets, platform_key,
                        asset_for_this_platform, model_rows, model_spec)
 
 LOCAL_PROVIDER_ID = "continuum-local"
@@ -128,6 +129,9 @@ class LocalRuntime:
         self.context = context or int(self.spec.get("context") or 2048)
         self.gpu_layers = gpu_layers
         self.allow_download = allow_download
+        # Which backend is tried first. Empty means the CPU build, which is what ships
+        # today; "vulkan" is only ever set from a measurement, never from a guess.
+        self.preferred_backend = (os.environ.get("CONTINUUM_LOCAL_BACKEND", "") or "").strip().lower()
         # True when a download was refused because the machine has no network: the screen says
         # that in his language instead of printing a transport exception.
         self._offline = False
@@ -293,6 +297,26 @@ class LocalRuntime:
             return str(found[0])
         shipped = self.payload_binary()
         return str(shipped) if shipped else ""
+
+    def _binary_for(self, backend: str) -> str:
+        """The llama-server of one backend, if that build is on this machine."""
+        if backend == "cpu":
+            return self.binary_path
+        asset = LLAMA_GPU_ASSETS.get(platform_key())
+        if not asset or asset.get("backend") != backend:
+            return ""
+        found = sorted((self.llama_dir / backend).rglob(asset["binary"]))
+        return str(found[0]) if found else ""
+
+    def _backend_note(self, text: str) -> None:
+        """One line in the server's own log saying which backend ran, or why one did not."""
+        try:
+            self.runtime_dir.mkdir(parents=True, exist_ok=True)
+            with open(self.log_path, "ab") as handle:
+                handle.write(f"=== backend {time.strftime('%Y-%m-%dT%H:%M:%S%z')} {text}\n".encode())
+        except OSError:
+            pass
+        self._record("local_runtime_backend", {"text": text})
 
     def _weights_ok(self) -> bool:
         """Size only on the fast path. The hash is checked once, when the file is written;
@@ -642,19 +666,42 @@ class LocalRuntime:
         reclaimed = self._reclaim()
         if reclaimed:
             return self.status()
-        binary, weights = self.binary_path, self.weights_path
+        weights = self.weights_path
+        tried: list[str] = []
+        for backend, _asset in backend_assets(self.preferred_backend):
+            binary = self._binary_for(backend)
+            if not binary:
+                tried.append(f"{backend}: its build is not on this machine")
+                self._backend_note(f"{backend} skipped: its build is not on this machine")
+                continue
+            if self._start_one(backend, binary, weights):
+                return self.status()
+            tried.append(f"{backend}: {self._error}")
+            self._backend_note(f"{backend} failed, trying the next backend: {self._error}")
+        with self._lock:
+            self._state = "failed"
+            self._error = ("no backend started the model: " + "; ".join(tried)) if tried else self._error
+        self._record("local_runtime_failed", {"stage": "start", "error": self._error, "tried": tried})
+        return self.status()
+
+    def _start_one(self, backend: str, binary: str, weights) -> bool:
+        """Start one backend and wait for it. True means it answered; False means try the next.
+
+        The wait is a deadline, not a hope: a card that hangs, a driver that loads the model
+        and never answers, and a missing DLL all end the same way - this backend is stopped,
+        the reason is written down, and the next one starts.
+        """
         for attempt in range(2):
             port = self._free_port()
             argv = server_argv(binary, weights, self.model_id, port, self.context,
                                self.threads, self.gpu_layers, self.spec.get("chat_template_kwargs"))
             self.runtime_dir.mkdir(parents=True, exist_ok=True)
             self._log_handle = open(self.log_path, "ab")
-            self._log_handle.write(f"\n=== {time.strftime('%Y-%m-%dT%H:%M:%S%z')} {' '.join(argv)}\n".encode())
+            self._log_handle.write(f"\n=== {time.strftime('%Y-%m-%dT%H:%M:%S%z')} [{backend}] {' '.join(argv)}\n".encode())
             self._log_handle.flush()
             popen_kwargs = {"cwd": str(Path(binary).parent), "stdout": self._log_handle,
                             "stderr": subprocess.STDOUT, "stdin": subprocess.DEVNULL}
             if os.name == "nt":
-                # No console window may flash over the app when the model starts.
                 popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
             self._state = "starting"
             self._proc = subprocess.Popen(argv, **popen_kwargs)
@@ -668,24 +715,23 @@ class LocalRuntime:
                     self._state = "ready"
                     self._error = ""
                     self._note = (f"{self.spec['display']} answering on 127.0.0.1:{port}, "
-                                  f"{self.threads} thread(s), context {self.context}")
+                                  f"{self.threads} thread(s), context {self.context}, {backend} backend")
                     self.touch()
                     self._write_state()
                     self._record("local_runtime_started", {"model": self.model_id, "port": port,
                                                            "threads": self.threads,
-                                                           "context": self.context})
+                                                           "context": self.context, "backend": backend})
+                    self._backend_note(f"{backend} answered /health and is serving: {binary}")
                     self._start_watchdog()
-                    return self.status()
+                    return True
                 time.sleep(0.2)
             tail = self._tail()
             self._stop_child()
-            self._state = "failed"
             self._error = (f"llama-server did not answer within {int(self.start_timeout)}s "
-                           f"(attempt {attempt + 1}). Last line: {tail}")
-            self._record("local_runtime_failed", {"stage": "start", "error": self._error})
+                           f"on the {backend} backend (attempt {attempt + 1}). Last line: {tail}")
             if "address already in use" not in tail.lower():
                 break
-        return self.status()
+        return False
 
     def _write_state(self) -> None:
         try:

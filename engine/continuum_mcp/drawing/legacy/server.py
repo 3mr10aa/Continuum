@@ -819,7 +819,9 @@ def tool_drawing_export(arguments):
     return {"status": "refused", "code": "EXPORT_NEEDS_AUTOCAD",
             "message": "The exporter is an AutoCAD add-in and needs accoreconsole or AutoCAD. "
                        "This server will not fake a dump, and it wrote nothing: no directory and "
-                       "no file.",
+                       "no file. A 2D drawing without AutoCAD is still available two other ways: "
+                       "unified_export writes model.svg and model.dxf from the model, and "
+                       "LibreDWG's dwg2SVG draws a DWG directly (local_runtime.libredwg.svg_of).",
             "exporter": ARGS.exporter, "out_dir": out}
 
 

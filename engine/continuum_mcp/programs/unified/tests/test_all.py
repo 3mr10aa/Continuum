@@ -292,7 +292,9 @@ class Sample(unittest.TestCase):
         result = export_all(document, out)
         self.assertEqual(set(result["files"]), {
             "project-model.json", "report.json", "report.md", "model.ifc", "model.obj", "viewer.html",
-            "issues.bcfzip", "model.dxf", "model.glb", "model.dxf.manifest.json", "model.glb.manifest.json"})
+            "issues.bcfzip", "model.dxf", "model.glb", "model.dxf.manifest.json", "model.glb.manifest.json",
+            # added on purpose: the 2D sheet that needs no AutoCAD (export_svg.py)
+            "model.svg", "model.svg.manifest.json"})
 
 
 class Reader(unittest.TestCase):

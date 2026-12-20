@@ -1,0 +1,44 @@
+{
+  "_comment": [
+    "The programs a person can add to the one tool surface, as data and not as code.",
+    "`unified.apps_list`, `unified.apps_tools` and `unified.apps_call` read this file; the",
+    "engine is pointed at it with UNIFIED_APPS (see continuum_mcp/programs/unified/server.py).",
+    "Nothing here is enabled by default: an app is only reachable when the person turns it on",
+    "and names the tools it may call, or lets the server's own read-only hints decide.",
+    "Every entry is a free, open-source server; the licence is named on each one."
+  ],
+  "apps": {
+    "ifc": {
+      "enabled": false,
+      "description": "IfcMCP, the IFC server that ships with IfcOpenShell (LGPL-3.0): load an IFC in memory, walk its tree, select by class, edit and save.",
+      "command": ["ifcmcp"],
+      "env": {},
+      "cwd": "",
+      "timeout": 120,
+      "trust_read_only_hints": true,
+      "allow_tools": [
+        "ifc_load",
+        "ifc_summary",
+        "ifc_tree",
+        "ifc_info",
+        "ifc_select",
+        "ifc_relations",
+        "ifc_quantities"
+      ],
+      "status": "read-only tools allowed by name; the edit and save tools are deliberately absent"
+    },
+    "markitdown": {
+      "enabled": false,
+      "description": "MarkItDown (MIT): a PDF, DOCX or XLSX turned into Markdown for the knowledge hub. Alpha package, so it stays off until it is measured.",
+      "command": ["markitdown-mcp"],
+      "env": {},
+      "cwd": "",
+      "timeout": 120,
+      "trust_read_only_hints": true,
+      "allow_tools": [
+        "convert_to_markdown"
+      ],
+      "status": "off by default: 0.0.1a9 is an alpha"
+    }
+  }
+}
