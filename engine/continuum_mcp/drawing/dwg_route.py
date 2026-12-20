@@ -23,6 +23,7 @@ Public API (this is the contract; everything else here is internal):
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -145,6 +146,38 @@ def _num(v):
         return None
 
 
+def _to_reader_shape(e: dict) -> dict:
+    """One entity of this walker, in the shape the reader's own block code takes.
+
+    An adapter, not a second explosion: the transform arithmetic lives in one place, and this
+    only renames the fields this walker records (points, insert_at, xscale) to the names the
+    reader uses.
+    """
+    out = {"type": e["type"], "layer": e.get("layer") or "0", "pts": list(e.get("points") or [])}
+    if e.get("insert_at"):
+        out["pts"] = [e["insert_at"]]
+    if e.get("name"):
+        out["name"] = e["name"]
+    if e.get("xscale") is not None:
+        out["scale"] = e["xscale"]
+    if e.get("yscale") is not None:
+        out["yscale"] = e["yscale"]
+    if e.get("rotation") is not None:
+        out["rotation"] = e["rotation"]
+    if e.get("radius") is not None:
+        out["radius"] = e["radius"]
+    return out
+
+
+def _from_reader_shape(e: dict) -> dict:
+    """Back again, so this route keeps the field names its callers already read."""
+    out = {"type": e["type"], "layer": e.get("layer") or "0", "points": list(e.get("pts") or [])}
+    for key in ("name", "radius", "text", "from_block"):
+        if e.get(key) is not None:
+            out[key] = e[key]
+    return out
+
+
 def dxf_geometry(dxf_path: str) -> dict:
     """Every entity in model and paper space, with the coordinates it draws at.
 
@@ -203,6 +236,11 @@ def dxf_geometry(dxf_path: str) -> dict:
                 g["radius"] = _num(val)
             elif code == "50":
                 g["start_angle"] = _num(val)
+                if cur == "INSERT":
+                    # On a placement, code 50 is its rotation in degrees. It was being read as
+                    # an arc's start angle and then never used, so a turned block was placed
+                    # straight - a second reason a real drawing came back as one rectangle.
+                    g["rotation"] = math.radians(_num(val) or 0.0)
             elif code == "51":
                 g["end_angle"] = _num(val)
             elif code == "70":
@@ -250,6 +288,16 @@ def dxf_geometry(dxf_path: str) -> dict:
         i += 2
     flush()
 
+    # The block definitions this file carries, read and placed by the reader's own code: one
+    # implementation for the page and for this tool, because two readers of one file are two
+    # numbers for one file, and the person sees the contradiction. `dxf_geometry` used to count
+    # the definitions and hand on the bare INSERTs, so everything a placement brings in was
+    # missing from what the tool called geometry.
+    from ..programs.autodesk.tools.dxf import _pairs, explode_inserts, read_blocks
+    blocks = read_blocks(list(_pairs(open(dxf_path, "r", encoding="latin-1", errors="replace").read())))
+    if blocks:
+        entities, _stats = explode_inserts([_to_reader_shape(e) for e in entities], blocks)
+        entities = [_from_reader_shape(e) for e in entities]
     drawable = [e for e in entities if e["type"] in DRAWABLE and (e.get("points") or e.get("insert_at"))]
     return {"entities": entities, "drawable": drawable,
             "elements": len(entities), "geometry_count": len(drawable),
