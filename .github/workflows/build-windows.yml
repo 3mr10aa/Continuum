@@ -1811,12 +1811,16 @@ jobs:
           if ($code -ne 0) { throw "the About frame was not produced, or a region that must carry ink did not (exit $code)" }
           if ($shots.Count -eq 0) { throw 'no About picture was written' }
 
-      - name: The chat transcript, photographed with no mouse
+      - name: The chat transcript on Windows, day and night, photographed with no mouse
         # The chat draws what a person attached: a real file name under a real thumbnail, and the
-        # words beside it. This frame is the only proof of that on the shipped fonts, so it runs
-        # in the same workflow as the other frames rather than in a second mechanism.
-        # Evidence, not the deliverable: a picture that cannot be taken must not cost the
-        # build, so this step cannot fail the run. Its own failure is still in the log.
+        # words beside it. A picture of it taken on Linux says nothing about Windows: there the
+        # app has no bundled font, so the same build can draw a full layout and not one letter -
+        # which is what a frame from a Linux build showed on 20 December. This photographs the
+        # build this job ships, on Windows, in both palettes.
+        #
+        # Evidence, not the deliverable: a picture that cannot be taken must not cost the build,
+        # so this step cannot fail the run. And an empty screen is the finding, not the fault:
+        # the picture is kept, the run goes on, and the line under it says so.
         continue-on-error: true
         if: ${{ inputs.frame }}
         run: |
@@ -1835,16 +1839,34 @@ jobs:
           $env:PYTHONUTF8 = '1'
           $env:PYTHONIOENCODING = 'utf-8'
           $started = Get-Date
-          python .github/scripts/chat_shot.py $exe
-          if ($LASTEXITCODE -ne 0) { throw "the chat frame was not produced (exit $LASTEXITCODE)" }
-          $shots = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'chat-*.png' | Where-Object { $_.LastWriteTime -gt $started.AddMinutes(-2) } | Sort-Object LastWriteTime)
-          if ($shots.Count -eq 0) { throw 'no chat picture was written' }
-          foreach ($s in $shots) {
-            if ($s.Length -lt 20000) { throw ("{0} is only {1} bytes, which is a blank or near-blank frame rather than a screen" -f $s.Name, $s.Length) }
-            Copy-Item $s.FullName (Join-Path 'out' $s.Name) -Force
-            Write-Host ("shot: {0} {1} bytes" -f $s.Name, $s.Length)
-            "shot: $($s.Name) $($s.Length) bytes" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          $runId = if ($env:GITHUB_RUN_ID) { $env:GITHUB_RUN_ID } else { 'not-a-ci-run' }
+          $job = if ($env:GITHUB_JOB) { $env:GITHUB_JOB } else { 'not-a-ci-run' }
+          Write-Host ("photographing {0}, sha256 {1}, run {2}, job {3}" -f $exe, $hash, $runId, $job)
+          foreach ($theme in @('day', 'night')) {
+            $env:CHAT_SHOT_THEME = $theme
+            python .github/scripts/chat_shot.py $exe
+            if ($LASTEXITCODE -ne 0) { throw "the $theme chat frame was not produced (exit $LASTEXITCODE)" }
           }
+          Remove-Item Env:CHAT_SHOT_THEME -ErrorAction SilentlyContinue
+          $shots = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'chat-*.png' | Where-Object { $_.LastWriteTime -gt $started.AddMinutes(-2) } | Sort-Object Name)
+          if ($shots.Count -eq 0) { throw 'no chat picture was written' }
+          $blank = 0
+          foreach ($s in $shots) {
+            Copy-Item $s.FullName (Join-Path 'out' $s.Name) -Force
+            # What is under every picture, because a picture with no provenance is not evidence:
+            # the binary it came from, the run that took it, and which build it is.
+            Write-Host ("shot: {0} {1} bytes" -f $s.Name, $s.Length)
+            Write-Host ("  exe: {0}" -f $exe)
+            Write-Host ("  exe sha256: {0}" -f $hash)
+            Write-Host ("  run: {0}  job: {1}" -f $runId, $job)
+            Write-Host ("  this is the shipping build (cargo --release), photographed on Windows")
+            $verdict = if ($s.Length -lt 20000) { "EMPTY OR NEAR-BLANK: $($s.Length) bytes" } else { 'drawn' }
+            if ($s.Length -lt 20000) { $blank++ }
+            Write-Host ("  screen: {0}" -f $verdict)
+            "shot: $($s.Name) $($s.Length) bytes, exe sha256 $hash, run $runId job $job, the shipping build photographed on Windows, screen: $verdict" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
+          "chat on Windows: {0} picture(s) kept, {1} of them empty or near-blank (an empty screen is a result, not a failure of this step)" -f $shots.Count, $blank | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: The update prompt, over a real waiting state file, with no mouse
         # Amr's order at 09:11 on 19 December: downloading on its own is fine, installing is his

@@ -247,10 +247,31 @@ def main() -> int:
         print(f"error: {error}", file=sys.stderr)
         return 2
 
+    # Day or night. The app's own default is the dark palette; PROTO_LIGHT is the one switch
+    # the pages read, and it exists only in a build that carries the frame hooks - which is the
+    # build this job ships, because the checks need those hooks too.
+    theme = (os.environ.get("CHAT_SHOT_THEME") or "night").strip().lower()
+    if theme not in ("day", "night"):
+        print(f"error: CHAT_SHOT_THEME is {theme!r}, and it is 'day' or 'night'", file=sys.stderr)
+        return 2
+
     env = dict(os.environ)
     env["PROTO_SCREEN"] = "0"
     env["PROTO_OPAQUE"] = "1"
     env["PROTO_CHAT_FIXTURE"] = fixture
+    if theme == "day":
+        env["PROTO_LIGHT"] = "1"
+    else:
+        env.pop("PROTO_LIGHT", None)
+
+    # What a picture has to carry to be evidence rather than a picture: the binary it came
+    # from, and the run that took it.
+    import hashlib
+    digest = hashlib.sha256(open(exe, "rb").read()).hexdigest()
+    run = os.environ.get("GITHUB_RUN_ID", "not-a-ci-run")
+    job = os.environ.get("GITHUB_JOB", "not-a-ci-run")
+    workflow = os.environ.get("GITHUB_WORKFLOW", "not-a-ci-run")
+    print(f"provenance: exe={exe} sha256={digest} theme={theme} run={run} job={job} workflow={workflow}")
 
     log = open(os.path.join(outdir, "app.log"), "wb")
     proc = subprocess.Popen([exe], env=env, stdout=log, stderr=log)
@@ -271,11 +292,24 @@ def main() -> int:
             raise Failure(f"the window is {w}x{h}, smaller than the {MIN_WIDTH}x{MIN_HEIGHT} "
                           "this frame needs; set the display resolution before running it")
         window = print_window(hwnd, w, h)
-        if not drew_something(window):
-            raise Failure(f"the window drew nothing: {w}x{h} came back as "
-                          f"{len(window.getcolors(maxcolors=64) or [])} colour(s)")
-        window.save(os.path.join(outdir, "chat-window.png"))
-        ImageGrab.grab().save(os.path.join(outdir, "chat-desktop.png"))
+        blank = not drew_something(window)
+        if blank:
+            # The screen is the finding, not the fault. A window that never painted on Windows
+            # is exactly what this photograph exists to show, so the picture is kept and the
+            # step goes on: a run that stops here would hide the result it was taken for.
+            print(f"EMPTY SCREEN on Windows: {w}x{h} came back as "
+                  f"{len(window.getcolors(maxcolors=64) or [])} colour(s); the picture is kept "
+                  "and this step does not fail on it")
+        window_path = os.path.join(outdir, f"chat-window-{theme}.png")
+        desktop_path = os.path.join(outdir, f"chat-desktop-{theme}.png")
+        window.save(window_path)
+        ImageGrab.grab().save(desktop_path)
+        for path in (window_path, desktop_path):
+            size = os.path.getsize(path)
+            print(f"picture: {path} theme={theme} bytes={size} exe_sha256={digest} run={run} job={job}")
+            print(f"picture {os.path.basename(path)}: the shipping build photographed on "
+                  f"Windows, theme {theme}"
+                  + (", and the screen is empty" if blank else ""))
     except Failure as error:
         proc.terminate()
         log.close()
