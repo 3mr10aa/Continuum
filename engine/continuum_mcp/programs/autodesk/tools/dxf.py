@@ -71,7 +71,173 @@ def read_dxf(path: str) -> dict:
         e["pts"] = [[round(p[0] * s, 4), round(p[1] * s, 4)] for p in e["pts"]]
         if "radius" in e:
             e["radius"] *= s
-    return {"insunits": insunits, "scale_to_mm": s, "entities": out}
+    blocks = read_blocks(pairs)
+    for block in blocks.values():
+        for e in block["entities"]:
+            if e.get("pts"):
+                e["pts"] = [[round(p[0] * s, 4), round(p[1] * s, 4)] for p in e["pts"]]
+    out, block_stats = explode_inserts(out, blocks)
+    return {"insunits": insunits, "scale_to_mm": s, "entities": out,
+            "blocks": blocks, "block_stats": block_stats}
+
+
+BLOCK_ENTITIES = ("LINE", "LWPOLYLINE", "POLYLINE", "INSERT", "CIRCLE", "ARC", "TEXT", "MTEXT",
+                  "SOLID", "POINT")
+
+
+def _finish_entity(e: dict) -> dict:
+    """The same tidying for an entity wherever it was written: a line's second point, a trailing
+    x with no y, the scratch keys the parser uses. Block entities used to skip this, so a wall
+    inside a block came out with one point and no end and recognised as nothing."""
+    if "_vertex" in e:
+        return e
+    e.pop("_x", None)
+    e.pop("_y2", None)
+    if e["type"] == "LINE" and len(e.get("pts") or []) == 1 and "_end" in e:
+        e["pts"].append(e.pop("_end"))
+    e.pop("_end", None)
+    return e
+
+
+def read_blocks(pairs) -> dict:
+    """The BLOCKS section: every definition, with its base point and the entities it holds.
+
+    A drawing keeps most of its geometry in here and places it with an INSERT. The reader below
+    used to walk the ENTITIES section and stop, so a wall drawn inside a block did not exist as
+    far as the model was concerned: on a real drawing 857 of 1,081 shapes sat in blocks and the
+    page drew a rectangle. This is the half that was missing, parsed by the same `_apply` the
+    model space uses so an entity reads the same wherever it is written.
+    """
+    blocks: dict[str, dict] = {}
+    section = None
+    cur_block = None
+    cur = None
+    poly = None
+    i = 0
+    while i < len(pairs):
+        c, v = pairs[i]
+        if c == "0" and v == "SECTION":
+            section = pairs[i + 1][1].strip() if i + 1 < len(pairs) else None
+            i += 2
+            continue
+        if c == "0" and v == "ENDSEC":
+            section = None
+        if section != "BLOCKS":
+            i += 1
+            continue
+        if c == "0":
+            if cur is not None:
+                cur_block["entities"].append(cur)
+                cur = None
+            if v == "BLOCK":
+                cur_block = {"name": "", "base": [0.0, 0.0], "entities": []}
+            elif v == "ENDBLK":
+                if cur_block is not None and cur_block.get("name"):
+                    blocks[cur_block["name"]] = cur_block
+                cur_block = None
+            elif cur_block is not None:
+                if v == "VERTEX" and poly is not None:
+                    cur = {"_vertex": poly}
+                elif v == "SEQEND" and poly is not None:
+                    cur_block["entities"].append(poly)
+                    poly = None
+                elif v in BLOCK_ENTITIES:
+                    cur = {"type": "TEXT" if v == "MTEXT" else v, "layer": "0", "pts": [], "_x": None}
+                    if v in ("LWPOLYLINE", "POLYLINE"):
+                        cur["closed"] = False
+                    if v == "POLYLINE":
+                        poly = cur
+                        cur = None
+            i += 1
+            continue
+        if cur_block is not None:
+            if c == "2" and not cur_block["name"] and cur is None:
+                cur_block["name"] = v.strip()
+            elif c in ("10", "20") and cur is None and poly is None:
+                # The block's own base point, written before any entity.
+                if c == "10":
+                    cur_block["base"][0] = float(v)
+                else:
+                    cur_block["base"][1] = float(v)
+            else:
+                tgt = cur if cur is not None else (poly if poly is not None and c in ("8", "70") else None)
+                if tgt is not None:
+                    _apply(tgt, c, v)
+        i += 1
+    if cur is not None and cur_block is not None:
+        cur_block["entities"].append(cur)
+    for block in blocks.values():
+        block["entities"] = [_finish_entity(e) for e in block["entities"]
+                             if "_vertex" not in e and e.get("pts")]
+    return blocks
+
+
+def _placed(point, base, sx, sy, rot, at):
+    """One point of a block, in the drawing: scaled about the base, turned, then placed."""
+    x = (point[0] - base[0]) * sx
+    y = (point[1] - base[1]) * sy
+    c, s = math.cos(rot), math.sin(rot)
+    return [round(at[0] + x * c - y * s, 6), round(at[1] + x * s + y * c, 6)]
+
+
+MAX_BLOCK_DEPTH = 8
+
+
+def explode_inserts(entities, blocks, *, depth=0, stack=()):
+    """Every INSERT replaced by the geometry it places, in place, with its transform applied.
+
+    The one implementation: the page's read (`read_dxf`) and the drawing tool's read
+    (`dxf_geometry`) both call this, so a block is expanded by the same arithmetic in both and
+    a fix here is a fix in both. A block that is missing, or a block that places itself, keeps
+    its INSERT and is counted as such rather than silently vanishing.
+
+    The INSERT itself stays in the output: the recogniser reads a door or a window from the
+    placement's own name and point, and dropping it would trade one lost reading for another.
+    """
+    out: list[dict] = []
+    stats = {"inserts": 0, "expanded": 0, "missing": 0, "too_deep": 0, "geometry": 0}
+    for e in entities:
+        if e.get("type") != "INSERT":
+            out.append(e)
+            continue
+        stats["inserts"] += 1
+        name = str(e.get("name") or "")
+        block = blocks.get(name)
+        if block is None:
+            stats["missing"] += 1
+            out.append(e)
+            continue
+        if name in stack or depth >= MAX_BLOCK_DEPTH:
+            stats["too_deep"] += 1
+            out.append(e)
+            continue
+        at = (e.get("pts") or [[0.0, 0.0]])[0]
+        sx = float(e.get("scale") or 1.0)
+        sy = float(e.get("yscale") or e.get("scale") or 1.0)
+        rot = float(e.get("rotation") or 0.0)
+        base = block.get("base") or [0.0, 0.0]
+        layer = e.get("layer") or "0"
+        inner, sub = explode_inserts(block.get("entities") or [], blocks,
+                                     depth=depth + 1, stack=stack + (name,))
+        for key in ("inserts", "expanded", "missing", "too_deep", "geometry"):
+            stats[key] += sub[key]
+        # The placement stays: a door or a window is read from the INSERT's own name and
+        # point, so the block's linework is added beside it rather than instead of it.
+        out.append(e)
+        for child in inner:
+            placed = dict(child)
+            placed["pts"] = [_placed(p, base, sx, sy, rot, at) for p in (child.get("pts") or [])]
+            if "radius" in child:
+                placed["radius"] = float(child["radius"]) * abs(sx)
+            # A layer 0 inside a block is drawn on the layer of the placement, as AutoCAD does.
+            if str(child.get("layer") or "0") == "0":
+                placed["layer"] = layer
+            if placed["pts"]:
+                placed["from_block"] = name
+                out.append(placed)
+                stats["geometry"] += 1
+        stats["expanded"] += 1
+    return out, stats
 
 
 def _apply(e, c, v):
@@ -96,6 +262,8 @@ def _apply(e, c, v):
         e["radius"] = float(v)
     elif c == "41" and e["type"] == "INSERT":
         e["scale"] = float(v)
+    elif c == "42" and e["type"] == "INSERT":
+        e["yscale"] = float(v)
     elif c == "50" and e["type"] == "INSERT":
         e["rotation"] = math.radians(float(v))
     elif c == "10":
