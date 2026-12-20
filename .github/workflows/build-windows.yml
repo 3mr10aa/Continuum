@@ -5376,8 +5376,17 @@ jobs:
             -RedirectStandardError (Join-Path $env:RUNNER_TEMP 'attach-stub.err')
           $modelBase = "http://127.0.0.1:$port/v1"
           $deadline = (Get-Date).AddSeconds(60)
+          $stubUp = $false
           while ((Get-Date) -lt $deadline) {
-            try { $null = Invoke-WebRequest -Uri "http://127.0.0.1:$port/v1/models" -UseBasicParsing -TimeoutSec 3; break } catch { Start-Sleep -Seconds 1 }
+            try { $null = Invoke-WebRequest -Uri "http://127.0.0.1:$port/v1/models" -UseBasicParsing -TimeoutSec 3; $stubUp = $true; break } catch { Start-Sleep -Seconds 1 }
+          }
+          if (-not $stubUp) {
+            # Without this the engine quietly went out to the keyless chain, and the proof read
+            # the absence of a model as the absence of a drawing line. A stub that never started
+            # is the first thing to rule out, not the last.
+            Write-Host '--- stub stderr ---'
+            Get-Content (Join-Path $env:RUNNER_TEMP 'attach-stub.err') -ErrorAction SilentlyContinue | Write-Host
+            throw 'ATTACHMENT FAILED at the stub link: the echo stub never answered on its port, so the engine had no model at the address it was given'
           }
 
           $session = Join-Path $data 'session.json'

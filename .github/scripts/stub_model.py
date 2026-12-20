@@ -148,6 +148,11 @@ def main():
     parser.add_argument("--port", type=int, default=8791)
     parser.add_argument("--tool", default="dwg.inspect")
     parser.add_argument("--arguments", default="", help="JSON object for the tool call")
+    # Echo mode has to be declared here, or argparse refuses the argument before the handler
+    # ever sees it: the first run of the attachment proof died with "unrecognized arguments:
+    # --echo" and the engine, with no model at the address it was given, went out to the
+    # keyless chain instead.
+    parser.add_argument("--echo", action="store_true", help="answer with the text the model was given")
     args = parser.parse_args()
     CALL["name"] = args.tool
     if args.arguments.strip():
