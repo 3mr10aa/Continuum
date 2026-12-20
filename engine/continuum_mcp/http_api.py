@@ -1144,6 +1144,11 @@ class ApiServer:
                     provider = rest[1]
                     if provider not in app.by_id:
                         return self._fail(404, "no_provider", f"No provider {provider}.")
+                    # Ungated on purpose, by Amr's decision that what he presses runs by default
+                    # (todo-01M9ZR23VXGDGC6CRBJ0BNY3P0): this is the refresh he presses on the
+                    # Settings page, about his own key, and refusing it until the automation
+                    # setting is on would take a page away from him. The gated path is an
+                    # ordinary run, which spends on its own without him pressing anything.
                     return self._send(200, app.provider_models(provider))
                 if rest == ["local"]:
                     runtime = app.local_runtime
@@ -1585,6 +1590,8 @@ class ApiServer:
                                     "Answer with the English sentence only, no quotes, no notes."},
                         {"role": "user", "content": text},
                     ]
+                    # Ungated, and no key of his is spent: the chain is the keyless providers
+                    # (todo-01M9ZR23VXGDGC6CRBJ0BNY3P0). It runs because he sent an image prompt.
                     for spec in keyless.CHAIN:
                         try:
                             out = app.model_caller.call(provider=spec.get("id", ""),
