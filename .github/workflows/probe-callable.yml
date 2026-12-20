@@ -1,0 +1,14 @@
+name: probe-callable
+# Temporary: a callable workflow with nothing in it, to separate "this repository's workflow
+# cannot be called from the private one" from "this particular workflow cannot".
+on:
+  workflow_call:
+    inputs:
+      note:
+        type: string
+        default: none
+jobs:
+  echo:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "called with note=${{ inputs.note }}"
