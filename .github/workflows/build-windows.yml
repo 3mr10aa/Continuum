@@ -4426,6 +4426,45 @@ jobs:
           path: C:\qwen
           key: qwen3-1.7b-q4-k-m-b139949c
 
+      - name: The network is taken away from the two programs that answer
+        # The step after this one proves the local model answers with downloads off. Downloads
+        # off is not the same claim as "this machine had no network", and the difference is the
+        # one Amr lives with: his laptop is offline. So the two programs that do the answering
+        # are blocked from reaching anything outside this machine - and only those two, by
+        # program, not a general rule - and a control run of the same interpreter has to fail
+        # to connect before the next step is allowed to claim anything.
+        #
+        # Loopback is not filtered by Windows Firewall, so the engine and its server still talk
+        # over 127.0.0.1. If that turns out to be wrong on this runner, the next step goes red
+        # in seconds and that is a fact about the runner, not about the engine.
+        if: ${{ always() && inputs.chain }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
+          $py = Join-Path $dir 'py\python.exe'
+          $llama = Join-Path $dir 'llama\b13269\llama-server.exe'
+          foreach ($f in @($py, $llama)) { if (-not (Test-Path $f)) { throw "no $f to block, so the offline proof cannot be set up" } }
+
+          # Before: the same interpreter does reach out, so a failure below is the rule and not
+          # a network that was down anyway.
+          $probe = 'import socket; socket.create_connection(("1.1.1.1", 443), 5); print("reached")'
+          $before = & $py -c $probe 2>&1 | Out-String
+          Write-Host ("before the rule, the install's python says: {0}" -f ($before.Trim() -replace "`n", " | "))
+          if ($LASTEXITCODE -ne 0) { throw 'the install interpreter cannot reach the network even before the rule, so this run cannot tell a block from an outage' }
+
+          # After: blocked by program. Nothing else on this machine is touched.
+          New-NetFirewallRule -DisplayName 'continuum-offline-python' -Direction Outbound -Action Block -Program $py -Profile Any | Out-Null
+          New-NetFirewallRule -DisplayName 'continuum-offline-llama' -Direction Outbound -Action Block -Program $llama -Profile Any | Out-Null
+          foreach ($name in @('continuum-offline-python', 'continuum-offline-llama')) {
+            $rule = Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue
+            if (-not $rule -or $rule.Enabled -ne 'True') { throw "the rule $name is not in force" }
+            Write-Host ("rule in force: {0} -> {1}, enabled {2}" -f $name, $rule.Action, $rule.Enabled)
+          }
+          $after = & $py -c $probe 2>&1 | Out-String
+          Write-Host ("after the rule, the same interpreter says: {0}" -f ($after.Trim() -replace "`n", " | "))
+          if ($LASTEXITCODE -eq 0) { throw 'the block did not take: the install interpreter still reached 1.1.1.1:443, so the next step would prove nothing about being offline' }
+          "the network was taken away from {0} and {1} by program, and the same interpreter that reached 1.1.1.1:443 before cannot reach it now" -f $py, $llama | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
       - name: The upgraded install's own runtime answers the local model, with downloads off
         # Amr's second defect: after an install the engine asked to download the runtime again.
         # This is that machine after an upgrade - downloads off, the folder the engine would look
@@ -4513,6 +4552,29 @@ jobs:
           Stop-Process -Id $engine.Id -Force -ErrorAction SilentlyContinue
           Get-Process llama-server -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           "upgrade: the local model answered from the upgraded install's own llama-server, with downloads off and nothing fetched - provider $($done.provider), $($text.Length) characters" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: The network is given back
+        # Always runs, including when the step between these two failed: the rules are removed
+        # and the removal is read back. A rule left behind would make every later step on this
+        # runner lie about what it measured.
+        if: ${{ always() && inputs.chain }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($name in @('continuum-offline-python', 'continuum-offline-llama')) {
+            $rule = Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue
+            if ($rule) { Remove-NetFirewallRule -DisplayName $name; Write-Host "removed $name" } else { Write-Host "no $name to remove" }
+          }
+          $left = @(Get-NetFirewallRule -DisplayName 'continuum-offline-*' -ErrorAction SilentlyContinue)
+          Write-Host ("rules still matching continuum-offline-*: {0}" -f $left.Count)
+          if ($left.Count -gt 0) { throw "the offline rules are still on this runner: $(($left | ForEach-Object { $_.DisplayName }) -join ', ')" }
+          $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
+          $py = Join-Path $dir 'py\python.exe'
+          if (-not (Test-Path $py)) { Write-Host 'no installed interpreter on this runner, so there is no network claim to re-check'; exit 0 }
+          $probe = 'import socket; socket.create_connection(("1.1.1.1", 443), 5); print("reached")'
+          $back = & $py -c $probe 2>&1 | Out-String
+          Write-Host ("after the removal, the install's python says: {0}" -f ($back.Trim() -replace "`n", " | "))
+          if ($LASTEXITCODE -ne 0) { throw 'the network did not come back after the rules were removed' }
+          "offline rules removed and the network is back: the install interpreter reaches 1.1.1.1:443 again" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: The update's third case - a stored pick the new build no longer has
         # The case that bites a person: he picked a model, a later build removed or renamed it, and
