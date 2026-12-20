@@ -9171,13 +9171,21 @@ fn main() -> Result<(), slint::PlatformError> {
     // argument - it is a proof that the callback fills the popup, not a proof that the press
     // lands; the press is what a person's finger does and what the harness cannot fake.
     if let Ok(id) = std::env::var("PROTO_KEYS_POP") {
+        // On a timer, not here: the callbacks are wired further down this function, and a call
+        // made before its own handler exists reaches nothing - the first attempt printed
+        // "pop false" for exactly that reason.
         let id = id.trim().to_string();
         if !id.is_empty() {
-            ui.invoke_keys_pop(id.clone().into());
-            println!("PROTO_KEYS_POP {} -> pop {}, mark {}, letter {}, site {}",
-                     id, ui.get_key_pop(),
-                     ui.get_key_pop_mark().size().width,
-                     ui.get_key_pop_mark_letter(), ui.get_key_pop_site());
+            let ui_weak = ui.as_weak();
+            slint::Timer::single_shot(std::time::Duration::from_millis(2000), move || {
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.invoke_keys_pop(id.clone().into());
+                    println!("PROTO_KEYS_POP {} -> pop {}, mark {}, letter {}, site {}",
+                             id, ui.get_key_pop(),
+                             ui.get_key_pop_mark().size().width,
+                             ui.get_key_pop_mark_letter(), ui.get_key_pop_site());
+                }
+            });
         }
     }
     if let Ok(n) = std::env::var("PROTO_KEYS_ROWS") {
