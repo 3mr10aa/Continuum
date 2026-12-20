@@ -68,6 +68,13 @@ on:
         description: "Local model for the tool-choice step: qwen3-0.6b-q4_k_m or qwen3-1.7b-q4_k_m"
         type: string
         default: "qwen3-0.6b-q4_k_m"
+      footprint_probe:
+        # One variable at a time on the drawing question: the app's system line against the CI
+        # script's, history against none, temperature 0 against 0.7. It decides what the engine
+        # fix actually is instead of fixing both factors blindly.
+        description: "Probe which part of the ask makes the model choose a tool"
+        type: boolean
+        default: false
       footprint_questions:
         # The product's own questions, three draws each, every answer printed: a drawing, layers,
         # a unit conversion, quantities, a concept, and one request that should be refused. The
@@ -430,7 +437,7 @@ jobs:
             Get-Content $err -Tail 40 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host ("    " + $_) }
             throw 'the footprint was not measured'
           }
-          if ("${{ inputs.footprint_session }}" -eq 'true' -or "${{ inputs.footprint_questions }}" -eq 'true') {
+          if ("${{ inputs.footprint_session }}" -eq 'true' -or "${{ inputs.footprint_questions }}" -eq 'true' -or "${{ inputs.footprint_probe }}" -eq 'true') {
             # The real thing: the app's own system line and the app's own tools block, read from
             # the engine at this commit by .github/scripts/app_prompt_spec.py rather than copied
             # into a fixture that could drift, and a question a person would actually ask. This is
@@ -506,6 +513,12 @@ jobs:
           }
           $proc.Refresh()
           $peak = [math]::Round($proc.PeakWorkingSet64 / 1MB, 0)
+          if ("${{ inputs.footprint_probe }}" -eq 'true') {
+            $specFile = Join-Path $root 'spec.json'
+            $spec | ConvertTo-Json -Depth 40 -Compress | Out-File -FilePath $specFile -Encoding utf8NoBOM
+            & python .github/scripts/choice_probe.py --base-url "http://127.0.0.1:$port" --spec $specFile --repeats 2
+            if ($LASTEXITCODE -ne 0) { throw 'the choice probe did not finish' }
+          }
           if ("${{ inputs.footprint_questions }}" -eq 'true') {
             $specFile = Join-Path $root 'spec.json'
             $spec | ConvertTo-Json -Depth 40 -Compress | Out-File -FilePath $specFile -Encoding utf8NoBOM

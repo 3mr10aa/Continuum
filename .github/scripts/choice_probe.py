@@ -1,0 +1,95 @@
+"""Which part of the ask makes the model choose? One variable at a time, on one server.
+
+The 1.7B refuses the drawing question when the CI script asks it, and calls dwg.inspect when the
+same question arrives as the second message of a conversation. Between those two asks more than
+one thing differs, so this runs each factor on its own:
+
+  the system line   the app's own (LOCAL_SYSTEM_PROMPT, Arabic, with its greeting rule) against
+                    the one the CI script sends, which is shorter and English-second;
+  the history       the question alone against the question after a greeting exchange;
+  the temperature   0 against 0.7.
+
+Every combination is run on the same server, same weights, same tools, same max_tokens, and every
+answer is printed with its tool calls. Nothing here is scored: the point is to see which factor
+moves the answer, and a script that decided "correct" would be deciding the question.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import urllib.request
+
+# The system line the CI tool-choice script sends. Copied deliberately: this is what that script
+# asks with, and comparing the two lines is the point.
+CI_SYSTEM = (
+    "أنت Continuum، برنامج يرسم ويقرأ رسومات AutoCAD. عندك أدوات؛ استخدمها لما السؤال يحتاجها، "
+    "ولو السؤال عادي جاوب على طول من غير أدوات. اختصر.\n"
+    "You are Continuum, a program that reads and draws AutoCAD drawings. Use a tool when the "
+    "question needs one; answer a plain question directly, with no tool."
+)
+
+QUESTION = "افتح الملف sample_plan.dxf وقولي فيه إيه."
+GREETING = "مرحبا"
+
+
+def post(base, payload, timeout=900):
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    request = urllib.request.Request(base + "/v1/chat/completions", data=body,
+                                     headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=timeout) as answer:
+        return json.loads(answer.read())
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--base-url", required=True)
+    parser.add_argument("--spec", required=True, help="JSON with the app's tools and system line")
+    parser.add_argument("--repeats", type=int, default=2)
+    parser.add_argument("--max-tokens", type=int, default=256)
+    args = parser.parse_args()
+
+    with open(args.spec, "r", encoding="utf-8") as handle:
+        spec = json.load(handle)
+    app_system, tools = spec["system"], spec["tools"]
+
+    def ask(system, history, temperature):
+        messages = [{"role": "system", "content": system}]
+        messages.extend(history)
+        messages.append({"role": "user", "content": QUESTION})
+        payload = {"model": "probe", "messages": messages, "tools": tools, "tool_choice": "auto",
+                   "temperature": temperature, "max_tokens": args.max_tokens,
+                   "chat_template_kwargs": {"enable_thinking": False}}
+        return post(args.base_url, payload)["choices"][0]["message"]
+
+    # One greeting exchange, from the app's own system line, used wherever history is the variable.
+    greeting = post(args.base_url, {
+        "model": "probe",
+        "messages": [{"role": "system", "content": app_system},
+                     {"role": "user", "content": GREETING}],
+        "temperature": 0.7, "max_tokens": 128,
+        "chat_template_kwargs": {"enable_thinking": False}})["choices"][0]["message"].get("content") or ""
+    with_history = [{"role": "user", "content": GREETING},
+                    {"role": "assistant", "content": greeting}]
+
+    arms = [
+        ("app system, history, temp 0", app_system, with_history, 0),
+        ("app system, no history, temp 0", app_system, [], 0),
+        ("app system, history, temp 0.7", app_system, with_history, 0.7),
+        ("app system, no history, temp 0.7", app_system, [], 0.7),
+        ("CI system, no history, temp 0 (what the engine-route test sends)", CI_SYSTEM, [], 0),
+        ("CI system, history, temp 0", CI_SYSTEM, with_history, 0),
+    ]
+    print("greeting answered: %r" % greeting[:80])
+    for label, system, history, temperature in arms:
+        for repeat in range(1, args.repeats + 1):
+            message = ask(system, history, temperature)
+            calls = [{"name": (call.get("function") or {}).get("name"),
+                      "arguments": (call.get("function") or {}).get("arguments")}
+                     for call in (message.get("tool_calls") or []) if call]
+            print("[%s] draw %d: content=%r tool_calls=%s"
+                  % (label, repeat, (message.get("content") or "")[:160], json.dumps(calls, ensure_ascii=False)))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
