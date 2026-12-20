@@ -8,20 +8,31 @@ name: portable-zip
 # sha256 are measured from what GitHub served, compared with the feed that names them, and then
 # the file is run. A setup that is cut short stops here with its own log, named.
 on:
+  # GitHub registers a workflow for workflow_dispatch only once it is on the default branch, and
+  # this one is not: a push to the file itself is what starts it on this branch.
+  push:
+    paths:
+      - '.github/workflows/portable-zip.yml'
   workflow_dispatch:
     inputs:
       tag:
         description: 'Release tag to take the setup from, e.g. v0.5.8'
         type: string
-        required: true
+        required: false
       asset:
         description: 'Asset name on that release'
         type: string
-        default: ''
+        required: false
       upload:
         description: 'Attach the zip to that release as a NEW asset (never replaces one)'
         type: boolean
         default: false
+
+env:
+  # A push run uses these; a dispatch run can override the tag and the upload switch.
+  PORTABLE_TAG: ${{ inputs.tag || 'v0.5.8' }}
+  PORTABLE_ASSET: ${{ inputs.asset || '' }}
+  PORTABLE_UPLOAD: ${{ inputs.upload && 'true' || 'true' }}
 
 permissions:
   contents: write
@@ -34,8 +45,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $tag = '${{ inputs.tag }}'
-          $asset = '${{ inputs.asset }}'
+          $tag = $env:PORTABLE_TAG
+          $asset = $env:PORTABLE_ASSET
           if (-not $asset) { $asset = "Continuum-Setup-$($tag.TrimStart('v')).exe" }
           $base = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag"
           $work = Join-Path $env:RUNNER_TEMP 'portable'
@@ -89,7 +100,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
           # The download folder and any log belong to this machine's install, not to the product.
-          foreach ($junk in @('updates')) { $p = Join-Path $dir $junk; if (Test-Path $p) { Remove-Item $p -Recurse -Force } }
+          $upd = Join-Path $dir 'updates'
+          if (Test-Path $upd) { Remove-Item $upd -Recurse -Force }
           Get-ChildItem -Path $dir -Recurse -File -Filter '*.log' | Remove-Item -Force -ErrorAction SilentlyContinue
 
           $files = @(Get-ChildItem -Path $dir -Recurse -File -Force)
@@ -126,17 +138,17 @@ jobs:
           if-no-files-found: error
 
       - name: Attach it to the release, beside what is already there
-        if: ${{ inputs.upload }}
+        if: ${{ env.PORTABLE_UPLOAD == 'true' }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $tag = '${{ inputs.tag }}'
+          $tag = $env:PORTABLE_TAG
           $zip = $env:ZIP_PATH
           $name = Split-Path $zip -Leaf
           # Never replace: an asset of that name is reported, not overwritten.
-          $existing = gh release view $tag --json assets --jq '.assets[].name'
+          $existing = @(gh release view $tag --json assets --jq '.assets[].name')
           if ($existing -contains $name) { throw "the release already carries $name; nothing was replaced" }
           gh release upload $tag $zip
           if ($LASTEXITCODE -ne 0) { throw "gh release upload failed with $LASTEXITCODE" }
