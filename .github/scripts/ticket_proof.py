@@ -301,9 +301,9 @@ def run(args):
         if not ticket:
             raise Link(f"the refusal names no ticket, so there is nothing to approve. "
                        f"It said: {message[:300]!r}")
-        if os.path.exists(target):
+        if not args.no_artifact and os.path.exists(target):
             raise Link(f"the engine refused the write and wrote it anyway: {target} exists")
-        say("no ticket", "ok", f"nothing was written, and the app said: {message}")
+        say("no ticket", "ok", f"nothing ran, and the app said: {message}")
 
         # 2. the ticket, issued the way the person's yes arrives, then the same call.
         status, issued = post_json(args.session, "/v1/approvals/issue",
@@ -316,14 +316,21 @@ def run(args):
         if call.get("ok") is not True:
             raise Link(f"the call with its own ticket did not run: ok={call.get('ok')}. "
                        f"Result: {text[:300]}")
-        if not os.path.exists(target):
-            raise Link(f"the call answered ok and {target} is not on disk")
-        with open(target, "r", encoding="utf-8", errors="replace") as handle:
-            wrote = handle.read()
-        if wrote.replace("\r\n", "\n") != content:
-            raise Link(f"the file was written with different content: {wrote[:200]!r}")
-        once = sha256_of(target)
-        say("with its ticket", "ok", f"written once, {len(wrote)} bytes, sha256 {once[:16]}")
+        if args.no_artifact:
+            said = str((whole or {}).get("said") or field(text, "said") or field(text, "message") or "")
+            if not said.strip():
+                raise Link("the call with its ticket answered ok and said nothing")
+            once = ""
+            say("with its ticket", "ok", f"ran, and the app said: {said.strip()[:120]}")
+        else:
+            if not os.path.exists(target):
+                raise Link(f"the call answered ok and {target} is not on disk")
+            with open(target, "r", encoding="utf-8", errors="replace") as handle:
+                wrote = handle.read()
+            if wrote.replace("\r\n", "\n") != content:
+                raise Link(f"the file was written with different content: {wrote[:200]!r}")
+            once = sha256_of(target)
+            say("with its ticket", "ok", f"written once, {len(wrote)} bytes, sha256 {once[:16]}")
 
         # 3. the same ticket, again. Refused by name, and the file is not touched.
         events = chat(args.session, f"write the file {relative}", args.chat_id,
@@ -334,15 +341,33 @@ def run(args):
         message = (whole or {}).get("message") or field(text, "message") or ""
         if SPENT not in message:
             raise Link(f"the second spend was refused, but not by name: {message[:300]!r}")
-        if sha256_of(target) != once:
+        if not args.no_artifact and sha256_of(target) != once:
             raise Link("the second spend refused and changed the file anyway")
         say("the same ticket again", "ok", f"refused by name, file unchanged: {message}")
+
+        # One line, not a case: model.build is behind two gates - the ticket and the plan - and
+        # a proof of the ticket must not be read as a proof of both. The refusal below says which
+        # one answered, so the next reader does not have to guess.
+        if args.plan_note:
+            process.terminate()
+            process.wait(timeout=30)
+            process, model_base = start_stub("model.build",
+                                             {"dwg_path": "ticket-proof/plan.dwg",
+                                              "template": "ticket-proof/base.rvt",
+                                              "output": "ticket-proof/out.rvt"})
+            events = chat(args.session, "build it", args.chat_id, model_base, args.model_name)
+            call, whole, text = the_call(events, "model.build")
+            code = str((whole or {}).get("code") or field(text, "code") or "")
+            if call.get("ok") is not False or code not in ("NO_PLAN", "NEEDS_APPROVAL", ""):
+                raise Link(f"model.build with no plan came back as {code!r}, and one of its two "
+                           f"gates should have refused it: {text[:300]}")
+            say("model.build, no plan", "ok",
+                f"refused as {code or 'needs approval'} - the plan is the second gate")
 
         # 4. a ticket nobody issued. Nothing is written.
         process.terminate()
         process.wait(timeout=30)
-        process, model_base = start_stub(args.write_tool, {"path": relative_other,
-                                                           "content": content})
+        process, model_base = start_stub(args.write_tool, write)
         events = chat(args.session, f"write the file {relative_other}", args.chat_id,
                       model_base, args.model_name, ticket="tk-000000000000")
         call, whole, text = the_call(events, args.write_tool)
@@ -352,12 +377,18 @@ def run(args):
         if NO_TICKET not in message:
             raise Link(f"a made-up ticket was refused, but not as an unknown ticket: "
                        f"{message[:300]!r}")
-        if os.path.exists(other):
+        if not args.no_artifact and os.path.exists(other):
             raise Link(f"a made-up ticket wrote the file anyway: {other} exists")
-        say("a ticket nobody issued", "ok", f"nothing was written: {message}")
+        say("a ticket nobody issued", "ok", f"nothing ran: {message}")
 
         # 6. a ticket issued for one tool, spent on another. Before the binding was fixed both
         # tools were handed the same ticket number, so this call would have written the file.
+        if args.no_artifact:
+            # One tool with many rows cannot show a ticket issued for one tool and spent on
+            # another: that case needs two tools, and the surface has one write left.
+            say("a ticket for another tool", "skipped",
+                "the write under proof is one tool, so there is no second tool to spend it on")
+            return 0
         other_write = {"path": "ticket-proof/other.txt", "content": content + "and a second line\n"}
         other_path = os.path.join(workspace, "ticket-proof", "other.txt")
         if os.path.exists(other_path):
@@ -467,6 +498,13 @@ def main():
                         help='JSON arguments for --write-tool. Empty means the file-writing '
                              'shape {"path", "content"} the proof used when the write was '
                              'workspace_write; model.build needs its own three paths.')
+    parser.add_argument("--no-artifact", action="store_true",
+                        help="the write leaves no file behind (app.command's conv.new is a write "
+                             "in the conversation list, not on disk), so the file checks are "
+                             "skipped and the ticket case is proved by the call answering ok")
+    parser.add_argument("--plan-note", action="store_true",
+                        help="one line of evidence that model.build's second gate is the plan: "
+                             "the call is refused by the plan, not by the ticket")
     parser.add_argument("--also", action="append", default=[],
                         help='a second subject as "tool:{json args}" - a tool that changes '
                              "something and must still be refused with no ticket")

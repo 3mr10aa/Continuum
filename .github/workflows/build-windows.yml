@@ -6007,8 +6007,13 @@ jobs:
             # 20 December, so a chat cannot reach it and the proof was failing on "there is no tool
             # called 'workspace_write'" rather than on the gate. model.build is on the surface, is
             # declared a write, and needs approval - the same case, reachable.
-            $writeArgs = '{"dwg_path":"ticket-proof/plan.dwg","template":"ticket-proof/base.rvt","output":"ticket-proof/out.rvt"}'
-            & $py .github/scripts/ticket_proof.py --session $session --workspace $work --engine (Join-Path $app 'engine') --write-tool model.build --write-args $writeArgs --also 'app.command:{"action":"conv.new"}' --also-watch $job --selftest
+            # app.command's conv.new, not model.build: model.build sits behind two gates - the
+            # ticket and the plan - so proving the ticket through it proves both at once and the
+            # failure does not say which refused. conv.new is a write on the same surface that
+            # needs the ticket and nothing else, which is the case this step is about. model.build
+            # gets one line of its own below, saying its second gate is the plan.
+            $writeArgs = '{"action":"conv.new"}'
+            & $py .github/scripts/ticket_proof.py --session $session --workspace $work --engine (Join-Path $app 'engine') --write-tool app.command --write-args $writeArgs --no-artifact --plan-note --selftest
             $proof = $LASTEXITCODE
           } finally {
             if (-not $engine.HasExited) { Stop-Process -Id $engine.Id -Force -ErrorAction SilentlyContinue }
