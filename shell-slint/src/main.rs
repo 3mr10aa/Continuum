@@ -2956,6 +2956,11 @@ slint::slint! {
                 x: 0; y: 0; width: parent.width; height: parent.height;
                 padding-top: 30px; padding-bottom: 26px;
                 spacing: 6px;
+                // The page is shorter than the window, and it used to sit on the top edge with
+                // the rest of the column empty under it - the same complaint Amr made about the
+                // chat, on a second page. Centred, the spare height is split above and below
+                // instead of collecting in one band at the bottom.
+                alignment: center;
                 // No group alignment: the four stretch spacers between the bands own the spare
                 // height, so the page fills the column from the hero to the foot instead of
                 // clustering in the middle and leaving a band of nothing under it. The bands
