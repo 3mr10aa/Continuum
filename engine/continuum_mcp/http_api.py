@@ -6,7 +6,7 @@ live one. Auth: every request needs the bearer token from that file, and the Hos
 127.0.0.1:<port> so a web page cannot reach this server through DNS rebinding.
 """
 from __future__ import annotations
-import hashlib, json, os, secrets, sys, threading, time
+import hashlib, json, os, secrets, shutil, sys, tempfile, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
@@ -2367,12 +2367,21 @@ MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024
 # place. The wording for a kind will change: dxf and dwg are a hand-off to the drawing route
 # rather than a refusal once that route exists, and that becomes a one-line change here.
 SET_ASIDE_SAID = {
-    "unsupported_kind": "{name}: the chat cannot read {kind} files, so it was left out",
+    "unsupported_kind": "{name}: the chat cannot read a {kind} attachment, so it was left out",
     "unreadable_image": "{name}: the image arrived without usable data, so it was left out",
     "unreadable_text": "{name}: the text file arrived without its text, so it was left out",
     "too_large": "{name}: the files together are over the 8 MB limit, so it was left out",
     "not_an_object": "attachment {index}: it did not arrive as a file, so it was left out",
+    "unsupported_drawing": "{name}: the reader does not know this drawing format, so it was left out",
+    "drawing_read_failed": "{name}: the reader could not open this drawing, so it was left out",
+    "dwg_no_converter": "{name}: the converter that reads a DWG is not on this machine, so it was left out",
+    "no_geometry": "{name}: the drawing was read and there is nothing to draw in it, so it was left out",
 }
+
+# What the chat accepts as a drawing. The same reader dwg.inspect uses reads it: a drawing is
+# handed to the tool's own dispatch, not to a second copy of the code, so a format the tool can
+# read is a format the chat can take and a format it refuses is refused the same way.
+DRAWING_EXTS = ("dwg", "dxf")
 
 
 def _with_attachments(messages: list, attachments: list) -> tuple[list, list]:
@@ -2432,6 +2441,66 @@ def _with_attachments(messages: list, attachments: list) -> tuple[list, list]:
                 continue
             total += len(body.encode("utf-8"))
             parts.append({"type": "text", "text": f"[attachment: {name}]\n{body}"})
+        elif kind == "drawing":
+            ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+            if ext not in DRAWING_EXTS:
+                put_aside(name, kind, "unsupported_drawing")
+                continue
+            raw = item.get("data_b64")
+            if not raw:
+                put_aside(name, kind, "drawing_read_failed")
+                continue
+            try:
+                payload = base64.b64decode(raw, validate=True)
+            except Exception:  # noqa: BLE001 - an unreadable payload is a set-aside, not a crash
+                put_aside(name, kind, "drawing_read_failed")
+                continue
+            if len(payload) > MAX_ATTACHMENT_BYTES:
+                put_aside(name, kind, "too_large")
+                continue
+            total += len(payload)
+            # The reader needs a file, and the bytes arrived in the request: they are written to
+            # a scratch file that is removed whatever happens, and the tool's own dispatch reads
+            # it - the same function dwg.inspect runs, so there is one reader, not two.
+            scratch = Path(tempfile.mkdtemp(prefix="continuum-attach-"))
+            target = scratch / f"attachment.{ext}"
+            read, code = {}, ""
+            try:
+                target.write_bytes(payload)
+                if ext == "dwg":
+                    # The same reader dwg.inspect runs for a DWG: the router that tries LibreDWG
+                    # and the native path, and names the route it used.
+                    from .drawing.dwg_route import DwgRouteError, NoGeometryError, read_dwg
+                    try:
+                        read = read_dwg(str(target), include_geometry=True)
+                    except NoGeometryError:
+                        code = "no_geometry"
+                    except DwgRouteError as exc:
+                        code = "dwg_no_converter" if getattr(exc, "code", 0) == 4 else "drawing_read_failed"
+                else:
+                    # The program's own DXF reader, the one the page route reads a DXF with.
+                    from .programs.autodesk.tools.dxf import read_dxf
+                    read = read_dxf(str(target))
+            except Exception:  # noqa: BLE001 - a reader that raised is a set-aside with a reason
+                code = "drawing_read_failed"
+            finally:
+                shutil.rmtree(scratch, ignore_errors=True)
+            if code or not read:
+                put_aside(name, kind, code if code in SET_ASIDE_SAID else "drawing_read_failed")
+                continue
+            if ext == "dwg":
+                elements = read.get("elements")
+                geometry = read.get("geometry_count")
+                route = read.get("route") or ""
+            else:
+                entities = read.get("entities") or []
+                elements = len(entities)
+                geometry = sum(1 for e in entities if isinstance(e, dict) and e.get("pts"))
+                route = "dxf"
+            parts.append({"type": "text", "text": (
+                f"[drawing: {name}] read by the drawing reader, route {route or 'unknown'}: "
+                f"{elements} elements, {geometry} with geometry. "
+                "Ask dwg.inspect for the detail rather than guessing from this line.")})
         else:
             put_aside(name, kind, "unsupported_kind")
     if not parts:
