@@ -2729,46 +2729,33 @@ def _with_attachments(messages: list, attachments: list, session_id: str = "") -
             read, code, summary = {}, "", None
             try:
                 target.write_bytes(payload)
-                if ext == "dwg":
-                    # The same reader dwg.inspect runs for a DWG: the router that tries LibreDWG
-                    # and the native path, and names the route it used.
-                    from .drawing.dwg_route import DwgRouteError, NoGeometryError, read_dwg
-                    try:
-                        read = read_dwg(str(target), include_geometry=True)
-                    except NoGeometryError:
-                        code = "no_geometry"
-                    except DwgRouteError as exc:
-                        code = "dwg_no_converter" if getattr(exc, "code", 0) == 4 else "drawing_read_failed"
-                else:
-                    # The page's own reader, so the chat and the canvas cannot disagree about a
-                    # drawing: the summary below is read out of the same call the Core page makes.
-                    summary = read_drawing(str(target))
-                    read = summary
+                # One reader for both formats, and it is the page's own: a DWG is converted and
+                # then read by the same code the canvas draws with, so an attached DWG gets the
+                # unit rule, the walls, the openings and the layers rather than a bare element
+                # count - and the chat cannot disagree with the page about either format.
+                summary = read_drawing(str(target))
+                read = summary
             except GeometryRefused as exc:
-                # The page would refuse this drawing too, and it says why in its own words.
-                put_aside(name, kind, "drawing_read_failed")
+                # The page would refuse this drawing too, and it says why in its own words: a
+                # missing DWG converter is not "the reader could not open it".
+                reason = getattr(exc, "code", "") or "drawing_read_failed"
+                put_aside(name, kind, reason if reason in SET_ASIDE_SAID else "drawing_read_failed")
                 logging.getLogger("continuum.attachments").info(
-                    "drawing %s refused by the page reader: %s", name, getattr(exc, "code", ""))
+                    "drawing %s refused by the page reader: %s", name, reason)
                 continue
             except Exception:  # noqa: BLE001 - a reader that raised is a set-aside with a reason
                 code = "drawing_read_failed"
             if code or not read:
                 put_aside(name, kind, code if code in SET_ASIDE_SAID else "drawing_read_failed")
                 continue
-            if ext == "dwg":
-                elements = read.get("elements")
-                geometry = read.get("geometry_count")
-                route = read.get("route") or ""
-                detail = (f"{elements} elements, {geometry} with geometry")
-            else:
-                counts = summary.get("counts") or {}
-                units = summary.get("unit_rule") or {}
-                layers = summary.get("layers") or []
-                route = "dxf"
-                detail = (f"units: {units.get('rule') or 'declared'}; "
-                          f"{counts.get('walls', 0)} walls, {counts.get('openings', 0)} openings, "
-                          f"{counts.get('columns', 0)} columns, {counts.get('beams', 0)} beams; "
-                          f"layers: {', '.join(layers[:6]) or 'none named'}")
+            counts = summary.get("counts") or {}
+            units = summary.get("unit_rule") or {}
+            layers = summary.get("layers") or []
+            route = str(summary.get("route") or ext)
+            detail = (f"units: {units.get('rule') or 'declared'}; "
+                      f"{counts.get('walls', 0)} walls, {counts.get('openings', 0)} openings, "
+                      f"{counts.get('columns', 0)} columns, {counts.get('beams', 0)} beams; "
+                      f"layers: {', '.join(layers[:6]) or 'none named'}")
             if summary is not None:
                 # The line and the page are the same read, so a difference here means something
                 # underneath changed - a second reader, a cached model, a file rewritten between

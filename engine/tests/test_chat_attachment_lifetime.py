@@ -231,3 +231,42 @@ def test_the_local_route_hands_the_model_a_path_the_tool_can_open():
     finally:
         for name, value in saved.items():
             setattr(settings, name, value)
+
+
+def test_a_dwg_attachment_carries_the_pages_numbers(tmp_path):
+    """A DWG, read the way the page reads one: the same unit rule, walls and layers.
+
+    His file is a DWG, so this branch is the case and not a corner. A DWG is converted and then
+    read by the same reader the canvas uses; the line therefore carries the same numbers a DXF
+    does, and the comparison line runs rather than being skipped.
+
+    The file is taken from CONTINUUM_TEST_DWG (the gate's example_r14.dwg), because a machine
+    with no DWG converter cannot make the fixture - it would be testing the refusal, not the
+    reading. Without the variable the test says so and skips; it never passes for nothing.
+    """
+    import os
+    import pytest
+
+    source = os.environ.get("CONTINUUM_TEST_DWG", "")
+    if not source or not Path(source).is_file():
+        pytest.skip("no DWG to read: set CONTINUUM_TEST_DWG to a real .dwg (the gate's "
+                    "example_r14.dwg), because this machine has no converter to make one")
+
+    payload = Path(source).read_bytes()
+    messages, set_aside = _with_attachments(
+        [{"role": "user", "content": "رسمة دي إيه؟"}],
+        [{"name": "plan.dwg", "kind": "drawing", "data_b64": base64.b64encode(payload).decode()}],
+        session_id="sess-dwg")
+    assert set_aside == [], set_aside
+    line = _line(messages)
+    kept = Path(line.split("saved at ")[1].split(" and read")[0])
+    assert kept.is_file() and kept.suffix == ".dwg", line
+
+    page = read_drawing(str(kept))
+    assert "units:" in line, line
+    assert f"{page['counts']['walls']} walls" in line, (line, page["counts"])
+    assert page["unit_rule"]["rule"] in line, line
+    # The comparison line ran: the second read is what it compares against, and it is reachable
+    # on this file rather than throwing.
+    again = read_drawing(str(kept))
+    assert (again.get("counts") or {}) == (page.get("counts") or {}), (again.get("counts"), page.get("counts"))
