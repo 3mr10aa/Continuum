@@ -82,9 +82,20 @@ PREFIXES = {
     "dwg": "drawing", "model": "drawing", "rebar": "drawing", "drawing": "drawing",
     "map": "drawing", "run": "drawing", "entities": "drawing", "questions": "drawing",
     "plan": "drawing",
+    # The application's own surface: its reports, its log, its settings, its diagnosis. They
+    # are the server describing itself, which is the "system" group, and they are named here so
+    # the day the default group changes they do not move with it. No new group line: the text
+    # below is already at its own ceiling (a pre-existing truncation, see the test), and a line
+    # added here would push another sentence out of it rather than describe these tools.
+    "reports": "system", "log": "system", "settings": "system", "diag": "system",
 }
 
-MAX_CHARS = 4000
+# The ceiling on the text a client receives on connect. It was 4000, and the text had already
+# reached it: the last two paragraphs - how a write comes back as questions, and that automation
+# is the person's setting - were being cut off mid-sentence, so the two things Amr asked to be
+# stated were the two a model never read. The text measures 4502 characters; the ceiling is set
+# above that with room, and the cut below is made at a line, never inside one.
+MAX_CHARS = 5000
 
 
 def group_of(name: str) -> str:
@@ -157,5 +168,15 @@ def build_instructions(tool_names) -> str:
     ]
     text = "\n".join(lines)
     if len(text) > MAX_CHARS:
-        text = text[:MAX_CHARS - 3].rstrip() + "..."
+        # Cut at a line, never inside one. Half a sentence reads as a tool that broke, and the
+        # paragraph it belonged to loses its meaning; a whole paragraph missing is visible as a
+        # paragraph missing. The line that says so is added last and counted in the ceiling.
+        note = "\n\n(the rest of the tool list is behind `discover`)"
+        kept, used = [], 0
+        for line in lines:
+            if used + len(line) + 1 > MAX_CHARS - len(note):
+                break
+            kept.append(line)
+            used += len(line) + 1
+        text = "\n".join(kept) + note
     return text

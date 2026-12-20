@@ -40,6 +40,25 @@ PLAIN_REFUSALS = {
 MAX_STEPS = 6
 
 
+def said_of(content) -> str:
+    """The person-facing sentence inside a tool result, or "".
+
+    A tool answers with JSON, and the one field a person should read is `said`: it is written in
+    their language, in their words, and every tool on the application's own surface sets it. The
+    route uses it when a model calls a tool and then answers with nothing - a tool turn is then
+    never an empty bubble and never a wall of JSON.
+    """
+    if isinstance(content, str):
+        try:
+            content = json.loads(content)
+        except ValueError:
+            return ""
+    if isinstance(content, dict):
+        said = content.get("said")
+        return str(said) if said else ""
+    return ""
+
+
 def tool_specs(registry: ToolRegistry) -> list[dict]:
     """The registry as the OpenAI tools array, which every provider here speaks."""
     out = []
@@ -226,7 +245,10 @@ def run_with_tools(call_model, registry: ToolRegistry, messages: list[dict], *,
         convo.append({"role": "assistant", "content": text or None, "tool_calls": calls})
         for call in calls:
             out = execute_call(registry, call, seen)
-            audit.append({"tool": out["tool"], "ok": out["ok"], "result": out["content"][:300]})
+            # `said` is kept whole beside the truncated result: the sentence is the part a person
+            # reads, and it is often at the end of the JSON, where 300 characters would cut it.
+            audit.append({"tool": out["tool"], "ok": out["ok"], "result": out["content"][:300],
+                          "said": said_of(out["content"])})
             convo.append({"role": "tool", "tool_call_id": call.get("id") or "",
                           "name": out["tool"], "content": out["content"]})
     return {"text": "", "tool_calls": audit, "status": "step_limit_reached"}
@@ -258,6 +280,14 @@ CHAT_TOOL_ALLOW = (
     # token it raises rather than answering, which is a fine thing for a person to see and a bad
     # thing to be the only Autodesk tool a model is offered.
     "products",
+    # The application's own surface, and the one of the seven a small model gets: the diagnosis.
+    # Not a preference - a measurement. The local model's context is 4096, the chat prompt
+    # measures 1965 tokens and this list measured 954 before the addition, and one diagnosis
+    # result is 639 more: 1965 + 954 + 90 + 639 leaves about 450 tokens for the answer, which a
+    # 0.6B needs. All three read tools would leave 211 and the answer would be cut. `log.tail` and
+    # `reports.list` stay one `tools.search` away for a model large enough to hold a listing, and
+    # `settings.set` is a write a model this size reaches through the person, not on its own.
+    "diag.selfcheck",
 )
 
 

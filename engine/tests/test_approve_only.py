@@ -40,6 +40,8 @@ CHANGES_STATE = {
     "run_approve": ("execute", "the one path the contract says executes a run"),
     "agent_run": ("write", "runs a bounded agent that calls tools"),
     "agent_execute_plan": ("write", "runs an ordered plan of tool calls"),
+    "settings.set": ("write", "changes one setting and writes it to the settings file the "
+                             "configuration reads at the next start"),
 }
 
 # A client must not be offered a way to write the approval record or the keystore: those are
@@ -305,6 +307,16 @@ class ApproveOnlyTests(unittest.TestCase):
                          "a client can plant a provider key, which the contract keeps to the window")
         self.assertFalse((Path(settings.key_store_dir) / "provider_keys.bin").exists(),
                          "a provider key was written with no approval")
+
+    def test_settings_set_changes_nothing_without_approval(self):
+        """A setting changed from a chat message is a write that outlives the process."""
+        from continuum_mcp.config import overrides_file
+        target = overrides_file()
+        if target.exists():
+            target.unlink()
+        self.assert_refused("settings.set", ApprovalRequired, key="code_mode_memory_mb", value=512)
+        self.assertFalse(target.exists(),
+                         f"settings.set wrote {target} with no approval")
 
     def test_agent_run_executes_nothing_without_approval(self):
         self.assert_refused("agent_run", ApprovalRequired, task="read the workspace", ctx=FakeCtx())

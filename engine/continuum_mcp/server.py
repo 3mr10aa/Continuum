@@ -54,6 +54,9 @@ _TOOL_NAMES = [
     "csi_lookup","csi_map","csi_gaps","csi_verify",
     # The unified program's ten tools, in the order the program registers them.
     "unified_status","unified_inspect_drawing","unified_build_model","unified_list_issues","unified_get_element","unified_quantities","unified_export","apps_list","apps_tools","apps_call",
+    # The application's own surface: what it reported, what it logged, how it is configured,
+    # and whether it is healthy.
+    "reports.list","reports.read","log.tail","log.search","settings.get","settings.set","diag.selfcheck",
 ]
 
 
@@ -122,6 +125,7 @@ def create_mcp_server():
     from .agent.orchestrator import AgentOrchestrator
     from .agent.local_model import LocalModelAgent
     from .agent.mutations import APPROVAL_SCOPE, NOT_OFFERED_TO_CLIENTS, require_approval, claim_once, settle_once
+    from .app_surface import AppSurface
 
     runtime:dict[str,Any]={}
 
@@ -248,6 +252,75 @@ def create_mcp_server():
     def permission_status()->dict[str,Any]:
         """Input: none; output: granted scopes with time and issuer; limit: absence means denied."""
         return permissions().describe()
+
+    # ---- the application itself -----------------------------------------------------------
+    #
+    # Every tool around this block works on something of the person's: a drawing, a document, a
+    # model. These work on the program. They answer "why is nothing happening", "what did the
+    # last report say", "is my key saved", "is the model even there" - the questions that until
+    # now had no answer from inside, because the only surfaces that held them were the window's
+    # pages and the log file on disk.
+    #
+    # The reading tools are read-only by construction: they open the app's own files and return
+    # what is in them. `settings.set` is the one writer, it is declared as a write in
+    # agent/tool_classes.py so the chat path asks for a ticket before it runs, and it asks the
+    # approval gate itself for the MCP path, which has no ticket layer.
+
+    def app_surface() -> AppSurface:
+        """One view of the app, built from the objects this server already holds."""
+        if "app_surface" not in runtime:
+            runtime["app_surface"] = AppSurface(settings, key_store=key_store(),
+                                                run_log=run_log(), permissions=permissions())
+        return runtime["app_surface"]
+
+    @mcp.tool(name="reports.list")
+    def reports_list(limit:int=20)->dict[str,Any]:
+        """Inputs: how many reports; output: the reports the app wrote, newest first, with a `said` line written for the person; limit: titles and questions only, never the answers."""
+        return app_surface().reports(limit)
+
+    @mcp.tool(name="reports.read")
+    def reports_read(name:str)->dict[str,Any]:
+        """Inputs: one id from reports.list (a file name or a run id); output: its question and answers with `said`; limit: one report, 8000 characters."""
+        return app_surface().report(name)
+
+    @mcp.tool(name="log.tail")
+    def log_tail(lines:int=50,source:str="run")->dict[str,Any]:
+        """Inputs: how many lines, and which log ("run" for the app's own log or "engine" for its stderr); output: the newest lines, compacted, with `said`; limit: rows were redacted when they were written."""
+        return app_surface().log_tail(lines,source)
+
+    @mcp.tool(name="log.search")
+    def log_search(query:str,limit:int=20)->dict[str,Any]:
+        """Inputs: words to find and how many rows; output: matching log rows, newest first, with `said`; limit: the last 5000 rows of the run log."""
+        return app_surface().log_search(query,limit)
+
+    @mcp.tool(name="settings.get")
+    def settings_get(key:str="")->dict[str,Any]:
+        """Inputs: one setting name, or none for all of them; output: the values, a secret as set or not set, and which settings may be changed, with `said`; limit: never a secret value."""
+        return app_surface().settings_view(key)
+
+    @mcp.tool(name="diag.selfcheck")
+    def diag_selfcheck()->dict[str,Any]:
+        """Input: none; output: one diagnosis of the app - engine, model, keys, log errors, disk, version, reports, voice - each with a sentence, plus `said`; limit: reads only, changes nothing."""
+        return app_surface().selfcheck()
+
+    @mcp.tool(name="settings.set")
+    def settings_set(key:str,value:str|int|float|bool)->dict[str,Any]:
+        """Inputs: a setting name from settings.get's editable list and its new value; output: what changed and where it was saved, with `said`; limit: only the listed settings, needs the person's approval, and the configuration itself validates the value."""
+        from .exceptions import ApprovalRequired
+        try:
+            require_approval("settings.set", gate=permissions())
+        except ApprovalRequired:
+            # The gate's own sentence is English and internal, and it reaches the model as the
+            # tool's error. A person reads this instead: what is missing, where to give it, and
+            # that nothing changed. Raised, not returned: the same stop every other changing tool
+            # makes, so the gate is one gate and the test that proves it holds for this one too.
+            raise ApprovalRequired(
+                "تغيير الإعدادات محتاج إذن التشغيل الآلي بتاعك. فعّله من الإعدادات، وبعدها أقدر "
+                "أعدّل الإعداد اللي تطلبه. مفيش حاجة اتغيّرت.") from None
+        result = app_surface().set_setting(key,value)
+        run_log().append({"event":"setting_changed","key":key,"ok":bool(result.get("ok")),
+                          "old":str(result.get("old"))[:80],"new":str(result.get("new"))[:80]})
+        return result
 
     @mcp.tool()
     def clarify_check(operation:str,facts:dict[str,Any])->dict[str,Any]:
