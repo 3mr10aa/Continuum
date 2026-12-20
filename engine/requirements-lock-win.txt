@@ -115,3 +115,10 @@ shapely==2.2.0
 isodate==0.7.2
 pyparsing==3.3.4
 numpy==2.2.1
+# Binary DXF, read by ezdxf in its own process (programs/unified/ezdxf_worker.py) and never
+# imported by the engine. MIT. No extras: ezdxf's [draw] extra pulls PyMuPDF, which is AGPL, and a
+# bare pin is the whole point of this file. fonttools is ezdxf's one compiled dependency and needs
+# its cp312-cp312-win_amd64 wheel (2,969,315 bytes). The other three it wants - numpy, pyparsing,
+# typing-extensions - are already pinned above.
+ezdxf==1.4.5
+fonttools==4.69.1             # compiled: cp312-cp312-win_amd64 wheel required
