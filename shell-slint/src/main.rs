@@ -2223,8 +2223,11 @@ slint::slint! {
             // Anywhere else closes it; declared before the panel so the panel keeps its presses.
             TouchArea { clicked => { root.head-menu = false; } }
             Rectangle {
-                x: root.is-rtl ? root.conv-x + 40px : root.conv-x + root.conv-w - 184px;
-                y: 46px; width: 184px; height: 4px + 4 * 34px;
+                // Below the pill rather than under it: the pill is declared after this panel,
+                // and in this tree a later element sits on top - at y 46 the panel was drawn
+                // behind the pill and read as a press that did nothing.
+                x: root.is-rtl ? root.conv-x + 8px : root.conv-x + root.conv-w - 184px;
+                y: 96px; width: 184px; height: 140px;
                 border-radius: 10px;
                 background: sheet;
                 border-width: 1px; border-color: hairline;
