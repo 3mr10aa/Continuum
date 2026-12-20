@@ -7629,13 +7629,23 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
                         // traced out of the drawing's wall layer. Printed, not acted on: the
                         // fallback stays as it is until the drawing says otherwise.
                         #[cfg(feature = "frames")]
-                        if let Some(map) = v.get("wall_layers").and_then(|x| x.as_object()) {
-                            let mut parts: Vec<String> = map.iter().map(|(k, n)| {
-                                let name = if k.is_empty() { "<no layer>".to_string() } else { k.clone() };
-                                format!("{name}={n}")
-                            }).collect();
-                            parts.sort();
-                            println!("gate walls by layer: {}", parts.join(" "));
+                        match v.get("wall_layers").and_then(|x| x.as_object()) {
+                            Some(map) if !map.is_empty() => {
+                                let mut parts: Vec<String> = map.iter().map(|(k, n)| {
+                                    let name = if k.is_empty() { "<no layer>".to_string() } else { k.clone() };
+                                    format!("{name}={n}")
+                                }).collect();
+                                parts.sort();
+                                println!("gate walls by layer: {}", parts.join(" "));
+                            }
+                            Some(_) => println!("gate walls by layer: <the engine found no walls>"),
+                            // The line is how a wall on layer 1 is told from a wall on an axis
+                            // layer, so its absence has to be said, not skipped: an engine older
+                            // than 781b2dd does not carry the field, and a silent skip is how that
+                            // reads as "nothing to report" in a gate log.
+                            None => println!(
+                                "gate walls by layer: <absent from the engine's answer - this engine \
+                                 does not report which layer a wall came from>"),
                         }
                         c.note.clear();
                         c.note_detail.clear();
