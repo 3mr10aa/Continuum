@@ -3528,6 +3528,10 @@ jobs:
 
       # ---- publish ---------------------------------------------------------------------
       - name: Write and sign the update feed
+        # The one step in this section with no condition of its own, so it ran in a gate call
+        # too - where there is no signing key, because a gate call signs nothing. It stopped
+        # the run three steps before the gate step could photograph anything.
+        if: ${{ !inputs.gate_drawing }}
         env:
           CONTINUUM_UPDATE_SIGNING_KEY: ${{ secrets.CONTINUUM_UPDATE_SIGNING_KEY }}
         run: |
