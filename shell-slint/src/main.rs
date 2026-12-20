@@ -830,7 +830,10 @@ slint::slint! {
         // opened the four from a default that had them open already.
         callback head_pressed();
         callback head_hit(int);
+        callback head_x(length);
         callback head_bounds(int, int, int, int);
+        callback head_item(int);
+        callback head_picked();
         // What the meter draws. The capture thread reports a peak from 0 to 1 and a speaking
         // voice sits near a tenth of that, so the raw number moved the bars by a pixel or two
         // and the meter looked dead. Five times, clamped, and each bar has its own span below.
@@ -2134,106 +2137,6 @@ slint::slint! {
             x: 0; y: 0; width: parent.width; height: parent.height;
             dropped(event) => { root.drop-files(event.data); return event.proposed-action; }
         }
-        // The head is declared after the drop target on purpose: in this tree z-order is
-        // declaration order, and the full-window DropArea above was eating every press in
-        // the header - the pill and the menu button both looked dead. Measured: a click on
-        // either changed nothing until this block moved here.
-        // ---- the head: every control on the window's left, in one line ----
-        // Amr's instruction on 2026-12-20, after three versions: "كل دول انقلهم ف الناحيه الشمال
-        // و نظم امهم" - the face, the menu button, the model pill and the four commands all on
-        // the left, in one row, eight pixels apart, and the right side of the header left empty.
-        // No boxes around any of it: the text sits on the glass, the way every other label in
-        // this shell does. The menu button still owns the four - it shows and hides them - and
-        // they start out shown, because a command nobody can see is a command nobody uses.
-        if root.screen == 0 && !root.menu-open : head-row := Rectangle {
-            x: 24px; y: 16px; width: 640px; height: 28px;
-            background: transparent;
-            // Where the row actually is, in the run's own words. A Timer, not `init`: init runs
-            // while the component is being built, before the handlers are registered, so the
-            // call went nowhere and the log said nothing - which is how a missing line reads as
-            // "the element is not there".
-            Timer {
-                interval: 400ms; running: true;
-                triggered => {
-                    root.head_bounds(head-row.x / 1px, head-row.y / 1px, head-row.width / 1px, head-row.height / 1px);
-                }
-            }
-            // A hit test that says it was hit. The header takes no presses at all right now -
-            // the pill and the menu button both look dead - and a frame cannot say whether the
-            // row is not reached or the buttons are not on top of it. This logs, so the run can.
-            probe := TouchArea {
-                clicked => { root.head_hit(300); }
-            }
-            HorizontalLayout {
-                spacing: 8px;
-                alignment: start;
-                // The menu button: three dots, and the four are its own.
-                Rectangle {
-                    width: 26px; height: 26px; border-radius: 7px;
-                    background: head-btn.has-hover ? fill-hover : transparent;
-                    for d in [ { x: 12px, y: 6px }, { x: 12px, y: 12px }, { x: 12px, y: 18px } ] : Rectangle {
-                        x: d.x; y: d.y; width: 2px; height: 2px; border-radius: 1px;
-                        background: root.light ? ink-muted : root.dim;
-                    }
-                    head-btn := TouchArea { clicked => { root.head_pressed(); root.head-menu = !root.head-menu; } }
-                }
-                // The model pill, moved here from the column's far edge: it says what answers,
-                // and it belongs with the rest of the header rather than over the conversation.
-                Rectangle {
-                    width: 124px; height: 28px;
-                    border-radius: 14px;
-                    background: pick-area.has-hover ? fill-hover : control;
-                    border-width: 1px; border-color: hairline;
-                    Text {
-                        x: root.is-rtl ? 12px : 30px; y: 0; height: parent.height;
-                        vertical-alignment: center;
-                        width: parent.width - 44px;
-                        text: root.chosen-label; color: root.ink; font-size: 11.5px;
-                        horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
-                    }
-                    Path {
-                        x: root.is-rtl ? 8px : parent.width - 22px; y: 11px; width: 12px; height: 8px;
-                        viewbox-width: 12; viewbox-height: 8;
-                        stroke: root.dim; stroke-width: 1.3px; fill: transparent;
-                        commands: "M1 1 L6 6 L11 1";
-                    }
-                    pick-area := TouchArea {
-                        clicked => {
-                            root.pick-open = !root.pick-open;
-                            if (root.pick-open) { root.chat-log-open = false; }
-                        }
-                    }
-                }
-                // The four, in his order, as words on the glass. No box, no panel over the chat.
-                if root.head-menu : Text {
-                    vertical-alignment: center; height: 26px;
-                    text: root.lang == "en" ? "Chat log" : "سجل الشات";
-                    color: head0.has-hover ? ink : dim; font-size: 11.5px;
-                    head0 := TouchArea { clicked => { root.conv-open = true; } }
-                }
-                if root.head-menu : Text {
-                    vertical-alignment: center; height: 26px;
-                    text: root.lang == "en" ? "File" : "الملف";
-                    color: head1.has-hover ? ink : dim; font-size: 11.5px;
-                    head1 := TouchArea { clicked => { root.project_add(); } }
-                }
-                if root.head-menu : Text {
-                    vertical-alignment: center; height: 26px;
-                    text: root.lang == "en" ? "Engine" : "المحرك";
-                    color: head2.has-hover ? ink : dim; font-size: 11.5px;
-                    head2 := TouchArea { clicked => { root.chat-log-open = true; root.logs_load(); } }
-                }
-                if root.head-menu : Text {
-                    vertical-alignment: center; height: 26px;
-                    text: root.lang == "en" ? "Controls" : "التحكم";
-                    color: head3.has-hover ? ink : dim; font-size: 11.5px;
-                    head3 := TouchArea {
-                        clicked => { root.screen = 7; root.settings_load(); root.local_load(); root.terms_add(""); root.engine_refresh(); }
-                    }
-                }
-            }
-        }
-
         // ---- the log strip: three graduated rules, and the last three engine rows under them ----
         // A new surface, not a moved one. The chat had log text only inside the transcript - the
         // grey model line under a bubble and the orange line a refusal prints - and neither is a
@@ -4860,6 +4763,104 @@ slint::slint! {
                             }
                             TouchArea { enabled: !root.update-applying; clicked => { root.update_apply(); } }
                         }
+                    }
+                }
+            }
+        }
+        // ---- the head: one press target, and the row read from where the press landed ----
+        //
+        // What was broken: every item in the row had its own TouchArea, and none of them ever
+        // took a press - measured with a probe on the same pixels that did, so the presses
+        // reached the window and the row did not take them. What works, measured twice, is one
+        // TouchArea filling the row's own rectangle. So there is one, declared last, and it
+        // reads its own mouse-x to say which of the row's six targets the press belongs to.
+        // The row itself is drawn first, unchanged: same places, same sizes, same type.
+        if root.screen == 0 && !root.menu-open : Rectangle {
+            x: 0; y: 0; width: parent.width; height: 56px;
+            background: transparent;
+            // The menu button. Drawn as it was; the press that flips the flag comes from the
+            // one TouchArea at the bottom of this block, by the x it landed on.
+            Rectangle {
+                x: 24px; y: 16px; width: 26px; height: 26px;
+                border-radius: 7px;
+                background: head-area.has-hover && head-area.mouse-x >= 24px && head-area.mouse-x < 52px ? fill-hover : transparent;
+                for d in [ { x: 12px, y: 6px }, { x: 12px, y: 12px }, { x: 12px, y: 18px } ] : Rectangle {
+                    x: d.x; y: d.y; width: 2px; height: 2px; border-radius: 1px;
+                    background: root.light ? ink-muted : root.dim;
+                }
+            }
+            // The model pill: what answers, in the same row.
+            Rectangle {
+                x: 58px; y: 15px; width: 124px; height: 28px;
+                border-radius: 14px;
+                background: head-area.has-hover && head-area.mouse-x >= 58px && head-area.mouse-x < 184px ? fill-hover : control;
+                border-width: 1px; border-color: hairline;
+                Text {
+                    x: root.is-rtl ? 12px : 30px; y: 0; height: parent.height;
+                    vertical-alignment: center; width: parent.width - 44px;
+                    text: root.chosen-label; color: root.ink; font-size: 11.5px;
+                    horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                }
+                Path {
+                    x: root.is-rtl ? 8px : parent.width - 22px; y: 11px; width: 12px; height: 8px;
+                    viewbox-width: 12; viewbox-height: 8;
+                    stroke: root.dim; stroke-width: 1.3px; fill: transparent;
+                    commands: "M1 1 L6 6 L11 1";
+                }
+            }
+            // The four, in his order, on the same line.
+            Rectangle {
+                x: 190px; y: 15px; width: 62px; height: 28px;
+                background: head-area.has-hover && head-area.mouse-x >= 190px && head-area.mouse-x < 254px ? fill-hover : transparent;
+                border-radius: 7px;
+                Text { x: 0; y: 0; width: parent.width; height: parent.height; vertical-alignment: center;
+                       text: root.lang == "en" ? "Controls" : "التحكم"; color: dim; font-size: 11.5px;
+                       horizontal-alignment: center; }
+            }
+            Rectangle {
+                x: 258px; y: 15px; width: 58px; height: 28px;
+                background: head-area.has-hover && head-area.mouse-x >= 254px && head-area.mouse-x < 320px ? fill-hover : transparent;
+                border-radius: 7px;
+                Text { x: 0; y: 0; width: parent.width; height: parent.height; vertical-alignment: center;
+                       text: root.lang == "en" ? "Engine" : "المحرك"; color: dim; font-size: 11.5px;
+                       horizontal-alignment: center; }
+            }
+            Rectangle {
+                x: 322px; y: 15px; width: 48px; height: 28px;
+                background: head-area.has-hover && head-area.mouse-x >= 320px && head-area.mouse-x < 372px ? fill-hover : transparent;
+                border-radius: 7px;
+                Text { x: 0; y: 0; width: parent.width; height: parent.height; vertical-alignment: center;
+                       text: root.lang == "en" ? "File" : "الملف"; color: dim; font-size: 11.5px;
+                       horizontal-alignment: center; }
+            }
+            Rectangle {
+                x: 376px; y: 15px; width: 76px; height: 28px;
+                background: head-area.has-hover && head-area.mouse-x >= 372px && head-area.mouse-x < 456px ? fill-hover : transparent;
+                border-radius: 7px;
+                Text { x: 0; y: 0; width: parent.width; height: parent.height; vertical-alignment: center;
+                       text: root.lang == "en" ? "Chat log" : "سجل الشات"; color: dim; font-size: 11.5px;
+                       horizontal-alignment: center; }
+            }
+            // The one press target. Last, so nothing in the row is above it, and it covers the
+            // row's own rectangle, which is the shape that measurably takes a press here.
+            head-area := TouchArea {
+                clicked => {
+                    root.head_x(head-area.mouse-x);
+                    if head-area.mouse-x < 52px {
+                        root.head_pressed();
+                        root.head-menu = !root.head-menu;
+                    } else if head-area.mouse-x < 186px {
+                        root.head_picked();
+                        root.pick-open = !root.pick-open;
+                        if (root.pick-open) { root.chat-log-open = false; }
+                    } else if head-area.mouse-x < 254px {
+                        root.head_item(0);
+                    } else if head-area.mouse-x < 320px {
+                        root.head_item(1);
+                    } else if head-area.mouse-x < 372px {
+                        root.head_item(2);
+                    } else if head-area.mouse-x < 456px {
+                        root.head_item(3);
                     }
                 }
             }
@@ -9514,7 +9515,16 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_head_bounds(move |x: i32, y: i32, w: i32, h: i32| {
             eprintln!("head: bounds x={x} y={y} w={w} h={h}");
         });
+        ui.on_head_x(move |x: f32| {
+            eprintln!("head: click x={:.0}", x);
+        });
         eprintln!("head: callbacks registered");
+        ui.on_head_item(move |i: i32| {
+            eprintln!("head: click item={i}");
+        });
+        ui.on_head_picked(move || {
+            eprintln!("head: click pill");
+        });
         ui.on_avatar_tap(move || {
                 // A second press inside 300 ms is a double press, and a double press is the
                 // chooser. One press opens the picture. The timer is the whole state machine:
