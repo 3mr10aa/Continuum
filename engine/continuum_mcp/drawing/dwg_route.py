@@ -107,8 +107,9 @@ def _tool(name: str, env_var: str, path: str) -> str:
     person who meets both learns to trust neither. File named, and the distinction made
     between a drawing with nothing in it and a drawing nothing could open.
     """
-    p = os.environ.get(env_var) or shutil.which(name)
-    if not p or not os.path.exists(p):
+    from ..converters import converter_path
+    p = converter_path(name, env_var)
+    if not p:
         raise DwgRouteError(
             f"{name} is not available, so {os.path.basename(path)} was not read. "
             f"The drawing is not empty; the converter is missing.", EXIT_TOOL_MISSING)
