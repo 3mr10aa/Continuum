@@ -5542,6 +5542,14 @@ jobs:
           }
           $env:CONTINUUM_TEST_DWG = $dwg
           Write-Host "attachment lifetime: DWG for the DWG branch: $dwg"
+          # The DWG branch reads the file through the engine's own converter, and a test process is
+          # not the app: no PATH entry, no settings file, so converters.converter_path found nothing
+          # and the test failed with dwg_no_converter - the test environment, not the product. The
+          # converter the payload ships is handed to it by name.
+          $conv = Join-Path $app 'dwg\dwg2dxf.exe'
+          if (-not (Test-Path $conv)) { throw "the payload has no converter at $conv, so the DWG branch of the attachment test cannot read a DWG - and a skip there is not a pass" }
+          $env:DWG2DXF = $conv
+          Write-Host "attachment lifetime: converter for the DWG branch: $conv"
           $runner = Join-Path $engine 'scripts\run_chat_tests.py'
           Write-Host "attachment lifetime: running $(Join-Path $engine 'tests\test_chat_attachment_lifetime.py') on $py"
           & $py $runner --file (Join-Path $engine 'tests\test_chat_attachment_lifetime.py') --label 'attachment lifetime' --no-skips 2>&1 | Tee-Object -Variable lifetime
