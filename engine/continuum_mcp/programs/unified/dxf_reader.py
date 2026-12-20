@@ -9,10 +9,13 @@ silently dropped. DWG is handed to LibreDWG's `dwg2dxf` when it is on PATH.
 from __future__ import annotations
 
 import hashlib
+import json
 import math
+import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -374,10 +377,31 @@ def _converter_version(tool: str) -> str:
     return "version not reported"
 
 
+def _dwg2dxf_path() -> str | None:
+    """Where dwg2dxf is: the packaged LibreDWG first, then the person's own PATH.
+
+    The packaged copy is the one the product downloaded and verified against a pinned
+    hash (`local_runtime/libredwg.py`). PATH is honoured second, so a person who
+    installed LibreDWG themselves keeps working exactly as before.
+    """
+    packaged = os.environ.get("CONTINUUM_LIBREDWG_DIR", "")
+    if packaged:
+        for name in ("dwg2dxf.exe", "dwg2dxf"):
+            candidate = Path(packaged) / name
+            if candidate.is_file():
+                return str(candidate)
+        for candidate in sorted(Path(packaged).rglob("dwg2dxf.exe")) + \
+                sorted(Path(packaged).rglob("dwg2dxf")):
+            if candidate.is_file():
+                return str(candidate)
+    return shutil.which("dwg2dxf")
+
+
 def _dwg_to_dxf(path: Path) -> bytes:
-    tool = shutil.which("dwg2dxf")
+    tool = _dwg2dxf_path()
     if not tool:
-        raise ReaderMissing("DWG needs LibreDWG's dwg2dxf on PATH (or save the drawing as ASCII DXF)")
+        raise ReaderMissing("DWG needs LibreDWG's dwg2dxf on PATH or in the packaged tools "
+                            "directory (or save the drawing as ASCII DXF)")
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "out.dxf"
         try:
@@ -414,7 +438,10 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
     converted = path.suffix.lower() == ".dwg"
     raw = _dwg_to_dxf(path) if converted else original
     if raw.startswith(b"AutoCAD Binary DXF"):
-        raise Unreadable("binary DXF is not supported; save as ASCII DXF")
+        # The pure reader has no binary tag walker; the MIT reader (ezdxf) does, and it
+        # answers in this same record shape. Every ASCII drawing still goes through the
+        # code below unchanged, so what reads today reads the same afterwards.
+        return read_dxf_with_ezdxf(path, unitless_mm)
     insunits, section, entity_records, blocks = 0, None, [], {}
     block = None
     for r in _records(_decode(raw)):
@@ -462,6 +489,37 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
             "records": records_of_text(_decode(raw)) if converted else None,
             "records_source": (f"converted DXF from dwg2dxf ({_converter_version(shutil.which('dwg2dxf') or 'dwg2dxf')})"
                                if converted else "the file itself")}
+
+
+def read_dxf_with_ezdxf(path, unitless_mm: float = 1.0) -> dict:
+    """The MIT reader (ezdxf) in its own process, for what the pure reader refuses.
+
+    Reached today for binary DXF only. The record carries the same keys as
+    `read_dxf`, plus `annotations` (each DIMENSION's measured value, each HATCH's
+    boundary and area, each LEADER's points), `reader` and the reader's own version,
+    so no caller can mistake which reader answered.
+    """
+    path = Path(path)
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "record.json"
+        worker = Path(__file__).resolve().with_name("ezdxf_worker.py")
+        try:
+            done = subprocess.run([sys.executable, str(worker), "--file", str(path), "--out", str(out),
+                                   "--unitless-mm", str(unitless_mm)],
+                                  capture_output=True, text=True, timeout=300)
+        except subprocess.TimeoutExpired as exc:
+            raise ReaderTimedOut(f"the ezdxf reader did not finish in 300 s: {exc}") from exc
+        if not out.exists():
+            raise ReaderFailed(f"the ezdxf reader exited {done.returncode} and wrote no record: "
+                               f"{(done.stderr or '').strip()[:300]}")
+        record = json.loads(out.read_text(encoding="utf-8"))
+    code = record.get("exit_code")
+    if code == EXIT_MISSING:
+        raise ReaderMissing(record.get("reason") or "ezdxf is not installed")
+    if code not in (EXIT_READ, EXIT_PARTIAL):
+        raise ReaderFailed(record.get("reason") or f"the ezdxf reader exited {code}")
+    record["reader"] = "ezdxf"
+    return record
 
 
 def summarize(drawing: dict) -> dict:
