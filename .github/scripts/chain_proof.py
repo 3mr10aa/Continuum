@@ -269,6 +269,15 @@ def run(session, drawing, model_base, model_name):
           f"reply_cut_short={'yes' if cut_short else 'no'} "
           f"events={sorted({str(e.get('event')) for e in events})}")
     print(f"  content  {text.strip()[:200]!r}")
+    # Each call, and what the tool answered - because "the model chose nothing" and "the model
+    # chose the tool and the tool refused" are two different findings that both end in no
+    # tool_call reaching the page. The refusal's own code and message are the reason.
+    for call in calls:
+        result_text = str(call.get("result") or "")
+        print(f"  toolcall  tool={call.get('tool')} ok={call.get('ok')} "
+              f"status={field(result_text, 'status')} code={field(result_text, 'code')} "
+              f"result_chars={len(result_text)}")
+        print(f"  toolresult  {result_text[:300]!r}")
     if not calls:
         raise Link("tool link: the model chose no tool at all. The engine logged no tool_call. "
                    f"Events seen: {sorted({str(e.get('event')) for e in events})}")
