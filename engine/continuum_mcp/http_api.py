@@ -2135,9 +2135,13 @@ class ApiServer:
                             # carries a name from a short list; the window checks it again.
                             if _outcome.get("ui"):
                                 emit("ui", dict(_outcome["ui"]))
+                            # The tool's own result travels with the answer. A proof that reads
+                            # the numbers out of a sentence is reading the model's prose; this
+                            # is what the reader returned, from the engine that ran it.
                             emit("done", {"text": _outcome["said"], "session_id": session_id,
                                           "model": None, "asked": bool(_outcome.get("asked")),
-                                          "intent": _plan["intent"], "tool": _plan.get("tool")})
+                                          "intent": _plan["intent"], "tool": _plan.get("tool"),
+                                          "result": _outcome.get("result") or {}})
                             return
                 if asked is not None and not asked.understood:
                     emit("question", {"text": asked.question, "scopes": ["project", "chat"],

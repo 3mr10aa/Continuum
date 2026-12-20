@@ -296,8 +296,27 @@ def run(session, drawing, model_base, model_name):
               f"result_chars={len(result_text)}")
         print(f"  toolresult  {result_text[:300]!r}")
     if not calls:
-        raise Link("tool link: the model chose no tool at all. The engine logged no tool_call. "
-                   f"Events seen: {sorted({str(e.get('event')) for e in events})}")
+        # A tool the intent layer ran leaves no tool_call: the engine answers the sentence itself
+        # and says which tool it ran in the `done` event. That is the product working - the
+        # choice was taken away from a model that gets it right five times in six - so it counts
+        # as the tool having been chosen, and the line says which layer chose it.
+        by_intent = [e for e in events
+                     if str(e.get("event")) == "done" and str(e.get("tool") or "") == "dwg.inspect"]
+        if by_intent:
+            print(f"  tool     ok    dwg.inspect ran from the intent layer "
+                  f"(intent={by_intent[-1].get('intent')!r}), not from the model's own choice")
+            # The engine carries the reader's own result in the same event, so the numbers below
+            # come from what the tool returned and not from a sentence about it.
+            carried = by_intent[-1].get("result") or {}
+            inner = carried.get("content") if isinstance(carried, dict) else None
+            calls = [{"tool": "dwg.inspect",
+                      "ok": bool(carried.get("ok", True)) if isinstance(carried, dict) else True,
+                      "result": inner if isinstance(inner, str) else json.dumps(carried),
+                      "by": "intent"}]
+        else:
+            raise Link("tool link: the model chose no tool at all and the intent layer did not "
+                       "run one. Events seen: "
+                       f"{sorted({str(e.get('event')) for e in events})}")
     named = [c for c in calls if str(c.get("tool") or "") == "dwg.inspect"]
     if not named:
         raise Link(f"tool link: the model called {[c.get('tool') for c in calls]}, not dwg.inspect")
