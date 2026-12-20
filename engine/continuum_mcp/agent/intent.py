@@ -1,0 +1,131 @@
+"""What a message asks for, decided before a model is asked to decide it.
+
+A 1.7B local model asked "ارسم موديل من الرسمة" answers with a paragraph about how one might
+draw a model. It is not being difficult: tool calling is the part of the job these models are
+worst at, and the tool surface costs a third of its context before the question arrives.
+
+So the four things a person asks for most often in this application are read here, from the
+words themselves, and done: a drawing becomes a model, a model is checked, a model is written
+back out, and a drawing is opened. Everything else is left alone - this is a shortcut, not a
+replacement, and a message it does not recognise costs nothing because the model never sees it
+twice.
+
+Nothing here writes to a file on its own. A write tool is proposed in Arabic with the exact
+thing it will do, and it runs on the person's next message only if that message agrees.
+"""
+from __future__ import annotations
+
+import json
+import re
+
+# The verbs, in the words people actually type. Arabic first, because that is what he writes;
+# the English is there for the same reason the interface has both.
+_VERBS = (
+    ("verify", (r"\bافحص\b", r"\bافحصلي\b", r"\bتحقق\b", r"\bراجع\b", r"\bverify\b", r"\bcheck\b")),
+    ("build", (r"\bارسم\b", r"\bارسملي\b", r"\bابني\b", r"\bاعمل موديل\b", r"\bحوّل\b",
+               r"\bbuild\b", r"\bmodel\b")),
+    ("export", (r"\bصدّر\b", r"\bصدر\b", r"\bطلّع\b", r"\bdxf\b", r"\bexport\b")),
+)
+
+# Which tool each intent runs, and whether that tool changes a file.
+_TOOLS = {
+    "verify": {"tool": "model_verify", "writes": False},
+    "build": {"tool": "geometry_to_model", "writes": True},
+    "export": {"tool": "model_to_dxf", "writes": True},
+}
+
+# What the person is asked before a write, in the words they will read. It names the file and
+# what happens to it, because "are you sure" is not a question anyone can answer.
+_CONFIRM = {
+    "build": "هبني موديل من الرسمة دي: {what}. تحب أنفّذ؟",
+    "export": "هكتب الموديل ده في ملف DXF: {what}. تحب أنفّذ؟",
+}
+
+_YES = re.compile(r"^\s*(نفّذ|نفذ|موافق|أيوه|ايوه|أيوة|تمام|ماشي|يلا|ok|okay|yes|go|do it)\b",
+                  re.I)
+
+
+def _path_in(text: str) -> str:
+    """A path the message itself names, or the attachment the engine already saved."""
+    found = re.search(r"(/[^\s\"']+\.(?:dxf|dwg))", text or "", re.I)
+    return found.group(1) if found else ""
+
+
+def detect(message: str, *, attachment_path: str = "") -> dict | None:
+    """The intent in one message, or None when it is not one of ours.
+
+    A message has to carry a verb AND something to act on - a path in the text or a drawing
+    attached to it. "ارسم" alone is a wish, and answering it with a tool that has no file is
+    worse than letting the model talk.
+    """
+    text = str(message or "")
+    lowered = text.lower()
+    path = _path_in(text) or str(attachment_path or "")
+    if not path:
+        return None
+    for intent, patterns in _VERBS:
+        if any(re.search(p, lowered if p.isascii() else text) for p in patterns):
+            spec = _TOOLS[intent]
+            args = _arguments(intent, path)
+            return {"intent": intent, "tool": spec["tool"], "writes": spec["writes"],
+                    "path": path, "arguments": args,
+                    "question": _CONFIRM.get(intent, "{what}").format(what=path)}
+    return None
+
+
+def _arguments(intent: str, path: str) -> dict:
+    if intent == "verify":
+        return {"model_path": path}
+    if intent == "build":
+        return {"entities_path": path}
+    if intent == "export":
+        return {"dxf_path": path.rsplit(".", 1)[0] + ".dxf"}
+    return {}
+
+
+def confirms(message: str) -> bool:
+    """Whether this message is the person saying yes to the question they were just asked."""
+    return bool(_YES.match(str(message or "")))
+
+
+def run(app, plan: dict, *, session_id: str = "") -> dict:
+    """Run the plan, or ask first when it writes.
+
+    Returns {"handled": bool, "said": str, "result": dict}. `handled` means the engine answered
+    and the model is not needed; False means the message was not ours after all.
+    """
+    from .chat_tools import execute_call
+    registry = app.chat_tools()
+    if plan.get("writes") and not plan.get("confirmed"):
+        # The gate: nothing that changes a file runs from one message. The question names the
+        # file and the operation, and the next message is the answer.
+        return {"handled": True, "said": plan["question"], "result": {}, "asked": True}
+    call = {"function": {"name": plan["tool"], "arguments": json.dumps(plan["arguments"])}}
+    out = execute_call(registry, call, allow_writes=bool(plan.get("confirmed")))
+    said = _say(plan, out)
+    return {"handled": True, "said": said, "result": out, "asked": False}
+
+
+def _say(plan: dict, out: dict) -> str:
+    """The answer in Arabic, saying what happened or what to do about it."""
+    if not out.get("ok"):
+        content = out.get("content") or ""
+        try:
+            body = json.loads(content)
+        except ValueError:
+            body = {}
+        code = str(body.get("error") or body.get("code") or "")
+        hint = {
+            "approval_required": "الأداة دي بتغيّر ملف، ومحتاجة موافقتك الأول. قول «نفّذ» وأنا أعملها.",
+            "bad_polygon": "الشكل اللي في الرسمة مش مقفول، فمش قادر أبني منه موديل. صلّح الشكل وأجرّب تاني.",
+            "not_found": "مش لاقي الملف ده على الجهاز. اتأكد من المسار وأجرّب تاني.",
+            "sculta_missing": "محرك المجسمات مش متسطّب على الجهاز، فمش قادر أبني مجسم.",
+        }.get(code, "الأداة مردّتش. جرّب تاني، ولو اتكرر ابعتلي المسار اللي بتحاول تشتغل عليه.")
+        return hint
+    if plan["intent"] == "verify":
+        return "فحصت الموديل، والنتيجة في التفاصيل."
+    if plan["intent"] == "build":
+        return "بنيت الموديل من الرسمة."
+    if plan["intent"] == "export":
+        return f"كتبت الملف: {plan['arguments'].get('dxf_path', '')}"
+    return "تم."
