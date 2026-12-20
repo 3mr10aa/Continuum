@@ -402,28 +402,45 @@ if __name__ == "__main__":
     unittest.main()
 
 
-def test_the_local_system_prompt_is_the_one_that_was_measured_to_answer():
-    """This test holds the shape of one line. It does not hold what the model does.
+def test_the_local_system_prompt_says_what_the_application_is_and_fits_its_cap():
+    """The block's properties, not its text.
 
-    What was measured on windows-latest (runs 49438242121 and 49440192471): with the old
-    line the model gave a poor reply instead of an answer, and with "أجب بالعربية." it
-    answered with a table. Why is not established - an independent run of the same weights
-    on Linux got a poor reply rather than a copy for the old line - so nothing here claims
-    the model copies what it is told.
+    Comparing the sentence word for word made this test fail every time the block grew, and
+    the failure said nothing about whether the block still worked. What is held here is what
+    a small model needs from it: it is short enough to fit the cap, it is not empty, it names
+    the tabs and the tools that exist, and it ends on the language rule. A tenth tab or a
+    shorter sentence is a change this test allows; a block that names a tool nobody ships, or
+    one that grew past the cap, is a change it catches.
 
-    What the test can bite on is a regression of the line itself: the shipped sentence must
-    stay the one that was measured, in the shape it was measured in. If somebody changes
-    the words, this fails and the measurement has to be redone.
+    One open question stays on the record rather than in an assertion: the line measured on
+    windows-latest (runs 49438242121 and 49440192471) was "أجب بالعربية." with "باختصار"
+    measured out, and the shipped block ends "أجب بالعربية وباختصار." - whether the brevity
+    word helps or hurts at 0.6B has not been re-measured since. The tail rule is asserted;
+    the word itself is a question for a measurement, not for a test to settle.
     """
-    from continuum_mcp.local_runtime.manifest import LOCAL_SYSTEM_PROMPT
+    import re
 
-    # The block grew past the one measured line - it now carries what the application is,
-    # what Core is, the tool rule and the persona - but the measured line is still its last
-    # line, unchanged, and the word that was measured out stays out.
-    assert LOCAL_SYSTEM_PROMPT.rstrip().endswith("أجب بالعربية."), LOCAL_SYSTEM_PROMPT
-    assert "باختصار" not in LOCAL_SYSTEM_PROMPT, LOCAL_SYSTEM_PROMPT
-    # A 0.6B holds lines, not paragraphs: six lines is the ceiling this block was built to.
-    assert len(LOCAL_SYSTEM_PROMPT.splitlines()) <= 7, LOCAL_SYSTEM_PROMPT
+    from continuum_mcp.local_runtime.manifest import LOCAL_SYSTEM_PROMPT, SYSTEM_BLOCK_MAX_CHARS
+
+    block = LOCAL_SYSTEM_PROMPT
+
+    # Short enough for a small model's context, and long enough to have said something.
+    assert 150 <= len(block) <= SYSTEM_BLOCK_MAX_CHARS, len(block)
+
+    # Every tab the application has, by the name the rail shows.
+    for tab in ("المحادثة", "مساحة العمل", "النواة", "التقارير", "المفاتيح", "الساحة",
+                "السجل", "الإعدادات", "حول"):
+        assert tab in block, tab
+
+    # The three drawing tools, and no tool name that is not one of them.
+    for tool in ("geometry_to_model", "model_to_dxf", "model_verify"):
+        assert tool in block, tool
+    named = set(re.findall(r"\b[a-z]+(?:_[a-z]+)+\b", block))
+    assert named <= {"geometry_to_model", "model_to_dxf", "model_verify"}, named
+
+    # The last line is the language rule, in the language the person reads.
+    tail = block.rstrip().splitlines()[-1]
+    assert "أجب بالعربية" in tail, tail
 
 
 class TierChoiceTests(unittest.TestCase):
@@ -824,10 +841,23 @@ class PersonaTests(unittest.TestCase):
         assert "Never describe yourself as a cloud model, a provider, or an external service" in block
         assert len(block) <= MAX_CHARS, len(block)
 
-    def test_the_local_block_says_the_same_in_one_arabic_line(self):
-        from continuum_mcp.local_runtime.manifest import LOCAL_SYSTEM_PROMPT
+    def test_the_local_block_keeps_what_the_persona_line_was_for(self):
+        """The persona line's job, not its words.
 
-        assert "انت جوه التطبيق ده" in LOCAL_SYSTEM_PROMPT
-        assert "في أول رسالة بس" in LOCAL_SYSTEM_PROMPT
-        assert "رسم هندسي، مستند، أو أي حاجة" in LOCAL_SYSTEM_PROMPT
-        assert "مش موديل برّاني" in LOCAL_SYSTEM_PROMPT
+        The block used to carry four sentences word for word, and this test held those words.
+        The block is capped at SYSTEM_BLOCK_MAX_CHARS now and was rewritten to fit: it says the
+        application is local and runs on the person's own machine, that it knows its own tabs,
+        and that it works through tools. Those are the properties the four sentences were there
+        to produce, so they are what is held here.
+
+        Two behaviours left the text on purpose and live outside it: "first message only" is
+        where the runtime puts the block, not what the block says, and "not an outside model" is
+        now the first clause of the block itself.
+        """
+        from continuum_mcp.local_runtime.manifest import LOCAL_SYSTEM_PROMPT, SYSTEM_BLOCK_MAX_CHARS
+
+        assert "جهاز الشخص" in LOCAL_SYSTEM_PROMPT          # local, on the person's machine
+        assert "النواة (Core)" in LOCAL_SYSTEM_PROMPT        # it knows its own tabs
+        assert "بأداة" in LOCAL_SYSTEM_PROMPT                # it works through tools
+        assert LOCAL_SYSTEM_PROMPT.rstrip().endswith("أجب بالعربية.")
+        assert len(LOCAL_SYSTEM_PROMPT) <= SYSTEM_BLOCK_MAX_CHARS

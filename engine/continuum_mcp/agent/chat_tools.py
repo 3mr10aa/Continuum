@@ -269,13 +269,14 @@ def run_with_tools(call_model, registry: ToolRegistry, messages: list[dict], *,
 CHAT_TOOL_ALLOW = (
     "dwg.inspect",      # what is open: layers and curve counts, read through the drawing server
     "model.build",      # the real operation: native elements built from the drawing's curves
-    "drawing.export",   # something the person can look at afterwards
+    # drawing.export is not on the surface any more: on a machine without AutoCAD it refuses
+    # itself with EXPORT_NEEDS_AUTOCAD, so it was the largest spec for the least use. It stays
+    # in the catalogue and comes back to this list when AutoCAD is there. model_to_dxf is the
+    # one that writes a drawing without it.
     "run.status",       # whether the operation worked, in the run's own words
-    # A write, on purpose: the ticket needs something on this route to refuse. Without it the
-    # chat could not write anything, so the approval path was never exercised where a person
-    # actually is - and the two tools above that do write were running because their names did
-    # not say so.
-    "workspace_write",
+    # workspace_write was here so the approval path had something to refuse. It is not needed
+    # for that any more: app.command's write actions go through the same gate, and they are the
+    # writes a person actually asks for. It stays in the catalogue.
     # One Autodesk read tool, and the reason is a five-day-old gate: until one of the program's
     # forty is reachable from a chat request, "the app can call Autodesk" is a claim nobody has
     # tested. products is 234 characters and answers what the program can talk to, with no
@@ -300,6 +301,11 @@ CHAT_TOOL_ALLOW = (
     # Both lists belong: the drawing tools are what Core needs, and the diagnosis is what a small
     # model can afford on top of them.
     "diag.selfcheck",
+    # One tool for the window's own commands, so a model that wants to move the person to the
+    # Core page does not need a tool of its own for every screen. It is registered from the
+    # table rather than picked out of the catalogue, because the catalogue is the program's
+    # tools and this one is the application's own commands.
+    "app.command",
 )
 
 
@@ -331,6 +337,14 @@ def chat_registry(base: ToolRegistry | None = None, *,
     full = full if full is not None else chat_catalogue(base)
     picked = ToolRegistry()
     for name in CHAT_TOOL_ALLOW:
+        if name == "app.command":
+            # Not in the catalogue: the table is the application's, and it is registered here.
+            from .actions import handle as _app_handle, spec as _app_spec
+            _s = _app_spec()
+            picked.register(ToolSpec(name=_s["name"], handler=_app_handle, permission="read",
+                                     description=_s["description"],
+                                     input_schema=_s["parameters"]))
+            continue
         try:
             picked.register(full.get(name))
         except Exception:

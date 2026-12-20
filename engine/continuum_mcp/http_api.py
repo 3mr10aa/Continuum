@@ -275,6 +275,35 @@ def fold_system_messages(messages: list) -> list:
     return [{"role": "system", "content": "\n\n".join(systems)}] + rest
 
 
+def _ui_bound(registry, emit):
+    """The registry with `app.command` bound to this turn's stream.
+
+    A command that moves the window answers with the frame to send, and the frame has to go
+    out while the turn is running - not after it, when the person has already read the answer
+    on the wrong page. Only this one tool gets the emitter: the rest of the registry is
+    registered as it was, so nothing else can write to the stream.
+    """
+    from .agent.actions import command as _app_command
+    from .agent.registry import ToolRegistry, ToolSpec
+
+    out = ToolRegistry()
+    for name in registry.names():
+        spec = registry.get(name)
+        if name != "app.command":
+            out.register(spec)
+            continue
+
+        def _run(action, args=None, _emit=emit):
+            answer = _app_command(action, args)
+            if answer.get("ui"):
+                _emit("ui", dict(answer["ui"]))
+            return answer
+
+        out.register(ToolSpec(name=name, handler=_run, permission=spec.permission,
+                              description=spec.description, input_schema=spec.input_schema))
+    return out
+
+
 def _caller_takes(caller, name: str) -> bool:
     """Whether this caller's call() accepts one more keyword.
 
@@ -2069,6 +2098,7 @@ class ApiServer:
                 try:
                     from .agent.intent import confirms as _intent_confirms
                     from .agent.intent import detect as _intent_detect
+                    from .agent.intent import detect_ui as _intent_detect_ui
                     from .agent.intent import run as _intent_run
                 except Exception:  # noqa: BLE001 - an intent layer that cannot load is not an outage
                     _intent_confirms = None
@@ -2088,18 +2118,26 @@ class ApiServer:
                                     _t = str(_part.get("text") or "")
                                     if "saved at " in _t:
                                         _attachment_path = _t.split("saved at ")[1].split(" and read")[0]
-                        _plan = _intent_detect(_said, attachment_path=_attachment_path) or _early_plan
+                        _plan = (_intent_detect_ui(_said)
+                                 or _intent_detect(_said, attachment_path=_attachment_path)
+                                 or _early_plan)
                     if _plan is not None:
                         if not _plan.get("confirmed") and _plan.get("writes"):
                             app.intent_pending = {**_pending, session_id: _plan}
                         _outcome = _intent_run(app, _plan, session_id=session_id)
                         if _outcome.get("handled"):
                             app.run_log.append({"event": "intent", "intent": _plan["intent"],
-                                                "tool": _plan["tool"], "asked": bool(_outcome.get("asked")),
+                                                "tool": _plan.get("tool"), "asked": bool(_outcome.get("asked")),
                                                 "ok": bool((_outcome.get("result") or {}).get("ok"))})
+                            # The window takes one step of its own - a screen, a language, a
+                            # drawing it opens - and it is told before the answer so the
+                            # person sees the place the sentence is talking about. The frame
+                            # carries a name from a short list; the window checks it again.
+                            if _outcome.get("ui"):
+                                emit("ui", dict(_outcome["ui"]))
                             emit("done", {"text": _outcome["said"], "session_id": session_id,
                                           "model": None, "asked": bool(_outcome.get("asked")),
-                                          "intent": _plan["intent"], "tool": _plan["tool"]})
+                                          "intent": _plan["intent"], "tool": _plan.get("tool")})
                             return
                 if asked is not None and not asked.understood:
                     emit("question", {"text": asked.question, "scopes": ["project", "chat"],
@@ -2316,8 +2354,13 @@ class ApiServer:
                                             "tool_calls": got.get("tool_calls") or [],
                                             "status": got.get("status")}
 
-                                looped = run_with_tools(_one_call, surface.registry, messages,
-                                                        specs=surface.specs)
+                                # The one tool that moves the window emits its frame as it
+                                # answers, from the same table the intent layer reads. A copy
+                                # of the registry carries the emitter, so no other tool can
+                                # reach it and the loop needs no new parameter.
+                                looped = run_with_tools(_one_call,
+                                                        _ui_bound(surface.registry, emit),
+                                                        messages, specs=surface.specs)
                                 # A tool turn whose model answered with nothing is not an empty
                                 # bubble. Every tool on the application's own surface answers
                                 # with a `said` sentence, in the person's language, and when the

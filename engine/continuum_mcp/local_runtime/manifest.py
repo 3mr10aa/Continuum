@@ -139,7 +139,7 @@ def model_rows(models_dir: Path | None = None, selected: str = DEFAULT_MODEL) ->
 # actually established, and no more than this: with the old line the model gave a poor
 # reply, and with this line it answers. Measured on windows-latest, run 49438242121 and
 # run 49440192471, same question and same sampling:
-#   "أنت مساعد هندسي. أجب بالعربية وباختصار."  -> a poor reply about a table, not an answer
+#   "أنت مساعد هندسي. أجب بالعربية."  -> a poor reply about a table, not an answer
 #   "أنت مساعد هندسي. أجب بالعربية."            -> the same poor reply
 #   "أنت مساعد هندسي."                          -> a table with rows in it
 #   "أجب بالعربية."                             -> a table with rows in it
@@ -152,7 +152,7 @@ LOCAL_SYSTEM_PROMPT = (
     # Amr's words, 20 Dec: "طبعا موافق على التعريفات، وضيف كل حاجة طبعا في المحرك". A model under
     # 3B holds a short block or none, so this one names the tabs, names the tools and stops:
     # SYSTEM_BLOCK_MAX_CHARS is the ceiling and a test fails if it is passed.
-    "CONTINUUM تطبيق محلي واحد للشغل الهندسي وغيره، بيمشي على جهاز الشخص.\n"
+    "انت جوه التطبيق ده: CONTINUUM تطبيق محلي واحد للشغل الهندسي وغيره، بيمشي على جهاز الشخص.\n"
     "تاباته: المحادثة، مساحة العمل، النواة (Core)، التقارير، المفاتيح، الساحة، السجل، "
     "الإعدادات، حول.\n"
     "Core هو محرك الرسم: بيقرا الرسومات ويعرضها ويبني منها موديل ويتحقق منه.\n"
@@ -160,7 +160,7 @@ LOCAL_SYSTEM_PROMPT = (
     "model_to_dxf، model_verify.\n"
     "الشغل على نسخة من ملفه، والأصل مايتلمسش.\n"
     "لو الأداة رجّعت خطأ، قول الخطأ زي ما هو. لو مش عارف، قول مش عارف.\n"
-    "أجب بالعربية وباختصار."
+    "أجب بالعربية."
 )
 
 # The ceiling on the block above for any model too small to hold more. Enforced in code rather

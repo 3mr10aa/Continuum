@@ -240,13 +240,16 @@ class ModeChoiceTests(unittest.TestCase):
         code_surface = chat_surface(fixed, full, "groq/allam-2-7b")
         fixed_surface = chat_surface(fixed, full, "qwen3:0.6b")
         self.assertEqual(code_surface.names(), ["tools.run", "tools.search"])
-        # Seven, not five: workspace_write joined the list so the ticket gate has a write on
-        # this route to refuse, and the application's own diagnosis joined it so a small model
-        # can answer "why is nothing happening". The other six of the app's tools are code-mode
-        # only - the arithmetic behind that is in chat_tools.CHAT_TOOL_ALLOW.
-        self.assertEqual(len(fixed_surface.names()), 7)
-        self.assertIn("workspace_write", fixed_surface.names())
+        # The surface after both changes: the application's own diagnosis joined it (a small
+        # model can answer "why is nothing happening"), app.command joined it (one call for the
+        # window's commands), and two left: workspace_write, because the writes a person asks
+        # for now go through app.command's table and the same gate, and drawing.export, because
+        # on a machine without AutoCAD it refuses itself and was the largest spec for the least
+        # use. Both of those stay in the catalogue.
+        self.assertIn("app.command", fixed_surface.names())
         self.assertIn("diag.selfcheck", fixed_surface.names())
+        self.assertNotIn("workspace_write", fixed_surface.names())
+        self.assertEqual(len(fixed_surface.names()), 9)
         self.assertIn("code mode", code_surface.said())
         self.assertIn("0.6B", fixed_surface.said())
 
