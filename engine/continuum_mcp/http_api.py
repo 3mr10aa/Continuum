@@ -2361,8 +2361,6 @@ class ApiServer:
                                 looped = run_with_tools(_one_call,
                                                         _ui_bound(surface.registry, emit),
                                                         messages, specs=surface.specs)
-                                looped = run_with_tools(_one_call, surface.registry, messages,
-                                                        specs=surface.specs)
                                 # A tool turn whose model answered with nothing is not an empty
                                 # bubble. Every tool on the application's own surface answers
                                 # with a `said` sentence, in the person's language, and when the
