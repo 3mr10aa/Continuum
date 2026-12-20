@@ -16,7 +16,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
-from continuum_mcp import voice_stream
+from continuum_mcp import config, voice_stream
 
 
 class _Settings:
@@ -98,6 +98,25 @@ class Opening(unittest.TestCase):
             with self.assertRaises(voice_stream.StreamError) as caught:
                 voice_stream.open_session(settings, "ar")
             self.assertEqual(caught.exception.code, "stream_off")
+
+
+class Settings(unittest.TestCase):
+    def test_the_engine_carries_every_knob_the_live_path_reads(self):
+        # This module reads its six settings through getattr, so a lane that renames or drops one
+        # does not crash anything - it makes the knob stop working, in silence, which is worse.
+        # The defaults are the measured ones: 8 s window, 0.8 s hop, 0.8 s margin, one core.
+        fields = config.Settings.model_fields
+        want = {
+            "voice_stream_enabled": True,
+            "voice_stream_window_ms": 8000,
+            "voice_stream_hop_ms": 800,
+            "voice_stream_margin_ms": 800,
+            "voice_stream_threads": 1,
+            "voice_stream_min_confidence": 0.0,
+        }
+        for name, value in want.items():
+            self.assertIn(name, fields, f"{name} is read by voice_stream.py and missing here")
+            self.assertEqual(fields[name].default, value)
 
 
 class Feeding(unittest.TestCase):
