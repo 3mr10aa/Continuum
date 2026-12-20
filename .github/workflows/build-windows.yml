@@ -458,6 +458,9 @@ jobs:
             $msg = ($answer.Content | ConvertFrom-Json).choices[0].message
             Write-Host ("session answered: content {0} characters, tool_calls {1}" -f "$($msg.content)".Length, @($msg.tool_calls).Count)
             if ($msg.content) { Write-Host ("session said: " + "$($msg.content)".Substring(0, [Math]::Min(200, "$($msg.content)".Length))) }
+            foreach ($call in @($msg.tool_calls)) {
+              if ($call) { Write-Host ("session called: {0} with {1}" -f $call.function.name, "$($call.function.arguments)") }
+            }
           } else {
             $ask = @{ model = 'footprint'; messages = @(@{ role = 'user'; content = 'ما هي عاصمة مصر؟ اكتب سطر واحد.' }); temperature = 0.7; max_tokens = 64 } | ConvertTo-Json -Depth 6 -Compress
             $answer = Invoke-WebRequest -Uri "http://127.0.0.1:$port/v1/chat/completions" -Method Post -ContentType 'application/json' -Body $ask -UseBasicParsing -TimeoutSec 900
