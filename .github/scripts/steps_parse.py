@@ -5,12 +5,17 @@ whose code never ran - and the only place that shows up is forty minutes into a 
 everything before it has passed. The signature job parses each script with the same parser the
 shell itself uses, in seconds, so that class of mistake is found before the build starts.
 
+GitHub's own ${{ ... }} expressions are substituted before the shell ever sees the script, so
+they are replaced here with a plain word first. Left in place, the parser reports them as
+errors in scripts that run perfectly well, which is a false alarm the check cannot afford.
+
 Usage: steps_parse.py <workflow.yml> <out-dir> [job]
 """
 import pathlib
 import re
 import sys
 
+EXPR = re.compile(r"\$\{\{.*?\}\}", re.S)
 STEP = re.compile(r"^(\s*)- name: (.*)$")
 RUN = re.compile(r"^(\s*)run: \|\s*$")
 JOB = re.compile(r"^  [A-Za-z0-9_-]+:$")
@@ -59,6 +64,7 @@ def scripts(path, job):
         indents = [len(l) - len(l.lstrip(" ")) for l in block if l.strip()]
         cut = min(indents) if indents else 0
         body = "\n".join(l[cut:] if l.strip() else "" for l in block) + "\n"
+        body = EXPR.sub("GITHUB_EXPR", body)
         found.append((name, body))
     return found
 
