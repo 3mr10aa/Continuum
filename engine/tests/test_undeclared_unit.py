@@ -66,6 +66,10 @@ def test_a_drawing_that_declares_nothing_is_read_from_its_own_extent(tmp_path):
     # Every wall, including the three partitions: the defect this rule removes was that a
     # 200 mm wall arrived as 0.2 and fell under the band, leaving two to four.
     assert read["counts"]["walls"] == 7, read["counts"]
+    # And every wall says which layer it came from: when no layer on the file is named like a
+    # wall the reader uses every layer, so without this a wall traced out of a centre line looks
+    # exactly like one traced out of the wall layer.
+    assert read["wall_layers"] == {"A-WALL": 7}, read["wall_layers"]
     thicknesses = sorted({w["thickness"] for w in read["model"]["walls"]})
     assert thicknesses == [200.0], thicknesses
 
@@ -106,3 +110,18 @@ def test_a_drawing_that_is_no_building_either_way_keeps_millimetres_and_says_so(
     from continuum_mcp.core_geometry import GeometryRefused
     with pytest.raises(GeometryRefused):
         read_drawing(str(_written(tmp_path, "chip.dxf", scale=0.01)))
+
+
+def test_a_wall_traced_out_of_a_centre_line_says_so(tmp_path):
+    # Nothing on this file is named like a wall, so every layer is used - and the only linework
+    # is two centre lines 0.2 apart, which pair into a wall. The count per layer is how the
+    # drawing gives itself away; the fallback itself is left alone until the drawing says what
+    # its layers are.
+    path = tmp_path / "cen.dxf"
+    path.write_text("\n".join(["0", "SECTION", "2", "ENTITIES",
+                               "0", "LINE", "8", "CEN", "10", "0", "20", "0", "11", "58.5", "21", "0",
+                               "0", "LINE", "8", "CEN", "10", "0", "20", "0.2", "11", "58.5", "21", "0.2",
+                               "0", "ENDSEC", "0", "EOF"]) + "\n", encoding="utf-8")
+    read = read_drawing(str(path))
+    assert read["counts"]["walls"] == 1, read["counts"]
+    assert read["wall_layers"] == {"CEN": 1}, read["wall_layers"]

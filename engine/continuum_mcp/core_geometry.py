@@ -247,6 +247,7 @@ def _model_from_dxf(file: Path, wall_height: float, source: Path, route: str) ->
         "counts": counts,
         "unknown": unknown,
         "unit_rule": units,
+        "wall_layers": model.get("wall_layers", {}),
         "layers": layers,
         "read_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }

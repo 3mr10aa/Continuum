@@ -31,18 +31,26 @@ def _len(v): return math.hypot(v[0], v[1])
 
 
 def _segments(entities, layer_re):
+    """The linework a wall can be made of, each segment carrying the layer it came from.
+
+    The layer travels with the segment because the drawing's own layer names are the only
+    evidence of where a wall came from: when nothing on the file matches WALL_LAYER this
+    function uses every layer, so a wall traced out of a centre line would otherwise look
+    exactly like one traced out of layer 1.
+    """
     segs = []
     use_all = not any(layer_re.search(e.get("layer", "")) for e in entities)
     for e in entities:
         if e["type"] not in ("LINE", "LWPOLYLINE", "POLYLINE"):
             continue
-        if not use_all and not layer_re.search(e.get("layer", "")):
+        layer = str(e.get("layer") or "")
+        if not use_all and not layer_re.search(layer):
             continue
         pts = e["pts"]
         pairs = list(zip(pts, pts[1:]))
         if e.get("closed") and len(pts) > 2:
             pairs.append((pts[-1], pts[0]))
-        segs += [(tuple(a), tuple(b)) for a, b in pairs if _len(_sub(b, a)) > 1]
+        segs += [(tuple(a), tuple(b), layer) for a, b in pairs if _len(_sub(b, a)) > 1]
     return segs
 
 
@@ -53,13 +61,13 @@ def recognize(entities: list[dict], height=3000.0, t_min=50.0, t_max=600.0,
     segs = _segments(entities, WALL_LAYER)
     used, walls = set(), []
     # pair each segment with the closest parallel, overlapping partner
-    for i, (a1, b1) in enumerate(segs):
+    for i, (a1, b1, layer1) in enumerate(segs):
         if i in used:
             continue
         d1 = _sub(b1, a1); L1 = _len(d1); u = (d1[0] / L1, d1[1] / L1)
         n = (-u[1], u[0])
         best = None
-        for j, (a2, b2) in enumerate(segs):
+        for j, (a2, b2, _layer2) in enumerate(segs):
             if j <= i or j in used:
                 continue
             d2 = _sub(b2, a2)
@@ -81,9 +89,15 @@ def recognize(entities: list[dict], height=3000.0, t_min=50.0, t_max=600.0,
             p = lambda s: [round(a1[0] + u[0] * s + n[0] * off, 3), round(a1[1] + u[1] * s + n[1] * off, 3)]
             walls.append({"id": f"W{len(walls)+1}", "level": "L1", "start": p(lo), "end": p(hi),
                           "thickness": round(t, 3), "height": height,
-                          "source": {"segments": [i, j]}})
+                          "layer": layer1, "source": {"segments": [i, j]}})
+    # Which layers the walls actually came from. Not a decision - the fallback to every layer
+    # stays - but without it a wall traced from a centre line is indistinguishable from one
+    # traced from the wall layer, and the drawing cannot be judged.
+    wall_layers = {}
+    for w in walls:
+        wall_layers[w["layer"]] = wall_layers.get(w["layer"], 0) + 1
     model = {"schema": SCHEMA, "units": "mm", "levels": [lvl], "walls": walls,
-             "openings": [], "columns": []}
+             "openings": [], "columns": [], "wall_layers": wall_layers}
     _recognize_openings(entities, model)
     _recognize_columns(entities, model, height)
     return model

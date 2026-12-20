@@ -7460,6 +7460,20 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
                         }
                         #[cfg(feature = "frames")]
                         println!("gate units: declared={declared} scale_to_mm={scale} extent={extent} as_mm_m={as_mm} as_m_m={as_m} rule=\"{rule}\"");
+                        // Where the walls came from, layer by layer. The reader falls back to
+                        // every layer when nothing on the file is named like a wall, so without
+                        // this a wall traced out of a centre line is indistinguishable from one
+                        // traced out of the drawing's wall layer. Printed, not acted on: the
+                        // fallback stays as it is until the drawing says otherwise.
+                        #[cfg(feature = "frames")]
+                        if let Some(map) = v.get("wall_layers").and_then(|x| x.as_object()) {
+                            let mut parts: Vec<String> = map.iter().map(|(k, n)| {
+                                let name = if k.is_empty() { "<no layer>".to_string() } else { k.clone() };
+                                format!("{name}={n}")
+                            }).collect();
+                            parts.sort();
+                            println!("gate walls by layer: {}", parts.join(" "));
+                        }
                         c.note.clear();
                         c.note_detail.clear();
                         if let Some(file) = core::journal_path() {
