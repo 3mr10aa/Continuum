@@ -16,6 +16,50 @@ def _pairs(text: str):
         yield lines[i].strip(), lines[i + 1].rstrip("\r")
 
 
+def unit_scale(pairs) -> dict:
+    """The one place that decides what a DXF's units are. Every reader calls this.
+
+    `$INSUNITS` is the file's own declaration and it is the only authority. It is often absent,
+    and 0 means "unitless" - and until now both were read as millimetres without a word, which is
+    how a drawing authored in metres reached the page with one-unit walls and a number that looked
+    as authoritative as a measured one. When the file does not declare its units, this says so and
+    names the rule it used: `$MEASUREMENT` decides the system (1 metric, 0 imperial), and a metric
+    drawing with no declared unit is read as millimetres, an imperial one as inches. The caller
+    passes `declared: false` on to the page and to the run log, so nobody is handed a guess
+    dressed as a measurement.
+    """
+    insunits = None
+    measurement = None
+    for i, (c, v) in enumerate(pairs):
+        if c != "9" or i + 1 >= len(pairs):
+            continue
+        if v == "$INSUNITS":
+            try:
+                insunits = int(float(pairs[i + 1][1]))
+            except (TypeError, ValueError):
+                insunits = None
+        elif v == "$MEASUREMENT":
+            try:
+                measurement = int(float(pairs[i + 1][1]))
+            except (TypeError, ValueError):
+                measurement = None
+    if insunits not in (None, 0) and insunits in INSUNITS_TO_MM:
+        return {"insunits": insunits, "measurement": measurement, "declared": True,
+                "scale_to_mm": INSUNITS_TO_MM[insunits],
+                "rule": f"$INSUNITS {insunits} declares the unit"}
+    if measurement == 1:
+        return {"insunits": insunits, "measurement": measurement, "declared": False,
+                "scale_to_mm": 1.0,
+                "rule": "the file declares no unit; $MEASUREMENT 1 (metric) so it is read as millimetres"}
+    if measurement == 0:
+        return {"insunits": insunits, "measurement": measurement, "declared": False,
+                "scale_to_mm": 25.4,
+                "rule": "the file declares no unit; $MEASUREMENT 0 (imperial) so it is read as inches"}
+    return {"insunits": insunits, "measurement": measurement, "declared": False,
+            "scale_to_mm": 1.0,
+            "rule": "the file declares no unit and no measurement system; it is read as millimetres"}
+
+
 def read_dxf(path: str) -> dict:
     raw = Path(path).read_bytes()
     text = raw.decode("utf-8", errors="replace") if b"\xef\xbb\xbf" in raw[:3] or _is_utf8(raw) \
@@ -66,7 +110,8 @@ def read_dxf(path: str) -> dict:
         e.pop("_end", None)
         if e["pts"]:
             out.append(e)
-    s = INSUNITS_TO_MM.get(insunits, 1.0)
+    units = unit_scale(pairs)
+    s = units["scale_to_mm"]
     for e in out:
         e["pts"] = [[round(p[0] * s, 4), round(p[1] * s, 4)] for p in e["pts"]]
         if "radius" in e:
@@ -77,8 +122,8 @@ def read_dxf(path: str) -> dict:
             if e.get("pts"):
                 e["pts"] = [[round(p[0] * s, 4), round(p[1] * s, 4)] for p in e["pts"]]
     out, block_stats = explode_inserts(out, blocks)
-    return {"insunits": insunits, "scale_to_mm": s, "entities": out,
-            "blocks": blocks, "block_stats": block_stats}
+    return {"insunits": units["insunits"], "scale_to_mm": s, "entities": out,
+            "blocks": blocks, "block_stats": block_stats, "units": units}
 
 
 BLOCK_ENTITIES = ("LINE", "LWPOLYLINE", "POLYLINE", "INSERT", "CIRCLE", "ARC", "TEXT", "MTEXT",

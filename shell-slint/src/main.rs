@@ -7205,23 +7205,56 @@ fn gate_counters(c: &core::Core) {
 /// changes: this decides how much of the page the drawing fills, not what the drawing is.
 fn fit_plan_to_plan(c: &mut core::Core) {
     let (mut x0, mut y0, mut x1, mut y1) = (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+    let mut xs: Vec<f32> = Vec::new();
+    let mut ys: Vec<f32> = Vec::new();
     for shape in &c.plan {
         for p in &shape.points {
             x0 = x0.min(p[0]);
             y0 = y0.min(p[1]);
             x1 = x1.max(p[0]);
             y1 = y1.max(p[1]);
+            xs.push(p[0]);
+            ys.push(p[1]);
         }
     }
-    if !(x0.is_finite() && y0.is_finite() && x1.is_finite() && y1.is_finite()) {
+    if !(x0.is_finite() && y0.is_finite() && x1.is_finite() && y1.is_finite()) || xs.is_empty() {
         return;
     }
-    let w = (x1 - x0).max(1.0);
-    let h = (y1 - y0).max(1.0);
-    c.plan_center = [(x0 + x1) / 2.0, (y0 + y1) / 2.0];
+    // The raw box is what the drawing claims; the robust box is where 98% of its vertices are on
+    // each axis. One element far from the rest - a wall 200 m out on a room drawn in metres -
+    // owns two corners of the raw box and nothing else, and fitting to it turned the room into a
+    // hairline. The robust box is the extent the person is drawing in; the raw one is printed
+    // beside it and a warning is named when they disagree by more than twice, so a stray element
+    // is reported rather than silently ignored.
+    let (rx0, rx1) = robust_range(&mut xs);
+    let (ry0, ry1) = robust_range(&mut ys);
+    let raw_w = (x1 - x0).max(1.0);
+    let raw_h = (y1 - y0).max(1.0);
+    let w = (rx1 - rx0).max(1.0);
+    let h = (ry1 - ry0).max(1.0);
+    c.plan_center = [(rx0 + rx1) / 2.0, (ry0 + ry1) / 2.0];
     // 1.12: a little air on every side, so a wall that is the whole drawing does not touch the
     // page's own border and read as clipped.
     c.plan_span = w.max(h) * 1.12;
+    let ratio = (raw_w.max(raw_h) / c.plan_span).max(c.plan_span / raw_w.max(raw_h));
+    if ratio > 2.0 {
+        eprintln!(
+            "plan_extent_warning: the raw box is {:.1}x{:.1} and the robust box is {:.1}x{:.1} ({:.1}x apart); the drawing is fitted to the robust one, and the elements outside it are not dropped",
+            raw_w, raw_h, w, h, ratio
+        );
+    }
+}
+
+/// The range that holds 98% of the values: the 1st percentile to the 99th, on a sorted copy.
+fn robust_range(values: &mut Vec<f32>) -> (f32, f32) {
+    values.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let n = values.len();
+    if n == 0 {
+        return (0.0, 0.0);
+    }
+    let lo = values[((n as f32 * 0.01).floor() as usize).min(n - 1)];
+    let hi = values[(((n as f32 * 0.99).ceil()) as usize).min(n - 1)];
+    (lo, hi)
 }
 
 /// A load that did not land leaves nothing of the page's own sample behind.
@@ -7327,6 +7360,23 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
                         // How much of the page the drawing fills is decided here, from the
                         // drawing itself, on every load.
                         fit_plan_to_plan(&mut c);
+                        // What the reader decided about this file's units, and whether the file
+                        // said. A number that looks measured and is a rule is the worst kind of
+                        // wrong, so the page says which it is.
+                        let units = v.get("unit_rule").cloned().unwrap_or(serde_json::Value::Null);
+                        let declared = units.get("declared").and_then(|x| x.as_bool()).unwrap_or(true);
+                        let rule = units.get("rule").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                        let scale = units.get("scale_to_mm").and_then(|x| x.as_f64()).unwrap_or(1.0);
+                        if !declared {
+                            c.status = format!(
+                                "{} · {}",
+                                c.status,
+                                tr("الرسمة مابلّغتش عن وحدتها، فاتقريت مليمتر — مش قياس منها",
+                                   "the drawing did not declare its units, so it was read as millimetres - not a measurement from the file")
+                            );
+                        }
+                        #[cfg(feature = "frames")]
+                        println!("gate units: declared={declared} scale_to_mm={scale} rule=\"{rule}\"");
                         c.note.clear();
                         c.note_detail.clear();
                         if let Some(file) = core::journal_path() {
