@@ -19,14 +19,27 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ENGINE = os.path.abspath(os.path.join(HERE, "..", "..", "engine"))
 sys.path.insert(0, ENGINE)
 
-from continuum_mcp.agent.chat_tools import chat_registry, tool_specs  # noqa: E402
-from continuum_mcp.local_runtime.manifest import LOCAL_SYSTEM_PROMPT  # noqa: E402
-
-
 def main() -> int:
+    # Imported here, not at the top, so a missing dependency says so in one line instead of
+    # printing a traceback and letting the caller measure an empty prompt.
+    try:
+        from continuum_mcp.agent.chat_tools import chat_registry, tool_specs
+        from continuum_mcp.local_runtime.manifest import LOCAL_SYSTEM_PROMPT
+    except Exception as error:  # noqa: BLE001 - the message is the point
+        sys.stderr.write("the engine could not be imported for the prompt spec: %s: %s\n"
+                         % (type(error).__name__, error))
+        return 2
+
     tools = tool_specs(chat_registry())
-    payload = {"tools": tools, "system": LOCAL_SYSTEM_PROMPT}
-    sys.stdout.write(json.dumps(payload, ensure_ascii=False))
+    system = LOCAL_SYSTEM_PROMPT
+    # A session measurement with an empty block is not a session measurement. The first attempt
+    # at this printed "1 tools, system line 0 characters" and the run reported a peak for a
+    # prompt that carried neither, so the shape is checked before anything is measured.
+    if len(tools) < 5 or len(system) < 100:
+        sys.stderr.write("the prompt spec came out empty: %d tools, %d characters of system line\n"
+                         % (len(tools), len(system)))
+        return 3
+    sys.stdout.write(json.dumps({"tools": tools, "system": system}, ensure_ascii=False))
     return 0
 
 

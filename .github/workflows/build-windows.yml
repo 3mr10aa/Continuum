@@ -430,7 +430,13 @@ jobs:
             # short line back.
             $env:PYTHONIOENCODING = 'utf-8'
             [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+            # The engine's tool registry imports pydantic through the agent package. This job has
+            # no payload and installs nothing else: one package, so the block measured here is the
+            # block the app sends rather than a copy of it.
+            python -m pip install --quiet 'pydantic>=2.7,<3'
+            if ($LASTEXITCODE -ne 0) { throw 'pydantic could not be installed, so the tools block cannot be read from the engine' }
             $spec = (python .github/scripts/app_prompt_spec.py) | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0) { throw 'the prompt spec could not be built from the engine, so a session was not measured' }
             $toolsJson = ($spec.tools | ConvertTo-Json -Depth 30 -Compress)
             Write-Host ("session: {0} tools, tools block {1} characters, system line {2} characters" -f @($spec.tools).Count, $toolsJson.Length, "$($spec.system)".Length)
             $body = @{
