@@ -2927,7 +2927,14 @@ jobs:
             # 2026-12-15; the installer had compressed the file and put it where it belongs.
             if (-not (Test-Path -LiteralPath (Join-Path $dir $rel))) { $rel }
           })
-          Write-Host ("payload files: {0}; installed files: {1}; payload files not installed: {2}" -f $payloadFiles, $installedFiles, $missing.Count)
+          # "present", not "intact": this is Test-Path, which answers whether the path exists. A
+          # file whose bytes are wrong passes here and is caught by the setup's own hash check,
+          # so the sentence must not claim more than the check does.
+          $presence = ("payload files: {0}; installed files: {1}; payload files present by name: {2} of {0}; payload files absent: {3}" -f `
+                       $payloadFiles, $installedFiles, ($payloadFiles - $missing.Count), $missing.Count)
+          Write-Host $presence
+          $presence | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          "presence is Test-Path, not a hash: the setup's own check is what proves the bytes" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           if ($missing.Count -gt 0) {
             Write-Host '--- payload files that did not install ---'
             $missing | Select-Object -First 40 | ForEach-Object { Write-Host "  $_" }
@@ -3057,7 +3064,10 @@ jobs:
           $model = Join-Path $dir ("models\" + $env:VOICE_MODEL_FILE)
           if (-not (Test-Path $model)) { throw "the model $env:VOICE_MODEL_FILE is not in the installed folder" }
           Add-Content -Path $model -Value 'x' -NoNewline
-          Write-Host ("tamper: {0} now hashes to {1}, and the manifest names another" -f $env:VOICE_MODEL_FILE, (Get-FileHash $model -Algorithm SHA256).Hash.ToLower())
+          $tamperedHash = (Get-FileHash $model -Algorithm SHA256).Hash.ToLower()
+          $said = "tamper: {0} now hashes to {1}, and the manifest names another" -f $env:VOICE_MODEL_FILE, $tamperedHash
+          Write-Host $said
+          $said | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
           $log2 = Join-Path $env:RUNNER_TEMP 'tamper-2.log'
           $p2 = Start-Process -FilePath $exe -PassThru -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$dir","/LOG=$log2")
@@ -3067,9 +3077,19 @@ jobs:
             foreach ($line in @(Get-Content $log2 -Tail 30 -ErrorAction SilentlyContinue)) { Write-Host $line }
             throw "the setup exited $($p2.ExitCode) over a folder that does not match what it packed; 21 is the code that says it checked"
           }
-          if (Test-Path (Join-Path $dir 'install-complete.txt')) { throw 'the setup stamped an install it knew was not what it packed' }
-          Write-Host 'tamper: exit 21, and no sentinel - the folder is not claimed as this version'
-          "tamper: exit 21 and no sentinel - the setup refuses to stamp a folder that is not what it packed" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          $sentinel = Join-Path $dir 'install-complete.txt'
+          $stamped = Test-Path $sentinel
+          if ($stamped) { throw 'the setup stamped an install it knew was not what it packed' }
+          # Where the 21 came from, in words a reader can check: this script never returns 21 -
+          # it either continues or throws, and a throw exits 1. So a 21 in $p2.ExitCode is the
+          # setup's own guard, not this step's.
+          $tamper = @(
+            "tamper: the setup exited $($p2.ExitCode) over a folder that does not match what it packed",
+            "tamper: install-complete.txt after the tampered install: absent",
+            "tamper: the code came from the setup - this step never returns 21; it throws, and a throw is exit 1",
+            "tamper: so the payload hash check refused the folder and wrote no sentinel"
+          )
+          $tamper | ForEach-Object { Write-Host $_; $_ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
 
       - name: Launch it the way the shortcut does, and wait for its window
         run: |
