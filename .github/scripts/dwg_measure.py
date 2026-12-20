@@ -325,19 +325,36 @@ def main():
               f"{type(error).__name__}: {error}")
         return 1
     read = reader.read_dxf(dxf)
-    read_points = []
-    for entity in read.get("entities") or []:
-        read_points.extend(entity.get("pts") or [])
+
+    def points_of(items):
+        """Whatever shape the reader returns, take the points that are really there.
+
+        The first run of this died on "str object has no attribute get" because a block is not
+        always a list of entity dicts, and a measurement that crashes on a shape it did not expect
+        reports nothing at all.
+        """
+        found = []
+        for entity in items or []:
+            if isinstance(entity, dict):
+                found.extend(p for p in (entity.get("pts") or []) if isinstance(p, (list, tuple)))
+            elif isinstance(entity, (list, tuple)) and len(entity) == 2:
+                found.append(entity)
+        return found
+
+    read_points = points_of(read.get("entities"))
     for block in (read.get("blocks") or {}).values():
-        for entity in (block or []):
-            read_points.extend(entity.get("pts") or [])
+        if isinstance(block, dict):
+            read_points.extend(points_of(block.get("entities")))
+        else:
+            read_points.extend(points_of(block))
     stats = read.get("block_stats") or {}
     print(f"dwg measure: reader insunits={read.get('insunits')} "
           f"scale_to_mm={read.get('scale_to_mm')} entities={len(read.get('entities') or [])} "
           f"blocks={len(read.get('blocks') or {})} inserts={stats.get('inserts')} "
           f"expanded={stats.get('expanded')} missing={stats.get('missing')}")
     print(f"dwg measure: reader bbox={box_line(bbox(read_points))} over {len(read_points)} point(s)")
-    read_inserts = [e for e in (read.get("entities") or []) if e.get("type") == "INSERT"]
+    read_inserts = [e for e in (read.get("entities") or [])
+                    if isinstance(e, dict) and e.get("type") == "INSERT"]
     for entity in read_inserts[:20]:
         print(f"dwg measure: reader insert block={entity.get('name') or '(unnamed)'} "
               f"at={entity.get('pts')} scale=({entity.get('scale')},{entity.get('yscale')}) "
