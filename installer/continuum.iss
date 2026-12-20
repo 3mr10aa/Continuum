@@ -59,7 +59,11 @@ ArchitecturesInstallIn64BitMode=x64compatible
 ; An update runs while the app may still be open. Inno asks Windows' Restart Manager to
 ; close whatever holds these files, then writes them. RestartApplications is off because
 ; the launcher starts the app again itself once the setup has finished.
-CloseApplications=yes
+; force, not yes: with "yes" Windows' Restart Manager asks the person whether to close the
+; application, and that question has the same shape as the per-file ones below - a dialog in the
+; middle of an update the person already asked for. The setup closes what it needs itself, in
+; PrepareToInstall, and a process that will not close stops the install with one message.
+CloseApplications=force
 RestartApplications=no
 
 [Languages]
@@ -90,10 +94,13 @@ Type: filesandordirs; Name: "{app}\py"
 Type: filesandordirs; Name: "{app}\continuum_mcp"
 Type: filesandordirs; Name: "{app}\continuum_tokens"
 Type: filesandordirs; Name: "{app}\autodesk_mcp"
-; The local model's runtime. Cleared like the program's own folders because it IS the
-; program's: a build that ships a different llama.cpp must not leave the previous
-; build's kernels beside the new server, and the server loads whichever it finds.
-Type: filesandordirs; Name: "{app}\llama"
+; The local model's runtime is NOT deleted here, and that is deliberate. It lives in a folder
+; named after its build ({app}\llama\b13269), so a build that ships a different llama.cpp
+; writes its own folder and cannot mix kernels with the old one - the reason the delete was
+; here does not apply. What the delete did do: it removed a 24 MB runtime that the setup then
+; had to put back while a running engine held it open, which is one of the ways the runtime
+; ended up missing after an install, and a missing runtime makes the app offer a download that
+; cannot happen offline.
 Type: files; Name: "{app}\*.ps1"
 Type: files; Name: "{app}\*.vbs"
 Type: files; Name: "{app}\*.bat"
@@ -206,20 +213,45 @@ end;
 // This lives in the setup and not only in update.ps1 on purpose: an older installed version
 // carries an older updater that cannot be taught this, and the setup that arrives is always
 // the new one. That is what lets 0.2.3 update to 0.2.4 with its window open.
+function CloseAppScript(): String;
+begin
+  // 64-bit PowerShell on a 64-bit machine. The setup is a 32-bit program, so a bare
+  // 'powershell.exe' is the SysWOW64 one, and there Process.Path throws for every 64-bit
+  // process - which is every part of this app. The script reads its processes through WMI now,
+  // so bitness does not decide the answer, but running it on the 64-bit host removes the whole
+  // question.
+  if FileExists(ExpandConstant('{sysnative}\WindowsPowerShell\v1.0\powershell.exe')) then
+    Result := ExpandConstant('{sysnative}\WindowsPowerShell\v1.0\powershell.exe')
+  else
+    Result := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   rc: Integer;
+  ran: Boolean;
 begin
   Result := '';
   ExtractTemporaryFile('close-app.ps1');
-  if Exec('powershell.exe',
-          '-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "' +
-          ExpandConstant('{tmp}\close-app.ps1') + '" -AppDir "' + ExpandConstant('{app}') + '"',
-          '', SW_HIDE, ewWaitUntilTerminated, rc) then
+  ran := Exec(CloseAppScript(),
+              '-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "' +
+              ExpandConstant('{tmp}\close-app.ps1') + '" -AppDir "' + ExpandConstant('{app}') + '"',
+              '', SW_HIDE, ewWaitUntilTerminated, rc);
+  if not ran then
   begin
-    if rc = 10 then
-      ClosedApp := True;
+    // Without this the install would go on with the app still running and ask about every file
+    // it cannot replace. One sentence instead of forty dialogs.
+    Result := 'المشبّك مش قادر يقفل برنامج Continuum قبل ما يستبدل ملفاته. اقفل التطبيق من الشريط ' +
+              '(أو من مدير المهام: continuum-ui و python و llama-server)، وبعدين شغّل المشبّك تاني.';
+    exit;
   end;
+  if rc = 10 then
+    ClosedApp := True;
+  if rc = 2 then
+    // Something of the app would not close. Replacing its files now means a prompt per file,
+    // and answering "skip" leaves a mix of two versions on the disk.
+    Result := 'برنامج Continuum لسه شغّال، فالمشبّك مش قادر يستبدل ملفاته. اقفل التطبيق من الشريط ' +
+              '(أو من مدير المهام: continuum-ui و python و llama-server)، وبعدين شغّل المشبّك تاني.';
 end;
 
 function WantsRelaunch(): Boolean;
