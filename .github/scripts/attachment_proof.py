@@ -121,7 +121,7 @@ def ask(base, token, text, attachment, model):
         # printed as what they are instead of being reported as a missing drawing line.
         raise Failure(f"the engine answered with no text for {attachment['name']}; "
                       f"its events were: {describe(events)}")
-    return said, list(done.get("set_aside") or []), len(events)
+    return said, list(done.get("set_aside") or []), events
 
 
 def drawing_result(events):
@@ -174,6 +174,43 @@ def drawing_result(events):
     return found
 
 
+def geometry(base, token, path):
+    """The page's own read of a drawing: the route the Core page calls, on the same file."""
+    import urllib.parse
+    url = base + "/v1/geometry?path=" + urllib.parse.quote(path)
+    request = urllib.request.Request(url, headers={"Authorization": "Bearer " + token})
+    try:
+        with urllib.request.urlopen(request, timeout=180) as response:
+            return json.loads(response.read().decode())
+    except urllib.error.HTTPError as error:
+        body = error.read().decode("utf-8", "replace")
+        raise Failure(f"the page's own route refused the kept attachment: HTTP {error.code}: {body[:300]}")
+
+
+def saved_attachment(session_id, name):
+    """The file the engine kept for this session, from the place it keeps it.
+
+    The engine writes an attachment into its data dir under chat_attachments/<session>/ and keeps it
+    for the session. Finding it and reading it back through the page's own route is the invariant
+    that matters: the chat and the canvas cannot disagree about a drawing when they read the same
+    file with the same reader. Where the file lives is the engine's business, so this looks for it
+    and prints the folder it found rather than assuming a path.
+    """
+    root = os.environ.get("CONTINUUM_DATA_DIR", "")
+    if not root:
+        raise Failure("CONTINUUM_DATA_DIR is not set, so the engine's attachments folder cannot be "
+                      "found and nothing here can be read back")
+    folder = os.path.join(root, "chat_attachments", session_id)
+    if not os.path.isdir(folder):
+        raise Failure(f"the engine kept no attachments folder for {session_id} at {folder}")
+    names = sorted(os.listdir(folder))
+    print(f"  kept: {folder} holds {names}")
+    for candidate in names:
+        if candidate.endswith(name) or name in candidate:
+            return os.path.join(folder, candidate)
+    raise Failure(f"the attachment {name} is not in {folder} - the engine did not keep it for the session")
+
+
 def route_check(base, token, session_id, name, expect_local=True):
     """What the engine says it did, in its own history, rather than what this script assumes."""
     records = history(base, token, session_id)
@@ -222,7 +259,7 @@ def main():
 
     # 1. a real DWG, through the chat, read by the drawing reader
     text, set_aside, events = ask(base, token, "المرفق ده ملف CAD. اقراه وقولي إيه اللي جواه.", attached(dwg, "drawing"), model)
-    print(f"dwg: events={events} set_aside={json.dumps(set_aside, ensure_ascii=False)}")
+    print(f"dwg: events={len(events)} set_aside={json.dumps(set_aside, ensure_ascii=False)}")
     print(f"dwg: the engine put in front of the model: {text.strip()[:400]!r}")
     if set_aside:
         raise Failure(f"a DWG from this repository's own fixtures was set aside: {json.dumps(set_aside, ensure_ascii=False)}")
@@ -233,21 +270,26 @@ def main():
         route_check(base, token, "ci-attachment-" + os.path.basename(dwg).replace(".", "-"), os.path.basename(dwg))
         if not text.strip():
             raise Failure("the local route answered with no text at all")
-        # The model's answer is its own; the reader's numbers are the engine's. Require the
-        # engine's, so this pass means the file was read and not only accepted.
+        # The model's answer is its own and is not evidence about the reader. The proof here is the
+        # file the engine kept and the page's own read of it: the same file, the same reader, the
+        # same numbers the canvas would draw. On 20 December this step first failed on its own
+        # arithmetic ("int is not iterable") and would then have failed asking the stream for
+        # numbers the local route never puts there - neither was a finding about the product.
+        kept = saved_attachment("ci-attachment-" + os.path.basename(dwg).replace(".", "-"),
+                                os.path.basename(dwg))
+        print(f"dwg: kept at {kept}")
+        page = geometry(base, token, kept)
+        print("dwg: the page's own read of the kept file: "
+              f"route={page.get('route')} counts={json.dumps(page.get('counts'), ensure_ascii=False)} "
+              f"unit_rule={(page.get('unit_rule') or {}).get('rule')!r}")
+        if not (page.get("counts") or {}).get("walls"):
+            raise Failure("the page's own route read the kept attachment and found no walls: "
+                          f"{json.dumps(page.get('counts'), ensure_ascii=False)}")
         found = drawing_result(events)
-        for item in found[:2]:
-            print(f"dwg: the reader's own numbers, from event={item['event']} "
-                  f"tool={item['tool'] or '(none)'}: "
-                  f"{json.dumps(item['payload'], ensure_ascii=False)[:400]}")
-        if not found:
-            raise Failure("the DWG was accepted but the engine's stream carries no reader result "
-                          "for it - no payload with route and elements - so nothing here shows it "
-                          "was read. Events seen: "
-                          f"{sorted({str(e.get('event')) for e in events})}")
-        if not found[0]["payload"].get("elements"):
-            raise Failure("the reader's own result carries no elements: "
-                          f"{json.dumps(found[0]['payload'], ensure_ascii=False)[:300]}")
+        if found:
+            for item in found[:2]:
+                print(f"dwg: the stream also carried the reader's numbers, from event="
+                      f"{item['event']} tool={item['tool'] or '(none)'}")
     else:
         if "[drawing:" not in text:
             raise Failure(f"the engine did not report a drawing line for the DWG; it said {text[:300]!r}")
@@ -257,7 +299,7 @@ def main():
 
     # 2. a DXF, the other format the contract names
     text_dxf, set_aside_dxf, events_dxf = ask(base, token, "and this one", attached(dxf, "drawing"), model)
-    print(f"dxf: events={events_dxf} set_aside={json.dumps(set_aside_dxf, ensure_ascii=False)}")
+    print(f"dxf: events={len(events_dxf)} set_aside={json.dumps(set_aside_dxf, ensure_ascii=False)}")
     print(f"dxf: the engine put in front of the model: {text_dxf.strip()[:300]!r}")
     if set_aside_dxf:
         raise Failure(f"the repository's own DXF was set aside: {json.dumps(set_aside_dxf, ensure_ascii=False)}")
@@ -265,16 +307,15 @@ def main():
         route_check(base, token, "ci-attachment-" + os.path.basename(dxf).replace(".", "-"), os.path.basename(dxf))
         if not text_dxf.strip():
             raise Failure("the local route answered the DXF with no text at all")
-        found_dxf = drawing_result(events_dxf)
-        for item in found_dxf[:2]:
-            print(f"dxf: the reader's own numbers, from event={item['event']} "
-                  f"tool={item['tool'] or '(none)'}: "
-                  f"{json.dumps(item['payload'], ensure_ascii=False)[:400]}")
-        if not found_dxf:
-            raise Failure("the DXF was accepted but the engine's stream carries no reader result "
-                          "for it - no payload with route and elements - so nothing here shows it "
-                          "was read. Events seen: "
-                          f"{sorted({str(e.get('event')) for e in events_dxf})}")
+        kept_dxf = saved_attachment("ci-attachment-" + os.path.basename(dxf).replace(".", "-"),
+                                    os.path.basename(dxf))
+        print(f"dxf: kept at {kept_dxf}")
+        page_dxf = geometry(base, token, kept_dxf)
+        print("dxf: the page's own read of the kept file: "
+              f"route={page_dxf.get('route')} counts={json.dumps(page_dxf.get('counts'), ensure_ascii=False)}")
+        if not (page_dxf.get("counts") or {}).get("walls"):
+            raise Failure("the page's own route read the kept DXF and found no walls: "
+                          f"{json.dumps(page_dxf.get('counts'), ensure_ascii=False)}")
     elif "[drawing:" not in text_dxf:
         raise Failure("the engine reported no drawing line for the DXF")
 
@@ -283,7 +324,7 @@ def main():
     with open(step, "w", encoding="utf-8") as handle:
         handle.write("ISO-10303-21;\nHEADER;\nENDSEC;\n")
     text_step, set_aside_step, events_step = ask(base, token, "and this", attached(step, "drawing"), model)
-    print(f"step: events={events_step} set_aside={json.dumps(set_aside_step, ensure_ascii=False)}")
+    print(f"step: events={len(events_step)} set_aside={json.dumps(set_aside_step, ensure_ascii=False)}")
     print(f"step: the engine put in front of the model: {text_step.strip()[:300]!r}")
     reasons = [str(item.get("reason")) for item in set_aside_step]
     # The engine names the refusal: a format it has no reader for is unsupported_drawing, and a
@@ -313,11 +354,11 @@ def main():
         json.dump(fixture, handle, ensure_ascii=False)
     print(f"fixture written: {args.fixture_out}")
     route = "the product's own route" if model is None else f"the named model {model}"
-    print(f"ATTACHMENT PASSED on {route}: a DWG and a DXF attached to a chat were read by the "
-          "drawing reader and its own numbers came back through the engine - route and element "
-          "count, on the local route out of the stream rather than out of the model's prose - a "
-          ".step was set aside as unsupported_drawing, and the frame fixture carries the engine's "
-          "own words")
+    print(f"ATTACHMENT PASSED on {route}: a DWG and a DXF attached to a chat were accepted by the "
+          "engine, kept for the session, and read back through the page's own route with walls in "
+          "the counts; a .step was set aside as unsupported_drawing; and the frame fixture carries "
+          "the engine's own words. What the model does with the numbers is the model's, and is not "
+          "part of this pass.")
     return 0
 
 

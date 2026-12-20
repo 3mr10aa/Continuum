@@ -21,6 +21,35 @@ class _NeedsFixture(Exception):
     """A test that cannot run here because it needs a fixture this runner does not provide."""
 
 
+def pytest_shim():
+    """A pytest just big enough for the tests that use it, and no more.
+
+    The payload's python carries the engine's dependencies and not pytest, and one test in this file
+    uses pytest.skip to say it cannot run. Without a pytest that test dies on the import, and a run
+    cannot then tell "there is no pytest here" from "the drawing was not read" - which on 20
+    December turned a test with a real DWG waiting for it into a skip. The shim provides skip and
+    nothing else: it cannot make a test pass, only let it decline out loud with its reason.
+    """
+    try:
+        import pytest  # noqa: F401
+        return "the real pytest"
+    except ImportError:
+        pass
+    import types
+    module = types.ModuleType("pytest")
+
+    class Skipped(Exception):
+        pass
+
+    def skip(reason=""):
+        raise Skipped(reason)
+
+    module.skip = skip
+    module.Skipped = Skipped
+    sys.modules["pytest"] = module
+    return "a stand-in that provides skip only (the payload has no pytest)"
+
+
 def load(path):
     name = os.path.splitext(os.path.basename(path))[0]
     spec = importlib.util.spec_from_file_location(name, path)
@@ -38,6 +67,7 @@ def main():
                         help="a skipped test fails the run: a skip is not a pass")
     args = parser.parse_args()
     label = args.label or os.path.basename(args.file)
+    print(f"{label}: pytest is {pytest_shim()}")
     try:
         module = load(args.file)
     except Exception:  # noqa: BLE001 - the traceback is the answer
