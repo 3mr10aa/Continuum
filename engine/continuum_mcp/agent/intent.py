@@ -210,7 +210,25 @@ def _say(plan: dict, out: dict) -> str:
         }.get(code, "الأداة مردّتش. جرّب تاني، ولو اتكرر ابعتلي المسار اللي بتحاول تشتغل عليه.")
         return hint
     if plan["intent"] == "inspect":
-        return "قرأت الرسمة، والتفاصيل في الشاشة."
+        # The sentence carries the file and the count the reader returned. An answer that says
+        # only "the details are on the screen" makes the person open the screen to learn what
+        # they asked in one sentence.
+        try:
+            body = json.loads(out.get("content") or "{}")
+        except ValueError:
+            body = {}
+        if not isinstance(body, dict):
+            body = {}
+        elements = body.get("elements")
+        route = str(body.get("route") or "")
+        name = os.path.basename(str(plan.get("path") or ""))
+        if elements is None:
+            return (f"قرأت الرسمة {name}، والتفاصيل في الشاشة." if name
+                    else "قرأت الرسمة، والتفاصيل في الشاشة.")
+        parts = f"قرأت الرسمة {name}: {elements} عنصر" if name else f"قرأت الرسمة: {elements} عنصر"
+        if route:
+            parts += f"، اتقرأت بـ{route}"
+        return parts + ". التفاصيل في الشاشة."
     if plan["intent"] == "verify":
         return "فحصت الموديل، والنتيجة في التفاصيل."
     if plan["intent"] == "build":
