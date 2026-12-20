@@ -250,7 +250,7 @@ def main():
     blocks = blocks_of(found.get("BLOCKS", []))
     for name, box in blocks.items():
         print(f"dwg measure: dxf block {name or '(unnamed)'} bbox={box_line(box)} "
-              f"size={size_of(box):.3f}")
+              f"diagonal={size_of(box):.3f}")
 
     def insert_size(entity):
         """How big the INSERT's own contents are, once its scale is applied."""
