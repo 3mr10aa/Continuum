@@ -42,7 +42,7 @@ def main(argv: list[str]) -> int:
     found = counts()
     print(f"client: {found['client_passed']} of {found['client_cases']} offline cases")
     print(f"resolution: {found['resolution_passed']} of {found['resolution_cases']} cases")
-    docs = {path: path.read_text(encoding="utf-8") for path in (README, HANDOVER)}
+    docs = {path: path.read_text(encoding="utf-8") for path in (README, HANDOVER) if path.exists()}
     wanted = [
         (CLIENT_LINE, f"{found['client_passed']} of {found['client_cases']} offline cases"),
         (RESOLUTION_LINE, f"resolution layer: {found['resolution_passed']} of {found['resolution_cases']} cases"),

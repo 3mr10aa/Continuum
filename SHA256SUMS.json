@@ -11,8 +11,8 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "file_count": 1305,
- "total_bytes": 25739597,
+ "file_count": 1304,
+ "total_bytes": 25716810,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -204,11 +204,6 @@
    "path": "CREDITS.md",
    "bytes": 15658,
    "sha256": "c75ca5a7e739351a83cc736aaae655943a8831b5705eb502ddea6db17eedcc51"
-  },
-  {
-   "path": "HANDOVER.md",
-   "bytes": 22787,
-   "sha256": "2d3178d34eeadce146fde31685230cd015155f0044ce809a41a78662981cd6e6"
   },
   {
    "path": "LICENSE",

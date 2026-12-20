@@ -7,14 +7,9 @@
   "*.pyc",
   "__pycache__/"
  ],
- "file_count": 53,
- "total_bytes": 994272,
+ "file_count": 52,
+ "total_bytes": 973880,
  "files": [
-  {
-   "path": "HANDOVER.md",
-   "bytes": 20392,
-   "sha256": "52a3d3d28054cdf057a3362790ed603e6b1b48b1b32d32a329af51c330327df0"
-  },
   {
    "path": "LICENSE",
    "bytes": 701,

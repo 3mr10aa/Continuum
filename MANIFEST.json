@@ -2,7 +2,7 @@
  "package": "continuum",
  "form": "repository tree",
  "generated_at": "2026-12-18T20:47Z",
- "file_count": 1305,
+ "file_count": 1304,
  "files": [
   {
    "path": ".github/scripts/about_shot.py",
@@ -105,13 +105,6 @@
    "bytes": 15658,
    "sha256": "c75ca5a7e739351a83cc736aaae655943a8831b5705eb502ddea6db17eedcc51",
    "state": "unclassified"
-  },
-  {
-   "path": "HANDOVER.md",
-   "bytes": 22787,
-   "sha256": "2d3178d34eeadce146fde31685230cd015155f0044ce809a41a78662981cd6e6",
-   "state": "written",
-   "purpose": "The full handover this page summarises: the brief's asks, the access limits, the traps, the build order."
   },
   {
    "path": "LICENSE",

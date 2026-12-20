@@ -19,9 +19,6 @@ every file with its size and hash, and carries a state (DESIGNED, BUILT or
 MEASURED) wherever one has been assigned; a file with no state says `unclassified`
 rather than being guessed at. Nothing here is claimed beyond what that record shows.
 
-`HANDOVER.md` carries the full handover, including the access limits and the
-file-by-file state.
-
 ## Screenshots
 
 ![Our mesh against ifcopenshell](docs/images/mesh-vs-ifc-openings.jpg)
@@ -54,7 +51,6 @@ A solid view: grey walls and window openings, seen from above with the roof open
 |---|---|
 | `README.md` | This page: the project, the access limits, the live run, what is proven and what is not |
 | `README-ar.md` | The same handover as a one-pager in Egyptian Arabic |
-| `HANDOVER.md` | The full handover this page summarises: the brief's asks, the traps, the build order |
 | `client/` | The Design Automation client: the script, its payload generator, its offline tests, its record schema, how to run it |
 | `resolution/` | The Arabic/English to command layer and its refusal rules. The vocabulary it reads is supplied separately and is not in this repository |
 | `tests/` | Test artefacts: the client's 9 offline cases, the resolution suite's summary, the credential scan |
