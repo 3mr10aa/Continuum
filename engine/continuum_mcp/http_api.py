@@ -2367,7 +2367,7 @@ MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024
 # place. The wording for a kind will change: dxf and dwg are a hand-off to the drawing route
 # rather than a refusal once that route exists, and that becomes a one-line change here.
 SET_ASIDE_SAID = {
-    "unsupported_kind": "{name}: the chat cannot read {kind} files, so it was left out",
+    "unsupported_kind": "{name}: the chat cannot read a {kind} attachment, so it was left out",
     "unreadable_image": "{name}: the image arrived without usable data, so it was left out",
     "unreadable_text": "{name}: the text file arrived without its text, so it was left out",
     "too_large": "{name}: the files together are over the 8 MB limit, so it was left out",
