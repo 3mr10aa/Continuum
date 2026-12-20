@@ -451,12 +451,21 @@ jobs:
               tool_choice = 'auto'
               temperature = 0.7
               max_tokens  = 256
+              # The app's server runs with thinking off, set at server start. This job cannot pass
+              # that flag through Start-Process without Windows quoting eating the JSON, so it is
+              # set per request instead, which the template applies the same way. Without it the
+              # model spends the whole answer budget thinking and returns nothing - which is a
+              # property of this harness, not of the model.
+              chat_template_kwargs = @{ enable_thinking = $false }
             } | ConvertTo-Json -Depth 40 -Compress
             $bodyFile = Join-Path $root 'session-body.json'
             $body | Out-File -FilePath $bodyFile -Encoding utf8NoBOM
             $answer = Invoke-WebRequest -Uri "http://127.0.0.1:$port/v1/chat/completions" -Method Post -ContentType 'application/json; charset=utf-8' -InFile $bodyFile -UseBasicParsing -TimeoutSec 900
             $msg = ($answer.Content | ConvertFrom-Json).choices[0].message
-            Write-Host ("session answered: content {0} characters, tool_calls {1}" -f "$($msg.content)".Length, @($msg.tool_calls).Count)
+            # Counted over the calls that exist. The old expression counted a missing property as
+            # one call, which is how a model that called nothing was reported as calling one.
+            $realCalls = @($msg.tool_calls | Where-Object { $_ })
+            Write-Host ("session answered: content {0} characters, tool_calls {1}" -f "$($msg.content)".Length, $realCalls.Count)
             # The whole message, not a summary of it: a name printed from a field I expected is
             # how a call with no name at all went unnoticed in the 4B's first session run.
             Write-Host ("session message: " + ($msg | ConvertTo-Json -Depth 20 -Compress))
