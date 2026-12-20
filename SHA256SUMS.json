@@ -10,8 +10,8 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "file_count": 344,
- "total_bytes": 8222667,
+ "file_count": 343,
+ "total_bytes": 8202275,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -119,11 +119,6 @@
  ],
  "reference_sets_rule": "mixed_mode is read from the CLR header of the file itself: ILONLY=False with NATIVE_ENTRYPOINT=True. A mixed-mode assembly cannot be loaded into a .NET process on Linux, for any purpose, so a type can only be resolved from its metadata. That is a permanent property of the assembly, not a gap in the tooling. Nothing in this column says anything about whether the product is installed.",
  "files": [
-  {
-   "path": "HANDOVER.md",
-   "bytes": 20392,
-   "sha256": "52a3d3d28054cdf057a3362790ed603e6b1b48b1b32d32a329af51c330327df0"
-  },
   {
    "path": "LICENSE",
    "bytes": 701,
