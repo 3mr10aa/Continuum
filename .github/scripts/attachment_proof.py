@@ -12,9 +12,13 @@ Two halves, because one without the other is not the answer:
          live upload: a runner has no mouse, so the upload half is the API assertions above and
          the picture half is the screen. Both are said as what they are.
 
-The model is a loopback stub started in echo mode: it returns the text it was given, so the
-line the engine injected - with the route and the counts - is what comes back, and no model
-gets a chance to paraphrase a number.
+Two routes, and the run says which one it took. With no model named the proof takes the
+product's own route: the engine chooses the local model on this machine, and the text that comes
+back is that model's answer. On 20 December that answer was "this CAD file does not exist" about a
+file the engine had just accepted, which is why the reader's numbers are now taken from the
+engine's own stream - the tool call's result, or the payload the engine put in front of the model -
+and not from the model's prose. With a model named it is the loopback stub in echo mode, which
+returns the line it was given so no model gets a chance to paraphrase a number.
 """
 import argparse
 import base64
@@ -120,6 +124,56 @@ def ask(base, token, text, attachment, model):
     return said, list(done.get("set_aside") or []), len(events)
 
 
+def drawing_result(events):
+    """The drawing's own numbers as they travelled through the engine, with where they were found.
+
+    On the product's route the text that leaves the engine is the model's answer, and a small
+    model can answer anything - on 20 December it answered that a file it had just accepted did
+    not exist. A proof that only reads that text is proving the model, not the reader. The
+    reader's reply travels in the same stream: as the result of the tool call the turn made, or
+    inside a payload the engine put in front of the model. This takes it from there and says
+    which of the two it came from, so the line that follows is the reader's own numbers.
+    """
+    found = []
+    for event in events:
+        kind = str(event.get("event") or "")
+        for field_name in ("result", "text", "content", "detail"):
+            raw = event.get(field_name)
+            if not isinstance(raw, str) or "elements" not in raw:
+                continue
+            payload = None
+            try:
+                candidate = json.loads(raw)
+            except ValueError:
+                candidate = None
+            if isinstance(candidate, dict) and "route" in candidate and "elements" in candidate:
+                payload = candidate
+            else:
+                start = raw.find("{")
+                while start != -1 and payload is None:
+                    depth, end = 0, -1
+                    for i in range(start, len(raw)):
+                        if raw[i] == "{":
+                            depth += 1
+                        elif raw[i] == "}":
+                            depth -= 1
+                            if depth == 0:
+                                end = i
+                                break
+                    if end == -1:
+                        break
+                    try:
+                        candidate = json.loads(raw[start:end + 1])
+                    except ValueError:
+                        candidate = None
+                    if isinstance(candidate, dict) and "route" in candidate and "elements" in candidate:
+                        payload = candidate
+                    start = raw.find("{", end + 1)
+            if payload is not None:
+                found.append({"event": kind, "tool": str(event.get("tool") or ""), "payload": payload})
+    return found
+
+
 def route_check(base, token, session_id, name, expect_local=True):
     """What the engine says it did, in its own history, rather than what this script assumes."""
     records = history(base, token, session_id)
@@ -179,6 +233,21 @@ def main():
         route_check(base, token, "ci-attachment-" + os.path.basename(dwg).replace(".", "-"), os.path.basename(dwg))
         if not text.strip():
             raise Failure("the local route answered with no text at all")
+        # The model's answer is its own; the reader's numbers are the engine's. Require the
+        # engine's, so this pass means the file was read and not only accepted.
+        found = drawing_result(events)
+        for item in found[:2]:
+            print(f"dwg: the reader's own numbers, from event={item['event']} "
+                  f"tool={item['tool'] or '(none)'}: "
+                  f"{json.dumps(item['payload'], ensure_ascii=False)[:400]}")
+        if not found:
+            raise Failure("the DWG was accepted but the engine's stream carries no reader result "
+                          "for it - no payload with route and elements - so nothing here shows it "
+                          "was read. Events seen: "
+                          f"{sorted({str(e.get('event')) for e in events})}")
+        if not found[0]["payload"].get("elements"):
+            raise Failure("the reader's own result carries no elements: "
+                          f"{json.dumps(found[0]['payload'], ensure_ascii=False)[:300]}")
     else:
         if "[drawing:" not in text:
             raise Failure(f"the engine did not report a drawing line for the DWG; it said {text[:300]!r}")
@@ -196,6 +265,16 @@ def main():
         route_check(base, token, "ci-attachment-" + os.path.basename(dxf).replace(".", "-"), os.path.basename(dxf))
         if not text_dxf.strip():
             raise Failure("the local route answered the DXF with no text at all")
+        found_dxf = drawing_result(events_dxf)
+        for item in found_dxf[:2]:
+            print(f"dxf: the reader's own numbers, from event={item['event']} "
+                  f"tool={item['tool'] or '(none)'}: "
+                  f"{json.dumps(item['payload'], ensure_ascii=False)[:400]}")
+        if not found_dxf:
+            raise Failure("the DXF was accepted but the engine's stream carries no reader result "
+                          "for it - no payload with route and elements - so nothing here shows it "
+                          "was read. Events seen: "
+                          f"{sorted({str(e.get('event')) for e in events_dxf})}")
     elif "[drawing:" not in text_dxf:
         raise Failure("the engine reported no drawing line for the DXF")
 
@@ -233,9 +312,12 @@ def main():
     with open(args.fixture_out, "w", encoding="utf-8") as handle:
         json.dump(fixture, handle, ensure_ascii=False)
     print(f"fixture written: {args.fixture_out}")
-    print("ATTACHMENT PASSED: a DWG and a DXF attached to a chat were read by the drawing reader "
-          "and reported with route and counts, a .step was set aside as unsupported_drawing, and "
-          "the frame fixture carries the engine's own words")
+    route = "the product's own route" if model is None else f"the named model {model}"
+    print(f"ATTACHMENT PASSED on {route}: a DWG and a DXF attached to a chat were read by the "
+          "drawing reader and its own numbers came back through the engine - route and element "
+          "count, on the local route out of the stream rather than out of the model's prose - a "
+          ".step was set aside as unsupported_drawing, and the frame fixture carries the engine's "
+          "own words")
     return 0
 
 
