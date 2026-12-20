@@ -254,6 +254,20 @@ def routed_model(app, body: dict) -> dict:
 
 
 
+def _caller_takes(caller, name: str) -> bool:
+    """Whether this caller's call() accepts one more keyword.
+
+    The same reason as the tools check below: a caller that cannot take the keyword gets no
+    keyword, rather than a TypeError at the moment a person sends a message.
+    """
+    import inspect
+    try:
+        params = inspect.signature(caller.call).parameters
+    except (TypeError, ValueError):
+        return False
+    return name in params or any(p.kind == p.VAR_KEYWORD for p in params.values())
+
+
 def _caller_takes_tools(caller) -> bool:
     """Whether this caller can be handed a tools array at all.
 
@@ -1984,7 +1998,8 @@ class ApiServer:
                                     purpose=body.get("purpose", "chat"), keyless=bool(model.get("keyless")),
                                     api_key=own_key or None,
                                     tools=surface.specs if surface is not None else None,
-                                    context=local_context):
+                                    **({"context": local_context}
+                                       if local_context and _caller_takes(app.model_caller, "context") else {})):
                                 if kind == "delta":
                                     streamed_chars += len(payload)
                                     streamed_text += payload
@@ -2037,7 +2052,10 @@ class ApiServer:
                                         model=model.get("model", ""), messages=msgs,
                                         purpose=body.get("purpose", "chat"),
                                         keyless=bool(model.get("keyless")),
-                                        api_key=own_key or None, context=local_context, **extra)
+                                        api_key=own_key or None,
+                                        **({"context": local_context}
+                                           if local_context and _caller_takes(app.model_caller, "context") else {}),
+                                        **extra)
                                     return {"text": got.get("text") or "",
                                             "tool_calls": got.get("tool_calls") or [],
                                             "status": got.get("status")}
@@ -2145,7 +2163,10 @@ class ApiServer:
                                                                 model=model.get("model", ""), messages=convo,
                                                                 purpose=body.get("purpose", "chat"),
                                                                 keyless=bool(model.get("keyless")),
-                                                                api_key=own_key or None, context=local_context, **extra)
+                                                                api_key=own_key or None,
+                                                                **({"context": local_context}
+                                                                   if local_context and _caller_takes(app.model_caller, "context") else {}),
+                                                                **extra)
                                 text = nxt.get("text") or ""
                                 usage = nxt.get("usage") or usage
                                 pending = list(nxt.get("tool_calls") or [])

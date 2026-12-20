@@ -43,7 +43,12 @@ class Settings(BaseSettings):
     local_llama_dir: Path = Path("./data/llama/b13269")
     local_llama_binary: str = ""
     local_threads: int = Field(default=0, ge=0, le=64)
-    local_context: int = Field(default=0, ge=0, le=32768)
+    # The context the local server is started with (-c). 0 means "use the model's own pin",
+    # which was 2048 for every tier - smaller than the chat prompt plus a tool surface plus a
+    # useful answer, so a tool turn could never fit: 2642 tokens of prompt against 2048. It is
+    # a setting, not a number in the source, because what it costs is memory on the person's
+    # machine and that is theirs to spend.
+    local_context: int = Field(default=8192, ge=0, le=32768)
     local_gpu_layers: int = Field(default=0, ge=0, le=200)
     local_allow_download: bool = True
     # Nothing downloads until a tier is chosen. The person's own instruction, and the
