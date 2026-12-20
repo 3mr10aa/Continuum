@@ -68,6 +68,14 @@ on:
         description: "Local model for the tool-choice step: qwen3-0.6b-q4_k_m or qwen3-1.7b-q4_k_m"
         type: string
         default: "qwen3-0.6b-q4_k_m"
+      footprint_session:
+        # Off: a 64-token question with no system line and no tools block, which is a floor for
+        # the process. On: the app's own system line and the app's own tools block in the
+        # request, which is what a session actually carries - the number that answers whether a
+        # model can carry tools on his machine rather than whether it can load at all.
+        description: "Measure a real session: the app's system line and the tools block in the prompt"
+        type: boolean
+        default: false
       footprint_context:
         description: "Context size for the footprint measurement (the app's own tiers run at 2048)"
         type: string
@@ -414,13 +422,44 @@ jobs:
             Get-Content $err -Tail 40 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host ("    " + $_) }
             throw 'the footprint was not measured'
           }
-          $ask = @{ model = 'footprint'; messages = @(@{ role = 'user'; content = 'ما هي عاصمة مصر؟ اكتب سطر واحد.' }); temperature = 0.7; max_tokens = 64 } | ConvertTo-Json -Depth 6 -Compress
-          $answer = Invoke-WebRequest -Uri "http://127.0.0.1:$port/v1/chat/completions" -Method Post -ContentType 'application/json' -Body $ask -UseBasicParsing -TimeoutSec 900
-          $said = (($answer.Content | ConvertFrom-Json).choices[0].message.content)
-          Write-Host ("answered: " + $said)
+          if ("${{ inputs.footprint_session }}" -eq 'true') {
+            # The real thing: the app's own system line and the app's own tools block, read from
+            # the engine at this commit by .github/scripts/app_prompt_spec.py rather than copied
+            # into a fixture that could drift, and a question a person would actually ask. This is
+            # the cost of a session, not the cost of a process that loaded weights and said one
+            # short line back.
+            $env:PYTHONIOENCODING = 'utf-8'
+            [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+            $spec = (python .github/scripts/app_prompt_spec.py) | ConvertFrom-Json
+            $toolsJson = ($spec.tools | ConvertTo-Json -Depth 30 -Compress)
+            Write-Host ("session: {0} tools, tools block {1} characters, system line {2} characters" -f @($spec.tools).Count, $toolsJson.Length, "$($spec.system)".Length)
+            $body = @{
+              model       = 'session'
+              messages    = @(
+                @{ role = 'system'; content = "$($spec.system)" },
+                @{ role = 'user'; content = 'افتح الملف sample_plan.dxf وقولي فيه إيه.' }
+              )
+              tools       = $spec.tools
+              tool_choice = 'auto'
+              temperature = 0.7
+              max_tokens  = 256
+            } | ConvertTo-Json -Depth 40 -Compress
+            $bodyFile = Join-Path $root 'session-body.json'
+            $body | Out-File -FilePath $bodyFile -Encoding utf8NoBOM
+            $answer = Invoke-WebRequest -Uri "http://127.0.0.1:$port/v1/chat/completions" -Method Post -ContentType 'application/json; charset=utf-8' -InFile $bodyFile -UseBasicParsing -TimeoutSec 900
+            $msg = ($answer.Content | ConvertFrom-Json).choices[0].message
+            Write-Host ("session answered: content {0} characters, tool_calls {1}" -f "$($msg.content)".Length, @($msg.tool_calls).Count)
+            if ($msg.content) { Write-Host ("session said: " + "$($msg.content)".Substring(0, [Math]::Min(200, "$($msg.content)".Length))) }
+          } else {
+            $ask = @{ model = 'footprint'; messages = @(@{ role = 'user'; content = 'ما هي عاصمة مصر؟ اكتب سطر واحد.' }); temperature = 0.7; max_tokens = 64 } | ConvertTo-Json -Depth 6 -Compress
+            $answer = Invoke-WebRequest -Uri "http://127.0.0.1:$port/v1/chat/completions" -Method Post -ContentType 'application/json' -Body $ask -UseBasicParsing -TimeoutSec 900
+            $said = (($answer.Content | ConvertFrom-Json).choices[0].message.content)
+            Write-Host ("answered: " + $said)
+          }
           $proc.Refresh()
           $peak = [math]::Round($proc.PeakWorkingSet64 / 1MB, 0)
-          $line = ("footprint: peak working set {0} MiB on {1} at -c {2} on {3}" -f $peak, $pick.file, $ctx, $env:RUNNER_OS)
+          $mode = if ("${{ inputs.footprint_session }}" -eq 'true') { 'session' } else { 'short' }
+          $line = ("footprint: peak working set {0} MiB on {1} at -c {2} on {3}, {4} request" -f $peak, $pick.file, $ctx, $env:RUNNER_OS, $mode)
           Write-Host $line
           $line | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
