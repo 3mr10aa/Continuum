@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT))
 
 from continuum_mcp.security import RunLog  # noqa: E402
 from continuum_mcp.security.keystore import ProviderKeyStore  # noqa: E402
-from continuum_mcp.security.model_call import ModelCaller, ModelCallError  # noqa: E402
+from continuum_mcp.security.model_call import ModelCaller, ModelCallError, sampling_for  # noqa: E402
 
 
 class FakeResponse:
@@ -113,3 +113,52 @@ class TokenBudgetIsRecordedTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class AToolTurnGetsRoomForTheCallTests(unittest.TestCase):
+    """A turn that offers tools is not sent with the plain-answer budget.
+
+    The chat cap was 512 for every call, so a model that writes before it emits a tool call was
+    cut first: the turn came back with no tool_call, and the engine recorded a model that chose
+    no tool. The CI chain step failed on that, and reply_cut_short was in its log.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.keys = ProviderKeyStore(root / "keys", allow_plaintext=True)
+        self.keys.save("gemini", "test-key-not-a-secret")
+        self.caller = ModelCaller(self.keys, RunLog(root / "runlog"), timeout=5)
+        self.sent = []
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _call(self, *, tools=None):
+        sent = self.sent
+
+        class Capture(FakeClient):
+            def post(self, _url, **_kw):
+                sent.append(_kw.get("json") or {})
+                return FakeResponse(200, {"choices": [{"message": {"content": "ok"},
+                                                       "finish_reason": "stop"}],
+                                          "usage": {"total_tokens": 1}})
+
+        with patch("httpx.Client", Capture):
+            self.caller.call(provider="gemini", base_url="http://x/v1", model="m",
+                             messages=[{"role": "user", "content": "hi"}], purpose="t",
+                             tools=tools)
+
+    def test_a_plain_answer_keeps_the_measured_cap(self):
+        self._call()
+        self.assertEqual(self.sent[-1]["max_tokens"], 512)
+
+    def test_a_turn_that_offers_tools_is_sent_with_more_room(self):
+        self._call(tools=[{"type": "function", "function": {"name": "dwg_inspect"}}])
+        self.assertEqual(self.sent[-1]["max_tokens"], 4096,
+                         "a tool turn was sent with the plain-answer budget")
+        self.assertEqual(self.sent[-1]["tool_choice"], "auto")
+
+    def test_the_budget_lives_in_sampling_for_not_in_one_call_site(self):
+        """Every caller that offers tools gets the larger cap, not only the chat route."""
+        self.assertEqual(sampling_for([])["max_tokens"], 512)
+        self.assertEqual(sampling_for([], [{"type": "function", "function": {"name": "x"}}])["max_tokens"], 4096)
