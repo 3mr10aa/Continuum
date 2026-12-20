@@ -4850,9 +4850,10 @@ slint::slint! {
                         root.head_pressed();
                         root.head-menu = !root.head-menu;
                     } else if head-area.mouse-x < 186px {
+                        // The menu itself is opened from Rust, which is also where the line
+                        // that says it opened is printed: one place decides, one place says so.
+                        root.chat-log-open = false;
                         root.head_picked();
-                        root.pick-open = !root.pick-open;
-                        if (root.pick-open) { root.chat-log-open = false; }
                     } else if head-area.mouse-x < 254px {
                         root.head_item(0);
                     } else if head-area.mouse-x < 320px {
@@ -9519,12 +9520,42 @@ fn main() -> Result<(), slint::PlatformError> {
             eprintln!("head: click x={:.0}", x);
         });
         eprintln!("head: callbacks registered");
-        ui.on_head_item(move |i: i32| {
-            eprintln!("head: click item={i}");
-        });
-        ui.on_head_picked(move || {
-            eprintln!("head: click pill");
-        });
+        // A press that reaches the row is only half of it: each one says what it did, after it
+        // did it, and says nothing when the state it set is not the state it wanted.
+        {
+            let ui_item = ui.as_weak();
+            ui.on_head_item(move |i: i32| {
+                eprintln!("head: click item={i}");
+                let Some(ui) = ui_item.upgrade() else { return };
+                match i {
+                    0 => {
+                        ui.set_screen(7);
+                        if ui.get_screen() == 7 { eprintln!("head: item=control -> settings opened"); }
+                    }
+                    1 => {
+                        ui.set_chat_log_open(true);
+                        ui.invoke_logs_load();
+                        if ui.get_chat_log_open() { eprintln!("head: item=engine -> engine log opened"); }
+                    }
+                    2 => {
+                        ui.invoke_attach_pick();
+                        eprintln!("head: item=file -> file picker opened");
+                    }
+                    3 => {
+                        ui.set_conv_open(true);
+                        if ui.get_conv_open() { eprintln!("head: item=chatlog -> conv list opened"); }
+                    }
+                    _ => {}
+                }
+            });
+            let ui_pill = ui.as_weak();
+            ui.on_head_picked(move || {
+                eprintln!("head: click pill");
+                let Some(ui) = ui_pill.upgrade() else { return };
+                ui.set_pick_open(true);
+                if ui.get_pick_open() { eprintln!("head: pill -> model menu opened"); }
+            });
+        }
         ui.on_avatar_tap(move || {
                 // A second press inside 300 ms is a double press, and a double press is the
                 // chooser. One press opens the picture. The timer is the whole state machine:
