@@ -323,32 +323,123 @@ def carries_image(body: dict) -> bool:
     return False
 
 
-def fallback_chain(app, body: dict, already: set) -> list[dict]:
+def fallback_chain(app, body: dict, already: set, failed_provider: str = "") -> list[dict]:
     """The models to try after one fails, in order, each once.
 
-    The person's own verified models come first (they are what he chose to spend),
-    then the keyless chain. A failure moves to the next entry instead of ending the
-    turn: one provider being down is not a reason for the app to have no answer.
+    The order is a round of one model per provider, not every model of the first provider
+    and then the next one. The difference is the whole point: a provider that is down and
+    lists five ids used to take every attempt the roll had, so a second provider that would
+    have answered was never reached - the chain walked a dead provider to its end. A round
+    gives each provider one try before any provider gets a second, and the providers whose
+    models have answered before go first, so the first round reaches the likeliest answer
+    rather than the first row in the catalogue.
+
+    After the keyed providers come the keyless chain, and last the machine's own model: it
+    needs nothing from outside, so it is the answer of last resort, and it is skipped with a
+    reason in the log rather than silently when the request carries a picture it cannot read.
     """
     text = body.get("message") or ""
-    out: list[dict] = []
+    health = _read_health(app)
+    groups: list[list[dict]] = []
     for row in app.provider_rows():
         if not row.get("configured"):
             continue
         if (row.get("key_state") or {}).get("state") != "verified":
             continue
-        for m in (app.catalog.get(row["id"]) or {}).get("live_models") or []:
-            if m in already:
-                continue
-            out.append({"provider": row["id"], "model": m, "base_url": row.get("api_base") or "",
+        listed = [m for m in ((app.catalog.get(row["id"]) or {}).get("live_models") or [])
+                  if m not in already]
+        if not listed:
+            continue
+        rows_health = health.get(row["id"]) or {}
+        # One that has answered before, then one nobody has tried, and never one recorded as
+        # 400/404: the provider itself said that id is not a model it serves.
+        good = [m for m in listed if (rows_health.get(m) or {}).get("ok")]
+        unknown = [m for m in listed
+                   if not (rows_health.get(m) or {}).get("ok")
+                   and (rows_health.get(m) or {}).get("status") not in (400, 404)]
+        ordered = good + unknown
+        if not ordered:
+            continue
+        groups.append([{"provider": row["id"], "model": m, "base_url": row.get("api_base") or "",
                         "auto": True, "why": "the model that failed first was not answering",
-                        "tier": "fallback", "why_code": "fallback", "why_args": {}})
+                        "tier": "fallback", "why_code": "fallback", "why_args": {}} for m in ordered])
+    # A provider that is not the one that just failed goes first, and among those a provider
+    # with a model that has answered goes before one with nothing but unknowns. A second model
+    # of the provider that just failed is the last thing worth trying: if the provider is down
+    # its other ids are down with it, and reaching for them first is exactly the roll that never
+    # arrived at the provider that would have answered.
+    groups.sort(key=lambda g: (0 if g[0]["provider"] != failed_provider else 2) +
+                              (0 if any((health.get(g[0]["provider"]) or {}).get(e["model"], {}).get("ok")
+                                        for e in g) else 1))
+    out: list[dict] = []
+    round_index = 0
+    while any(len(g) > round_index for g in groups):
+        for g in groups:
+            if len(g) > round_index:
+                out.append(g[round_index])
+        round_index += 1
     for entry in keyless.chain_for(text):
         if entry["model"] in already:
             continue
         out.append({"provider": entry["id"], "model": entry["model"], "base_url": entry["base_url"],
                     "auto": True, "keyless": True, "why": "the keyless chain answers when nothing else can",
                     "tier": "keyless", "why_code": "keyless", "why_args": {"provider": entry["id"]}})
+    local = getattr(app, "local_runtime", None)
+    if local is not None:
+        local_id = getattr(local, "model_id", "")
+        ready = False
+        try:
+            ready = bool(local.artifacts_ready())
+        except Exception:  # noqa: BLE001 - a runtime that cannot say is not ready
+            ready = False
+        if carries_image(body):
+            # Not a fallback and not a failure: a model that cannot see the picture would
+            # answer as though it were not there, which reads as the app ignoring it.
+            app.run_log.append({"event": "model_rollover_local_skipped", "model": local_id,
+                                "reason": "the request carries a picture and the local model reads text only"})
+        elif not ready:
+            app.run_log.append({"event": "model_rollover_local_skipped", "model": local_id,
+                                "reason": "the local model's files are not on this machine"})
+        elif local_id in already:
+            app.run_log.append({"event": "model_rollover_local_skipped", "model": local_id,
+                                "reason": "the local model was the one that failed"})
+        else:
+            entry = {"provider": LOCAL_PROVIDER_ID, "model": local_id, "base_url": "",
+                     "auto": True, "keyless": True, "tier": "local",
+                     "why": "the machine's own model, which needs nothing from outside",
+                     "why_code": "local_fallback", "why_args": {}}
+            # Where it sits is one switch, not a policy buried in this function: Amr's rule is
+            # that everything stays free unless he says otherwise, and whether his own provider
+            # should be spent before the machine's model is his decision and is still open. Until
+            # he answers, local goes first and no credit is spent on a message the machine could
+            # have answered; flipping `rollover_local_first` puts the providers first in one line.
+            if getattr(settings, "rollover_local_first", True):
+                out.insert(0, entry)
+            else:
+                out.append(entry)
+    return out
+
+
+def prepare_local(app, model: dict) -> dict:
+    """A local entry from the chain, made callable, or {} when it cannot be.
+
+    The local model is tried last, after every provider has failed, so its server may never
+    have been started in this process. `ensure()` starts it and reports either a ready address
+    or a reason; the address belongs to the engine and is never taken from a file the shell
+    saved, because the port is asked of the OS at start time.
+    """
+    local = getattr(app, "local_runtime", None)
+    if local is None:
+        return {}
+    try:
+        status = local.ensure()
+    except Exception:  # noqa: BLE001 - a runtime that raises is a runtime that cannot answer
+        return {}
+    if not isinstance(status, dict) or status.get("state") != "ready":
+        return {}
+    out = dict(model)
+    out["base_url"] = status.get("base_url") or ""
+    out["keyless"] = True
     return out
 
 
@@ -403,6 +494,13 @@ def auto_model(app) -> dict:
                         else "key verified, a model the provider lists and has not refused")}
     return {}
 
+
+# How many models one turn may try before it stops and reports. Two numbers cap the roll:
+# this many attempts, and the `rollover_seconds` setting of wall-clock time. Six attempts at a
+# fifteen-second timeout is two and a half minutes of a person waiting on a chain that is not
+# answering, which is the failure the roll exists to prevent - so the clock stops it even when
+# attempts are left, and both ceilings say so in the log.
+ROLLOVER_ATTEMPTS = 6
 
 MODEL_HEALTH_FILE = "model_health.json"
 
@@ -1662,7 +1760,16 @@ class ApiServer:
                 body.pop("automation", None)
                 message_text = body.get("message") or ""
                 from . import images as image_chain
-                if image_chain.wants_image(message_text):
+                # A drawing in the message is what the word «رسمة» points at: the drawing is
+                # read, and no picture is generated. Both at once is a drawing plus a picture
+                # request, and the drawing wins - said out loud in the log, never silently.
+                has_drawing = any(str(a.get("kind") or "") == "drawing"
+                                  for a in (body.get("attachments") or []) if isinstance(a, dict))
+                if has_drawing and image_chain.wants_image(message_text):
+                    app.run_log.append({"event": "drawing_over_image",
+                                        "said": "the message carries a drawing and a word that would "
+                                                "otherwise ask for a picture; the drawing is read"})
+                if image_chain.wants_image(message_text, drawing_attached=has_drawing):
                     # A sentence that asks for a picture is not sent to a text model:
                     # the engine says what it understood and the shell runs the image
                     # chain, so the answer is one bubble with a picture in it.
@@ -1700,7 +1807,12 @@ class ApiServer:
                     # not as a fallback: an answer that cannot have seen the image is worse
                     # than a refusal that says why.
                     picture = carries_image(body)
-                    if local is not None and local.artifacts_ready() and not picture:
+                    # Which one is asked first is `rollover_local_first`, the same switch the
+                    # chain's order reads: false means his own provider answers first and the
+                    # machine's model is what is left when it cannot, so the local model is not
+                    # chosen here at all - it stays at the end of the roll.
+                    if (getattr(settings, "rollover_local_first", True)
+                            and local is not None and local.artifacts_ready() and not picture):
                         model = {"provider": LOCAL_PROVIDER_ID, "model": local.model_id,
                                  "keyless": True, "why": "the local model on this machine"}
                         # One plain line, because this is the line someone opens the log to
@@ -1935,13 +2047,16 @@ class ApiServer:
                 if not model.get("provider"):
                     # The chosen model cannot answer: a refused key, a provider that stopped
                     # responding, or nothing configured. Before saying so, try what is left.
-                    pre_chain = fallback_chain(app, body, already=set())
+                    pre_chain = fallback_chain(app, body, already=set(),
+                                               failed_provider=model.get("provider", ""))
                     if pre_chain:
                         first = pre_chain.pop(0)
                         emit("notice", {"fell_back_to": first.get("model", ""),
                                         "provider": first.get("provider", ""),
                                         "reason": model.get("why") or "no model could answer"})
                         model = first
+                        if str(first.get("provider") or "") == LOCAL_PROVIDER_ID:
+                            local_context = getattr(app.local_runtime, "context", None)
                     else:
                         # Nothing left to try, and the reason is known before a request is
                         # spent. The screen gets a code and its own sentence.
@@ -1959,8 +2074,35 @@ class ApiServer:
                 # the answer: the request goes again without it, once, and the fact is
                 # remembered for this provider so the cost is paid once per process.
                 vocab_stripped = False
-                fallbacks = pre_chain or fallback_chain(app, body, already={model.get("model", "")})
-                for _attempt in range(4):   # first try, then down the chain
+                fallbacks = pre_chain or fallback_chain(app, body, already={model.get("model", "")},
+                                                        failed_provider=model.get("provider", ""))
+                # The local model may be the chain's last entry, and its server may never have
+                # been started in this process: prepare it once, here, so an entry that cannot
+                # start is dropped with its reason instead of failing at the end of a long roll.
+                prepared_fallbacks: list[dict] = []
+                for entry in fallbacks:
+                    if entry.get("tier") == "local":
+                        ready_entry = prepare_local(app, entry)
+                        if not ready_entry:
+                            app.run_log.append({"event": "model_rollover_local_skipped",
+                                                "model": entry.get("model", ""),
+                                                "reason": "the local model could not be started for this turn"})
+                            continue
+                        prepared_fallbacks.append(ready_entry)
+                    else:
+                        prepared_fallbacks.append(entry)
+                fallbacks = prepared_fallbacks
+                # Two ceilings, not one: how many models may be tried, and how long the whole
+                # roll may take. A chain of dead providers is not a reason to keep a person
+                # waiting past the clock he set.
+                rollover_seconds = float(getattr(settings, "rollover_seconds", 60.0) or 60.0)
+                rollover_deadline = time.monotonic() + rollover_seconds
+                for _attempt in range(ROLLOVER_ATTEMPTS):   # first try, then down the chain
+                    app.run_log.append({"event": "model_attempt", "attempt": _attempt + 1,
+                                        "of": min(ROLLOVER_ATTEMPTS, 1 + len(fallbacks)),
+                                        "provider": model.get("provider", ""),
+                                        "model": model.get("model", ""),
+                                        "auto": bool(model.get("auto"))})
                     try:
                         # A turn that may call a tool is not streamed yet: the reply arrives
                         # whole, the tools run, and the answer is emitted after. Streaming a
@@ -2317,18 +2459,42 @@ class ApiServer:
                                 outcome = {"status": None, "text": "", "choices": 0, "tool_calls": []}
                                 continue
                         # Nothing answered: move down the chain before giving up, and say
-                        # out loud which model took over.
+                        # out loud which model took over. The chain stops on either ceiling -
+                        # the attempt count or the clock - and the log says which one stopped it.
+                        if fallbacks and _attempt + 1 >= ROLLOVER_ATTEMPTS:
+                            app.run_log.append({"event": "model_rollover_capped", "reason": "attempts",
+                                                "attempt": _attempt + 1, "of": ROLLOVER_ATTEMPTS,
+                                                "left": [f.get("model", "") for f in fallbacks]})
+                            emit("log", {"event": "model_rollover_capped", "reason": "attempts",
+                                         "effect": "the chain stopped on its attempt ceiling"})
+                            fallbacks = []
+                        if fallbacks and time.monotonic() >= rollover_deadline:
+                            app.run_log.append({"event": "model_rollover_capped", "reason": "seconds",
+                                                "attempt": _attempt + 1, "seconds": rollover_seconds,
+                                                "left": [f.get("model", "") for f in fallbacks]})
+                            emit("log", {"event": "model_rollover_capped", "reason": "seconds",
+                                         "effect": "the chain stopped on its time ceiling"})
+                            fallbacks = []
                         if fallbacks:
                             nxt = fallbacks.pop(0)
                             emit("notice", {"fell_back_from": model.get("model", ""),
                                             "fell_back_to": nxt.get("model", ""),
                                             "provider": nxt.get("provider", ""),
+                                            "attempt": _attempt + 1,
                                             "reason": f"{type(exc).__name__}: {exc}"})
                             app.run_log.append({"event": "model_fallback",
+                                                "attempt": _attempt + 1,
                                                 "from": model.get("model", ""),
                                                 "to": nxt.get("model", ""),
-                                                "provider": nxt.get("provider", "")})
+                                                "provider": nxt.get("provider", ""),
+                                                "failed_with": f"{type(exc).__name__}: {exc}"[:200]})
                             model = nxt
+                            if str(nxt.get("provider") or "") == LOCAL_PROVIDER_ID:
+                                # The tool budget is measured against the context the local
+                                # server was started with, and this entry's server has just
+                                # been started: without this the budget is measured against
+                                # nothing and a tool turn is cut short.
+                                local_context = getattr(app.local_runtime, "context", None)
                             tried_ids.add(nxt.get("model", ""))
                             text, finish_reason, usage, latency = "", "", {}, None
                             outcome = {"status": None, "text": "", "choices": 0, "tool_calls": []}

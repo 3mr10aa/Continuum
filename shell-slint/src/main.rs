@@ -7340,6 +7340,14 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
                 }
             }
             core_apply(&ui, &mut c);
+            // The demo says its own numbers. Without this the page drew a sample room while the
+            // last counters line a gate read was the startup zeros, so the picture and the count
+            // described two different states - and a gate that trusts the count passes a picture
+            // of the sample room as if it were a drawing.
+            #[cfg(feature = "frames")]
+            gate_counters(&c);
+            #[cfg(feature = "frames")]
+            gate_plan(&c);
         });
     }
     {

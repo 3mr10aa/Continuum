@@ -126,10 +126,20 @@ IMAGE_WORDS = (
 )
 
 
-def wants_image(text: str) -> bool:
+def wants_image(text: str, *, drawing_attached: bool = False) -> bool:
     """Whether the sentence asks for a picture. The shell does not guess this and
     neither does the model: the words are here, in one place, so the two surfaces
-    agree and the list can be read and changed."""
+    agree and the list can be read and changed.
+
+    A drawing attached to the message wins, and the decision is here with the words rather than
+    in a caller's own guess. «رسمة» is in this list because it can mean a picture, but it is also
+    the word Amr uses for his own drawing in almost every sentence he writes about his work - so
+    with a DWG or a DXF in the message, «افتح الرسمة دي وقولي فيها إيه» was read as a request to
+    generate an image and came back as an empty reply with an image_intent. When a drawing is
+    attached, the word points at that file; the drawing is read, and no picture is generated.
+    """
+    if drawing_attached:
+        return False
     low = text.lower()
     return any(word in low for word in IMAGE_WORDS)
 
