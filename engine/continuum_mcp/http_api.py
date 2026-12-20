@@ -163,13 +163,18 @@ def load_providers(path: Path | None = None) -> list:
     if not theirs:
         return rows
     by_id = {r.get("id"): i for i, r in enumerate(rows)}
+    mine: list = []
     for row in theirs:
         i = by_id.get(row.get("id"))
-        if i is None:
-            rows.append(row)
-        else:
+        if i is not None:
             rows[i] = row
-    return rows
+        mine.append(row)
+    # The person's own providers come first, in the order their file lists them: a provider
+    # they added by hand sat at the end of a 420-row catalogue, which is not an order, it is
+    # a hiding place. The shipped catalogue follows in its own order, minus the rows already
+    # shown above.
+    mine_ids = {r.get("id") for r in mine}
+    return mine + [r for r in rows if r.get("id") not in mine_ids]
 
 
 def routed_model(app, body: dict) -> dict:
