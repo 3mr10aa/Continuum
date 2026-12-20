@@ -16,6 +16,9 @@ native/internal-notes/
 
 # engine and shell: build output and local runtime data
 shell/target/
+# the second interface's build folder: the same rule as the first one's, which was here and
+# this one was not - the first cargo check on that crate put 1,236 build files in a commit
+shell-slint/target/
 engine/data/
 engine/.venv/
 

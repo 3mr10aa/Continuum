@@ -1382,8 +1382,13 @@ jobs:
           if (-not $exe) { throw "no metro.exe was produced" }
           Write-Host ("metro.exe: {0} bytes at {1}" -f $exe.Length, $exe.FullName)
           $said = (& $exe.FullName --self-test) 2>&1 | Out-String
+          $code = $LASTEXITCODE
           Write-Host "metro --self-test says:"
           Write-Host $said
+          # The exit code AND the words. A native program that returns non-zero does not throw
+          # in PowerShell, so a test that failed after printing its line would have passed this
+          # step on the text alone.
+          if ($code -ne 0) { throw "metro --self-test exited $code : $said" }
           if ($said -notmatch 'self-test ok') { throw "the CTC decoder self-test did not pass: $said" }
           "voice: the CTC decoder built against onnxruntime 1.20.1 and its self-test passed. The mel front end and the model files are not in this build, so this is not an accuracy result." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
