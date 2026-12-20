@@ -325,6 +325,20 @@ def main():
         print(f"dwg measure: our reader could not be imported from {args.payload}: "
               f"{type(error).__name__}: {error}")
         return 1
+    # Which copy of the engine this measurement imported, named in the log. A proof that reads one
+    # build of the reader while the app runs another proves nothing about the app, and on 20
+    # December a missing line looked for a while like a dropped field when it was a build that did
+    # not have the code yet. Two numbers - where the module came from and what it says it is - make
+    # that checkable from the log instead of argued about.
+    module_file = getattr(reader, "__file__", "unknown")
+    try:
+        import continuum_mcp as _pkg
+        module_version = getattr(_pkg, "__version__", "unknown")
+    except Exception:  # noqa: BLE001 - the absence is the answer
+        module_version = "unknown"
+    print(f"dwg measure: reader module={module_file} continuum_mcp version={module_version} "
+          f"payload={args.payload}")
+
     read = reader.read_dxf(dxf)
 
     def points_of(items):
