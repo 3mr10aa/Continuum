@@ -93,6 +93,19 @@ def counters_for(frame):
     return None
 
 
+def plan_for(frame):
+    """The app's own plan numbers for this frame, when it printed them."""
+    stem = frame[:-4] if frame.lower().endswith(".png") else frame
+    sidecar = stem + ".plan"
+    if not os.path.exists(sidecar):
+        return None
+    with open(sidecar, encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            if line.strip().startswith("gate plan:"):
+                return line.strip()
+    return None
+
+
 def parse_counters(line):
     values = {}
     for name in FIELDS:
@@ -119,6 +132,10 @@ def main():
         coverage = ink / (width * height)
         shapes = regions(mask, width, height)
         print(f"  frame {path}: coverage {coverage * 100:.2f}%, shapes {shapes}")
+
+        plan = plan_for(path)
+        if plan:
+            print(f"    {plan}")
 
         line = counters_for(path)
         if line is None:

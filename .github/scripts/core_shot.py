@@ -267,14 +267,20 @@ def main() -> int:
     # gate refuses, and the sidecar below is how the frame check learns the difference between
     # "the counters are zero" and "the app said nothing".
     counters = ""
+    plan = ""
     with open(os.path.join(outdir, "app.log"), "r", encoding="utf-8", errors="replace") as handle:
         for line in handle:
             print("app:", line.rstrip())
             if line.strip().startswith("gate counters:"):
                 counters = line.strip()
+            elif line.strip().startswith("gate plan:"):
+                plan = line.strip()
     with open(os.path.join(outdir, f"core-{view}-counters.txt"), "w", encoding="utf-8") as handle:
         handle.write(counters + "\n")
+    with open(os.path.join(outdir, f"core-{view}-plan.txt"), "w", encoding="utf-8") as handle:
+        handle.write(plan + "\n")
     print("counters:", counters or "none printed by the app")
+    print("plan:", plan or "none printed by the app")
     return 0
 
 

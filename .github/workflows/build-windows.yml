@@ -5211,6 +5211,18 @@ jobs:
                 Set-Content -Path $counterPath -Value '' -Encoding utf8
                 Write-Host ("gate counters: {0} none printed by the app" -f $name)
               }
+              # The plan's own numbers, for a frame that draws a mark instead of a drawing: span,
+              # centre, the plan's own box and the wall lengths, from the app, for this frame.
+              $casePlan = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'core-plan-plan.txt' |
+                            Where-Object { $_.LastWriteTime -gt $started } | Sort-Object LastWriteTime | Select-Object -Last 1)
+              $planPath = Join-Path 'out' (([System.IO.Path]::GetFileNameWithoutExtension($name)) + '.plan')
+              if ($casePlan.Count -gt 0) {
+                Copy-Item $casePlan[0].FullName $planPath -Force
+                Write-Host ("gate plan: {0} {1}" -f $name, (Get-Content $planPath -Raw).Trim())
+              } else {
+                Set-Content -Path $planPath -Value '' -Encoding utf8
+                Write-Host ("gate plan: {0} none printed by the app" -f $name)
+              }
               "gate: $($case.acad_version) $leaf drawn and photographed, $name" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
             }
           }
