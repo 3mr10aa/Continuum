@@ -5085,6 +5085,14 @@ jobs:
             if ($wantSha -and $gotSha -ne $wantSha) { throw "$gateDrawing from $repo hashes to $gotSha and the call pins $wantSha" }
             $bytes = (Get-Item $copy).Length
             Write-Host ("gate drawing: {0} from {1} (private), {2} bytes, sha256 {3} - his file, never in this repository" -f $gateDrawing, $repo, $bytes, $gotSha)
+            # The file's own numbers, twice: the converted DXF read with nothing of ours in the
+            # path, then the same file after our reader. A drawing that arrives at 58x70 with
+            # walls of 1 can have shrunk in the file, in the conversion, or in our reading, and
+            # those are three different defects: the log has to say which one it is.
+            python .github/scripts/dwg_measure.py --dwg $copy `
+              --converter (Join-Path $app 'dwg\dwg2dxf.exe') --payload (Join-Path $app 'py') `
+              --work (Join-Path $env:RUNNER_TEMP 'dwg-measure')
+            if ($LASTEXITCODE -ne 0) { throw "the drawing's own numbers could not be measured (exit $LASTEXITCODE), so a frame of it would be a frame nobody can explain" }
             $manifest.cases = @($manifest.cases) + [pscustomobject]@{
               acad_version = 'R14'
               source       = "private-repository:$repo"
