@@ -62,6 +62,7 @@ from .collector import Collector
 from .orchestration.panel import ModelSpec
 from .orchestration.arena import Arena, NotEnoughAnswers, PanelSizeError
 from . import voice
+from . import voice_stream
 from . import keyless
 from .local_runtime import LOCAL_PROVIDER_ID, LOCAL_PROVIDER_NAME, LOCAL_SYSTEM_PROMPT
 from .local_runtime.server import write_choice
@@ -1440,6 +1441,31 @@ class ApiServer:
                     except voice.VoiceError as exc:
                         return self._fail(exc.status, exc.code, exc.message)
                     return self._send(200, {"ok": True, **result})
+                # Live transcription. Additive: the whole-clip route above stays the only
+                # thing that decides the final text, so a live line that misbehaves can be
+                # switched off without touching what already works.
+                if rest == ["audio", "stream", "open"]:
+                    body = self._body() or {}
+                    try:
+                        out = voice_stream.open_session(settings, body.get("language") or "auto")
+                    except voice_stream.StreamError as exc:
+                        return self._fail(exc.status, exc.code, exc.message)
+                    return self._send(200, {"ok": True, **out})
+                if rest == ["audio", "stream", "feed"]:
+                    body = self._body() or {}
+                    try:
+                        out = voice_stream.feed_session(settings, body.get("session") or "",
+                                                        body.get("pcm_b64") or "")
+                    except voice_stream.StreamError as exc:
+                        return self._fail(exc.status, exc.code, exc.message)
+                    return self._send(200, {"ok": True, **out})
+                if rest == ["audio", "stream", "close"]:
+                    body = self._body() or {}
+                    try:
+                        out = voice_stream.close_session(settings, body.get("session") or "")
+                    except voice_stream.StreamError as exc:
+                        return self._fail(exc.status, exc.code, exc.message)
+                    return self._send(200, {"ok": True, **out})
                 if rest == ["audio", "state"]:
                     return self._send(200, {"ok": True, **voice.describe(settings)})
                 if rest == ["local", "prepare"]:

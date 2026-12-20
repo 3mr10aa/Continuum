@@ -817,6 +817,10 @@ slint::slint! {
         // While a recording runs: the pill's own state, and the level the capture thread
         // measured, 0.0 to 1.0. Both are written from Rust; the markup only draws them.
         in-out property <bool> mic-on: false;
+        // What the live line has heard so far, drawn in the pill in place of "listening…". Empty
+        // until a word is committed, and cleared when the press ends: it is a reading aid, not
+        // the transcript, and the composer gets the transcript.
+        in-out property <string> live-text: "";
         // His own picture, opened to look at rather than to replace. A press on the avatar
         // shows it; a second press within the beat opens the chooser instead, because a
         // person's photograph should feel like theirs and not like a button that replaces it.
@@ -1923,7 +1927,15 @@ slint::slint! {
                 // colour, with its own caret, so this line never draws the draft a second time.
                 x: 14px; y: 12px; width: parent.width - (root.mic-on ? 130px : 80px);
                 visible: root.draft == "";
-                text: root.mic-on ? (root.lang == "en" ? "listening…" : "بسمعك…") : (root.lang == "en" ? "Type a message…" : "اكتب رسالة…");
+                // While the microphone is on, the pill says what it has heard instead of saying
+                // that it is listening: the words are the answer to "is it working", and the
+                // meter beside them says the rest. What he types still wins - the line is only
+                // drawn while the field is empty.
+                text: root.mic-on
+                    ? (root.live-text != ""
+                        ? root.live-text
+                        : (root.lang == "en" ? "listening…" : "بسمعك…"))
+                    : (root.lang == "en" ? "Type a message…" : "اكتب رسالة…");
                 color: root.dim;
                 font-size: 12px;
                 horizontal-alignment: root.is-rtl ? right : left;
@@ -5449,11 +5461,14 @@ mod rec {
     /// silence: the queue drained and the recording stopped growing while the meter moved.
     const WHDR_PREPARED: u32 = 0x0000_0002;
 
-    /// One queued buffer: two seconds at 16 kHz mono 16-bit.
-    const CHUNK: usize = 16_000 * 2 * 2;
+    /// One queued buffer: a fifth of a second at 16 kHz mono 16-bit. Two seconds was right for
+    /// a recording that was only ever sent once it ended; a live line that arrives in two-second
+    /// lumps is a line that updates twice a sentence. The same eight seconds of cushion, in more
+    /// and smaller buffers, which every driver on Windows takes.
+    const CHUNK: usize = 16_000 * 2 / 5;
     /// How many sit in the device at once. The capture thread tops them up every 20 ms, so
     /// this is the cushion for a slow tick and not the length of a recording.
-    const CHUNKS: usize = 8;
+    const CHUNKS: usize = 40;
     /// Sixty seconds of speech, the same ceiling the single buffer had.
     const MAX_BYTES: usize = 16_000 * 2 * 60;
     /// What counts as speech worth transcribing: 0.4 s at 16 kHz mono 16-bit, 12 800
@@ -5537,6 +5552,21 @@ mod rec {
 
     static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 
+    /// Where the tap waits between being asked for and the device opening. The press asks for
+    /// it before the capture thread exists, because the thread is what fills it.
+    static TAP: Mutex<Option<mpsc::Sender<Vec<u8>>>> = Mutex::new(None);
+
+    /// A receiver of the audio as it arrives. Called once per press, before `start`, and
+    /// nothing at all happens when the device then refuses to open: the receiver disconnects
+    /// and the live line ends by itself.
+    pub fn tap() -> Option<mpsc::Receiver<Vec<u8>>> {
+        let (tx, rx) = mpsc::channel();
+        if let Ok(mut held) = TAP.lock() {
+            *held = Some(tx);
+        }
+        Some(rx)
+    }
+
     pub fn recording() -> bool {
         SESSION.lock().map(|g| g.is_some()).unwrap_or(false)
     }
@@ -5615,11 +5645,12 @@ mod rec {
         let stop = Arc::new(AtomicBool::new(false));
         let level = Arc::new(AtomicU32::new(0));
         let (tx, clip) = mpsc::channel();
+        let tap = TAP.lock().ok().and_then(|mut held| held.take());
         let worker = {
             let stop = stop.clone();
             let level = level.clone();
             std::thread::spawn(move || {
-                let out = drain(device, &stop, &level);
+                let out = drain(device, &stop, &level, tap);
                 let _ = tx.send(out);
             })
         };
@@ -5660,7 +5691,8 @@ mod rec {
 
     /// The capture thread: hand every full buffer back and keep the queue topped up until
     /// the window says stop, then take what the driver still holds and close the device.
-    fn drain(device: Device, stop: &AtomicBool, level: &AtomicU32) -> Result<Vec<u8>, String> {
+    fn drain(device: Device, stop: &AtomicBool, level: &AtomicU32,
+             tap: Option<mpsc::Sender<Vec<u8>>>) -> Result<Vec<u8>, String> {
         let Device { handle, mut bufs } = device;
         let size = std::mem::size_of::<WaveHdr>() as u32;
         let mut pcm: Vec<u8> = Vec::with_capacity(MAX_BYTES);
@@ -5673,6 +5705,11 @@ mod rec {
                 let n = (hdr.recorded as usize).min(buf.len());
                 if n > 0 {
                     peak = peak.max(peak_of(&buf[..n]));
+                    // The live line hears the audio here, before it is even kept: a reader that
+                    // is behind loses chunks and never holds up the driver.
+                    if let Some(tx) = tap.as_ref() {
+                        let _ = tx.send(buf[..n].to_vec());
+                    }
                     if pcm.len() < MAX_BYTES {
                         let take = n.min(MAX_BYTES - pcm.len());
                         pcm.extend_from_slice(&buf[..take]);
@@ -5787,6 +5824,10 @@ mod rec {
         let (tx, clip) = mpsc::channel();
         let _ = tx.send(Err("recording runs on Windows only".to_string()));
         clip
+    }
+    /// No microphone, no live line. The press still answers; it just has nothing to say live.
+    pub fn tap() -> Option<mpsc::Receiver<Vec<u8>>> {
+        None
     }
 }
 
@@ -5930,6 +5971,95 @@ fn transcribe_clip(bytes: &[u8], language: &str) -> Result<String, (u32, String)
     }
 }
 
+/// The live line of the press that is running, so the press that ends it can stop it. One at a
+/// time, which is what one microphone is.
+static LIVE_DONE: std::sync::Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> =
+    std::sync::Mutex::new(None);
+
+/// The live line: the same audio, decoded while he is still speaking.
+///
+/// It is an aid and never the answer. The whole-clip pass that runs when the press ends is what
+/// puts text in the composer, because that one hears the sentence from its first word. This
+/// thread only writes the pill, and every way it can fail is silent on purpose: a sentence about
+/// a live path that could not start, printed in the middle of a dictation, is the app breaking
+/// its own silence to say nothing useful.
+///
+/// The flag it returns is set when the press is over: a line that arrives after the composer has
+/// the real transcript must not put itself back on screen.
+fn live_start(ui_weak: slint::Weak<AppWindow>, field: u8, rx: mpsc::Receiver<Vec<u8>>)
+    -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let done = std::sync::Arc::new(AtomicBool::new(false));
+    let finished = done.clone();
+    std::thread::spawn(move || {
+        if field != 0 {
+            return;  // the chat's pill is the one that has a place to put a live line
+        }
+        let body = serde_json::json!({ "language": voice_lang_effective() });
+        let Ok((code, opened)) = http_with_timeout("POST", "/v1/audio/stream/open", Some(&body), 10)
+        else { return };
+        if code != 200 {
+            return;
+        }
+        let sid = opened.as_ref().and_then(|v| v.get("session")).and_then(|x| x.as_str())
+            .unwrap_or("").to_string();
+        if sid.is_empty() {
+            return;
+        }
+        // One feed per hop: 0.8 s of 16 kHz mono 16-bit, which is the step the engine decodes on.
+        const HOP_BYTES: usize = 16_000 / 5 * 2 * 4;
+        let mut pending: Vec<u8> = Vec::new();
+        loop {
+            match rx.recv_timeout(std::time::Duration::from_millis(200)) {
+                Ok(bytes) => pending.extend_from_slice(&bytes),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+            if finished.load(Ordering::Relaxed) || pending.len() < HOP_BYTES {
+                if finished.load(Ordering::Relaxed) {
+                    break;
+                }
+                continue;
+            }
+            let chunk = std::mem::take(&mut pending);
+            let body = serde_json::json!({ "session": sid, "pcm_b64": b64(&chunk) });
+            let Ok((code, said)) = http_with_timeout("POST", "/v1/audio/stream/feed", Some(&body), 10)
+            else { break };
+            if code != 200 {
+                break;
+            }
+            let text = said.as_ref().and_then(|v| v.get("text")).and_then(|x| x.as_str())
+                .unwrap_or("").to_string();
+            if text.is_empty() || finished.load(Ordering::Relaxed) {
+                continue;
+            }
+            let weak = ui_weak.clone();
+            let flag = finished.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if flag.load(Ordering::Relaxed) {
+                    return;
+                }
+                if let Some(ui) = weak.upgrade() {
+                    ui.set_live_text(text.into());
+                }
+            });
+        }
+        // The press is over: the process goes, and so does the line - the whole-clip pass is
+        // about to put the real one in the composer.
+        let body = serde_json::json!({ "session": sid });
+        let _ = http_with_timeout("POST", "/v1/audio/stream/close", Some(&body), 10);
+        if !finished.load(Ordering::Relaxed) {
+            let weak = ui_weak.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = weak.upgrade() {
+                    ui.set_live_text("".into());
+                }
+            });
+        }
+    });
+    done
+}
+
 /// One press of a microphone, wherever it is: starts recording, stops and transcribes, or
 /// says in Arabic why it cannot. The chat's pill also carries the accent and the meter while
 /// it records; the arena and the judge have only their own line, so their press says what it
@@ -5951,6 +6081,13 @@ fn voice_press(ui_weak: slint::Weak<AppWindow>,
     };
     if rec::recording() {
         let clip = rec::stop();
+        // Nothing the live line says from here can be newer than the whole-clip answer that is
+        // about to arrive, so it stops talking now rather than after it.
+        if let Ok(held) = LIVE_DONE.lock() {
+            if let Some(flag) = held.as_ref() {
+                flag.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
         if let Some(ui) = ui_weak.upgrade() {
             idle(&ui);
             say(&ui, tr("بجهّز التسجيل وبفرّغه…", "preparing the recording and transcribing…").to_string());
@@ -5974,6 +6111,7 @@ fn voice_press(ui_weak: slint::Weak<AppWindow>,
             }
         }, move |ui, out| {
             let _ = &ui_for_apply;
+            ui.set_live_text("".into());
             match out {
                 VoiceOutcome::Text(text) if !text.is_empty() => {
                     put_text(ui, field, text);
@@ -6008,6 +6146,16 @@ fn voice_press(ui_weak: slint::Weak<AppWindow>,
         if let Some(ui) = ui_weak.upgrade() {
             listening(&ui);
             say(&ui, tr("بسجّل… اضغط تاني لما تخلص.", "recording - press again when you are done").to_string());
+        }
+        // The live line starts with the recording and never decides the text that is kept: the
+        // whole-clip pass below replaces it, because that one hears the sentence from its start.
+        if field == 0 {
+            if let Some(rx) = rec::tap() {
+                let flag = live_start(ui_weak.clone(), field, rx);
+                if let Ok(mut held) = LIVE_DONE.lock() {
+                    *held = Some(flag);
+                }
+            }
         }
         let opening = mic_opening.clone();
         off(ui_weak.clone(), move || rec::start(voice_device()), move |ui, res| {

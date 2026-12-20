@@ -86,6 +86,21 @@ class Settings(BaseSettings):
     # The glossary applied to a transcript after the recogniser, so his technical terms come
     # back as themselves. One switch: the measurement that decides it needs both runs.
     voice_terms_correct: bool = True
+    # Live transcription, while the person is still speaking. The window is what one decode
+    # sees, the hop is how often it runs, and the margin is the tail that is never committed
+    # because it can still change. 8 s / 0.8 s / 0.8 s is what his own clips measured: a 6 s
+    # window disagreed with the final transcript by 51% and an 8 s window by 37%, and the cost
+    # of a step is linear in the window (247 ms at 8 s on one core here).
+    voice_stream_enabled: bool = True
+    voice_stream_window_ms: int = Field(default=8000, ge=2000, le=20000)
+    voice_stream_hop_ms: int = Field(default=800, ge=300, le=3000)
+    voice_stream_margin_ms: int = Field(default=800, ge=0, le=3000)
+    # One core by default: the model is small and the app is not allowed to take the machine.
+    voice_stream_threads: int = Field(default=1, ge=1, le=8)
+    # A word the model is less sure of than this is left for the next step instead of written
+    # down. 0 shows everything the model produced; 0.5 measured better on the hardest clip and
+    # worse on another, so the default is the one with no opinion in it.
+    voice_stream_min_confidence: float = Field(default=0.0, ge=0.0, le=1.0)
     local_start_timeout_seconds: float = Field(default=180.0, gt=0, le=600)
     local_idle_seconds: float = Field(default=600.0, ge=0, le=86400)
     vector_backend: str = "chroma"
