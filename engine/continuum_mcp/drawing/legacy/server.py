@@ -951,15 +951,15 @@ def tool_run_log(arguments):
 TOOLS = [
     {
         "name": "dwg.inspect",
-        "description": "Open a drawing and report what is in it: every layer with its curve "
-                       "count, the curve classes, and the element type the mapping table gives "
-                       "it. It is a read: nothing of the person's is changed. It takes a .dwg "
-                       "or a .dxf and reads both here, on this machine, with our own reader - "
-                       "neither needs Revit or AutoCAD, and nothing has to be running. Only a "
-                       ".rvt goes to the Revit bridge, and that one does need Revit running "
-                       "with the add-in installed. A drawing it cannot read comes back as a "
-                       "named refusal, never as an empty success. Run it before model.build so "
-                       "refusals are known before any element exists.",
+        # Trimmed for the chat surface, like model.build and drawing.export: a 4,096-token
+        # context holds the prompt, ten specs and an answer, and prose that repeats what the
+        # parameters already say is what pushes the answer out. Every fact that changes what a
+        # caller does is still here: what it reads, what it refuses, and what it needs.
+        "description": "Read a .dwg, .dxf or .rvt and report what is in it: layers with curve "
+                       "counts, curve classes, the element type from the mapping table. A read; "
+                       "nothing changes. .dwg and .dxf are read here with our own reader; .rvt "
+                       "needs Revit and the add-in. An unreadable drawing is a named refusal, "
+                       "never an empty success. Run it before model.build.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -971,10 +971,12 @@ TOOLS = [
     },
     {
         "name": "model.build",
-        "description": "Import the DWG, create native Revit elements from its curves by the "
-                       "mapping table, place one rebar bar on the floor it created, save the model "
-                       "and return the coverage line. It writes: <base>/job.txt, runs/<run_id>/ "
-                       "with the run log and the manifest, and the model Revit saves at output.",
+        # Short on purpose: this spec and drawing.export's are the two largest on a chat
+        # request, and a 4,096-token context has to hold the prompt, these, and an answer. Every
+        # parameter, every refusal and every write is still named; only the prose is gone.
+        "description": "Import the DWG, build native elements from its curves, place one rebar "
+                       "bar, save the model, return the coverage line. Writes job.txt, "
+                       "runs/<run_id>/ and the .rvt at output.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1001,12 +1003,10 @@ TOOLS = [
     },
     {
         "name": "drawing.export",
-        "description": "Check a drawing and the exporter configuration, then refuse with "
+        "description": "Check the drawing and the exporter settings, then refuse "
                        "EXPORT_NEEDS_AUTOCAD: the exporter is an AutoCAD add-in and cannot run "
-                       "inside this server. Writes nothing - it creates no directory and "
-                       "produces no file, and the data plus AutoLISP export it is named for does "
-                       "not exist here. Refuses with EXPORTER_NOT_CONFIGURED when no exporter is "
-                       "set and with DWG_NOT_FOUND when there is no drawing.",
+                       "here. Writes nothing. Also refuses EXPORTER_NOT_CONFIGURED and "
+                       "DWG_NOT_FOUND.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1066,8 +1066,8 @@ TOOLS = [
     },
     {
         "name": "run.status",
-        "description": "State of one run: queued, running, complete, refused or failed, with the "
-                       "coverage line, the counts and every refusal.",
+        "description": "One run: queued, running, complete, refused or failed, with the "
+                       "coverage line, counts and refusals.",
         "inputSchema": {
             "type": "object",
             "properties": {"run_id": {"type": "string"}},
@@ -1211,13 +1211,12 @@ for _entry in TOOLS:
         _properties = _entry["inputSchema"].setdefault("properties", {})
         _properties["plan"] = {
             "type": "object",
-            "description": "The plan, as a list of named steps with id, command, target and "
-                           "args. The gate checks all five rules before anything runs and "
-                           "returns the plan digest."}
+            "description": "Named steps: id, command, target, args. All five rules are "
+                           "checked before anything runs."}
         _properties["plan_digest"] = {
             "type": "string",
-            "description": "The digest of a plan this gate already checked. Either this or the "
-                           "plan itself is required: without one, a write is refused."}
+            "description": "Digest of a plan already checked. This or plan; without one a "
+                           "write is refused."}
 
 HANDLERS = {
     "dwg.inspect": tool_dwg_inspect,

@@ -240,13 +240,16 @@ class ModeChoiceTests(unittest.TestCase):
         code_surface = chat_surface(fixed, full, "groq/allam-2-7b")
         fixed_surface = chat_surface(fixed, full, "qwen3:0.6b")
         self.assertEqual(code_surface.names(), ["tools.run", "tools.search"])
-        # Seven, not five: workspace_write joined the list so the ticket gate has a write on
-        # this route to refuse, and the application's own diagnosis joined it so a small model
-        # can answer "why is nothing happening". The other six of the app's tools are code-mode
-        # only - the arithmetic behind that is in chat_tools.CHAT_TOOL_ALLOW.
-        self.assertEqual(len(fixed_surface.names()), 7)
-        self.assertIn("workspace_write", fixed_surface.names())
-        self.assertIn("diag.selfcheck", fixed_surface.names())
+        # Ten, named rather than counted: workspace_write joined so the ticket gate has a write
+        # on this route to refuse, diag.selfcheck so a small model can answer "why is nothing
+        # happening", and the three model tools so a chat request reaches a drawing without a
+        # second program. The rest of the app's tools are code-mode only - the arithmetic behind
+        # that is in chat_tools.CHAT_TOOL_ALLOW.
+        self.assertEqual(sorted(fixed_surface.names()), sorted([
+            "diag.selfcheck", "drawing.export", "dwg.inspect", "geometry_to_model",
+            "model.build", "model_to_dxf", "model_verify", "products", "run.status",
+            "workspace_write",
+        ]))
         self.assertIn("code mode", code_surface.said())
         self.assertIn("0.6B", fixed_surface.said())
 

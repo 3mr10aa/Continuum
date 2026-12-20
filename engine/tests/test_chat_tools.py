@@ -152,9 +152,12 @@ def test_an_autodesk_read_tool_answers_from_a_chat_request():
     assert len(out["tool_calls"][0]["result"]) > 20
     # And what the model was told about is the allow-list, not forty tools.
     names = [t["function"]["name"] for t in seen[0]]
-    # Seven: the five the surface offered before, plus workspace_write, which is there so the
-    # ticket gate has a write to refuse on the chat route, plus the application's own diagnosis.
-    # Counted by name as well as by number, because the number alone passes when one tool is
-    # swapped for another.
-    assert len(names) == 7 and "products" in names and "workspace_write" in names
-    assert "diag.selfcheck" in names
+    # Named, not counted: a number alone passes when one tool is swapped for another. The list
+    # is the five the surface offered before, workspace_write (so the ticket gate has a write to
+    # refuse on the chat route), the application's own diagnosis, and the three model tools that
+    # let a chat request reach a drawing without a second program.
+    assert sorted(names) == sorted([
+        "diag.selfcheck", "drawing.export", "dwg.inspect", "geometry_to_model",
+        "model.build", "model_to_dxf", "model_verify", "products", "run.status",
+        "workspace_write",
+    ])

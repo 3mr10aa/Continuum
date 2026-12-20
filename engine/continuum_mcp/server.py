@@ -510,7 +510,7 @@ def create_mcp_server():
 
     @mcp.tool()
     def workspace_write(path:str,content:str)->dict[str,Any]:
-        """Inputs: relative path and UTF-8 content; output: write metadata; limit: writes require configuration, 1 MB maximum, and overwrites are blocked."""
+        """Write UTF-8 content to a relative path. Needs configuration; 1 MB maximum; overwrites are blocked."""
         require_approval("workspace_write", gate=permissions())
         return workspace().write_text(path,content,approved=True)
 
