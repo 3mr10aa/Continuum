@@ -23,12 +23,17 @@ import sys
 import urllib.error
 import urllib.request
 
-SYSTEM = (
-    "أنت Continuum، برنامج يرسم ويقرأ رسومات AutoCAD. عندك أدوات؛ استخدمها لما السؤال يحتاجها، "
-    "ولو السؤال عادي جاوب على طول من غير أدوات. اختصر.\n"
-    "You are Continuum, a program that reads and draws AutoCAD drawings. Use a tool when the "
-    "question needs one; answer a plain question directly, with no tool."
-)
+# The app's own system line, imported rather than typed here. A test that asks with a prompt the
+# app never sends measures itself: with this script's own shorter line the 1.7B refused the
+# drawing question 0 of 2 times, and with the line the app actually sends it called dwg.inspect
+# 8 of 8 across history, no history, temperature 0 and temperature 0.7. The system line was the
+# variable, so the test uses the app's.
+try:
+    from continuum_mcp.local_runtime.manifest import LOCAL_SYSTEM_PROMPT as SYSTEM
+except Exception as error:  # noqa: BLE001
+    raise SystemExit("MODEL FAILED: the app's system line could not be imported (%s: %s), so this "
+                     "test would be asking with a prompt the app does not send"
+                     % (type(error).__name__, error))
 
 
 def post(base_url, payload, timeout=300):
