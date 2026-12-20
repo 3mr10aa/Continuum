@@ -4568,15 +4568,24 @@ jobs:
           # file and read back rather than piped. PowerShell 7 turns a native command's stderr
           # into a terminating error under ErrorActionPreference Stop, and the first run of this
           # step went red on the very output it was waiting for.
-          $probe = 'import socket; socket.create_connection(("1.1.1.1", 443), 5); print("reached")'
-          function Invoke-Probe($exe) {
+          # A file, not a -c one-liner: Start-Process joins its arguments without quoting, so
+          # the probe arrived with its quotes gone and Python answered SyntaxError without ever
+          # touching the network - which then read as "the runner cannot reach the network".
+          # A script file has nothing to quote.
+          $probeFile = Join-Path $env:RUNNER_TEMP 'network-probe.py'
+          @'
+          import socket
+          socket.create_connection(("1.1.1.1", 443), 5)
+          print("reached")
+          '@ | Set-Content -Path $probeFile -Encoding utf8
+          function Invoke-Probe($exe, $script) {
             $o = Join-Path $env:RUNNER_TEMP ("probe-{0}.out" -f [guid]::NewGuid().ToString('N'))
             $e = "$o.err"
-            $p = Start-Process -FilePath $exe -ArgumentList @('-c', $probe) -Wait -PassThru -RedirectStandardOutput $o -RedirectStandardError $e
+            $p = Start-Process -FilePath $exe -ArgumentList @($script) -Wait -PassThru -RedirectStandardOutput $o -RedirectStandardError $e
             $said = ((Get-Content $o -Raw -ErrorAction SilentlyContinue) + " " + (Get-Content $e -Raw -ErrorAction SilentlyContinue)).Trim()
             return [pscustomobject]@{ code = $p.ExitCode; said = ($said -replace "\s+", " ") }
           }
-          $before = Invoke-Probe $py
+          $before = Invoke-Probe $py $probeFile
           Write-Host ("before the rule, the install's python says: {0}" -f $before.said)
           if ($before.code -ne 0) { throw 'the install interpreter cannot reach the network even before the rule, so this run cannot tell a block from an outage' }
 
@@ -4588,7 +4597,7 @@ jobs:
             if (-not $rule -or $rule.Enabled -ne 'True') { throw "the rule $name is not in force" }
             Write-Host ("rule in force: {0} -> {1}, enabled {2}" -f $name, $rule.Action, $rule.Enabled)
           }
-          $after = Invoke-Probe $py
+          $after = Invoke-Probe $py $probeFile
           Write-Host ("after the rule, the same interpreter says: {0}" -f $after.said)
           if ($after.code -eq 0) { throw 'the block did not take: the install interpreter still reached 1.1.1.1:443, so the next step would prove nothing about being offline' }
           "the network was taken away from {0} and {1} by program, and the same interpreter that reached 1.1.1.1:443 before cannot reach it now" -f $py, $llama | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
@@ -4698,10 +4707,19 @@ jobs:
           $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
           $py = Join-Path $dir 'py\python.exe'
           if (-not (Test-Path $py)) { Write-Host 'no installed interpreter on this runner, so there is no network claim to re-check'; exit 0 }
-          $probe = 'import socket; socket.create_connection(("1.1.1.1", 443), 5); print("reached")'
+          # The same script file the take-away step wrote, run the same way: nothing here
+          # depends on how an argument with quotes in it survives a process launch.
+          $probeFile = Join-Path $env:RUNNER_TEMP 'network-probe.py'
+          if (-not (Test-Path $probeFile)) {
+            @'
+          import socket
+          socket.create_connection(("1.1.1.1", 443), 5)
+          print("reached")
+          '@ | Set-Content -Path $probeFile -Encoding utf8
+          }
           $o = Join-Path $env:RUNNER_TEMP 'probe-back.out'
           $e = "$o.err"
-          $p = Start-Process -FilePath $py -ArgumentList @('-c', $probe) -Wait -PassThru -RedirectStandardOutput $o -RedirectStandardError $e
+          $p = Start-Process -FilePath $py -ArgumentList @($probeFile) -Wait -PassThru -RedirectStandardOutput $o -RedirectStandardError $e
           $back = ((Get-Content $o -Raw -ErrorAction SilentlyContinue) + " " + (Get-Content $e -Raw -ErrorAction SilentlyContinue)).Trim()
           Write-Host ("after the removal, the install's python says: {0}" -f ($back -replace "\s+", " "))
           if ($p.ExitCode -ne 0) { throw 'the network did not come back after the rules were removed' }
