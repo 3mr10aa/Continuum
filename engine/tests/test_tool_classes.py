@@ -50,25 +50,34 @@ def test_a_tool_that_declares_nothing_is_a_write_and_says_so():
     assert "something.new_thing" in tool_classes.UNDECLARED
 
 
-def test_the_two_tools_that_change_something_are_writes_on_the_chat_surface():
+def test_the_tools_that_change_something_are_writes_on_the_chat_surface():
     reg = chat_registry()
-    for name in ("model.build", "workspace_write"):
-        spec = reg.get(name)
-        assert spec.permission == "write", name
-        assert spec.requires_approval is True, name
+    spec = reg.get("model.build")
+    assert spec.permission == "write" and spec.requires_approval is True
+    # app.command is one door onto 75 rows, so it cannot be classed by the door: it is a read
+    # here and each row that writes is refused inside the handler. test_app_commands.py's
+    # test_a_write_does_not_run_from_one_sentence is what proves the gate is on the row.
+    spec = reg.get("app.command")
+    assert spec.permission == "read"
+    from continuum_mcp.agent import actions
+    assert any(row[2] for row in actions.TABLE), "no write row to gate"
     for name in ("dwg.inspect", "run.status", "products"):
         spec = reg.get(name)
         assert spec.permission == "read" and spec.requires_approval is False, name
-    # drawing.export is no longer on the small model's surface, but wherever it is offered it is
-    # still a declared write that needs approval - leaving the list did not change its class.
-    spec = chat_catalogue().get("drawing.export")
-    assert spec is not None
-    assert spec.permission == "write" and spec.requires_approval is True
+    # workspace_write and drawing.export left the small model's surface, but wherever they are
+    # offered they are still declared writes that need approval - leaving the list changed
+    # nothing about their class.
+    for name in ("workspace_write", "drawing.export"):
+        spec = chat_catalogue().get(name)
+        assert spec is not None, name
+        assert spec.permission == "write" and spec.requires_approval is True, name
 
 
 def test_the_chat_offers_a_write_so_the_ticket_has_something_to_refuse():
-    assert "workspace_write" in CHAT_TOOL_ALLOW
-    assert "workspace_write" in chat_registry().names()
+    # app.command's write actions are the writes a person actually asks for, and they go
+    # through the same gate workspace_write used to stand in for.
+    assert "app.command" in CHAT_TOOL_ALLOW
+    assert "app.command" in chat_registry().names()
 
 
 def test_the_gate_is_checked_before_the_handler_runs():

@@ -153,11 +153,10 @@ def test_an_autodesk_read_tool_answers_from_a_chat_request():
     # And what the model was told about is the allow-list, not forty tools.
     names = [t["function"]["name"] for t in seen[0]]
     # Named, not counted: a number alone passes when one tool is swapped for another. The list
-    # is the five the surface offered before, workspace_write (so the ticket gate has a write to
-    # refuse on the chat route), the application's own diagnosis, and the three model tools that
-    # let a chat request reach a drawing without a second program.
+    # is the drawing tools that reach Core, the one Autodesk read tool, the application's own
+    # diagnosis, and app.command - the window's own commands, whose writes go through the same
+    # gate that workspace_write used to stand in for.
     assert sorted(names) == sorted([
-        "diag.selfcheck", "dwg.inspect", "geometry_to_model",
+        "app.command", "diag.selfcheck", "dwg.inspect", "geometry_to_model",
         "model.build", "model_to_dxf", "model_verify", "products", "run.status",
-        "workspace_write",
     ])
