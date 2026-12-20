@@ -951,15 +951,10 @@ def tool_run_log(arguments):
 TOOLS = [
     {
         "name": "dwg.inspect",
-        "description": "Open a drawing and report what is in it: every layer with its curve "
-                       "count, the curve classes, and the element type the mapping table gives "
-                       "it. It is a read: nothing of the person's is changed. It takes a .dwg "
-                       "or a .dxf and reads both here, on this machine, with our own reader - "
-                       "neither needs Revit or AutoCAD, and nothing has to be running. Only a "
-                       ".rvt goes to the Revit bridge, and that one does need Revit running "
-                       "with the add-in installed. A drawing it cannot read comes back as a "
-                       "named refusal, never as an empty success. Run it before model.build so "
-                       "refusals are known before any element exists.",
+        "description": "Read a drawing here and report its layers, curve counts and the "
+                       "element type each layer maps to. Reads .dwg and .dxf with our own "
+                       "reader - no Revit, no AutoCAD, nothing running. Changes nothing. Run it "
+                       "before model.build so a refusal comes before any element exists.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -971,10 +966,9 @@ TOOLS = [
     },
     {
         "name": "model.build",
-        "description": "Import the DWG, create native Revit elements from its curves by the "
-                       "mapping table, place one rebar bar on the floor it created, save the model "
-                       "and return the coverage line. It writes: <base>/job.txt, runs/<run_id>/ "
-                       "with the run log and the manifest, and the model Revit saves at output.",
+        "description": "Build a Revit model from a DWG's curves and save it. Needs Revit "
+                       "here; writes job.txt, runs/<run_id>/ and the .rvt. Without Revit, use "
+                       "geometry_to_model.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1001,12 +995,9 @@ TOOLS = [
     },
     {
         "name": "drawing.export",
-        "description": "Check a drawing and the exporter configuration, then refuse with "
-                       "EXPORT_NEEDS_AUTOCAD: the exporter is an AutoCAD add-in and cannot run "
-                       "inside this server. Writes nothing - it creates no directory and "
-                       "produces no file, and the data plus AutoLISP export it is named for does "
-                       "not exist here. Refuses with EXPORTER_NOT_CONFIGURED when no exporter is "
-                       "set and with DWG_NOT_FOUND when there is no drawing.",
+        "description": "Export the open drawing through the AutoCAD add-in. Writes nothing "
+                       "here; refuses with EXPORT_NEEDS_AUTOCAD when the add-in is missing. "
+                       "Without AutoCAD, use model_to_dxf.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1211,13 +1202,12 @@ for _entry in TOOLS:
         _properties = _entry["inputSchema"].setdefault("properties", {})
         _properties["plan"] = {
             "type": "object",
-            "description": "The plan, as a list of named steps with id, command, target and "
-                           "args. The gate checks all five rules before anything runs and "
-                           "returns the plan digest."}
+            "description": "The plan this gate checks, as named steps with id, command, "
+                           "target and args."}
         _properties["plan_digest"] = {
             "type": "string",
-            "description": "The digest of a plan this gate already checked. Either this or the "
-                           "plan itself is required: without one, a write is refused."}
+            "description": "Digest of a plan the gate already checked. A write without it is "
+                           "refused."}
 
 HANDLERS = {
     "dwg.inspect": tool_dwg_inspect,

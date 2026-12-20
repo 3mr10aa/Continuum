@@ -16,6 +16,7 @@ thing it will do, and it runs on the person's next message only if that message 
 from __future__ import annotations
 
 import json
+import os
 import re
 
 # The verbs, in the words people actually type. Arabic first, because that is what he writes;
@@ -33,6 +34,33 @@ _TOOLS = {
     "build": {"tool": "geometry_to_model", "writes": True},
     "export": {"tool": "model_to_dxf", "writes": True},
 }
+
+# The screen commands, in the words people type. Each one names a row of the command table -
+# this layer is the understanding, not the source: `actions.py` decides what exists, what it
+# takes and whether it writes, and every row there is callable whether or not a phrase here
+# reaches it.
+_UI = (
+    ("diag.selfcheck", {}, (r"افحص التطبيق", r"\bselfcheck\b", r"\bself-check\b")),
+    # A command, not a word. "settings.json فيه إيه" is a question about a file and must stay
+    # one, so the name of the place only counts when a verb puts the person there, or when the
+    # message is nothing but the place.
+    ("screen.show", {"screen": "core"},
+     (r"(روح|افتح|وديني|خدني|open|go to|take me to)\s*(ال)?(كور|نواة)",
+      r"^\s*(الكور|النواة|core)\s*[.!]?\s*$")),
+    ("screen.show", {"screen": "settings"},
+     (r"(افتح|روح|وديني|open|go to)\s*(ال)?إعدادات",
+      r"^\s*(الإعدادات|settings)\s*[.!]?\s*$")),
+    ("screen.show", {"screen": "log"},
+     (r"(افتح|وريني|روح|open|show me)\s*(ال)?سجل", r"^\s*(السجل|log|logs)\s*[.!]?\s*$")),
+    ("screen.show", {"screen": "reports"},
+     (r"(افتح|وريني|open|show me)\s*(ال)?تقارير", r"^\s*(التقارير|reports)\s*[.!]?\s*$")),
+    ("lang.set", {"lang": "en"},
+     (r"(حوّل|حول|خلي|خليها|اعمل|غيّر|غير|switch|make|change|set)\b[^.]*إنجليزي",
+      r"\bin english\b", r"^\s*(english|en)\s*[.!]?\s*$")),
+    ("lang.set", {"lang": "ar"},
+     (r"(حوّل|حول|خلي|خليها|اعمل|غيّر|غير|switch|make|change|set)\b[^.]*عربي",
+      r"\bin arabic\b", r"^\s*(عربي|arabic|ar)\s*[.!]?\s*$")),
+)
 
 # What the person is asked before a write, in the words they will read. It names the file and
 # what happens to it, because "are you sure" is not a question anyone can answer.
@@ -73,6 +101,27 @@ def detect(message: str, *, attachment_path: str = "") -> dict | None:
     return None
 
 
+def detect_ui(message: str) -> dict | None:
+    """A screen command in one message, or None when the message is not one.
+
+    No file is involved, so unlike the file intents this needs nothing but the words. It is
+    checked before the model sees the message, because "روح الكور" is four words a 1.7B
+    answers with an offer to help. What comes back is a row name and its arguments; what the
+    row does is the table's business.
+    """
+    from .actions import get as _row
+
+    text = str(message or "")
+    for action, args, patterns in _UI:
+        if any(re.search(p, text.lower() if p.isascii() else text) for p in patterns):
+            row = _row(action)
+            if row is None:
+                continue
+            return {"intent": action, "kind": "ui", "writes": bool(row[2]),
+                    "ui": {"action": action, "args": dict(args)}}
+    return None
+
+
 def _arguments(intent: str, path: str) -> dict:
     if intent == "verify":
         return {"model_path": path}
@@ -95,6 +144,8 @@ def run(app, plan: dict, *, session_id: str = "") -> dict:
     and the model is not needed; False means the message was not ours after all.
     """
     from .chat_tools import execute_call
+    if plan.get("kind") == "ui":
+        return _run_ui(app, plan)
     registry = app.chat_tools()
     if plan.get("writes") and not plan.get("confirmed"):
         # The gate: nothing that changes a file runs from one message. The question names the
@@ -103,7 +154,14 @@ def run(app, plan: dict, *, session_id: str = "") -> dict:
     call = {"function": {"name": plan["tool"], "arguments": json.dumps(plan["arguments"])}}
     out = execute_call(registry, call, allow_writes=bool(plan.get("confirmed")))
     said = _say(plan, out)
-    return {"handled": True, "said": said, "result": out, "asked": False}
+    answer = {"handled": True, "said": said, "result": out, "asked": False}
+    # A drawing the engine just wrote is a drawing the window can show. The path is the one
+    # the plan wrote - derived from the attachment the person sent, never from a model's
+    # sentence - and it is sent only when that file is really there.
+    written = str(plan["arguments"].get("dxf_path") or "")
+    if plan["intent"] == "export" and out.get("ok") and written and os.path.isfile(written):
+        answer["ui"] = {"action": "open_drawing", "value": written}
+    return answer
 
 
 def _say(plan: dict, out: dict) -> str:
@@ -129,3 +187,15 @@ def _say(plan: dict, out: dict) -> str:
     if plan["intent"] == "export":
         return f"كتبت الملف: {plan['arguments'].get('dxf_path', '')}"
     return "تم."
+
+
+def _run_ui(app, plan: dict) -> dict:
+    """Answer a screen command through the command table, which owns what it means."""
+    from .actions import command as _command
+
+    ui = dict(plan.get("ui") or {})
+    answer = _command(str(ui.get("action") or ""), dict(ui.get("args") or {}))
+    out = {"handled": True, "asked": False, "result": answer, "said": answer.get("said") or ""}
+    if answer.get("ui"):
+        out["ui"] = answer["ui"]
+    return out

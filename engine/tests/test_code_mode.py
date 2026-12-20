@@ -240,11 +240,13 @@ class ModeChoiceTests(unittest.TestCase):
         code_surface = chat_surface(fixed, full, "groq/allam-2-7b")
         fixed_surface = chat_surface(fixed, full, "qwen3:0.6b")
         self.assertEqual(code_surface.names(), ["tools.run", "tools.search"])
-        # Six, not five: workspace_write joined the list so the ticket gate has a write on
-        # this route to refuse. Without one, the approval path was never exercised where a
-        # person actually is.
-        self.assertEqual(len(fixed_surface.names()), 6)
-        self.assertIn("workspace_write", fixed_surface.names())
+        # Eight on this tree: the drawing tools plus app.command. workspace_write left the
+        # surface - the writes a person actually asks for now go through app.command's table
+        # and the same gate, so the stand-in it was is not needed. drawing.export left too:
+        # on a machine without AutoCAD it refuses itself, and it was the largest spec for the
+        # least use. Both are still in the catalogue.
+        self.assertEqual(len(fixed_surface.names()), 8)
+        self.assertIn("app.command", fixed_surface.names())
         self.assertIn("code mode", code_surface.said())
         self.assertIn("0.6B", fixed_surface.said())
 
