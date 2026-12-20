@@ -6,6 +6,7 @@ latency, the token counts and the HTTP status - never the key.
 """
 from __future__ import annotations
 import json, time
+from urllib.parse import urlsplit
 
 
 # What every call asks for, explicitly. The server's own defaults decided this before and
@@ -61,6 +62,26 @@ def tool_budget(messages: list, tools: list | None, context: int | None) -> int:
 # for a reply that used 62 tokens is a number the screen cannot show. A test holds this
 # equal to the local runtime's own id, so the two cannot drift apart.
 STREAM_USAGE_PROVIDER = "continuum-local"
+
+
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+
+def asks_for_stream_usage(provider: str, base_url: str) -> bool:
+    """Whether this request may ask the server to put token counts in the last streamed chunk.
+
+    The engine's own server answers with them when asked. So does any server the person runs on
+    this machine - the same llama.cpp, reached by an address they typed - and without asking, the
+    prompt's token count is simply absent from the log. Only loopback names count: an address on
+    the local network is somebody else's machine and is left exactly as it was.
+    """
+    if provider == STREAM_USAGE_PROVIDER:
+        return True
+    try:
+        host = (urlsplit(base_url or "").hostname or "").lower()
+    except ValueError:
+        return False
+    return host in LOOPBACK_HOSTS
 
 
 def sampling_for(messages: list, tools: list | None = None,
@@ -303,7 +324,7 @@ class ModelCaller:
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
-        if provider == STREAM_USAGE_PROVIDER:
+        if asks_for_stream_usage(provider, base_url):
             # The token counts travel in the last chunk only when the request asks for
             # them. Sent to the engine's own server, which supports it; a hosted gateway
             # that would refuse the field is left exactly as it was until one is measured
@@ -315,6 +336,21 @@ class ModelCaller:
                     with client.stream("POST", url, headers=headers, json=payload) as response:
                         status = response.status_code
                         if status >= 400:
+                            # A server that does not know stream_options answers 400 and says so.
+                            # Asking for token counts must never cost the answer: the field is
+                            # dropped, the refusal is logged, and the same request goes again.
+                            if status == 400 and payload.get("stream_options"):
+                                try:
+                                    detail = (response.read() or b"").decode("utf-8", "replace")[:400]
+                                except Exception:  # noqa: BLE001 - an unreadable body is not a reason to fail
+                                    detail = ""
+                                if "stream_options" in detail or "include_usage" in detail:
+                                    payload.pop("stream_options", None)
+                                    self.runlog.append({"event": "stream_options_refused",
+                                                        "provider": provider, "model": model,
+                                                        "status": status, "detail": detail,
+                                                        "retried_without": "stream_options"})
+                                    continue
                             self.runlog.append({"event": "model_call", "answered": False,
                                                 "provider": provider, "model": model,
                                                 "purpose": purpose, "status": status,
