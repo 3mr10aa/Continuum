@@ -173,6 +173,46 @@ SYSTEM_BLOCK_MAX_CHARS = 500
 # true. A model that cannot answer is worse than no model, because it looks like one.
 
 
+#: Models that are pinned but not offered.
+#:
+#: A model becomes a `MODELS` entry only after it has been measured on the machine this
+#: product targets - tokens per second and peak RSS in `measured` - because an unmeasured
+#: model in the picker is a promise nobody kept. These two are the next tier above the 1.7B:
+#: the pins are recorded once, from the publisher's own metadata, so the download can never
+#: mean something different later. Sizes and hashes were read from the Hugging Face file
+#: metadata on 2026-12-21, not typed from memory.
+CANDIDATE_MODELS: dict[str, dict] = {
+    "qwen3-4b-instruct-2507-q4_k_m": {
+        "display": "Qwen3 4B Instruct 2507",
+        "params": "4B",
+        "quant": "Q4_K_M",
+        "licence": "Apache-2.0",
+        "url": "https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/"
+               "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+        "file": "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+        "bytes": 2497281120,
+        "sha256": "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597",
+        "context": 4096,
+        "note": "2.33 GiB on disk: the first size that fits a 4 GB card at Q4_K_M. Not offered "
+                "until tok/s and peak RSS are measured on the target machine.",
+    },
+    "granite-4.0-h-tiny-q4_k_m": {
+        "display": "Granite 4.0 H Tiny",
+        "params": "6.9B total, 1B active (MoE)",
+        "quant": "Q4_K_M",
+        "licence": "Apache-2.0",
+        "url": "https://huggingface.co/ibm-granite/granite-4.0-h-tiny-GGUF/resolve/main/"
+               "granite-4.0-h-tiny-Q4_K_M.gguf",
+        "file": "granite-4.0-h-tiny-Q4_K_M.gguf",
+        "bytes": 4230976352,
+        "sha256": "5a38b08c441ae1adbafb1d2b8a7167e0d48734d83af68b268cefea1eec553dcd",
+        "context": 4096,
+        "note": "3.94 GiB on disk, 1B active: the fastest thing that fits 8 GB of RAM on a CPU. "
+                "Not offered until measured; its chat template carries tool definitions.",
+    },
+}
+
+
 def platform_key() -> str:
     """The one string the asset table is keyed by: what this process can run."""
     import platform

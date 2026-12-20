@@ -138,8 +138,9 @@ class Document(unittest.TestCase):
 
     def test_every_export_is_recorded_with_its_hash(self):
         recorded = {e["path"]: e for e in self.document["exports"]}
+        # "model.svg" joined the list on purpose: the 2D sheet that needs no AutoCAD.
         self.assertEqual(sorted(recorded), ["issues.bcfzip", "model.dxf", "model.glb", "model.ifc", "model.obj",
-                                            "report.json", "report.md", "viewer.html"])
+                                            "model.svg", "report.json", "report.md", "viewer.html"])
         import hashlib
         for name, row in recorded.items():
             self.assertEqual(row["sha256"], hashlib.sha256((self.out / name).read_bytes()).hexdigest(), name)

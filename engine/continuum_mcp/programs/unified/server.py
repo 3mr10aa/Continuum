@@ -23,6 +23,7 @@ from .export_bcf import write_bcf
 from .export_dxf import LOSSES as DXF_LOSSES, write_dxf
 from .export_glb import LOSSES as GLB_LOSSES, write_glb
 from .export_ifc import write_ifc
+from .export_svg import LOSSES as SVG_LOSSES, write_svg
 from .export_viewer import write_obj, write_viewer
 from .gateway import Hub
 from .model import load_project
@@ -65,11 +66,14 @@ def export_all(document, out: Path, previous: dict | None = None) -> dict:
     write_bcf(report["issues"], out / "issues.bcfzip", stamp + "Z")
     dxf_manifest = write_dxf(document, out / "model.dxf")
     glb_manifest = write_glb(document, out / "model.glb")
+    # The 2D sheet that needs no AutoCAD: the drawing server's export is an add-in, so
+    # without it this is the only vector drawing a person gets out of the model.
+    svg_manifest = write_svg(document, out / "model.svg")
 
-    losses = {"dxf": DXF_LOSSES, "glb": GLB_LOSSES, "ifc": [], "bcf": [],
+    losses = {"dxf": DXF_LOSSES, "glb": GLB_LOSSES, "svg": SVG_LOSSES, "ifc": [], "bcf": [],
               "obj": ["props: the OBJ carries geometry only"], "viewer": [], "report": []}
     exports = []
-    for number, name in enumerate(("project-model.json", "model.dxf", "model.glb", "model.ifc", "issues.bcfzip",
+    for number, name in enumerate(("project-model.json", "model.dxf", "model.glb", "model.svg", "model.ifc", "issues.bcfzip",
                                    "model.obj", "viewer.html", "report.json", "report.md"), start=1):
         path = out / name
         if name == MODEL_FILE:
@@ -81,7 +85,7 @@ def export_all(document, out: Path, previous: dict | None = None) -> dict:
     document["exports"] = exports
     write_document(document, out / MODEL_FILE)
     return {"folder": str(out), "model": str(out / MODEL_FILE), "dxf_manifest": dxf_manifest,
-            "glb_manifest": glb_manifest,
+            "glb_manifest": glb_manifest, "svg_manifest": svg_manifest,
             "files": sorted(p.name for p in out.iterdir() if p.is_file()),
             "ledger": document_ledger(document), "counts": report["counts"]}
 
