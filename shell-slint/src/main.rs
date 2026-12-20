@@ -7433,16 +7433,33 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
                         let declared = units.get("declared").and_then(|x| x.as_bool()).unwrap_or(true);
                         let rule = units.get("rule").and_then(|x| x.as_str()).unwrap_or("").to_string();
                         let scale = units.get("scale_to_mm").and_then(|x| x.as_f64()).unwrap_or(1.0);
+                        let extent = units.get("extent_units").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                        let as_mm = units.get("size_as_millimetres_m").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                        let as_m = units.get("size_as_metres_m").and_then(|x| x.as_f64()).unwrap_or(0.0);
                         if !declared {
+                            // The rule and the numbers it used, on the header: a size that came
+                            // from a rule must never read as if the file had said it.
+                            let num = |v: f64| {
+                                let t = format!("{v:.4}");
+                                let t = t.trim_end_matches('0').trim_end_matches('.').to_string();
+                                if t.is_empty() { "0".to_string() } else { t }
+                            };
                             c.status = format!(
                                 "{} · {}",
                                 c.status,
-                                tr("الرسمة مابلّغتش عن وحدتها، فاتقريت مليمتر — مش قياس منها",
-                                   "the drawing did not declare its units, so it was read as millimetres - not a measurement from the file")
+                                if extent > 0.0 {
+                                    trf(format!("الرسمة مابلّغتش عن وحدتها، وهي {} وحدة عبر بعض: {} م لو قريت مليمتر و{} م لو قريت متر، فاتقريت {} — الوحدة مش من الملف",
+                                                num(extent), num(as_mm), num(as_m), if scale > 1.5 { "متر" } else { "مليمتر" }),
+                                        format!("the drawing did not declare its units; it measures {} units across, {} m read as millimetres and {} m read as metres, so it was read as {} - the unit is not from the file",
+                                                num(extent), num(as_mm), num(as_m), if scale > 1.5 { "metres" } else { "millimetres" }))
+                                } else {
+                                    tr("الرسمة مابلّغتش عن وحدتها، فاتقريت مليمتر — مش قياس منها",
+                                       "the drawing did not declare its units, so it was read as millimetres - not a measurement from the file").to_string()
+                                }
                             );
                         }
                         #[cfg(feature = "frames")]
-                        println!("gate units: declared={declared} scale_to_mm={scale} rule=\"{rule}\"");
+                        println!("gate units: declared={declared} scale_to_mm={scale} extent={extent} as_mm_m={as_mm} as_m_m={as_m} rule=\"{rule}\"");
                         c.note.clear();
                         c.note_detail.clear();
                         if let Some(file) = core::journal_path() {

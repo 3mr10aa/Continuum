@@ -51,6 +51,53 @@ def unit_scale(pairs) -> dict:
         return {"insunits": insunits, "measurement": measurement, "declared": False,
                 "scale_to_mm": 1.0,
                 "rule": "the file declares no unit; $MEASUREMENT 1 (metric) so it is read as millimetres"}
+    # Neither declared: the drawing itself decides, from its own point positions - Amr's rule of
+    # 8 December is that a file with no declared unit is solved from the drawing's source, not
+    # guessed and not left wrong. The decision needs the extent, so it is taken after the parse;
+    # this says only that it is pending.
+    return {"insunits": insunits, "measurement": measurement, "declared": False,
+            "scale_to_mm": 1.0, "pending_extent": True,
+            "rule": "the file declares no unit; the drawing's own extent decides"}
+
+
+# A building's overall size, in metres. Below this a whole drawing is a detail of a fastener;
+# above it, a site plan rather than a building. The inference only chooses between the two
+# readings of the same numbers - millimetres and metres - and never invents a third.
+BUILDING_MIN_M = 1.0
+BUILDING_MAX_M = 500.0
+
+
+def decide_by_extent(extent_units: float, decision: dict) -> dict:
+    """The unit of an undeclared drawing, from how big the drawing is.
+
+    The same numbers read two ways: as millimetres the drawing is `extent / 1000` m across, as
+    metres it is `extent` m across. Whichever lands inside a plausible building wins, and only
+    when exactly one does. Both inside or neither inside keeps millimetres, which is what this
+    reader has always done, and every case says which reading it took and the numbers behind it.
+    """
+    out = dict(decision)
+    extent = float(extent_units or 0.0)
+    as_mm_m = extent / 1000.0
+    as_m_m = extent
+    mm_ok = BUILDING_MIN_M <= as_mm_m <= BUILDING_MAX_M
+    m_ok = BUILDING_MIN_M <= as_m_m <= BUILDING_MAX_M
+    out.update({"extent_units": round(extent, 4), "size_as_millimetres_m": round(as_mm_m, 4),
+                "size_as_metres_m": round(as_m_m, 4)})
+    if m_ok and not mm_ok:
+        out["scale_to_mm"] = 1000.0
+        out["rule"] = (f"the file declares no unit; it measures {extent:g} across, which is "
+                       f"{as_m_m:g} m read as metres and {as_mm_m:g} m read as millimetres, "
+                       f"so it is read as metres")
+    else:
+        out["scale_to_mm"] = 1.0
+        why = ("both readings are a building" if (mm_ok and m_ok)
+               else "neither reading is a building" if not (mm_ok or m_ok)
+               else "millimetres is the reading in range")
+        out["rule"] = (f"the file declares no unit; it measures {extent:g} across, which is "
+                       f"{as_mm_m:g} m read as millimetres and {as_m_m:g} m read as metres, "
+                       f"so it is read as millimetres ({why})")
+    out.pop("pending_extent", None)
+    return out
     # $MEASUREMENT 0 is not a promise about the drawing: it is the default in a great many files,
     # and turning it into a 25.4 multiplier would resize a drawing that is simply in millimetres
     # into one that is wrong in a way that looks authoritative. Absent units stay undeclared, are
@@ -112,6 +159,20 @@ def read_dxf(path: str) -> dict:
         if e["pts"]:
             out.append(e)
     units = unit_scale(pairs)
+    if units.get("pending_extent"):
+        # The extent of the drawing in its own units, before any scaling: the numbers the unit
+        # decision is made from, so the line can print them.
+        (mut_x0, mut_y0, mut_x1, mut_y1) = (None, None, None, None)
+        for e in out:
+            for p in e.get("pts") or []:
+                mut_x0 = p[0] if mut_x0 is None else min(mut_x0, p[0])
+                mut_y0 = p[1] if mut_y0 is None else min(mut_y0, p[1])
+                mut_x1 = p[0] if mut_x1 is None else max(mut_x1, p[0])
+                mut_y1 = p[1] if mut_y1 is None else max(mut_y1, p[1])
+        extent = 0.0
+        if mut_x0 is not None:
+            extent = max(mut_x1 - mut_x0, mut_y1 - mut_y0)
+        units = decide_by_extent(extent, units)
     s = units["scale_to_mm"]
     for e in out:
         e["pts"] = [[round(p[0] * s, 4), round(p[1] * s, 4)] for p in e["pts"]]
