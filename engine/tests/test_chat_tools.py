@@ -157,7 +157,7 @@ def test_an_autodesk_read_tool_answers_from_a_chat_request():
     # refuse on the chat route), the application's own diagnosis, and the three model tools that
     # let a chat request reach a drawing without a second program.
     assert sorted(names) == sorted([
-        "diag.selfcheck", "drawing.export", "dwg.inspect", "geometry_to_model",
+        "diag.selfcheck", "dwg.inspect", "geometry_to_model",
         "model.build", "model_to_dxf", "model_verify", "products", "run.status",
         "workspace_write",
     ])

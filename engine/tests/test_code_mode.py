@@ -246,10 +246,14 @@ class ModeChoiceTests(unittest.TestCase):
         # second program. The rest of the app's tools are code-mode only - the arithmetic behind
         # that is in chat_tools.CHAT_TOOL_ALLOW.
         self.assertEqual(sorted(fixed_surface.names()), sorted([
-            "diag.selfcheck", "drawing.export", "dwg.inspect", "geometry_to_model",
+            "diag.selfcheck", "dwg.inspect", "geometry_to_model",
             "model.build", "model_to_dxf", "model_verify", "products", "run.status",
             "workspace_write",
         ]))
+        # drawing.export is in the catalogue and callable from code mode, but not on the small
+        # model's surface: it refuses itself with EXPORT_NEEDS_AUTOCAD where there is no AutoCAD.
+        self.assertIn("drawing.export", full.names())
+        self.assertNotIn("drawing.export", fixed_surface.names())
         self.assertIn("code mode", code_surface.said())
         self.assertIn("0.6B", fixed_surface.said())
 

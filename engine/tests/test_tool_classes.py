@@ -12,7 +12,8 @@ from pathlib import Path
 import pytest
 
 from continuum_mcp.agent import tool_classes
-from continuum_mcp.agent.chat_tools import (CHAT_TOOL_ALLOW, chat_registry, execute_call,
+from continuum_mcp.agent.chat_tools import (CHAT_TOOL_ALLOW, chat_catalogue, chat_registry,
+                                            execute_call,
                                             registry_with_drawing)
 from continuum_mcp.agent.registry import ToolRegistry, ToolSpec
 from continuum_mcp.drawing import DRAWING_TOOLS, drawing_tool_table
@@ -51,13 +52,18 @@ def test_a_tool_that_declares_nothing_is_a_write_and_says_so():
 
 def test_the_two_tools_that_change_something_are_writes_on_the_chat_surface():
     reg = chat_registry()
-    for name in ("model.build", "drawing.export", "workspace_write"):
+    for name in ("model.build", "workspace_write"):
         spec = reg.get(name)
         assert spec.permission == "write", name
         assert spec.requires_approval is True, name
     for name in ("dwg.inspect", "run.status", "products"):
         spec = reg.get(name)
         assert spec.permission == "read" and spec.requires_approval is False, name
+    # drawing.export is no longer on the small model's surface, but wherever it is offered it is
+    # still a declared write that needs approval - leaving the list did not change its class.
+    spec = chat_catalogue().get("drawing.export")
+    assert spec is not None
+    assert spec.permission == "write" and spec.requires_approval is True
 
 
 def test_the_chat_offers_a_write_so_the_ticket_has_something_to_refuse():

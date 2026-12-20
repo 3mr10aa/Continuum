@@ -28,7 +28,7 @@ def tool_aps_status(ticket: str = "", answers: dict | None = None) -> dict:
 
 
 def tool_products(ticket: str = "", answers: dict | None = None) -> dict:
-    """List Autodesk products, how each is reachable (cloud/data/local) and limits.
+    """Autodesk products, how each is reachable (cloud/data/local), and limits.
 
     read tool.
     """

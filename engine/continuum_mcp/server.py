@@ -300,7 +300,7 @@ def create_mcp_server():
 
     @mcp.tool(name="diag.selfcheck")
     def diag_selfcheck()->dict[str,Any]:
-        """Input: none; output: one diagnosis of the app - engine, model, keys, log errors, disk, version, reports, voice - each with a sentence, plus `said`; limit: reads only, changes nothing."""
+        """Diagnose the app: engine, model, keys, log errors, disk, version, reports, voice - one sentence each, plus `said`. Reads only."""
         return app_surface().selfcheck()
 
     @mcp.tool(name="settings.set")

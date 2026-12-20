@@ -269,7 +269,10 @@ def run_with_tools(call_model, registry: ToolRegistry, messages: list[dict], *,
 CHAT_TOOL_ALLOW = (
     "dwg.inspect",      # what is open: layers and curve counts, read through the drawing server
     "model.build",      # the real operation: native elements built from the drawing's curves
-    "drawing.export",   # something the person can look at afterwards
+    # drawing.export is deliberately NOT here. It is the largest spec on the surface and the
+    # smallest thing to lose: on a machine without AutoCAD it refuses itself with
+    # EXPORT_NEEDS_AUTOCAD before it does anything, and model_to_dxf below writes the same model
+    # out as a DXF the page opens. It stays in the catalogue, so code mode can still call it.
     "run.status",       # whether the operation worked, in the run's own words
     # A write, on purpose: the ticket needs something on this route to refuse. Without it the
     # chat could not write anything, so the approval path was never exercised where a person

@@ -955,15 +955,14 @@ TOOLS = [
         # context holds the prompt, ten specs and an answer, and prose that repeats what the
         # parameters already say is what pushes the answer out. Every fact that changes what a
         # caller does is still here: what it reads, what it refuses, and what it needs.
-        "description": "Read a .dwg, .dxf or .rvt and report what is in it: layers with curve "
-                       "counts, curve classes, the element type from the mapping table. A read; "
-                       "nothing changes. .dwg and .dxf are read here with our own reader; .rvt "
-                       "needs Revit and the add-in. An unreadable drawing is a named refusal, "
-                       "never an empty success. Run it before model.build.",
+        "description": "Read a .dwg, .dxf or .rvt: layers with curve counts, curve classes, "
+                       "element type from the mapping table. A read; nothing changes. .dwg and "
+                       ".dxf are read here, .rvt needs Revit and the add-in. Unreadable is a "
+                       "named refusal, never an empty success. Run before model.build.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "dwg_path": {"type": "string", "description": "Absolute path to the drawing: a .dwg or a .dxf, or a .rvt for the Revit bridge"},
+                "dwg_path": {"type": "string", "description": "Absolute path: .dwg, .dxf, or .rvt for the Revit bridge"},
                 "dump_path": {"type": "string", "description": "Where to write the dump JSON"},
             },
             "required": ["dwg_path"],

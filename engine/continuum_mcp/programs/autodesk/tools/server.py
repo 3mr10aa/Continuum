@@ -50,7 +50,7 @@ def aps_status():
     return out
 
 
-@mcp.tool("products", "List Autodesk products, how each is reachable (cloud/data/local) and limits.")
+@mcp.tool("products", "Autodesk products, how each is reachable (cloud/data/local), and limits.")
 def products():
     return PRODUCTS
 
