@@ -404,10 +404,19 @@ def fallback_chain(app, body: dict, already: set, failed_provider: str = "") -> 
             app.run_log.append({"event": "model_rollover_local_skipped", "model": local_id,
                                 "reason": "the local model was the one that failed"})
         else:
-            out.append({"provider": LOCAL_PROVIDER_ID, "model": local_id, "base_url": "",
-                        "auto": True, "keyless": True, "tier": "local",
-                        "why": "the machine's own model, tried last because it needs nothing from outside",
-                        "why_code": "local_fallback", "why_args": {}})
+            entry = {"provider": LOCAL_PROVIDER_ID, "model": local_id, "base_url": "",
+                     "auto": True, "keyless": True, "tier": "local",
+                     "why": "the machine's own model, which needs nothing from outside",
+                     "why_code": "local_fallback", "why_args": {}}
+            # Where it sits is one switch, not a policy buried in this function: Amr's rule is
+            # that everything stays free unless he says otherwise, and whether his own provider
+            # should be spent before the machine's model is his decision and is still open. Until
+            # he answers, local goes first and no credit is spent on a message the machine could
+            # have answered; flipping `rollover_local_first` puts the providers first in one line.
+            if getattr(settings, "rollover_local_first", True):
+                out.insert(0, entry)
+            else:
+                out.append(entry)
     return out
 
 
