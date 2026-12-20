@@ -385,6 +385,15 @@ def main():
     if len(read_inserts) > 20:
         print(f"dwg measure: reader insert: and {len(read_inserts) - 20} more")
 
+    # Everything below is the reader's own output, not this script's parse of the file. The two are
+    # not the same list and must never be confused: on 20 December this block ran on the raw parse
+    # because `entities` still held it, and the result was a morning of "the reader loses vertices"
+    # and "4 walls against 1119" that were both the measurement talking to itself. The reader's
+    # entities are scaled, filtered and block-aware; the raw parse's are none of those.
+    entities = [e for e in (read.get("entities") or []) if isinstance(e, dict)]
+    print(f"dwg measure: the reader's own entities: {len(entities)} of the {len(drawable)} drawn "
+          f"in the file, and everything below is read from those")
+
     # --- which layer each wall comes from ------------------------------------
     # The shell lane found that when no layer matches the wall pattern the reader uses every
     # layer. His drawing carries 239 LINEs and 568 polylines across layers nobody here knows, so
