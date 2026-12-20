@@ -457,6 +457,9 @@ jobs:
             $answer = Invoke-WebRequest -Uri "http://127.0.0.1:$port/v1/chat/completions" -Method Post -ContentType 'application/json; charset=utf-8' -InFile $bodyFile -UseBasicParsing -TimeoutSec 900
             $msg = ($answer.Content | ConvertFrom-Json).choices[0].message
             Write-Host ("session answered: content {0} characters, tool_calls {1}" -f "$($msg.content)".Length, @($msg.tool_calls).Count)
+            # The whole message, not a summary of it: a name printed from a field I expected is
+            # how a call with no name at all went unnoticed in the 4B's first session run.
+            Write-Host ("session message: " + ($msg | ConvertTo-Json -Depth 20 -Compress))
             if ($msg.content) { Write-Host ("session said: " + "$($msg.content)".Substring(0, [Math]::Min(200, "$($msg.content)".Length))) }
             foreach ($call in @($msg.tool_calls)) {
               if ($call) { Write-Host ("session called: {0} with {1}" -f $call.function.name, "$($call.function.arguments)") }
@@ -4896,7 +4899,9 @@ jobs:
           if ("${{ inputs.toolchoice_thinking }}" -eq 'true') { $extra += @('--thinking', 'on', '--dump-request') }
           & $py .github/scripts/model_choice.py --base-url $local.base_url --model $local.model --tools $tools --drawing $drawing --tool-choice $mode @extra
           $choice = $LASTEXITCODE
-          if ($choice -ne 0) { throw "TOOLCHOICE FAILED for build $env:CONTINUUM_VERSION: the lines above are the model's own answers, and they are the finding." }
+          $build = $env:CONTINUUM_VERSION
+          if (-not $build) { $build = (Get-Content engine/version.txt -Raw).Trim() }
+          if ($choice -ne 0) { throw "TOOLCHOICE FAILED for build ${build}: the lines above are the model's own answers, and they are the finding." }
           # The selftest belongs to the auto run: with tool_choice required the plain prompt is
           # supposed to call something, so it could not tell a broken checker from a working one.
           if ($mode -eq 'auto') {
