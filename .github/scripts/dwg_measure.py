@@ -16,6 +16,7 @@ to whoever owns the code the numbers point at.
 import argparse
 import hashlib
 import json
+import math
 import os
 import subprocess
 import sys
@@ -361,6 +362,77 @@ def main():
               f"rotation={entity.get('rotation')}")
     if len(read_inserts) > 20:
         print(f"dwg measure: reader insert: and {len(read_inserts) - 20} more")
+
+    # --- which layer each wall comes from ------------------------------------
+    # The shell lane found that when no layer matches the wall pattern the reader uses every
+    # layer. His drawing carries 239 LINEs and 568 polylines across layers nobody here knows, so
+    # the question is which layer the walls are actually built from, and whether the centre-line
+    # and dimension layers are being paired into walls they are not. This prints the count per
+    # layer and the layers behind each wall. It mirrors the reader's own selection - same pattern,
+    # same fallback, same minimum length - and changes none of it: no rule here is tightened and
+    # the fallback is left exactly as it is. A wall whose source index falls outside the mirror
+    # prints as "?" instead of being guessed at.
+    try:
+        from continuum_mcp.programs.autodesk.tools import model as model_mod
+    except Exception as error:  # noqa: BLE001 - the reason is the answer
+        print(f"dwg measure: per-layer walls not printed: the model module did not import: "
+              f"{type(error).__name__}: {error}")
+        return 0
+
+    def segments_by_layer(items, layer_re):
+        use_all = not any(layer_re.search(e.get("layer") or "") for e in items)
+        segs = []
+        for e in items:
+            if e.get("type") not in ("LINE", "LWPOLYLINE", "POLYLINE"):
+                continue
+            layer = e.get("layer") or ""
+            if not use_all and not layer_re.search(layer):
+                continue
+            pts = e.get("pts") or []
+            pairs = list(zip(pts, pts[1:]))
+            if e.get("closed") and len(pts) > 2:
+                pairs.append((pts[-1], pts[0]))
+            for a, b in pairs:
+                if math.hypot(b[0] - a[0], b[1] - a[1]) > 1:
+                    segs.append((layer, a, b))
+        return segs, use_all
+
+    per_layer = {}
+    for e in entities:
+        if e.get("type") not in ("LINE", "LWPOLYLINE", "POLYLINE"):
+            continue
+        layer = e.get("layer") or ""
+        row = per_layer.setdefault(layer, {"line": 0, "poly": 0, "segments": 0, "longest": 0.0})
+        row["line" if e.get("type") == "LINE" else "poly"] += 1
+    segs, use_all = segments_by_layer(entities, model_mod.WALL_LAYER)
+    for layer, a, b in segs:
+        row = per_layer.setdefault(layer, {"line": 0, "poly": 0, "segments": 0, "longest": 0.0})
+        row["segments"] += 1
+        row["longest"] = max(row["longest"], math.hypot(b[0] - a[0], b[1] - a[1]))
+    matched = sorted({l for l in per_layer if model_mod.WALL_LAYER.search(l)})
+    print(f"dwg measure: layers: {len(per_layer)} with line work; the wall pattern matches "
+          f"{matched or 'nothing, so the reader uses every layer'}; "
+          f"fallback={'yes' if use_all else 'no'}; {len(segs)} segment(s) of 1mm or more, "
+          f"in mm (scale_to_mm={read.get('scale_to_mm')})")
+    for layer in sorted(per_layer, key=lambda l: (-per_layer[l]["segments"], l)):
+        row = per_layer[layer]
+        print(f"dwg measure: layer={layer or '(none)'} LINE={row['line']} "
+              f"POLYLINE={row['poly']} segments={row['segments']} "
+              f"longest={row['longest']:.3f}mm")
+
+    walls = model_mod.recognize(entities)["walls"]
+    by_layer, layer_pairs = {}, {}
+    for wall in walls:
+        index = (wall.get("source") or {}).get("segments") or []
+        layers = [segs[i][0] if isinstance(i, int) and 0 <= i < len(segs) else "?" for i in index]
+        key = "|".join(sorted(set(layers))) or "(no segments)"
+        layer_pairs[key] = layer_pairs.get(key, 0) + 1
+        for layer in set(layers):
+            by_layer[layer] = by_layer.get(layer, 0) + 1
+    print(f"dwg measure: reader walls={len(walls)} by_layer={by_layer} layer_pairs={layer_pairs}")
+    if walls:
+        thickness = [w.get("thickness") for w in walls]
+        print(f"dwg measure: reader wall thickness min={min(thickness)} max={max(thickness)} mm")
     return 0
 
 

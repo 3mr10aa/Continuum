@@ -268,6 +268,7 @@ def main() -> int:
     # "the counters are zero" and "the app said nothing".
     counters = ""
     plan = ""
+    units = ""
     with open(os.path.join(outdir, "app.log"), "r", encoding="utf-8", errors="replace") as handle:
         for line in handle:
             print("app:", line.rstrip())
@@ -275,12 +276,20 @@ def main() -> int:
                 counters = line.strip()
             elif line.strip().startswith("gate plan:"):
                 plan = line.strip()
+            elif line.strip().startswith("gate units:"):
+                # The unit decision the page made for this same frame, with the numbers behind it.
+                # A size that came from a rule must never read as if the file had said it, so the
+                # line travels with the frame it belongs to.
+                units = line.strip()
     with open(os.path.join(outdir, f"core-{view}-counters.txt"), "w", encoding="utf-8") as handle:
         handle.write(counters + "\n")
     with open(os.path.join(outdir, f"core-{view}-plan.txt"), "w", encoding="utf-8") as handle:
         handle.write(plan + "\n")
+    with open(os.path.join(outdir, f"core-{view}-units.txt"), "w", encoding="utf-8") as handle:
+        handle.write(units + "\n")
     print("counters:", counters or "none printed by the app")
     print("plan:", plan or "none printed by the app")
+    print("units:", units or "none printed by the app")
     return 0
 
 

@@ -5212,7 +5212,16 @@ jobs:
               Copy-Item $emptyCounters[0].FullName (Join-Path 'out' 'gate-baseline.counters') -Force
               $emptyLine = (Get-Content (Join-Path 'out' 'gate-baseline.counters') -Raw).Trim()
             }
-            Write-Host ("gate baseline: gate-baseline.png {0} bytes - the same build with nothing open, counters: {1}" -f (Get-Item (Join-Path 'out' 'gate-baseline.png')).Length, $emptyLine)
+            # The unit decision for the empty canvas too: the baseline's own reading, so the two
+            # frames are compared knowing what each one was told its size was.
+            $emptyUnits = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'core-plan-units.txt' |
+                            Where-Object { $_.LastWriteTime -gt $emptyStarted } | Sort-Object LastWriteTime | Select-Object -Last 1)
+            $emptyUnitsLine = 'none printed by the app'
+            if ($emptyUnits.Count -gt 0) {
+              Copy-Item $emptyUnits[0].FullName (Join-Path 'out' 'gate-baseline.units') -Force
+              $emptyUnitsLine = (Get-Content (Join-Path 'out' 'gate-baseline.units') -Raw).Trim()
+            }
+            Write-Host ("gate baseline: gate-baseline.png {0} bytes - the same build with nothing open, counters: {1}, units: {2}" -f (Get-Item (Join-Path 'out' 'gate-baseline.png')).Length, $emptyLine, $emptyUnitsLine)
             $frames = @()
             foreach ($case in $drawn) {
               $leaf = Split-Path $case.file -Leaf
@@ -5250,6 +5259,19 @@ jobs:
               } else {
                 Set-Content -Path $planPath -Value '' -Encoding utf8
                 Write-Host ("gate plan: {0} none printed by the app" -f $name)
+              }
+              # The unit the page read this drawing in, with the numbers the decision used: an
+              # undeclared drawing's size comes from a rule, so the frame says which rule and
+              # which numbers, next to the frame it applies to.
+              $caseUnits = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'core-plan-units.txt' |
+                             Where-Object { $_.LastWriteTime -gt $started } | Sort-Object LastWriteTime | Select-Object -Last 1)
+              $unitsPath = Join-Path 'out' (([System.IO.Path]::GetFileNameWithoutExtension($name)) + '.units')
+              if ($caseUnits.Count -gt 0) {
+                Copy-Item $caseUnits[0].FullName $unitsPath -Force
+                Write-Host ("gate units: {0} {1}" -f $name, (Get-Content $unitsPath -Raw).Trim())
+              } else {
+                Set-Content -Path $unitsPath -Value '' -Encoding utf8
+                Write-Host ("gate units: {0} none printed by the app" -f $name)
               }
               "gate: $($case.acad_version) $leaf drawn and photographed, $name" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
             }
@@ -5999,6 +6021,11 @@ jobs:
             out/arena-*.png
             out/storage-list-*.png
             out/gate-*.png
+            # The numbers each frame was drawn with, beside the frame: the counters the app
+            # printed, the plan's own span and walls, and the unit the page read the drawing in.
+            out/gate-*.counters
+            out/gate-*.plan
+            out/gate-*.units
             out/gate-drawing.txt
             out/chat-attachment.png
           # error, not warn: this step is the deliverable. A missing picture is a named gap
