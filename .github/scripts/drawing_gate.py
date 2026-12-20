@@ -325,7 +325,13 @@ def main():
         for line in failures:
             print(f"GATE FAILED: {line}", file=sys.stderr)
         return 1
-    print(f"GATE PASSED: {len(cases)} drawing(s) drawn on {', '.join(routes)}")
+    # The count that matters is how many cases actually drew, not how many the manifest lists:
+    # printing len(cases) as "drawing(s) drawn" reported a number nobody had measured, and it read
+    # as ten drawings on a run where the frames were of one. Both numbers are printed, each
+    # labelled with what it counts.
+    print(f"GATE PASSED on the routes: {len(drew)} of {len(cases)} case(s) drew a shape on "
+          f"{', '.join(routes)} ({len(cases)} case(s) are what the manifest lists, not a count of "
+          f"what drew)")
     return 0
 
 
