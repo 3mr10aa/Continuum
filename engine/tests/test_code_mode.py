@@ -234,17 +234,19 @@ class ModeChoiceTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"CONTINUUM_TOOL_MODE": "code"}):
             self.assertEqual(code_mode.choose_mode("qwen3:0.6b")[0], "code")
 
-    def test_the_surface_offers_two_specs_in_code_mode_and_six_in_fixed(self):
+    def test_the_surface_offers_two_specs_in_code_mode_and_seven_in_fixed(self):
         full = chat_catalogue()
         fixed = chat_registry(full=full)
         code_surface = chat_surface(fixed, full, "groq/allam-2-7b")
         fixed_surface = chat_surface(fixed, full, "qwen3:0.6b")
         self.assertEqual(code_surface.names(), ["tools.run", "tools.search"])
-        # Six, not five: workspace_write joined the list so the ticket gate has a write on
-        # this route to refuse. Without one, the approval path was never exercised where a
-        # person actually is.
-        self.assertEqual(len(fixed_surface.names()), 6)
+        # Seven, not five: workspace_write joined the list so the ticket gate has a write on
+        # this route to refuse, and the application's own diagnosis joined it so a small model
+        # can answer "why is nothing happening". The other six of the app's tools are code-mode
+        # only - the arithmetic behind that is in chat_tools.CHAT_TOOL_ALLOW.
+        self.assertEqual(len(fixed_surface.names()), 7)
         self.assertIn("workspace_write", fixed_surface.names())
+        self.assertIn("diag.selfcheck", fixed_surface.names())
         self.assertIn("code mode", code_surface.said())
         self.assertIn("0.6B", fixed_surface.said())
 

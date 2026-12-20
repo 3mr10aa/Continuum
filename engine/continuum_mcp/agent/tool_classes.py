@@ -72,6 +72,21 @@ DECLARED = {
     "run_get": READ,
     "run_log_read": READ,
     "run_recall": READ,
+    # The application's own surface. The six reads open the app's own files and return what is in
+    # them; the one write changes a setting, and it is here so the chat path asks for a ticket
+    # before it runs rather than finding out from a verb in its name.
+    "reports.list": READ,
+    "reports.read": READ,
+    "log.tail": READ,
+    "log.search": READ,
+    "settings.get": READ,
+    "diag.selfcheck": READ,
+    "settings.set": WRITE,
+    # The geometry kernel's one tool: it reads a plan ring and returns the kernel's report. It
+    # opens no file, writes no file and calls no network, so it is a read - and it is here
+    # because a tool nobody has classed is classed write by the fallback, which asks the person
+    # for a ticket on a call that changes nothing.
+    "solid_extrude": READ,
 }
 
 # The verbs the fallback looks for. Weak by construction, which is the whole point of the
@@ -103,6 +118,14 @@ def declared(name: str) -> tuple[str, str]:
         kind = gate.AUTODESK_TOOLS.get(name)
         if kind:
             return (WRITE if kind == "mutate" else READ), "program"
+    except Exception:
+        pass
+    try:
+        # The unified program declares its own writes, the way the Autodesk one does: two tools
+        # generate files on disk and call another program's server, the rest read the document.
+        from ..programs.unified.server import PROGRAM_TOOLS, WRITE_TOOLS
+        if name in PROGRAM_TOOLS:
+            return (WRITE if name in WRITE_TOOLS else READ), "program"
     except Exception:
         pass
     try:

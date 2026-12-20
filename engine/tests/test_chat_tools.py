@@ -61,6 +61,25 @@ def test_bad_arguments_do_not_reach_the_handler():
     assert out["ok"] is False and calls == []
 
 
+def test_the_fixed_surface_stays_small_enough_for_a_small_model_to_answer():
+    """The measured ceiling, not a round number.
+
+    The local model's context is 4096 tokens. The chat prompt measures 1965, one diagnosis
+    result 639, and a 0.6B needs about 450 for its answer - so the tools a small model is
+    offered must stay near 1,000 tokens. Measured on this list with cl100k: 954 before the
+    application's own surface, 1,044 with the one tool it adds. A tool added here without that
+    arithmetic being redone is how a small model ends up with no room to answer.
+    """
+    import json as _json
+
+    from continuum_mcp.agent.chat_tools import chat_registry
+
+    blob = _json.dumps(tool_specs(chat_registry()), ensure_ascii=False)
+    assert len(blob) <= 4200, (
+        f"the fixed surface is {len(blob)} characters, over the 4200 measured for a 4096-token "
+        "context; see the numbers in this test before adding a tool")
+
+
 def test_the_loop_feeds_the_result_back_and_the_model_answers_from_it():
     calls = []
     seen = []
@@ -133,6 +152,9 @@ def test_an_autodesk_read_tool_answers_from_a_chat_request():
     assert len(out["tool_calls"][0]["result"]) > 20
     # And what the model was told about is the allow-list, not forty tools.
     names = [t["function"]["name"] for t in seen[0]]
-    # Six: the five the surface offered before, plus workspace_write, which is there so the
-    # ticket gate has a write to refuse on the chat route.
-    assert len(names) == 6 and "products" in names and "workspace_write" in names
+    # Seven: the five the surface offered before, plus workspace_write, which is there so the
+    # ticket gate has a write to refuse on the chat route, plus the application's own diagnosis.
+    # Counted by name as well as by number, because the number alone passes when one tool is
+    # swapped for another.
+    assert len(names) == 7 and "products" in names and "workspace_write" in names
+    assert "diag.selfcheck" in names

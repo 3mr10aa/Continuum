@@ -2316,6 +2316,17 @@ class ApiServer:
 
                                 looped = run_with_tools(_one_call, surface.registry, messages,
                                                         specs=surface.specs)
+                                # A tool turn whose model answered with nothing is not an empty
+                                # bubble. Every tool on the application's own surface answers
+                                # with a `said` sentence, in the person's language, and when the
+                                # model has no words of its own that sentence is the answer.
+                                if not str(looped.get("text") or "").strip():
+                                    for step in reversed(looped.get("tool_calls") or []):
+                                        if step.get("said"):
+                                            looped["text"] = str(step["said"])
+                                            emit("log", {"event": "answer_from_tool",
+                                                         "tool": step.get("tool")})
+                                            break
                                 for step in looped.get("tool_calls") or []:
                                     # Each call is announced as it happens: a turn that runs a
                                     # tool in silence looks like a slow model, and the person
@@ -2375,8 +2386,10 @@ class ApiServer:
                                     got = execute_call(surface.registry, call, seen,
                                                    ticket=str(body.get("ticket") or ""),
                                                    chat_id=str(body.get("session_id") or ""))
+                                    from .agent.chat_tools import said_of
                                     audit.append({"tool": got["tool"], "ok": got["ok"],
-                                                  "result": got["content"][:300]})
+                                                  "result": got["content"][:300],
+                                                  "said": said_of(got["content"])})
                                     # Each call is named as it happens: a turn that runs a
                                     # tool in silence looks like a slow model, and the person
                                     # is owed the name of the tool that answered.
@@ -2435,6 +2448,15 @@ class ApiServer:
                             # entries, find no function name in them, and record a turn that
                             # answered by calling a tool as a turn that answered nothing - which
                             # downgraded a working key to unreachable after a successful call.
+                            if not str(text or "").strip():
+                                # The same rule as the other tool loop: a model that says nothing
+                                # after a tool call leaves the tool's own sentence as the answer.
+                                for step in reversed(audit):
+                                    if step.get("said"):
+                                        text = str(step["said"])
+                                        emit("log", {"event": "answer_from_tool",
+                                                     "tool": step.get("tool")})
+                                        break
                             outcome["tool_audit"] = audit
                             if not streamed_followup:
                                 # Only when the answer did not already arrive in pieces: sending

@@ -33,7 +33,9 @@ from continuum_mcp.programs.unified import PROGRAM_TOOLS as UNIFIED_TOOLS
 from continuum_mcp.security import questions as question_module
 from continuum_mcp.security.questions import QuestionBook
 
-PLATFORM_TOOLS = 32
+# 39: the server's own tools plus the seven the application's surface added. The number is here
+# so a tool that registers twice, or one that vanishes, is caught by the total.
+PLATFORM_TOOLS = 39
 
 
 class RecordingMCP:
