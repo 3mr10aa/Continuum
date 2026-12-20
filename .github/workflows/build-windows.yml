@@ -364,6 +364,17 @@ jobs:
               sha = '00aab66a2359a9afc52f0ab757e61f9be1656e6fcaba8468bd95579a8b2cbc40'
               file = 'Qwen3.5-4B-UD-IQ3_XXS.gguf'
               url = 'https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-UD-IQ3_XXS.gguf' }
+            # Qwen3.5-2B, two quants: the smallest that is a real quant of the model, and the
+            # standard Q4_K_M that would be the one worth shipping if it fits. Both are measured
+            # so the choice between them is a number and not a preference.
+            'qwen3.5-2b-ud-iq3_xxs' = @{ bytes = 931823872
+              sha = '36347f47f9eab7d433c7c37be1f87ac2253378c3d530da3cb25fb5f71f8f1a58'
+              file = 'Qwen3.5-2B-UD-IQ3_XXS.gguf'
+              url = 'https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-UD-IQ3_XXS.gguf' }
+            'qwen3.5-2b-q4_k_m' = @{ bytes = 1280835840
+              sha = 'aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223'
+              file = 'Qwen3.5-2B-Q4_K_M.gguf'
+              url = 'https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf' }
             'qwen3-1.7b-q4_k_m' = @{ bytes = 1107409472
               sha = 'b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897'
               file = 'Qwen3-1.7B-Q4_K_M.gguf'
@@ -4641,6 +4652,16 @@ jobs:
               cached = 'C:\qwen4\Qwen3.5-4B-UD-IQ3_XXS.gguf'
               file = 'Qwen3.5-4B-UD-IQ3_XXS.gguf'
               url = 'https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-UD-IQ3_XXS.gguf' }
+            'qwen3.5-2b-ud-iq3_xxs' = @{ bytes = 931823872
+              sha = '36347f47f9eab7d433c7c37be1f87ac2253378c3d530da3cb25fb5f71f8f1a58'
+              cached = 'C:\qwen2\Qwen3.5-2B-UD-IQ3_XXS.gguf'
+              file = 'Qwen3.5-2B-UD-IQ3_XXS.gguf'
+              url = 'https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-UD-IQ3_XXS.gguf' }
+            'qwen3.5-2b-q4_k_m' = @{ bytes = 1280835840
+              sha = 'aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223'
+              cached = 'C:\qwen2\Qwen3.5-2B-Q4_K_M.gguf'
+              file = 'Qwen3.5-2B-Q4_K_M.gguf'
+              url = 'https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf' }
             'qwen3-1.7b-q4_k_m' = @{ bytes = 1107409472
               sha = 'b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897'
               cached = 'C:\qwen\Qwen3-1.7B-Q4_K_M.gguf'
