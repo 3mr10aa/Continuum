@@ -1499,6 +1499,9 @@ slint::slint! {
         // by the wheel, the drag and the follow rule, and read by one `y`.
         in-out property <length> chat-scroll: 0px;
         in-out property <bool> chat-follow: true;
+        // The head's own menu, beside the pill's and the log's: one flag per popover, so a
+        // press that opens one closes the others and nothing is left open behind a screen.
+        in-out property <bool> head-menu: false;
         // The wheel and the drag, as they arrive, for the log: a silent handler and a handler
         // that never ran look identical from a frame.
         callback scrolled(length);
@@ -2160,47 +2163,130 @@ slint::slint! {
         // applications he compares this to lay out a status strip. One press opens the last three
         // engine rows under it, a second press closes it, and a press anywhere else closes it.
         // No scrim, no second window, and the transcript is untouched.
-        // ---- three controls at the head of the conversation ----
+        // ---- the head of the conversation: who is talking, and everything else behind one
+        // button ----
         // What stood here was three graduated rules and one TouchArea over all of them: three
         // bars, one press, and the thing it opened was the engine log. Amr read three bars as
         // three buttons and asked for history, a new conversation, and a file added to the
-        // project - and got a log panel. They are three controls now, each with its own press,
-        // in the same place and the same footprint; the log moved to the status line, where a
-        // diagnostic belongs, and it kept its own way in from there.
+        // project - and got a log panel. Then he asked for the opposite arrangement: the three
+        // controls collected behind one vertical ⋮, and beside it a face that says whose
+        // conversation this is. So the head is two things now - a circle with his initial (his
+        // picture once he picks one) and the ⋮ that holds the four he named.
         if root.screen == 0 && !root.menu-open : Rectangle {
-            // On the column's reading edge - the edge the messages end on - so the head and the
-            // body of the page share one line in Arabic, not two.
-            x: root.is-rtl ? root.conv-x + root.conv-w - 96px : root.conv-x;
-            y: 18px; width: 96px; height: 24px;
+            x: root.is-rtl ? root.conv-x + root.conv-w - 64px : root.conv-x;
+            y: 16px; width: 64px; height: 26px;
             background: transparent;
-            // History: the conversation column, which already reads real conversations off disk.
+            // The face: his picture when he has chosen one, and his initial until then. It is
+            // the same press target the account row in the rail has, so choosing a picture is
+            // one behaviour in two places rather than two.
             Rectangle {
-                x: root.is-rtl ? parent.width - 26px : 0px; y: 0; width: 26px; height: 24px;
-                border-radius: 7px;
-                background: hist-btn.has-hover ? fill-hover : transparent;
-                Glyph { x: 5.5px; y: 4.5px; kind: 6; tint: root.light ? ink-muted : root.dim; }
-                hist-btn := TouchArea {
-                    clicked => { root.conv-open = !root.conv-open; }
+                x: root.is-rtl ? parent.width - 26px : 0px; y: 0; width: 26px; height: 26px;
+                border-radius: 13px;
+                background: fill-rest;
+                border-width: 1px; border-color: hairline;
+                clip: true;
+                if root.avatar.width > 0 : Image {
+                    x: 0; y: 0; width: parent.width; height: parent.height;
+                    source: root.avatar; image-fit: cover;
+                }
+                if root.avatar.width <= 0 : Text {
+                    x: 0; y: 0; width: parent.width; height: parent.height;
+                    vertical-alignment: center; horizontal-alignment: center;
+                    text: "A"; color: ink; font-size: 12px; font-weight: 600;
+                }
+                avatar-head := TouchArea {
+                    clicked => { root.avatar-tap(); }
                 }
             }
-            // New conversation: the same callback the column's own + runs.
+            // The ⋮. Everything the head used to carry is one press inside it, in his order.
             Rectangle {
-                x: 35px; y: 0; width: 26px; height: 24px;
+                x: root.is-rtl ? 0px : parent.width - 26px; y: 0; width: 26px; height: 26px;
                 border-radius: 7px;
-                background: new-btn.has-hover ? fill-hover : transparent;
-                Glyph { x: 5.5px; y: 4.5px; kind: 5; tint: root.light ? ink-muted : root.dim; }
-                new-btn := TouchArea {
-                    clicked => { root.conv_new(); }
+                background: head-btn.has-hover ? fill-hover : transparent;
+                for d in [
+                    { x: 12px, y: 7px },
+                    { x: 12px, y: 12px },
+                    { x: 12px, y: 17px }
+                ] : Rectangle {
+                    x: d.x; y: d.y; width: 2px; height: 2px; border-radius: 1px;
+                    background: root.light ? ink-muted : root.dim;
+                }
+                head-btn := TouchArea {
+                    clicked => { root.head-menu = !root.head-menu; }
                 }
             }
-            // Add to project: copies the file he picks into the projects folder.
+        }
+        // The four, in the order he said them: the chat log, the file, the engine, the controls.
+        if root.head-menu && root.screen == 0 : Rectangle {
+            x: 0; y: 0; width: parent.width; height: parent.height;
+            background: transparent;
+            // Anywhere else closes it; declared before the panel so the panel keeps its presses.
+            TouchArea { clicked => { root.head-menu = false; } }
             Rectangle {
-                x: root.is-rtl ? 0px : parent.width - 26px; y: 0; width: 26px; height: 24px;
-                border-radius: 7px;
-                background: proj-btn.has-hover ? fill-hover : transparent;
-                Glyph { x: 5.5px; y: 4.5px; kind: 7; tint: root.light ? ink-muted : root.dim; }
-                proj-btn := TouchArea {
-                    clicked => { root.project_add(); }
+                x: root.is-rtl ? root.conv-x + 40px : root.conv-x + root.conv-w - 184px;
+                y: 46px; width: 184px; height: 4px + 4 * 34px;
+                border-radius: 10px;
+                background: sheet;
+                border-width: 1px; border-color: hairline;
+                Rectangle {
+                    x: 4px; y: 4px; width: parent.width - 8px; height: 32px;
+                    border-radius: 7px;
+                    background: row0.has-hover ? fill-hover : transparent;
+                    Text {
+                        x: 10px; y: 0; width: parent.width - 20px; height: 32px;
+                        vertical-alignment: center;
+                        text: root.lang == "en" ? "Chat log" : "سجل الشات";
+                        color: ink; font-size: 11.5px;
+                        horizontal-alignment: root.is-rtl ? right : left;
+                    }
+                    row0 := TouchArea {
+                        clicked => { root.head-menu = false; root.chat-log-open = true; root.logs_load(); }
+                    }
+                }
+                Rectangle {
+                    x: 4px; y: 38px; width: parent.width - 8px; height: 32px;
+                    border-radius: 7px;
+                    background: row1.has-hover ? fill-hover : transparent;
+                    Text {
+                        x: 10px; y: 0; width: parent.width - 20px; height: 32px;
+                        vertical-alignment: center;
+                        text: root.lang == "en" ? "File" : "الملف";
+                        color: ink; font-size: 11.5px;
+                        horizontal-alignment: root.is-rtl ? right : left;
+                    }
+                    row1 := TouchArea {
+                        clicked => { root.head-menu = false; root.project_add(); }
+                    }
+                }
+                Rectangle {
+                    x: 4px; y: 72px; width: parent.width - 8px; height: 32px;
+                    border-radius: 7px;
+                    background: row2.has-hover ? fill-hover : transparent;
+                    Text {
+                        x: 10px; y: 0; width: parent.width - 20px; height: 32px;
+                        vertical-alignment: center;
+                        text: root.lang == "en" ? "Engine" : "المحرك";
+                        color: ink; font-size: 11.5px;
+                        horizontal-alignment: root.is-rtl ? right : left;
+                    }
+                    row2 := TouchArea {
+                        clicked => { root.head-menu = false; root.screen = 7; root.settings_load(); root.local_load(); root.terms_add(""); root.engine_refresh(); }
+                    }
+                }
+                Rectangle {
+                    x: 4px; y: 106px; width: parent.width - 8px; height: 32px;
+                    border-radius: 7px;
+                    background: row3.has-hover ? fill-hover : transparent;
+                    Text {
+                        x: 10px; y: 0; width: parent.width - 20px; height: 32px;
+                        vertical-alignment: center;
+                        text: root.lang == "en" ? "Controls" : "التحكم";
+                        color: ink; font-size: 11.5px;
+                        horizontal-alignment: root.is-rtl ? right : left;
+                    }
+                    row3 := TouchArea {
+                        clicked => { root.head-menu = false; root.screen = 7; root.settings_load(); root.local_load(); root.terms_add(""); root.engine_refresh(); }
+                    }
                 }
             }
         }
@@ -11335,6 +11421,11 @@ fn main() -> Result<(), slint::PlatformError> {
     if let Ok(draft) = std::env::var("PROTO_DRAFT") {
         ui.set_draft(slint::SharedString::from(draft));
     }
+    // The head's menu, open for a picture. It separates "the panel does not draw" from "the
+    // press does not reach the button", which look identical in a frame taken after a click.
+    if std::env::var("PROTO_HEAD").is_ok() {
+        ui.set_head_menu(true);
+    }
     if std::env::var("PROTO_LIGHT").is_ok() {
         ui.set_light(true);
         if std::env::var("PROTO_LIGHT_VEIL").is_ok() {
@@ -12279,7 +12370,15 @@ fn apply_ui_command(ui: &AppWindow, action: &str, args: &serde_json::Value) {
         "core.eye" => { ui.set_screen(2); ui.invoke_core_eye(number("index") as i32); }
         "core.mode" => { ui.set_screen(2); ui.invoke_core_mode(args.get("solid").and_then(|x| x.as_bool()).unwrap_or(false)); }
         "core.flag" => { ui.set_screen(2); ui.invoke_core_flag(text("name").into()); }
-        _ => {}
+        // A command the engine sent and this build cannot perform is said out loud, in the
+        // person's language, on the status line. A press that moves nothing and says nothing
+        // is indistinguishable from a broken window - and the engine's own answer already
+        // named the command, so the sentence can name it too.
+        _ => {
+            ui.set_status(slint::SharedString::from(format!(
+                "الأمر «{action}» متسجل في المحرك ولسه مش موصول بالشاشة."
+            )));
+        }
     }
 }
 
