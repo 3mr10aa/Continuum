@@ -33,11 +33,13 @@ DESTRUCTIVE = "destructive"
 SPEND = "spend"
 
 # Tools that ask the person for a ticket on every call, even on the path where writes are
-# allowed. A setting change is the case this exists for: it outlives the process, so the
-# person's approval of this exact call is the point, and a standing automation grant is not a
-# substitute for it. The rule lives here, beside the classes, rather than in the one tool that
-# needs it today - a second tool with the same shape joins this set, not a copy of this gate.
-ALWAYS_TICKET = frozenset({"settings.set"})
+# allowed. A setting change is the case this exists for: it outlives the process, so the person's
+# approval of this exact call is the point, and a standing automation grant is not a substitute
+# for it. The list itself is declared once in `tool_classes`, beside the classes, and read here -
+# so the next tool that needs the same gate is one line in one list, not a second gate.
+from .tool_classes import ALWAYS_TICKET as _ALWAYS_TICKET
+
+ALWAYS_TICKET = frozenset(_ALWAYS_TICKET)
 
 
 def classify(spec: ToolSpec) -> str:

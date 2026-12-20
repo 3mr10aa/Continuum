@@ -82,12 +82,23 @@ DECLARED = {
     "settings.get": READ,
     "diag.selfcheck": READ,
     "settings.set": WRITE,
-    # The geometry kernel's one tool: it reads a plan ring and returns the kernel's report. It
-    # opens no file, writes no file and calls no network, so it is a read - and it is here
-    # because a tool nobody has classed is classed write by the fallback, which asks the person
-    # for a ticket on a call that changes nothing.
+    # The geometry kernel's one tool, and it is a READ for a reason that has to be re-checked if
+    # the tool ever grows: it takes a plan ring and returns the kernel's report; it opens no file
+    # of the person's, writes no file of the person's, and calls no network. The one file it
+    # writes is `part.obj` inside a `tempfile.TemporaryDirectory` (solid.py, extrude()), which is
+    # removed before the call returns, and the mesh comes back in the reply. It does run the
+    # kernel as a subprocess with a 30 s timeout, so it costs CPU - that is not a change to
+    # anything, and CPU is not what this class is about.
+    # IF A `save_to` OR ANY PATH PARAMETER IS EVER ADDED, THIS LINE BECOMES WRITE. A tool that
+    # writes where the person points is a write, and it goes behind the ticket like the rest.
     "solid_extrude": READ,
 }
+
+# Tools that ask the person for a ticket on EVERY call, including on the path where writes are
+# allowed, because what they change outlives the process. One list, read by write_gate: a second
+# tool with the same shape is one line here, not a second gate in a second file.
+ALWAYS_TICKET = ("settings.set",)
+
 
 # The verbs the fallback looks for. Weak by construction, which is the whole point of the
 # declaration above: this only catches a tool nobody has looked at yet.
