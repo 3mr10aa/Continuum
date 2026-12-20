@@ -169,8 +169,10 @@ jobs:
           $zip = $env:ZIP_PATH
           $name = Split-Path $zip -Leaf
           # Never replace: an asset of that name is reported, not overwritten.
-          $existing = @(gh release view $tag --json assets --jq '.assets[].name')
+          # gh needs to be told which repository: there is no checkout in this job, and the
+          # first run died with "fatal: not a git repository" before it could say why.
+          $existing = @(gh release view $tag --repo $env:GITHUB_REPOSITORY --json assets --jq '.assets[].name')
           if ($existing -contains $name) { throw "the release already carries $name; nothing was replaced" }
-          gh release upload $tag $zip
+          gh release upload $tag $zip --repo $env:GITHUB_REPOSITORY
           if ($LASTEXITCODE -ne 0) { throw "gh release upload failed with $LASTEXITCODE" }
           "asset: https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/$name" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
