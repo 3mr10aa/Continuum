@@ -928,6 +928,27 @@ slint::slint! {
         // A thumbnail chip, and the sheet that floats above everything.
         in property <brush> chip: root.light ? #ffffff : #0c1016cc;
         in property <brush> sheet: root.light ? #ffffffee : #05070bd9;
+        // The card a provider opens into, and the four things inside it. They were literal
+        // colours written for the dark page, so in the light theme the card stayed #0e131b and
+        // its own text - white at 8-70% - vanished into it. The dark values are the ones that
+        // were there, unchanged; only the light column is new.
+        in property <brush> pop-card: root.light ? #ffffff : #0e131b;
+        in property <brush> pop-field: root.light ? #f1f3f6 : #ffffff08;
+        in property <brush> pop-line: root.light ? #c9cfd8 : #ffffff73;
+        in property <brush> pop-dim: root.light ? #5f6773 : #ffffffa6;
+        // Four more, and they exist for one reason: the literals they replace are not the same
+        // shade as the four above, so folding them together would move the dark theme. Each
+        // dark value below is exactly the literal that was in the card.
+        in property <brush> pop-sunken: root.light ? #eef0f3 : #0b0f15f2;
+        in property <brush> pop-faint: root.light ? #8b93a0 : #ffffff59;
+        in property <brush> pop-muted: root.light ? #b9c1cc : #ffffff4d;
+        in property <brush> pop-button: root.light ? #eef1f5 : #ffffff1f;
+        in property <brush> pop-button-line: root.light ? #c9cfd8 : #ffffff33;
+        in property <brush> pop-button-line-hover: root.light ? #b9c1cc : #ffffff3d;
+        // The veil a modal draws over the page. Light used `sheet`, which is white at 93% and
+        // bleached the page behind the card; a veil is dark in both themes, and translucent in
+        // both so the page still reads through it.
+        in property <brush> scrim: root.light ? #00000059 : #05070bd9;
         // The ends and the lit middle of a gradient rule.
         in property <brush> rule: root.light ? #00000000 : #ffffff00;
         in property <brush> glow: root.light ? #00000026 : #ffffff66;
@@ -3946,7 +3967,7 @@ slint::slint! {
             // ---- the popup: everything about one provider, over the list, not beside it ----
             if root.key-pop : Rectangle {
                 x: 0; y: 0; width: parent.width; height: parent.height;
-                background: sheet;
+                background: scrim;
                 // Outside the card: closes it. Declared BEFORE the card, so the card sits on top -
                 // which the comment always claimed and the code did not do. Declared after it, this
                 // invisible area covered the whole popup and every press inside the card closed it
@@ -3985,7 +4006,7 @@ slint::slint! {
                     property <length> list-need: max(60px, (root.key-models.length * 28) * 1px + 8px);
                     height: min(max(y-list + list-need + 26px, 300px), parent.height - 40px);
                     border-radius: 14px;
-                    background: #0e131b;
+                    background: pop-card;
                     border-width: 1px; border-color: hairline-strong;
                     // The card swallows the pointer for its whole rect. Declared first, so every
                     // control inside it is still above it: the thing that closes a popup must
@@ -4050,20 +4071,20 @@ slint::slint! {
                     // nothing here to copy, and the key itself never comes back.
                     if root.key-pop-fingerprint != "" : Rectangle {
                         x: 20px; y: y-fp; width: parent.width - 40px; height: 28px;
-                        border-radius: 8px; background: #ffffff08;
+                        border-radius: 8px; background: pop-field;
                         border-width: 1px; border-color: hairline;
                         Rectangle {
                             x: root.is-rtl ? parent.width - 18px : 10px; y: 13px;
                             width: 8px; height: 8px; border-radius: 4px;
-                            border-width: 1.5px; border-color: #ffffff73; background: transparent;
+                            border-width: 1.5px; border-color: pop-line; background: transparent;
                         }
                         Rectangle {
                             x: root.is-rtl ? parent.width - 28px : 17px; y: 13px;
-                            width: 7px; height: 1.5px; background: #ffffff73;
+                            width: 7px; height: 1.5px; background: pop-line;
                         }
                         Text {
                             x: root.is-rtl ? 10px : 28px; y: 7px; width: parent.width - 38px;
-                            text: root.key-pop-fingerprint; color: #ffffffa6; font-size: 11px;
+                            text: root.key-pop-fingerprint; color: pop-dim; font-size: 11px;
                             letter-spacing: 0.6px;
                             horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                         }
@@ -4071,12 +4092,12 @@ slint::slint! {
                     // The key field.
                     Rectangle {
                         x: 20px; y: y-field; width: parent.width - 40px; height: 34px;
-                        border-radius: 10px; background: #0b0f15f2;
+                        border-radius: 10px; background: pop-sunken;
                         border-width: 1px; border-color: hairline-strong;
                         if root.key-draft == "" : Text {
                             x: 12px; y: 9px; width: parent.width - 24px;
                             text: root.lang == "en" ? "paste the provider's key here" : "حط مفتاح المزوّد هنا";
-                            color: #ffffff59; font-size: 11.5px;
+                            color: pop-faint; font-size: 11.5px;
                             horizontal-alignment: root.is-rtl ? right : left;
                         }
                         TextInput {
@@ -4090,7 +4111,7 @@ slint::slint! {
                         if root.key-pop-has-key : Rectangle {
                             x: root.is-rtl ? 14px : parent.width - 24px; y: 14px;
                             width: 7px; height: 7px; border-radius: 4px;
-                            background: root.key-pop-verified ? #8fd8a2 : #ffffff4d;
+                            background: root.key-pop-verified ? #8fd8a2 : pop-muted;
                         }
                     }
                     // The actions: check, save, delete. Delete only where there is something to
@@ -4100,8 +4121,8 @@ slint::slint! {
                     Rectangle {
                         x: root.is-rtl ? parent.width - 102px : 20px;
                         y: y-act; width: 82px; height: 28px; border-radius: 14px;
-                        background: pri-area.pressed ? fill-strong : (pri-area.has-hover ? fill-hover : #ffffff1f);
-                        border-width: 1px; border-color: pri-area.has-hover ? #ffffff3d : #ffffff33;
+                        background: pri-area.pressed ? fill-strong : (pri-area.has-hover ? fill-hover : pop-button);
+                        border-width: 1px; border-color: pri-area.has-hover ? pop-button-line-hover : pop-button-line;
                         Text {
                             width: parent.width; height: parent.height;
                             vertical-alignment: center; horizontal-alignment: center;
@@ -4123,7 +4144,7 @@ slint::slint! {
                     if root.key-pop-has-key : Rectangle {
                         x: root.is-rtl ? parent.width - 182px : 110px;
                         y: y-act; width: 72px; height: 28px; border-radius: 14px;
-                        background: dls-area.pressed ? #e08b8b2e : (dls-area.has-hover ? #e08b8b1f : #ffffff08);
+                        background: dls-area.pressed ? #e08b8b2e : (dls-area.has-hover ? #e08b8b1f : pop-field);
                         border-width: 1px; border-color: dls-area.has-hover ? #e08b8b80 : hairline;
                         Text {
                             width: parent.width; height: parent.height;
@@ -4190,11 +4211,11 @@ slint::slint! {
                     // A search over the models, because 1,463 rows with no way in is a wall.
                     Rectangle {
                         x: 20px; y: y-search; width: parent.width - 40px; height: 28px; border-radius: 8px;
-                        background: #0b0f15f2; border-width: 1px; border-color: hairline-strong;
+                        background: pop-sunken; border-width: 1px; border-color: hairline-strong;
                         if root.key-model-filter == "" : Text {
                             x: 10px; y: 6px; width: parent.width - 20px;
                             text: root.lang == "en" ? "search the models" : "دوّر في الموديلات";
-                            color: #ffffff59; font-size: 10.5px;
+                            color: pop-faint; font-size: 10.5px;
                             horizontal-alignment: root.is-rtl ? right : left;
                         }
                         TextInput {
