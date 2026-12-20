@@ -830,6 +830,7 @@ slint::slint! {
         // opened the four from a default that had them open already.
         callback head_pressed();
         callback head_hit(int);
+        callback head_bounds(int, int, int, int);
         // What the meter draws. The capture thread reports a peak from 0 to 1 and a speaking
         // voice sits near a tenth of that, so the raw number moved the bars by a pixel or two
         // and the meter looked dead. Five times, clamped, and each bar has its own span below.
@@ -2144,9 +2145,19 @@ slint::slint! {
         // No boxes around any of it: the text sits on the glass, the way every other label in
         // this shell does. The menu button still owns the four - it shows and hides them - and
         // they start out shown, because a command nobody can see is a command nobody uses.
-        if root.screen == 0 && !root.menu-open : Rectangle {
+        if root.screen == 0 && !root.menu-open : head-row := Rectangle {
             x: 24px; y: 16px; width: 640px; height: 28px;
             background: transparent;
+            // Where the row actually is, in the run's own words. A Timer, not `init`: init runs
+            // while the component is being built, before the handlers are registered, so the
+            // call went nowhere and the log said nothing - which is how a missing line reads as
+            // "the element is not there".
+            Timer {
+                interval: 400ms; running: true;
+                triggered => {
+                    root.head_bounds(head-row.x / 1px, head-row.y / 1px, head-row.width / 1px, head-row.height / 1px);
+                }
+            }
             // A hit test that says it was hit. The header takes no presses at all right now -
             // the pill and the menu button both look dead - and a frame cannot say whether the
             // row is not reached or the buttons are not on top of it. This logs, so the run can.
@@ -9500,6 +9511,10 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_head_hit(move |x: i32| {
             eprintln!("head: click x={x}");
         });
+        ui.on_head_bounds(move |x: i32, y: i32, w: i32, h: i32| {
+            eprintln!("head: bounds x={x} y={y} w={w} h={h}");
+        });
+        eprintln!("head: callbacks registered");
         ui.on_avatar_tap(move || {
                 // A second press inside 300 ms is a double press, and a double press is the
                 // chooser. One press opens the picture. The timer is the whole state machine:
