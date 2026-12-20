@@ -69,12 +69,14 @@ def entity_walk(section):
         if code == 0:
             if current is not None:
                 entities.append(current)
-            current = {"type": value, "pts": [], "block": "", "scale": [1.0, 1.0, 1.0],
-                       "rotation": 0.0}
+            current = {"type": value, "pts": [], "block": "", "layer": "",
+                       "scale": [1.0, 1.0, 1.0], "rotation": 0.0}
             continue
         if current is None:
             continue
-        if code == 2:
+        if code == 8:
+            current["layer"] = value
+        elif code == 2:
             current["block"] = value
         elif code in (10, 11):
             current.setdefault("_x", []).append(value)
@@ -272,6 +274,28 @@ def main():
         sizes.append(insert_size(entity) if entity["type"] == "INSERT"
                      else size_of(bbox(entity["pts"])))
     print(f"dwg measure: sizes (drawing units): {distribution(sizes)}")
+
+    # The longest runs the file actually draws: a LINE's own length, a POLYLINE's path length.
+    # If the reader reports walls of 1 unit while the file holds runs hundreds of units long,
+    # then the wall detection is picking up short segments, and that is a second defect that
+    # does not go away when the units are fixed.
+    runs = []
+    for entity in drawable:
+        if entity["type"] == "INSERT":
+            continue
+        points = entity["pts"]
+        if len(points) > 1:
+            length = sum(((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5
+                         for a, b in zip(points, points[1:]))
+        else:
+            length = 0.0
+        runs.append((length, entity["type"], entity.get("layer", ""), len(points)))
+    runs.sort(reverse=True)
+    for length, kind, layer, count in runs[:4]:
+        print(f"dwg measure: longest run {kind} layer={layer or '(none)'} points={count} "
+              f"length={length:.3f} units")
+    if not runs:
+        print("dwg measure: longest run: none, the file draws no lines or polylines")
     clusters, gap = split_clusters(sizes)
     if len(clusters) == 1:
         print(f"dwg measure: sizes: one cluster (widest gap between neighbours {gap:.1f}x)")
