@@ -94,10 +94,10 @@ class DrawingAttachmentTests(unittest.TestCase):
         with urllib.request.urlopen(request, timeout=60) as response:
             return response.read().decode()
 
-    def chat(self, attachments):
+    def chat(self, attachments, message="ما في هذا الملف؟"):
         raw = self.call("POST", "/v1/chat", {
             "model": {"provider": PROVIDER, "base_url": self.recorder.base_url, "model": "qwen3:0.6b"},
-            "message": "ما في هذا الملف؟", "attachments": attachments})
+            "message": message, "attachments": attachments})
         events = [json.loads(line[6:]) for line in raw.splitlines()
                   if line.startswith("data: ") and "[DONE]" not in line]
         done = [e for e in events if e.get("event") == "done"][-1]
@@ -127,6 +127,32 @@ class DrawingAttachmentTests(unittest.TestCase):
         aside = done.get("set_aside") or []
         self.assertEqual(aside[0]["reason"], "unsupported_drawing", aside)
 
+
+    def test_his_own_sentence_with_a_drawing_attached_reads_the_drawing(self):
+        """«افتح الرسمة دي وقولي فيها إيه» - his words, with a drawing on them.
+
+        «رسمة» is one of the image words, so this sentence was read as a request to generate a
+        picture: the route answered image_intent and an empty reply, and the drawing he had just
+        attached was never read. Amr writes «رسمة» in almost every sentence about his work, so
+        this was not an edge case - it was the first thing he would try.
+        """
+        done, body = self.chat(
+            [{"name": "sample_plan.dxf", "kind": "drawing",
+              "data_b64": base64.b64encode(DXF.read_bytes()).decode()}],
+            message="افتح الرسمة دي وقولي فيها إيه")
+        self.assertTrue((done.get("text") or "").strip(), "the reply was empty")
+        text = json.dumps(body.get("messages"), ensure_ascii=False)
+        self.assertIn("[drawing: sample_plan.dxf]", text)
+        self.assertIn("route dxf", text)
+
+    def test_the_same_sentence_without_a_drawing_still_asks_for_a_picture(self):
+        """The rule is the attachment, not the word: with nothing attached, «رسمة» is a picture."""
+        raw = self.call("POST", "/v1/chat", {
+            "model": {"provider": PROVIDER, "base_url": self.recorder.base_url, "model": "qwen3:0.6b"},
+            "message": "ارسم لي رسمة لبيت"})
+        events = [json.loads(line[6:]) for line in raw.splitlines()
+                  if line.startswith("data: ") and "[DONE]" not in line]
+        self.assertIn("image_intent", [e.get("event") for e in events], events)
 
     def test_a_format_the_reader_refuses_is_named_with_its_own_reason(self):
         """An IFC is a format the reader knows and cannot read here: say which, not "unknown"."""

@@ -1662,7 +1662,16 @@ class ApiServer:
                 body.pop("automation", None)
                 message_text = body.get("message") or ""
                 from . import images as image_chain
-                if image_chain.wants_image(message_text):
+                # A drawing in the message is what the word «رسمة» points at: the drawing is
+                # read, and no picture is generated. Both at once is a drawing plus a picture
+                # request, and the drawing wins - said out loud in the log, never silently.
+                has_drawing = any(str(a.get("kind") or "") == "drawing"
+                                  for a in (body.get("attachments") or []) if isinstance(a, dict))
+                if has_drawing and image_chain.wants_image(message_text):
+                    app.run_log.append({"event": "drawing_over_image",
+                                        "said": "the message carries a drawing and a word that would "
+                                                "otherwise ask for a picture; the drawing is read"})
+                if image_chain.wants_image(message_text, drawing_attached=has_drawing):
                     # A sentence that asks for a picture is not sent to a text model:
                     # the engine says what it understood and the shell runs the image
                     # chain, so the answer is one bubble with a picture in it.
