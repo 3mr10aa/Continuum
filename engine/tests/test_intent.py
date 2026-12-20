@@ -230,6 +230,23 @@ def test_the_screen_commands_are_read_from_the_words():
     assert detect_ui("وريني السجل")["ui"] == {"action": "screen.show", "args": {"screen": "log"}}
 
 
+def test_the_route_sends_the_window_frame_before_the_answer():
+    """The whole way a screen command travels: one POST, no model call, and the frame the
+    window executes arrives before the sentence the person reads."""
+    with _Server() as server, _Provider() as provider:
+        events = _events(server.chat("روح الكور", base_url=provider.base_url))
+        assert provider.seen == [], provider.seen
+    kinds = [e.get("event") for e in events]
+    assert "ui" in kinds, kinds
+    assert kinds.index("ui") < kinds.index("done"), kinds
+    frame = next(e for e in events if e.get("event") == "ui")
+    assert frame["action"] == "screen"
+    assert frame["args"] == {"screen": "core"}
+    done = next(e for e in events if e.get("event") == "done")
+    # The sentence names the screen by the rail's own label, from the table.
+    assert "النواة" in done["text"], done["text"]
+
+
 def test_an_ordinary_message_is_not_a_screen_command():
     from continuum_mcp.agent.intent import detect_ui
 
