@@ -354,6 +354,14 @@ def main():
           f"blocks={len(read.get('blocks') or {})} inserts={stats.get('inserts')} "
           f"expanded={stats.get('expanded')} missing={stats.get('missing')}")
     print(f"dwg measure: reader bbox={box_line(bbox(read_points))} over {len(read_points)} point(s)")
+    # The same box without the block definitions. A reader that collects every block's own contents
+    # drags their definition points into the box, and a drawing whose blocks are defined at the
+    # origin then reports a box that starts at 0,0 while the file's own geometry starts elsewhere.
+    # Two numbers, so an offset at the origin is explained rather than wondered about.
+    entity_points = points_of(read.get("entities"))
+    print(f"dwg measure: reader bbox of the model space alone={box_line(bbox(entity_points))} "
+          f"over {len(entity_points)} point(s); the {len(read.get('blocks') or {})} block "
+          f"definition(s) add {len(read_points) - len(entity_points)} point(s)")
     read_inserts = [e for e in (read.get("entities") or [])
                     if isinstance(e, dict) and e.get("type") == "INSERT"]
     for entity in read_inserts[:20]:
@@ -419,6 +427,40 @@ def main():
         print(f"dwg measure: layer={layer or '(none)'} LINE={row['line']} "
               f"POLYLINE={row['poly']} segments={row['segments']} "
               f"longest={row['longest']:.3f}mm")
+
+    # The same runs from the reader's side, beside the raw parse's. For each of the file's longest
+    # runs, what the reader made of that layer: how many points it kept and how long its longest path
+    # on that layer came out, against what the raw length becomes at this scale. A polyline the file
+    # draws at 184 units does not come back as a 57 mm segment unless vertices were lost, and that is
+    # the difference between "his walls are short" and "the reader did not see them". Numbers only -
+    # the points are counted, never printed.
+    scale = float(read.get("scale_to_mm") or 1.0)
+    reader_runs = {}
+    for e in entities:
+        if e.get("type") not in ("LINE", "LWPOLYLINE", "POLYLINE"):
+            continue
+        pts = [p for p in (e.get("pts") or []) if isinstance(p, (list, tuple)) and len(p) >= 2]
+        if len(pts) < 2:
+            continue
+        length = sum(math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1])
+                     for i in range(len(pts) - 1))
+        if e.get("closed") and len(pts) > 2:
+            length += math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1])
+        layer = str(e.get("layer") or "")
+        best = reader_runs.get(layer)
+        if best is None or length > best[0]:
+            reader_runs[layer] = (length, len(pts), str(e.get("type")))
+    for length, kind, layer, count in runs[:4]:
+        seen = reader_runs.get(layer)
+        if seen is None:
+            print(f"dwg measure: reader run layer={layer or '(none)'} {kind} points={count} "
+                  f"length={length:.3f} units -> the reader sees no line or polyline on this layer")
+            continue
+        seen_length, seen_points, seen_kind = seen
+        print(f"dwg measure: reader run layer={layer or '(none)'} {kind} points={count} "
+              f"length={length:.3f} units -> the reader's longest {seen_kind} on that layer "
+              f"points={seen_points} path={seen_length:.3f}mm "
+              f"(the raw length at this scale would be {length * scale:.3f}mm)")
 
     model = model_mod.recognize(entities)
     walls = model.get("walls") or []
