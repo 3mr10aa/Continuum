@@ -4059,6 +4059,121 @@ jobs:
           ) | ForEach-Object { $_ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
           exit 0
 
+      - name: This build's setup, over an existing install, with the app running
+        # The path a person walks and CI never did: the previous release is installed, the app is
+        # opened, and THIS build's setup is run over it - which is what Amr did at 04:00 today,
+        # offline, from a downloaded package. The old proof installed the previous release with
+        # /VERYSILENT /SUPPRESSMSGBOXES and let the updater carry it forward; those two flags
+        # suppress exactly the per-file prompts this step exists to catch, so the run could not
+        # have shown the defect even if it had been on this path.
+        #
+        # /SILENT and not /VERYSILENT: message boxes stay enabled, so an install that stops to ask
+        # a question never exits, and the timeout below reports it as the failure it is. What is
+        # asserted is what the prompts leave behind - an exit code, a runtime on disk, a runtime
+        # the engine can see, and the person's own files untouched.
+        if: ${{ always() && inputs.chain }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
+          $sys32 = Join-Path $env:WINDIR 'System32'
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $rels = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases?per_page=30"
+          $current = [version]$env:CONTINUUM_VERSION
+          $previous = $rels |
+            Where-Object { -not $_.draft -and -not $_.prerelease -and $_.tag_name -match '^v\d+\.\d+\.\d+$' -and [version]$_.tag_name.Substring(1) -lt $current } |
+            Sort-Object { [version]$_.tag_name.Substring(1) } -Descending | Select-Object -First 1
+          if (-not $previous) {
+            Write-Host 'no earlier release exists, so there is no existing install to upgrade: nothing to prove here yet.'
+            exit 0
+          }
+          $asset = $previous.assets | Where-Object { $_.name -like 'Continuum-Setup-*.exe' } | Select-Object -First 1
+          $prevSetup = Join-Path $env:RUNNER_TEMP $asset.name
+          curl.exe -sSL -o $prevSetup $asset.browser_download_url
+          if ($LASTEXITCODE -ne 0) { throw 'downloading the previous installer failed' }
+
+          # A clean starting point: whatever is installed now goes first, so "over an existing
+          # install" means the previous release and nothing else.
+          $uninstaller = Join-Path $dir 'unins000.exe'
+          if (Test-Path $uninstaller) {
+            $u = Start-Process -FilePath $uninstaller -PassThru -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')
+            $null = $u.WaitForExit(300000)
+            Start-Sleep -Seconds 3
+          }
+          $log = Join-Path $env:RUNNER_TEMP 'upgrade-previous.log'
+          $p = Start-Process -FilePath $prevSetup -PassThru -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=$log")
+          if (-not $p.WaitForExit(600000)) { throw 'installing the previous release did not finish' }
+          if ($p.ExitCode -ne 0) { throw "installing the previous release exited $($p.ExitCode); see $log" }
+          $installed = (Get-Content (Join-Path $dir 'version.txt') -Raw).Trim()
+          if ($installed -ne $previous.tag_name.Substring(1)) { throw "the previous installer put $installed on the machine, not $($previous.tag_name.Substring(1))" }
+          Write-Host "existing install: $installed at $dir"
+
+          # The person's own things, planted in the install the upgrade has to carry forward.
+          New-Item -ItemType Directory -Force -Path (Join-Path $dir 'data') | Out-Null
+          New-Item -ItemType Directory -Force -Path (Join-Path $dir 'workspace') | Out-Null
+          Set-Content -Path (Join-Path $dir 'data\my-note.txt') -Value 'my own note' -Encoding utf8
+          Set-Content -Path (Join-Path $dir 'workspace\my-file.txt') -Value 'my own file' -Encoding utf8
+          @{ lang = 'en'; provider = 'openai'; model = 'planted-model' } | ConvertTo-Json |
+            Set-Content -Path (Join-Path $dir 'data\shell-prefs.json') -Encoding utf8NoBOM
+          $planted = @{}
+          foreach ($k in @('data\my-note.txt', 'workspace\my-file.txt', 'data\shell-prefs.json')) {
+            $planted[$k] = (Get-FileHash (Join-Path $dir $k) -Algorithm SHA256).Hash
+          }
+
+          # And the app open, because that is how the person installs: they are looking at the
+          # window when the package finishes downloading.
+          $vbs = Join-Path $dir 'Continuum.vbs'
+          if (-not (Test-Path $vbs)) { throw "the previous release carries no $vbs, so the app cannot be opened the way a person opens it" }
+          $null = Start-Process -FilePath (Join-Path $sys32 'wscript.exe') -ArgumentList "`"$vbs`"" -WorkingDirectory $dir -PassThru
+          $deadline = (Get-Date).AddSeconds(120)
+          $open = $false
+          while ((Get-Date) -lt $deadline) {
+            if (@(Get-Process -Name 'continuum-ui' -ErrorAction SilentlyContinue).Count -gt 0) { $open = $true; break }
+            Start-Sleep -Seconds 2
+          }
+          if (-not $open) { throw 'the app did not come up before the upgrade, so this step would prove nothing about an upgrade over a running app' }
+          Start-Sleep -Seconds 10   # let the engine start its own processes and take its files
+          Write-Host ("before the upgrade: {0} process(es) of the app are running" -f @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($dir) }).Count)
+
+          # THIS build's setup, over that install, with the app open. /SILENT: a question stops it.
+          $ours = (Resolve-Path "out/Continuum-Setup-$env:CONTINUUM_VERSION.exe").Path
+          $upgradeLog = Join-Path $env:RUNNER_TEMP 'upgrade-ours.log'
+          $run = Start-Process -FilePath $ours -PassThru -ArgumentList @('/SILENT','/NORESTART',"/LOG=$upgradeLog")
+          if (-not $run.WaitForExit(900000)) {
+            Get-Process -Name 'Continuum-Setup*' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            throw "the upgrade did not finish in 15 minutes: it stopped to ask something. The log is $upgradeLog"
+          }
+          Write-Host "upgrade exit code: $($run.ExitCode)"
+          if ($run.ExitCode -ne 0) {
+            Get-Content $upgradeLog -Tail 40 -ErrorAction SilentlyContinue | Write-Host
+            throw "the upgrade exited $($run.ExitCode); the log is $upgradeLog"
+          }
+
+          # What the upgrade has to leave behind.
+          $after = (Get-Content (Join-Path $dir 'version.txt') -Raw).Trim()
+          if ($after -ne $env:CONTINUUM_VERSION) { throw "after the upgrade version.txt says $after, not $env:CONTINUUM_VERSION" }
+          $runtime = Join-Path $dir 'llama\b13269\llama-server.exe'
+          if (-not (Test-Path $runtime)) { throw "the upgrade left no $runtime, so the local model has no runtime and will offer a download that cannot happen offline" }
+          foreach ($k in $planted.Keys) {
+            $path = Join-Path $dir $k
+            if (-not (Test-Path $path)) { throw "the upgrade removed the person's $k" }
+            $now = (Get-FileHash $path -Algorithm SHA256).Hash
+            if ($now -ne $planted[$k]) { throw "the upgrade changed the person's $k" }
+          }
+          Write-Host "the person's files survived: $($planted.Keys -join ', ')"
+
+          # And the engine finds its runtime with no launcher environment and no network. This is
+          # the check that would have caught "the local engine asked to download again".
+          $py = Join-Path $dir 'py\python.exe'
+          $env:CONTINUUM_LOCAL_LLAMA_BINARY = ''
+          $env:CONTINUUM_LOCAL_ALLOW_DOWNLOAD = '0'
+          $out = & $py .github/scripts/runtime_probe.py --app $dir 2>&1
+          $out | ForEach-Object { Write-Host "  runtime: $_" }
+          if ($LASTEXITCODE -ne 0) { throw 'the runtime probe did not run' }
+          $text = ($out -join "`n")
+          if ($text -match 'التركيب ناقص') { throw 'the engine says the install is incomplete after a clean upgrade: the runtime is not where it looks' }
+          if ($text -notmatch "binary_path='[^']+'") { throw "the engine found no llama-server after the upgrade: $text" }
+          "upgrade over an existing install: the setup finished with no prompt, the runtime is on disk, the engine found it with the network off, and the person's files survived" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
       - name: The update's third case - a stored pick the new build no longer has
         # The case that bites a person: he picked a model, a later build removed or renamed it, and
         # the app must open on automatic rather than hold a dead choice, and say so. Not a gate -
