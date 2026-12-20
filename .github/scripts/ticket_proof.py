@@ -276,6 +276,8 @@ def run(args):
     if not checked:
         print("  fingerprint, two tools            skipped  (no --engine, so the module is not importable)")
     write = {"path": relative, "content": content}
+    if args.write_args:
+        write = json.loads(args.write_args)
     process, model_base = start_stub(args.write_tool, write)
     try:
         print(f"ticket: {args.write_tool} through /v1/chat, chat {args.chat_id}")
@@ -457,7 +459,14 @@ def main():
     parser.add_argument("--session", default=os.environ.get("PROTO_SESSION", ""))
     parser.add_argument("--workspace", required=True,
                         help="the engine's configured workspace root; the file lands under it")
-    parser.add_argument("--write-tool", default="workspace_write")
+    parser.add_argument("--write-tool", default="model.build",
+                        help="a tool on the small model's surface that changes something; "
+                             "workspace_write and drawing.export left that surface on 20 "
+                             "December, so the proof drives a write a chat can actually reach")
+    parser.add_argument("--write-args", default="",
+                        help='JSON arguments for --write-tool. Empty means the file-writing '
+                             'shape {"path", "content"} the proof used when the write was '
+                             'workspace_write; model.build needs its own three paths.')
     parser.add_argument("--also", action="append", default=[],
                         help='a second subject as "tool:{json args}" - a tool that changes '
                              "something and must still be refused with no ticket")

@@ -5998,7 +5998,12 @@ jobs:
             # absent: the chain step may already have written it on this machine, and a file
             # that is there and unchanged is the same evidence as a file that was never made.
             $job = Join-Path $env:LOCALAPPDATA 'RevitDwgSeed\job.txt'
-            & $py .github/scripts/ticket_proof.py --session $session --workspace $work --engine (Join-Path $app 'engine') --write-tool workspace_write --also 'model.build:{}' --also 'drawing.export:{}' --also-watch $job --selftest
+            # model.build, not workspace_write: workspace_write left the small model's surface on
+            # 20 December, so a chat cannot reach it and the proof was failing on "there is no tool
+            # called 'workspace_write'" rather than on the gate. model.build is on the surface, is
+            # declared a write, and needs approval - the same case, reachable.
+            $writeArgs = '{"dwg_path":"ticket-proof/plan.dwg","template":"ticket-proof/base.rvt","output":"ticket-proof/out.rvt"}'
+            & $py .github/scripts/ticket_proof.py --session $session --workspace $work --engine (Join-Path $app 'engine') --write-tool model.build --write-args $writeArgs --also 'app.command:{"action":"conv.new"}' --also-watch $job --selftest
             $proof = $LASTEXITCODE
           } finally {
             if (-not $engine.HasExited) { Stop-Process -Id $engine.Id -Force -ErrorAction SilentlyContinue }

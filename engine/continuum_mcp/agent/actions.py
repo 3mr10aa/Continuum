@@ -145,10 +145,12 @@ LANGS = {"ar": "للعربي", "en": "للإنجليزي"}
 # The twelve a small model is told about by name. Everything else is callable through the same
 # tool and listed by `app.command {action:"list"}`; the whole table is ~3 KB of spec, and the
 # tool surface has a ceiling it has to stay under.
+# Four names, not twelve. The list is decoration for a small model: action="list" returns all
+# of them with their arguments, and every extra name in the description is one more choice a
+# 0.6B has to weigh before it answers. Measured on 20 December: with twelve named, the pinned
+# 0.6B stopped choosing a tool for a drawing question at all.
 ADVERTISED = (
-    "screen.show", "lang.set", "core.open", "core.fit", "core.zoom", "core.enter",
-    "logs.load", "reports.load", "workspace.load", "settings.load", "about.load",
-    "diag.selfcheck",
+    "screen.show", "lang.set", "core.open", "list",
 )
 
 _BY_NAME = {row[0]: row for row in TABLE}
@@ -267,13 +269,14 @@ def command(action: str, args: dict | None = None) -> dict:
 
 def spec() -> dict:
     """The tool, as the model sees it: one call, one action, and the twelve names it knows."""
-    listed = "\n".join(f"- {n}({', '.join(get(n)[1])})" for n in ADVERTISED if get(n))
+    listed = "\n".join(
+        (f"- {n}({', '.join(get(n)[1])})" if get(n) else "- list - every command, with its arguments")
+        for n in ADVERTISED)
     return {
         "name": "app.command",
         "description": ("Run one command in the application: move to a screen, switch the "
                         "language, open a drawing, load a page. One call does it - there is no "
-                        "second round trip. action=\"list\" returns every command with its "
-                        "arguments. The common ones:\n" + listed),
+                        "second round trip.\n" + listed),
         "parameters": {"type": "object",
                        "properties": {
                            "action": {"type": "string",
