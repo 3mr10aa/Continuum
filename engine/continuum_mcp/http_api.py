@@ -1807,7 +1807,12 @@ class ApiServer:
                     # not as a fallback: an answer that cannot have seen the image is worse
                     # than a refusal that says why.
                     picture = carries_image(body)
-                    if local is not None and local.artifacts_ready() and not picture:
+                    # Which one is asked first is `rollover_local_first`, the same switch the
+                    # chain's order reads: false means his own provider answers first and the
+                    # machine's model is what is left when it cannot, so the local model is not
+                    # chosen here at all - it stays at the end of the roll.
+                    if (getattr(settings, "rollover_local_first", True)
+                            and local is not None and local.artifacts_ready() and not picture):
                         model = {"provider": LOCAL_PROVIDER_ID, "model": local.model_id,
                                  "keyless": True, "why": "the local model on this machine"}
                         # One plain line, because this is the line someone opens the log to

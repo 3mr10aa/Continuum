@@ -56,7 +56,7 @@ def _providers(path: Path, rows: list[tuple[str, list[str]]]) -> Path:
     return path
 
 
-class RolloverTests(unittest.TestCase):
+class _Harness(unittest.TestCase):
     rows = [("alpha", ["a1", "a2", "a3"]), ("beta", ["b1"])]
     dead = {"alpha"}
 
@@ -99,6 +99,9 @@ class RolloverTests(unittest.TestCase):
     def rows_of(self, event: str) -> list[dict]:
         return [r for r in self.log.read(limit=2000) if r.get("event") == event]
 
+
+
+class RolloverTests(_Harness):
     def test_a_dead_provider_does_not_use_up_the_roll_and_the_live_one_answers(self):
         events = self.chat()
         done = [e for e in events if e.get("event") == "done"][-1]
@@ -125,6 +128,75 @@ class RolloverTests(unittest.TestCase):
         capped = self.rows_of("model_rollover_capped")
         self.assertTrue(capped, "the ceiling was not logged")
         self.assertEqual(capped[-1]["reason"], "attempts", capped)
+
+
+class _LocalRuntime:
+    """A local runtime that is ready and whose model does not answer.
+
+    Standing it up is the point: an ordering verified by reading the code is exactly the claim
+    Amr rejected. This one says its files are on the machine and hands back an address, and the
+    caller fails its calls like any other model that does not answer.
+    """
+
+    model_id = "qwen3-0.6b-q4_k_m"
+    context = 4096
+
+    def __init__(self):
+        self.started = 0
+
+    def artifacts_ready(self):
+        return True
+
+    def ensure(self):
+        self.started += 1
+        return {"state": "ready", "base_url": "http://127.0.0.1:9/local"}
+
+    def touch(self):
+        pass
+
+    def stop(self):
+        pass
+
+    def status(self):
+        return {"state": "ready", "base_url": "http://127.0.0.1:9/local"}
+
+
+class LocalFirstTests(_Harness):
+    """Which model the roll reaches first, with a real local runtime in the app."""
+
+    def setUp(self):
+        super().setUp()
+        from continuum_mcp.config import settings
+        self.settings = settings
+        self._saved_local_first = settings.rollover_local_first
+        self.addCleanup(setattr, settings, "rollover_local_first", self._saved_local_first)
+        self.local = _LocalRuntime()
+        self.app.local_runtime = self.local
+        # The local model is dead too, so the roll has to move on from it.
+        self.caller.dead = {"alpha", "continuum-local"}
+
+    def test_local_first_the_first_attempt_is_the_machine_and_the_next_is_a_provider(self):
+        self.settings.rollover_local_first = True
+        events = self.chat()
+        done = [e for e in events if e.get("event") == "done"][-1]
+        self.assertIn("answer from b1", done.get("text") or "", done)
+        tried = self.caller.seen
+        # The machine first, and a provider straight after it: the roll does not sit on the
+        # local model's other ids, because it has only one.
+        self.assertEqual(tried[0][0], "continuum-local", tried)
+        self.assertEqual(tried[1][0], "alpha", tried)
+        self.assertEqual(tried[2][0], "beta", tried)
+
+    def test_with_the_switch_off_the_provider_answers_first_and_local_is_last(self):
+        self.settings.rollover_local_first = False
+        self.caller.dead = {"alpha"}
+        events = self.chat()
+        done = [e for e in events if e.get("event") == "done"][-1]
+        self.assertIn("answer from b1", done.get("text") or "", done)
+        tried = self.caller.seen
+        self.assertEqual(tried[0][0], "alpha", tried)
+        self.assertEqual(tried[1][0], "beta", tried)
+        self.assertNotIn("continuum-local", [t[0] for t in tried], tried)
 
 
 if __name__ == "__main__":  # pragma: no cover
