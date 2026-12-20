@@ -15,6 +15,13 @@ import json, time
 # cut, and a cap that stops a model which never emits an end token.
 SAMPLING = {"temperature": 0, "top_p": 1, "max_tokens": 512}
 
+# A turn that offers tools needs room for the call itself. The 512 above was measured on a
+# plain answer; a model that thinks in prose before it emits a tool call was cut at 512 and
+# the turn arrived with no tool_call at all, which reads as a model that chose no tool - the
+# CI chain step failed on exactly that, with reply_cut_short in its log. A cap only stops a
+# model that never emits an end token, so more room here costs nothing but the stop it keeps.
+TOOL_MAX_TOKENS = 4096
+
 # The engine's own server. It is the one whose streamed replies arrive with no token
 # counts unless the request spells out that it wants them, and a counter that reads 0
 # for a reply that used 62 tokens is a number the screen cannot show. A test holds this
@@ -22,9 +29,17 @@ SAMPLING = {"temperature": 0, "top_p": 1, "max_tokens": 512}
 STREAM_USAGE_PROVIDER = "continuum-local"
 
 
-def sampling_for(messages: list) -> dict:
-    """The sampling block for one call. Nothing here depends on the provider."""
-    return dict(SAMPLING)
+def sampling_for(messages: list, tools: list | None = None) -> dict:
+    """The sampling block for one call. Nothing here depends on the provider.
+
+    A turn that offers tools gets the larger cap, here rather than at one call site, so every
+    caller that offers tools gets it: the cap is about what the reply must contain, not about
+    which route asked. A plain answer keeps the measured 512 untouched.
+    """
+    block = dict(SAMPLING)
+    if tools:
+        block["max_tokens"] = TOOL_MAX_TOKENS
+    return block
 
 
 # How many times one streamed request is attempted, and the wait between attempts. A
@@ -142,7 +157,7 @@ class ModelCaller:
         url = base_url.rstrip("/") + path
         started = time.time()
         status, body, error = None, {}, None
-        request_body = {"model": model, "messages": messages, **sampling_for(messages)}
+        request_body = {"model": model, "messages": messages, **sampling_for(messages, tools)}
         # The program's own tools, when the caller has a registry to offer. Omitted entirely
         # rather than sent empty: a provider that sees "tools": [] may answer as though tools
         # were available and it chose none, and the tool_calls read below already exists for
@@ -248,7 +263,7 @@ class ModelCaller:
         url = base_url.rstrip("/") + path
         started = time.time()
         status, pieces, finish_reason, usage, tool_calls = None, [], "", {}, []
-        payload = {"model": model, "messages": messages, "stream": True, **sampling_for(messages)}
+        payload = {"model": model, "messages": messages, "stream": True, **sampling_for(messages, tools)}
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"

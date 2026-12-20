@@ -163,13 +163,18 @@ def load_providers(path: Path | None = None) -> list:
     if not theirs:
         return rows
     by_id = {r.get("id"): i for i, r in enumerate(rows)}
+    mine: list = []
     for row in theirs:
         i = by_id.get(row.get("id"))
-        if i is None:
-            rows.append(row)
-        else:
+        if i is not None:
             rows[i] = row
-    return rows
+        mine.append(row)
+    # The person's own providers come first, in the order their file lists them: a provider
+    # they added by hand sat at the end of a 420-row catalogue, which is not an order, it is
+    # a hiding place. The shipped catalogue follows in its own order, minus the rows already
+    # shown above.
+    mine_ids = {r.get("id") for r in mine}
+    return mine + [r for r in rows if r.get("id") not in mine_ids]
 
 
 def routed_model(app, body: dict) -> dict:
@@ -1139,6 +1144,11 @@ class ApiServer:
                     provider = rest[1]
                     if provider not in app.by_id:
                         return self._fail(404, "no_provider", f"No provider {provider}.")
+                    # Ungated on purpose, by Amr's decision that what he presses runs by default
+                    # (todo-01M9ZR23VXGDGC6CRBJ0BNY3P0): this is the refresh he presses on the
+                    # Settings page, about his own key, and refusing it until the automation
+                    # setting is on would take a page away from him. The gated path is an
+                    # ordinary run, which spends on its own without him pressing anything.
                     return self._send(200, app.provider_models(provider))
                 if rest == ["local"]:
                     runtime = app.local_runtime
@@ -1439,6 +1449,17 @@ class ApiServer:
                                             "removed": bool(removed)})
                 if rest == ["runs"]:
                     body = self._body()
+                    # An ordinary run spends the person's provider keys the moment it starts,
+                    # so it waits for the automation permission like every other changing
+                    # action. The arena is the deliberate exception: Amr decided the arena
+                    # runs by default and that spending his credit there is acceptable, so
+                    # only its execution waits - and it waits at /approve, not here.
+                    if not body.get("arena"):
+                        try:
+                            require_approval("panel_run", gate=app.permissions)
+                        except (PermissionDenied, ApprovalRequired) as exc:
+                            return self._fail(403, "permission_denied",
+                                              str(exc).replace("ApprovalRequired: ", ""))
                     specs = []
                     for m in body.get("models", []):
                         wanted = (m.get("model") or "").strip()
@@ -1569,6 +1590,8 @@ class ApiServer:
                                     "Answer with the English sentence only, no quotes, no notes."},
                         {"role": "user", "content": text},
                     ]
+                    # Ungated, and no key of his is spent: the chain is the keyless providers
+                    # (todo-01M9ZR23VXGDGC6CRBJ0BNY3P0). It runs because he sent an image prompt.
                     for spec in keyless.CHAIN:
                         try:
                             out = app.model_caller.call(provider=spec.get("id", ""),

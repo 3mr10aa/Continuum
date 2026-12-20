@@ -155,6 +155,10 @@ class Panel:
 
         Execution is a separate, explicit step (approve) that needs its own permission scope,
         so no code path can run a model's output just because the arena scored it highest.
+
+        The arena spends the person's provider keys without the automation setting, on purpose:
+        Amr decided the arena runs by default and that spending his credit there is acceptable
+        (todo-01M9ZR23VXGDGC6CRBJ0BNY3P0). An ordinary run does not get that exception.
         """
         if not MIN_ARENA_MODELS <= len(specs) <= MAX_ARENA_MODELS:
             raise PanelSizeError(f"The arena takes between {MIN_ARENA_MODELS} and {MAX_ARENA_MODELS} models.")

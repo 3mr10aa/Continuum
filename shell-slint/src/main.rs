@@ -366,10 +366,15 @@ slint::slint! {
         // copy: the sheet in front, and the corner of the one behind it
         // retry: a circle open at the top right, with a head on the open end
         // edit: a pencil, its tip at the bottom left
+        // history: the clock; new: a plus; project: the folder with a plus inside it.
         commands: kind == 0 ? "M9 3 H19 A2 2 0 0 1 21 5 V15 A2 2 0 0 1 19 17 H9 A2 2 0 0 1 7 15 V5 A2 2 0 0 1 9 3 Z M5 7 V19 A2 2 0 0 0 7 21 H17"
             : kind == 1 ? "M16 5.07 A8 8 0 1 1 12 4 M12 4 L8.5 7.5 M12 4 L12 7.5"
             : kind == 2 ? "M4 20 L4.8 16.2 L16.4 4.6 H19.4 V7.6 L7.8 19.2 Z M15 6 L18 9"
             : kind == 3 ? "M12 15 V3 M8 7 L12 3 L16 7 M5 13 V19 A2 2 0 0 0 7 21 H17 A2 2 0 0 0 19 19 V13"
+            : kind == 4 ? "M4 12.5 L9.5 18 L20 6"
+            : kind == 5 ? "M12 5 V19 M5 12 H19"
+            : kind == 6 ? "M12 3.6 A8.4 8.4 0 1 1 11.99 3.6 M12 7.4 V12 L15.3 13.9"
+            : kind == 7 ? "M3.6 8.2 A2.2 2.2 0 0 1 5.8 6 H9.4 L11.6 8.6 H18.2 A2.2 2.2 0 0 1 20.4 10.8 V17.2 A2.2 2.2 0 0 1 18.2 19.4 H5.8 A2.2 2.2 0 0 1 3.6 17.2 Z"
             : "M4 12.5 L9.5 18 L20 6";
     }
 
@@ -471,6 +476,8 @@ slint::slint! {
         callback conv_filter(string);
         callback conv_pick(string);
         callback conv_new();
+        // Copy the file the person picks into the projects folder. A copy, never an overwrite.
+        callback project_add();
         callback conv_delete(string);
         callback conv_ask(string);
         // Renaming: the row becomes a field, and the name it is given is appended to the
@@ -653,6 +660,10 @@ slint::slint! {
         // The provider's own mark for the popup, and a search over the models: 1,463 rows with
         // no way in is a wall, not a list.
         in property <image> key-pop-mark;
+        // The letter the list card falls back to, and its tint: the popup's round tile is the
+        // same tile, so a provider with no logo is not a hole in the card.
+        in property <string> key-pop-mark-letter;
+        in property <color> key-pop-tint: #8a93a3;
         in-out property <string> key-model-filter;
         callback keys_models_filter(string);
         callback keys_saved_only_set(bool);
@@ -1448,6 +1459,15 @@ slint::slint! {
         // The wall the chat's own controls live on: inside the chat's area, at its left
         // edge, so nothing sits above the chat and nothing is tucked into a bottom corner.
         property <length> wall-w: 136px;
+        // The conversation's column, and the composer's. One axis: what he writes sits exactly
+        // under the messages, at the same width. The bubbles were hugging the far right of a
+        // 1240 band while the input sat centred in the middle of the same band, so his text and
+        // the field he types into were 345px apart with dead space between them.
+        // 520: the width the pill already had, and now the width a bubble may grow to as well,
+        // so the field he types into and the words above it are one column at one width. The
+        // 52 on the reading edge is the plus button, which stays outside the pill where it is.
+        property <length> conv-w: min(root.col-w, 720px);
+        property <length> conv-x: root.col-x + (root.col-w - self.conv-w) / 2;
         // The transcript's own scroll. Both containers in this toolkit read a written
         // viewport and ignored the write - measured: a real max-y of ~1658 and a viewport-y
         // that stayed 0 after every assignment - so the offset is a property here, written
@@ -1487,9 +1507,9 @@ slint::slint! {
             // left-hand column. His word on the other placement was that it was still in the
             // wrong place and that its menu landed on the conversation: the conversation is on
             // the right, so the control lives on the left and its menu opens into empty space.
-            x: root.col-x + 8px;
+            x: root.is-rtl ? root.conv-x + root.conv-w - 124px : root.conv-x;
             y: 54px;
-            width: root.wall-w - 12px; height: 28px;
+            width: 124px; height: 28px;
             border-radius: 14px;
             background: pick-area.has-hover ? fill-hover : control;
             border-width: 1px; border-color: hairline;
@@ -1523,8 +1543,10 @@ slint::slint! {
         // than a request to a container that may or may not honour it.
         transcript-box := Rectangle {
             visible: root.screen == 0 && !root.menu-open;
-            x: root.col-x + root.wall-w; y: 70px;
-            width: root.col-w - root.wall-w;
+            // Below the pill: the head moved onto this column's edge, and a transcript that
+            // starts under it puts the pill on top of the newest row's own marks.
+            x: root.conv-x; y: 92px;
+            width: root.conv-w;
             height: parent.height - 190px;
             clip: true;
             background: transparent;
@@ -1632,13 +1654,14 @@ slint::slint! {
                             }
                             HorizontalLayout {
                                 alignment: end;
-                                // The bubble takes the width of what was written, up to 470,
-                                // and wraps beyond it. A fixed 470 made a five-word message a
-                                // wide empty box: the empty space sat inside the bubble instead
-                                // of outside it. preferred-width is the single-line width of
-                                // the text, which does not depend on the width it is given.
+                                // The bubble takes the width of what was written, up to the
+                                // composer's own 520, and wraps beyond it: one column, one
+                                // maximum width, so the field he types into is exactly as wide
+                                // as the widest thing he wrote. A fixed width made a five-word
+                                // message a wide empty box; preferred-width is the single-line
+                                // width of the text, which does not depend on the width given.
                                 Rectangle {
-                                    width: min(470px, body.preferred-width + 28px);
+                                    width: min(root.conv-w, body.preferred-width + 28px);
                                     height: max(40px, body.preferred-height + 20px);
                                     border-radius: 12px; background: fill-hover;
                                     body := Text {
@@ -1809,9 +1832,9 @@ slint::slint! {
         // says the last thing that happened. It sits above the composer, so it is in reach
         // without scrolling to the end of the transcript.
         if root.screen == 0 && !root.menu-open && root.messages.length > 0 : Rectangle {
-            x: root.col-x + (root.col-w - 520px) / 2;
+            x: root.conv-x;
             y: composer.y - 30px;
-            width: 520px; height: 24px;
+            width: root.conv-w; height: 24px;
             background: transparent;
             // The whole conversation, in one press: the same copy mark as under a message,
             // at the reading edge of the column. The line beside it says what happened,
@@ -1864,11 +1887,11 @@ slint::slint! {
         // ---- the input: small, inside the column, mic inside, plus outside ----
         composer := Rectangle {
             visible: root.screen == 0;
-            x: root.col-x + (root.col-w - 520px) / 2;
+            x: root.conv-x;
             // Anchored at the bottom, so the pill grows upward and the line being typed never
             // moves off the bottom of the window.
             y: parent.height - 54px - self.height;
-            width: 520px;
+            width: root.conv-w;
             // One line is 42px; it grows with the words up to three lines and stops there, and
             // past that the field scrolls to keep the caret in view. The height comes from a
             // mirror of the text with the field's own font and width, because a field cannot
@@ -2019,7 +2042,7 @@ slint::slint! {
         // the plus, outside the pill on its right
         Rectangle {
             visible: root.screen == 0;
-            x: root.col-x + (root.col-w - 520px) / 2 + 520px + 10px;
+            x: root.conv-x + root.conv-w + 10px;
             y: parent.height - 96px;
             width: 42px; height: 42px;
             border-radius: 21px;
@@ -2039,7 +2062,7 @@ slint::slint! {
         // field wraps and grows and a field that wraps cannot take Enter as send; the arrow is
         // the control that always sends, and he asked for one by name.
         if root.screen == 0 && root.draft != "" : Rectangle {
-            x: root.col-x + (root.col-w - 520px) / 2 - 52px;
+            x: root.conv-x - 52px;
             y: parent.height - 96px;
             width: 42px; height: 42px;
             border-radius: 21px;
@@ -2057,9 +2080,9 @@ slint::slint! {
         // The files waiting for the next message: one line above the input, each with its
         // own size and a × . It is above the pill so it never pushes the send line down.
         if root.screen == 0 && (root.chips.length > 0 || root.attach-note != "") : Rectangle {
-            x: root.col-x + (root.col-w - 520px) / 2;
+            x: root.conv-x;
             y: parent.height - 132px;
-            width: 520px; height: 30px;
+            width: root.conv-w; height: 30px;
             background: transparent;
             HorizontalLayout {
                 alignment: end;
@@ -2104,31 +2127,47 @@ slint::slint! {
         // applications he compares this to lay out a status strip. One press opens the last three
         // engine rows under it, a second press closes it, and a press anywhere else closes it.
         // No scrim, no second window, and the transcript is untouched.
+        // ---- three controls at the head of the conversation ----
+        // What stood here was three graduated rules and one TouchArea over all of them: three
+        // bars, one press, and the thing it opened was the engine log. Amr read three bars as
+        // three buttons and asked for history, a new conversation, and a file added to the
+        // project - and got a log panel. They are three controls now, each with its own press,
+        // in the same place and the same footprint; the log moved to the status line, where a
+        // diagnostic belongs, and it kept its own way in from there.
         if root.screen == 0 && !root.menu-open : Rectangle {
-            // Three graduated rules, small and exact: 96px, then 72%, then 48% of it, 2px thick
-            // and 6px apart. They were 300/216/144 and read as a banner; his word was that they
-            // were far too big and that they should be شيك - light and precise, not ornate.
-            // Left-aligned on the pill's own margin so the cluster reads as one small mark.
-            x: root.col-x + 8px; y: 20px; width: 104px; height: 18px;
-            border-radius: 5px;
-            background: strip-area.has-hover ? fill-hover : transparent;
-            // Measured from the left whatever the language is: the rules are a mark, not text,
-            // so they do not mirror with the layout.
-            // Full strength, and graduated by thickness rather than by fading. Opacity was the
-            // wrong tool twice over: on the light page the three measured 3.41, 2.33 and 1.80:1,
-            // and a rule at 1.80:1 is invisible. `ink-muted` at full strength is 4.55:1 on the
-            // light page and `dim` at full strength 5.89:1, so the mark reads in both themes and
-            // the graduation lives in the weight of the stroke.
-            Rectangle { x: 0px; y: 0px; width: 96px; height: 3px; border-radius: 1px; background: root.light ? ink-muted : root.dim; }
-            Rectangle { x: 0px; y: 9px; width: 69px; height: 2px; border-radius: 1px; background: root.light ? ink-muted : root.dim; }
-            Rectangle { x: 0px; y: 17px; width: 46px; height: 1px; border-radius: 1px; background: root.light ? ink-muted : root.dim; }
-            strip-area := TouchArea {
-                clicked => {
-                    root.chat-log-open = !root.chat-log-open;
-                    if (root.chat-log-open) { root.pick-open = false; }
-                    // Read when it is opened rather than at start-up: a strip nobody opens asks
-                    // the engine for nothing.
-                    if (root.chat-log-open) { root.logs_load(); }
+            // On the column's reading edge - the edge the messages end on - so the head and the
+            // body of the page share one line in Arabic, not two.
+            x: root.is-rtl ? root.conv-x + root.conv-w - 96px : root.conv-x;
+            y: 18px; width: 96px; height: 24px;
+            background: transparent;
+            // History: the conversation column, which already reads real conversations off disk.
+            Rectangle {
+                x: root.is-rtl ? parent.width - 26px : 0px; y: 0; width: 26px; height: 24px;
+                border-radius: 7px;
+                background: hist-btn.has-hover ? fill-hover : transparent;
+                Glyph { x: 5.5px; y: 4.5px; kind: 6; tint: root.light ? ink-muted : root.dim; }
+                hist-btn := TouchArea {
+                    clicked => { root.conv-open = !root.conv-open; }
+                }
+            }
+            // New conversation: the same callback the column's own + runs.
+            Rectangle {
+                x: 35px; y: 0; width: 26px; height: 24px;
+                border-radius: 7px;
+                background: new-btn.has-hover ? fill-hover : transparent;
+                Glyph { x: 5.5px; y: 4.5px; kind: 5; tint: root.light ? ink-muted : root.dim; }
+                new-btn := TouchArea {
+                    clicked => { root.conv_new(); }
+                }
+            }
+            // Add to project: copies the file he picks into the projects folder.
+            Rectangle {
+                x: root.is-rtl ? 0px : parent.width - 26px; y: 0; width: 26px; height: 24px;
+                border-radius: 7px;
+                background: proj-btn.has-hover ? fill-hover : transparent;
+                Glyph { x: 5.5px; y: 4.5px; kind: 7; tint: root.light ? ink-muted : root.dim; }
+                proj-btn := TouchArea {
+                    clicked => { root.project_add(); }
                 }
             }
         }
@@ -2145,7 +2184,12 @@ slint::slint! {
                 // Below the control that opened it, not over it: the pill runs to y 82 and a
                 // panel at 44 printed «تلقائي» and its chevron across the first log row. Same
                 // line as the model menu, so the two popovers share one left column.
-                x: root.col-x + 8px; y: 90px; width: 300px;
+                // Above the status line now, not below a control at the top: the control that
+                // opens it lives at the bottom, and a panel that opens away from its own button
+                // reads as belonging to nothing.
+                x: root.col-x + 8px;
+                y: parent.height - 48px - (10px + min(3, root.logs.length) * 22px);
+                width: 300px;
                 height: 10px + min(3, root.logs.length) * 22px;
                 border-radius: 10px;
                 background: sheet;
@@ -2178,6 +2222,30 @@ slint::slint! {
             x: root.col-x; y: parent.height - 44px; width: root.col-w;
             text: root.status; color: root.dim; font-size: 11px;
             horizontal-alignment: center;
+        }
+        // The engine log lives here now: it is a diagnostic, not a feature, and its place is
+        // with the application's state rather than above the conversation beside the person's
+        // own controls. Same popover, opened from below - the only way to see engine rows is
+        // still here and still one press away.
+        if root.screen == 0 : Rectangle {
+            x: root.is-rtl ? root.col-x + 6px : root.col-x + root.col-w - 104px;
+            y: parent.height - 52px; width: 98px; height: 20px;
+            border-radius: 6px;
+            background: log-btn.has-hover ? fill-hover : transparent;
+            Glyph { x: 3px; y: 2.5px; kind: 6; tint: root.dim; }
+            Text {
+                x: 22px; y: 0; width: parent.width - 24px; height: 20px;
+                vertical-alignment: center;
+                text: root.lang == "en" ? "engine log" : "سجل المحرك";
+                color: root.dim; font-size: 9.5px;
+                horizontal-alignment: root.is-rtl ? right : left;
+            }
+            log-btn := TouchArea {
+                clicked => {
+                    root.chat-log-open = !root.chat-log-open;
+                    if (root.chat-log-open) { root.pick-open = false; root.logs_load(); }
+                }
+            }
         }
 
         // ---- the settings: what the engine has recorded, said plainly ----
@@ -3920,12 +3988,45 @@ slint::slint! {
                     // The provider's own mark, at the head, and it is the control that reaches
                     // the provider's site: that is what he asked for. The button below stays
                     // because a mark alone is not obviously pressable to everyone.
-                    if root.key-pop-mark.width > 0 : Image {
+                    // The round tile, always: the logo when there is one, and the same letter
+                    // tile the list card draws when there is not. Drawn only when a logo existed,
+                    // a provider without one had no tile and no link inside the card at all -
+                    // the only way to its page was a press on a picture that was not there.
+                    Rectangle {
                         x: root.is-rtl ? parent.width - 52px : 20px; y: 14px;
-                        width: 32px; height: 32px;
-                        source: root.key-pop-mark; image-fit: contain;
+                        width: 32px; height: 32px; border-radius: 16px;
+                        background: root.key-pop-mark.width > 0 ? transparent : root.key-pop-tint.with-alpha(0.18);
+                        border-width: root.key-pop-mark.width > 0 ? 0px : 1px;
+                        border-color: root.key-pop-tint.with-alpha(0.5);
+                        if root.key-pop-mark.width > 0 : Image {
+                            width: parent.width; height: parent.height;
+                            source: root.key-pop-mark; image-fit: contain;
+                        }
+                        if root.key-pop-mark.width <= 0 : Text {
+                            width: parent.width; height: parent.height;
+                            vertical-alignment: center; horizontal-alignment: center;
+                            text: root.key-pop-mark-letter; color: root.key-pop-tint;
+                            font-size: 13px; font-weight: 600;
+                        }
                         mark-area := TouchArea {
                             clicked => { if (root.key-pop-site != "") { root.open_link(root.key-pop-site); } }
+                        }
+                    }
+                    // And the link said out loud, inside the card, where he looks for it. The
+                    // tile is a press nobody can see; this is the sentence that says so.
+                    if root.key-pop-site != "" : Rectangle {
+                        x: root.is-rtl ? 20px : 64px; y: 42px;
+                        width: parent.width - 84px; height: 18px;
+                        border-radius: 6px;
+                        background: link-area.has-hover ? fill-hover : transparent;
+                        Text {
+                            width: parent.width; height: 18px; vertical-alignment: center;
+                            text: root.lang == "en" ? "Open the provider's page" : "فتح صفحة المزوّد";
+                            color: root.accent; font-size: 10.5px;
+                            horizontal-alignment: root.is-rtl ? right : left;
+                        }
+                        link-area := TouchArea {
+                            clicked => { root.open_link(root.key-pop-site); }
                         }
                     }
                     Text {
@@ -9092,6 +9193,36 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     }
+    // Open one provider's popup from the environment, so the card can be photographed without
+    // a press. This calls the same keys_pop callback the card's TouchArea calls, with the same
+    // argument - it is a proof that the callback fills the popup, not a proof that the press
+    // lands; the press is what a person's finger does and what the harness cannot fake.
+    if let Ok(id) = std::env::var("PROTO_KEYS_POP") {
+        // On a timer, not here: the callbacks are wired further down this function, and a call
+        // made before its own handler exists reaches nothing - the first attempt printed
+        // "pop false" for exactly that reason.
+        let id = id.trim().to_string();
+        if !id.is_empty() {
+            let ui_weak = ui.as_weak();
+            slint::Timer::single_shot(std::time::Duration::from_millis(2000), move || {
+                // Seeded here, not at start-up: the engine's own load lands in between and
+                // replaces the store with an empty list when no engine is listening, which is
+                // why the first seeded run still opened on a row with no letter and no site.
+                seed_key_store();
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.invoke_keys_pop(id.clone().into());
+                    println!("PROTO_KEYS_POP {} -> pop {}, mark {}, letter {}, site {}",
+                             id, ui.get_key_pop(),
+                             ui.get_key_pop_mark().size().width,
+                             ui.get_key_pop_mark_letter(), ui.get_key_pop_site());
+                }
+            });
+        }
+    }
+    // A store with rows in it, for the harness: the six providers the picture shows are a
+    // fixture in the list model, and the popup reads the store, so without this the popup of a
+    // fixture provider opens on an empty row. PROTO_KEY_STORE=1 fills the store with the same
+    // six ids, each with a site and a letter, which is what a real provider row carries.
     if let Ok(n) = std::env::var("PROTO_KEYS_ROWS") {
         // After the engine's own reload lands, or the empty answer replaces the fixture.
         let ui_seed = ui.as_weak();
@@ -9471,9 +9602,20 @@ fn main() -> Result<(), slint::PlatformError> {
                     },
                     Err(_) => (id.clone(), String::new(), String::new(), false, String::new(), String::new()),
                 };
+                // The list card's own letter and tint, so the popup's tile is the same tile and
+                // not a second design of it.
+                let (letter, tint) = match key_store().lock() {
+                    Ok(store) => match store.iter().find(|r| r.id == id) {
+                        Some(row) => (row.mark.clone(), row.tint),
+                        None => (String::new(), slint::Color::from_rgb_u8(0x8a, 0x93, 0xa3)),
+                    },
+                    Err(_) => (String::new(), slint::Color::from_rgb_u8(0x8a, 0x93, 0xa3)),
+                };
                 if let Some(ui) = ui_weak.upgrade() {
                     ui.set_key_sel(id.into());
                     ui.set_key_draft("".into());
+                    ui.set_key_pop_mark_letter(letter.into());
+                    ui.set_key_pop_tint(tint);
                     ui.set_key_pop_name(name.into());
                     ui.set_key_pop_site(site.into());
                     ui.set_key_pop_fingerprint(fingerprint.into());
@@ -9637,6 +9779,49 @@ fn main() -> Result<(), slint::PlatformError> {
                 trf("مش قادر أوصل للـ clipboard".to_string(), "could not reach the clipboard".to_string())
             };
             ui.set_log_copied(said.into());
+        });
+    }
+
+    {
+        // Add to project: the file he picks is COPIED into the projects folder, not opened
+        // there. The project has to keep working if the original is moved or deleted, so it
+        // holds its own copy. An existing file of the same name is never replaced: this is a
+        // copy, not an overwrite, and nothing here deletes anything without his word.
+        let ui_weak = ui.as_weak();
+        ui.on_project_add(move || {
+            // The picker, or - behind the frames feature only - a path from the environment, so
+            // the copy itself can be photographed and checked without a hand on the dialog.
+            // The same function does the copying either way.
+            let src = match std::env::var("PROTO_PROJECT_ADD") {
+                Ok(p) if !p.trim().is_empty() => std::path::PathBuf::from(p),
+                _ => match rfd::FileDialog::new().pick_file() {
+                    Some(p) => p,
+                    None => return,
+                },
+            };
+            let dir = projects_dir();
+            let _ = std::fs::create_dir_all(&dir);
+            let name = src.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+            let dest = dir.join(&name);
+            let said = if name.is_empty() {
+                trf("مقدرتش أقرا اسم الملف.".to_string(), "the file has no name".to_string())
+            } else if dest.exists() {
+                // A copy, never an overwrite: nothing in this shell deletes his file, and a
+                // second file of the same name would otherwise replace the first in silence.
+                trf(format!("«{name}» موجود في المشروع بالفعل، ومحصلش استبدال. غيّر اسم الملف أو امسح القديم بنفسك."),
+                    format!("{name} is already in the project. Nothing was replaced."))
+            } else {
+                match std::fs::copy(&src, &dest) {
+                    Ok(_) => trf(format!("اتضاف «{name}» للمشروع."),
+                                 format!("{name} was added to the project.")),
+                    Err(e) => trf(format!("مقدرتش أضيف «{name}»: {e}"),
+                                  format!("could not add {name}: {e}")),
+                }
+            };
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_status(said.into());
+                ui.invoke_workspace_load();
+            }
         });
     }
 
@@ -12370,6 +12555,45 @@ struct KeyData {
 /// The engine's provider table, kept where the search box can reach it without asking the
 /// engine again for every keystroke. A Mutex is what lets the closures that must be Send use
 /// it; the rows themselves never carry an image.
+
+/// Six rows in the key store, for the harness: the picture's providers are a fixture in the
+/// list model, and the popup reads the store, so without this the popup of a fixture provider
+/// opens on an empty row - no letter, no site, which is exactly the state Amr described.
+#[cfg(not(feature = "frames"))]
+fn seed_key_store() {}
+
+#[cfg(feature = "frames")]
+fn seed_key_store() {
+    if std::env::var("PROTO_KEY_STORE").is_err() {
+        return;
+    }
+    let ids = std::env::var("PROTO_KEYS_IDS").unwrap_or_default();
+    let mut rows: Vec<KeyData> = Vec::new();
+    for id in ids.split(',').map(|x| x.trim()).filter(|x| !x.is_empty()) {
+        let letter = id.chars().next().unwrap_or('?').to_uppercase().to_string();
+        rows.push(KeyData {
+            id: id.to_string(),
+            label: id.to_string(),
+            state: "verified".into(),
+            callable: true,
+            detail: "".into(),
+            light: 1,
+            site: format!("https://{id}.example/provider"),
+            site_label: id.to_string(),
+            mark: letter,
+            tint: slint::Color::from_rgb_u8(0x8a, 0x93, 0xa3),
+            fingerprint: "".into(),
+            has_key: false,
+            models_count: 0,
+            models_listed: false,
+        });
+    }
+    if let Ok(mut store) = key_store().lock() {
+        *store = rows;
+    }
+    println!("PROTO_KEY_STORE seeded {} rows", key_store().lock().map(|s| s.len()).unwrap_or(0));
+}
+
 fn key_store() -> &'static std::sync::Mutex<Vec<KeyData>> {
     static STORE: std::sync::OnceLock<std::sync::Mutex<Vec<KeyData>>> = std::sync::OnceLock::new();
     STORE.get_or_init(|| std::sync::Mutex::new(Vec::new()))
