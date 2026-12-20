@@ -117,6 +117,27 @@ def _points(entity):
     return [[_float(x, 0.0), _float(y, 0.0)] for x, y in zip(xs, ys)]
 
 
+def blocks_of(section):
+    """Each block definition's own box, so an INSERT can be asked how big its contents are."""
+    blocks = {}
+    current = None
+    name = ""
+    for code, value in section:
+        if code == 0 and value == "BLOCK":
+            current = []
+        elif code == 0 and value == "ENDBLK":
+            if current is not None and name:
+                points = [p for entity in entity_walk(current) for p in entity["pts"]]
+                blocks[name] = bbox(points)
+            current = None
+            name = ""
+        elif current is not None and code == 2 and not name:
+            name = value
+        elif current is not None:
+            current.append((code, value))
+    return blocks
+
+
 def bbox(points):
     if not points:
         return None
@@ -133,6 +154,56 @@ def box_line(box):
 
 
 DRAWABLE = {"LINE", "LWPOLYLINE", "POLYLINE", "INSERT"}
+
+
+def size_of(box):
+    if box is None:
+        return 0.0
+    return ((box[2] - box[0]) ** 2 + (box[3] - box[1]) ** 2) ** 0.5
+
+
+def median(values):
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    middle = len(ordered) // 2
+    if len(ordered) % 2:
+        return ordered[middle]
+    return (ordered[middle - 1] + ordered[middle]) / 2.0
+
+
+def distribution(values):
+    """Median, the tenth and ninetieth percentile, and the widest gap - a mixed drawing shows as
+    two clusters with a gap between them, not as one average that describes neither."""
+    if not values:
+        return "none"
+    ordered = sorted(values)
+    low = ordered[int(0.10 * (len(ordered) - 1))]
+    high = ordered[int(0.90 * (len(ordered) - 1))]
+    gap_ratio, gap_at = 1.0, 0.0
+    for before, after in zip(ordered, ordered[1:]):
+        if before > 0 and after / before > gap_ratio:
+            gap_ratio, gap_at = after / before, before
+    return (f"n={len(ordered)} min={ordered[0]:.3f} p10={low:.3f} median={median(ordered):.3f} "
+            f"p90={high:.3f} max={ordered[-1]:.3f} widest_gap={gap_ratio:.1f}x above {gap_at:.3f}")
+
+
+def split_clusters(values):
+    """Two clusters when one gap is far wider than every other, otherwise one."""
+    if len(values) < 4:
+        return [sorted(values)], 1.0
+    ordered = sorted(values)
+    best_ratio, best_at = 1.0, 0
+    for index in range(len(ordered) - 1):
+        before, after = ordered[index], ordered[index + 1]
+        if before <= 0:
+            continue
+        ratio = after / before
+        if ratio > best_ratio:
+            best_ratio, best_at = ratio, index
+    if best_ratio < 10.0:
+        return [ordered], best_ratio
+    return [ordered[:best_at + 1], ordered[best_at + 1:]], best_ratio
 
 
 def main():
@@ -174,14 +245,49 @@ def main():
     print(f"dwg measure: dxf raw entities={len(entities)} "
           f"{' '.join(f'{k}={v}' for k, v in sorted(counts.items()))} "
           f"bbox={box_line(bbox(points))}")
+    blocks = blocks_of(found.get("BLOCKS", []))
+    for name, box in blocks.items():
+        print(f"dwg measure: dxf block {name or '(unnamed)'} bbox={box_line(box)} "
+              f"size={size_of(box):.3f}")
+
+    def insert_size(entity):
+        """How big the INSERT's own contents are, once its scale is applied."""
+        box = blocks.get(entity["block"])
+        return size_of(box) * max(abs(entity["scale"][0]), abs(entity["scale"][1]))
+
     inserts = [e for e in entities if e["type"] == "INSERT"]
     for entity in inserts[:20]:
         print(f"dwg measure: dxf raw insert block={entity['block'] or '(unnamed)'} "
               f"at={entity['pts'][0] if entity['pts'] else '(none)'} "
               f"scale=({entity['scale'][0]:.4f},{entity['scale'][1]:.4f},{entity['scale'][2]:.4f}) "
-              f"rotation={entity['rotation']:.4f}deg")
+              f"rotation={entity['rotation']:.4f}deg contents_size={insert_size(entity):.3f}")
     if len(inserts) > 20:
         print(f"dwg measure: dxf raw insert: and {len(inserts) - 20} more")
+
+    # Every element's own size, in drawing units: a line's length, a polyline's own box, an
+    # INSERT's contents after its scale. A drawing that mixes metres and millimetres shows as two
+    # clusters with a wide gap, and an average across both describes neither of them.
+    sizes = []
+    for entity in drawable:
+        sizes.append(insert_size(entity) if entity["type"] == "INSERT"
+                     else size_of(bbox(entity["pts"])))
+    print(f"dwg measure: sizes (drawing units): {distribution(sizes)}")
+    clusters, gap = split_clusters(sizes)
+    if len(clusters) == 1:
+        print(f"dwg measure: sizes: one cluster (widest gap between neighbours {gap:.1f}x)")
+    else:
+        small, large = clusters[0], clusters[1]
+        print(f"dwg measure: sizes: two clusters - {len(small)} small (median "
+              f"{median(small):.3f}) and {len(large)} large (median {median(large):.3f}), "
+              f"separated by {gap:.1f}x")
+        # Two candidate corrections, both printed with their result. Neither is chosen here: the
+        # one that collapses the two clusters into one is the one the numbers support.
+        for label, factor in (("A: multiply the small cluster by 1000", 1000.0),
+                              ("B: divide the small cluster by 1000", 0.001)):
+            merged = [v * factor for v in small] + list(large)
+            spread = (max(merged) / min(merged)) if merged and min(merged) > 0 else 0.0
+            print(f"dwg measure: sizes under {label}: median={median(merged):.3f} "
+                  f"min={min(merged):.3f} max={max(merged):.3f} spread={spread:.1f}x")
 
     if not args.payload:
         print("dwg measure: no payload was named, so our reader was not run")
