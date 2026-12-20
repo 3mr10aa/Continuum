@@ -26,13 +26,14 @@
 // 0.8 s margin.
 struct ServeOptions {
   std::string model, vocab, pieces;
-  int window_ms = 6000;
+  int window_ms = 8000;
   int hop_ms = 800;
   int margin_ms = 800;
   int threads = 1;
   int max_ms = 60000;
   double min_confidence = 0.0;  // 0 = every word the model produced is good enough to show
   std::string bench_wav;       // --bench: a file instead of a microphone
+  int bench_seconds = 0;       // --bench-seconds: synthetic audio, for the cost alone
 };
 
 // ---- the commit rule ----------------------------------------------------------------------
@@ -621,11 +622,24 @@ int bench(const ServeOptions& opt) {
     std::fprintf(stderr, "metro: the piece vocabulary at %s is empty\n", pieces_path.c_str());
     return 2;
   }
-  std::string wav_error;
-  const std::vector<float> samples = metro::read_wav_16k_mono(opt.bench_wav, &wav_error);
-  if (samples.empty()) {
-    std::fprintf(stderr, "metro: %s\n", wav_error.c_str());
-    return 2;
+  std::vector<float> samples;
+  if (opt.bench_seconds > 0 && opt.bench_wav.empty()) {
+    // Synthetic audio, for the cost and only for the cost: what a step costs depends on how many
+    // frames it decodes, not on what was said. It exists so a person can measure his own machine
+    // with no clip to find first - and the line it prints is not a transcript of anything.
+    const size_t n = static_cast<size_t>(opt.bench_seconds) * 16000;
+    samples.resize(n);
+    for (size_t i = 0; i < n; ++i) {
+      samples[i] = 0.09f * static_cast<float>(std::sin(2.0 * 3.14159265358979 * 220.0 *
+                                                      static_cast<double>(i) / 16000.0));
+    }
+  } else {
+    std::string wav_error;
+    samples = metro::read_wav_16k_mono(opt.bench_wav, &wav_error);
+    if (samples.empty()) {
+      std::fprintf(stderr, "metro: %s\n", wav_error.c_str());
+      return 2;
+    }
   }
   Model model;
   std::string err;
@@ -716,9 +730,10 @@ void usage() {
       "metro --self-test\n"
       "metro --model <metro_fp16.onnx> --vocab <bpe.vocab> --audio <16k mono wav> [--json]\n"
       "      [--pieces <vocab_id_to_piece.tsv>] [--text]\n"
-      "metro --serve --model <onnx> --vocab <bpe.vocab> [--pieces <tsv>] [--window-ms 6000]\n"
+      "metro --serve --model <onnx> --vocab <bpe.vocab> [--pieces <tsv>] [--window-ms 8000]\n"
       "      [--hop-ms 800] [--margin-ms 800] [--threads 2]\n"
       "metro --bench <16k mono wav> --model <onnx> --vocab <bpe.vocab> [same options]\n"
+      "metro --bench-seconds <n> --model <onnx> --vocab <bpe.vocab>   (cost only, no clip)\n"
       "\n"
       "Without --text the model form computes the features and stops: it says the model session\n"
       "is not used and exits 4, which is what every build before this one did. With --text it\n"
@@ -745,12 +760,13 @@ int main(int argc, char** argv) {
   bool text = false;
   bool serve_mode = false;
   std::string bench_wav;
-  int window_ms = 6000;
+  int window_ms = 8000;
   int hop_ms = 800;
   int margin_ms = 800;
   int threads = 1;
   int max_ms = 60000;
   double min_confidence = 0.0;
+  int bench_seconds = 0;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
     if (arg == "--self-test") return self_test();
@@ -761,7 +777,8 @@ int main(int argc, char** argv) {
     const bool wants_value = (arg == "--model" || arg == "--vocab" || arg == "--audio" ||
                               arg == "--pieces" || arg == "--bench" || arg == "--window-ms" ||
                               arg == "--hop-ms" || arg == "--margin-ms" || arg == "--threads" ||
-                              arg == "--max-ms" || arg == "--min-prob");
+                              arg == "--max-ms" || arg == "--min-prob" ||
+                              arg == "--bench-seconds");
     if (wants_value && i + 1 < argc) {
       const std::string value = argv[++i];
       if (arg == "--model") model = value;
@@ -775,6 +792,7 @@ int main(int argc, char** argv) {
       if (arg == "--threads") threads = std::atoi(value.c_str());
       if (arg == "--max-ms") max_ms = std::atoi(value.c_str());
       if (arg == "--min-prob") min_confidence = std::atof(value.c_str());
+      if (arg == "--bench-seconds") bench_seconds = std::atoi(value.c_str());
       continue;
     }
     std::fprintf(stderr, "metro: unknown argument %s\n", arg.c_str());
@@ -783,7 +801,7 @@ int main(int argc, char** argv) {
   }
   // The live forms first: they need a model and a vocabulary, not a file, and they run until
   // stdin closes rather than returning after one clip.
-  if (serve_mode || !bench_wav.empty()) {
+  if (serve_mode || !bench_wav.empty() || bench_seconds > 0) {
     if (model.empty() || vocab.empty()) {
       usage();
       return 2;
@@ -800,14 +818,15 @@ int main(int argc, char** argv) {
     opt.model = model;
     opt.vocab = vocab;
     opt.pieces = pieces;
-    opt.window_ms = window_ms > 0 ? window_ms : 6000;
+    opt.window_ms = window_ms > 0 ? window_ms : 8000;
     opt.hop_ms = hop_ms > 0 ? hop_ms : 800;
     opt.margin_ms = margin_ms >= 0 ? margin_ms : 800;
     opt.threads = threads > 0 ? threads : 1;
     opt.max_ms = max_ms > 0 ? max_ms : 60000;
     opt.min_confidence = min_confidence;
     opt.bench_wav = bench_wav;
-    return bench_wav.empty() ? serve(opt) : bench(opt);
+    opt.bench_seconds = bench_seconds;
+    return (bench_wav.empty() && bench_seconds <= 0) ? serve(opt) : bench(opt);
 #endif
   }
   if (model.empty() || vocab.empty() || audio.empty()) {
