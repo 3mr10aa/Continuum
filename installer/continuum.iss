@@ -230,13 +230,39 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   rc: Integer;
   ran: Boolean;
+  sysnative, sysdir, chosen, exists, said: String;
 begin
   Result := '';
   ExtractTemporaryFile('close-app.ps1');
-  ran := Exec(CloseAppScript(),
+  // Diagnostics only: what this setup resolved before it ran the script, written to the setup's
+  // own log. A failed update leaves a log that stops at the extraction of close-app.ps1 and says
+  // nothing about why, and a constant that cannot be expanded raises inside this function - which
+  // is one of the ways a setup can end with the updater seeing -1. Nothing here changes a
+  // decision: each expansion is guarded, because expanding a constant this setup does not have
+  // would raise exactly the failure this is trying to find.
+  try
+    sysnative := ExpandConstant('{sysnative}');
+  except
+    sysnative := '<{sysnative} raised - this setup cannot expand it>';
+  end;
+  try
+    sysdir := ExpandConstant('{sys}');
+  except
+    sysdir := '<{sys} raised>';
+  end;
+  chosen := CloseAppScript();
+  if FileExists(chosen) then exists := 'yes' else exists := 'no';
+  Log('close-app: {sysnative}=' + sysnative + ' {sys}=' + sysdir);
+  Log('close-app: powershell=' + chosen + ' exists=' + exists);
+  Log('close-app: app=' + ExpandConstant('{app}') + ' script=' + ExpandConstant('{tmp}\close-app.ps1'));
+  ran := Exec(chosen,
               '-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "' +
               ExpandConstant('{tmp}\close-app.ps1') + '" -AppDir "' + ExpandConstant('{app}') + '"',
               '', SW_HIDE, ewWaitUntilTerminated, rc);
+  // Exec returns two things - whether it started, and the exit code - and the updater only ever
+  // saw "-1". One of those two numbers is the answer; this line says which.
+  if ran then said := 'true' else said := 'false';
+  Log('close-app exec returned ' + said + ' errcode=' + IntToStr(rc));
   if not ran then
   begin
     // Without this the install would go on with the app still running and ask about every file
