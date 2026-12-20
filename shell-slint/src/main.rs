@@ -1331,18 +1331,29 @@ slint::slint! {
                 // The word is local in both languages: it names where the model runs, not a
                 // word to be translated.
                 Text {
-                    x: 10px; y: 0; height: 32px; width: parent.width - 20px; vertical-alignment: center;
+                    x: 36px; y: 0; height: 32px; width: parent.width - 44px; vertical-alignment: center;
                     text: "amr · local"; color: ink; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left;
                 }
-                // The picture beside the name, once he has chosen one. Until then the pill
-                // looks exactly as it did, and the press target below still works.
-                if root.avatar.width > 0 : Rectangle {
-                    x: root.is-rtl ? parent.width - 26px - 6px : 6px; y: 4px; width: 24px; height: 24px;
+                // The face beside the name, and it is here rather than in the header: Amr
+                // pointed at this row - "amr · local" - and said the avatar belongs next to
+                // it. One face in the application, at the end of the rail, not two.
+                Rectangle {
+                    // At the row's far end from the words, in both languages: the face is the
+                    // first thing read in one direction and the last in the other, and either
+                    // way it must not sit on top of the name.
+                    x: 6px; y: 4px; width: 24px; height: 24px;
                     border-radius: 12px;
+                    background: fill-hover;
+                    border-width: 1px; border-color: hairline;
                     clip: true;
-                    Image {
+                    if root.avatar.width > 0 : Image {
                         x: 0; y: 0; width: parent.width; height: parent.height;
                         source: root.avatar; image-fit: cover;
+                    }
+                    if root.avatar.width <= 0 : Text {
+                        x: 0; y: 0; width: parent.width; height: parent.height;
+                        vertical-alignment: center; horizontal-alignment: center;
+                        text: "A"; color: ink; font-size: 11px; font-weight: 600;
                     }
                 }
                 // A press anywhere in the row's left end chooses another picture, from the
@@ -1501,7 +1512,7 @@ slint::slint! {
         in-out property <bool> chat-follow: true;
         // The head's own menu, beside the pill's and the log's: one flag per popover, so a
         // press that opens one closes the others and nothing is left open behind a screen.
-        in-out property <bool> head-menu: false;
+        in-out property <bool> head-menu: true;
         // The wheel and the drag, as they arrive, for the log: a silent handler and a handler
         // that never ran look identical from a frame.
         callback scrolled(length);
@@ -1527,42 +1538,6 @@ slint::slint! {
         // model instead - was gone. It was not lost to a rewrite: `pick_model` and the row
         // list were both still here, with nothing drawing them, because the button was
         // removed when automatic became the default and the choice went out with it.
-        // This is that control back, in the same pill as the rest of the shell.
-        Rectangle {
-            visible: root.screen == 0 && !root.menu-open;
-            // Far left of the content area, on the same left margin as the three graduated
-            // rules and directly under them, so the rules and this control read as one
-            // left-hand column. His word on the other placement was that it was still in the
-            // wrong place and that its menu landed on the conversation: the conversation is on
-            // the right, so the control lives on the left and its menu opens into empty space.
-            x: root.is-rtl ? root.conv-x + root.conv-w - 124px : root.conv-x;
-            y: 54px;
-            width: 124px; height: 28px;
-            border-radius: 14px;
-            background: pick-area.has-hover ? fill-hover : control;
-            border-width: 1px; border-color: hairline;
-            // The word is readable without opening anything: it is the whole point of
-            // putting the control above the chat rather than inside a settings page.
-            Text {
-                x: root.is-rtl ? 12px : 30px; y: 0; height: parent.height;
-                vertical-alignment: center;
-                width: parent.width - 44px;
-                text: root.chosen-label; color: root.ink; font-size: 11.5px;
-                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
-            }
-            Path {
-                x: root.is-rtl ? 8px : parent.width - 22px; y: 11px; width: 12px; height: 8px;
-                viewbox-width: 12; viewbox-height: 8;
-                stroke: root.dim; stroke-width: 1.3px; fill: transparent;
-                commands: "M1 1 L6 6 L11 1";
-            }
-            pick-area := TouchArea {
-                clicked => {
-                    root.pick-open = !root.pick-open;
-                    if (root.pick-open) { root.chat-log-open = false; }
-                }
-            }
-        }
         // The engine's control is not drawn here: it is a card in Settings, where he asked
         // for it twice. What used to be a pill at this spot is that card now.
 
@@ -2163,132 +2138,83 @@ slint::slint! {
         // applications he compares this to lay out a status strip. One press opens the last three
         // engine rows under it, a second press closes it, and a press anywhere else closes it.
         // No scrim, no second window, and the transcript is untouched.
-        // ---- the head of the conversation: who is talking, and everything else behind one
-        // button ----
-        // What stood here was three graduated rules and one TouchArea over all of them: three
-        // bars, one press, and the thing it opened was the engine log. Amr read three bars as
-        // three buttons and asked for history, a new conversation, and a file added to the
-        // project - and got a log panel. Then he asked for the opposite arrangement: the three
-        // controls collected behind one vertical ⋮, and beside it a face that says whose
-        // conversation this is. So the head is two things now - a circle with his initial (his
-        // picture once he picks one) and the ⋮ that holds the four he named.
+        // ---- the head: every control on the window's left, in one line ----
+        // Amr's instruction on 2026-12-20, after three versions: "كل دول انقلهم ف الناحيه الشمال
+        // و نظم امهم" - the face, the menu button, the model pill and the four commands all on
+        // the left, in one row, eight pixels apart, and the right side of the header left empty.
+        // No boxes around any of it: the text sits on the glass, the way every other label in
+        // this shell does. The menu button still owns the four - it shows and hides them - and
+        // they start out shown, because a command nobody can see is a command nobody uses.
         if root.screen == 0 && !root.menu-open : Rectangle {
-            x: root.is-rtl ? root.conv-x + root.conv-w - 64px : root.conv-x;
-            y: 16px; width: 64px; height: 26px;
+            x: 24px; y: 16px; width: 640px; height: 28px;
             background: transparent;
-            // The face: his picture when he has chosen one, and his initial until then. It is
-            // the same press target the account row in the rail has, so choosing a picture is
-            // one behaviour in two places rather than two.
-            Rectangle {
-                x: root.is-rtl ? parent.width - 26px : 0px; y: 0; width: 26px; height: 26px;
-                border-radius: 13px;
-                background: fill-rest;
-                border-width: 1px; border-color: hairline;
-                clip: true;
-                if root.avatar.width > 0 : Image {
-                    x: 0; y: 0; width: parent.width; height: parent.height;
-                    source: root.avatar; image-fit: cover;
-                }
-                if root.avatar.width <= 0 : Text {
-                    x: 0; y: 0; width: parent.width; height: parent.height;
-                    vertical-alignment: center; horizontal-alignment: center;
-                    text: "A"; color: ink; font-size: 12px; font-weight: 600;
-                }
-                avatar-head := TouchArea {
-                    clicked => { root.avatar-tap(); }
-                }
-            }
-            // The ⋮. Everything the head used to carry is one press inside it, in his order.
-            Rectangle {
-                x: root.is-rtl ? 0px : parent.width - 26px; y: 0; width: 26px; height: 26px;
-                border-radius: 7px;
-                background: head-btn.has-hover ? fill-hover : transparent;
-                for d in [
-                    { x: 12px, y: 7px },
-                    { x: 12px, y: 12px },
-                    { x: 12px, y: 17px }
-                ] : Rectangle {
-                    x: d.x; y: d.y; width: 2px; height: 2px; border-radius: 1px;
-                    background: root.light ? ink-muted : root.dim;
-                }
-                head-btn := TouchArea {
-                    clicked => { root.head-menu = !root.head-menu; }
-                }
-            }
-        }
-        // The four, in the order he said them: the chat log, the file, the engine, the controls.
-        if root.head-menu && root.screen == 0 : Rectangle {
-            x: 0; y: 0; width: parent.width; height: parent.height;
-            background: transparent;
-            // Anywhere else closes it; declared before the panel so the panel keeps its presses.
-            TouchArea { clicked => { root.head-menu = false; } }
-            Rectangle {
-                // Below the pill rather than under it: the pill is declared after this panel,
-                // and in this tree a later element sits on top - at y 46 the panel was drawn
-                // behind the pill and read as a press that did nothing.
-                x: root.is-rtl ? root.conv-x + 8px : root.conv-x + root.conv-w - 184px;
-                y: 96px; width: 184px; height: 140px;
-                border-radius: 10px;
-                background: sheet;
-                border-width: 1px; border-color: hairline;
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                // The menu button: three dots, and the four are its own.
                 Rectangle {
-                    x: 4px; y: 4px; width: parent.width - 8px; height: 32px;
-                    border-radius: 7px;
-                    background: row0.has-hover ? fill-hover : transparent;
-                    Text {
-                        x: 10px; y: 0; width: parent.width - 20px; height: 32px;
-                        vertical-alignment: center;
-                        text: root.lang == "en" ? "Chat log" : "سجل الشات";
-                        color: ink; font-size: 11.5px;
-                        horizontal-alignment: root.is-rtl ? right : left;
+                    width: 26px; height: 26px; border-radius: 7px;
+                    background: head-btn.has-hover ? fill-hover : transparent;
+                    for d in [ { x: 12px, y: 6px }, { x: 12px, y: 12px }, { x: 12px, y: 18px } ] : Rectangle {
+                        x: d.x; y: d.y; width: 2px; height: 2px; border-radius: 1px;
+                        background: root.light ? ink-muted : root.dim;
                     }
-                    row0 := TouchArea {
-                        clicked => { root.head-menu = false; root.chat-log-open = true; root.logs_load(); }
+                    head-btn := TouchArea { clicked => { root.head-menu = !root.head-menu; } }
+                }
+                // The model pill, moved here from the column's far edge: it says what answers,
+                // and it belongs with the rest of the header rather than over the conversation.
+                Rectangle {
+                    width: 124px; height: 28px;
+                    border-radius: 14px;
+                    background: pick-area.has-hover ? fill-hover : control;
+                    border-width: 1px; border-color: hairline;
+                    Text {
+                        x: root.is-rtl ? 12px : 30px; y: 0; height: parent.height;
+                        vertical-alignment: center;
+                        width: parent.width - 44px;
+                        text: root.chosen-label; color: root.ink; font-size: 11.5px;
+                        horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                    }
+                    Path {
+                        x: root.is-rtl ? 8px : parent.width - 22px; y: 11px; width: 12px; height: 8px;
+                        viewbox-width: 12; viewbox-height: 8;
+                        stroke: root.dim; stroke-width: 1.3px; fill: transparent;
+                        commands: "M1 1 L6 6 L11 1";
+                    }
+                    pick-area := TouchArea {
+                        clicked => {
+                            root.pick-open = !root.pick-open;
+                            if (root.pick-open) { root.chat-log-open = false; }
+                        }
                     }
                 }
-                Rectangle {
-                    x: 4px; y: 38px; width: parent.width - 8px; height: 32px;
-                    border-radius: 7px;
-                    background: row1.has-hover ? fill-hover : transparent;
-                    Text {
-                        x: 10px; y: 0; width: parent.width - 20px; height: 32px;
-                        vertical-alignment: center;
-                        text: root.lang == "en" ? "File" : "الملف";
-                        color: ink; font-size: 11.5px;
-                        horizontal-alignment: root.is-rtl ? right : left;
-                    }
-                    row1 := TouchArea {
-                        clicked => { root.head-menu = false; root.project_add(); }
+                // The four, in his order, as words on the glass. No box, no panel over the chat.
+                if root.head-menu : Text {
+                    vertical-alignment: center; height: 26px;
+                    text: root.lang == "en" ? "Chat log" : "سجل الشات";
+                    color: head0.has-hover ? ink : dim; font-size: 11.5px;
+                    head0 := TouchArea { clicked => { root.chat-log-open = true; root.logs_load(); } }
+                }
+                if root.head-menu : Text {
+                    vertical-alignment: center; height: 26px;
+                    text: root.lang == "en" ? "File" : "الملف";
+                    color: head1.has-hover ? ink : dim; font-size: 11.5px;
+                    head1 := TouchArea { clicked => { root.project_add(); } }
+                }
+                if root.head-menu : Text {
+                    vertical-alignment: center; height: 26px;
+                    text: root.lang == "en" ? "Engine" : "المحرك";
+                    color: head2.has-hover ? ink : dim; font-size: 11.5px;
+                    head2 := TouchArea {
+                        clicked => { root.screen = 7; root.settings_load(); root.local_load(); root.terms_add(""); root.engine_refresh(); }
                     }
                 }
-                Rectangle {
-                    x: 4px; y: 72px; width: parent.width - 8px; height: 32px;
-                    border-radius: 7px;
-                    background: row2.has-hover ? fill-hover : transparent;
-                    Text {
-                        x: 10px; y: 0; width: parent.width - 20px; height: 32px;
-                        vertical-alignment: center;
-                        text: root.lang == "en" ? "Engine" : "المحرك";
-                        color: ink; font-size: 11.5px;
-                        horizontal-alignment: root.is-rtl ? right : left;
-                    }
-                    row2 := TouchArea {
-                        clicked => { root.head-menu = false; root.screen = 7; root.settings_load(); root.local_load(); root.terms_add(""); root.engine_refresh(); }
-                    }
-                }
-                Rectangle {
-                    x: 4px; y: 106px; width: parent.width - 8px; height: 32px;
-                    border-radius: 7px;
-                    background: row3.has-hover ? fill-hover : transparent;
-                    Text {
-                        x: 10px; y: 0; width: parent.width - 20px; height: 32px;
-                        vertical-alignment: center;
-                        text: root.lang == "en" ? "Controls" : "التحكم";
-                        color: ink; font-size: 11.5px;
-                        horizontal-alignment: root.is-rtl ? right : left;
-                    }
-                    row3 := TouchArea {
-                        clicked => { root.head-menu = false; root.screen = 7; root.settings_load(); root.local_load(); root.terms_add(""); root.engine_refresh(); }
+                if root.head-menu : Text {
+                    vertical-alignment: center; height: 26px;
+                    text: root.lang == "en" ? "Controls" : "التحكم";
+                    color: head3.has-hover ? ink : dim; font-size: 11.5px;
+                    head3 := TouchArea {
+                        clicked => { root.screen = 7; root.settings_load(); root.local_load(); root.terms_add(""); root.engine_refresh(); }
                     }
                 }
             }
