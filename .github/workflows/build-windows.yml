@@ -5639,6 +5639,15 @@ jobs:
           $env:CONTINUUM_API_SESSION_PATH     = Join-Path $data 'session.json'
           $env:CONTINUUM_KEY_STORE_DIR        = Join-Path $data 'secrets'
           $env:CONTINUUM_ALLOW_PLAINTEXT_KEYS = '1'
+          # The converter, for the engine this step starts. A step's environment does not cross
+          # into another step, so the variable the gate step sets is not here: the engine started
+          # below is a child of this step and sees only what this step sets. Without it dwg.inspect
+          # answers dwg_no_converter and the model is blamed for a missing tool.
+          $dwg2dxf = Join-Path $app 'dwg\dwg2dxf.exe'
+          if (-not (Test-Path $dwg2dxf)) { throw "TOOLCHOICE FAILED at the converter link: the payload carries no dwg2dxf.exe at $dwg2dxf" }
+          $env:PATH = (Split-Path $dwg2dxf -Parent) + ';' + $env:PATH
+          $env:DWG2DXF = $dwg2dxf
+          Write-Host ("converter: {0} (DWG2DXF set, its folder on PATH for the engine this step starts)" -f $dwg2dxf)
           $session = Join-Path $data 'session.json'
           Remove-Item $session -Force -ErrorAction SilentlyContinue
           $engine = Start-Process -FilePath (Join-Path $app 'py\python.exe') -ArgumentList '-m','continuum_mcp','--api-only' -WorkingDirectory $app -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP 'choice-engine.out') -RedirectStandardError (Join-Path $env:RUNNER_TEMP 'choice-engine.err')
