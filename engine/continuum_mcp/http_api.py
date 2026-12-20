@@ -254,6 +254,26 @@ def routed_model(app, body: dict) -> dict:
 
 
 
+def fold_system_messages(messages: list) -> list:
+    """One system message at the front, however many the request carries.
+
+    Some chat templates refuse a system message that is not first - qwen3.5 answers "System
+    message must be at the beginning" and the request never reaches the model - so every system
+    block is gathered into one, in the order it was added, with the same text and one blank line
+    between the blocks. Nothing is cut and nothing is reworded: this is about being accepted by
+    the template, not about sending less.
+    """
+    systems, rest = [], []
+    for message in messages:
+        if (message or {}).get("role") == "system":
+            systems.append(str(message.get("content") or ""))
+        else:
+            rest.append(message)
+    if not systems:
+        return list(messages)
+    return [{"role": "system", "content": "\n\n".join(systems)}] + rest
+
+
 def _caller_takes(caller, name: str) -> bool:
     """Whether this caller's call() accepts one more keyword.
 
@@ -1842,11 +1862,9 @@ class ApiServer:
                 # system message outright - qwen3.5 answers "System message must be at the
                 # beginning" and the request never reaches the model - so this is about being
                 # accepted by the template, not about sending less.
-                if local_route:
-                    messages = [{"role": "system", "content": identity}]
-                else:
-                    messages = [{"role": "system",
-                                 "content": identity + "\n\n" + vocabulary.vocabulary_note()}]
+                messages = [{"role": "system", "content": identity}]
+                if not local_route:
+                    messages.append({"role": "system", "content": vocabulary.vocabulary_note()})
                 messages += incoming
                 # Retrieval before the model sees the question, so a model that cannot call tools
                 # still answers from the hub. The same hub_context() is what the tool exposes.
@@ -1856,12 +1874,18 @@ class ApiServer:
                 # the knowledge base was never consulted.
                 if hub["note"]:
                     messages.append({"role": "system", "content": hub["note"]})
+                # Every system block, in one message at the front, whatever their number.
+                messages = fold_system_messages(messages)
                 app.collector.record("hub_decision",
                                      {"state": hub["state"], "files": [h["file"] for h in hub["attached"]],
                                       "error": hub.get("error", "")},
                                      session_id=str(body.get("session_id") or ""))
                 app.run_log.append({"event": "hub_decision", "state": hub["state"],
-                                    "files": [h["file"] for h in hub["attached"]]})
+                                    "files": [h["file"] for h in hub["attached"]],
+                                    # The note's own words, so a log can show it is still in the
+                                    # prompt after the system blocks were folded into one.
+                                    "note_head": str(hub["note"] or "")[:100],
+                                    "note_tail": str(hub["note"] or "")[-100:]})
                 session_id = str(body.get("session_id") or "")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
@@ -2214,6 +2238,11 @@ class ApiServer:
                                 emit("log", {"event": "model_call", "provider": model.get("provider"),
                                              "model": model.get("model"), "latency_ms": latency,
                                              "usage": usage, "key_state": state["state"],
+                                             # The provider's own count of what the prompt cost,
+                                             # printed here so the number in a report can be read
+                                             # back from the log of the run that produced it.
+                                             "prompt_tokens": (usage or {}).get("prompt_tokens"),
+                                             "completion_tokens": (usage or {}).get("completion_tokens"),
                                              "finish_reason": finish_reason})
                         app.collector.record_reply(session_id=session_id, provider=model.get("provider", ""),
                                                    model=model.get("model", ""), text=text,

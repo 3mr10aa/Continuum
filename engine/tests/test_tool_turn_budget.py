@@ -198,3 +198,28 @@ class ToolTurnBudgetTests(unittest.TestCase):
 
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()
+
+class EverySystemBlockBecomesOneTests(unittest.TestCase):
+    """However many system messages a request carries, the model is sent one.
+
+    Some templates refuse a system message that is not first - qwen3.5 says "System message must
+    be at the beginning" - so the blocks are folded in order with the same words, not trimmed.
+    """
+
+    def test_three_blocks_in_order_with_the_same_text(self):
+        from continuum_mcp.http_api import fold_system_messages
+        folded = fold_system_messages([
+            {"role": "system", "content": "A"},
+            {"role": "user", "content": "q"},
+            {"role": "system", "content": "B"},
+            {"role": "assistant", "content": "x"},
+            {"role": "system", "content": "C"},
+        ])
+        self.assertEqual(folded[0], {"role": "system", "content": "A\n\nB\n\nC"})
+        self.assertEqual([m["role"] for m in folded[1:]], ["user", "assistant"])
+        self.assertEqual([m["content"] for m in folded[1:]], ["q", "x"])
+
+    def test_no_system_block_leaves_the_request_alone(self):
+        from continuum_mcp.http_api import fold_system_messages
+        messages = [{"role": "user", "content": "q"}]
+        self.assertEqual(fold_system_messages(messages), messages)
