@@ -9178,6 +9178,10 @@ fn main() -> Result<(), slint::PlatformError> {
         if !id.is_empty() {
             let ui_weak = ui.as_weak();
             slint::Timer::single_shot(std::time::Duration::from_millis(2000), move || {
+                // Seeded here, not at start-up: the engine's own load lands in between and
+                // replaces the store with an empty list when no engine is listening, which is
+                // why the first seeded run still opened on a row with no letter and no site.
+                seed_key_store();
                 if let Some(ui) = ui_weak.upgrade() {
                     ui.invoke_keys_pop(id.clone().into());
                     println!("PROTO_KEYS_POP {} -> pop {}, mark {}, letter {}, site {}",
@@ -9188,6 +9192,10 @@ fn main() -> Result<(), slint::PlatformError> {
             });
         }
     }
+    // A store with rows in it, for the harness: the six providers the picture shows are a
+    // fixture in the list model, and the popup reads the store, so without this the popup of a
+    // fixture provider opens on an empty row. PROTO_KEY_STORE=1 fills the store with the same
+    // six ids, each with a site and a letter, which is what a real provider row carries.
     if let Ok(n) = std::env::var("PROTO_KEYS_ROWS") {
         // After the engine's own reload lands, or the empty answer replaces the fixture.
         let ui_seed = ui.as_weak();
@@ -12413,6 +12421,42 @@ struct KeyData {
 /// The engine's provider table, kept where the search box can reach it without asking the
 /// engine again for every keystroke. A Mutex is what lets the closures that must be Send use
 /// it; the rows themselves never carry an image.
+
+/// Six rows in the key store, for the harness: the picture's providers are a fixture in the
+/// list model, and the popup reads the store, so without this the popup of a fixture provider
+/// opens on an empty row - no letter, no site, which is exactly the state Amr described.
+#[cfg(feature = "frames")]
+fn seed_key_store() {
+    if std::env::var("PROTO_KEY_STORE").is_err() {
+        return;
+    }
+    let ids = std::env::var("PROTO_KEYS_IDS").unwrap_or_default();
+    let mut rows: Vec<KeyData> = Vec::new();
+    for id in ids.split(',').map(|x| x.trim()).filter(|x| !x.is_empty()) {
+        let letter = id.chars().next().unwrap_or('?').to_uppercase().to_string();
+        rows.push(KeyData {
+            id: id.to_string(),
+            label: id.to_string(),
+            state: "verified".into(),
+            callable: true,
+            detail: "".into(),
+            light: 1,
+            site: format!("https://{id}.example/provider"),
+            site_label: id.to_string(),
+            mark: letter,
+            tint: slint::Color::from_rgb_u8(0x8a, 0x93, 0xa3),
+            fingerprint: "".into(),
+            has_key: false,
+            models_count: 0,
+            models_listed: false,
+        });
+    }
+    if let Ok(mut store) = key_store().lock() {
+        *store = rows;
+    }
+    println!("PROTO_KEY_STORE seeded {} rows", key_store().lock().map(|s| s.len()).unwrap_or(0));
+}
+
 fn key_store() -> &'static std::sync::Mutex<Vec<KeyData>> {
     static STORE: std::sync::OnceLock<std::sync::Mutex<Vec<KeyData>>> = std::sync::OnceLock::new();
     STORE.get_or_init(|| std::sync::Mutex::new(Vec::new()))
