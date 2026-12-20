@@ -1836,9 +1836,17 @@ class ApiServer:
                         identity = chat_instructions(app.chat_catalogue().names())
                     except Exception:  # noqa: BLE001 - a chat without the block still answers
                         identity = FORMATTING_CONTRACT
-                messages = [{"role": "system", "content": identity}]
-                if not local_route:
-                    messages.append({"role": "system", "content": vocabulary.vocabulary_note()})
+                # One system message, not two. The identity block and the vocabulary note are
+                # joined in the same order with the same words and one blank line between them:
+                # nothing is cut and nothing is reworded. Some chat templates refuse a second
+                # system message outright - qwen3.5 answers "System message must be at the
+                # beginning" and the request never reaches the model - so this is about being
+                # accepted by the template, not about sending less.
+                if local_route:
+                    messages = [{"role": "system", "content": identity}]
+                else:
+                    messages = [{"role": "system",
+                                 "content": identity + "\n\n" + vocabulary.vocabulary_note()}]
                 messages += incoming
                 # Retrieval before the model sees the question, so a model that cannot call tools
                 # still answers from the hub. The same hub_context() is what the tool exposes.
