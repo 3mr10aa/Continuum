@@ -5809,7 +5809,7 @@ jobs:
           $env:CONTINUUM_LOCAL_LLAMA_BINARY   = $server
           $env:CONTINUUM_LOCAL_MODEL          = 'qwen3-0.6b-q4_k_m'
           $env:CONTINUUM_LOCAL_ALLOW_DOWNLOAD = '0'
-          Write-Host ("local route: {0} with {1}, no model named in the request" -f $server, $weights)
+          Write-Host ("local route: {0} with {1}, and the request names continuum-local on purpose" -f $server, $weights)
 
           $session = Join-Path $data 'session.json'
           Remove-Item $session -Force -ErrorAction SilentlyContinue
@@ -5836,8 +5836,13 @@ jobs:
           Copy-Item 'engine/continuum_mcp/programs/autodesk/examples/sample_plan.dxf' $drawings -Force
 
           $fixture = Join-Path $env:RUNNER_TEMP 'chat-attachment-fixture.json'
+          # The model is named on purpose. This step proves the local runtime reads a drawing
+          # offline, not which provider the roll picks first - that is test_local_runtime.py's
+          # job. The runner has network and no key, so with nothing named the keyless chain
+          # answers and the proof measures the routing instead of the reader.
           & (Join-Path $app 'py\python.exe') .github/scripts/attachment_proof.py --session $session `
-            --drawings $drawings --fixture-out $fixture
+            --drawings $drawings --fixture-out $fixture `
+            --model-provider continuum-local --model-name qwen3-0.6b-q4_k_m
           $proof = $LASTEXITCODE
           if (-not $engine.HasExited) { Stop-Process -Id $engine.Id -Force -ErrorAction SilentlyContinue }
           if ($proof -ne 0) {
@@ -6077,7 +6082,11 @@ jobs:
           }
           $s = Get-Content $session -Raw | ConvertFrom-Json
           $headers = @{ Authorization = "Bearer $($s.token)"; 'Content-Type' = 'application/json' }
-          $body = @{ message = 'قل مرحبا في سطر واحد'; session_id = 'offline-local' } | ConvertTo-Json -Compress
+          # Named on purpose, for the same reason as the attachment step: the runner has network
+          # and no key, so an unnamed request goes to the keyless chain and this proof would be
+          # measuring the roll instead of the runtime it exists to prove.
+          $body = @{ message = 'قل مرحبا في سطر واحد'; session_id = 'offline-local'
+                     model = @{ provider = 'continuum-local'; model = 'qwen3-1.7b-q4_k_m' } } | ConvertTo-Json -Compress -Depth 4
           $raw = (Invoke-WebRequest -Uri "$($s.endpoint)/v1/chat" -Method Post -Headers $headers -Body $body -TimeoutSec 900 -UseBasicParsing).Content
           $events = @()
           foreach ($line in ($raw -split "`n")) {

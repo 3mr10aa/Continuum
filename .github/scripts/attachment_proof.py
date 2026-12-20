@@ -238,13 +238,19 @@ def main():
                         help="a stub's base url. Left empty, the engine chooses its own route - "
                              "which with a local model on disk is the product's local route.")
     parser.add_argument("--model-name", default="ci-echo")
+    parser.add_argument("--model-provider", default="",
+                        help='"continuum-local" names the runtime on this machine, so the step '
+                             'proves the local reader offline instead of measuring which provider '
+                             'the roll picks first')
     parser.add_argument("--fixture-out", required=True, help="where to write the chat fixture for the frame")
     parser.add_argument("--picture-files", default="", help="a folder to copy the attachment files into for the fixture")
     args = parser.parse_args()
 
     base, token = session_of(args.session)
     model = None
-    if args.model_base:
+    if args.model_provider == "continuum-local":
+        model = {"provider": "continuum-local", "model": args.model_name}
+    elif args.model_base:
         model = {"provider": "openai", "model": args.model_name,
                  "base_url": args.model_base, "keyless": True}
     print("route: " + ("a loopback stub named in this proof" if model
