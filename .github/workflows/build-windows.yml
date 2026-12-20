@@ -5203,7 +5203,7 @@ jobs:
             Write-Host "GATE FAILED on the screen: frame shows no drawing (the page route drew nothing to photograph)"
             $gate = 1
           } elseif ($frames.Count -gt 0) {
-            python .github/scripts/frame_gate.py out/gate-baseline.png @frames
+            python .github/scripts/frame_gate.py out/gate-baseline.png $frames
             if ($LASTEXITCODE -ne 0) { $gate = 1 }
           }
           if ($gate -ne 0) {
