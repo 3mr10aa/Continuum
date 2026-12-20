@@ -67,9 +67,16 @@ MODELS: dict[str, dict] = {
         "sha256": "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897",
         "context": 2048,
         "chat_template_kwargs": {"enable_thinking": False},
-        "measured": {"peak_rss_mib": 1798, "load_seconds": 2.5, "tokens_per_second_one_core": 8.4,
+        # Two RAM numbers, named, because they answer two different questions. peak_rss_mib is
+        # what a session costs - the number a person needs to know whether the model fits on
+        # their machine - measured inside a real session in the CI (run 50614741905). The 1798
+        # that used to stand here was a short request's footprint, 260 MiB under the session and
+        # therefore the wrong number to decide with.
+        "measured": {"peak_rss_mib": 2062, "peak_rss_short_request_mib": 1798,
+                     "load_seconds": 2.5, "tokens_per_second_one_core": 8.4,
                      "arabic_quality_5": 4.0},
-        "note": "the optional download: better Arabic, 1.05 GiB on disk, 1798 MiB peak RAM, 8.4 tok/s on one core",
+        "note": "the optional download: better Arabic, 1.05 GiB on disk, 2062 MiB peak RAM in a "
+                "session (1798 MiB for a short request), 8.4 tok/s on one core",
     },
 }
 

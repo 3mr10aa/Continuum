@@ -462,7 +462,11 @@ class TierChoiceTests(unittest.TestCase):
         self.assertFalse(professional["selected"])
         # The numbers a person decides with travel with the row, and they are the measured
         # ones from the manifest - the bigger model is slower and better at Arabic.
-        self.assertEqual(professional["measured"]["peak_rss_mib"], 1798)
+        # The number a person decides with is the session's, not a short request's: 2062 MiB
+        # measured inside a real session, with the 1798 short-request figure kept beside it and
+        # named, so neither can be read as the other.
+        self.assertEqual(professional["measured"]["peak_rss_mib"], 2062)
+        self.assertEqual(professional["measured"]["peak_rss_short_request_mib"], 1798)
         self.assertGreater(professional["measured"]["arabic_quality_5"],
                            amateur["measured"]["arabic_quality_5"])
 
