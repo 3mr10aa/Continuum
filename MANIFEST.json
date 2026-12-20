@@ -2,7 +2,7 @@
  "package": "Universal-Autodesk handover",
  "form": "travelling (no vocabulary)",
  "generated_at": "2026-12-07T16:29Z",
- "file_count": 35,
+ "file_count": 34,
  "files": [
   {
    "path": "README-ar.md",
@@ -17,13 +17,6 @@
    "sha256": "c3cd89e1eb9eb8483918a47d05dd001890b4ff5a3ba456e09916ea2182f7aa4a",
    "state": "written",
    "purpose": "The receiver's guide: what each item answers in the brief's 0.3, states, proven vs not, traps, build order, weakest part."
-  },
-  {
-   "path": "HANDOVER.md",
-   "bytes": 20393,
-   "sha256": "fff70e7c0774850f96dd430bb74f89f6465f778a3c9307e27dad53fc3607bbf2",
-   "state": "written",
-   "purpose": "The full handover this page summarises: the brief's asks, the access limits, the traps, the build order."
   },
   {
    "path": "LICENSE",

@@ -14,16 +14,12 @@ service, one accepted WorkItem, recorded in `run-record/`. Everything else is
 labelled DESIGNED, BUILT or MEASURED file by file in `MANIFEST.json`. Nothing
 here is claimed beyond what that record shows.
 
-`HANDOVER.md` carries the full handover, including the access limits and the
-file-by-file state.
-
 ## Repository layout
 
 | Path | What is in it |
 |---|---|
 | `README.md` | This page: the project, the access limits, the live run, what is proven and what is not |
 | `README-ar.md` | The same handover as a one-pager in Egyptian Arabic |
-| `HANDOVER.md` | The full handover this page summarises: the brief's asks, the traps, the build order |
 | `client/` | The Design Automation client: the script, its payload generator, its offline tests, its record schema, how to run it |
 | `resolution/` | The Arabic/English to command layer and its refusal rules. The vocabulary it reads is supplied separately and is not in this repository |
 | `tests/` | Test artefacts: the client's 9 offline cases, the resolution suite's summary, the credential scan |
