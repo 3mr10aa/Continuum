@@ -43,7 +43,12 @@ param(
   # it never saw the release it should have compared against. -Feed still overrides, which is
   # what the proof steps and any by-hand run use.
   [string]$Feed = '',
-  [int]$Timeout = 900
+  [int]$Timeout = 900,
+  # A repair that does not go through the setup at all. On a machine where Inno cannot read its
+  # own data the setup cannot finish however many times it is run; the folder that ships as a
+  # zip is the same install, and this is how to apply it on purpose. The fallback in the apply
+  # path below uses the same code without being asked.
+  [switch]$PortableOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -504,6 +509,17 @@ try {
   $allowed = 'https://github.com/3mr10aa/Continuum/releases/download/'
   if (-not $url.StartsWith($allowed)) { throw "the feed points at $url, which is not this project's releases" }
   if ($sha -notmatch '^[0-9a-f]{64}$') { throw "the feed's sha256 is not a sha256: $sha" }
+  # The same install as a folder, for the machine the setup cannot finish on. Optional: a feed
+  # without it is a feed this updater simply has nothing to fall back to, and an older updater
+  # ignores the fields. Both are checked the same way as the setup's, and a bad one is dropped
+  # rather than used.
+  $zipUrl = [string]$plat.zip_url
+  $zipSha = ([string]$plat.zip_sha256).ToLower()
+  $zipSize = [long]$plat.zip_size
+  if ($zipUrl -and (-not $zipUrl.StartsWith($allowed) -or $zipSha -notmatch '^[0-9a-f]{64}$' -or $zipSize -le 0)) {
+    Write-Note "update: the feed's portable entry cannot be trusted, so only the setup is used"
+    $zipUrl = ''
+  }
 
   # A check happened and was answered; remember it whatever the answer was.
   try {
@@ -558,6 +574,82 @@ try {
 
   $setupLog = Join-Path $updatesDir ("setup-{0}.log" -f $latestText)
 
+  # What is in the folder, against the list the build packed into it. The setup runs the same
+  # check before it stamps an install finished; this is the updater's copy, used after an apply
+  # and after a fallback, because "the setup exited 0" is a claim about the setup and not about
+  # the folder.
+  function Test-InstallManifest([string]$Root) {
+    $manifest = Join-Path $Root 'payload-manifest.txt'
+    $out = [pscustomobject]@{ Ok = $false; Bad = 0; Missing = 0; Names = @(); Why = '' }
+    if (-not (Test-Path $manifest)) { $out.Why = 'the folder carries no payload-manifest.txt'; return $out }
+    $bad = 0
+    $missing = 0
+    $names = @()
+    foreach ($line in @(Get-Content $manifest -ErrorAction SilentlyContinue)) {
+      if ($line.Length -lt 67) { continue }
+      $want = $line.Substring(0, 64).ToLower()
+      $rel = $line.Substring(66)
+      $full = Join-Path $Root $rel
+      if (-not (Test-Path $full)) {
+        $missing = $missing + 1
+        $bad = $bad + 1
+        if ($names.Count -lt 6) { $names += "$rel (missing)" }
+        continue
+      }
+      $got = ''
+      try { $got = (Get-FileHash $full -Algorithm SHA256).Hash.ToLower() } catch { $got = '' }
+      if ($got -ne $want) {
+        $bad = $bad + 1
+        if ($names.Count -lt 6) { $names += "$rel (differs)" }
+      }
+    }
+    $out.Bad = $bad
+    $out.Missing = $missing
+    $out.Names = $names
+    $out.Ok = ($bad -eq 0)
+    return $out
+  }
+
+  # The fallback: the same install as a folder, unpacked over the program's files.
+  #
+  # Why it exists: on 20 December the setup would not finish on his machine - Windows answered
+  # ERROR_FILE_CORRUPT (1392) while Inno read its own data - and asked about one file at a time
+  # until the folder was half there and the shortcut pointed at a script that was not. The same
+  # build, unzipped by Explorer, ran. So a folder the setup cannot install is installed by
+  # copying, and the manifest decides whether it worked.
+  #
+  # The person's own folders are never touched: data\, workspace\, models\ and updates\ stay.
+  # The program's folders are cleared first, the way [InstallDelete] does in the setup, so this
+  # replaces the program instead of laying new files over old ones.
+  function Install-Portable([string]$Root, [string]$url, [string]$sha256, [long]$bytes, [string]$version) {
+    $upd = Join-Path $Root 'updates'
+    if (-not (Test-Path $upd)) { New-Item -ItemType Directory -Force -Path $upd | Out-Null }
+    $zip = Join-Path $upd ("Continuum-{0}-portable.zip" -f $version)
+    $keep = $false
+    if (Test-Path $zip) {
+      if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -eq $sha256) { $keep = $true }
+      else { Remove-Item $zip -Force -ErrorAction SilentlyContinue }
+    }
+    if (-not $keep) { Save-RemoteFile $url $zip $sha256 $bytes | Out-Null }
+    $stage = Join-Path $upd ("stage-{0}" -f $version)
+    if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $stage | Out-Null
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $stage)
+    $src = Join-Path $stage 'Continuum'
+    if (-not (Test-Path $src)) { throw 'the portable folder does not hold a Continuum folder inside' }
+    foreach ($name in @('shell', 'py', 'continuum_mcp', 'continuum_tokens', 'autodesk_mcp', 'voice', 'dwg', 'sculta', 'llama')) {
+      $old = Join-Path $Root $name
+      if (Test-Path $old) { Remove-Item $old -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    foreach ($item in @(Get-ChildItem -Path $src -Force)) {
+      if (@('data', 'workspace', 'models', 'updates') -contains $item.Name) { continue }
+      Copy-Item $item.FullName (Join-Path $Root $item.Name) -Recurse -Force
+    }
+    Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
+    return $zip
+  }
+
   # The app may be open while its own update arrives: whoever asked for the update is looking
   # at the window. Windows will not replace a file that is running, and asking Windows' own
   # Restart Manager to close the engine fails (it is a console program with no window), so
@@ -579,26 +671,66 @@ try {
   $script:sha = $sha
   $script:size = $size
   $script:closedApp = $wasOpen
+  if ($PortableOnly) {
+    Write-Note 'update: the portable folder was asked for by name, so the setup is not run'
+    $trouble = @('the setup was skipped on purpose')
+  } else {
   $p = Start-Process -FilePath $setup -PassThru -ArgumentList $setupArgs
   if (-not $p.WaitForExit($Timeout * 1000)) {
     Set-Failed "the installer did not finish within $Timeout seconds"
     Reopen-InstalledVersion
     throw "the installer did not finish within $Timeout seconds; see $setupLog"
   }
+  # Two things are asked of the setup, and they are different questions: did it finish, and is
+  # the folder it left the folder it packed. The second one is asked of the folder itself.
+  $trouble = @()
   if ($p.ExitCode -ne 0) {
     # Inno's own log names the file or step that stopped it; a few lines of it here are worth
     # more than an exit number nobody can act on.
     foreach ($line in @(Get-Content $setupLog -Tail 12 -ErrorAction SilentlyContinue)) { Write-Note "update: setup log: $line" }
-    Set-Failed "the installer exited with $($p.ExitCode)"
-    Reopen-InstalledVersion
-    throw "the installer exited with $($p.ExitCode); see $setupLog"
+    if ($p.ExitCode -eq 21) { Write-Note 'update: the setup finished and its own check says the folder is not what it packed' }
+    $trouble += "the installer exited with $($p.ExitCode)"
+  } else {
+    $check = Test-InstallManifest $AppDir
+    if ($check.Why) {
+      # An install made by a build that shipped no manifest cannot be checked this way. That is
+      # not a failure - it is an older folder - and the version check below still applies.
+      Write-Note "update: $($check.Why), so this folder cannot be checked against one"
+    } elseif (-not $check.Ok) {
+      $detail = if ($check.Names.Count -gt 0) { ': ' + ($check.Names -join ', ') } else { '' }
+      $trouble += "the installer left $($check.Bad) file(s) that do not match what it packed$detail"
+    }
+  }
+  }
+
+  # The setup could not do it on this machine. The same build travels as a folder, and that is
+  # the path that works where Inno cannot read its own data. One attempt, then the honest
+  # failure - never a folder that half exists and a stamp that says it does not.
+  if ($trouble.Count -gt 0 -and $zipUrl) {
+    Write-Note "update: $($trouble -join '; '); trying the portable folder instead"
+    try {
+      Install-Portable $AppDir $zipUrl $zipSha $zipSize $latestText | Out-Null
+      $check = Test-InstallManifest $AppDir
+      if ($check.Ok) {
+        Write-Note 'update: the portable folder replaced the setup on this machine'
+        $trouble = @()
+      } else {
+        $detail = if ($check.Names.Count -gt 0) { ': ' + ($check.Names -join ', ') } else { '' }
+        $trouble += "the portable folder left $($check.Bad) file(s) that do not match$detail"
+      }
+    } catch {
+      $trouble += "the portable folder failed too: $($_.Exception.Message)"
+    }
   }
 
   $now = Get-InstalledVersion $AppDir
-  if ($now -ne $latest) {
-    Set-Failed "the installer finished but version.txt says $now"
+  if ($trouble.Count -eq 0 -and $now -ne $latest) {
+    $trouble += "the folder says $now, not $latest"
+  }
+  if ($trouble.Count -gt 0) {
+    Set-Failed ($trouble -join '; ')
     Reopen-InstalledVersion
-    throw "the installer finished but version.txt says $now, not $latest; see $setupLog"
+    throw (($trouble -join '; ') + "; see $setupLog")
   }
   Remove-Item $setup -Force -ErrorAction SilentlyContinue
   Write-Note "update: applied $now"

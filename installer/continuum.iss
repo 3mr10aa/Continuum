@@ -167,7 +167,15 @@ Source: "..\CREDITS.md"; DestDir: "{app}"; Flags: ignoreversion
 ; updater both refuse to believe (see Get-InstalledVersion in update.ps1). Without this order a
 ; folder could claim the new version while holding half of it, and answer "up to date" for ever.
 Source: "..\package\version.txt"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\package\install-complete.txt"; DestDir: "{app}"; Flags: ignoreversion
+
+; What the payload IS, written by the build from the same folder it packs: one sha256 per file.
+; It travels twice. Into {app} so the updater and the launcher can check a folder whenever they
+; like; and dontcopy, so this setup can check what it wrote before it says the install finished.
+; The sentinel install-complete.txt is NOT in this section any more: a file the setup writes
+; before it knows whether the folder is whole would stamp a half install as finished, and both
+; the launcher and the updater believe that stamp. It is written in [Code], after the check.
+Source: "payload-manifest.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "payload-manifest.txt"; Flags: dontcopy
 
 [Dirs]
 Name: "{app}\data"
@@ -278,6 +286,104 @@ begin
     // and answering "skip" leaves a mix of two versions on the disk.
     Result := 'برنامج Continuum لسه شغّال، فالمشبّك مش قادر يستبدل ملفاته. اقفل التطبيق من الشريط ' +
               '(أو من مدير المهام: continuum-ui و python و llama-server)، وبعدين شغّل المشبّك تاني.';
+end;
+
+// What the setup wrote, against what the payload says it should have written.
+//
+// The reason this exists: on 20 December a setup left a folder holding half its files - the
+// person answered "Skip this file" to Inno's per-file question four times - and the shortcut
+// then pointed at a Continuum.vbs that was not there. Nothing checked, and nothing said so.
+// The payload's own manifest now decides: every file the build packed is hashed after the copy
+// phase, and one that is missing or different stops the install from being believed.
+//
+// 21 is the exit code, and it is deliberate: 0 is success, Inno's own 2/5 mean "cancelled",
+// and the updater treats anything that is not 0 as "the update did not apply". install-
+// complete.txt is written only when the check passes, so a folder this setup leaves behind is
+// never read as this version by the launcher or the updater - they both ask for that file.
+var
+  VerifyFailed: Boolean;
+  VerifyReport: String;
+  VerifyBad: Integer;
+
+function GetCustomSetupExitCode: Integer;
+begin
+  if VerifyFailed then
+    Result := 21
+  else
+    Result := 0;
+end;
+
+procedure VerifyPayload();
+var
+  lines: TArrayOfString;
+  i, shown: Integer;
+  rel, want, got, full: String;
+begin
+  VerifyFailed := False;
+  VerifyReport := '';
+  VerifyBad := 0;
+  shown := 0;
+  ExtractTemporaryFile('payload-manifest.txt');
+  if not LoadStringsFromFile(ExpandConstant('{tmp}\payload-manifest.txt'), lines) then
+  begin
+    VerifyFailed := True;
+    VerifyReport := 'قائمة ملفات النسخة مش موجودة جوه المشبّك، فمش ممكن نتأكد إن التسطيب كامل.';
+    exit;
+  end;
+  for i := 0 to GetArrayLength(lines) - 1 do
+  begin
+    if Length(lines[i]) < 67 then
+      continue;
+    want := Copy(lines[i], 1, 64);
+    rel := Copy(lines[i], 67, Length(lines[i]) - 65);
+    full := ExpandConstant('{app}\') + rel;
+    if not FileExists(full) then
+    begin
+      VerifyBad := VerifyBad + 1;
+      if shown < 8 then
+      begin
+        VerifyReport := VerifyReport + '  ' + rel + ' (مش موجود)' + #13#10;
+        shown := shown + 1;
+      end;
+      continue;
+    end;
+    got := GetSHA256OfFile(full);
+    if CompareText(got, want) <> 0 then
+    begin
+      VerifyBad := VerifyBad + 1;
+      if shown < 8 then
+      begin
+        VerifyReport := VerifyReport + '  ' + rel + ' (مختلف)' + #13#10;
+        shown := shown + 1;
+      end;
+    end;
+  end;
+  if VerifyBad > 0 then
+  begin
+    VerifyFailed := True;
+    VerifyReport := 'التسطيب ما اكتملش: ' + IntToStr(VerifyBad) + ' ملف مش زي ما المفروض يكون.' +
+                    #13#10#13#10 + VerifyReport;
+    if VerifyBad > 8 then
+      VerifyReport := VerifyReport + '  ...';
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+  begin
+    VerifyPayload();
+    if VerifyFailed then
+      // One message, one button, and the folder is left unstamped. The person is told what to
+      // do next in the same breath, and the update that arrives later repairs it by itself.
+      MsgBox(VerifyReport + #13#10 +
+             'النسخة اللي على الجهاز ناقصة، فمش هتتعامل كتسطيب ناجح. شغّل المشبّك تاني؛ ' +
+             'ولو حصل نفس الكلام، نزّل النسخة المحمولة (ملف ZIP) من صفحة الإصدار وفك ضغطها ' +
+             'في نفس المجلد.',
+             mbError, MB_OK)
+    else
+      SaveStringToFile(ExpandConstant('{app}\install-complete.txt'), '{#AppVersion}', False);
+  end;
 end;
 
 function WantsRelaunch(): Boolean;

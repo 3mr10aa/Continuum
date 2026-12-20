@@ -2730,6 +2730,32 @@ jobs:
           if (-not $out) { throw "llama-server.exe printed nothing (exit $code), so it did not really run" }
           "llama.cpp: $build llama-server ships in the payload, $($pinned.Count) files, $total bytes, and runs" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
+      - name: What the payload is, one hash per file, for the setup to check itself against
+        # On 20 December a setup left a folder holding half its files - the person answered
+        # "Skip this file" four times to Inno's per-file question - and the shortcut pointed at
+        # a Continuum.vbs that was not there. Nothing in the setup checked, so nothing said so.
+        # This is the list the setup checks: the same folder it packs, hashed file by file, with
+        # the paths exactly as they land in {app}.
+        #
+        # install-complete.txt is the one file left out: it is no longer installed from the
+        # payload at all - the setup writes it itself, after this list says the folder is whole -
+        # so listing it here would make every correct install fail its own check.
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = (Resolve-Path 'package').Path
+          $lines = New-Object System.Collections.Generic.List[string]
+          foreach ($f in @(Get-ChildItem $root -Recurse -File -Force | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })) {
+            $rel = $f.FullName.Substring($root.Length + 1)
+            if ($rel -eq 'install-complete.txt') { continue }
+            $h = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
+            $lines.Add("$h  $rel")
+          }
+          $lines | Set-Content -Path 'installer/payload-manifest.txt' -Encoding utf8NoBOM
+          $bytes = (@(Get-ChildItem $root -Recurse -File -Force) | Measure-Object -Property Length -Sum).Sum
+          Write-Host ("payload manifest: {0} file(s), {1} bytes, {2}" -f $lines.Count, $bytes, (Resolve-Path 'installer/payload-manifest.txt').Path)
+          if ($lines.Count -lt 100) { throw "the payload manifest has $($lines.Count) entries; that is not the payload" }
+          "payload manifest: $($lines.Count) file(s), $bytes bytes" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
       - name: Build the installer
         run: |
           & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' "/DAppVersion=$env:CONTINUUM_VERSION" 'installer/continuum.iss'
@@ -2817,6 +2843,74 @@ jobs:
           if ($installed -ne $env:CONTINUUM_VERSION) { throw "the installed version is $installed, the build is $($env:CONTINUUM_VERSION)" }
           if ($info.FileVersion -ne $env:CONTINUUM_VERSION) { throw "the installed shell says $($info.FileVersion), the build is $($env:CONTINUUM_VERSION)" }
           if ($entry.DisplayVersion -ne $env:CONTINUUM_VERSION) { throw "Programs and Features says $($entry.DisplayVersion), the build is $($env:CONTINUUM_VERSION)" }
+
+      - name: The portable folder - the same install, zipped, for a machine the setup cannot reach
+        # On 20 December the setup would not finish on his machine: Inno could not read its own
+        # data and asked about one file at a time. The same build, unzipped by Explorer, ran.
+        # So the folder a clean install produces now travels as a zip as well, with a hash per
+        # file, and the updater falls back to it when a setup cannot finish.
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
+          $upd = Join-Path $dir 'updates'
+          if (Test-Path $upd) { Remove-Item $upd -Recurse -Force }
+          Get-ChildItem -Path $dir -Recurse -File -Filter '*.log' | Remove-Item -Force -ErrorAction SilentlyContinue
+          $files = @(Get-ChildItem -Path $dir -Recurse -File -Force | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })
+          $bytes = ($files | Measure-Object -Property Length -Sum).Sum
+          $lines = foreach ($f in $files) {
+            $rel = $f.FullName.Substring($dir.Length + 1)
+            "{0}  {1}" -f (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower(), $rel
+          }
+          $lines | Set-Content -Path (Join-Path $dir 'SHA256SUMS.txt') -Encoding utf8NoBOM
+          $zip = "out/Continuum-$env:CONTINUUM_VERSION-portable.zip"
+          if (Test-Path $zip) { Remove-Item $zip -Force }
+          [System.IO.Compression.ZipFile]::CreateFromDirectory($dir, (Resolve-Path 'out').Path + "\Continuum-$env:CONTINUUM_VERSION-portable.zip", [System.IO.Compression.CompressionLevel]::Optimal, $true)
+          $zi = Get-Item $zip
+          $zsha = (Get-FileHash $zi.FullName -Algorithm SHA256).Hash.ToLower()
+          Write-Host ("portable: {0} {1} bytes sha256 {2} from {3} file(s), {4} bytes" -f $zi.Name, $zi.Length, $zsha, $files.Count, $bytes)
+          if ($files.Count -lt 1000) { throw "the portable folder holds $($files.Count) files; that is not the app" }
+          "PORTABLE_ZIP=$zip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "PORTABLE_SHA=$zsha" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "PORTABLE_SIZE=$($zi.Length)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "portable: $($zi.Name) $($zi.Length) bytes sha256 $zsha, $($files.Count) file(s)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: A setup that finds a file it did not write says so once, and exits 21
+        # The check has to be proved by making it fail, not by reading it. A file this build
+        # ships and a second install leaves alone - the speech model, installed
+        # onlyifdoesntexist - is changed by one byte, and the setup is run again over the same
+        # folder: it must finish its copy phase, find the folder is not what it packed, write
+        # no sentinel, and exit 21.
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = (Resolve-Path "out/Continuum-Setup-$env:CONTINUUM_VERSION.exe").Path
+          $dir = Join-Path $env:RUNNER_TEMP 'tamper'
+          if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
+          $log = Join-Path $env:RUNNER_TEMP 'tamper-1.log'
+          $p = Start-Process -FilePath $exe -PassThru -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$dir","/LOG=$log")
+          if (-not $p.WaitForExit(900000)) { throw 'the first install into the tamper folder did not finish' }
+          if ($p.ExitCode -ne 0) {
+            foreach ($line in @(Get-Content $log -Tail 30 -ErrorAction SilentlyContinue)) { Write-Host $line }
+            throw "a clean install into $dir exited $($p.ExitCode)"
+          }
+          if (-not (Test-Path (Join-Path $dir 'install-complete.txt'))) { throw 'a clean install wrote no sentinel' }
+          Write-Host 'tamper: a clean install into a fresh folder is stamped finished'
+
+          $model = Join-Path $dir ("models\" + $env:VOICE_MODEL_FILE)
+          if (-not (Test-Path $model)) { throw "the model $env:VOICE_MODEL_FILE is not in the installed folder" }
+          Add-Content -Path $model -Value 'x' -NoNewline
+          Write-Host ("tamper: {0} now hashes to {1}, and the manifest names another" -f $env:VOICE_MODEL_FILE, (Get-FileHash $model -Algorithm SHA256).Hash.ToLower())
+
+          $log2 = Join-Path $env:RUNNER_TEMP 'tamper-2.log'
+          $p2 = Start-Process -FilePath $exe -PassThru -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$dir","/LOG=$log2")
+          if (-not $p2.WaitForExit(900000)) { throw 'the second install into the tamper folder did not finish' }
+          Write-Host "tamper: the second install exited $($p2.ExitCode)"
+          if ($p2.ExitCode -ne 21) {
+            foreach ($line in @(Get-Content $log2 -Tail 30 -ErrorAction SilentlyContinue)) { Write-Host $line }
+            throw "the setup exited $($p2.ExitCode) over a folder that does not match what it packed; 21 is the code that says it checked"
+          }
+          if (Test-Path (Join-Path $dir 'install-complete.txt')) { throw 'the setup stamped an install it knew was not what it packed' }
+          Write-Host 'tamper: exit 21, and no sentinel - the folder is not claimed as this version'
+          "tamper: exit 21 and no sentinel - the setup refuses to stamp a folder that is not what it packed" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: Launch it the way the shortcut does, and wait for its window
         run: |
@@ -3559,6 +3653,12 @@ jobs:
                 url    = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$($env:CONTINUUM_VERSION)/$($setup.Name)"
                 sha256 = $sha
                 size   = $setup.Length
+                # The same install as a folder, for the machine the setup cannot finish on.
+                # Optional by design: an older updater ignores it, and a feed without it is a
+                # feed this updater falls back from silently.
+                zip_url    = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$($env:CONTINUUM_VERSION)/Continuum-$($env:CONTINUUM_VERSION)-portable.zip"
+                zip_sha256 = $env:PORTABLE_SHA
+                zip_size   = [long]$env:PORTABLE_SIZE
               }
             }
           }
@@ -3601,7 +3701,7 @@ jobs:
           # Two explicit forms rather than splatting an empty array into a native command: gh is
           # not a cmdlet, and a night that has already lost time to one-line assumptions does not
           # need another.
-          $assets = @("out/Continuum-Setup-$env:CONTINUUM_VERSION.exe", 'out/latest.json', 'out/latest.json.sig')
+          $assets = @("out/Continuum-Setup-$env:CONTINUUM_VERSION.exe", "out/Continuum-$env:CONTINUUM_VERSION-portable.zip", 'out/latest.json', 'out/latest.json.sig')
           # Always a prerelease. There is no path from this workflow to a stable release that
           # skips the proof and skips the word: the promote step below is the only door, and it
           # is shut unless it was asked for by name.
@@ -3871,6 +3971,52 @@ jobs:
           # this step asked for - and the last of them must not become the step's own exit code.
           # Every assertion has already passed or thrown.
           exit 0
+
+      - name: The portable folder repairs a folder the setup would have to ask about
+        # Only in a run that published: the feed must name a zip that exists on the release.
+        # A previous-version install is made in a temp folder, one file is deleted from it, and
+        # the updater is asked for the portable path by name. It has to download the zip, check
+        # it against the signed feed, put the program's files back, and find the folder matches
+        # the manifest - without running the setup at all.
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
+        env:
+          PROOF_FEED: ${{ inputs.feed }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $rels = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases?per_page=30"
+          $current = [version]$env:CONTINUUM_VERSION
+          $previous = $rels | Where-Object { -not $_.draft -and -not $_.prerelease -and $_.tag_name -match '^v\d+\.\d+\.\d+$' -and [version]$_.tag_name.Substring(1) -lt $current } |
+            Sort-Object { [version]$_.tag_name.Substring(1) } -Descending | Select-Object -First 1
+          if (-not $previous) { Write-Host 'no earlier release, so there is nothing to repair from'; exit 0 }
+          $asset = $previous.assets | Where-Object { $_.name -like 'Continuum-Setup-*.exe' } | Select-Object -First 1
+          $dir = Join-Path $env:RUNNER_TEMP 'portable-repair'
+          if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
+          $prevSetup = Join-Path $env:RUNNER_TEMP $asset.name
+          curl.exe -sSL -o $prevSetup $asset.browser_download_url
+          if ($LASTEXITCODE -ne 0) { throw 'downloading the previous installer failed' }
+          $p = Start-Process -FilePath $prevSetup -PassThru -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$dir")
+          if (-not $p.WaitForExit(900000)) { throw 'installing the previous release into the temp folder did not finish' }
+          if ($p.ExitCode -ne 0) { throw "the previous release installed into $dir with exit $($p.ExitCode)" }
+          $before = (Get-Content (Join-Path $dir 'version.txt') -Raw).Trim()
+          Write-Host "portable repair: $dir holds $before"
+          Remove-Item (Join-Path $dir 'shell\continuum-ui.exe') -Force
+          Write-Host 'portable repair: shell\continuum-ui.exe is gone'
+
+          $feedArgs = @()
+          if (-not $env:PROOF_FEED -and $env:PROOF_FEED_DEFAULT) { $env:PROOF_FEED = $env:PROOF_FEED_DEFAULT }
+          if ($env:PROOF_FEED) { $feedArgs = @('-Feed', $env:PROOF_FEED) }
+          $argv = @('-NoProfile','-ExecutionPolicy','Bypass','-File',(Resolve-Path 'package/update.ps1').Path,'-AppDir',$dir,'-Apply','-Force','-PortableOnly','-Timeout','900') + $feedArgs
+          $out = & powershell @argv 2>&1
+          $code = $LASTEXITCODE
+          $out | ForEach-Object { Write-Host $_ }
+          if ($code -ne 10) { throw "the portable repair exited $code, expected 10" }
+          $after = (Get-Content (Join-Path $dir 'version.txt') -Raw).Trim()
+          if ($after -ne $env:CONTINUUM_VERSION) { throw "after the repair the folder says $after, not $($env:CONTINUUM_VERSION)" }
+          if (-not (Test-Path (Join-Path $dir 'shell\continuum-ui.exe'))) { throw 'the repair finished but shell\continuum-ui.exe is still gone' }
+          if (-not (Test-Path (Join-Path $dir 'install-complete.txt'))) { throw 'the repair finished but wrote no sentinel' }
+          Write-Host "portable repair: $dir now holds $after, the file is back, and the sentinel is there"
+          "portable repair: a deleted file put back from the zip, folder now $after, exit 10" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: Prove the update path - install the previous release, let it update itself
         if: ${{ github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.prove_update) }}
@@ -6104,6 +6250,7 @@ jobs:
           path: |
             out/keys-*.png
             out/Continuum-Setup-*.exe
+            out/Continuum-*-portable.zip
             out/latest.json
             out/latest.json.sig
             out/settings-*.png
