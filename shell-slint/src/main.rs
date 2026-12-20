@@ -7204,57 +7204,123 @@ fn gate_counters(c: &core::Core) {
 /// plan draws, with a margin so the drawing is not edge to edge, and nothing about the model
 /// changes: this decides how much of the page the drawing fills, not what the drawing is.
 fn fit_plan_to_plan(c: &mut core::Core) {
-    let (mut x0, mut y0, mut x1, mut y1) = (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
-    let mut xs: Vec<f32> = Vec::new();
-    let mut ys: Vec<f32> = Vec::new();
+    if c.plan.is_empty() {
+        return;
+    }
+    // Boxes and sizes, one per shape: the unit the clustering works in is a shape, not a vertex,
+    // because a drawing has a handful of shapes and a percentile over a handful of numbers is
+    // just the largest number wearing a statistic's clothes.
+    // A room's outline and the slab are derived shapes: they are drawn, but they span whatever
+    // the level spans, so one of them sitting in the list bridges every cluster on the page and
+    // the far element is never separated. The clusters are built from elements - walls, columns,
+    // openings, beams, stairs, foundations - and the derived outlines are left out of the fit.
+    let mut boxes: Vec<([f32; 2], [f32; 2], f32, String)> = Vec::with_capacity(c.plan.len());
+    let mut derived = 0usize;
     for shape in &c.plan {
+        if matches!(shape.kind, core::geom::PlanKind::Room | core::geom::PlanKind::Slab) {
+            derived += 1;
+            continue;
+        }
+        let (mut x0, mut y0, mut x1, mut y1) = (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
         for p in &shape.points {
             x0 = x0.min(p[0]);
             y0 = y0.min(p[1]);
             x1 = x1.max(p[0]);
             y1 = y1.max(p[1]);
-            xs.push(p[0]);
-            ys.push(p[1]);
         }
+        if !(x0.is_finite() && x1.is_finite()) {
+            continue;
+        }
+        let size = (x1 - x0).max(y1 - y0);
+        boxes.push(([x0, y0], [x1, y1], size, shape.id.clone()));
     }
-    if !(x0.is_finite() && y0.is_finite() && x1.is_finite() && y1.is_finite()) || xs.is_empty() {
+    if boxes.is_empty() {
+        // Nothing but derived outlines: there is no element to fit to, so the page keeps the
+        // box it already has rather than inventing a smaller one.
         return;
     }
-    // The raw box is what the drawing claims; the robust box is where 98% of its vertices are on
-    // each axis. One element far from the rest - a wall 200 m out on a room drawn in metres -
-    // owns two corners of the raw box and nothing else, and fitting to it turned the room into a
-    // hairline. The robust box is the extent the person is drawing in; the raw one is printed
-    // beside it and a warning is named when they disagree by more than twice, so a stray element
-    // is reported rather than silently ignored.
-    let (rx0, rx1) = robust_range(&mut xs);
-    let (ry0, ry1) = robust_range(&mut ys);
-    let raw_w = (x1 - x0).max(1.0);
-    let raw_h = (y1 - y0).max(1.0);
-    let w = (rx1 - rx0).max(1.0);
-    let h = (ry1 - ry0).max(1.0);
-    c.plan_center = [(rx0 + rx1) / 2.0, (ry0 + ry1) / 2.0];
+    let _ = derived;
+    let mut sizes: Vec<f32> = boxes.iter().map(|b| b.2).collect();
+    sizes.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let median = sizes[sizes.len() / 2].max(1.0);
+    let reach = median * 10.0;
+    // A shape joins a cluster when its box is within `reach` of another shape's box in that
+    // cluster: ten times the median shape is a street's width on a plan, not a building's.
+    let n = boxes.len();
+    let mut parent: Vec<usize> = (0..n).collect();
+    fn find(parent: &mut Vec<usize>, i: usize) -> usize {
+        let mut r = i;
+        while parent[r] != r {
+            r = parent[r];
+        }
+        let mut c = i;
+        while parent[c] != r {
+            let next = parent[c];
+            parent[c] = r;
+            c = next;
+        }
+        r
+    }
+    for i in 0..n {
+        for j in (i + 1)..n {
+            let (a0, a1) = (boxes[i].0, boxes[i].1);
+            let (b0, b1) = (boxes[j].0, boxes[j].1);
+            let dx = (b0[0] - a1[0]).max(a0[0] - b1[0]).max(0.0);
+            let dy = (b0[1] - a1[1]).max(a0[1] - b1[1]).max(0.0);
+            if (dx * dx + dy * dy).sqrt() <= reach {
+                let (ri, rj) = (find(&mut parent, i), find(&mut parent, j));
+                if ri != rj {
+                    parent[ri] = rj;
+                }
+            }
+        }
+    }
+    let mut counts: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    for i in 0..n {
+        let r = find(&mut parent, i);
+        *counts.entry(r).or_insert(0) += 1;
+    }
+    let biggest = counts.iter().max_by_key(|(_, c)| **c).map(|(r, _)| *r).unwrap_or(0);
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+    let mut left_out: Vec<String> = Vec::new();
+    for i in 0..n {
+        if find(&mut parent, i) == biggest {
+            x0 = x0.min(boxes[i].0[0]);
+            y0 = y0.min(boxes[i].0[1]);
+            x1 = x1.max(boxes[i].1[0]);
+            y1 = y1.max(boxes[i].1[1]);
+        }
+    }
+    if !(x0.is_finite() && x1.is_finite()) {
+        return;
+    }
+    for i in 0..n {
+        if find(&mut parent, i) == biggest {
+            continue;
+        }
+        // Named, with how far it sits from the drawing that was fitted: nothing is dropped
+        // silently, and a person reading the log can see what the page decided not to frame.
+        let dx = (boxes[i].0[0] - x1).max(x0 - boxes[i].1[0]).max(0.0);
+        let dy = (boxes[i].0[1] - y1).max(y0 - boxes[i].1[1]).max(0.0);
+        left_out.push(format!("{}@{:.0}", boxes[i].3, (dx * dx + dy * dy).sqrt()));
+    }
+    let w = (x1 - x0).max(1.0);
+    let h = (y1 - y0).max(1.0);
+    c.plan_center = [(x0 + x1) / 2.0, (y0 + y1) / 2.0];
     // 1.12: a little air on every side, so a wall that is the whole drawing does not touch the
     // page's own border and read as clipped.
     c.plan_span = w.max(h) * 1.12;
-    let ratio = (raw_w.max(raw_h) / c.plan_span).max(c.plan_span / raw_w.max(raw_h));
-    if ratio > 2.0 {
+    if !left_out.is_empty() {
         eprintln!(
-            "plan_extent_warning: the raw box is {:.1}x{:.1} and the robust box is {:.1}x{:.1} ({:.1}x apart); the drawing is fitted to the robust one, and the elements outside it are not dropped",
-            raw_w, raw_h, w, h, ratio
+            "plan_fit_excluded: {} shape(s) outside the fitted cluster of {}: {}",
+            left_out.len(), biggest_count(&counts, biggest), left_out.join(" ")
         );
     }
 }
 
-/// The range that holds 98% of the values: the 1st percentile to the 99th, on a sorted copy.
-fn robust_range(values: &mut Vec<f32>) -> (f32, f32) {
-    values.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    let n = values.len();
-    if n == 0 {
-        return (0.0, 0.0);
-    }
-    let lo = values[((n as f32 * 0.01).floor() as usize).min(n - 1)];
-    let hi = values[(((n as f32 * 0.99).ceil()) as usize).min(n - 1)];
-    (lo, hi)
+/// How many shapes the fitted cluster holds, for the excluded-shapes line.
+fn biggest_count(counts: &std::collections::HashMap<usize, usize>, root: usize) -> usize {
+    *counts.get(&root).unwrap_or(&0)
 }
 
 /// A load that did not land leaves nothing of the page's own sample behind.
