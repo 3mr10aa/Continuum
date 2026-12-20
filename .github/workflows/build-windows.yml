@@ -236,9 +236,6 @@ on:
   push:
     branches: ['ci/installer-updater']
 
-permissions:
-  contents: write
-
 env:
   CARGO_TERM_COLOR: always
   LIBCLANG_PATH: C:\Program Files\LLVM\bin
