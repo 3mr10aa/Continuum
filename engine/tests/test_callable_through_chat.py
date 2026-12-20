@@ -310,18 +310,25 @@ class FormattingContractTests(unittest.TestCase):
             with urllib.request.urlopen(request, timeout=20) as response:
                 response.read()
             sent = fake.seen[-1]["messages"]
-        self.assertTrue(sent[0]["content"].startswith("CONTINUUM:"), "ours is not first")
-        self.assertIn(FORMATTING_CONTRACT, sent[0]["content"])
-        # ed55ea3 "Terms: one list in one place, sent to every model" put the vocabulary
-        # note in as a second system message of ours, between the contract and the
-        # caller's own. What this test is for is the caller's message surviving intact,
-        # not the index it lands on, so it asks that question directly.
-        self.assertIn(theirs, sent, "the caller's own system message was changed or dropped")
-        theirs_at = sent.index(theirs)
-        self.assertTrue(all(m.get("role") == "system" for m in sent[:theirs_at]),
-                        "our own system messages come first, then theirs")
-        self.assertEqual(sum(1 for m in sent if m.get("role") == "system" and m is not theirs
-                             and m.get("content") != theirs.get("content")), theirs_at)
+        systems = [m for m in sent if m.get("role") == "system"]
+        # One system message, not two, and that is deliberate: llama-server answers 500 before a
+        # single token on the 4B when a second system message arrives, measured on this box
+        # (617dc6c6, cdc3e308). Folding every system block into the first message is what makes
+        # the 4B answer at all, so this test asks what must survive the fold - the words - not
+        # how many messages they arrived in.
+        self.assertEqual(len(systems), 1,
+                         "the system blocks are folded into one message; a second one 500s the 4B")
+        folded = systems[0]["content"]
+        self.assertTrue(folded.startswith("CONTINUUM:"), "ours is not first")
+        self.assertIn(FORMATTING_CONTRACT, folded, "our own contract was dropped in the fold")
+        # Verbatim, not paraphrased: the exact sentence the caller wrote is inside the fold, and
+        # if anything ever rewrites it this fails.
+        self.assertIn("You are a Revit assistant.", folded,
+                      "the caller's own system message was changed or dropped")
+        self.assertEqual(theirs["content"], "You are a Revit assistant.")
+        # The conversation itself is untouched: the caller's user turn is still its own message.
+        self.assertEqual([m.get("role") for m in sent[1:]], ["user"], sent[1:])
+        self.assertEqual(sent[1].get("content"), "hi")
 
 
 class RealStreamingTests(unittest.TestCase):
