@@ -166,6 +166,10 @@ def main() -> int:
     if view == "clock":
         env["PROTO_CORE_TAB"] = "clock"
     env["PROTO_OPAQUE"] = "1"
+    # The page prints its own counters, from the same fields its header is drawn from, on one
+    # line: gate counters: walls=N columns=N beams=N openings=N points=N. Off in the app a person
+    # installs; the gate asks for it here so a frame and a count can be held to each other.
+    env["PROTO_GATE_COUNTERS"] = "1"
     if drawing:
         # PROTO_CORE_PATH calls core_open(), the function the Open button ends in: the same
         # load path, past the dialog itself. The details layer is on because the journal and
