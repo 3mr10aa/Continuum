@@ -3470,7 +3470,7 @@ jobs:
           $all = @(Get-Content $log -ErrorAction Stop)
           $fps = @($all | ForEach-Object { try { $_ | ConvertFrom-Json } catch { $null } } | Where-Object { $_ -and $_.kind -eq 'fps' })
           Write-Host ("event log: {0} line(s), {1} byte(s), {2} frame-counter line(s)" -f $all.Count, (Get-Item $log).Length, $fps.Count)
-          if ($fps.Count -eq 0) { throw "the frame counter wrote no line into $log: it is in the binary and did not run" }
+          if ($fps.Count -eq 0) { throw "the frame counter wrote no line into the app's event log. It is in the binary and did not run" }
           foreach ($line in ($fps | Select-Object -Last 10)) {
             Write-Host ("fps: " + ($line | ConvertTo-Json -Compress))
           }
