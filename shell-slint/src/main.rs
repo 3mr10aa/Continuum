@@ -826,6 +826,9 @@ slint::slint! {
         // person's photograph should feel like theirs and not like a button that replaces it.
         in-out property <bool> avatar-open: false;
         callback avatar_tap();
+        // A press on the head's menu button, for the log: a frame cannot tell a press that
+        // opened the four from a default that had them open already.
+        callback head_pressed();
         // What the meter draws. The capture thread reports a peak from 0 to 1 and a speaking
         // voice sits near a tenth of that, so the raw number moved the bars by a pixel or two
         // and the meter looked dead. Five times, clamped, and each bar has its own span below.
@@ -1512,7 +1515,7 @@ slint::slint! {
         in-out property <bool> chat-follow: true;
         // The head's own menu, beside the pill's and the log's: one flag per popover, so a
         // press that opens one closes the others and nothing is left open behind a screen.
-        in-out property <bool> head-menu: true;
+        in-out property <bool> head-menu: false;
         // The wheel and the drag, as they arrive, for the log: a silent handler and a handler
         // that never ran look identical from a frame.
         callback scrolled(length);
@@ -2129,15 +2132,10 @@ slint::slint! {
             x: 0; y: 0; width: parent.width; height: parent.height;
             dropped(event) => { root.drop-files(event.data); return event.proposed-action; }
         }
-
-        // ---- the log strip: three graduated rules, and the last three engine rows under them ----
-        // A new surface, not a moved one. The chat had log text only inside the transcript - the
-        // grey model line under a bubble and the orange line a refusal prints - and neither is a
-        // strip. This is one: three rules of decreasing length at the top of the conversation, on
-        // the left and running left-to-right against the app's Arabic layout, the way the
-        // applications he compares this to lay out a status strip. One press opens the last three
-        // engine rows under it, a second press closes it, and a press anywhere else closes it.
-        // No scrim, no second window, and the transcript is untouched.
+        // The head is declared after the drop target on purpose: in this tree z-order is
+        // declaration order, and the full-window DropArea above was eating every press in
+        // the header - the pill and the menu button both looked dead. Measured: a click on
+        // either changed nothing until this block moved here.
         // ---- the head: every control on the window's left, in one line ----
         // Amr's instruction on 2026-12-20, after three versions: "كل دول انقلهم ف الناحيه الشمال
         // و نظم امهم" - the face, the menu button, the model pill and the four commands all on
@@ -2159,7 +2157,7 @@ slint::slint! {
                         x: d.x; y: d.y; width: 2px; height: 2px; border-radius: 1px;
                         background: root.light ? ink-muted : root.dim;
                     }
-                    head-btn := TouchArea { clicked => { root.head-menu = !root.head-menu; } }
+                    head-btn := TouchArea { clicked => { root.head_pressed(); root.head-menu = !root.head-menu; } }
                 }
                 // The model pill, moved here from the column's far edge: it says what answers,
                 // and it belongs with the rest of the header rather than over the conversation.
@@ -2193,7 +2191,7 @@ slint::slint! {
                     vertical-alignment: center; height: 26px;
                     text: root.lang == "en" ? "Chat log" : "سجل الشات";
                     color: head0.has-hover ? ink : dim; font-size: 11.5px;
-                    head0 := TouchArea { clicked => { root.chat-log-open = true; root.logs_load(); } }
+                    head0 := TouchArea { clicked => { root.conv-open = true; } }
                 }
                 if root.head-menu : Text {
                     vertical-alignment: center; height: 26px;
@@ -2205,9 +2203,7 @@ slint::slint! {
                     vertical-alignment: center; height: 26px;
                     text: root.lang == "en" ? "Engine" : "المحرك";
                     color: head2.has-hover ? ink : dim; font-size: 11.5px;
-                    head2 := TouchArea {
-                        clicked => { root.screen = 7; root.settings_load(); root.local_load(); root.terms_add(""); root.engine_refresh(); }
-                    }
+                    head2 := TouchArea { clicked => { root.chat-log-open = true; root.logs_load(); } }
                 }
                 if root.head-menu : Text {
                     vertical-alignment: center; height: 26px;
@@ -2219,6 +2215,15 @@ slint::slint! {
                 }
             }
         }
+
+        // ---- the log strip: three graduated rules, and the last three engine rows under them ----
+        // A new surface, not a moved one. The chat had log text only inside the transcript - the
+        // grey model line under a bubble and the orange line a refusal prints - and neither is a
+        // strip. This is one: three rules of decreasing length at the top of the conversation, on
+        // the left and running left-to-right against the app's Arabic layout, the way the
+        // applications he compares this to lay out a status strip. One press opens the last three
+        // engine rows under it, a second press closes it, and a press anywhere else closes it.
+        // No scrim, no second window, and the transcript is untouched.
         if root.chat-log-open && root.screen == 0 : Rectangle {
             x: 0; y: 0; width: parent.width; height: parent.height;
             background: transparent;
@@ -9482,7 +9487,10 @@ fn main() -> Result<(), slint::PlatformError> {
             let waiting_in = waiting.clone();
             let beat_in = beat.clone();
             let ui_in = ui_weak.clone();
-            ui.on_avatar_tap(move || {
+            ui.on_head_pressed(move || {
+            eprintln!("head: menu pressed");
+        });
+        ui.on_avatar_tap(move || {
                 // A second press inside 300 ms is a double press, and a double press is the
                 // chooser. One press opens the picture. The timer is the whole state machine:
                 // no dialog, no second window, and a press that always does something.
