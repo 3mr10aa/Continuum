@@ -409,12 +409,12 @@ def fallback_chain(app, body: dict, already: set, failed_provider: str = "") -> 
                      "auto": True, "keyless": True, "tier": "local",
                      "why": "the machine's own model, which needs nothing from outside",
                      "why_code": "local_fallback", "why_args": {}}
-            # Where it sits is one switch, not a policy buried in this function: Amr's rule is
-            # that everything stays free unless he says otherwise, and whether his own provider
-            # should be spent before the machine's model is his decision and is still open. Until
-            # he answers, local goes first and no credit is spent on a message the machine could
-            # have answered; flipping `rollover_local_first` puts the providers first in one line.
-            if getattr(settings, "rollover_local_first", True):
+            # Where it sits is one switch, not a policy buried in this function. Amr decided it
+            # on 20 Dec: a stored key answers first, the keyless route next, the machine's model
+            # last - his local 1.7B gives weak answers and he wants a good experience rather than
+            # a free one. With no key at all the local model is chosen directly instead, further
+            # down this route, so nothing here waits on a provider that has nothing to spend.
+            if getattr(settings, "rollover_local_first", False):
                 out.insert(0, entry)
             else:
                 out.append(entry)
@@ -1791,11 +1791,20 @@ class ApiServer:
                 # request, and the drawing wins - said out loud in the log, never silently.
                 has_drawing = any(str(a.get("kind") or "") == "drawing"
                                   for a in (body.get("attachments") or []) if isinstance(a, dict))
+                # Read the request before anything else claims it: "ارسم موديل من plan.dxf" is a
+                # drawing operation, and the picture branch below would take the word "ارسم" for
+                # a request for an image. The plan is reused further down, after the attachments
+                # are on disk and their path is known.
+                try:
+                    from .agent.intent import detect as _intent_detect_early
+                    _early_plan = _intent_detect_early(message_text)
+                except Exception:  # noqa: BLE001 - an intent layer that cannot load changes nothing
+                    _early_plan = None
                 if has_drawing and image_chain.wants_image(message_text):
                     app.run_log.append({"event": "drawing_over_image",
                                         "said": "the message carries a drawing and a word that would "
                                                 "otherwise ask for a picture; the drawing is read"})
-                if image_chain.wants_image(message_text, drawing_attached=has_drawing):
+                if _early_plan is None and image_chain.wants_image(message_text, drawing_attached=has_drawing):
                     # A sentence that asks for a picture is not sent to a text model:
                     # the engine says what it understood and the shell runs the image
                     # chain, so the answer is one bubble with a picture in it.
@@ -1837,7 +1846,7 @@ class ApiServer:
                     # chain's order reads: false means his own provider answers first and the
                     # machine's model is what is left when it cannot, so the local model is not
                     # chosen here at all - it stays at the end of the roll.
-                    if (getattr(settings, "rollover_local_first", True)
+                    if (getattr(settings, "rollover_local_first", False)
                             and local is not None and local.artifacts_ready() and not picture):
                         model = {"provider": LOCAL_PROVIDER_ID, "model": local.model_id,
                                  "keyless": True, "why": "the local model on this machine"}
@@ -2053,6 +2062,45 @@ class ApiServer:
                     # Silent absence cost a shell its per-chat automation and history without a word.
                     emit("notice", {"session_id_missing": True,
                                     "effect": "no per-chat automation and no history for this turn"})
+                # What the message asks for, read from the words before a model is asked to
+                # read them. A 1.7B answers "ارسم موديل من الرسمة" with a paragraph about
+                # drawing; the four requests it answers worst are decided here instead, and
+                # anything this does not recognise falls through to the model untouched.
+                try:
+                    from .agent.intent import confirms as _intent_confirms
+                    from .agent.intent import detect as _intent_detect
+                    from .agent.intent import run as _intent_run
+                except Exception:  # noqa: BLE001 - an intent layer that cannot load is not an outage
+                    _intent_confirms = None
+                if _intent_confirms is not None:
+                    _said = str(body.get("message") or "")
+                    _pending = getattr(app, "intent_pending", None) or {}
+                    _plan = None
+                    if _intent_confirms(_said) and session_id in _pending:
+                        _plan = dict(_pending.pop(session_id), confirmed=True)
+                        app.intent_pending = _pending
+                    else:
+                        _attachment_path = ""
+                        for _m in messages:
+                            _c = _m.get("content")
+                            if isinstance(_c, list):
+                                for _part in _c:
+                                    _t = str(_part.get("text") or "")
+                                    if "saved at " in _t:
+                                        _attachment_path = _t.split("saved at ")[1].split(" and read")[0]
+                        _plan = _intent_detect(_said, attachment_path=_attachment_path) or _early_plan
+                    if _plan is not None:
+                        if not _plan.get("confirmed") and _plan.get("writes"):
+                            app.intent_pending = {**_pending, session_id: _plan}
+                        _outcome = _intent_run(app, _plan, session_id=session_id)
+                        if _outcome.get("handled"):
+                            app.run_log.append({"event": "intent", "intent": _plan["intent"],
+                                                "tool": _plan["tool"], "asked": bool(_outcome.get("asked")),
+                                                "ok": bool((_outcome.get("result") or {}).get("ok"))})
+                            emit("done", {"text": _outcome["said"], "session_id": session_id,
+                                          "model": None, "asked": bool(_outcome.get("asked")),
+                                          "intent": _plan["intent"], "tool": _plan["tool"]})
+                            return
                 if asked is not None and not asked.understood:
                     emit("question", {"text": asked.question, "scopes": ["project", "chat"],
                                       "chat_id": body.get("session_id"), "phrase": asked.phrase})

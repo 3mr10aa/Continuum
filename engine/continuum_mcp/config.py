@@ -41,10 +41,12 @@ class Settings(BaseSettings):
     rollover_seconds: float = Field(default=60.0, gt=0, le=600)
     # Which one the roll reaches first. True means the machine's own model is tried before any
     # provider, so a message costs nothing until the machine cannot answer it; False puts the
-    # providers first and the local model last. It is one switch on purpose: which one goes first
-    # is Amr's decision and it is not answered yet, so this is the one line that changes when he
-    # answers. His standing rule is that everything stays free unless he says otherwise.
-    rollover_local_first: bool = True
+    # providers first and the local model last. Decided by Amr on 20 Dec, through his own words
+    # ("شوف أي أذكى حل وطبقه لكل القرارات"): a stored key answers first, then the keyless route,
+    # then the machine's model - because a 1.7B local answer is weak and he wants a good
+    # experience, not a cheap one. With no key at all the local model is chosen directly, without
+    # asking. Flipping this back puts the local model first in one line.
+    rollover_local_first: bool = False
     # The local model: the app answers with no key at all on the machine it runs on.
     # `local_autostart` fetches the pinned weights in the background at start-up and starts
     # nothing, so no RAM is held until a question is actually asked; `local_idle_seconds`

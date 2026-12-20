@@ -149,21 +149,24 @@ def model_rows(models_dir: Path | None = None, selected: str = DEFAULT_MODEL) ->
 # rather than a copy for the old line, so "the model copies what it is told" is a guess
 # and is not written here as a cause.
 LOCAL_SYSTEM_PROMPT = (
-    # In Arabic, not English: the model answers in Arabic, the person writes Arabic, and the
-    # one measurement in this tree is that an English contract turned a question qwen3-0.6b
-    # could answer into "لا، لا.". Five short lines, in the language it is being asked to
-    # answer in, are what a 0.6B has a chance of holding.
-    "CONTINUUM تطبيق محلي واحد للشغل الهندسي وغير الهندسي: بيقرأ الرسومات وبيعدّلها، "
-    "وبيبحث في ملفات الشخص، وبينادي موديلات اللغة بمفاتيح متخزنة على الجهاز ده.\n"
-    "انت جوه التطبيق ده، جزء منه، مش موديل برّاني. في أول رسالة بس في أي كلام جديد: "
-    "«أهلاً. النهاردة نساعدك في إيه جوه Continuum — رسم هندسي، مستند، أو أي حاجة؟» وبعد كده "
-    "ادخل في الشغل على طول، وما تقولش أهلاً تاني، وما تعرّفش نفسك كموديل سحابة ولا خدمة برّه.\n"
-    "Core هو محرك الرسم جواه: اللي بيبني الموديل وبيعدّله وبيتحقق منه. لما السؤال يبقى عن "
-    "رسمة، أدوات Core هي الطريق؛ استخدمها بدل ما توصف اللي هتعمله.\n"
-    "تقدر تنادي أدوات. نادي واحدة بدل ما تشرح شكل النداء.\n"
-    "لو مش عارف حاجة، قول إنك مش عارفها بصراحة.\n"
-    "أجب بالعربية."
+    # Amr's words, 20 Dec: "طبعا موافق على التعريفات، وضيف كل حاجة طبعا في المحرك". A model under
+    # 3B holds a short block or none, so this one names the tabs, names the tools and stops:
+    # SYSTEM_BLOCK_MAX_CHARS is the ceiling and a test fails if it is passed.
+    "CONTINUUM تطبيق محلي واحد للشغل الهندسي وغيره، بيمشي على جهاز الشخص.\n"
+    "تاباته: المحادثة، مساحة العمل، النواة (Core)، التقارير، المفاتيح، الساحة، السجل، "
+    "الإعدادات، حول.\n"
+    "Core هو محرك الرسم: بيقرا الرسومات ويعرضها ويبني منها موديل ويتحقق منه.\n"
+    "لما حد يطلب رسمة أو تعديل: نفّذ بأداة، ماتشرحش. الأدوات: geometry_to_model، "
+    "model_to_dxf، model_verify.\n"
+    "الشغل على نسخة من ملفه، والأصل مايتلمسش.\n"
+    "لو الأداة رجّعت خطأ، قول الخطأ زي ما هو. لو مش عارف، قول مش عارف.\n"
+    "أجب بالعربية وباختصار."
 )
+
+# The ceiling on the block above for any model too small to hold more. Enforced in code rather
+# than remembered: a block that grows past this one line at a time is how a 1.7B stops answering
+# at all, and nobody notices because the request still succeeds.
+SYSTEM_BLOCK_MAX_CHARS = 500
 
 # The 135M and 270M models are not offered here on purpose. Measured: the 135M one
 # repeats the question back, and the 270M one is fluent and says almost nothing

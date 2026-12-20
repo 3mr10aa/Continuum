@@ -258,6 +258,13 @@ CHAT_TOOL_ALLOW = (
     # token it raises rather than answering, which is a fine thing for a person to see and a bad
     # thing to be the only Autodesk tool a model is offered.
     "products",
+    # The three that make "draw into Core" possible without a CAD application: a drawing becomes
+    # a model, the model is checked, the model is written back out as a DXF the page opens.
+    # Without these the chat could inspect, export and refuse - which is exactly what he was
+    # told it could do when he asked it to draw.
+    "geometry_to_model",
+    "model_to_dxf",
+    "model_verify",
 )
 
 
