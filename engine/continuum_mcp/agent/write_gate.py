@@ -32,6 +32,13 @@ WRITE = "write"
 DESTRUCTIVE = "destructive"
 SPEND = "spend"
 
+# Tools that ask the person for a ticket on every call, even on the path where writes are
+# allowed. A setting change is the case this exists for: it outlives the process, so the
+# person's approval of this exact call is the point, and a standing automation grant is not a
+# substitute for it. The rule lives here, beside the classes, rather than in the one tool that
+# needs it today - a second tool with the same shape joins this set, not a copy of this gate.
+ALWAYS_TICKET = frozenset({"settings.set"})
+
 
 def classify(spec: ToolSpec) -> str:
     """What this tool would do, from its own permission class first and its name second."""
@@ -54,6 +61,10 @@ def refusal(spec: ToolSpec) -> str | None:
     Reads run. Writes run - that is the instruction. Destructive tools and anything that spends
     money do not, and the sentence says so in terms that lead somewhere.
     """
+    if spec.name in ALWAYS_TICKET:
+        # A write that survives the process: the person approves this call, every time.
+        return (f"{spec.name} changes a setting that outlives this program, so it needs his "
+                f"approval for this exact call. Nothing was changed.")
     kind = classify(spec)
     if kind == READ or kind == WRITE:
         return None

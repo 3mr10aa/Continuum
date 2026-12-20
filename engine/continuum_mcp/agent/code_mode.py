@@ -177,17 +177,21 @@ def budgets() -> dict:
             "max_output": read("code_mode_max_output", sandbox.DEFAULT_MAX_OUTPUT, int)}
 
 
-def _dispatch(registry: ToolRegistry):
+def _dispatch(registry: ToolRegistry, *, ticket: str = "", chat_id: str = ""):
     """Turn a frame from the sandbox into a tool call, and the answer into what the code gets.
 
     Writes are allowed here - that is the owner's instruction, and a model that can only read is
     not driving the program. A tool that destroys something or spends money still refuses, in a
     sentence that names it, and the program sees that as a ToolError it can handle.
+
+    `ticket` is the person's approval for one call, and it is handed down rather than kept at the
+    top: on this path the call the model makes is the runner, and the call that needs approving is
+    the one the program makes. A ticket bound to the runner would approve the wrong call.
     """
 
     def dispatch(name: str, args: dict):
         out = execute_call(registry, {"function": {"name": name, "arguments": args}},
-                           allow_writes=True)
+                           allow_writes=True, ticket=ticket, chat_id=chat_id)
         content = out.get("content") or ""
         try:
             value = json.loads(content)
@@ -208,12 +212,12 @@ def _dispatch(registry: ToolRegistry):
 def run_code(code: str, registry: ToolRegistry, *, catalogue: "ToolCatalogue | None" = None,
              timeout_s: float | None = None,
              memory_mb: int | None = None, max_calls: int | None = None,
-             max_output: int | None = None) -> dict:
+             max_output: int | None = None, ticket: str = "", chat_id: str = "") -> dict:
     """Run one program against the registry and shape the answer for a model to read."""
     budget = budgets()
     find = (lambda query, limit: catalogue.search(query, limit)) if catalogue is not None else None
     outcome = sandbox.run_python(
-        code, _dispatch(registry), search=find,
+        code, _dispatch(registry, ticket=ticket, chat_id=chat_id), search=find,
         timeout_s=budget["timeout_s"] if timeout_s is None else timeout_s,
         memory_mb=budget["memory_mb"] if memory_mb is None else memory_mb,
         max_calls=budget["max_calls"] if max_calls is None else max_calls,
@@ -244,7 +248,8 @@ def run_code(code: str, registry: ToolRegistry, *, catalogue: "ToolCatalogue | N
 
 def code_registry(full: ToolRegistry, *, timeout_s: float | None = None,
                   memory_mb: int | None = None,
-                  max_calls: int | None = None) -> ToolRegistry:
+                  max_calls: int | None = None, ticket: str = "",
+                  chat_id: str = "") -> ToolRegistry:
     """The two tools, on a registry of their own so `execute_call` needs no special case.
 
     `full` is the registry the program dispatches into - the drawing server's tools, the
@@ -259,7 +264,8 @@ def code_registry(full: ToolRegistry, *, timeout_s: float | None = None,
 
     def run(code: str) -> dict:
         return run_code(code, full, catalogue=catalogue, timeout_s=timeout_s,
-                        memory_mb=memory_mb, max_calls=max_calls)
+                        memory_mb=memory_mb, max_calls=max_calls,
+                        ticket=ticket, chat_id=chat_id)
 
     registry.register(ToolSpec(SEARCH_TOOL, search, "read",
                                description=SEARCH_SPEC["function"]["description"],
@@ -327,11 +333,15 @@ class ChatSurface:
 
 
 def chat_surface(fixed_registry: ToolRegistry, full_registry: ToolRegistry,
-                 model_id: str) -> ChatSurface:
-    """The surface for this model, decided here rather than by the route."""
+                 model_id: str, *, ticket: str = "", chat_id: str = "") -> ChatSurface:
+    """The surface for this model, decided here rather than by the route.
+
+    `ticket` is the person's approval that arrived with this request, and it is handed to the
+    registry so the call the program makes can spend it. It is not spent by the runner.
+    """
     mode, why = choose_mode(model_id)
     if mode == "code":
-        registry = code_registry(full_registry)
+        registry = code_registry(full_registry, ticket=ticket, chat_id=chat_id)
         return ChatSurface(mode="code", why=why, registry=registry, specs=tool_specs(registry))
     return ChatSurface(mode="fixed", why=why, registry=fixed_registry,
                        specs=tool_specs(fixed_registry))
