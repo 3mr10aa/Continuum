@@ -104,17 +104,38 @@ jobs:
           if (Test-Path $upd) { Remove-Item $upd -Recurse -Force }
           Get-ChildItem -Path $dir -Recurse -File -Filter '*.log' | Remove-Item -Force -ErrorAction SilentlyContinue
 
-          $files = @(Get-ChildItem -Path $dir -Recurse -File -Force)
+          $files = @(Get-ChildItem -Path $dir -Recurse -File -Force | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })
           $bytes = ($files | Measure-Object -Property Length -Sum).Sum
           Write-Host ("folder: {0} file(s), {1} bytes" -f $files.Count, $bytes)
 
-          $lines = foreach ($f in $files) {
+          # A hash per file, and a file that cannot be read is named, never skipped in silence:
+          # the first cut called Get-FileHash straight and a single null answer stopped the run
+          # with "You cannot call a method on a null-valued expression" and no file named.
+          $lines = New-Object System.Collections.Generic.List[string]
+          $unreadable = New-Object System.Collections.Generic.List[string]
+          foreach ($f in $files) {
             $rel = $f.FullName.Substring($dir.Length + 1)
-            $h = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
-            "$h  $rel"
+            $full = $f.FullName
+            if ($full.Length -gt 250) { $full = '\\?\' + $full }
+            try {
+              $stream = [System.IO.File]::Open($full, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+              try {
+                $sha = [System.Security.Cryptography.SHA256]::Create()
+                try { $h = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLower() }
+                finally { $sha.Dispose() }
+              } finally { $stream.Dispose() }
+              $lines.Add("$h  $rel")
+            } catch {
+              $unreadable.Add($rel)
+              $lines.Add("UNREADABLE  $rel  $($_.Exception.Message)")
+            }
           }
           $lines | Set-Content -Path (Join-Path $dir 'SHA256SUMS.txt') -Encoding utf8NoBOM
-          Write-Host ("manifest: {0} line(s)" -f @($lines).Count)
+          Write-Host ("manifest: {0} line(s), {1} unreadable" -f $lines.Count, $unreadable.Count)
+          if ($unreadable.Count -gt 0) {
+            foreach ($u in $unreadable) { Write-Host "unreadable: $u" }
+            throw "$($unreadable.Count) file(s) could not be read; they are named above and in SHA256SUMS.txt"
+          }
 
           $version = (Get-Content (Join-Path $dir 'version.txt') -Raw).Trim()
           $zip = Join-Path $env:RUNNER_TEMP ("Continuum-{0}-portable.zip" -f $version)
@@ -125,7 +146,7 @@ jobs:
           Write-Host ("zip: {0} {1} bytes sha256 {2}" -f $zi.Name, $zi.Length, $zsha)
           @(
             "zip: $($zi.Name) $($zi.Length) bytes sha256 $zsha",
-            "folder: $($files.Count) file(s), $bytes bytes",
+            "folder: $($files.Count) file(s), $bytes bytes, every file hashed into SHA256SUMS.txt",
             "version: $version"
           ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           "ZIP_PATH=$zip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
