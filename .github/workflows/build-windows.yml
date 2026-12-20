@@ -183,7 +183,46 @@ on:
         type: string
         default: ""
   workflow_call:
-    inputs: *build_inputs
+    # Written out rather than aliased to the dispatch inputs above: an alias there left the
+    # called workflow with no inputs at all, and a call that passed one failed to start with
+    # nothing in the log to say why. Only what a call is allowed to set is listed here.
+    inputs:
+      source_repository:
+        description: "Repository to build"
+        type: string
+        default: ""
+      source_ref:
+        description: "Commit to build"
+        type: string
+        default: ""
+      gate_drawing:
+        description: "A drawing inside a private repository to photograph the app drawing"
+        type: string
+        default: ""
+      gate_drawing_sha:
+        description: "The sha256 the gate drawing must hash to"
+        type: string
+        default: ""
+      gate_repository:
+        description: "The private repository that holds gate_drawing"
+        type: string
+        default: ""
+      chain:
+        description: "Prove the chain"
+        type: boolean
+        default: true
+      frame:
+        description: "Photograph the Settings screen"
+        type: boolean
+        default: false
+      publish:
+        description: "Publish the release from inside the workflow"
+        type: boolean
+        default: false
+      promote:
+        description: "Promote the published prerelease to a stable release"
+        type: boolean
+        default: false
     secrets:
       gate_token:
         description: "A token that can read gate_repository. Only a gate call passes one."
