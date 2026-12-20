@@ -83,7 +83,7 @@ def _default_threads() -> int:
 
 def server_argv(binary: str, weights, model_id: str, port: int, context: int,
                 threads: int, gpu_layers: int, chat_template_kwargs: dict | None) -> list[str]:
-    """The command line for llama-server, with every path absolute.
+    r"""The command line for llama-server, with every path absolute.
 
     The child is started with its cwd set to the binary's own directory, because that is
     where the Windows build keeps its DLLs. A weights path relative to the engine's
