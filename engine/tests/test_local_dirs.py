@@ -57,3 +57,57 @@ class ResolveTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PayloadRuntimeTests(unittest.TestCase):
+    """The runtime the installer ships is not in the folder a downloaded one goes to.
+
+    The setup writes llama.cpp to {app}\llama\<build>; the engine's own llama_dir is
+    {app}\data\llama\<build>. The launcher names the payload's binary through the environment,
+    so a normal start finds it - and every other way of starting the engine did not. The three
+    states below are the ones that matter: an installed copy that has its runtime, one whose
+    install left it behind, and a tree that never had a payload at all.
+    """
+
+    def _runtime(self, root: Path):
+        from continuum_mcp.local_runtime import LocalRuntime
+        from continuum_mcp.local_runtime.manifest import asset_for_this_platform
+        models = root / "data" / "models"
+        models.mkdir(parents=True, exist_ok=True)
+        return LocalRuntime(models_dir=models, llama_dir=root / "data" / "llama" / "b13269",
+                            model="qwen3-1.7b-q4_k_m", allow_download=False), asset_for_this_platform()
+
+    def test_the_payload_binary_is_found_without_the_environment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runtime, asset = self._runtime(root)
+            if asset is None:
+                self.skipTest("no pinned llama.cpp asset for this platform")
+            payload = root / "llama" / "b13269"
+            payload.mkdir(parents=True)
+            (payload / asset["binary"]).write_bytes(b"stub")
+            with mock.patch.dict(os.environ, {"CONTINUUM_LOCAL_LLAMA_BINARY": ""}):
+                self.assertEqual(Path(runtime.binary_path), payload / asset["binary"])
+
+    def test_a_missing_runtime_in_an_installed_copy_says_the_install_is_incomplete(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runtime, asset = self._runtime(root)
+            if asset is None:
+                self.skipTest("no pinned llama.cpp asset for this platform")
+            # the installer's folder exists - so this is an installed copy - and the binary is gone
+            (root / "llama" / "b13269").mkdir(parents=True)
+            status = runtime.prepare(wait=True)
+            self.assertEqual(status["state"], "failed")
+            self.assertIn("التركيب ناقص", status["error"])
+            self.assertIn(asset["binary"], status["error"])
+
+    def test_a_tree_with_no_payload_keeps_the_download_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runtime, asset = self._runtime(root)
+            if asset is None:
+                self.skipTest("no pinned llama.cpp asset for this platform")
+            status = runtime.prepare(wait=True)
+            self.assertEqual(status["state"], "failed")
+            self.assertIn("downloads are turned off", status["error"])

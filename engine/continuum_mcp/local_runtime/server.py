@@ -36,6 +36,16 @@ class Cancelled(ArtefactError):
     failure: the tier goes back to "not on this machine" and the half-file is removed."""
 
 
+# Said when the installer shipped a runtime and the file is not there any more. The person
+# needs to know what is missing by name and what to do, in their own language: this is the
+# state an interrupted install leaves, and the old wording sent them looking for a network.
+INSTALL_INCOMPLETE = (
+    "التركيب ناقص: ملف تشغيل الموديل المحلي مش موجود ({path}). "
+    "النسخة دي اتسطّبت ناقصة، فالمحرك مش هيعرف يشغّل الموديل المحلي من غير نت. "
+    "شغّل المشبّك تاني وسيبه يخلص من غير ما تقفل التطبيق، ولو الملف لسه ناقص نزّل النسخة من جديد."
+)
+
+
 def choice_path(models_dir) -> Path:
     """Where the chosen tier is kept: beside the runtime's own state, not among the weights."""
     return Path(models_dir).parent / "local_runtime" / "choice.json"
@@ -230,6 +240,25 @@ class LocalRuntime:
     def weights_path(self) -> Path:
         return self.models_dir / str(self.spec["file"])
 
+    def payload_dir(self) -> Path:
+        """The runtime the installer ships, which is not under the data folder.
+
+        The setup puts llama.cpp at {app}\\llama\\<build>; the engine's own llama_dir is
+        {app}\\data\\llama\\<build>, which is where a downloaded one lands. The launcher names the
+        payload's binary through CONTINUUM_LOCAL_LLAMA_BINARY, so a normal start finds it - but an
+        engine started any other way, or one whose launcher ran before the payload existed, looked
+        only in the data folder and concluded the runtime was missing. That is the folder an
+        install writes, so it is checked as well.
+        """
+        return self.models_dir.parent.parent / "llama" / LLAMA_BUILD
+
+    def payload_binary(self) -> Path | None:
+        asset = asset_for_this_platform()
+        if asset is None:
+            return None
+        candidate = self.payload_dir() / asset["binary"]
+        return candidate if candidate.exists() else None
+
     @property
     def binary_path(self) -> str:
         if self.binary_override:
@@ -238,7 +267,10 @@ class LocalRuntime:
         if asset is None:
             return ""
         found = sorted(self.llama_dir.rglob(asset["binary"]))
-        return str(found[0]) if found else ""
+        if found:
+            return str(found[0])
+        shipped = self.payload_binary()
+        return str(shipped) if shipped else ""
 
     def _weights_ok(self) -> bool:
         """Size only on the fast path. The hash is checked once, when the file is written;
@@ -265,6 +297,13 @@ class LocalRuntime:
         asset = asset_for_this_platform()
         if asset is None:
             raise ArtefactError(f"No pinned llama.cpp build for this platform ({os.name}).")
+        if self.payload_dir().is_dir():
+            # An installed copy that has lost its runtime. Downloading cannot repair it on a
+            # machine with no network - and that is exactly the machine this message is for: it
+            # used to say "the llama.cpp runtime was not downloaded: this machine has no network",
+            # which reads as "you need the internet" when the truth is "the install is incomplete".
+            raise ArtefactError(INSTALL_INCOMPLETE.format(
+                path=str(self.payload_dir() / asset["binary"])))
         if not self.allow_download:
             raise ArtefactError("The llama.cpp runtime is not on this machine and downloads are turned off.")
         self._refuse_offline("the llama.cpp runtime")
