@@ -4082,7 +4082,23 @@ jobs:
           ) | ForEach-Object { $_ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
           exit 0
 
+      - name: Local model weights cache - the 0.6B, for the question this step asks the engine
+        # The probe below reports which model is on the machine. Without the weights it can only
+        # say "not here, and downloads are off", which is the same output a broken install gives.
+        # This is the cache the tool-choice proof already fills, restored here so the upgrade
+        # step can ask the real question: are both pieces present after an install over an
+        # existing one?
+        if: ${{ always() && inputs.chain }}
+        uses: actions/cache@v4
+        with:
+          path: C:\qwen0
+          key: qwen3-0.6b-q4-k-m-ac2d9771
+
       - name: This build's setup, over an existing install, with the app running
+        # This step runs only when chain is on, like every proof below it. A dispatch with chain
+        # off skips it: the run then says nothing about this path at all, and a grey step is not
+        # a green one.
+        #
         # The path a person walks and CI never did: the previous release is installed, the app is
         # opened, and THIS build's setup is run over it - which is what Amr did at 04:00 today,
         # offline, from a downloaded package. The old proof installed the previous release with
@@ -4259,17 +4275,56 @@ jobs:
           }
           Write-Host "the person's files survived: $($planted.Keys -join ', ')"
 
-          # And the engine finds its runtime with no launcher environment and no network. This is
-          # the check that would have caught "the local engine asked to download again".
+          # And the engine finds both pieces by itself after the upgrade. This is the check that
+          # would have caught "the local engine asked to download again".
+          #
+          # What the probe is, exactly: it imports the engine from the install folder and builds
+          # its own LocalRuntime with downloads off and no binary named, so nothing in this job's
+          # environment can help it. The weights go where a person's own download lands,
+          # {app}\data\models, because that is the state the question is about.
+          #
+          # The network is not cut in this step. What is asserted is the thing that would matter
+          # on a machine with no network: nothing is fetched, because downloads are off and the
+          # runtime folder is checked empty in the step after this one. The word for that is
+          # "with nothing handed to it and downloads off", not "offline".
+          #
+          # The state a settled machine reports is 'stopped' with an empty error and a note that
+          # says the model is on this machine: prepare() puts the pieces in place and does not
+          # start the server, so 'ready' is not something this probe can report. 'ready' is the server
+          # answering, and that is the next step's assertion.
+          $cache0 = 'C:\qwen0\Qwen3-0.6B-Q4_K_M.gguf'
+          $bytes0 = 396705472
+          $sha0 = 'ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a'
+          if (-not (Test-Path $cache0) -or (Get-Item $cache0).Length -ne $bytes0) {
+            # A cold cache is not a reason to answer nothing: the weights are fetched once, and
+            # the run after this one reads them from the cache.
+            New-Item -ItemType Directory -Force -Path 'C:\qwen0' | Out-Null
+            curl.exe -sSL -o $cache0 'https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf'
+            if ($LASTEXITCODE -ne 0) { throw 'the 0.6B weights could not be fetched, so the engine cannot be asked this question' }
+          }
+          $got0 = (Get-FileHash $cache0 -Algorithm SHA256).Hash.ToLower()
+          if ($got0 -ne $sha0) { throw "the 0.6B weights hash to $got0, and the manifest pins $sha0" }
+          $modelDir = Join-Path $dir 'data\models'
+          New-Item -ItemType Directory -Force -Path $modelDir | Out-Null
+          Copy-Item $cache0 (Join-Path $modelDir 'Qwen3-0.6B-Q4_K_M.gguf') -Force
           $py = Join-Path $dir 'py\python.exe'
-          $env:CONTINUUM_LOCAL_LLAMA_BINARY = ''
-          $env:CONTINUUM_LOCAL_ALLOW_DOWNLOAD = '0'
           $out = & $py .github/scripts/runtime_probe.py --app $dir 2>&1
           $out | ForEach-Object { Write-Host "  runtime: $_" }
           if ($LASTEXITCODE -ne 0) { throw 'the runtime probe did not run' }
           $text = ($out -join "`n")
           if ($text -match 'التركيب ناقص') { throw 'the engine says the install is incomplete after a clean upgrade: the runtime is not where it looks' }
-          if ($text -notmatch "binary_path='[^']+'") { throw "the engine found no llama-server after the upgrade: $text" }
+          if ($text -notmatch "state='stopped'") { throw "after the upgrade the engine is not settled on a model that is on the machine: $text" }
+          if ($text -notmatch "error=''") { throw "after the upgrade the engine reports an error for a model that is on disk: $text" }
+          if ($text -notmatch 'the model is on this machine') { throw "the engine does not report the model as present after the upgrade: $text" }
+          $binaryLine = (($text -split "`n") | Where-Object { $_ -match "binary_path=" } | Select-Object -First 1)
+          if (-not $binaryLine) { throw "the engine found no llama-server after the upgrade: $text" }
+          # The probe prints Python's repr, so a Windows path arrives with every backslash doubled.
+          $binary = (($binaryLine -replace '^.*binary_path=', '').Trim("'")).Replace('\\', '\')
+          Write-Host ("  the engine's runtime, unescaped: " + $binary)
+          $expectedRuntime = Join-Path $dir 'llama\b13269\llama-server.exe'
+          if ($binary -ne $expectedRuntime) { throw "the engine's runtime is '$binary', not the install's own '$expectedRuntime'" }
+          if ($text -notmatch 'payload_dir=.* exists=True') { throw "the install's llama folder is not where the engine looks: $text" }
+          if ($text -notmatch 'weights qwen3-0\.6b-q4_k_m downloaded=True') { throw "the engine does not see the model that is on disk: $text" }
 
           # The files on disk have to be THIS build's, and the runtime has to run. A file that
           # exists and is the previous release's is the failure a hash catches and Test-Path
@@ -4303,7 +4358,7 @@ jobs:
           }
           if ($lost.Count -gt 0) { throw ("the upgrade closed a process that has nothing to do with the app: " + ($lost -join '; ')) }
 
-          "upgrade over an existing install: the setup asked nothing, this build's files replaced the previous release's, the runtime on disk runs, the engine found it with the network off, the person's files survived, and the processes beside the app were left alone" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          "upgrade over an existing install: the setup asked nothing, this build's files replaced the previous release's, the runtime on disk runs, the engine found its own runtime and the model with nothing handed to it and downloads off, the person's files survived, and the processes beside the app were left alone" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           foreach ($b in $bystanders) { Stop-Process -Id $b.id -Force -ErrorAction SilentlyContinue }
 
       - name: The upgraded install opens, and its engine answers
@@ -4362,20 +4417,25 @@ jobs:
           "upgrade: the upgraded install opened a window, and its own engine answered /v1/health with $($body.version)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir, 'OrdinalIgnoreCase') } | Stop-Process -Force -ErrorAction SilentlyContinue
 
-      - name: Local model weights cache - the 1.03 GB file, for the upgraded install's offline proof
-        # The same cache the payload's offline proof reads, restored here so the upgraded install
-        # can be asked the same question without fetching 1.03 GB twice. Same key, same folder.
+      - name: Local model weights cache - the 1.03 GB file, for the upgraded install's answer
+        # The same cache the payload's own proof reads, restored here so the upgraded install can
+        # be asked the same question without fetching 1.03 GB twice. Same key, same folder.
         if: ${{ always() && inputs.chain }}
         uses: actions/cache@v4
         with:
           path: C:\qwen
           key: qwen3-1.7b-q4-k-m-b139949c
 
-      - name: The upgraded install's own runtime answers the local model, offline
+      - name: The upgraded install's own runtime answers the local model, with downloads off
         # Amr's second defect: after an install the engine asked to download the runtime again.
         # This is that machine after an upgrade - downloads off, the folder the engine would look
         # in on its own pointed at nothing, no binary handed to it - and the model still answers,
         # through the llama-server that came inside the install.
+        #
+        # The network is up for this step and is not what makes it pass: ALLOW_DOWNLOAD=0 turns
+        # any fetch into an exception, and the runtime folder is checked empty afterwards, so an
+        # answer that arrives came from disk. The claim is "the model answered with downloads
+        # off", and it is not called "offline" because nothing here cuts the network.
         if: ${{ always() && inputs.chain }}
         run: |
           $ErrorActionPreference = 'Stop'
@@ -4449,7 +4509,7 @@ jobs:
           }
           Stop-Process -Id $engine.Id -Force -ErrorAction SilentlyContinue
           Get-Process llama-server -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-          "upgrade: the local model answered from the upgraded install's own llama-server with downloads off - provider $($done.provider), $($text.Length) characters" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          "upgrade: the local model answered from the upgraded install's own llama-server, with downloads off and nothing fetched - provider $($done.provider), $($text.Length) characters" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: The update's third case - a stored pick the new build no longer has
         # The case that bites a person: he picked a model, a later build removed or renamed it, and
