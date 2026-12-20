@@ -18,6 +18,7 @@ rather than a cheerful sentence about a drawing nobody read.
 import argparse
 import json
 import re
+import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 PATH = re.compile(r"[A-Za-z]:\\[^\s\"']+\.(?:dwg|dxf)|/[^\s\"']+\.(?:dwg|dxf)", re.I)
