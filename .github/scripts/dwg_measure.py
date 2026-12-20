@@ -481,14 +481,19 @@ def main():
     by_layer, layer_pairs = {}, {}
     for wall in walls:
         index = (wall.get("source") or {}).get("segments") or []
-        layers = [segs[i][0] if isinstance(i, int) and 0 <= i < len(segs) else "?" for i in index]
-        if wall.get("layer") is not None:
-            layers = [str(wall.get("layer") or "")] + [l for l in layers if l != str(wall.get("layer") or "")]
-        key = "|".join(sorted(set(layers))) or "(no segments)"
+        pair = [segs[i][0] if isinstance(i, int) and 0 <= i < len(segs) else "?" for i in index]
+        key = "|".join(sorted(set(pair))) or "(no segments)"
         layer_pairs[key] = layer_pairs.get(key, 0) + 1
-        for layer in set(layers):
-            by_layer[layer] = by_layer.get(layer, 0) + 1
-    print(f"dwg measure: reader walls={len(walls)} by_layer={by_layer} layer_pairs={layer_pairs}")
+        # Count the way the reader counts, so the two numbers can be compared: a wall belongs to the
+        # layer the reader put on it (the first of its two segments), not to both. Counting both made
+        # this print say "no" against the reader's own map on every run - a difference of definition
+        # dressed up as a disagreement, which is worse than no check at all. The pair is still shown
+        # beside it, because which two layers a wall was built from is the evidence.
+        owner = str(wall.get("layer") or "") if wall.get("layer") is not None else (
+            pair[0] if pair else "")
+        by_layer[owner] = by_layer.get(owner, 0) + 1
+    print(f"dwg measure: reader walls={len(walls)} by_layer={by_layer} "
+          f"built_from_pairs={layer_pairs}")
     # The reader's own count, when it carries one, beside the count worked out here: two readings
     # of the same thing, and if they disagree that disagreement is the finding.
     reader_layers = model.get("wall_layers")
