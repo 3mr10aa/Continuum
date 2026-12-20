@@ -11421,6 +11421,11 @@ fn main() -> Result<(), slint::PlatformError> {
     if let Ok(draft) = std::env::var("PROTO_DRAFT") {
         ui.set_draft(slint::SharedString::from(draft));
     }
+    // The head's menu, open for a picture. It separates "the panel does not draw" from "the
+    // press does not reach the button", which look identical in a frame taken after a click.
+    if std::env::var("PROTO_HEAD").is_ok() {
+        ui.set_head_menu(true);
+    }
     if std::env::var("PROTO_LIGHT").is_ok() {
         ui.set_light(true);
         if std::env::var("PROTO_LIGHT_VEIL").is_ok() {
