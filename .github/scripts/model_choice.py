@@ -244,19 +244,38 @@ def main():
               file=sys.stderr)
         return 1
 
-    for label, prompt, expect in (("drawing", drawing_prompt, "dwg.inspect"),
-                                  ("plain", args.plain, "none")):
-        print(f"case {label}: {prompt}")
-        message = ask(args.base_url, args.model, tools, prompt, thinking=thinking,
-                      dump=args.dump_request)
-        ok, detail = check(message, expect, prompt)
-        print(f"  {label:7s} {'ok  ' if ok else 'FAIL'}  {detail}")
-        if not ok:
-            failures += 1
+    # Six draws of the drawing prompt, not one. On 20 December the same prompt on the same model
+    # called dwg.inspect in one run and called nothing in the next, with the tool surface
+    # unchanged between them: one draw is a coin, not a measurement. The count is printed every
+    # time, pass or fail, so nobody reads a green step as "it always does".
+    draws = 6
+    print(f"case drawing: {drawing_prompt} - {draws} draws")
+    called_count = 0
+    for i in range(draws):
+        message = ask(args.base_url, args.model, tools, drawing_prompt, thinking=thinking,
+                      dump=args.dump_request if i == 0 else "")
+        ok, detail = check(message, "dwg.inspect", drawing_prompt)
+        if ok:
+            called_count += 1
+        print(f"  drawing {i + 1}/{draws} {'ok  ' if ok else 'FAIL'}  {detail}")
+    print(f"drawing: called {called_count}/{draws}")
+    if called_count < 5:
+        failures += 1
+        print(f"DRAWING FAILED: the tool was called in {called_count} of {draws} draws, and five "
+              f"of six is the floor", file=sys.stderr)
+
+    print(f"case plain: {args.plain}")
+    message = ask(args.base_url, args.model, tools, args.plain, thinking=thinking)
+    ok, detail = check(message, "none", args.plain)
+    print(f"  plain   {'ok  ' if ok else 'FAIL'}  {detail}")
+    if not ok:
+        failures += 1
     if failures:
-        print(f"MODEL FAILED: {failures} of 2 cases did not hold", file=sys.stderr)
+        print(f"MODEL FAILED: {failures} case(s) did not hold; the drawing count above is the "
+              f"number that matters", file=sys.stderr)
         return 1
-    print("MODEL PASSED: the model called dwg.inspect on the drawing and called nothing on the plain question")
+    print(f"MODEL PASSED: the model called dwg.inspect in {called_count}/{draws} draws and called "
+          f"nothing on the plain question")
     return 0
 
 

@@ -22,6 +22,13 @@ import re
 # The verbs, in the words people actually type. Arabic first, because that is what he writes;
 # the English is there for the same reason the interface has both.
 _VERBS = (
+    # Opening a drawing comes first, and it is the one read. "افتح الملف plan.dwg وقولي فيه إيه"
+    # names a file that is on disk and asks what is in it - there is nothing to decide. On 20
+    # December the 0.6B answered that sentence without calling a tool in one run and called
+    # dwg.inspect in another, which is what a small model does with a decision it should never
+    # have been given.
+    ("inspect", (r"\bافتح\b", r"\bاقرا\b", r"\bاقرأ\b", r"\bوريني\b", r"\bقولي\b",
+                 r"\binspect\b", r"\bopen\b", r"\bread\b")),
     ("verify", (r"\bافحص\b", r"\bافحصلي\b", r"\bتحقق\b", r"\bراجع\b", r"\bverify\b", r"\bcheck\b")),
     ("build", (r"\bارسم\b", r"\bارسملي\b", r"\bابني\b", r"\bاعمل موديل\b", r"\bحوّل\b",
                r"\bbuild\b", r"\bmodel\b")),
@@ -30,6 +37,7 @@ _VERBS = (
 
 # Which tool each intent runs, and whether that tool changes a file.
 _TOOLS = {
+    "inspect": {"tool": "dwg.inspect", "writes": False},
     "verify": {"tool": "model_verify", "writes": False},
     "build": {"tool": "geometry_to_model", "writes": True},
     "export": {"tool": "model_to_dxf", "writes": True},
@@ -75,8 +83,16 @@ _YES = re.compile(r"^\s*(نفّذ|نفذ|موافق|أيوه|ايوه|أيوة|�
 
 def _path_in(text: str) -> str:
     """A path the message itself names, or the attachment the engine already saved."""
-    found = re.search(r"(/[^\s\"']+\.(?:dxf|dwg))", text or "", re.I)
-    return found.group(1) if found else ""
+    found = re.search(r"(/[^\s\"']+\.(?:dxf|dwg|rvt))", text or "", re.I)
+    if found:
+        return found.group(1)
+    # A bare file name counts when it is a drawing: "افتح الملف example_r14.dwg وقولي فيه إيه"
+    # names a drawing the person is looking at, and on 20 December the 0.6B answered it without
+    # calling a tool in one run and called dwg.inspect in another. Nothing is resolved or guessed
+    # here - the name travels as written and the reader refuses by name if it is not there, which
+    # is a sentence the person can act on and a model's paragraph is not.
+    bare = re.search(r"([^\s\"'/]+\.(?:dxf|dwg|rvt))\b", text or "", re.I)
+    return bare.group(1) if bare else ""
 
 
 def detect(message: str, *, attachment_path: str = "") -> dict | None:
@@ -92,6 +108,10 @@ def detect(message: str, *, attachment_path: str = "") -> dict | None:
     if not path:
         return None
     for intent, patterns in _VERBS:
+        if intent == "inspect" and not _is_drawing(path):
+            # "افتح الملف" is also how a person opens a Python file or a log. Only a drawing is
+            # this layer's business; everything else stays with the model, which can talk.
+            continue
         if any(re.search(p, lowered if p.isascii() else text) for p in patterns):
             spec = _TOOLS[intent]
             args = _arguments(intent, path)
@@ -122,7 +142,16 @@ def detect_ui(message: str) -> dict | None:
     return None
 
 
+_DRAWING_EXTENSIONS = (".dwg", ".dxf", ".rvt")
+
+
+def _is_drawing(path: str) -> bool:
+    return str(path or "").lower().endswith(_DRAWING_EXTENSIONS)
+
+
 def _arguments(intent: str, path: str) -> dict:
+    if intent == "inspect":
+        return {"dwg_path": path}
     if intent == "verify":
         return {"model_path": path}
     if intent == "build":
@@ -180,6 +209,8 @@ def _say(plan: dict, out: dict) -> str:
             "sculta_missing": "محرك المجسمات مش متسطّب على الجهاز، فمش قادر أبني مجسم.",
         }.get(code, "الأداة مردّتش. جرّب تاني، ولو اتكرر ابعتلي المسار اللي بتحاول تشتغل عليه.")
         return hint
+    if plan["intent"] == "inspect":
+        return "قرأت الرسمة، والتفاصيل في الشاشة."
     if plan["intent"] == "verify":
         return "فحصت الموديل، والنتيجة في التفاصيل."
     if plan["intent"] == "build":
