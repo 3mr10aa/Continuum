@@ -34,6 +34,11 @@ class Settings(BaseSettings):
     hub_budget_seconds: float = 8.0
     agent_base_url: str = "http://127.0.0.1:11434"
     agent_timeout_seconds: float = Field(default=60, gt=0, le=300)
+    # How long the engine may spend rolling from a model that is not answering to the next one,
+    # in seconds. It is a setting because the cost is the person's time: six attempts at a
+    # fifteen-second timeout is two and a half minutes of waiting, and a chain of dead providers
+    # must stop on the clock even when attempts are left.
+    rollover_seconds: float = Field(default=60.0, gt=0, le=600)
     # The local model: the app answers with no key at all on the machine it runs on.
     # `local_autostart` fetches the pinned weights in the background at start-up and starts
     # nothing, so no RAM is held until a question is actually asked; `local_idle_seconds`
