@@ -130,7 +130,19 @@ def rendered(base_url, messages, tools):
 
 
 def called(message):
-    return [str((call.get("function") or {}).get("name") or "") for call in (message.get("tool_calls") or [])]
+    """The tool names this message actually called.
+
+    A tool_calls entry with no function field used to become "" and the list non-empty, so the
+    plain case failed with "the plain prompt called ['']" - a false failure about a call that was
+    not there. It cannot manufacture a pass, but a test that reports a call the model did not make
+    is the same defect as one that reports a pass it did not earn, in the other direction.
+    """
+    names = []
+    for call in message.get("tool_calls") or []:
+        name = str(((call or {}).get("function") or {}).get("name") or "")
+        if name:
+            names.append(name)
+    return names
 
 
 def check(message, expect, prompt):

@@ -4978,7 +4978,9 @@ jobs:
         with:
           name: prompt-arms
           path: ${{ runner.temp }}/prompt-arms.txt
-          if-no-files-found: warn
+          # error, not warn: an evidence step that is green with no evidence is the same defect as
+          # a green tick on a test that never ran. The installer upload uses error for this reason.
+          if-no-files-found: error
 
       - name: Upload the installer and the feed
         if: always()

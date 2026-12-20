@@ -339,6 +339,9 @@ def main():
     parser.add_argument("--model-base", default=os.environ.get("CONTINUUM_LOCAL_MODEL_URL", ""))
     parser.add_argument("--model-name", default="ci-stub")
     parser.add_argument("--stub", action="store_true", help="start a loopback stub model for this run")
+    parser.add_argument("--require-model", action="store_true",
+                        help="refuse to fall back to the loopback stub: a caller that meant to test "
+                             "a real model gets a refusal instead of a green chain on a stub")
     args = parser.parse_args()
     if not args.session or not os.path.exists(args.session):
         print("CHAIN FAILED: chat link: no engine session was given, so no message can be sent",
@@ -346,6 +349,11 @@ def main():
         return 1
     stub = None
     model_base = args.model_base
+    if args.require_model and not model_base:
+        print("CHAIN FAILED: --require-model was given and no --model-base was, so this run would "
+              "have proved the chain with the loopback stub instead of a model. Nothing is claimed.",
+              file=sys.stderr)
+        return 1
     if args.stub or not model_base:
         try:
             stub, model_base = start_stub()
