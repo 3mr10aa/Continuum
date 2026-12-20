@@ -45,10 +45,11 @@ class Settings(BaseSettings):
     local_threads: int = Field(default=0, ge=0, le=64)
     # The context the local server is started with (-c). 0 means "use the model's own pin",
     # which was 2048 for every tier - smaller than the chat prompt plus a tool surface plus a
-    # useful answer, so a tool turn could never fit: 2642 tokens of prompt against 2048. It is
-    # a setting, not a number in the source, because what it costs is memory on the person's
-    # machine and that is theirs to spend.
-    local_context: int = Field(default=8192, ge=0, le=32768)
+    # useful answer, so a tool turn could never fit. The chat prompt measured 1965 tokens on the
+    # model's own tokenizer, so 4096 leaves about 2100 for the answer, and 8192 cost 648 MiB more
+    # than 4096 for room nothing needed. It is a setting, not a number in the source, because what
+    # it costs is memory on the person's machine and that is theirs to spend.
+    local_context: int = Field(default=4096, ge=0, le=32768)
     local_gpu_layers: int = Field(default=0, ge=0, le=200)
     local_allow_download: bool = True
     # Nothing downloads until a tier is chosen. The person's own instruction, and the
