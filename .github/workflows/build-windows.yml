@@ -4562,8 +4562,10 @@ jobs:
           try {
             $ctxPort = 51789
             $ctxLog  = Join-Path $env:RUNNER_TEMP 'footprint-2048.log'
-            $ctxArgs = @('-m', $weights, '-c', '2048', '-a', '127.0.0.1', '--port', "$ctxPort", '--jinja',
-                         '--chat-template-kwargs', '{"enable_thinking": false}')
+            # No --chat-template-kwargs: the JSON carries spaces and quotes, and Start-Process
+            # passes it through an argument list that mangles both - that is why the previous
+            # attempt never reached /health. Thinking mode does not change what the weights cost.
+            $ctxArgs = @('-m', $weights, '-c', '2048', '-a', '127.0.0.1', '--port', "$ctxPort", '--jinja')
             $ctxProc = Start-Process -FilePath $server -ArgumentList $ctxArgs -PassThru -WindowStyle Hidden -RedirectStandardOutput $ctxLog -RedirectStandardError ($ctxLog + '.err')
             $up = $false
             $ctxDeadline = (Get-Date).AddSeconds(300)
@@ -4579,7 +4581,9 @@ jobs:
               Write-Host $ctxLine
               $ctxLine | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
             } else {
-              Write-Host "footprint at the app's context: not measured - the server never answered /health"
+              Write-Host ("footprint at the app's context: not measured - the server never answered /health (exited: " + $ctxProc.HasExited + ")")
+              Get-Content $ctxLog -Tail 30 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host ("    " + $_) }
+              Get-Content ($ctxLog + '.err') -Tail 30 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host ("    " + $_) }
             }
             if (-not $ctxProc.HasExited) { Stop-Process -Id $ctxProc.Id -Force -ErrorAction SilentlyContinue }
           } catch { Write-Host ("footprint at the app's context: not measured - " + $_.Exception.Message) }
