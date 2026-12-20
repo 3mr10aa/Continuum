@@ -380,21 +380,21 @@ def main():
         return 0
 
     def segments_by_layer(items, layer_re):
+        """The reader's own segments, with the layer kept in front of the pair.
+
+        The reader now carries the layer itself (model._segments returns it with each segment), so
+        this calls it rather than repeating its selection: one rule, one place, and a print that
+        cannot drift away from what the reader actually did. A reader that returns bare pairs
+        would still be read, with the layer empty and said as empty.
+        """
         use_all = not any(layer_re.search(e.get("layer") or "") for e in items)
         segs = []
-        for e in items:
-            if e.get("type") not in ("LINE", "LWPOLYLINE", "POLYLINE"):
-                continue
-            layer = e.get("layer") or ""
-            if not use_all and not layer_re.search(layer):
-                continue
-            pts = e.get("pts") or []
-            pairs = list(zip(pts, pts[1:]))
-            if e.get("closed") and len(pts) > 2:
-                pairs.append((pts[-1], pts[0]))
-            for a, b in pairs:
-                if math.hypot(b[0] - a[0], b[1] - a[1]) > 1:
-                    segs.append((layer, a, b))
+        for item in model_mod._segments(items, layer_re):
+            if len(item) == 3:
+                a, b, layer = item
+            else:
+                (a, b), layer = item, ""
+            segs.append((str(layer or ""), a, b))
         return segs, use_all
 
     per_layer = {}
@@ -420,16 +420,26 @@ def main():
               f"POLYLINE={row['poly']} segments={row['segments']} "
               f"longest={row['longest']:.3f}mm")
 
-    walls = model_mod.recognize(entities)["walls"]
+    model = model_mod.recognize(entities)
+    walls = model.get("walls") or []
     by_layer, layer_pairs = {}, {}
     for wall in walls:
         index = (wall.get("source") or {}).get("segments") or []
         layers = [segs[i][0] if isinstance(i, int) and 0 <= i < len(segs) else "?" for i in index]
+        if wall.get("layer") is not None:
+            layers = [str(wall.get("layer") or "")] + [l for l in layers if l != str(wall.get("layer") or "")]
         key = "|".join(sorted(set(layers))) or "(no segments)"
         layer_pairs[key] = layer_pairs.get(key, 0) + 1
         for layer in set(layers):
             by_layer[layer] = by_layer.get(layer, 0) + 1
     print(f"dwg measure: reader walls={len(walls)} by_layer={by_layer} layer_pairs={layer_pairs}")
+    # The reader's own count, when it carries one, beside the count worked out here: two readings
+    # of the same thing, and if they disagree that disagreement is the finding.
+    reader_layers = model.get("wall_layers")
+    if reader_layers is not None:
+        same = {str(k): v for k, v in (reader_layers or {}).items()} == by_layer
+        print(f"dwg measure: reader wall_layers={reader_layers} agrees_with_this_print="
+              f"{'yes' if same else 'no'}")
     if walls:
         thickness = [w.get("thickness") for w in walls]
         print(f"dwg measure: reader wall thickness min={min(thickness)} max={max(thickness)} mm")
