@@ -100,11 +100,17 @@ class ApiTests(unittest.TestCase):
         self.assertNotIn(secret, log_text)
 
     def test_run_approve_cycle_through_http(self):
+        """The real rule: an ordinary run waits for the automation permission, the arena does not.
+
+        A run calls the providers the moment it starts, so it spends the person's keys. An
+        ordinary run therefore refuses with 403 until the automation setting is on. The arena
+        is the exception Amr decided on: it runs by default, and only executing its winner
+        waits for an approval.
+        """
         models = [{"name": n, "provider": "p", "base_url": "http://x", "model": f"m-{n}"} for n in ("a", "b", "c")]
-        code, raw = self.req("POST", "/v1/runs", {"request": "draw a wall", "models": models, "arena": True})
+        code, raw = self.req("POST", "/v1/runs", {"request": "draw a wall", "models": models})
         self.assertEqual(code, 403)
         self.assertEqual(json.loads(raw)["error"]["code"], "permission_denied")
-        self.gate.grant("automation.model_call", user_words="automatic")
         code, raw = self.req("POST", "/v1/runs", {"request": "draw a wall", "models": models, "arena": True})
         payload = json.loads(raw)
         self.assertEqual(code, 200)
@@ -113,16 +119,16 @@ class ApiTests(unittest.TestCase):
         self.assertIsNone(run["arena"]["executed"])
         self.assertTrue(all(m["started_at"] and m["finished_at"] and m["artifact_path"] == "" for m in run["models"]))
         code, raw = self.req("POST", f"/v1/runs/{run['run_id']}/approve", {})
-        self.assertEqual(code, 403)
-        self.gate.set_automation(automatic=True, surface="settings")
-        code, raw = self.req("POST", f"/v1/runs/{run['run_id']}/approve", {})
         self.assertEqual(code, 200)
         self.assertEqual(json.loads(raw)["run"]["status"], "executed")
         code, raw = self.req("GET", f"/v1/runs/{run['run_id']}")
         self.assertEqual(json.loads(raw)["run"]["decision"], f"executed {run['arena']['judge']['winner']}")
         code, raw = self.req("GET", "/v1/log")
         rows = [json.loads(line) for line in raw.strip().splitlines()]
-        self.assertTrue(any(r.get("event") == "permission_denied" for r in rows))
+        # The refusal left by the ordinary run is in the log where refusals go, naming the
+        # spend it would have made; the arena's approval is there too.
+        self.assertTrue(any(r.get("event") == "approval_required" and r.get("tool") == "panel_run"
+                            for r in rows))
         self.assertTrue(any(r.get("event") == "run_approved" for r in rows))
 
     def test_bad_panel_size_and_unknown_run(self):

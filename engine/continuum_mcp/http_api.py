@@ -1444,6 +1444,17 @@ class ApiServer:
                                             "removed": bool(removed)})
                 if rest == ["runs"]:
                     body = self._body()
+                    # An ordinary run spends the person's provider keys the moment it starts,
+                    # so it waits for the automation permission like every other changing
+                    # action. The arena is the deliberate exception: Amr decided the arena
+                    # runs by default and that spending his credit there is acceptable, so
+                    # only its execution waits - and it waits at /approve, not here.
+                    if not body.get("arena"):
+                        try:
+                            require_approval("panel_run", gate=app.permissions)
+                        except (PermissionDenied, ApprovalRequired) as exc:
+                            return self._fail(403, "permission_denied",
+                                              str(exc).replace("ApprovalRequired: ", ""))
                     specs = []
                     for m in body.get("models", []):
                         wanted = (m.get("model") or "").strip()

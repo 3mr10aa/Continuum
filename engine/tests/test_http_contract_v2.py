@@ -173,7 +173,10 @@ class SurfaceTests(unittest.TestCase):
         the one /v1/chat already uses - is a model that has answered, then one nobody has
         tried, and never one recorded as refused.
         """
+        # An ordinary run spends the person's keys, so it needs the automation setting on
+        # as well as the scope; these tests are about the model-picking rule below it.
         self.gate.grant("automation.model_call", user_words="automatic")
+        self.gate.set_automation(automatic=True, surface="settings")
         self.app.provider_models = lambda _p: {
             "models": [{"id": "refused-model"}, {"id": "works-model"}]}
         self.app.data_dir = self.root / "data"
@@ -190,7 +193,10 @@ class SurfaceTests(unittest.TestCase):
                          "an automatic card must run the model the engine would pick")
 
     def test_an_automatic_card_with_no_model_left_is_refused_by_name(self):
+        # An ordinary run spends the person's keys, so it needs the automation setting on
+        # as well as the scope; these tests are about the model-picking rule below it.
         self.gate.grant("automation.model_call", user_words="automatic")
+        self.gate.set_automation(automatic=True, surface="settings")
         self.app.provider_models = lambda _p: {"models": []}
         status, body = self.raw("POST", "/v1/runs", {
             "models": [{"name": "one", "provider": self.provider,
