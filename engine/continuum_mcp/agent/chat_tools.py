@@ -145,6 +145,22 @@ def execute_call(registry: ToolRegistry, call: dict, seen: set | None = None, *,
         # on that chat with any arguments. The ticket gate proved it: model.build and
         # drawing.export, called with no arguments, were handed the same ticket number.
         bound = {"name": name, "arguments": args}
+        # app.command is one tool onto seventy-five rows, and a row that writes is a write. It
+        # goes through this same gate - bound under its own name, with its own arguments, and
+        # refused with a ticket - or it would be the one door a model could write through with
+        # nothing but a sentence. On 20 December it answered "needs_approval" and named no
+        # ticket, which is a write that can never be approved: worse than a refusal.
+        row_write = False
+        if name == "app.command":
+            from .actions import get as _row
+            _row_spec = _row(str(args.get("action") or ""))
+            if _row_spec is not None and _row_spec[2]:
+                bound = {"name": f"app.command:{_row_spec[0]}",
+                         "arguments": dict(args.get("args") or {})}
+                spec = ToolSpec(name=bound["name"], handler=spec.handler,
+                                permission="write", description=spec.description,
+                                input_schema=spec.input_schema)
+                row_write = True
         allowed = False
         # The runner is a pass-through: the person's ticket is for the call the program makes,
         # not for the runner that makes it, and spending it here would bind the approval to the
@@ -156,6 +172,16 @@ def execute_call(registry: ToolRegistry, call: dict, seen: set | None = None, *,
                         "content": json.dumps({"error": "needs_approval", "message": why,
                                                "ticket": ticket}, ensure_ascii=False)}
             allowed = True
+        if row_write and not allowed:
+            # A row that writes asks for the ticket on every path, the way ALWAYS_TICKET does:
+            # the automation grant covers a tool, not one of seventy-five rows inside it, and a
+            # row the person never saw cannot ride on it.
+            tid = tickets.request(bound, chat_id, bound["name"], "write")
+            words = sentence_ar(spec, tid)
+            return {"tool": name, "ok": False,
+                    "content": json.dumps({"error": "needs_approval", "message": words,
+                                           "ticket": tid, "said": words},
+                                          ensure_ascii=False)}
         if not allowed:
             said = None
             if allow_writes:
