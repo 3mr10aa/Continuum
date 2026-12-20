@@ -117,9 +117,10 @@ class LocalRuntime:
     def __init__(self, *, models_dir: Path, llama_dir: Path, model: str = DEFAULT_MODEL,
                  binary: str = "", threads: int = 0, context: int = 0, gpu_layers: int = 0,
                  allow_download: bool = True, start_timeout: float = 180.0,
-                 idle_seconds: float = 600.0, runlog=None):
+                 idle_seconds: float = 600.0, runlog=None, install_root: Path | None = None):
         self.models_dir = Path(models_dir)
         self.llama_dir = Path(llama_dir)
+        self._install_root = Path(install_root) if install_root is not None else None
         self.model_id = model
         self.spec = model_spec(model)  # an unknown id raises with the list of the ones that exist
         self.binary_override = binary
@@ -252,12 +253,33 @@ class LocalRuntime:
         """
         return self.models_dir.parent.parent / "llama" / LLAMA_BUILD
 
+    def install_root(self) -> Path:
+        """The folder this engine runs from: {app}, the folder above continuum_mcp.
+
+        The setup puts llama.cpp at {app}\\llama\\<build>. Deriving that from the models folder
+        was right on a default install and blind everywhere else: the models folder is
+        {app}\\data\\models by default, so moving it (CONTINUUM_LOCAL_MODELS_DIR) moved the
+        engine's idea of where the install is, the shipped runtime went invisible, and the chat
+        answered from a keyless provider instead of the model on the person's disk. The engine
+        knows where it itself lives, so it asks that too.
+        """
+        if self._install_root is not None:
+            return self._install_root
+        return Path(__file__).resolve().parents[2]
+
+    def install_payload_dir(self) -> Path:
+        """The runtime folder an install writes, found from the engine's own location."""
+        return self.install_root() / "llama" / LLAMA_BUILD
+
     def payload_binary(self) -> Path | None:
         asset = asset_for_this_platform()
         if asset is None:
             return None
-        candidate = self.payload_dir() / asset["binary"]
-        return candidate if candidate.exists() else None
+        for folder in (self.payload_dir(), self.install_payload_dir()):
+            candidate = folder / asset["binary"]
+            if candidate.exists():
+                return candidate
+        return None
 
     @property
     def binary_path(self) -> str:
@@ -297,13 +319,14 @@ class LocalRuntime:
         asset = asset_for_this_platform()
         if asset is None:
             raise ArtefactError(f"No pinned llama.cpp build for this platform ({os.name}).")
-        if self.payload_dir().is_dir():
-            # An installed copy that has lost its runtime. Downloading cannot repair it on a
-            # machine with no network - and that is exactly the machine this message is for: it
-            # used to say "the llama.cpp runtime was not downloaded: this machine has no network",
-            # which reads as "you need the internet" when the truth is "the install is incomplete".
-            raise ArtefactError(INSTALL_INCOMPLETE.format(
-                path=str(self.payload_dir() / asset["binary"])))
+        # An installed copy that has lost its runtime. Downloading cannot repair it on a machine
+        # with no network - and that is exactly the machine this message is for: it used to say
+        # "the llama.cpp runtime was not downloaded: this machine has no network", which reads as
+        # "you need the internet" when the truth is "the install is incomplete". Both places are
+        # checked, because a moved models folder used to hide the install's own folder entirely.
+        for folder in (self.install_payload_dir(), self.payload_dir()):
+            if folder.is_dir():
+                raise ArtefactError(INSTALL_INCOMPLETE.format(path=str(folder / asset["binary"])))
         if not self.allow_download:
             raise ArtefactError("The llama.cpp runtime is not on this machine and downloads are turned off.")
         self._refuse_offline("the llama.cpp runtime")

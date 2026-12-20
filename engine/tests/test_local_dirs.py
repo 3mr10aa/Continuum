@@ -102,6 +102,44 @@ class PayloadRuntimeTests(unittest.TestCase):
             self.assertIn("التركيب ناقص", status["error"])
             self.assertIn(asset["binary"], status["error"])
 
+    def _runtime_elsewhere(self, root: Path, install: Path):
+        """A runtime whose models folder is not under the install, which is the case that was
+        blind: the payload used to be found only by walking up from the models folder."""
+        from continuum_mcp.local_runtime import LocalRuntime
+        models = root / "moved" / "models"
+        models.mkdir(parents=True, exist_ok=True)
+        return LocalRuntime(models_dir=models, llama_dir=root / "moved" / "llama" / "b13269",
+                            model="qwen3-1.7b-q4_k_m", allow_download=False, install_root=install)
+
+    def test_a_moved_models_folder_still_finds_the_runtime_the_install_shipped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            install = root / "app"
+            payload = install / "llama" / "b13269"
+            payload.mkdir(parents=True)
+            (payload / "llama-server").write_bytes(b"stub")
+            runtime = self._runtime_elsewhere(root, install)
+            with mock.patch("continuum_mcp.local_runtime.server.asset_for_this_platform",
+                            return_value={"binary": "llama-server"}):
+                # the place derived from the models folder is somewhere else, and empty
+                self.assertNotEqual(runtime.payload_dir(), payload)
+                self.assertFalse(runtime.payload_dir().exists())
+                self.assertEqual(Path(runtime.binary_path), payload / "llama-server")
+
+    def test_a_moved_models_folder_with_no_installed_runtime_says_the_install_is_incomplete(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            install = root / "app"
+            (install / "llama" / "b13269").mkdir(parents=True)
+            runtime = self._runtime_elsewhere(root, install)
+            with mock.patch("continuum_mcp.local_runtime.server.asset_for_this_platform",
+                            return_value={"binary": "llama-server"}):
+                status = runtime.prepare(wait=True)
+            self.assertEqual(status["state"], "failed")
+            self.assertIn("التركيب ناقص", status["error"])
+            self.assertIn("llama-server", status["error"])
+            self.assertIn(str(install / "llama" / "b13269"), status["error"])
+
     def test_a_tree_with_no_payload_keeps_the_download_path(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
