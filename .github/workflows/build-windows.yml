@@ -278,6 +278,10 @@ jobs:
         shell: pwsh
     steps:
       - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.source_repository || github.repository }}
+          ref: ${{ inputs.source_ref || github.sha }}
+          token: ${{ secrets.gate_token || github.token }}
 
       - uses: actions/setup-python@v5
         with:
