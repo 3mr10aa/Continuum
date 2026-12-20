@@ -129,3 +129,66 @@ def test_a_connect_error_after_text_has_gone_out_is_not_retried(monkeypatch):
     # One attempt only: the piece that already reached the screen cannot be taken back, so a
     # second attempt would print the same words twice.
     assert _ClientFailsMidStream.attempts == 1
+
+
+class _RefusesStreamOptionsThenWorks:
+    """A server that answers 400 saying it does not know stream_options, then streams.
+
+    Asking for token counts must never cost the answer: the field is dropped, the refusal is
+    logged, and the same request goes again.
+    """
+
+    payloads = []
+
+    def __init__(self, *_a, **_kw):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+    def stream(self, _method, _url, headers=None, json=None):
+        _RefusesStreamOptionsThenWorks.payloads.append(dict(json or {}))
+        if "stream_options" in (json or {}):
+            return _Bad()
+        return _Ctx(GOOD)
+
+
+class _BadResp:
+    status_code = 400
+    headers = {"content-type": "application/json"}
+
+    def read(self):
+        return b'{"error":{"message":"unknown field stream_options"}}'
+
+
+class _Bad:
+    status_code = 400
+    headers = {"content-type": "application/json"}
+
+    def read(self):
+        return b'{"error":{"message":"unknown field stream_options"}}'
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+
+def test_a_server_that_refuses_stream_options_still_answers(tmp_path, monkeypatch):
+    from continuum_mcp.security import RunLog
+    _RefusesStreamOptionsThenWorks.payloads = []
+    monkeypatch.setattr(httpx, "Client", _RefusesStreamOptionsThenWorks)
+    log = RunLog(tmp_path / "runlog")
+    caller = mc.ModelCaller(_Keystore(), log)
+    frames = list(caller.stream(provider="groq", base_url="http://127.0.0.1:9/v1", model="m",
+                                messages=[{"role": "user", "content": "hi"}], keyless=True,
+                                api_key="k"))
+    assert any(kind == "delta" for kind, _ in frames), frames
+    first, second = _RefusesStreamOptionsThenWorks.payloads[:2]
+    assert "stream_options" in first
+    assert "stream_options" not in second, "the field was sent again after being refused"
+    assert any(row.get("event") == "stream_options_refused" for row in log.read()), log.read()

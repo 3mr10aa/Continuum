@@ -68,8 +68,13 @@ def test_the_local_stream_asks_for_usage_and_the_count_is_real(tmp_path):
     assert finish["usage"].get("total_tokens") == 62, finish["usage"]
 
 
-def test_a_hosted_provider_body_is_left_exactly_as_it_was(tmp_path):
-    """A gateway that would refuse an unknown field is not sent one on a guess."""
+def test_a_server_on_this_machine_is_asked_for_usage_whatever_it_is_called(tmp_path):
+    """A llama.cpp the person started themselves is the local server, by address.
+
+    The field used to go only to the engine's own provider id, so a run that drove the same
+    server through a plain provider entry got no usage block and the prompt's token count was
+    absent from the log.
+    """
     server = _serve()
     try:
         caller = ModelCaller(None, RunLog(tmp_path / "runlog"))
@@ -77,8 +82,20 @@ def test_a_hosted_provider_body_is_left_exactly_as_it_was(tmp_path):
     finally:
         server.shutdown()
     body = server.seen[-1]
-    assert "stream_options" not in body, body
+    assert body["stream_options"] == {"include_usage": True}, body
     assert body["stream"] is True
+
+
+def test_a_server_somewhere_else_is_left_exactly_as_it_was():
+    """An address on the local network is somebody else's machine, not this one."""
+    from continuum_mcp.security.model_call import asks_for_stream_usage
+
+    assert asks_for_stream_usage("groq", "https://api.groq.com/v1") is False
+    assert asks_for_stream_usage("groq", "http://192.168.1.9:8080/v1") is False
+    assert asks_for_stream_usage("groq", "http://127.0.0.1:8080/v1") is True
+    assert asks_for_stream_usage("groq", "http://localhost:8080/v1") is True
+    assert asks_for_stream_usage("groq", "http://[::1]:8080/v1") is True
+    assert asks_for_stream_usage(STREAM_USAGE_PROVIDER, "https://api.groq.com/v1") is True
 
 
 def test_the_stream_usage_provider_is_the_engines_own():
