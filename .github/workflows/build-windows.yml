@@ -2840,11 +2840,30 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $root = (Resolve-Path 'package').Path
           $lines = New-Object System.Collections.Generic.List[string]
+          $unreadable = New-Object System.Collections.Generic.List[string]
           foreach ($f in @(Get-ChildItem $root -Recurse -File -Force | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })) {
             $rel = $f.FullName.Substring($root.Length + 1)
             if ($rel -eq 'install-complete.txt') { continue }
-            $h = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
-            $lines.Add("$h  $rel")
+            # Read through the file's own stream, and name a file that cannot be read: the first
+            # cut called Get-FileHash straight and one null answer stopped the whole build with
+            # "You cannot call a method on a null-valued expression" and no file named.
+            $full = $f.FullName
+            if ($full.Length -gt 250) { $full = '\\?\' + $full }
+            try {
+              $stream = [System.IO.File]::Open($full, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+              try {
+                $sha = [System.Security.Cryptography.SHA256]::Create()
+                try { $h = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLower() }
+                finally { $sha.Dispose() }
+              } finally { $stream.Dispose() }
+              $lines.Add("$h  $rel")
+            } catch {
+              $unreadable.Add("$rel : $($_.Exception.Message)")
+            }
+          }
+          if ($unreadable.Count -gt 0) {
+            foreach ($u in $unreadable) { Write-Host "unreadable: $u" }
+            throw "$($unreadable.Count) file(s) in the payload could not be hashed, so the setup could not check them; they are named above"
           }
           $lines | Set-Content -Path 'installer/payload-manifest.txt' -Encoding utf8NoBOM
           $bytes = (@(Get-ChildItem $root -Recurse -File -Force) | Measure-Object -Property Length -Sum).Sum
