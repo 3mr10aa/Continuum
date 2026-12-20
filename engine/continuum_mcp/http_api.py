@@ -6,7 +6,7 @@ live one. Auth: every request needs the bearer token from that file, and the Hos
 127.0.0.1:<port> so a web page cannot reach this server through DNS rebinding.
 """
 from __future__ import annotations
-import hashlib, json, os, secrets, shutil, sys, tempfile, threading, time
+import hashlib, json, logging, os, re, secrets, shutil, sys, tempfile, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
@@ -1947,7 +1947,8 @@ class ApiServer:
                 attachment_names = [str(a.get("name") or "") for a in attachments if isinstance(a, dict)]
                 set_aside = []
                 if attachments:
-                    messages, set_aside = _with_attachments(messages, attachments)
+                    messages, set_aside = _with_attachments(
+                        messages, attachments, session_id=str(body.get("session_id") or ""))
                 # The chat route is not an MCP client, so it never receives the server's
                 # instructions. The same contract is prepended here: ours first, the caller's own
                 # system message after it, and theirs is never overwritten or dropped.
@@ -2569,7 +2570,74 @@ DRAWING_REFUSED = {
 }
 
 
-def _with_attachments(messages: list, attachments: list) -> tuple[list, list]:
+# Where a chat's attachments live on disk. A drawing attached to a message used to be read in a
+# scratch folder that was removed before the model ever ran, while the line the model received
+# told it to ask dwg.inspect about the file - so the only honest answer it could give was the
+# tool's own "no drawing at plan.dxf". The file now lives for the session instead: one folder per
+# session under the app's own data folder, removed when that session ends and swept once it is
+# stale, because a folder that never goes is a leak and a folder that goes too early is the bug.
+ATTACHMENT_ROOT = "chat_attachments"
+ATTACHMENT_TTL_HOURS = 24
+
+
+def _attachments_root() -> Path:
+    return Path(settings.data_dir) / ATTACHMENT_ROOT
+
+
+def _session_folder_name(session_id: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", str(session_id or "")).strip("._")
+    return cleaned[:80] or "_no_session"
+
+
+def session_attachments_dir(session_id: str) -> Path:
+    """This session's attachment folder, made if it is not there yet."""
+    folder = _attachments_root() / _session_folder_name(session_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def clear_session_attachments(session_id: str) -> bool:
+    """The session is over: its attachments go with it. True when something was removed."""
+    folder = _attachments_root() / _session_folder_name(session_id)
+    if not folder.is_dir():
+        return False
+    shutil.rmtree(folder, ignore_errors=True)
+    return True
+
+
+def sweep_attachments(*, keep: str = "", ttl_hours: float = ATTACHMENT_TTL_HOURS,
+                      now: float | None = None) -> list:
+    """Remove attachment folders that have gone stale, and never the one in hand.
+
+    A session that ends without saying so - the app closed, the machine restarted - leaves its
+    folder behind. This is what clears those, and `keep` is the session whose files are about to
+    be used, which must survive whatever its age.
+    """
+    root = _attachments_root()
+    if not root.is_dir():
+        return []
+    clock = time.time() if now is None else now
+    keep_name = _session_folder_name(keep)
+    gone = []
+    for folder in sorted(root.iterdir()):
+        if not folder.is_dir() or folder.name == keep_name:
+            continue
+        newest = max((item.stat().st_mtime for item in folder.rglob("*") if item.is_file()),
+                     default=folder.stat().st_mtime)
+        if clock - newest > ttl_hours * 3600:
+            shutil.rmtree(folder, ignore_errors=True)
+            gone.append(folder.name)
+    return gone
+
+
+def _safe_file_name(name: str, index: int, ext: str) -> str:
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", str(name or "")).strip("._") or f"attachment-{index}"
+    if not stem.lower().endswith("." + ext):
+        stem = f"{stem}.{ext}"
+    return f"{index}-{stem}"
+
+
+def _with_attachments(messages: list, attachments: list, session_id: str = "") -> tuple[list, list]:
     """Turn the contract's `attachments` into content the model receives.
 
     The request, for anyone who has to send one: POST /v1/chat with
@@ -2654,12 +2722,11 @@ def _with_attachments(messages: list, attachments: list) -> tuple[list, list]:
                 put_aside(name, kind, "too_large")
                 continue
             total += len(payload)
-            # The reader needs a file, and the bytes arrived in the request: they are written to
-            # a scratch file that is removed whatever happens, and the tool's own dispatch reads
-            # it - the same function dwg.inspect runs, so there is one reader, not two.
-            scratch = Path(tempfile.mkdtemp(prefix="continuum-attach-"))
-            target = scratch / f"attachment.{ext}"
-            read, code = {}, ""
+            # The file stays for the session: the model is told to ask dwg.inspect about it, and
+            # a tool cannot open what the engine deleted a moment earlier.
+            sweep_attachments(keep=session_id)
+            target = session_attachments_dir(session_id) / _safe_file_name(name, index, ext)
+            read, code, summary = {}, "", None
             try:
                 target.write_bytes(payload)
                 if ext == "dwg":
@@ -2673,13 +2740,18 @@ def _with_attachments(messages: list, attachments: list) -> tuple[list, list]:
                     except DwgRouteError as exc:
                         code = "dwg_no_converter" if getattr(exc, "code", 0) == 4 else "drawing_read_failed"
                 else:
-                    # The program's own DXF reader, the one the page route reads a DXF with.
-                    from .programs.autodesk.tools.dxf import read_dxf
-                    read = read_dxf(str(target))
+                    # The page's own reader, so the chat and the canvas cannot disagree about a
+                    # drawing: the summary below is read out of the same call the Core page makes.
+                    summary = read_drawing(str(target))
+                    read = summary
+            except GeometryRefused as exc:
+                # The page would refuse this drawing too, and it says why in its own words.
+                put_aside(name, kind, "drawing_read_failed")
+                logging.getLogger("continuum.attachments").info(
+                    "drawing %s refused by the page reader: %s", name, getattr(exc, "code", ""))
+                continue
             except Exception:  # noqa: BLE001 - a reader that raised is a set-aside with a reason
                 code = "drawing_read_failed"
-            finally:
-                shutil.rmtree(scratch, ignore_errors=True)
             if code or not read:
                 put_aside(name, kind, code if code in SET_ASIDE_SAID else "drawing_read_failed")
                 continue
@@ -2687,15 +2759,22 @@ def _with_attachments(messages: list, attachments: list) -> tuple[list, list]:
                 elements = read.get("elements")
                 geometry = read.get("geometry_count")
                 route = read.get("route") or ""
+                detail = (f"{elements} elements, {geometry} with geometry")
             else:
-                entities = read.get("entities") or []
-                elements = len(entities)
-                geometry = sum(1 for e in entities if isinstance(e, dict) and e.get("pts"))
+                counts = summary.get("counts") or {}
+                units = summary.get("unit_rule") or {}
+                layers = summary.get("layers") or []
                 route = "dxf"
+                detail = (f"units: {units.get('rule') or 'declared'}; "
+                          f"{counts.get('walls', 0)} walls, {counts.get('openings', 0)} openings, "
+                          f"{counts.get('columns', 0)} columns, {counts.get('beams', 0)} beams; "
+                          f"layers: {', '.join(layers[:6]) or 'none named'}")
             parts.append({"type": "text", "text": (
-                f"[drawing: {name}] read by the drawing reader, route {route or 'unknown'}: "
-                f"{elements} elements, {geometry} with geometry. "
-                "Ask dwg.inspect for the detail rather than guessing from this line.")})
+                f"[drawing: {name}] saved at {target} and read by the drawing reader, "
+                f"route {route or 'unknown'}: {detail}. "
+                "Answer from these numbers: they come from the same reader the canvas draws "
+                f"with. The file is at {target} for anything that opens files; dwg.inspect reads "
+                "the drawing open in the CAD application, not this one, so do not send it there.")})
         else:
             put_aside(name, kind, "unsupported_kind")
     if not parts:
