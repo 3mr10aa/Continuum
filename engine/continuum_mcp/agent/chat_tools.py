@@ -146,7 +146,10 @@ def execute_call(registry: ToolRegistry, call: dict, seen: set | None = None, *,
         # drawing.export, called with no arguments, were handed the same ticket number.
         bound = {"name": name, "arguments": args}
         allowed = False
-        if ticket:
+        # The runner is a pass-through: the person's ticket is for the call the program makes,
+        # not for the runner that makes it, and spending it here would bind the approval to the
+        # wrong call - the runner's own name and arguments.
+        if ticket and name != "tools.run":
             why = tickets.spend(ticket, bound, chat_id, kind=classify(spec))
             if why is not None:
                 return {"tool": name, "ok": False,
@@ -424,10 +427,15 @@ def registry_with_platform(base: ToolRegistry | None = None) -> ToolRegistry:
     return registry
 
 
-def chat_surface(fixed_registry: ToolRegistry, full_registry: ToolRegistry, model_id: str):
-    """The tools one model is offered, and the sentence saying why - see code_mode.py."""
+def chat_surface(fixed_registry: ToolRegistry, full_registry: ToolRegistry, model_id: str,
+                 *, ticket: str = "", chat_id: str = ""):
+    """The tools one model is offered, and the sentence saying why - see code_mode.py.
+
+    `ticket` and `chat_id` are passed through for code mode: the person's approval travels with
+    the request, and the call the program makes is the one that spends it.
+    """
     from .code_mode import chat_surface as _surface
-    return _surface(fixed_registry, full_registry, model_id)
+    return _surface(fixed_registry, full_registry, model_id, ticket=ticket, chat_id=chat_id)
 
 
 def chat_tool_names(base: ToolRegistry | None = None) -> list[str]:

@@ -2148,7 +2148,9 @@ class ApiServer:
                             # not draw" has two very different answers depending on which.
                             from .agent.chat_tools import chat_surface
                             surface = chat_surface(tools_now, app.chat_catalogue(),
-                                                   model.get("model", ""))
+                                                   model.get("model", ""),
+                                                   ticket=str(body.get("ticket") or ""),
+                                                   chat_id=str(body.get("session_id") or ""))
                             emit("notice", {"tools": surface.names(), "said": surface.said(),
                                             "tool_mode": surface.mode,
                                             "tool_mode_why": surface.why})

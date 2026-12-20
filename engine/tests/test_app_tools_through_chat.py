@@ -229,19 +229,45 @@ class TestCodeMode(EngineHarness):
         carried = [message for message in provider.seen[1]["messages"] if message.get("role") == "tool"]
         payload = json.loads(carried[-1]["content"])
         assert payload.get("ok") is False, payload
-        # The program's own error, in Arabic, saying what is missing and that nothing changed.
-        assert "التشغيل الآلي" in json.dumps(payload, ensure_ascii=False), payload
+        # The program's own error, in Arabic, asking for the person's approval for this call and
+        # carrying the ticket it would take.
+        refused = json.dumps(payload, ensure_ascii=False)
+        assert "موافقتك" in refused and "tk-" in refused, payload
         assert not target.exists(), "a setting was written with no approval anywhere"
 
-    def test_the_same_write_lands_once_the_person_has_granted_automation(self):
-        """The positive control: the gate is a gate, not a wall."""
+    def test_the_same_write_lands_once_the_person_approves_that_call(self):
+        """The positive control: the gate is a gate, not a wall.
+
+        Two approvals, and both are the product's own rules: the standing automation grant (what
+        every changing tool on this path needs) and a ticket for this exact call (what a setting
+        change needs on top, because it outlives the process). The second request carries the
+        ticket the first one asked for, exactly as a person's approval would.
+        """
+        import re
+
         from continuum_mcp.security.permission import PermissionGate
         from continuum_mcp.config import settings
+        from continuum_mcp.agent import tickets
         PermissionGate(Path(settings.grants_path)).set_automation(automatic=True, surface="settings")
         program = "result = call('settings.set', key='code_mode_memory_mb', value=512)"
-        provider = Provider([tool_call("tools.run", {"code": program}), answer("اتغيّر.")])
+        provider = Provider([tool_call("tools.run", {"code": program}), answer("محتاج موافقتك.")])
         try:
             _status, _raw = self.chat(provider, "some-large-model", message="خلّي الذاكرة 512")
+        finally:
+            provider.close()
+        asked = json.loads([message for message in provider.seen[1]["messages"]
+                            if message.get("role") == "tool"][-1]["content"])
+        found = re.search(r"tk-[0-9a-f]+", json.dumps(asked, ensure_ascii=False))
+        assert found, f"no ticket was asked for: {asked}"
+        assert not (self.data / "settings.json").exists(), "it ran before the person approved"
+
+        issued = tickets.issue(found.group(0), by="card")
+        assert issued["ok"] is True, issued
+
+        provider = Provider([tool_call("tools.run", {"code": program}), answer("اتغيّر.")])
+        try:
+            self.chat(provider, "some-large-model", message="خلّي الذاكرة 512",
+                      ticket=found.group(0))
         finally:
             provider.close()
         target = self.data / "settings.json"
