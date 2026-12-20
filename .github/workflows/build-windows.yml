@@ -5166,8 +5166,12 @@ jobs:
             # The empty canvas: the same app, the same build, the same view, with no drawing open.
             # Every frame below is measured against this one, so a surface that belongs to the page
             # cancels out and what is left is what the drawing put on the screen.
+            # A drawing this repository owns with nothing in its ENTITIES section: the page opens
+            # a real file, draws nothing, and prints zeros. That is the only honest baseline -
+            # "no file at all" turns out to leave the page's own sample plan on the screen, and a
+            # frame measured against that picture is measured against another drawing.
             $emptyStarted = Get-Date
-            python .github/scripts/core_shot.py $exe plan none
+            python .github/scripts/core_shot.py $exe plan ci/drawings/empty.dxf --baseline
             if ($LASTEXITCODE -ne 0) { throw "GATE FAILED: the empty canvas could not be photographed, so no frame has anything to be compared against (exit $LASTEXITCODE)" }
             $empty = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'core-plan-window.png' |
                        Where-Object { $_.LastWriteTime -gt $emptyStarted } | Sort-Object LastWriteTime | Select-Object -Last 1)

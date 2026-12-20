@@ -150,6 +150,7 @@ def main() -> int:
     # The third argument is a drawing, or the word none: none is the empty canvas, the same page
     # and the same build with nothing opened at all. The demo is not used for it either, because
     # a frame that is meant to be the baseline cannot have a drawing of its own in it.
+    baseline_mode = "--baseline" in sys.argv[3:]
     argument = sys.argv[3].strip() if len(sys.argv) > 3 else ""
     empty = argument.lower() == "none"
     drawing = "" if empty else (os.path.abspath(argument) if argument else "")
@@ -206,7 +207,13 @@ def main() -> int:
                           f"{len(window.getcolors(maxcolors=64) or [])} colour(s)")
         window.save(os.path.join(outdir, f"core-{view}-window.png"))
         ImageGrab.grab().save(os.path.join(outdir, f"core-{view}-desktop.png"))
-        if drawing:
+        if drawing and baseline_mode:
+            # The baseline is a drawing with nothing in it: the same page, the same build, the
+            # same open path, and a file whose ENTITIES section is empty. It has no journal row
+            # worth asserting on and no elements to find - the picture and the counters line are
+            # the whole point, and both are still taken below.
+            print("baseline: the page has a drawing open and nothing in it")
+        if drawing and not baseline_mode:
             # The journal the page keeps beside its data. An open that draws a picture but
             # writes no row is the exact defect this check was written for, so it is read
             # here rather than assumed from the picture.
