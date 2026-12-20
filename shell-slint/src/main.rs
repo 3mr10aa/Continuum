@@ -13321,6 +13321,9 @@ fn aside_line(items: &[serde_json::Value]) -> String {
             "drawing_read_failed" => format!("«{name}»: القارئ ماقدرش يفتح الرسمة، فاتسابت بره الرسالة."),
             "dwg_no_converter" => format!("«{name}»: محوّل الـDWG مش موجود على الجهاز، فاتساب بره الرسالة."),
             "no_geometry" => format!("«{name}»: الرسمة اتقرأت ومفيش فيها حاجة تترسم، فاتسابت بره الرسالة."),
+            "ifc_needs_cloud" => format!("«{name}»: الـIFC بيتقرا عن طريق Autodesk على السحابة، مش على الجهاز، فاتساب بره الرسالة."),
+            "rvt_needs_product" => format!("«{name}»: ملف ريفيت محتاج ريفيت متثبّت، فاتساب بره الرسالة."),
+            "no_reader" => format!("«{name}»: البيلد ده مفيهوش قارئ للصيغة دي، فاتساب بره الرسالة."),
             _ => row.get("said").and_then(|x| x.as_str()).unwrap_or("").to_string(),
         }
     }).filter(|l| !l.is_empty()).collect();

@@ -128,5 +128,13 @@ class DrawingAttachmentTests(unittest.TestCase):
         self.assertEqual(aside[0]["reason"], "unsupported_drawing", aside)
 
 
+    def test_a_format_the_reader_refuses_is_named_with_its_own_reason(self):
+        """An IFC is a format the reader knows and cannot read here: say which, not "unknown"."""
+        done, _ = self.chat([{"name": "model.ifc", "kind": "drawing",
+                              "data_b64": base64.b64encode(b"ISO-10303-21;" * 4).decode()}])
+        aside = done.get("set_aside") or []
+        self.assertEqual(aside[0]["reason"], "ifc_needs_cloud", aside)
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()
