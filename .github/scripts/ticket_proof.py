@@ -318,13 +318,16 @@ def run(args):
             raise Link(f"{args.write_tool} ran with no ticket at all: ok={call.get('ok')}. "
                        f"The class table does not treat it as a write, so the ticket gate "
                        f"was never reached. Result: {text[:300]}")
-        message = got(whole, "message") or field(text, "message") or ""
+        message = (got(whole, "message") or field(text, "message")
+                   or got(whole, "said") or field(text, "said") or "")
         ticket = str(got(whole, "ticket") or field(text, "ticket") or "")
         if ASKING not in message:
             raise Link(f"the refusal does not carry the approval sentence. It said: {message[:300]!r}")
         if not ticket:
             raise Link(f"the refusal names no ticket, so there is nothing to approve. "
-                       f"It said: {message[:300]!r}")
+                       f"It said: {message[:300]!r}. {args.write_tool} refuses with a sentence "
+                       f"of its own and no ticket: its rows are not behind the ticket gate that a "
+                       f"declared write goes through.")
         if not args.no_artifact and os.path.exists(target):
             raise Link(f"the engine refused the write and wrote it anyway: {target} exists")
         say("no ticket", "ok", f"nothing ran, and the app said: {message}")
@@ -362,7 +365,8 @@ def run(args):
         call, whole, text = the_call(events, args.write_tool)
         if not refused(call, text):
             raise Link("the same ticket wrote the file a second time")
-        message = got(whole, "message") or field(text, "message") or ""
+        message = (got(whole, "message") or field(text, "message")
+                   or got(whole, "said") or field(text, "said") or "")
         if SPENT not in message:
             raise Link(f"the second spend was refused, but not by name: {message[:300]!r}")
         if not args.no_artifact and sha256_of(target) != once:
@@ -397,7 +401,8 @@ def run(args):
         call, whole, text = the_call(events, args.write_tool)
         if not refused(call, text):
             raise Link("a made-up ticket was accepted")
-        message = got(whole, "message") or field(text, "message") or ""
+        message = (got(whole, "message") or field(text, "message")
+                   or got(whole, "said") or field(text, "said") or "")
         if NO_TICKET not in message:
             raise Link(f"a made-up ticket was refused, but not as an unknown ticket: "
                        f"{message[:300]!r}")
@@ -436,7 +441,8 @@ def run(args):
         events = chat(args.session, "build the model", args.chat_id, model_base,
                       args.model_name, ticket=cross)
         call, whole, text = the_call(events, "model.build")
-        message = got(whole, "message") or field(text, "message") or ""
+        message = (got(whole, "message") or field(text, "message")
+                   or got(whole, "said") or field(text, "said") or "")
         if call.get("ok") is not False:
             raise Link("a ticket issued for workspace_write ran model.build: one ticket "
                        "approves one call, not a chat")
@@ -466,7 +472,8 @@ def run(args):
             if call.get("ok") is not False:
                 raise Link(f"{tool} ran with no ticket: it changes something and the chat "
                            f"offered it as a read. Result: {text[:300]}")
-            message = got(whole, "message") or field(text, "message") or ""
+            message = (got(whole, "message") or field(text, "message")
+                   or got(whole, "said") or field(text, "said") or "")
             if ASKING not in message or not (field(text, "ticket") or got(whole, "ticket")):
                 raise Link(f"{tool} was refused, but not with the approval sentence and a "
                            f"ticket: {message[:300]!r}")
