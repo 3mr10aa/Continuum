@@ -80,12 +80,29 @@ def attached(path, kind, name=None):
             "data_b64": base64.b64encode(payload).decode("ascii")}
 
 
+def describe(events):
+    """What the stream actually was, in one line, so an empty answer names its cause."""
+    names = []
+    for event in events:
+        name = str(event.get("event") or "?")
+        detail = str(event.get("message") or event.get("detail") or event.get("prompt") or "").strip()
+        names.append(f"{name}({detail[:120]})" if detail else name)
+    return ", ".join(names) or "no events"
+
+
 def ask(base, token, text, attachment, model):
     payload = {"message": text, "session_id": "ci-attachment-" + attachment["name"].replace(".", "-"),
                "model": model, "messages": [], "attachments": [attachment]}
     events = post_stream(base, token, payload)
     done = done_of(events)
-    return str(done.get("text") or ""), list(done.get("set_aside") or []), len(events)
+    said = str(done.get("text") or "")
+    if not said.strip():
+        # An empty answer has a reason, and it is in the stream: image_intent is the engine
+        # reading the sentence as a request for a picture, error is the model failing. Both are
+        # printed as what they are instead of being reported as a missing drawing line.
+        raise Failure(f"the engine answered with no text for {attachment['name']}; "
+                      f"its events were: {describe(events)}")
+    return said, list(done.get("set_aside") or []), len(events)
 
 
 def main():
@@ -109,7 +126,7 @@ def main():
     print(f"attachments: {dwg} and {dxf}")
 
     # 1. a real DWG, through the chat, read by the drawing reader
-    text, set_aside, events = ask(base, token, "افتح الرسمة دي وقولي فيها إيه", attached(dwg, "drawing"), model)
+    text, set_aside, events = ask(base, token, "المرفق ده ملف CAD. اقراه وقولي إيه اللي جواه.", attached(dwg, "drawing"), model)
     print(f"dwg: events={events} set_aside={json.dumps(set_aside, ensure_ascii=False)}")
     print(f"dwg: the engine put in front of the model: {text.strip()[:400]!r}")
     if set_aside:
@@ -152,7 +169,7 @@ def main():
 
     # 4. the frame: the engine's own words, in a fixture the app draws
     fixture = {"messages": [
-        {"mine": True, "text": "افتح الرسمة دي وقولي فيها إيه", "files": [dwg]},
+        {"mine": True, "text": "المرفق ده ملف CAD. اقراه وقولي إيه اللي جواه.", "files": [dwg]},
         {"mine": False, "model": args.model_name, "text": dwg_line, "files": []},
         {"mine": True, "text": "وده ملف تاني مش رسمة", "files": [step]},
         {"mine": False, "model": args.model_name, "files": [],

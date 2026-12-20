@@ -5394,7 +5394,17 @@ jobs:
           $proof = $LASTEXITCODE
           if (-not $engine.HasExited) { Stop-Process -Id $engine.Id -Force -ErrorAction SilentlyContinue }
           if (-not $stub.HasExited) { Stop-Process -Id $stub.Id -Force -ErrorAction SilentlyContinue }
-          if ($proof -ne 0) { throw "ATTACHMENT FAILED for build $env:CONTINUUM_VERSION: the lines above name what the engine did with each attachment." }
+          if ($proof -ne 0) {
+            # The engine's own words when the proof is red: a step that says only "it failed"
+            # makes the next reader re-run the whole build to find out why.
+            Write-Host '--- engine stderr ---'
+            Get-Content (Join-Path $env:RUNNER_TEMP 'attach-engine.err') -ErrorAction SilentlyContinue | Select-Object -Last 40 | Write-Host
+            Write-Host '--- engine stdout ---'
+            Get-Content (Join-Path $env:RUNNER_TEMP 'attach-engine.out') -ErrorAction SilentlyContinue | Select-Object -Last 40 | Write-Host
+            Write-Host '--- stub stderr ---'
+            Get-Content (Join-Path $env:RUNNER_TEMP 'attach-stub.err') -ErrorAction SilentlyContinue | Select-Object -Last 20 | Write-Host
+            throw "ATTACHMENT FAILED for build $env:CONTINUUM_VERSION: the lines above name what the engine did with each attachment."
+          }
 
           # And the frame, from the app's own window, with the engine's words in it.
           $env:PROTO_CHAT_FIXTURE = $fixture
