@@ -441,10 +441,27 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'the prompt spec could not be built from the engine, so a session was not measured' }
             $toolsJson = ($spec.tools | ConvertTo-Json -Depth 30 -Compress)
             Write-Host ("session: {0} tools, tools block {1} characters, system line {2} characters" -f @($spec.tools).Count, $toolsJson.Length, "$($spec.system)".Length)
+            # Two turns, because the app's own system line tells the model to greet on the first
+            # message of any new conversation. One request is a first message, so the greeting is
+            # the correct answer to it and the drawing question never gets asked - which is what
+            # the 4B did, correctly, when this was one request. The greeting happens first here,
+            # and the drawing question is the second message, the way a person would ask it.
+            $greet = @{ model = 'session'; messages = @(
+                @{ role = 'system'; content = "$($spec.system)" },
+                @{ role = 'user'; content = 'مرحبا' }
+              ); temperature = 0.7; max_tokens = 128
+              chat_template_kwargs = @{ enable_thinking = $false } } | ConvertTo-Json -Depth 40 -Compress
+            $greetFile = Join-Path $root 'greet-body.json'
+            $greet | Out-File -FilePath $greetFile -Encoding utf8NoBOM
+            $greetAnswer = Invoke-WebRequest -Uri "http://127.0.0.1:$port/v1/chat/completions" -Method Post -ContentType 'application/json; charset=utf-8' -InFile $greetFile -UseBasicParsing -TimeoutSec 900
+            $greeting = ($greetAnswer.Content | ConvertFrom-Json).choices[0].message.content
+            Write-Host ("session first message answered: " + "$greeting".Length + " characters")
             $body = @{
               model       = 'session'
               messages    = @(
                 @{ role = 'system'; content = "$($spec.system)" },
+                @{ role = 'user'; content = 'مرحبا' },
+                @{ role = 'assistant'; content = "$greeting" },
                 @{ role = 'user'; content = 'افتح الملف sample_plan.dxf وقولي فيه إيه.' }
               )
               tools       = $spec.tools
