@@ -5507,6 +5507,58 @@ jobs:
           Write-Host ("attachment frame provenance: exe={0} sha256={1} run={2} job={3} theme=day fixture=the engine's own words" -f $exe, $exeSha, $env:GITHUB_RUN_ID, $env:GITHUB_JOB)
           "attachment: a DWG and a DXF attached to a chat were read by the drawing reader with route and counts, a .step was set aside as unsupported_drawing, and the frame carries the engine's own words" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
+      - name: The attachment's lifetime tests, and the callable file, inside the proof
+        # The attachment fix has four tests that live with it, and the parent made running them in
+        # the proof a condition: on the shell lane's box they are not evidence about the build that
+        # ships. They run here on the payload's own python, against the engine in package\engine,
+        # and every test name is printed with its result so a count cannot hide which one failed.
+        #
+        # The second file is recorded rather than gated. test_callable_through_chat.py has three
+        # failures that appear with and without the attachment change - timeouts on a loaded box -
+        # and the shell lane showed that with a stash run. This step prints the same names every
+        # run so the claim is checked rather than remembered; it does not turn the build red for a
+        # defect this change did not introduce, and it says so in the line it prints.
+        if: ${{ always() && inputs.chain }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app = (Resolve-Path 'package').Path
+          $py = Join-Path $app 'py\python.exe'
+          $engine = Join-Path $app 'engine'
+          if (-not (Test-Path $py)) { throw "no payload python at $py, so the engine's own tests cannot run" }
+          New-Item -ItemType Directory -Force -Path (Join-Path $engine 'tests') | Out-Null
+          New-Item -ItemType Directory -Force -Path (Join-Path $engine 'scripts') | Out-Null
+          Copy-Item 'engine\tests\test_chat_attachment_lifetime.py' (Join-Path $engine 'tests') -Force
+          Copy-Item 'engine\tests\test_callable_through_chat.py' (Join-Path $engine 'tests') -Force
+          Copy-Item '.github\scripts\run_chat_tests.py' (Join-Path $engine 'scripts') -Force
+          $env:PYTHONPATH = $engine
+          # The DWG branch is his case, and without a real DWG it skips rather than passing. The
+          # chain step already fetched example_r14.dwg for the attachments proof, so the same file
+          # is handed to the tests; if it is not there the step stops instead of skipping.
+          $dwg = Join-Path $env:RUNNER_TEMP 'attach-drawings\example_r14.dwg'
+          if (-not (Test-Path $dwg)) {
+            $found = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'example_r14.dwg' -ErrorAction SilentlyContinue | Select-Object -First 1)
+            if ($found.Count -eq 0) { throw "no example_r14.dwg under $env:RUNNER_TEMP, so the DWG branch of the attachment test cannot run - and a skip there is not a pass" }
+            $dwg = $found[0].FullName
+          }
+          $env:CONTINUUM_TEST_DWG = $dwg
+          Write-Host "attachment lifetime: DWG for the DWG branch: $dwg"
+          $runner = Join-Path $engine 'scripts\run_chat_tests.py'
+          Write-Host "attachment lifetime: running $(Join-Path $engine 'tests\test_chat_attachment_lifetime.py') on $py"
+          & $py $runner --file (Join-Path $engine 'tests\test_chat_attachment_lifetime.py') --label 'attachment lifetime' --no-skips 2>&1 | Tee-Object -Variable lifetime
+          $lifetimeCode = $LASTEXITCODE
+          $lifetime | Where-Object { $_ -match '^(attachment lifetime|Traceback|  File |[A-Za-z]*Error)' } |
+            Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if ($lifetimeCode -eq 2) { throw "the attachment lifetime tests could not be imported, so nothing in that file ran - that is not a pass" }
+          if ($lifetimeCode -eq 3) { throw "an attachment test skipped on the built tree, and a skip there is not a pass - the DWG branch is his case; the name and reason are above" }
+          if ($lifetimeCode -ne 0) { throw "the attachment lifetime tests failed on the built tree; the names are above" }
+          Write-Host "callable through chat: recorded, not gated - the same names fail with and without the attachment change (the shell lane's stash run)"
+          & $py $runner --file (Join-Path $engine 'tests\test_callable_through_chat.py') --label 'callable through chat' 2>&1 | Tee-Object -Variable callable
+          $callableCode = $LASTEXITCODE
+          $callable | Where-Object { $_ -match '^(callable through chat|Traceback|  File |[A-Za-z]*Error)' } |
+            Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if ($callableCode -eq 2) { throw "the callable file could not be imported, so its result says nothing either way" }
+          Write-Host "callable through chat: exit $callableCode - recorded above, not a gate on this build"
+
       - name: The ticket gate - a write the chat asks for, and the person's yes
         # Amr's gate, in his words: a write with no ticket writes nothing and says so in
         # Arabic, a write with its ticket writes once, and the same ticket again writes
