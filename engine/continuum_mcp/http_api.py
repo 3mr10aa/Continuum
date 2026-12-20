@@ -2376,6 +2376,9 @@ SET_ASIDE_SAID = {
     "drawing_read_failed": "{name}: the reader could not open this drawing, so it was left out",
     "dwg_no_converter": "{name}: the converter that reads a DWG is not on this machine, so it was left out",
     "no_geometry": "{name}: the drawing was read and there is nothing to draw in it, so it was left out",
+    "ifc_needs_cloud": "{name}: an IFC is read through Autodesk Model Derivative, not on this machine, so it was left out",
+    "rvt_needs_product": "{name}: a Revit model needs Revit installed, so it was left out",
+    "no_reader": "{name}: this build has no reader for that drawing format, so it was left out",
 }
 
 # What the chat accepts as a drawing. The same reader dwg.inspect uses reads it: a drawing is
@@ -2383,9 +2386,25 @@ SET_ASIDE_SAID = {
 # read is a format the chat can take and a format it refuses is refused the same way.
 DRAWING_EXTS = ("dwg", "dxf")
 
+# The formats the reader knows and refuses, each with the reason it refuses with. They are in the
+# drawing kind on purpose: a person who attaches an IFC should be told the build has no IFC reader,
+# not that the chat does not know what an IFC is.
+DRAWING_REFUSED = {
+    "ifc": "ifc_needs_cloud",
+    "rvt": "rvt_needs_product",
+    "dgn": "no_reader",
+}
+
 
 def _with_attachments(messages: list, attachments: list) -> tuple[list, list]:
     """Turn the contract's `attachments` into content the model receives.
+
+    The request, for anyone who has to send one: POST /v1/chat with
+    {"message": "...", "attachments": [{"name": "plan.dwg", "kind": "drawing",
+                                        "data_b64": "<base64 of the file's bytes>"}]}
+    The bytes always arrive base64 in `data_b64`, the kind says what they are (image, text,
+    drawing), and the name's suffix decides which reader the drawing goes to. A refusal comes back
+    in the reply's `set_aside` as {"name", "kind", "reason", "said"}; nothing is dropped silently.
 
     An attachment the engine cannot use is set aside rather than allowed to take the whole
     message with it: the rest of the message is a person's question, and losing it because
@@ -2443,6 +2462,9 @@ def _with_attachments(messages: list, attachments: list) -> tuple[list, list]:
             parts.append({"type": "text", "text": f"[attachment: {name}]\n{body}"})
         elif kind == "drawing":
             ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+            if ext in DRAWING_REFUSED:
+                put_aside(name, kind, DRAWING_REFUSED[ext])
+                continue
             if ext not in DRAWING_EXTS:
                 put_aside(name, kind, "unsupported_drawing")
                 continue
