@@ -227,6 +227,12 @@ on:
       gate_token:
         description: "A token that can read gate_repository. Only a gate call passes one."
         required: false
+      # Every secret this workflow reads has to be declared here, or the call is refused before
+      # it starts with nothing in the log. A gate call passes neither key: it signs nothing and
+      # publishes nothing, and the steps that read them are gated off.
+      CONTINUUM_UPDATE_SIGNING_KEY:
+        description: "The update-signing key. A gate call passes none."
+        required: false
   push:
     branches: ['ci/installer-updater']
 
