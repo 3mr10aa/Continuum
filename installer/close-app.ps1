@@ -45,6 +45,13 @@ function Get-AppProcess {
     $exe = [string]$proc.ExecutablePath
     $cmd = [string]$proc.CommandLine
     if ($exe -and $exe.StartsWith($updates, 'OrdinalIgnoreCase')) { continue }
+    # The setup that runs this script is not the app, and it does not look like itself: Inno
+    # extracts to a temporary folder and carries the original path in /SL5 on its command line,
+    # so the executable is outside {app}\updates while the command line names a file inside it.
+    # The command-line half of the match below then found the setup and the setup ended itself -
+    # exit -1 to the updater, with the setup's log stopping right after this file was extracted.
+    # A downloaded installer is never the app, by its path or by the path in its command line.
+    if ($cmd -and $cmd.IndexOf($updates, [StringComparison]::OrdinalIgnoreCase) -ge 0) { continue }
     # The app's own files, by the executable that runs them or by the file the command line
     # names. The second half is what catches wscript.exe holding Continuum.vbs and
     # powershell.exe holding launcher.ps1.
