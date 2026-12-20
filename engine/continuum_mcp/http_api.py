@@ -2769,6 +2769,21 @@ def _with_attachments(messages: list, attachments: list, session_id: str = "") -
                           f"{counts.get('walls', 0)} walls, {counts.get('openings', 0)} openings, "
                           f"{counts.get('columns', 0)} columns, {counts.get('beams', 0)} beams; "
                           f"layers: {', '.join(layers[:6]) or 'none named'}")
+            if summary is not None:
+                # The line and the page are the same read, so a difference here means something
+                # underneath changed - a second reader, a cached model, a file rewritten between
+                # the two calls. Named, not averaged: it is the only way this shows up before a
+                # frame does.
+                try:
+                    again = read_drawing(str(target))
+                    if (again.get("counts") or {}) != (summary.get("counts") or {}):
+                        logging.getLogger("continuum.attachments").warning(
+                            "drawing %s: the chat's numbers %s differ from the page's %s for %s",
+                            name, summary.get("counts"), again.get("counts"), target)
+                except Exception:  # noqa: BLE001 - a failed re-read is not a reason to drop the file
+                    logging.getLogger("continuum.attachments").warning(
+                        "drawing %s: the second read of %s failed, so the chat and the page were "
+                        "not compared", name, target)
             parts.append({"type": "text", "text": (
                 f"[drawing: {name}] saved at {target} and read by the drawing reader, "
                 f"route {route or 'unknown'}: {detail}. "
