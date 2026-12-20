@@ -28,7 +28,13 @@ CI_SYSTEM = (
     "question needs one; answer a plain question directly, with no tool."
 )
 
-QUESTION = "افتح الملف sample_plan.dxf وقولي فيه إيه."
+# The question as the app asks it, and the same question with the absolute Windows path the
+# engine-route test uses. The two differ only in the path, which is the one thing left that the
+# probe and that test do not share.
+QUESTIONS = [
+    ("repo filename", "افتح الملف sample_plan.dxf وقولي فيه إيه."),
+    ("absolute windows path", "افتح الملف D:\\a\\_temp\\example_r14.dwg وقولي فيه إيه."),
+]
 GREETING = "مرحبا"
 
 
@@ -52,10 +58,10 @@ def main() -> int:
         spec = json.load(handle)
     app_system, tools = spec["system"], spec["tools"]
 
-    def ask(system, history, temperature):
+    def ask(system, history, temperature, question):
         messages = [{"role": "system", "content": system}]
         messages.extend(history)
-        messages.append({"role": "user", "content": QUESTION})
+        messages.append({"role": "user", "content": question})
         payload = {"model": "probe", "messages": messages, "tools": tools, "tool_choice": "auto",
                    "temperature": temperature, "max_tokens": args.max_tokens,
                    "chat_template_kwargs": {"enable_thinking": False}}
@@ -72,22 +78,20 @@ def main() -> int:
                     {"role": "assistant", "content": greeting}]
 
     arms = [
-        ("app system, history, temp 0", app_system, with_history, 0),
         ("app system, no history, temp 0", app_system, [], 0),
-        ("app system, history, temp 0.7", app_system, with_history, 0.7),
-        ("app system, no history, temp 0.7", app_system, [], 0.7),
         ("CI system, no history, temp 0 (what the engine-route test sends)", CI_SYSTEM, [], 0),
-        ("CI system, history, temp 0", CI_SYSTEM, with_history, 0),
     ]
     print("greeting answered: %r" % greeting[:80])
     for label, system, history, temperature in arms:
+      for path_label, question in QUESTIONS:
         for repeat in range(1, args.repeats + 1):
-            message = ask(system, history, temperature)
+            message = ask(system, history, temperature, question)
             calls = [{"name": (call.get("function") or {}).get("name"),
                       "arguments": (call.get("function") or {}).get("arguments")}
                      for call in (message.get("tool_calls") or []) if call]
-            print("[%s] draw %d: content=%r tool_calls=%s"
-                  % (label, repeat, (message.get("content") or "")[:160], json.dumps(calls, ensure_ascii=False)))
+            print("[%s | %s] draw %d: content=%r tool_calls=%s"
+                  % (label, path_label, repeat, (message.get("content") or "")[:160],
+                     json.dumps(calls, ensure_ascii=False)))
     return 0
 
 
