@@ -1485,6 +1485,36 @@ jobs:
           # The version this folder is: read by the launcher, by the window, and compared by
           # the update check. Written here so it can never disagree with the build.
           $env:CONTINUUM_VERSION | Set-Content -Path "$app/version.txt" -Encoding ascii -NoNewline
+          # One number, one place. Everything that carries the version is set from this one, here,
+          # so no lane has to remember it: the two crates' package versions and the two lock
+          # files' entries for this project's own crates. On 20 December a bump moved three files
+          # and left the lock files behind, and cargo refused the tree under --locked before a
+          # single line of it was compiled.
+          foreach ($manifest in @('shell-slint/Cargo.toml', 'shell/Cargo.toml')) {
+            $lines = Get-Content $manifest
+            for ($i = 0; $i -lt $lines.Count; $i++) {
+              if ($lines[$i] -match '^version = "\d+\.\d+\.\d+"$') { $lines[$i] = "version = `"$env:CONTINUUM_VERSION`""; break }
+            }
+            Set-Content -Path $manifest -Value $lines
+            Write-Host "version: $manifest carries $env:CONTINUUM_VERSION"
+          }
+          foreach ($pair in @(@('shell-slint/Cargo.lock', 'continuum-ui'), @('shell/Cargo.lock', 'proto-iced'))) {
+            $lock = $pair[0]
+            $crate = $pair[1]
+            $lines = Get-Content $lock
+            $found = $false
+            for ($i = 0; $i -lt $lines.Count; $i++) {
+              if ($lines[$i] -eq "name = `"$crate`"") {
+                for ($j = $i + 1; $j -lt [Math]::Min($i + 4, $lines.Count); $j++) {
+                  if ($lines[$j] -match '^version = ') { $lines[$j] = "version = `"$env:CONTINUUM_VERSION`""; $found = $true; break }
+                }
+                break
+              }
+            }
+            if (-not $found) { throw "$lock has no entry for $crate, so its version cannot follow the build's" }
+            Set-Content -Path $lock -Value $lines
+            Write-Host "version: $lock carries $crate $env:CONTINUUM_VERSION"
+          }
           # The sentinel the installer writes last and deletes before it starts. It travels in the
           # payload because the setup copies it from here, and the launcher and the updater both
           # refuse a version stamp that this file does not agree with.
@@ -1586,6 +1616,25 @@ jobs:
 
           Write-Host "assembled: $((Get-ChildItem $app -Recurse -File | Measure-Object).Count) files under $app"
           Write-Host "package size: $([math]::Round((Get-ChildItem $app -Recurse -File | Measure-Object Length -Sum).Sum / 1MB, 1)) MB"
+
+      - name: The payload says which version it is, and it is the one being built
+        # A build without version.txt shipped once and the window said "unknown"; a payload with
+        # another build's number is worse, because everything downstream believes it. Both are
+        # cheap to check here and impossible to notice later.
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $f = 'package/version.txt'
+          if (-not (Test-Path $f)) { throw "the payload carries no $f, so the app would report an unknown version" }
+          $said = (Get-Content $f -Raw).Trim()
+          Write-Host "payload version.txt says '$said'; this build is '$env:CONTINUUM_VERSION'"
+          if ($said -ne $env:CONTINUUM_VERSION) { throw "the payload says '$said' and the build says '$env:CONTINUUM_VERSION'" }
+          foreach ($m in @('shell-slint/Cargo.toml', 'shell/Cargo.toml')) {
+            $line = @(Get-Content $m | Where-Object { $_ -match '^version = "\d+\.\d+\.\d+"$' })[0]
+            $v = $line.Substring(11).TrimEnd('"')
+            Write-Host "$m says $v"
+            if ($v -ne $env:CONTINUUM_VERSION) { throw "$m says $v and the build says $env:CONTINUUM_VERSION" }
+          }
+          "version: payload version.txt and both manifests carry $env:CONTINUUM_VERSION" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: The DWG converter goes into the payload - LibreDWG's dwg2dxf, pinned and hashed
         # Amr's drawings are DWG, and nothing in this tree reads a DWG without a converter. It is
