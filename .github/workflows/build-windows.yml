@@ -68,6 +68,14 @@ on:
         description: "Local model for the tool-choice step: qwen3-0.6b-q4_k_m or qwen3-1.7b-q4_k_m"
         type: string
         default: "qwen3-0.6b-q4_k_m"
+      footprint_questions:
+        # The product's own questions, three draws each, every answer printed: a drawing, layers,
+        # a unit conversion, quantities, a concept, and one request that should be refused. The
+        # capital-of-Egypt fixture cannot say whether a model is useful here, and a tier should
+        # not be chosen on it.
+        description: "Ask the pinned model the product's own questions and print every answer"
+        type: boolean
+        default: false
       footprint_session:
         # Off: a 64-token question with no system line and no tools block, which is a floor for
         # the process. On: the app's own system line and the app's own tools block in the
@@ -422,7 +430,7 @@ jobs:
             Get-Content $err -Tail 40 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host ("    " + $_) }
             throw 'the footprint was not measured'
           }
-          if ("${{ inputs.footprint_session }}" -eq 'true') {
+          if ("${{ inputs.footprint_session }}" -eq 'true' -or "${{ inputs.footprint_questions }}" -eq 'true') {
             # The real thing: the app's own system line and the app's own tools block, read from
             # the engine at this commit by .github/scripts/app_prompt_spec.py rather than copied
             # into a fixture that could drift, and a question a person would actually ask. This is
@@ -498,7 +506,13 @@ jobs:
           }
           $proc.Refresh()
           $peak = [math]::Round($proc.PeakWorkingSet64 / 1MB, 0)
-          $mode = if ("${{ inputs.footprint_session }}" -eq 'true') { 'session' } else { 'short' }
+          if ("${{ inputs.footprint_questions }}" -eq 'true') {
+            $specFile = Join-Path $root 'spec.json'
+            $spec | ConvertTo-Json -Depth 40 -Compress | Out-File -FilePath $specFile -Encoding utf8NoBOM
+            & python .github/scripts/product_questions.py --base-url "http://127.0.0.1:$port" --spec $specFile --repeats 3
+            if ($LASTEXITCODE -ne 0) { throw 'the product questions did not finish' }
+          }
+          $mode = if ("${{ inputs.footprint_questions }}" -eq 'true') { 'questions' } elseif ("${{ inputs.footprint_session }}" -eq 'true') { 'session' } else { 'short' }
           $line = ("footprint: peak working set {0} MiB on {1} at -c {2} on {3}, {4} request" -f $peak, $pick.file, $ctx, $env:RUNNER_OS, $mode)
           Write-Host $line
           $line | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
