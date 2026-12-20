@@ -7196,6 +7196,64 @@ fn gate_counters(c: &core::Core) {
     println!("gate counters: walls={walls} columns={columns} beams={beams} openings={openings} points={points}");
 }
 
+/// The numbers behind a plan that draws as a small mark: where the page thinks the plan is, how
+/// big it thinks it is, how big the plan's own shapes really are, and how long the walls are.
+///
+/// The page takes its span and centre from the whole 3D scene, so one element far from the rest
+/// shrinks everything drawn in the plan view. Whether that is what happened on a real file is a
+/// question about that file, and this line answers it in the run that photographs it.
+///
+/// Off unless PROTO_GATE_COUNTERS is set, like the counters, and behind the frames feature.
+#[cfg(feature = "frames")]
+fn gate_plan(c: &core::Core) {
+    if std::env::var("PROTO_GATE_COUNTERS").is_err() {
+        return;
+    }
+    let mut min = [f32::INFINITY, f32::INFINITY];
+    let mut max = [f32::NEG_INFINITY, f32::NEG_INFINITY];
+    for shape in &c.plan {
+        for p in &shape.points {
+            min[0] = min[0].min(p[0]);
+            min[1] = min[1].min(p[1]);
+            max[0] = max[0].max(p[0]);
+            max[1] = max[1].max(p[1]);
+        }
+    }
+    let (box_min, box_max, box_size) = if min[0].is_finite() && max[0].is_finite() {
+        (format!("({:.0},{:.0})", min[0], min[1]),
+         format!("({:.0},{:.0})", max[0], max[1]),
+         format!("{:.0}x{:.0}", max[0] - min[0], max[1] - min[1]))
+    } else {
+        ("(none)".to_string(), "(none)".to_string(), "none".to_string())
+    };
+    let walls: Vec<String> = c
+        .model
+        .as_ref()
+        .map(|m| {
+            m.walls
+                .iter()
+                .take(4)
+                .map(|w| {
+                    let dx = w.end[0] - w.start[0];
+                    let dy = w.end[1] - w.start[1];
+                    format!("{:.0}", (dx * dx + dy * dy).sqrt())
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    println!(
+        "gate plan: plan_span={:.0} plan_center=({:.0},{:.0}) plan_box={}..{} plan_box_size={} walls=[{}] shapes={}",
+        c.plan_span,
+        c.plan_center[0],
+        c.plan_center[1],
+        box_min,
+        box_max,
+        box_size,
+        walls.join(","),
+        c.plan.len()
+    );
+}
+
 fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<core::Core>>, path: String) {
     {
         let Some(ui) = ui.upgrade() else { return };
@@ -7247,6 +7305,8 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
             // the header now says, and the last line a run prints is the one the gate reads.
             #[cfg(feature = "frames")]
             gate_counters(&c);
+            #[cfg(feature = "frames")]
+            gate_plan(&c);
         });
     });
 }
@@ -7265,6 +7325,14 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
                 }
             }
             core_apply(&ui, &mut c);
+            // The demo says its own numbers. Without this the page drew a sample room while the
+            // last counters line a gate read was the startup zeros, so the picture and the count
+            // described two different states - and a gate that trusts the count passes a picture
+            // of the sample room as if it were a drawing.
+            #[cfg(feature = "frames")]
+            gate_counters(&c);
+            #[cfg(feature = "frames")]
+            gate_plan(&c);
         });
     }
     {
