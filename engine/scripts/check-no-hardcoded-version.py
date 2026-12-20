@@ -52,6 +52,11 @@ SPEC_VERSION_LITERALS = {
     ("continuum_mcp/utcp.py", "UTCP_VERSION"),
     # The retired seed server's own wire version, which its serverInfo reports.
     ("continuum_mcp/drawing/legacy/server.py", "WIRE_VERSION"),
+    # LibreDWG's own release, which the DWG converter is pinned to. It is the component's
+    # number, not the product's: it names the archive that gets downloaded and hashed, and it
+    # is read by the round-trip script from this one place. Left out of this list the guard
+    # fails the build four minutes in, before anything is built.
+    ("continuum_mcp/local_runtime/libredwg.py", "LIBREDWG_VERSION"),
 }
 
 SKIP_DIRS = {".git", "__pycache__", "build", "dist", ".venv", "node_modules", "data", "models"}
