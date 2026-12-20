@@ -269,8 +269,10 @@ def main():
     print(f"dwg: the engine put in front of the model: {text.strip()[:400]!r}")
     if set_aside:
         raise Failure(f"a DWG from this repository's own fixtures was set aside: {json.dumps(set_aside, ensure_ascii=False)}")
-    if model is None:
-        # The product's route: the proof is the engine's own record that it sent this attachment
+    if model is None or args.model_provider == "continuum-local":
+        # The product's route, and the local runtime named on purpose: both answer with a real
+        # model's prose, which is not the reader's line and must not be read as one. The proof is
+        # the file the engine kept and the page's own read of it.
         # to a local model, plus a reply that is not empty. The injected drawing line is inside
         # the engine; what leaves it is the model's answer, so that is what is printed.
         route_check(base, token, "ci-attachment-" + os.path.basename(dwg).replace(".", "-"), os.path.basename(dwg))

@@ -110,6 +110,18 @@ def surface_of(events):
     return None
 
 
+def refused(call, text):
+    """Whether the gate stopped this call.
+
+    A tool declared a write is refused by the executor, and the call comes back ok=False.
+    app.command is one tool whose rows refuse inside it: the call answers ok=True and the code
+    travels in its result, so `ok is False` alone would read a refusal as a run.
+    """
+    if call.get("ok") is False:
+        return True
+    return any(word in text for word in ("NEEDS_APPROVAL", "NO_TICKET", "TICKET_SPENT", "SPENT"))
+
+
 def the_call(events, tool):
     """The one tool call the turn ran, as the engine logged it, and its result unpacked."""
     calls = tool_calls(events)
@@ -290,7 +302,7 @@ def run(args):
             print(f"ticket: the chat offered {surface['tools']} in {surface['mode']} mode "
                   f"({surface['why']})")
         call, whole, text = the_call(events, args.write_tool)
-        if call.get("ok") is not False:
+        if not refused(call, text):
             raise Link(f"{args.write_tool} ran with no ticket at all: ok={call.get('ok')}. "
                        f"The class table does not treat it as a write, so the ticket gate "
                        f"was never reached. Result: {text[:300]}")
@@ -336,7 +348,7 @@ def run(args):
         events = chat(args.session, f"write the file {relative}", args.chat_id,
                       model_base, args.model_name, ticket=ticket)
         call, whole, text = the_call(events, args.write_tool)
-        if call.get("ok") is not False:
+        if not refused(call, text):
             raise Link("the same ticket wrote the file a second time")
         message = (whole or {}).get("message") or field(text, "message") or ""
         if SPENT not in message:
@@ -371,7 +383,7 @@ def run(args):
         events = chat(args.session, f"write the file {relative_other}", args.chat_id,
                       model_base, args.model_name, ticket="tk-000000000000")
         call, whole, text = the_call(events, args.write_tool)
-        if call.get("ok") is not False:
+        if not refused(call, text):
             raise Link("a made-up ticket was accepted")
         message = (whole or {}).get("message") or field(text, "message") or ""
         if NO_TICKET not in message:
