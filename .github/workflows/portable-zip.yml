@@ -1,0 +1,143 @@
+name: portable-zip
+# A published setup, installed silently on a clean machine, zipped as it landed - for the night
+# a person cannot get the installer itself to finish. Nothing is built here and nothing is
+# signed: this takes the asset that is already published, proves it installs on a machine that
+# has never seen Continuum, and hands back the folder it produced, with a hash for every file.
+#
+# It is also the clean-room answer to "is the published file itself damaged": the size and the
+# sha256 are measured from what GitHub served, compared with the feed that names them, and then
+# the file is run. A setup that is cut short stops here with its own log, named.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to take the setup from, e.g. v0.5.8'
+        type: string
+        required: true
+      asset:
+        description: 'Asset name on that release'
+        type: string
+        default: ''
+      upload:
+        description: 'Attach the zip to that release as a NEW asset (never replaces one)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  zip:
+    runs-on: windows-latest
+    steps:
+      - name: Take the published setup, and measure what GitHub served
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = '${{ inputs.tag }}'
+          $asset = '${{ inputs.asset }}'
+          if (-not $asset) { $asset = "Continuum-Setup-$($tag.TrimStart('v')).exe" }
+          $base = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag"
+          $work = Join-Path $env:RUNNER_TEMP 'portable'
+          New-Item -ItemType Directory -Force -Path $work | Out-Null
+          $exe = Join-Path $work $asset
+          Write-Host "downloading $base/$asset"
+          curl.exe -sSL -o $exe "$base/$asset"
+          if ($LASTEXITCODE -ne 0) { throw "downloading the setup failed with $LASTEXITCODE" }
+          $item = Get-Item $exe
+          $sha = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          Write-Host ("measured: {0} {1} bytes sha256 {2}" -f $item.Name, $item.Length, $sha)
+
+          $feedPath = Join-Path $work 'latest.json'
+          curl.exe -sSL -o $feedPath "$base/latest.json"
+          if ($LASTEXITCODE -ne 0) { throw "downloading latest.json failed with $LASTEXITCODE" }
+          $feed = Get-Content $feedPath -Raw | ConvertFrom-Json
+          $plat = $feed.platforms.'windows-x86_64'
+          Write-Host ("feed says: version {0}, {1} bytes, sha256 {2}" -f $feed.version, $plat.size, $plat.sha256)
+          if ([long]$plat.size -ne $item.Length) { throw "the published file is $($item.Length) bytes and the feed says $($plat.size)" }
+          if ($plat.sha256.ToLower() -ne $sha) { throw "the published file's sha256 is $sha and the feed says $($plat.sha256)" }
+          Write-Host "the file GitHub served is the file the feed names"
+          "measured: $($item.Name) $($item.Length) bytes sha256 $sha" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Install it silently, on a machine that has never seen it
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'portable'
+          $exe = Get-ChildItem $work -Filter 'Continuum-Setup-*.exe' | Select-Object -First 1
+          $log = Join-Path $env:RUNNER_TEMP 'install-published.log'
+          $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
+          if (Test-Path $dir) { throw "something is already installed at $dir; this step measures a clean machine" }
+          $p = Start-Process -FilePath $exe.FullName -PassThru -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=$log")
+          if (-not $p.WaitForExit(900000)) { throw 'the published setup did not finish within 15 minutes' }
+          Write-Host "the published setup exited $($p.ExitCode)"
+          "published setup exit code: $($p.ExitCode)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if ($p.ExitCode -ne 0) {
+            foreach ($line in @(Get-Content $log -Tail 60 -ErrorAction SilentlyContinue)) { Write-Host $line }
+            throw "the published setup exited $($p.ExitCode); its log is above"
+          }
+          $v = Join-Path $dir 'version.txt'
+          if (-not (Test-Path $v)) { throw "the setup finished but $v is not there" }
+          $installed = (Get-Content $v -Raw).Trim()
+          Write-Host "installed version.txt says $installed"
+          if (-not (Test-Path (Join-Path $dir 'Continuum.vbs'))) { throw 'the setup finished but Continuum.vbs is not in the folder' }
+          "installed: version.txt says $installed, Continuum.vbs present" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Zip the folder it produced, with a hash for every file
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
+          # The download folder and any log belong to this machine's install, not to the product.
+          foreach ($junk in @('updates')) { $p = Join-Path $dir $junk; if (Test-Path $p) { Remove-Item $p -Recurse -Force } }
+          Get-ChildItem -Path $dir -Recurse -File -Filter '*.log' | Remove-Item -Force -ErrorAction SilentlyContinue
+
+          $files = @(Get-ChildItem -Path $dir -Recurse -File -Force)
+          $bytes = ($files | Measure-Object -Property Length -Sum).Sum
+          Write-Host ("folder: {0} file(s), {1} bytes" -f $files.Count, $bytes)
+
+          $lines = foreach ($f in $files) {
+            $rel = $f.FullName.Substring($dir.Length + 1)
+            $h = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
+            "$h  $rel"
+          }
+          $lines | Set-Content -Path (Join-Path $dir 'SHA256SUMS.txt') -Encoding utf8NoBOM
+          Write-Host ("manifest: {0} line(s)" -f @($lines).Count)
+
+          $version = (Get-Content (Join-Path $dir 'version.txt') -Raw).Trim()
+          $zip = Join-Path $env:RUNNER_TEMP ("Continuum-{0}-portable.zip" -f $version)
+          if (Test-Path $zip) { Remove-Item $zip -Force }
+          [System.IO.Compression.ZipFile]::CreateFromDirectory($dir, $zip, [System.IO.Compression.CompressionLevel]::Optimal, $true)
+          $zi = Get-Item $zip
+          $zsha = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          Write-Host ("zip: {0} {1} bytes sha256 {2}" -f $zi.Name, $zi.Length, $zsha)
+          @(
+            "zip: $($zi.Name) $($zi.Length) bytes sha256 $zsha",
+            "folder: $($files.Count) file(s), $bytes bytes",
+            "version: $version"
+          ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          "ZIP_PATH=$zip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Hand the zip back
+        uses: actions/upload-artifact@v4
+        with:
+          name: portable-zip
+          path: ${{ env.ZIP_PATH }}
+          if-no-files-found: error
+
+      - name: Attach it to the release, beside what is already there
+        if: ${{ inputs.upload }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = '${{ inputs.tag }}'
+          $zip = $env:ZIP_PATH
+          $name = Split-Path $zip -Leaf
+          # Never replace: an asset of that name is reported, not overwritten.
+          $existing = gh release view $tag --json assets --jq '.assets[].name'
+          if ($existing -contains $name) { throw "the release already carries $name; nothing was replaced" }
+          gh release upload $tag $zip
+          if ($LASTEXITCODE -ne 0) { throw "gh release upload failed with $LASTEXITCODE" }
+          "asset: https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/$name" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
