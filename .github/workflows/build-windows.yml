@@ -5537,6 +5537,27 @@ jobs:
           # path the person uses and not only on the server underneath it.
           & $py .github/scripts/chain_proof.py --session $session --drawings $drawing --model-base $local.base_url --model-name $local.model
           $chain = $LASTEXITCODE
+          # What the runtime held, and what it was told to hold. Both are read while the
+          # process is alive, because a stopped process has no peak to read and the engine's
+          # own flags are the only honest source for the context the turn actually ran at.
+          # A context smaller than the request is the shape that produces reply_cut_short,
+          # so the two numbers belong in the same log as the counts.
+          $servers = @(Get-Process llama-server -ErrorAction SilentlyContinue)
+          if ($servers.Count -eq 0) {
+            Write-Host ("llama-server memory: no llama-server process was alive to measure for {0}" -f $local.model)
+          } else {
+            foreach ($ls in $servers) {
+              $peak = [math]::Round($ls.PeakWorkingSet64 / 1MB, 0)
+              $now  = [math]::Round($ls.WorkingSet64 / 1MB, 0)
+              Write-Host ("llama-server memory: model {0}, pid {1}, peak {2} MiB, at rest {3} MiB" -f $local.model, $ls.Id, $peak, $now)
+              try {
+                $cmd = (Get-CimInstance Win32_Process -Filter ("ProcessId = " + $ls.Id) -ErrorAction Stop).CommandLine
+                if ($cmd) { Write-Host ("llama-server flags: " + $cmd) }
+              } catch {
+                Write-Host "llama-server flags: the process command line could not be read"
+              }
+            }
+          }
           Stop-Process -Id $engine.Id -Force -ErrorAction SilentlyContinue
           Get-Process llama-server -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           if ($chain -ne 0) { throw "TOOLCHOICE FAILED at the engine chain: the model chose the tool, and the engine route named above did not carry it." }
