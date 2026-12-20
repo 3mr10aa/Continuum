@@ -90,9 +90,24 @@ def describe(events):
     return ", ".join(names) or "no events"
 
 
+def history(base, token, session_id):
+    """The engine's own record of what it sent, and to whom. Not our summary of it."""
+    request = urllib.request.Request(base + "/v1/history?session_id=" + session_id,
+                                     headers={"Authorization": "Bearer " + token})
+    try:
+        with urllib.request.urlopen(request, timeout=60) as answer:
+            return json.loads(answer.read().decode("utf-8", "replace")).get("records") or []
+    except Exception as error:  # noqa: BLE001 - the reason is the answer
+        return [{"unreadable": f"{type(error).__name__}: {error}"}]
+
+
 def ask(base, token, text, attachment, model):
     payload = {"message": text, "session_id": "ci-attachment-" + attachment["name"].replace(".", "-"),
-               "model": model, "messages": [], "attachments": [attachment]}
+               "messages": [], "attachments": [attachment]}
+    if model:
+        # A named model is the harness's own; leaving it out is the product's route, where the
+        # engine chooses - and with a local model on disk it chooses that one.
+        payload["model"] = model
     events = post_stream(base, token, payload)
     done = done_of(events)
     said = str(done.get("text") or "")
@@ -105,18 +120,44 @@ def ask(base, token, text, attachment, model):
     return said, list(done.get("set_aside") or []), len(events)
 
 
+def route_check(base, token, session_id, name, expect_local=True):
+    """What the engine says it did, in its own history, rather than what this script assumes."""
+    records = history(base, token, session_id)
+    blob = [json.dumps(record, ensure_ascii=False) for record in records]
+    named = [text for text in blob if name in text]
+    print(f"  history: {len(records)} record(s) for {session_id}, {len(named)} mention {name}")
+    for text in named[:2]:
+        print(f"  history row: {text[:400]}")
+    if expect_local:
+        local = [text for text in blob if "continuum-local" in text]
+        for text in local[:1]:
+            print(f"  history route: {text[:400]}")
+        if not named:
+            raise Failure(f"the engine's history has no record of a call carrying {name}")
+        if not local:
+            raise Failure(f"the engine's history shows no continuum-local call for {name}, so the "
+                          f"attachment did not go through the product's own route")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--session", required=True)
     parser.add_argument("--drawings", required=True, help="a folder holding example_r14.dwg and sample_plan.dxf")
-    parser.add_argument("--model-base", required=True, help="the stub's base url, in echo mode")
+    parser.add_argument("--model-base", default="",
+                        help="a stub's base url. Left empty, the engine chooses its own route - "
+                             "which with a local model on disk is the product's local route.")
     parser.add_argument("--model-name", default="ci-echo")
     parser.add_argument("--fixture-out", required=True, help="where to write the chat fixture for the frame")
     parser.add_argument("--picture-files", default="", help="a folder to copy the attachment files into for the fixture")
     args = parser.parse_args()
 
     base, token = session_of(args.session)
-    model = {"provider": "openai", "model": args.model_name, "base_url": args.model_base, "keyless": True}
+    model = None
+    if args.model_base:
+        model = {"provider": "openai", "model": args.model_name,
+                 "base_url": args.model_base, "keyless": True}
+    print("route: " + ("a loopback stub named in this proof" if model
+                       else "the engine's own choice - the product's route, no model named"))
     dwg = os.path.join(args.drawings, "example_r14.dwg")
     dxf = os.path.join(args.drawings, "sample_plan.dxf")
     for path in (dwg, dxf):
@@ -131,10 +172,18 @@ def main():
     print(f"dwg: the engine put in front of the model: {text.strip()[:400]!r}")
     if set_aside:
         raise Failure(f"a DWG from this repository's own fixtures was set aside: {json.dumps(set_aside, ensure_ascii=False)}")
-    if "[drawing:" not in text:
-        raise Failure(f"the engine did not report a drawing line for the DWG; it said {text[:300]!r}")
-    if "route" not in text or "elements" not in text or "geometry" not in text:
-        raise Failure(f"the drawing line carries no route, elements or geometry: {text[:300]!r}")
+    if model is None:
+        # The product's route: the proof is the engine's own record that it sent this attachment
+        # to a local model, plus a reply that is not empty. The injected drawing line is inside
+        # the engine; what leaves it is the model's answer, so that is what is printed.
+        route_check(base, token, "ci-attachment-" + os.path.basename(dwg).replace(".", "-"), os.path.basename(dwg))
+        if not text.strip():
+            raise Failure("the local route answered with no text at all")
+    else:
+        if "[drawing:" not in text:
+            raise Failure(f"the engine did not report a drawing line for the DWG; it said {text[:300]!r}")
+        if "route" not in text or "elements" not in text or "geometry" not in text:
+            raise Failure(f"the drawing line carries no route, elements or geometry: {text[:300]!r}")
     dwg_line = text.strip()
 
     # 2. a DXF, the other format the contract names
@@ -143,7 +192,11 @@ def main():
     print(f"dxf: the engine put in front of the model: {text_dxf.strip()[:300]!r}")
     if set_aside_dxf:
         raise Failure(f"the repository's own DXF was set aside: {json.dumps(set_aside_dxf, ensure_ascii=False)}")
-    if "[drawing:" not in text_dxf:
+    if model is None:
+        route_check(base, token, "ci-attachment-" + os.path.basename(dxf).replace(".", "-"), os.path.basename(dxf))
+        if not text_dxf.strip():
+            raise Failure("the local route answered the DXF with no text at all")
+    elif "[drawing:" not in text_dxf:
         raise Failure("the engine reported no drawing line for the DXF")
 
     # 3. a file that is not a drawing: set aside by name, and never turned into text
@@ -162,6 +215,8 @@ def main():
     if not (named & set(reasons)):
         raise Failure(f"a .step was not set aside by a named reason; it was {reasons}")
     print(f"step: refused by name: {sorted(named & set(reasons))}")
+    if model is None:
+        route_check(base, token, "ci-attachment-bracket-step", "bracket.step", expect_local=False)
     if "[drawing:" in text_step:
         raise Failure("a .step was reported as a drawing")
     if "ISO-10303-21" in text_step:

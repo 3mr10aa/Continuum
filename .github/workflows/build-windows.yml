@@ -5165,6 +5165,12 @@ jobs:
 
           # Both routes, every version band. The report says which cases drew, so the frames
           # below are taken of drawings that are actually on the screen rather than of nothing.
+          # The counting is proved before the gate runs, not reasoned about: a green page-only
+          # manifest must pass and a page-only one that drew nothing must fail. The wrong drew
+          # flag made a green page-only run fail itself, and no run in this tree would have shown
+          # that, because every manifest here has tool cases in it too.
+          python .github/scripts/drawing_gate.py --selftest
+          if ($LASTEXITCODE -ne 0) { throw "the gate's own counting failed its self-test, so no verdict it prints can be trusted" }
           $report = Join-Path $env:RUNNER_TEMP 'gate-report.json'
           $gate = 0
           & (Join-Path $app 'py\python.exe') .github/scripts/drawing_gate.py --manifest $manifestPath `

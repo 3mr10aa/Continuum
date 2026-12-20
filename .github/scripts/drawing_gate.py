@@ -123,15 +123,18 @@ def page_route(session_path, drawing):
         # reason, which is the one thing a gate must never print.
         error = body.get("error") if isinstance(body, dict) else None
         if isinstance(error, dict):
-            return None, f"refused it ({code} {error.get('code', '')}): {error.get('message', '')}"
-        return None, f"refused it ({code}): {json.dumps(body)[:300]}"
+            return None, f"refused it ({code} {error.get('code', '')}): {error.get('message', '')}", None
+        return None, f"refused it ({code}): {json.dumps(body)[:300]}", None
     counts = body.get("counts") or {}
     walls, columns = int(counts.get("walls") or 0), int(counts.get("columns") or 0)
     summary = (f"walls {walls}, columns {columns}, openings {counts.get('openings')}, "
                f"beams {counts.get('beams')}")
     if walls + columns <= 0:
-        return None, f"answered with a model and no shapes ({summary})"
-    return summary, None
+        return None, f"answered with a model and no shapes ({summary})", None
+    # The page route's own answer about whether it drew. Returning two values and letting the
+    # caller append a hard-coded None made "drew" true only for the tool route, so a green
+    # page-only run counted zero and failed itself.
+    return summary, None, summary
 
 
 def reader_probe(payload, drawing):
@@ -258,8 +261,58 @@ def tool_route(payload, drawing, workdir):
     return summary, None, True
 
 
+def selftest():
+    """The two cases that would have caught the wrong drew flag, run without an engine.
+
+    A gate that fails a green page-only run is worse than a miscounted line, so the counting is
+    tested rather than reasoned about: two page cases that both drew must pass, and a page case
+    that drew nothing must fail.
+    """
+    global page_route, tool_route, resolve
+    problems = []
+    work = tempfile.mkdtemp(prefix="gate-selftest-")
+    real_page, real_resolve = page_route, resolve
+    resolve = lambda case, manifest, workdir, drawings_dir: (case["file"], "selftest")
+
+    def run(page_answer):
+        global page_route, tool_route
+        page_route = lambda session, drawing: page_answer(drawing)
+        tool_route = lambda payload, drawing, workdir: (None, "no tool route", None)
+        cases = [{"acad_version": "R14", "file": "a.dwg", "routes": ["page"]},
+                 {"acad_version": "2018", "file": "b.dwg", "routes": ["page"]}]
+        manifest_path = os.path.join(work, "manifest.json")
+        with open(manifest_path, "w", encoding="utf-8") as handle:
+            json.dump({"cases": cases}, handle)
+        session_path = os.path.join(work, "session.json")
+        with open(session_path, "w", encoding="utf-8") as handle:
+            json.dump({"endpoint": "http://127.0.0.1:1", "token": "selftest"}, handle)
+        argv = sys.argv
+        sys.argv = ["drawing_gate.py", "--manifest", manifest_path, "--session", session_path,
+                    "--payload", "", "--work", work]
+        try:
+            return main()
+        finally:
+            sys.argv = argv
+
+    try:
+        if run(lambda drawing: ("walls 4, columns 0", None, "walls 4, columns 0")) != 0:
+            problems.append("a page-only manifest where every case drew must pass, and it failed")
+        if run(lambda drawing: (None, "answered with a model and no shapes (walls 0)", None)) == 0:
+            problems.append("a page-only manifest where nothing drew must fail, and it passed")
+    finally:
+        page_route, resolve = real_page, real_resolve
+    for line in problems:
+        print(f"SELFTEST FAILED: {line}", file=sys.stderr)
+    if problems:
+        return 1
+    print("SELFTEST PASSED: a green page-only run passes, and a page-only run that drew nothing fails")
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--selftest", action="store_true",
+                        help="prove the counting on two page-only cases, with no engine")
     parser.add_argument("--manifest", default="ci/drawings/manifest.json")
     parser.add_argument("--session", default=os.environ.get("PROTO_SESSION", ""))
     parser.add_argument("--payload", default=os.path.join("package"))
@@ -268,6 +321,8 @@ def main():
     parser.add_argument("--routes", default="")
     parser.add_argument("--report", default="", help="where to write what each route did, for the frames")
     args = parser.parse_args()
+    if args.selftest:
+        return selftest()
 
     os.makedirs(args.work, exist_ok=True)
     with open(args.manifest, "r", encoding="utf-8") as handle:
@@ -297,7 +352,7 @@ def main():
                 if route == "page":
                     if not args.session or not os.path.exists(args.session):
                         raise Failure("no engine session was given, so the page route cannot be asked")
-                    summary, why, _drew = page_route(args.session, drawing) + (None,)
+                    summary, why, _drew = page_route(args.session, drawing)
                 elif route == "tool":
                     summary, why, _drew = tool_route(args.payload, drawing, args.work)
                 else:
