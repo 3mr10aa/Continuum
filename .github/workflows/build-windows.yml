@@ -68,6 +68,10 @@ on:
         description: "Local model for the tool-choice step: qwen3-0.6b-q4_k_m or qwen3-1.7b-q4_k_m"
         type: string
         default: "qwen3-0.6b-q4_k_m"
+      footprint_context:
+        description: "Context size for the footprint measurement (the app's own tiers run at 2048)"
+        type: string
+        default: "2048"
       footprint_only:
         # Runs the footprint measurement and nothing else: no build, no installer, no publish.
         # It exists because the number that decides whether a model fits the 2 GB ceiling has to
@@ -382,7 +386,7 @@ jobs:
           Write-Host ("weights: {0}, {1} bytes, sha256 {2}" -f $pick.file, (Get-Item $weights).Length, $got)
           # No --chat-template-kwargs: that JSON carries spaces and quotes, Start-Process passes it
           # through Windows quoting, and the server never came up the one time it was there.
-          $ctx  = '2048'
+          $ctx  = "${{ inputs.footprint_context }}"
           $port = 51844
           $log  = Join-Path $root 'server.log'
           $err  = Join-Path $root 'server.err'
