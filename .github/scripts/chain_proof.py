@@ -268,6 +268,23 @@ def run(session, drawing, model_base, model_name):
           f"prompt_tokens={prompt} "
           f"reply_cut_short={'yes' if cut_short else 'no'} "
           f"events={sorted({str(e.get('event')) for e in events})}")
+    # The raw row, and the fields a reader would otherwise have to trust a derivation for: the
+    # usage block the provider sent, and where the reply stopped. A line that only says
+    # "prompt_tokens=2171 (event model_call)" asks the reader to believe the code that produced
+    # it; the row itself does not.
+    model_calls = [e for e in events if str(e.get("event")) == "model_call"]
+    if not model_calls:
+        print("  model_call  none in this stream")
+    for event in model_calls:
+        print(f"  model_call  {json.dumps(event, ensure_ascii=False)[:1200]}")
+        usage = event.get("usage") if isinstance(event.get("usage"), dict) else {}
+        finish = event.get("finish_reason")
+        if finish is None and isinstance(event.get("choice"), dict):
+            finish = event["choice"].get("finish_reason")
+        print(f"  model_call  finish_reason={finish if finish is not None else 'absent'} "
+              f"usage.prompt_tokens={usage.get('prompt_tokens', 'absent')} "
+              f"usage.completion_tokens={usage.get('completion_tokens', 'absent')} "
+              f"usage.total_tokens={usage.get('total_tokens', 'absent')}")
     print(f"  content  {text.strip()[:200]!r}")
     # Each call, and what the tool answered - because "the model chose nothing" and "the model
     # chose the tool and the tool refused" are two different findings that both end in no

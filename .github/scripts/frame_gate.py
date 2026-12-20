@@ -131,45 +131,53 @@ def main():
             baseline_problem = f"the baseline counters line is incomplete: {baseline_counters}"
         elif sum(values.values()) != 0:
             baseline_problem = f"the baseline is not empty: {baseline_counters}"
-        else:
-            print(f"  baseline counters: {baseline_counters}")
+    # The baseline speaks too: a check whose pass is silence cannot be audited, and a reader
+    # cannot tell "the pixels were compared against an empty canvas" from "nothing ran".
+    print(f"  baseline {sys.argv[1]}: counters="
+          f"{baseline_counters or 'none printed by the app'} -> "
+          f"{'PASS' if not baseline_problem else 'FAIL: ' + baseline_problem}")
+
     failed = []
     for path in sys.argv[2:]:
+        reasons = []
         mask, size = differing(baseline, canvas(path))
         width, height = size
         ink = sum(sum(row) for row in mask)
         coverage = ink / (width * height)
         shapes = regions(mask, width, height)
-        print(f"  frame {path}: coverage {coverage * 100:.2f}%, shapes {shapes}")
 
         plan = plan_for(path)
         if plan:
             print(f"    {plan}")
 
         line = counters_for(path)
+        values = parse_counters(line) if line else None
+        total = sum(values.values()) if values else None
         if line is None:
-            failed.append(f"{path}: the app printed no counters")
-            print("    counters: none - the app printed no gate counters line for this frame")
-            continue
-        values = parse_counters(line)
-        if values is None:
-            failed.append(f"{path}: the app printed no counters")
-            print(f"    counters: '{line}' is missing one of {', '.join(FIELDS)}")
-            continue
-        total = sum(values.values())
-        shown = ", ".join(f"{name} {values[name]}" for name in FIELDS)
-        print(f"    counters: {line} ({shown}, total {total})")
+            reasons.append("the app printed no counters")
+            counters_shown = "none"
+        elif values is None:
+            reasons.append("the app printed no counters")
+            counters_shown = f"incomplete ({line})"
+        else:
+            counters_shown = ", ".join(f"{name} {values[name]}" for name in FIELDS) + f", total {total}"
+            if coverage < MIN_COVERAGE:
+                reasons.append(f"frame shows no drawing (coverage {coverage * 100:.2f}% under "
+                               f"{MIN_COVERAGE * 100:.1f}%)")
+            if shapes < MIN_SHAPES:
+                reasons.append(f"frame shows no drawing (shapes {shapes} under {MIN_SHAPES})")
+            if total == 0:
+                reasons.append("counters are all zero")
+            if shapes >= MIN_SHAPES and total == 0:
+                reasons.append(f"the frame shows {shapes} shapes and the counters say zero")
+            if total > 0 and shapes < MIN_SHAPES:
+                reasons.append(f"the counters say {total} and the frame shows {shapes} shape(s)")
 
-        if coverage < MIN_COVERAGE:
-            failed.append(f"{path}: frame shows no drawing (coverage {coverage * 100:.2f}% under {MIN_COVERAGE * 100:.1f}%)")
-        if shapes < MIN_SHAPES:
-            failed.append(f"{path}: frame shows no drawing (shapes {shapes} under {MIN_SHAPES})")
-        if total == 0:
-            failed.append(f"{path}: counters are all zero")
-        if shapes >= MIN_SHAPES and total == 0:
-            failed.append(f"{path}: the frame shows {shapes} shapes and the counters say zero")
-        if total > 0 and shapes < MIN_SHAPES:
-            failed.append(f"{path}: the counters say {total} and the frame shows {shapes} shape(s)")
+        print(f"  frame {path}: coverage {coverage * 100:.2f}%, shapes {shapes}, "
+              f"counters={counters_shown} -> "
+              f"{'PASS' if not reasons else 'FAIL: ' + '; '.join(reasons)}")
+        failed.extend(f"{path}: {reason}" for reason in reasons)
+
     if baseline_problem:
         # A baseline that draws something measures every frame against another drawing, and a
         # frame can pass that comparison while showing nothing of its own. That is not a small
@@ -181,6 +189,8 @@ def main():
         for line in failed:
             print(f"GATE FAILED on the screen: {line}")
         return 1
+    print(f"GATE PASSED on the screen: {len(sys.argv) - 2} frame(s) measured against an empty "
+          f"baseline, each with its counters")
     return 0
 
 
