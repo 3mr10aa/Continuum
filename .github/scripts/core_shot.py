@@ -147,7 +147,12 @@ def main() -> int:
         return 2
     # A third argument is a drawing to open through the same door the file dialog uses.
     # With it, the demo is not used: the point of this frame is that a real open happened.
-    drawing = os.path.abspath(sys.argv[3]) if len(sys.argv) > 3 else ""
+    # The third argument is a drawing, or the word none: none is the empty canvas, the same page
+    # and the same build with nothing opened at all. The demo is not used for it either, because
+    # a frame that is meant to be the baseline cannot have a drawing of its own in it.
+    argument = sys.argv[3].strip() if len(sys.argv) > 3 else ""
+    empty = argument.lower() == "none"
+    drawing = "" if empty else (os.path.abspath(argument) if argument else "")
     if drawing and not os.path.exists(drawing):
         print(f"error: no drawing at {drawing}", file=sys.stderr)
         return 2
@@ -168,8 +173,10 @@ def main() -> int:
         env["PROTO_CORE_PATH"] = drawing
         env["PROTO_CORE_DETAILS"] = "1"
         print("opening through PROTO_CORE_PATH:", drawing)
-    else:
+    elif not empty:
         env["PROTO_CORE_DEMO"] = "1"    # the demo opens itself, marked as a demo, so there is a model
+    else:
+        print("nothing is opened: this frame is the empty canvas, for another frame to be measured against")
 
     log = open(os.path.join(outdir, "app.log"), "wb")
     proc = subprocess.Popen([exe], env=env, stdout=log, stderr=log)

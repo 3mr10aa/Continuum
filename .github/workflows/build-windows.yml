@@ -5162,6 +5162,19 @@ jobs:
             Start-Sleep -Seconds 3
             python -m pip install --quiet pillow
             if ($LASTEXITCODE -ne 0) { throw "pillow did not install" }
+
+            # The empty canvas: the same app, the same build, the same view, with no drawing open.
+            # Every frame below is measured against this one, so a surface that belongs to the page
+            # cancels out and what is left is what the drawing put on the screen.
+            $emptyStarted = Get-Date
+            python .github/scripts/core_shot.py $exe plan none
+            if ($LASTEXITCODE -ne 0) { throw "GATE FAILED: the empty canvas could not be photographed, so no frame has anything to be compared against (exit $LASTEXITCODE)" }
+            $empty = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'core-plan-window.png' |
+                       Where-Object { $_.LastWriteTime -gt $emptyStarted } | Sort-Object LastWriteTime | Select-Object -Last 1)
+            if ($empty.Count -eq 0) { throw "GATE FAILED: no frame was written for the empty canvas" }
+            Copy-Item $empty[0].FullName (Join-Path 'out' 'gate-baseline.png') -Force
+            Write-Host ("gate baseline: gate-baseline.png {0} bytes - the same build with nothing open" -f (Get-Item (Join-Path 'out' 'gate-baseline.png')).Length)
+            $frames = @()
             foreach ($case in $drawn) {
               $leaf = Split-Path $case.file -Leaf
               Write-Host "photographing $($case.acad_version): $leaf"
@@ -5173,15 +5186,30 @@ jobs:
               if ($shot.Count -eq 0) { throw "GATE FAILED: no frame was written for $($case.acad_version), $leaf" }
               $name = "gate-$($case.acad_version)-$([System.IO.Path]::GetFileNameWithoutExtension($leaf)).png"
               Copy-Item $shot[0].FullName (Join-Path 'out' $name) -Force
+              $frames += (Join-Path 'out' $name)
               Write-Host ("gate frame: {0} {1} bytes" -f $name, (Get-Item (Join-Path 'out' $name)).Length)
               "gate: $($case.acad_version) $leaf drawn and photographed, $name" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
             }
           }
           if (-not $engine.HasExited) { Stop-Process -Id $engine.Id -Force -ErrorAction SilentlyContinue }
+
+          # The verdict is the picture, not the route. A route that answers with walls is not a
+          # screen that drew them: on 20 December a build passed the route assertion and
+          # photographed a canvas with one small rectangle on it. So the pass condition is now
+          # the frame - how much of the canvas differs from the empty canvas of the same build,
+          # and how many separate shapes that difference makes - and the route numbers stay as a
+          # note above it.
+          if ($drawn.Count -eq 0) {
+            Write-Host "GATE FAILED on the screen: frame shows no drawing (the page route drew nothing to photograph)"
+            $gate = 1
+          } elseif ($frames.Count -gt 0) {
+            python .github/scripts/frame_gate.py out/gate-baseline.png @frames
+            if ($LASTEXITCODE -ne 0) { $gate = 1 }
+          }
           if ($gate -ne 0) {
             throw "GATE FAILED for build $env:CONTINUUM_VERSION: the line above names the route, the version, the file and the source. This build does not go to him."
           }
-          "GATE PASSED: every version band in ci/drawings/manifest.json was drawn on both routes by build $env:CONTINUUM_VERSION" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          "GATE PASSED: every frame shows a drawing measured against the empty canvas of the same build, $($drawn.Count) frame(s) of build $env:CONTINUUM_VERSION" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: The chain - one message, a drawing read, the page showing it
         # always(): the chain is a diagnostic as much as a proof. If the gate above went red,
