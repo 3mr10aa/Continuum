@@ -226,6 +226,16 @@ def run(session, drawing, model_base, model_name):
 
     # 2. the tool the model chose
     calls = tool_calls(events)
+    # The numbers first, before any assertion can throw: one arm of an A/B is a set of counts,
+    # and a step that dies before printing them costs a whole run to learn nothing.
+    text = reply_text(events)
+    cut_short = [e for e in events if str(e.get("event")) == "reply_cut_short"]
+    print(f"  measure  tool_calls={len(calls)} "
+          f"tools={[str(c.get('tool') or '') for c in calls]} "
+          f"content_chars={len(text)} "
+          f"reply_cut_short={'yes' if cut_short else 'no'} "
+          f"events={sorted({str(e.get('event')) for e in events})}")
+    print(f"  content  {text.strip()[:200]!r}")
     if not calls:
         raise Link("tool link: the model chose no tool at all. The engine logged no tool_call. "
                    f"Events seen: {sorted({str(e.get('event')) for e in events})}")
@@ -241,7 +251,6 @@ def run(session, drawing, model_base, model_name):
     # fields are read from the prefix; a field the prefix does not reach is reported as such
     # rather than treated as absent from the result.
     result = str(call.get("result") or "")
-    text = reply_text(events)
     cut = len(result) >= 300
     read_status = field(result, "status")
     read_code = field(result, "code")

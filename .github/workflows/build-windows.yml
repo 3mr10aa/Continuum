@@ -68,6 +68,14 @@ on:
         description: "Local model for the tool-choice step: qwen3-0.6b-q4_k_m or qwen3-1.7b-q4_k_m"
         type: string
         default: "qwen3-0.6b-q4_k_m"
+      tool_thinking:
+        # An A/B switch for one measurement, not a product setting: with "off" the engine also
+        # sends chat_template_kwargs.enable_thinking=false on a turn that offers tools. Empty
+        # means the variable is never set at all, so the request is the one this build always
+        # sent - the two arms differ by that field and nothing else.
+        description: "Set CONTINUUM_TOOL_THINKING for the tool-choice step (empty = unset, off = the switch on)"
+        type: string
+        default: ""
       footprint_probe:
         # One variable at a time on the drawing question: the app's system line against the CI
         # script's, history against none, temperature 0 against 0.7. It decides what the engine
@@ -5463,6 +5471,17 @@ jobs:
           $tools  = Join-Path $env:RUNNER_TEMP 'tools.json'
           $py     = Join-Path $app 'py\python.exe'
           $mode   = if ("${{ inputs.toolchoice_required }}" -eq 'true') { 'required' } else { 'auto' }
+          # The A/B switch, printed so the log says which arm this run is. Empty means the
+          # variable is not created: not created, rather than created empty, because the
+          # engine's test is on the value and a present-but-empty variable is a third state
+          # nobody asked to measure.
+          $thinking = "${{ inputs.tool_thinking }}"
+          if ($thinking) {
+            $env:CONTINUUM_TOOL_THINKING = $thinking
+            Write-Host ("tool thinking switch: CONTINUUM_TOOL_THINKING=" + $thinking + " (the engine inherits this)")
+          } else {
+            Write-Host 'tool thinking switch: not set - the request is the one this build always sent'
+          }
           $manifest = Get-Content ci/drawings/manifest.json -Raw | ConvertFrom-Json
           $case = $manifest.cases | Where-Object { $_.acad_version -eq 'R14' } | Select-Object -First 1
           $drawing = Join-Path $env:RUNNER_TEMP $case.file
