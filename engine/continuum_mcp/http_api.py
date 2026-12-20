@@ -2016,11 +2016,16 @@ class ApiServer:
                                 # started with. A prompt that does not fit is a defect of its own,
                                 # and this is where it shows before the server is asked anything.
                                 _specs = surface.specs if surface is not None else None
-                                emit("log", {"event": "budget",
-                                             "prompt_tokens_estimate": estimate_prompt_tokens(messages, _specs),
-                                             "context": local_context,
-                                             "max_tokens": (tool_budget(messages, _specs, local_context)
-                                                            if _specs else None)})
+                                budget = {"event": "budget",
+                                          "prompt_tokens_estimate": estimate_prompt_tokens(messages, _specs),
+                                          "context": local_context,
+                                          "max_tokens": (tool_budget(messages, _specs, local_context)
+                                                         if _specs else None)}
+                                emit("log", budget)
+                                # The same numbers in the run log, so anyone reading a log later
+                                # sees what the prompt was expected to cost and what the context
+                                # was, without having to have watched the stream.
+                                app.run_log.append(dict(budget))
                             streamed_chars = 0
                             streamed_text = ""
                             repetition_cut = None
