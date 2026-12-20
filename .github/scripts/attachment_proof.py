@@ -311,7 +311,9 @@ def main():
     print(f"dxf: the engine put in front of the model: {text_dxf.strip()[:300]!r}")
     if set_aside_dxf:
         raise Failure(f"the repository's own DXF was set aside: {json.dumps(set_aside_dxf, ensure_ascii=False)}")
-    if model is None:
+    if model is None or args.model_provider == "continuum-local":
+        # Same branch as the DWG above, and for the same reason: a real model's prose is not the
+        # reader's line. The proof is the kept file and the page's own read of it.
         route_check(base, token, "ci-attachment-" + os.path.basename(dxf).replace(".", "-"), os.path.basename(dxf))
         if not text_dxf.strip():
             raise Failure("the local route answered the DXF with no text at all")
