@@ -3147,20 +3147,11 @@ slint::slint! {
                             color: ink-strong; font-size: 12px;
                             horizontal-alignment: root.is-rtl ? right : left;
                         }
-                        // The geometry kernel the payload ships, its version and its licence, with
-                        // the source offer beside it: GPL-3.0-or-later wants the corresponding
-                        // source reachable from the thing that ships, not only in a commit message.
-                        if root.about-has-kernel : Text {
-                            x: 18px; y: 140px; width: parent.width - 116px;
-                            text: root.lang == "en" ? "Geometry kernel" : "المحرّك الهندسي";
-                            color: ink-dim; font-size: 9.5px;
-                            horizontal-alignment: root.is-rtl ? right : left;
-                        }
-                        if root.about-has-kernel : Text {
-                            x: 18px; y: 153px; width: parent.width - 116px; text: root.about-kernel;
-                            color: ink-strong; font-size: 12px;
-                            horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
-                        }
+                        // The kernel's name and version are not shown: Amr asked for the words
+                        // "المحرّك الهندسي" to go, and a version number with no label above it is
+                        // a number nobody can read. The source button stays - the library's
+                        // licence wants its source reachable from the thing that ships, not only
+                        // in a commit message - and it says what it is on its own face.
                         if root.about-has-kernel : Rectangle {
                             x: root.is-rtl ? 18px : parent.width - 18px - 78px; y: 145px;
                             width: 78px; height: 24px; border-radius: 12px;
