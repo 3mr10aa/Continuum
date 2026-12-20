@@ -56,7 +56,8 @@ from .knowledge.hub import local_hub, HubError, HubReader, hub_context
 from .knowledge.hub import _where as where_in
 from .config import settings
 from .security.keystate import KeyStateRegistry
-from .security.model_call import ModelCallError, answered_call, unanswered_status
+from .security.model_call import (ModelCallError, answered_call, estimate_prompt_tokens,
+                                  tool_budget, unanswered_status)
 from .collector import Collector
 from .orchestration.panel import ModelSpec
 from .orchestration.arena import Arena, NotEnoughAnswers, PanelSizeError
@@ -1732,12 +1733,18 @@ class ApiServer:
                                          {"provider": model["provider"], "model": model["model"],
                                           "why": model["why"]},
                                          session_id=str(body.get("session_id") or ""))
+                local_context = None
                 if str(model.get("provider") or "") == LOCAL_PROVIDER_ID:
                     # The address of a local server belongs to the engine, not to a file the shell
                     # saved: the port is asked of the OS at start time, so a base_url from last
                     # week may point at nothing. What was sent is replaced, and no key is ever
                     # attached to this provider.
                     local = app.local_runtime
+                    # The context the server was started with (-c in local_runtime/manifest.py).
+                    # The tool budget is measured against it: a budget bigger than the room left
+                    # after the prompt stops the server at once with finish_reason "length" and no
+                    # content, which reads on screen as a reply that was cut short.
+                    local_context = getattr(local, "context", None)
                     status = local.ensure() if local is not None else {"state": "failed", "error": "this engine has no local runtime"}
                     if status.get("state") != "ready":
                         def _mib(value) -> str:
@@ -1957,6 +1964,17 @@ class ApiServer:
                             # The tools travel with the streamed request: a model that is never
                             # offered a tool can never call one, and until this line existed the
                             # loop below could only start on a reply that already carried a call.
+                            if local_context:
+                                # Two numbers, on the path the person's window reads: what the
+                                # prompt is estimated to cost, and the context the server was
+                                # started with. A prompt that does not fit is a defect of its own,
+                                # and this is where it shows before the server is asked anything.
+                                _specs = surface.specs if surface is not None else None
+                                emit("log", {"event": "budget",
+                                             "prompt_tokens_estimate": estimate_prompt_tokens(messages, _specs),
+                                             "context": local_context,
+                                             "max_tokens": (tool_budget(messages, _specs, local_context)
+                                                            if _specs else None)})
                             streamed_chars = 0
                             streamed_text = ""
                             repetition_cut = None
@@ -1965,7 +1983,8 @@ class ApiServer:
                                     model=model.get("model", ""), messages=messages,
                                     purpose=body.get("purpose", "chat"), keyless=bool(model.get("keyless")),
                                     api_key=own_key or None,
-                                    tools=surface.specs if surface is not None else None):
+                                    tools=surface.specs if surface is not None else None,
+                                    context=local_context):
                                 if kind == "delta":
                                     streamed_chars += len(payload)
                                     streamed_text += payload
@@ -2018,7 +2037,7 @@ class ApiServer:
                                         model=model.get("model", ""), messages=msgs,
                                         purpose=body.get("purpose", "chat"),
                                         keyless=bool(model.get("keyless")),
-                                        api_key=own_key or None, **extra)
+                                        api_key=own_key or None, context=local_context, **extra)
                                     return {"text": got.get("text") or "",
                                             "tool_calls": got.get("tool_calls") or [],
                                             "status": got.get("status")}
@@ -2126,7 +2145,7 @@ class ApiServer:
                                                                 model=model.get("model", ""), messages=convo,
                                                                 purpose=body.get("purpose", "chat"),
                                                                 keyless=bool(model.get("keyless")),
-                                                                api_key=own_key or None, **extra)
+                                                                api_key=own_key or None, context=local_context, **extra)
                                 text = nxt.get("text") or ""
                                 usage = nxt.get("usage") or usage
                                 pending = list(nxt.get("tool_calls") or [])
