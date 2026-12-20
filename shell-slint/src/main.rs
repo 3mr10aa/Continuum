@@ -7196,6 +7196,59 @@ fn gate_counters(c: &core::Core) {
     println!("gate counters: walls={walls} columns={columns} beams={beams} openings={openings} points={points}");
 }
 
+/// The plan is fitted to the plan.
+///
+/// The flat drawing used to take its centre and span from the whole 3D scene, so one known
+/// element far from the rest - a wall 200 m out - made the span 204,800 mm and the walls he
+/// actually wanted to see came out as hairlines. The numbers are taken from the geometry the
+/// plan draws, with a margin so the drawing is not edge to edge, and nothing about the model
+/// changes: this decides how much of the page the drawing fills, not what the drawing is.
+fn fit_plan_to_plan(c: &mut core::Core) {
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+    for shape in &c.plan {
+        for p in &shape.points {
+            x0 = x0.min(p[0]);
+            y0 = y0.min(p[1]);
+            x1 = x1.max(p[0]);
+            y1 = y1.max(p[1]);
+        }
+    }
+    if !(x0.is_finite() && y0.is_finite() && x1.is_finite() && y1.is_finite()) {
+        return;
+    }
+    let w = (x1 - x0).max(1.0);
+    let h = (y1 - y0).max(1.0);
+    c.plan_center = [(x0 + x1) / 2.0, (y0 + y1) / 2.0];
+    // 1.12: a little air on every side, so a wall that is the whole drawing does not touch the
+    // page's own border and read as clipped.
+    c.plan_span = w.max(h) * 1.12;
+}
+
+/// A load that did not land leaves nothing of the page's own sample behind.
+///
+/// The demo is what a page opened with nothing loaded shows, and it stayed on screen when a file
+/// failed to open - so a refused file drew a sample room under a line saying the file did not
+/// load, and a gate that measured the picture against an empty canvas was measuring the sample
+/// room disappearing. A failed load clears the page and the reason line is the only thing on it.
+fn clear_core_page(c: &mut core::Core) {
+    c.loaded = false;
+    c.model = None;
+    c.scene = None;
+    c.plan.clear();
+    c.levels.clear();
+    c.hidden.clear();
+    c.history.clear();
+    c.picked = None;
+    c.name.clear();
+    c.status.clear();
+    // The page's own "demonstration data" line goes with the sample it describes: a cleared page
+    // that still says it is showing demo data is the same contradiction one layer up.
+    c.demo = false;
+    c.synced.clear();
+    c.verify_errors = 0;
+    c.verify_warnings = 0;
+}
+
 /// The numbers behind a plan that draws as a small mark: where the page thinks the plan is, how
 /// big it thinks it is, how big the plan's own shapes really are, and how long the walls are.
 ///
@@ -7271,6 +7324,9 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
             match answer {
                 Ok((200, Some(v))) => match c.load_file(&v) {
                     Ok(()) => {
+                        // How much of the page the drawing fills is decided here, from the
+                        // drawing itself, on every load.
+                        fit_plan_to_plan(&mut c);
                         c.note.clear();
                         c.note_detail.clear();
                         if let Some(file) = core::journal_path() {
@@ -7284,6 +7340,7 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
                     }
                 },
                 Ok((_, Some(v))) => {
+                    clear_core_page(&mut c);
                     let code = v.get("code").and_then(|x| x.as_str()).unwrap_or("");
                     let message = v.get("message").and_then(|x| x.as_str()).unwrap_or("");
                     let (line, detail) = core_refusal(code, message);
@@ -7291,11 +7348,13 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
                     c.note_detail = detail;
                 }
                 Ok((code, None)) => {
+                    clear_core_page(&mut c);
                     c.note = trf(format!("المحرّك رد ({code}) من غير سبب مكتوب."),
                                  format!("the engine answered ({code}) with no reason written."));
                     c.note_detail.clear();
                 }
                 Err(e) => {
+                    clear_core_page(&mut c);
                     c.note = tr("مش قادر أوصل للمحرّك.", "Cannot reach the engine.").to_string();
                     c.note_detail = e;
                 }
@@ -7322,6 +7381,7 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
                 // The demo opens by itself: something to look at before a real file.
                 if c.load_demo().is_ok() {
                     c.synced = "—".to_string();
+                    fit_plan_to_plan(&mut c);
                 }
             }
             core_apply(&ui, &mut c);
