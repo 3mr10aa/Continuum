@@ -4553,6 +4553,8 @@ jobs:
           $got = (Get-FileHash $cached -Algorithm SHA256).Hash.ToLower()
           if ($got -ne $sha) { throw "the weights for $choice_model hash to $got, and the manifest pins $sha" }
           Copy-Item $cached $weights -Force
+          $server = Join-Path $app 'llama\b13269\llama-server.exe'
+          if (-not (Test-Path $server)) { throw 'TOOLCHOICE FAILED at the runtime link: the payload carries no llama-server.exe' }
           # The footprint at the context the app would run, not at the arms harness's 4096. The
           # ceiling is about the machine Amr uses, which is Windows, so the number that decides it
           # has to be measured here at the context the engine starts its own server with. One
@@ -4581,8 +4583,6 @@ jobs:
             }
             if (-not $ctxProc.HasExited) { Stop-Process -Id $ctxProc.Id -Force -ErrorAction SilentlyContinue }
           } catch { Write-Host ("footprint at the app's context: not measured - " + $_.Exception.Message) }
-          $server = Join-Path $app 'llama\b13269\llama-server.exe'
-          if (-not (Test-Path $server)) { throw 'TOOLCHOICE FAILED at the runtime link: the payload carries no llama-server.exe' }
           $env:CONTINUUM_DATA_DIR             = $data
           $env:CONTINUUM_LOCAL_MODELS_DIR     = $models
           $env:CONTINUUM_LOCAL_LLAMA_BINARY   = $server
