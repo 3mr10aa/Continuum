@@ -2956,11 +2956,11 @@ slint::slint! {
                 x: 0; y: 0; width: parent.width; height: parent.height;
                 padding-top: 30px; padding-bottom: 26px;
                 spacing: 6px;
-                // The page is shorter than the window, and it used to sit on the top edge with
-                // the rest of the column empty under it - the same complaint Amr made about the
-                // chat, on a second page. Centred, the spare height is split above and below
-                // instead of collecting in one band at the bottom.
-                alignment: center;
+                // The page is shorter than the window. Centring the whole layout floated the
+                // foot strip into the middle of the page, which is worse than the empty band it
+                // replaced - a foot belongs at the foot. So the block above it is what gets
+                // centred, by two stretch spacers that split the spare height between them, and
+                // the strip stays last.
                 // No group alignment: the four stretch spacers between the bands own the spare
                 // height, so the page fills the column from the hero to the foot instead of
                 // clustering in the middle and leaving a band of nothing under it. The bands
@@ -2969,6 +2969,9 @@ slint::slint! {
                 // The page is composed the way his own utility composes its About: a hero band
                 // that fills the column, two equal panels under it, and a full-width strip at
                 // the foot. Nothing floats, and every band spans the column.
+                // The spare height, split: half above the hero, half under the panels. The
+                // foot strip below is last in the layout, so it stays on the bottom edge.
+                Rectangle { vertical-stretch: 1; }
                 // ---- the hero ----
                 // No stretch spacer above it. The page used to float in the middle of the
                 // column: a stretch band over the hero and another over the foot pushed the
@@ -3178,6 +3181,7 @@ slint::slint! {
                 // bottom edge with a hole above it.
                 Rectangle { height: 34px; }
 
+                Rectangle { vertical-stretch: 1; }
                 // ---- the foot: one strip, the panels' width, one centred line ----
                 // It used to span the whole column for a single short line, with the update
                 // control hanging under it as a second, smaller foot. At the panels' width
@@ -6969,7 +6973,10 @@ fn app_version() -> String {
             }
         }
     }
-    env!("CARGO_PKG_VERSION").to_string()
+    // No fallback to the crate's own version: Cargo.toml said 0.4.4 while the build was 0.5.8,
+    // so a copy shipped without version.txt told the person a version it was not. Amr's rule,
+    // decided 20 Dec: a wrong number is worse than a missing one.
+    tr("غير معروف", "unknown").to_string()
 }
 
 /// Is `candidate` a newer version than `current`? Compared field by field as numbers, so
