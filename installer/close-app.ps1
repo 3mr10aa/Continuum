@@ -4,12 +4,26 @@
 # the program's files. That is why it lives inside the setup and not only in update.ps1: a
 # version installed months ago carries its own older updater, and that older updater cannot
 # be taught this. The setup that arrives is always the new one, so this is where the closing
-# has to be. Windows' Restart Manager cannot close the engine (a console program with no
-# window), which is why the setup asks the Restart Manager and then fails; this asks the
-# window to close, waits, and only then ends what is left.
+# has to be.
 #
-# Only processes whose executable sits inside the app folder are touched. A python.exe
-# installed anywhere else on this machine belongs to the person and is never touched.
+# What it used to miss, and why the app was still running when the files were replaced:
+#
+#   * it matched on the process's own executable path. The app is started by wscript.exe
+#     ({app}\Continuum.vbs) which starts powershell.exe ({app}\launcher.ps1) which starts
+#     {app}\shell\continuum-ui.exe. The first two hosts live in System32, so neither was ever
+#     selected - and they hold Continuum.vbs and launcher.ps1 open the whole time the app runs,
+#     which are two of the files the install deletes.
+#   * Process.Path throws for a process of the other bitness. The setup is 32-bit, so the
+#     powershell.exe it runs is the SysWOW64 one, and for a 64-bit target that call fails, was
+#     caught, and the process was skipped. The script could report "nothing of the app is
+#     running" with the whole app running.
+#
+# So the selection is by WMI: a process belongs to the app when its executable is inside the
+# app folder OR its command line names a file inside it. Win32_Process answers for both
+# bitnesses and needs no per-process handle.
+#
+# Only processes that touch the app folder are touched. A python.exe installed anywhere else on
+# this machine belongs to the person and is never ended.
 #
 # Exit: 10 = something was closed, 0 = nothing was running, 2 = something would not close.
 param(
@@ -25,16 +39,26 @@ $updates = Join-Path $AppDir 'updates'
 
 function Get-AppProcess {
   $found = @()
-  foreach ($proc in @(Get-Process -ErrorAction SilentlyContinue)) {
-    if ($proc.Id -eq $PID) { continue }
-    $path = $null
-    try { $path = $proc.Path } catch { $path = $null }
-    if (-not $path) { continue }
-    if (-not $path.StartsWith($root, 'OrdinalIgnoreCase')) { continue }
-    if ($path.StartsWith($updates, 'OrdinalIgnoreCase')) { continue }
+  foreach ($proc in @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)) {
+    if ($null -eq $proc) { continue }
+    if ($proc.ProcessId -eq $PID) { continue }
+    $exe = [string]$proc.ExecutablePath
+    $cmd = [string]$proc.CommandLine
+    if ($exe -and $exe.StartsWith($updates, 'OrdinalIgnoreCase')) { continue }
+    # The app's own files, by the executable that runs them or by the file the command line
+    # names. The second half is what catches wscript.exe holding Continuum.vbs and
+    # powershell.exe holding launcher.ps1.
+    $byExe = $exe -and $exe.StartsWith($root, 'OrdinalIgnoreCase')
+    $byCmd = $cmd -and $cmd.IndexOf($root, [StringComparison]::OrdinalIgnoreCase) -ge 0
+    if (-not ($byExe -or $byCmd)) { continue }
     $found += $proc
   }
   return $found
+}
+
+function Show-Process($proc) {
+  $name = if ($proc.Name) { $proc.Name } else { 'process' }
+  return "$name ($($proc.ProcessId))"
 }
 
 $running = @(Get-AppProcess)
@@ -43,23 +67,26 @@ if ($running.Count -eq 0) {
   exit 0
 }
 
-Write-Output ("close-app: {0} process(es) of the app are running: {1}" -f $running.Count, (($running | ForEach-Object { "$($_.ProcessName) ($($_.Id))" }) -join ', '))
+Write-Output ("close-app: {0} process(es) of the app are running: {1}" -f $running.Count, (($running | ForEach-Object { Show-Process $_ }) -join ', '))
 foreach ($proc in $running) {
-  try { if ($proc.MainWindowHandle -ne 0) { $null = $proc.CloseMainWindow() } } catch { }
+  try {
+    $live = Get-Process -Id $proc.ProcessId -ErrorAction SilentlyContinue
+    if ($live -and $live.MainWindowHandle -ne 0) { $null = $live.CloseMainWindow() }
+  } catch { }
 }
 $deadline = (Get-Date).AddSeconds($WaitSeconds)
 while ((Get-Date) -lt $deadline -and @(Get-AppProcess).Count -gt 0) { Start-Sleep -Milliseconds 500 }
 
 foreach ($proc in @(Get-AppProcess)) {
-  Write-Output ("close-app: {0} ({1}) did not close by itself, so it is being ended" -f $proc.ProcessName, $proc.Id)
-  try { Stop-Process -Id $proc.Id -Force -ErrorAction Stop } catch { Write-Output "close-app: could not end $($proc.Id): $($_.Exception.Message)" }
+  Write-Output ("close-app: {0} did not close by itself, so it is being ended" -f (Show-Process $proc))
+  try { Stop-Process -Id $proc.ProcessId -Force -ErrorAction Stop } catch { Write-Output "close-app: could not end $($proc.ProcessId): $($_.Exception.Message)" }
 }
 $deadline = (Get-Date).AddSeconds($WaitSeconds)
 while ((Get-Date) -lt $deadline -and @(Get-AppProcess).Count -gt 0) { Start-Sleep -Milliseconds 500 }
 
 $left = @(Get-AppProcess)
 if ($left.Count -gt 0) {
-  Write-Output ("close-app: still running: {0}" -f (($left | ForEach-Object { "$($_.ProcessName) ($($_.Id))" }) -join ', '))
+  Write-Output ("close-app: still running: {0}" -f (($left | ForEach-Object { Show-Process $_ }) -join ', '))
   exit 2
 }
 Write-Output 'close-app: the app is closed'
