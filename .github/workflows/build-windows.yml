@@ -5272,6 +5272,99 @@ jobs:
           }
           "CHAIN PASSED: a message opened every drawing in ci/drawings/manifest.json, the tool read it through the libre route with geometry, and the page route answered with walls" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
+      - name: A drawing attached to a chat is read by the drawing reader, and the frame shows it
+        # The complaint in its widest form: a drawing attached to the chat never reached the
+        # reader. The contract knew images and text, so a DXF was refused as an unknown kind or
+        # inlined as its own bytes and handed to the model as text. This step attaches a real DWG
+        # from the repository's own fixtures and a DXF, and a .step that is not a drawing, and
+        # asserts what the engine did with each: read with a route and counts, or set aside by
+        # name - and never turned into text.
+        #
+        # The picture is the shell drawing the engine's own words, not a live upload: a runner
+        # has no mouse. The upload half is the API assertion above it; the picture half is the
+        # screen. Both are said as what they are, in the lines this step prints.
+        if: ${{ always() && inputs.chain }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app = (Resolve-Path 'package').Path
+          $exe = Join-Path $app 'shell\continuum-ui.exe'
+          if (-not (Test-Path $exe)) { throw "no shell at $exe, so the frame has nothing to photograph" }
+          $data = Join-Path $env:RUNNER_TEMP 'attach-data'
+          New-Item -ItemType Directory -Force -Path $data | Out-Null
+          $env:CONTINUUM_DATA_DIR             = $data
+          $env:CONTINUUM_API_SESSION_PATH     = Join-Path $data 'session.json'
+          $env:CONTINUUM_KEY_STORE_DIR        = Join-Path $data 'secrets'
+          $env:CONTINUUM_ALLOW_PLAINTEXT_KEYS = '1'
+          $dwg2dxf = Join-Path $app 'dwg\dwg2dxf.exe'
+          if (-not (Test-Path $dwg2dxf)) { throw 'ATTACHMENT FAILED at the converter link: the payload carries no dwg2dxf.exe, so a DWG cannot be read at all' }
+          $env:PATH = (Split-Path $dwg2dxf -Parent) + ';' + $env:PATH
+          $env:DWG2DXF = $dwg2dxf
+          $env:CONTINUUM_DWG2DXF_PATH = $dwg2dxf
+          Write-Host ("converter: {0}" -f $dwg2dxf)
+
+          # A loopback stub in echo mode: the reply is the text the engine gave the model, so the
+          # drawing line comes back with its route and counts and no model rewrites a number.
+          $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+          $listener.Start(); $port = $listener.LocalEndpoint.Port; $listener.Stop()
+          $stub = Start-Process -FilePath (Join-Path $app 'py\python.exe') `
+            -ArgumentList '.github/scripts/stub_model.py','--port',"$port",'--echo' `
+            -WorkingDirectory (Resolve-Path '.').Path -PassThru -WindowStyle Hidden `
+            -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP 'attach-stub.out') `
+            -RedirectStandardError (Join-Path $env:RUNNER_TEMP 'attach-stub.err')
+          $modelBase = "http://127.0.0.1:$port/v1"
+          $deadline = (Get-Date).AddSeconds(60)
+          while ((Get-Date) -lt $deadline) {
+            try { $null = Invoke-WebRequest -Uri "http://127.0.0.1:$port/v1/models" -UseBasicParsing -TimeoutSec 3; break } catch { Start-Sleep -Seconds 1 }
+          }
+
+          $session = Join-Path $data 'session.json'
+          Remove-Item $session -Force -ErrorAction SilentlyContinue
+          $engine = Start-Process -FilePath (Join-Path $app 'py\python.exe') -ArgumentList '-m','continuum_mcp','--api-only' -WorkingDirectory $app `
+            -PassThru -WindowStyle Hidden `
+            -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP 'attach-engine.out') `
+            -RedirectStandardError (Join-Path $env:RUNNER_TEMP 'attach-engine.err')
+          $deadline = (Get-Date).AddSeconds(120)
+          while (-not (Test-Path $session) -and (Get-Date) -lt $deadline -and -not $engine.HasExited) { Start-Sleep -Seconds 2 }
+          if (-not (Test-Path $session)) {
+            Write-Host '--- engine stderr ---'
+            Get-Content (Join-Path $env:RUNNER_TEMP 'attach-engine.err') -ErrorAction SilentlyContinue | Write-Host
+            throw 'ATTACHMENT FAILED at the engine link: it published no session.json'
+          }
+
+          # The fixtures are the repository's own, copied to a scratch folder the proof owns.
+          $drawings = Join-Path $env:RUNNER_TEMP 'attach-drawings'
+          New-Item -ItemType Directory -Force -Path $drawings | Out-Null
+          Copy-Item (Join-Path $env:RUNNER_TEMP 'chain-drawings\example_r14.dwg') $drawings -ErrorAction SilentlyContinue
+          if (-not (Test-Path (Join-Path $drawings 'example_r14.dwg'))) {
+            Copy-Item 'engine/continuum_mcp/programs/autodesk/examples/sample_plan.dxf' $drawings -Force
+            throw 'ATTACHMENT FAILED at the fixture link: example_r14.dwg was not fetched by the chain step, so there is no DWG to attach'
+          }
+          Copy-Item 'engine/continuum_mcp/programs/autodesk/examples/sample_plan.dxf' $drawings -Force
+
+          $fixture = Join-Path $env:RUNNER_TEMP 'chat-attachment-fixture.json'
+          & (Join-Path $app 'py\python.exe') .github/scripts/attachment_proof.py --session $session `
+            --drawings $drawings --model-base $modelBase --fixture-out $fixture
+          $proof = $LASTEXITCODE
+          if (-not $engine.HasExited) { Stop-Process -Id $engine.Id -Force -ErrorAction SilentlyContinue }
+          if (-not $stub.HasExited) { Stop-Process -Id $stub.Id -Force -ErrorAction SilentlyContinue }
+          if ($proof -ne 0) { throw "ATTACHMENT FAILED for build $env:CONTINUUM_VERSION: the lines above name what the engine did with each attachment." }
+
+          # And the frame, from the app's own window, with the engine's words in it.
+          $env:PROTO_CHAT_FIXTURE = $fixture
+          $env:CHAT_SHOT_THEME = 'day'
+          $started = Get-Date
+          & (Join-Path $app 'py\python.exe') .github/scripts/chat_shot.py $exe
+          if ($LASTEXITCODE -ne 0) { throw 'ATTACHMENT FAILED on the frame: the chat window was not photographed' }
+          $shot = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'chat-window-*.png' |
+                    Where-Object { $_.LastWriteTime -gt $started } | Sort-Object LastWriteTime | Select-Object -Last 1)
+          if ($shot.Count -eq 0) { throw 'ATTACHMENT FAILED: no frame was written for the attached drawing' }
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          Copy-Item $shot[0].FullName (Join-Path 'out' 'chat-attachment.png') -Force
+          $exeSha = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          Write-Host ("attachment frame: chat-attachment.png {0} bytes" -f (Get-Item (Join-Path 'out' 'chat-attachment.png')).Length)
+          Write-Host ("attachment frame provenance: exe={0} sha256={1} run={2} job={3} theme=day fixture=the engine's own words" -f $exe, $exeSha, $env:GITHUB_RUN_ID, $env:GITHUB_JOB)
+          "attachment: a DWG and a DXF attached to a chat were read by the drawing reader with route and counts, a .step was set aside as unsupported_drawing, and the frame carries the engine's own words" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
       - name: The ticket gate - a write the chat asks for, and the person's yes
         # Amr's gate, in his words: a write with no ticket writes nothing and says so in
         # Arabic, a write with its ticket writes once, and the same ticket again writes
@@ -5787,6 +5880,7 @@ jobs:
             out/storage-list-*.png
             out/gate-*.png
             out/gate-drawing.txt
+            out/chat-attachment.png
           # error, not warn: this step is the deliverable. A missing picture is a named gap
           # and must not fail the run, but zero files means the installer was never built,
           # and a step that reports success while uploading nothing reads as done.

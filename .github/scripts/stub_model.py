@@ -70,6 +70,17 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             body = {}
         messages = body.get("messages") or []
+        if "--echo" in sys.argv:
+            # Echo mode: the reply is the text the model was given, unchanged. It exists so a
+            # proof can read back exactly what the engine put in front of the model - a line
+            # with a route and counts in it - without a model paraphrasing the numbers.
+            users = [m for m in messages if m.get("role") == "user"]
+            said = tool_text(users[-1]) if users else ""
+            print(f"stub: echoing {len(said)} characters back", flush=True)
+            self.reply({"id": "stub-echo", "object": "chat.completion", "model": "stub",
+                        "choices": [{"index": 0, "finish_reason": "stop",
+                                     "message": {"role": "assistant", "content": said}}]})
+            return
         results = [m for m in messages if m.get("role") == "tool"]
         path = named_path(messages)
         if not results:

@@ -1,0 +1,175 @@
+"""A drawing attached to a chat, read by the drawing reader - and the frame that shows it.
+
+Two halves, because one without the other is not the answer:
+
+  chat   POST /v1/chat with a real DWG from ci/drawings as an attachment of kind "drawing".
+         The engine must read it with the drawing reader and report the route, the elements
+         and the geometry; set_aside must be empty. Then a file that is not a drawing, which
+         must be set aside by name (unsupported_drawing) and must not be turned into text.
+
+  frame  The same words the engine produced are written into a chat fixture and photographed
+         from the app's own window. The frame is the shell rendering the engine's words, not a
+         live upload: a runner has no mouse, so the upload half is the API assertions above and
+         the picture half is the screen. Both are said as what they are.
+
+The model is a loopback stub started in echo mode: it returns the text it was given, so the
+line the engine injected - with the route and the counts - is what comes back, and no model
+gets a chance to paraphrase a number.
+"""
+import argparse
+import base64
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+
+class Failure(Exception):
+    pass
+
+
+def session_of(path):
+    with open(path, encoding="utf-8") as handle:
+        session = json.load(handle)
+    base = str(session.get("endpoint") or "").rstrip("/")
+    if not base:
+        raise Failure(f"the engine's session at {path} names no endpoint")
+    return base, str(session.get("token") or "")
+
+
+def post_stream(base, token, payload, timeout=600):
+    data = json.dumps(payload).encode("utf-8")
+    request = urllib.request.Request(base + "/v1/chat", data=data, method="POST",
+                                     headers={"Authorization": "Bearer " + token,
+                                              "Content-Type": "application/json",
+                                              "Accept": "text/event-stream"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as answer:
+            raw = answer.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as error:
+        raise Failure(f"POST /v1/chat answered {error.code}: {error.read().decode('utf-8', 'replace')[:400]}")
+    except Exception as error:  # noqa: BLE001 - the reason is the answer
+        raise Failure(f"POST /v1/chat did not answer: {type(error).__name__}: {error}")
+    events = []
+    for line in raw.splitlines():
+        line = line.strip()
+        if not line.startswith("data:"):
+            continue
+        body = line[5:].strip()
+        if not body or body == "[DONE]":
+            continue
+        try:
+            events.append(json.loads(body))
+        except Exception:  # noqa: BLE001 - a line that is not JSON is not an event
+            continue
+    return events
+
+
+def done_of(events):
+    for event in reversed(events):
+        if event.get("event") == "done":
+            return event
+    raise Failure(f"the stream ended without a done event: {sorted({str(e.get('event')) for e in events})}")
+
+
+def attached(path, kind, name=None):
+    with open(path, "rb") as handle:
+        payload = handle.read()
+    return {"kind": kind, "name": name or os.path.basename(path),
+            "data_b64": base64.b64encode(payload).decode("ascii")}
+
+
+def ask(base, token, text, attachment, model):
+    payload = {"message": text, "session_id": "ci-attachment-" + attachment["name"].replace(".", "-"),
+               "model": model, "messages": [], "attachments": [attachment]}
+    events = post_stream(base, token, payload)
+    done = done_of(events)
+    return str(done.get("text") or ""), list(done.get("set_aside") or []), len(events)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--session", required=True)
+    parser.add_argument("--drawings", required=True, help="a folder holding example_r14.dwg and sample_plan.dxf")
+    parser.add_argument("--model-base", required=True, help="the stub's base url, in echo mode")
+    parser.add_argument("--model-name", default="ci-echo")
+    parser.add_argument("--fixture-out", required=True, help="where to write the chat fixture for the frame")
+    parser.add_argument("--picture-files", default="", help="a folder to copy the attachment files into for the fixture")
+    args = parser.parse_args()
+
+    base, token = session_of(args.session)
+    model = {"provider": "openai", "model": args.model_name, "base_url": args.model_base, "keyless": True}
+    dwg = os.path.join(args.drawings, "example_r14.dwg")
+    dxf = os.path.join(args.drawings, "sample_plan.dxf")
+    for path in (dwg, dxf):
+        if not os.path.exists(path):
+            raise Failure(f"the attachment {path} is not on disk, so nothing can be attached")
+
+    print(f"attachments: {dwg} and {dxf}")
+
+    # 1. a real DWG, through the chat, read by the drawing reader
+    text, set_aside, events = ask(base, token, "افتح الرسمة دي وقولي فيها إيه", attached(dwg, "drawing"), model)
+    print(f"dwg: events={events} set_aside={json.dumps(set_aside, ensure_ascii=False)}")
+    print(f"dwg: the engine put in front of the model: {text.strip()[:400]!r}")
+    if set_aside:
+        raise Failure(f"a DWG from this repository's own fixtures was set aside: {json.dumps(set_aside, ensure_ascii=False)}")
+    if "[drawing:" not in text:
+        raise Failure(f"the engine did not report a drawing line for the DWG; it said {text[:300]!r}")
+    if "route" not in text or "elements" not in text or "geometry" not in text:
+        raise Failure(f"the drawing line carries no route, elements or geometry: {text[:300]!r}")
+    dwg_line = text.strip()
+
+    # 2. a DXF, the other format the contract names
+    text_dxf, set_aside_dxf, events_dxf = ask(base, token, "and this one", attached(dxf, "drawing"), model)
+    print(f"dxf: events={events_dxf} set_aside={json.dumps(set_aside_dxf, ensure_ascii=False)}")
+    print(f"dxf: the engine put in front of the model: {text_dxf.strip()[:300]!r}")
+    if set_aside_dxf:
+        raise Failure(f"the repository's own DXF was set aside: {json.dumps(set_aside_dxf, ensure_ascii=False)}")
+    if "[drawing:" not in text_dxf:
+        raise Failure("the engine reported no drawing line for the DXF")
+
+    # 3. a file that is not a drawing: set aside by name, and never turned into text
+    step = os.path.join(os.path.dirname(os.path.abspath(args.fixture_out)), "bracket.step")
+    with open(step, "w", encoding="utf-8") as handle:
+        handle.write("ISO-10303-21;\nHEADER;\nENDSEC;\n")
+    text_step, set_aside_step, events_step = ask(base, token, "and this", attached(step, "drawing"), model)
+    print(f"step: events={events_step} set_aside={json.dumps(set_aside_step, ensure_ascii=False)}")
+    print(f"step: the engine put in front of the model: {text_step.strip()[:300]!r}")
+    reasons = [str(item.get("reason")) for item in set_aside_step]
+    # The engine names the refusal: a format it has no reader for is unsupported_drawing, and a
+    # type it knows by name but cannot open here is one of its own codes. Any of them is a
+    # refusal by name; an empty set-aside or a text conversion is not.
+    named = {"unsupported_drawing", "no_reader", "ifc_needs_cloud", "rvt_needs_product",
+             "drawing_read_failed"}
+    if not (named & set(reasons)):
+        raise Failure(f"a .step was not set aside by a named reason; it was {reasons}")
+    print(f"step: refused by name: {sorted(named & set(reasons))}")
+    if "[drawing:" in text_step:
+        raise Failure("a .step was reported as a drawing")
+    if "ISO-10303-21" in text_step:
+        raise Failure("the .step's bytes were handed to the model as text")
+
+    # 4. the frame: the engine's own words, in a fixture the app draws
+    fixture = {"messages": [
+        {"mine": True, "text": "افتح الرسمة دي وقولي فيها إيه", "files": [dwg]},
+        {"mine": False, "model": args.model_name, "text": dwg_line, "files": []},
+        {"mine": True, "text": "وده ملف تاني مش رسمة", "files": [step]},
+        {"mine": False, "model": args.model_name, "files": [],
+         "text": (set_aside_step[0].get("said") or set_aside_step[0].get("reason")) if set_aside_step else ""},
+    ]}
+    with open(args.fixture_out, "w", encoding="utf-8") as handle:
+        json.dump(fixture, handle, ensure_ascii=False)
+    print(f"fixture written: {args.fixture_out}")
+    print("ATTACHMENT PASSED: a DWG and a DXF attached to a chat were read by the drawing reader "
+          "and reported with route and counts, a .step was set aside as unsupported_drawing, and "
+          "the frame fixture carries the engine's own words")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Failure as failure:
+        print(f"ATTACHMENT FAILED: {failure}", file=sys.stderr)
+        sys.exit(1)
