@@ -1455,6 +1455,15 @@ slint::slint! {
         // The wall the chat's own controls live on: inside the chat's area, at its left
         // edge, so nothing sits above the chat and nothing is tucked into a bottom corner.
         property <length> wall-w: 136px;
+        // The conversation's column, and the composer's. One axis: what he writes sits exactly
+        // under the messages, at the same width. The bubbles were hugging the far right of a
+        // 1240 band while the input sat centred in the middle of the same band, so his text and
+        // the field he types into were 345px apart with dead space between them.
+        // 520: the width the pill already had, and now the width a bubble may grow to as well,
+        // so the field he types into and the words above it are one column at one width. The
+        // 52 on the reading edge is the plus button, which stays outside the pill where it is.
+        property <length> conv-w: 520px;
+        property <length> conv-x: root.is-rtl ? root.col-x + root.col-w - 52px - self.conv-w : root.col-x + root.wall-w;
         // The transcript's own scroll. Both containers in this toolkit read a written
         // viewport and ignored the write - measured: a real max-y of ~1658 and a viewport-y
         // that stayed 0 after every assignment - so the offset is a property here, written
@@ -1530,8 +1539,8 @@ slint::slint! {
         // than a request to a container that may or may not honour it.
         transcript-box := Rectangle {
             visible: root.screen == 0 && !root.menu-open;
-            x: root.col-x + root.wall-w; y: 70px;
-            width: root.col-w - root.wall-w;
+            x: root.conv-x; y: 70px;
+            width: root.conv-w;
             height: parent.height - 190px;
             clip: true;
             background: transparent;
@@ -1639,13 +1648,14 @@ slint::slint! {
                             }
                             HorizontalLayout {
                                 alignment: end;
-                                // The bubble takes the width of what was written, up to 470,
-                                // and wraps beyond it. A fixed 470 made a five-word message a
-                                // wide empty box: the empty space sat inside the bubble instead
-                                // of outside it. preferred-width is the single-line width of
-                                // the text, which does not depend on the width it is given.
+                                // The bubble takes the width of what was written, up to the
+                                // composer's own 520, and wraps beyond it: one column, one
+                                // maximum width, so the field he types into is exactly as wide
+                                // as the widest thing he wrote. A fixed width made a five-word
+                                // message a wide empty box; preferred-width is the single-line
+                                // width of the text, which does not depend on the width given.
                                 Rectangle {
-                                    width: min(470px, body.preferred-width + 28px);
+                                    width: min(root.conv-w, body.preferred-width + 28px);
                                     height: max(40px, body.preferred-height + 20px);
                                     border-radius: 12px; background: fill-hover;
                                     body := Text {
@@ -1816,9 +1826,9 @@ slint::slint! {
         // says the last thing that happened. It sits above the composer, so it is in reach
         // without scrolling to the end of the transcript.
         if root.screen == 0 && !root.menu-open && root.messages.length > 0 : Rectangle {
-            x: root.col-x + (root.col-w - 520px) / 2;
+            x: root.conv-x;
             y: composer.y - 30px;
-            width: 520px; height: 24px;
+            width: root.conv-w; height: 24px;
             background: transparent;
             // The whole conversation, in one press: the same copy mark as under a message,
             // at the reading edge of the column. The line beside it says what happened,
@@ -1871,11 +1881,11 @@ slint::slint! {
         // ---- the input: small, inside the column, mic inside, plus outside ----
         composer := Rectangle {
             visible: root.screen == 0;
-            x: root.col-x + (root.col-w - 520px) / 2;
+            x: root.conv-x;
             // Anchored at the bottom, so the pill grows upward and the line being typed never
             // moves off the bottom of the window.
             y: parent.height - 54px - self.height;
-            width: 520px;
+            width: root.conv-w;
             // One line is 42px; it grows with the words up to three lines and stops there, and
             // past that the field scrolls to keep the caret in view. The height comes from a
             // mirror of the text with the field's own font and width, because a field cannot
@@ -2026,7 +2036,7 @@ slint::slint! {
         // the plus, outside the pill on its right
         Rectangle {
             visible: root.screen == 0;
-            x: root.col-x + (root.col-w - 520px) / 2 + 520px + 10px;
+            x: root.conv-x + root.conv-w + 10px;
             y: parent.height - 96px;
             width: 42px; height: 42px;
             border-radius: 21px;
@@ -2046,7 +2056,7 @@ slint::slint! {
         // field wraps and grows and a field that wraps cannot take Enter as send; the arrow is
         // the control that always sends, and he asked for one by name.
         if root.screen == 0 && root.draft != "" : Rectangle {
-            x: root.col-x + (root.col-w - 520px) / 2 - 52px;
+            x: root.conv-x - 52px;
             y: parent.height - 96px;
             width: 42px; height: 42px;
             border-radius: 21px;
@@ -2064,9 +2074,9 @@ slint::slint! {
         // The files waiting for the next message: one line above the input, each with its
         // own size and a × . It is above the pill so it never pushes the send line down.
         if root.screen == 0 && (root.chips.length > 0 || root.attach-note != "") : Rectangle {
-            x: root.col-x + (root.col-w - 520px) / 2;
+            x: root.conv-x;
             y: parent.height - 132px;
-            width: 520px; height: 30px;
+            width: root.conv-w; height: 30px;
             background: transparent;
             HorizontalLayout {
                 alignment: end;
@@ -9155,6 +9165,20 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_keys(std::rc::Rc::new(slint::VecModel::from(rows)).into());
             }
         });
+    }
+    // Open one provider's popup from the environment, so the card can be photographed without
+    // a press. This calls the same keys_pop callback the card's TouchArea calls, with the same
+    // argument - it is a proof that the callback fills the popup, not a proof that the press
+    // lands; the press is what a person's finger does and what the harness cannot fake.
+    if let Ok(id) = std::env::var("PROTO_KEYS_POP") {
+        let id = id.trim().to_string();
+        if !id.is_empty() {
+            ui.invoke_keys_pop(id.clone().into());
+            println!("PROTO_KEYS_POP {} -> pop {}, mark {}, letter {}, site {}",
+                     id, ui.get_key_pop(),
+                     ui.get_key_pop_mark().size().width,
+                     ui.get_key_pop_mark_letter(), ui.get_key_pop_site());
+        }
     }
     if let Ok(n) = std::env::var("PROTO_KEYS_ROWS") {
         // After the engine's own reload lands, or the empty answer replaces the fixture.
