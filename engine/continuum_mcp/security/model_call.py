@@ -5,7 +5,7 @@ header, and never returned, logged or echoed. The run log gets the model name, t
 latency, the token counts and the HTTP status - never the key.
 """
 from __future__ import annotations
-import json, os, time
+import json, time
 
 
 # What every call asks for, explicitly. The server's own defaults decided this before and
@@ -21,13 +21,6 @@ SAMPLING = {"temperature": 0, "top_p": 1, "max_tokens": 512}
 # CI chain step failed on exactly that, with reply_cut_short in its log. A cap only stops a
 # model that never emits an end token, so more room here costs nothing but the stop it keeps.
 TOOL_MAX_TOKENS = 4096
-
-# A measurement switch, and nothing else: with CONTINUUM_TOOL_THINKING=off a tool turn also asks
-# the local template not to think first (chat_template_kwargs.enable_thinking=false). It exists so
-# one build can be measured twice on one machine - the field on and off - instead of comparing two
-# builds. Unset, the request is exactly what it was: no such field is sent at all.
-def tool_thinking_off() -> bool:
-    return (os.environ.get("CONTINUUM_TOOL_THINKING") or "").strip().lower() == "off"
 
 # The engine's own server. It is the one whose streamed replies arrive with no token
 # counts unless the request spells out that it wants them, and a counter that reads 0
@@ -172,8 +165,6 @@ class ModelCaller:
         if tools:
             request_body["tools"] = tools
             request_body["tool_choice"] = "auto"
-            if tool_thinking_off():
-                request_body["chat_template_kwargs"] = {"enable_thinking": False}
         # One call can need more room than the chat default: a reviewer scoring seven answers, or a
         # judge ranking eight, writes more than a chat turn and was being cut off mid-reply, which
         # then read as a model that would not answer.
@@ -276,8 +267,6 @@ class ModelCaller:
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
-            if tool_thinking_off():
-                payload["chat_template_kwargs"] = {"enable_thinking": False}
         if provider == STREAM_USAGE_PROVIDER:
             # The token counts travel in the last chunk only when the request asks for
             # them. Sent to the engine's own server, which supports it; a hosted gateway
