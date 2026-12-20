@@ -12430,6 +12430,9 @@ struct KeyData {
 /// Six rows in the key store, for the harness: the picture's providers are a fixture in the
 /// list model, and the popup reads the store, so without this the popup of a fixture provider
 /// opens on an empty row - no letter, no site, which is exactly the state Amr described.
+#[cfg(not(feature = "frames"))]
+fn seed_key_store() {}
+
 #[cfg(feature = "frames")]
 fn seed_key_store() {
     if std::env::var("PROTO_KEY_STORE").is_err() {
