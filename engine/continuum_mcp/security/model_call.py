@@ -50,11 +50,24 @@ def estimate_prompt_tokens(messages: list, tools: list | None = None) -> int:
     return int(chars / CHARS_PER_TOKEN) + 1
 
 
+# What a request may assume when nobody told it the context. A provider that declares no context
+# is not a provider with unlimited room: the old default sent a flat 4096 on top of whatever the
+# prompt cost, so a 2171-token prompt went out as 6267 against a 4096 context and survived only
+# because the model stopped by itself. 8192 is the smallest window the providers this app talks
+# to commonly serve, and the budget is computed from it like any other - never a constant.
+ASSUMED_CONTEXT_TOKENS = 8192
+
+
 def tool_budget(messages: list, tools: list | None, context: int | None) -> int:
-    """The output budget for this turn: the measured cap, or what the context leaves."""
-    if not context:
-        return TOOL_MAX_TOKENS
-    room = context - estimate_prompt_tokens(messages, tools) - PROMPT_MARGIN_TOKENS
+    """The output budget for this turn: always what the context leaves, never a constant.
+
+    `context` is the window the server was started with when the caller knows it, and the
+    assumed window when it does not. Either way the answer is context minus the prompt's own
+    cost minus a margin, floored so a turn can still answer: a budget that ignores the prompt is
+    how prompt + max_tokens came to be larger than the context on a route nobody computed it for.
+    """
+    window = context or ASSUMED_CONTEXT_TOKENS
+    room = window - estimate_prompt_tokens(messages, tools) - PROMPT_MARGIN_TOKENS
     return max(TOOL_MIN_TOKENS, min(TOOL_MAX_TOKENS, room))
 
 # The engine's own server. It is the one whose streamed replies arrive with no token

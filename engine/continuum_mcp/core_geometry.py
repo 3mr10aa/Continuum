@@ -215,6 +215,10 @@ def _model_from_dxf(file: Path, wall_height: float, source: Path, route: str) ->
     except Exception as exc:  # a broken DXF is a refusal, not a 500
         raise GeometryRefused("read_failed", f"the DXF could not be read: {type(exc).__name__}: {exc}")
     entities = read.get("entities") or []
+    # What the reader decided about this file's units, and whether the file said. It travels with
+    # the model so the page can say "this drawing did not declare its units and was read as
+    # millimetres" instead of handing over a number that looks measured and is a rule.
+    units = read.get("units") or {}
     if not entities:
         raise GeometryRefused("no_entities", "the DXF carries no entities in its model space")
 
@@ -242,6 +246,7 @@ def _model_from_dxf(file: Path, wall_height: float, source: Path, route: str) ->
         "verify": check,
         "counts": counts,
         "unknown": unknown,
+        "unit_rule": units,
         "layers": layers,
         "read_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }

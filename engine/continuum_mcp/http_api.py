@@ -2375,7 +2375,12 @@ class ApiServer:
                             # an empty choices list records a failure and downgrades a verified key.
                             # The local provider has no key to verify or downgrade, so the key
                             # state is only recorded for a provider that has one.
-                            if model.get("provider") != LOCAL_PROVIDER_ID:
+                            # A keyless call has no key behind it: recording "verified" from one
+                            # would make a card read as a working key that was never used. The
+                            # exclusion used to name the local provider only, so a keyless
+                            # loopback call to "openai" wrote a state for openai.
+                            if (model.get("provider") != LOCAL_PROVIDER_ID
+                                    and not model.get("keyless")):
                                 answered = answered_call(outcome)
                                 # The response's own status is recorded whether or not it answered,
                                 # so the key state and the run log cannot disagree in one request.
@@ -2440,9 +2445,11 @@ class ApiServer:
                             emit("log", {"event": "vocabulary_dropped", "provider": model.get("provider"),
                                          "effect": "the request goes again without the preferred vocabulary"})
                             continue
-                        if isinstance(exc, ModelCallError) and exc.provider:
+                        if (isinstance(exc, ModelCallError) and exc.provider
+                                and not model.get("keyless")):
                             # A failed call must be able to downgrade a verified key. It used to raise
                             # past the recording line, so a 401 left the row reading "verified".
+                            # A keyless call has no key behind it, so it says nothing about one.
                             app.key_states.record_call(exc.provider, answered=False, status=exc.status)
                         refused = isinstance(exc, ModelCallError) and exc.status in (400, 404)
                         if refused and _attempt == 0:

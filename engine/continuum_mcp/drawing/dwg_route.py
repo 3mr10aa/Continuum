@@ -293,13 +293,27 @@ def dxf_geometry(dxf_path: str) -> dict:
     # numbers for one file, and the person sees the contradiction. `dxf_geometry` used to count
     # the definitions and hand on the bare INSERTs, so everything a placement brings in was
     # missing from what the tool called geometry.
-    from ..programs.autodesk.tools.dxf import _pairs, explode_inserts, read_blocks
-    blocks = read_blocks(list(_pairs(open(dxf_path, "r", encoding="latin-1", errors="replace").read())))
+    from ..programs.autodesk.tools.dxf import _pairs, explode_inserts, read_blocks, unit_scale
+    pairs = list(_pairs(open(dxf_path, "r", encoding="latin-1", errors="replace").read()))
+    # The same decision the page's reader makes, from the same function: one place decides what
+    # a drawing's units are. This route used to apply no conversion at all, so the same file had
+    # one size through the page and another through the tool.
+    units = unit_scale(pairs)
+    scale = units["scale_to_mm"]
+    blocks = read_blocks(pairs)
     if blocks:
         entities, _stats = explode_inserts([_to_reader_shape(e) for e in entities], blocks)
         entities = [_from_reader_shape(e) for e in entities]
+    if scale != 1.0:
+        for e in entities:
+            if e.get("points"):
+                e["points"] = [[p[0] * scale, p[1] * scale] for p in e["points"]]
+            if e.get("insert_at"):
+                e["insert_at"] = [e["insert_at"][0] * scale, e["insert_at"][1] * scale]
+            if e.get("radius") is not None:
+                e["radius"] = e["radius"] * scale
     drawable = [e for e in entities if e["type"] in DRAWABLE and (e.get("points") or e.get("insert_at"))]
-    return {"entities": entities, "drawable": drawable,
+    return {"unit_rule": units, "entities": entities, "drawable": drawable,
             "elements": len(entities), "geometry_count": len(drawable),
             "block_elements": block_elements}
 

@@ -7211,6 +7211,158 @@ fn gate_counters(c: &core::Core) {
     println!("gate counters: walls={walls} columns={columns} beams={beams} openings={openings} points={points}");
 }
 
+/// The plan is fitted to the plan.
+///
+/// The flat drawing used to take its centre and span from the whole 3D scene, so one known
+/// element far from the rest - a wall 200 m out - made the span 204,800 mm and the walls he
+/// actually wanted to see came out as hairlines. The numbers are taken from the geometry the
+/// plan draws, with a margin so the drawing is not edge to edge, and nothing about the model
+/// changes: this decides how much of the page the drawing fills, not what the drawing is.
+fn fit_plan_to_plan(c: &mut core::Core) {
+    if c.plan.is_empty() {
+        return;
+    }
+    // Boxes and sizes, one per shape: the unit the clustering works in is a shape, not a vertex,
+    // because a drawing has a handful of shapes and a percentile over a handful of numbers is
+    // just the largest number wearing a statistic's clothes.
+    // A room's outline and the slab are derived shapes: they are drawn, but they span whatever
+    // the level spans, so one of them sitting in the list bridges every cluster on the page and
+    // the far element is never separated. The clusters are built from elements - walls, columns,
+    // openings, beams, stairs, foundations - and the derived outlines are left out of the fit.
+    let mut boxes: Vec<([f32; 2], [f32; 2], f32, String)> = Vec::with_capacity(c.plan.len());
+    let mut derived = 0usize;
+    for shape in &c.plan {
+        if matches!(shape.kind, core::geom::PlanKind::Room | core::geom::PlanKind::Slab) {
+            derived += 1;
+            continue;
+        }
+        let (mut x0, mut y0, mut x1, mut y1) = (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+        for p in &shape.points {
+            x0 = x0.min(p[0]);
+            y0 = y0.min(p[1]);
+            x1 = x1.max(p[0]);
+            y1 = y1.max(p[1]);
+        }
+        if !(x0.is_finite() && x1.is_finite()) {
+            continue;
+        }
+        let size = (x1 - x0).max(y1 - y0);
+        boxes.push(([x0, y0], [x1, y1], size, shape.id.clone()));
+    }
+    if boxes.is_empty() {
+        // Nothing but derived outlines: there is no element to fit to, so the page keeps the
+        // box it already has rather than inventing a smaller one.
+        return;
+    }
+    let _ = derived;
+    let mut sizes: Vec<f32> = boxes.iter().map(|b| b.2).collect();
+    sizes.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let median = sizes[sizes.len() / 2].max(1.0);
+    let reach = median * 10.0;
+    // A shape joins a cluster when its box is within `reach` of another shape's box in that
+    // cluster: ten times the median shape is a street's width on a plan, not a building's.
+    let n = boxes.len();
+    let mut parent: Vec<usize> = (0..n).collect();
+    fn find(parent: &mut Vec<usize>, i: usize) -> usize {
+        let mut r = i;
+        while parent[r] != r {
+            r = parent[r];
+        }
+        let mut c = i;
+        while parent[c] != r {
+            let next = parent[c];
+            parent[c] = r;
+            c = next;
+        }
+        r
+    }
+    for i in 0..n {
+        for j in (i + 1)..n {
+            let (a0, a1) = (boxes[i].0, boxes[i].1);
+            let (b0, b1) = (boxes[j].0, boxes[j].1);
+            let dx = (b0[0] - a1[0]).max(a0[0] - b1[0]).max(0.0);
+            let dy = (b0[1] - a1[1]).max(a0[1] - b1[1]).max(0.0);
+            if (dx * dx + dy * dy).sqrt() <= reach {
+                let (ri, rj) = (find(&mut parent, i), find(&mut parent, j));
+                if ri != rj {
+                    parent[ri] = rj;
+                }
+            }
+        }
+    }
+    let mut counts: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    for i in 0..n {
+        let r = find(&mut parent, i);
+        *counts.entry(r).or_insert(0) += 1;
+    }
+    let biggest = counts.iter().max_by_key(|(_, c)| **c).map(|(r, _)| *r).unwrap_or(0);
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+    let mut left_out: Vec<String> = Vec::new();
+    for i in 0..n {
+        if find(&mut parent, i) == biggest {
+            x0 = x0.min(boxes[i].0[0]);
+            y0 = y0.min(boxes[i].0[1]);
+            x1 = x1.max(boxes[i].1[0]);
+            y1 = y1.max(boxes[i].1[1]);
+        }
+    }
+    if !(x0.is_finite() && x1.is_finite()) {
+        return;
+    }
+    for i in 0..n {
+        if find(&mut parent, i) == biggest {
+            continue;
+        }
+        // Named, with how far it sits from the drawing that was fitted: nothing is dropped
+        // silently, and a person reading the log can see what the page decided not to frame.
+        let dx = (boxes[i].0[0] - x1).max(x0 - boxes[i].1[0]).max(0.0);
+        let dy = (boxes[i].0[1] - y1).max(y0 - boxes[i].1[1]).max(0.0);
+        left_out.push(format!("{}@{:.0}", boxes[i].3, (dx * dx + dy * dy).sqrt()));
+    }
+    let w = (x1 - x0).max(1.0);
+    let h = (y1 - y0).max(1.0);
+    c.plan_center = [(x0 + x1) / 2.0, (y0 + y1) / 2.0];
+    // 1.12: a little air on every side, so a wall that is the whole drawing does not touch the
+    // page's own border and read as clipped.
+    c.plan_span = w.max(h) * 1.12;
+    if !left_out.is_empty() {
+        eprintln!(
+            "plan_fit_excluded: {} shape(s) outside the fitted cluster of {}: {}",
+            left_out.len(), biggest_count(&counts, biggest), left_out.join(" ")
+        );
+    }
+}
+
+/// How many shapes the fitted cluster holds, for the excluded-shapes line.
+fn biggest_count(counts: &std::collections::HashMap<usize, usize>, root: usize) -> usize {
+    *counts.get(&root).unwrap_or(&0)
+}
+
+/// A load that did not land leaves nothing of the page's own sample behind.
+///
+/// The demo is what a page opened with nothing loaded shows, and it stayed on screen when a file
+/// failed to open - so a refused file drew a sample room under a line saying the file did not
+/// load, and a gate that measured the picture against an empty canvas was measuring the sample
+/// room disappearing. A failed load clears the page and the reason line is the only thing on it.
+fn clear_core_page(c: &mut core::Core) {
+    c.loaded = false;
+    c.model = None;
+    c.scene = None;
+    c.plan.clear();
+    c.levels.clear();
+    c.hidden.clear();
+    c.history.clear();
+    c.picked = None;
+    c.name.clear();
+    c.status.clear();
+    // The page's own "demonstration data" line goes with the sample it describes: a cleared page
+    // that still says it is showing demo data is the same contradiction one layer up.
+    c.demo = false;
+    c.synced.clear();
+    c.verify_errors = 0;
+    c.verify_warnings = 0;
+}
+
 /// The numbers behind a plan that draws as a small mark: where the page thinks the plan is, how
 /// big it thinks it is, how big the plan's own shapes really are, and how long the walls are.
 ///
@@ -7286,6 +7438,43 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
             match answer {
                 Ok((200, Some(v))) => match c.load_file(&v) {
                     Ok(()) => {
+                        // How much of the page the drawing fills is decided here, from the
+                        // drawing itself, on every load.
+                        fit_plan_to_plan(&mut c);
+                        // What the reader decided about this file's units, and whether the file
+                        // said. A number that looks measured and is a rule is the worst kind of
+                        // wrong, so the page says which it is.
+                        let units = v.get("unit_rule").cloned().unwrap_or(serde_json::Value::Null);
+                        let declared = units.get("declared").and_then(|x| x.as_bool()).unwrap_or(true);
+                        let rule = units.get("rule").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                        let scale = units.get("scale_to_mm").and_then(|x| x.as_f64()).unwrap_or(1.0);
+                        let extent = units.get("extent_units").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                        let as_mm = units.get("size_as_millimetres_m").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                        let as_m = units.get("size_as_metres_m").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                        if !declared {
+                            // The rule and the numbers it used, on the header: a size that came
+                            // from a rule must never read as if the file had said it.
+                            let num = |v: f64| {
+                                let t = format!("{v:.4}");
+                                let t = t.trim_end_matches('0').trim_end_matches('.').to_string();
+                                if t.is_empty() { "0".to_string() } else { t }
+                            };
+                            c.status = format!(
+                                "{} · {}",
+                                c.status,
+                                if extent > 0.0 {
+                                    trf(format!("الرسمة مابلّغتش عن وحدتها، وهي {} وحدة عبر بعض: {} م لو قريت مليمتر و{} م لو قريت متر، فاتقريت {} — الوحدة مش من الملف",
+                                                num(extent), num(as_mm), num(as_m), if scale > 1.5 { "متر" } else { "مليمتر" }),
+                                        format!("the drawing did not declare its units; it measures {} units across, {} m read as millimetres and {} m read as metres, so it was read as {} - the unit is not from the file",
+                                                num(extent), num(as_mm), num(as_m), if scale > 1.5 { "metres" } else { "millimetres" }))
+                                } else {
+                                    tr("الرسمة مابلّغتش عن وحدتها، فاتقريت مليمتر — مش قياس منها",
+                                       "the drawing did not declare its units, so it was read as millimetres - not a measurement from the file").to_string()
+                                }
+                            );
+                        }
+                        #[cfg(feature = "frames")]
+                        println!("gate units: declared={declared} scale_to_mm={scale} extent={extent} as_mm_m={as_mm} as_m_m={as_m} rule=\"{rule}\"");
                         c.note.clear();
                         c.note_detail.clear();
                         if let Some(file) = core::journal_path() {
@@ -7299,6 +7488,7 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
                     }
                 },
                 Ok((_, Some(v))) => {
+                    clear_core_page(&mut c);
                     let code = v.get("code").and_then(|x| x.as_str()).unwrap_or("");
                     let message = v.get("message").and_then(|x| x.as_str()).unwrap_or("");
                     let (line, detail) = core_refusal(code, message);
@@ -7306,11 +7496,13 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
                     c.note_detail = detail;
                 }
                 Ok((code, None)) => {
+                    clear_core_page(&mut c);
                     c.note = trf(format!("المحرّك رد ({code}) من غير سبب مكتوب."),
                                  format!("the engine answered ({code}) with no reason written."));
                     c.note_detail.clear();
                 }
                 Err(e) => {
+                    clear_core_page(&mut c);
                     c.note = tr("مش قادر أوصل للمحرّك.", "Cannot reach the engine.").to_string();
                     c.note_detail = e;
                 }
@@ -7337,6 +7529,7 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
                 // The demo opens by itself: something to look at before a real file.
                 if c.load_demo().is_ok() {
                     c.synced = "—".to_string();
+                    fit_plan_to_plan(&mut c);
                 }
             }
             core_apply(&ui, &mut c);
