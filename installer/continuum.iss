@@ -361,8 +361,9 @@ begin
   if VerifyBad > 0 then
   begin
     VerifyFailed := True;
-    VerifyReport := 'التسطيب ما اكتملش: ' + IntToStr(VerifyBad) + ' ملف مش زي ما المفروض يكون.' +
-                    #13#10#13#10 + VerifyReport;
+    // One line on purpose: a continuation that begins with #13 is read by Inno's preprocessor
+    // as a directive, and the setup would not compile at all ("Unknown preprocessor directive").
+    VerifyReport := 'التسطيب ما اكتملش: ' + IntToStr(VerifyBad) + ' ملف مش زي ما المفروض يكون.' + #13#10#13#10 + VerifyReport;
     if VerifyBad > 8 then
       VerifyReport := VerifyReport + '  ...';
   end;
