@@ -1425,6 +1425,10 @@ jobs:
           } finally {
             if ($flipped) {
               Copy-Item $backup $src -Force
+              # Copy-Item keeps the backup's timestamp, which is older than the object cmake
+              # built from the flipped source - so make would see nothing to do and the flipped
+              # binary would be the one left behind. The file is touched so the rebuild happens.
+              (Get-Item $src).LastWriteTime = Get-Date
               cmake --build build-metro --config Release | Out-Host
               if ($LASTEXITCODE -ne 0) { throw "restoring and rebuilding metro failed ($LASTEXITCODE), so the binary is not the real one" }
               $again = Get-ChildItem -Recurse build-metro -Filter 'metro.exe' | Select-Object -First 1
