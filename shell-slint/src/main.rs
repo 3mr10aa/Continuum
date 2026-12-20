@@ -13317,6 +13317,10 @@ fn aside_line(items: &[serde_json::Value]) -> String {
             "unreadable_text" => format!("«{name}»: الملف النصي وصل من غير نصه، فاتساب بره الرسالة."),
             "too_large" => format!("«{name}»: الملفات مع بعضها فوق حد ٨ ميجا، فاتساب بره الرسالة."),
             "not_an_object" => format!("«{name}»: مش وصل كملف، فاتساب بره الرسالة."),
+            "unsupported_drawing" => format!("«{name}»: القارئ مش بيعرف الصيغة دي من الرسومات، فاتساب بره الرسالة."),
+            "drawing_read_failed" => format!("«{name}»: القارئ ماقدرش يفتح الرسمة، فاتسابت بره الرسالة."),
+            "dwg_no_converter" => format!("«{name}»: محوّل الـDWG مش موجود على الجهاز، فاتساب بره الرسالة."),
+            "no_geometry" => format!("«{name}»: الرسمة اتقرأت ومفيش فيها حاجة تترسم، فاتسابت بره الرسالة."),
             _ => row.get("said").and_then(|x| x.as_str()).unwrap_or("").to_string(),
         }
     }).filter(|l| !l.is_empty()).collect();
