@@ -210,3 +210,56 @@ def test_a_stored_key_is_asked_before_the_machine_and_no_key_goes_straight_local
     """
     from continuum_mcp.config import settings
     assert settings.rollover_local_first is False
+
+
+# --- the screen commands: what the window is allowed to be told ------------------------------
+# These are the only intents that reach the window itself, so the list they may name is the
+# whole security boundary. A model's words can arrive at the engine; they cannot invent an
+# action here.
+
+def test_the_screen_commands_are_read_from_the_words():
+    from continuum_mcp.agent.intent import detect_ui
+
+    assert detect_ui("روح الكور")["ui"] == {"action": "screen.show", "args": {"screen": "core"}}
+    assert detect_ui("افتح الإعدادات")["ui"] == {"action": "screen.show",
+                                                "args": {"screen": "settings"}}
+    assert detect_ui("حوّل التطبيق لإنجليزي")["ui"] == {"action": "lang.set",
+                                                       "args": {"lang": "en"}}
+    assert detect_ui("خليها عربي")["ui"] == {"action": "lang.set", "args": {"lang": "ar"}}
+    assert detect_ui("افحص التطبيق")["ui"] == {"action": "diag.selfcheck", "args": {}}
+    assert detect_ui("وريني السجل")["ui"] == {"action": "screen.show", "args": {"screen": "log"}}
+
+
+def test_an_ordinary_message_is_not_a_screen_command():
+    from continuum_mcp.agent.intent import detect_ui
+
+    for text in ("إيه أخبار المشروع؟", "", "settings.json فيه إيه", "اعمل موديل من /tmp/a.dxf"):
+        assert detect_ui(text) is None, text
+
+
+def test_a_plan_outside_the_table_sends_nothing_to_the_window():
+    from continuum_mcp.agent.intent import run
+
+    class _App:
+        def chat_tools(self):
+            return {}
+
+    for ui in ({"action": "screen.show", "args": {"screen": "root"}},
+               {"action": "exec", "args": {"cmd": "rm -rf /"}},
+               {"action": "lang.set", "args": {"lang": "fr"}}):
+        out = run(_App(), {"intent": "x", "kind": "ui", "ui": ui})
+        assert out["handled"] is True
+        assert "ui" not in out, ui
+
+
+def test_selfcheck_says_it_is_not_in_this_build_instead_of_passing():
+    from continuum_mcp.agent.intent import run
+
+    class _App:
+        def chat_tools(self):
+            return {}
+
+    out = run(_App(), {"intent": "diag.selfcheck", "kind": "ui",
+                       "ui": {"action": "diag.selfcheck", "args": {}}})
+    assert "مش متاح" in out["said"]
+    assert "ui" not in out

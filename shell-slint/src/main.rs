@@ -9178,6 +9178,7 @@ fn main() -> Result<(), slint::PlatformError> {
         std::thread::spawn(move || {
             // No silent waiting: every provider the chain tries is named on the
             // status line while it is being tried, in the person's own language.
+            let ui_for_cmd = ui_for_status.clone();
             let say = move |line: &str| {
                 let line = line.to_string();
                 let ui_weak = ui_for_status.clone();
@@ -9190,8 +9191,23 @@ fn main() -> Result<(), slint::PlatformError> {
             // The picker's choice is the person's, and it goes with the message. It used
             // to be read into properties and then dropped: every message went out on the
             // engine's automatic choice no matter what the capsule said.
+            // The window's half of the command channel. The frame carries an action name and
+            // its arguments; `apply_ui_command` decides what each name may do, and every value
+            // it acts on comes from a list written there rather than from the frame.
+            let on_ui = move |frame: &serde_json::Value| {
+                let action = frame.get("action").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                if action.is_empty() {
+                    return;
+                }
+                let args = frame.get("args").cloned().unwrap_or(serde_json::Value::Null);
+                let ui_weak = ui_for_cmd.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = ui_weak.upgrade() else { return };
+                    apply_ui_command(&ui, &action, &args);
+                });
+            };
             let chosen = chosen_for_send.clone();
-            let out = ask_engine_with(&t, chosen.as_ref(), &going, Some(&say));
+            let out = ask_engine_with(&t, chosen.as_ref(), &going, Some(&say), Some(&on_ui));
             let _ = tx.send(out);
         });
     });
@@ -12200,8 +12216,125 @@ fn rows_of(text: &str) -> slint::ModelRc<Block> {
     std::rc::Rc::new(slint::VecModel::from(blocks)).into()
 }
 
+/// One command from the engine, applied on the event loop.
+///
+/// The names here are the ones `engine/continuum_mcp/agent/actions.py` writes in its table, and
+/// the calls are the window's own callbacks - the same ones the rail's click runs, so a page
+/// reached by a sentence is the page it would have been by hand. An action this build does not
+/// know is dropped without a sound, which is what an allow-list is for: the engine already
+/// answered "not connected yet" in words, and there is nothing here to guess at.
+fn apply_ui_command(ui: &AppWindow, action: &str, args: &serde_json::Value) {
+    let text = |key: &str| -> String {
+        args.get(key).and_then(|x| x.as_str()).unwrap_or("").to_string()
+    };
+    let number = |key: &str| -> f64 { args.get(key).and_then(|x| x.as_f64()).unwrap_or(0.0) };
+    // The rail's own order, and the number the window switches on.
+    let screen_of = |name: &str| -> i32 {
+        match name {
+            "chat" => 0,
+            "workspace" => 1,
+            "core" => 2,
+            "reports" => 3,
+            "keys" => 4,
+            "arena" => 5,
+            "log" => 6,
+            "settings" => 7,
+            "about" => 8,
+            _ => -1,
+        }
+    };
+    match action {
+        "screen" => {
+            let n = screen_of(&text("screen"));
+            if n >= 0 {
+                ui.set_screen(n);
+                open_screen(ui, n);
+            }
+        }
+        "load:logs" => { ui.set_screen(6); ui.invoke_logs_load(); }
+        "load:reports" => { ui.set_screen(3); ui.invoke_reports_load(); }
+        "load:workspace" => { ui.set_screen(1); ui.invoke_workspace_load(); }
+        "load:about" => { ui.set_screen(8); ui.invoke_about_load(); }
+        "load:settings" => { ui.set_screen(7); open_screen(ui, 7); }
+        "load:storage" => { ui.set_screen(7); ui.invoke_settings_load(); ui.invoke_storage_load(); }
+        "load:local" => { ui.set_screen(7); ui.invoke_local_load(); }
+        "lang" => {
+            let lang = match text("lang").as_str() { "en" => "en", "ar" => "ar", _ => return };
+            save_ui_lang(lang);
+            LANG_EN.store(lang == "en", std::sync::atomic::Ordering::Relaxed);
+            ui.set_lang(lang.into());
+        }
+        "core.enter" => { ui.set_screen(2); ui.invoke_core_enter(); }
+        "core.open" => {
+            let path = text("path");
+            if drawing_path_ok(&path) {
+                ui.set_screen(2);
+                ui.invoke_core_enter();
+                ui.invoke_core_open(path.into());
+            }
+        }
+        "core.fit" => { ui.set_screen(2); ui.invoke_core_fit(); }
+        "core.zoom" => { ui.set_screen(2); ui.invoke_core_zoom_set(number("value") as f32); }
+        "core.level" => { ui.set_screen(2); ui.invoke_core_level(number("value") as i32); }
+        "core.eye" => { ui.set_screen(2); ui.invoke_core_eye(number("index") as i32); }
+        "core.mode" => { ui.set_screen(2); ui.invoke_core_mode(args.get("solid").and_then(|x| x.as_bool()).unwrap_or(false)); }
+        "core.flag" => { ui.set_screen(2); ui.invoke_core_flag(text("name").into()); }
+        _ => {}
+    }
+}
+
+/// The loads a screen needs when it opens, exactly as the rail runs them on a click.
+fn open_screen(ui: &AppWindow, n: i32) {
+    match n {
+        1 => ui.invoke_workspace_load(),
+        2 => ui.invoke_core_enter(),
+        3 => ui.invoke_reports_load(),
+        6 => ui.invoke_logs_load(),
+        7 => {
+            ui.invoke_settings_load();
+            ui.invoke_storage_load();
+            ui.invoke_local_load();
+            ui.invoke_terms_add(slint::SharedString::from(""));
+            ui.invoke_engine_refresh();
+        }
+        8 => ui.invoke_about_load(),
+        _ => {}
+    }
+}
+
+/// Whether a drawing the engine named may be opened here: a real file, a drawing extension,
+/// and inside the folders this application works in. The engine wrote this file itself, so
+/// this is not the first check - it is the window refusing to be the only one. A name that
+/// fails it is dropped without a word to the engine, which is what an allow-list is for.
+fn drawing_path_ok(path: &str) -> bool {
+    let p = std::path::Path::new(path);
+    let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if ext != "dxf" && ext != "dwg" {
+        return false;
+    }
+    if path.contains("..") {
+        return false;
+    }
+    let Ok(real) = std::fs::canonicalize(p) else { return false };
+    if !real.is_file() {
+        return false;
+    }
+    let under = |root: &str| -> bool {
+        if root.is_empty() {
+            return false;
+        }
+        std::fs::canonicalize(root).map(|r| real.starts_with(&r)).unwrap_or(false)
+    };
+    let home = std::env::var("HOME").ok()
+        .or_else(|| std::env::var("USERPROFILE").ok())
+        .unwrap_or_default();
+    under(&home) || under(&std::env::temp_dir().to_string_lossy())
+}
+
 fn ask_engine_with(message: &str, chosen: Option<&serde_json::Value>, files: &[Att],
-                   status: Option<&dyn Fn(&str)>) -> (String, String, u32, String, String, bool) {
+                   status: Option<&dyn Fn(&str)>,
+                   on_ui: Option<&dyn Fn(&serde_json::Value)>)
+    -> (String, String, u32, String, String, bool) {
     let path = std::env::var("PROTO_SESSION").unwrap_or_default();
     // The person reads one sentence in their own language. The technical detail - the
     // path, the URL, the library's error code - goes to the log, because it is what a
@@ -12349,6 +12482,15 @@ fn ask_engine_with(message: &str, chosen: Option<&serde_json::Value>, files: &[A
             "delta" => {
                 if let Some(d) = frame.get("text").and_then(|x| x.as_str()) {
                     text.push_str(d);
+                }
+            }
+            // The engine can move the window itself: a screen, the language, a drawing. It
+            // says which before the answer, so the person reads the sentence on the page it
+            // is about. The frame carries a name, and the window checks it against its own
+            // short list below - a model's sentence reaches the engine, not this match.
+            "ui" => {
+                if let Some(f) = on_ui {
+                    f(&frame);
                 }
             }
             "done" => {

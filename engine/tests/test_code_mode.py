@@ -240,20 +240,17 @@ class ModeChoiceTests(unittest.TestCase):
         code_surface = chat_surface(fixed, full, "groq/allam-2-7b")
         fixed_surface = chat_surface(fixed, full, "qwen3:0.6b")
         self.assertEqual(code_surface.names(), ["tools.run", "tools.search"])
-        # Ten, named rather than counted: workspace_write joined so the ticket gate has a write
-        # on this route to refuse, diag.selfcheck so a small model can answer "why is nothing
-        # happening", and the three model tools so a chat request reaches a drawing without a
-        # second program. The rest of the app's tools are code-mode only - the arithmetic behind
-        # that is in chat_tools.CHAT_TOOL_ALLOW.
+        # Named, not counted: nine tools. workspace_write and drawing.export left the surface -
+        # the writes a person asks for now go through app.command's table and the same gate, and
+        # drawing.export refuses itself where there is no AutoCAD. diag.selfcheck is here so a
+        # small model can answer "why is nothing happening". All three stay in the catalogue.
         self.assertEqual(sorted(fixed_surface.names()), sorted([
-            "diag.selfcheck", "dwg.inspect", "geometry_to_model",
+            "app.command", "diag.selfcheck", "dwg.inspect", "geometry_to_model",
             "model.build", "model_to_dxf", "model_verify", "products", "run.status",
-            "workspace_write",
         ]))
-        # drawing.export is in the catalogue and callable from code mode, but not on the small
-        # model's surface: it refuses itself with EXPORT_NEEDS_AUTOCAD where there is no AutoCAD.
-        self.assertIn("drawing.export", full.names())
-        self.assertNotIn("drawing.export", fixed_surface.names())
+        for name in ("workspace_write", "drawing.export"):
+            self.assertIn(name, full.names())
+            self.assertNotIn(name, fixed_surface.names())
         self.assertIn("code mode", code_surface.said())
         self.assertIn("0.6B", fixed_surface.said())
 

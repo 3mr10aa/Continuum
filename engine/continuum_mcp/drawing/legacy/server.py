@@ -951,14 +951,10 @@ def tool_run_log(arguments):
 TOOLS = [
     {
         "name": "dwg.inspect",
-        # Trimmed for the chat surface, like model.build and drawing.export: a 4,096-token
-        # context holds the prompt, ten specs and an answer, and prose that repeats what the
-        # parameters already say is what pushes the answer out. Every fact that changes what a
-        # caller does is still here: what it reads, what it refuses, and what it needs.
-        "description": "Read a .dwg, .dxf or .rvt: layers with curve counts, curve classes, "
-                       "element type from the mapping table. A read; nothing changes. .dwg and "
-                       ".dxf are read here, .rvt needs Revit and the add-in. Unreadable is a "
-                       "named refusal, never an empty success. Run before model.build.",
+        "description": "Read a drawing here and report its layers, curve counts and the "
+                       "element type each layer maps to. Reads .dwg and .dxf with our own "
+                       "reader - no Revit, no AutoCAD, nothing running. Changes nothing. Run it "
+                       "before model.build so a refusal comes before any element exists.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -970,12 +966,9 @@ TOOLS = [
     },
     {
         "name": "model.build",
-        # Short on purpose: this spec and drawing.export's are the two largest on a chat
-        # request, and a 4,096-token context has to hold the prompt, these, and an answer. Every
-        # parameter, every refusal and every write is still named; only the prose is gone.
-        "description": "Import the DWG, build native elements from its curves, place one rebar "
-                       "bar, save the model, return the coverage line. Writes job.txt, "
-                       "runs/<run_id>/ and the .rvt at output.",
+        "description": "Build a Revit model from a DWG's curves and save it. Needs Revit "
+                       "here; writes job.txt, runs/<run_id>/ and the .rvt. Without Revit, use "
+                       "geometry_to_model.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1002,10 +995,9 @@ TOOLS = [
     },
     {
         "name": "drawing.export",
-        "description": "Check the drawing and the exporter settings, then refuse "
-                       "EXPORT_NEEDS_AUTOCAD: the exporter is an AutoCAD add-in and cannot run "
-                       "here. Writes nothing. Also refuses EXPORTER_NOT_CONFIGURED and "
-                       "DWG_NOT_FOUND.",
+        "description": "Export the open drawing through the AutoCAD add-in. Writes nothing "
+                       "here; refuses with EXPORT_NEEDS_AUTOCAD when the add-in is missing. "
+                       "Without AutoCAD, use model_to_dxf.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1210,12 +1202,12 @@ for _entry in TOOLS:
         _properties = _entry["inputSchema"].setdefault("properties", {})
         _properties["plan"] = {
             "type": "object",
-            "description": "Named steps: id, command, target, args. All five rules are "
-                           "checked before anything runs."}
+            "description": "The plan this gate checks, as named steps with id, command, "
+                           "target and args."}
         _properties["plan_digest"] = {
             "type": "string",
-            "description": "Digest of a plan already checked. This or plan; without one a "
-                           "write is refused."}
+            "description": "Digest of a plan the gate already checked. A write without it is "
+                           "refused."}
 
 HANDLERS = {
     "dwg.inspect": tool_dwg_inspect,
