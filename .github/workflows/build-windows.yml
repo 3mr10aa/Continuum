@@ -3455,6 +3455,31 @@ jobs:
           }
           "the shipped kernel built a watertight 6000x4000x300 solid through the installed build, with no sculta on PATH: CONTINUUM_SCULTA from the launcher resolved it" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
+      - name: The frame counter, read out of the event log the app writes
+        # The counter lives in the binary and wrote a line every 20 frames; nothing read
+        # those lines, so as a measurement it did not exist. This reads the app's own log
+        # after the window has been up, prints the lines, and says what they say. It fails
+        # only when the counter wrote nothing at all: a counter that never writes is not a
+        # counter. It does not fail on a slow number - a hosted runner is not the machine
+        # the number is for, and turning its figure into a gate would gate the wrong thing.
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $log = Join-Path $env:LOCALAPPDATA 'Continuum\events.jsonl'
+          Write-Host "event log: $log"
+          if (-not (Test-Path $log)) { throw "the app wrote no event log at $log, so the frame counter cannot be read" }
+          $all = @(Get-Content $log -ErrorAction Stop)
+          $fps = @($all | ForEach-Object { try { $_ | ConvertFrom-Json } catch { $null } } | Where-Object { $_ -and $_.kind -eq 'fps' })
+          Write-Host ("event log: {0} line(s), {1} byte(s), {2} frame-counter line(s)" -f $all.Count, (Get-Item $log).Length, $fps.Count)
+          if ($fps.Count -eq 0) { throw "the frame counter wrote no line into $log: it is in the binary and did not run" }
+          foreach ($line in ($fps | Select-Object -Last 10)) {
+            Write-Host ("fps: " + ($line | ConvertTo-Json -Compress))
+          }
+          $lowest = ($fps | Measure-Object -Property fps -Minimum).Minimum
+          $worst = ($fps | Measure-Object -Property avg_ms -Maximum).Maximum
+          $last = $fps[-1]
+          Write-Host ("fps: {0} window(s), lowest {1} fps, worst average {2} ms per frame, last at {3} on tab {4}" -f $fps.Count, $lowest, $worst, $last.ts, $last.tab)
+          ("fps: the counter wrote {0} window(s) into the app's event log; lowest {1} fps, worst average {2} ms per frame" -f $fps.Count, $lowest, $worst) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
       - name: CHECK - a key saved on the installed build reaches the store and reads back
         run: |
           $ErrorActionPreference = 'Stop'
