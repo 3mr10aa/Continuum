@@ -127,9 +127,19 @@ def page_route(session_path, drawing):
             return None, f"refused it ({code} {error.get('code', '')}): {error.get('message', '')}", None
         return None, f"refused it ({code}): {json.dumps(body)[:300]}", None
     counts = body.get("counts") or {}
+    model = body.get("model") or {}
     walls, columns = int(counts.get("walls") or 0), int(counts.get("columns") or 0)
-    summary = (f"walls {walls}, columns {columns}, openings {counts.get('openings')}, "
-               f"beams {counts.get('beams')}")
+    openings, beams = int(counts.get("openings") or 0), int(counts.get("beams") or 0)
+    # The same four numbers on every route's line: how much was decoded, how much was drawn, and
+    # how many of those are walls. On the page route the objects it decoded are the objects it
+    # draws - one model - so the two counts agree here, and that is a fact about this route rather
+    # than a copy of the other line. The object count comes from the model itself when the answer
+    # carries one, because the counts are a summary of the model and the model is what is drawn.
+    objects = sum(len(model.get(key) or []) for key in ("walls", "columns", "openings")) or (
+        walls + columns + openings + beams)
+    shapes = walls + columns + openings + beams
+    summary = (f"elements={objects} shapes={shapes} walls={walls} columns={columns} "
+               f"openings={openings} beams={beams}")
     if walls + columns <= 0:
         return None, f"answered with a model and no shapes ({summary})", None
     # The page route's own answer about whether it drew. Returning two values and letting the
@@ -228,8 +238,9 @@ def tool_route(payload, drawing, workdir):
     counts = ledger(document)
     elements = model.get("elements") or []
     drawn = [e for e in elements if e.get("footprint")]
-    summary = (f"{counts.get('elements')} elements, {counts.get('objects')} objects, "
-               f"{counts.get('objects_unclassified')} unclassified, {len(drawn)} with a footprint")
+    wall_elements = sum(1 for e in elements if str(e.get("category") or "").lower() == "wall")
+    summary = (f"elements={counts.get('elements')} shapes={len(drawn)} walls={wall_elements} "
+               f"objects={counts.get('objects')} unclassified={counts.get('objects_unclassified')}")
     # A source the reader refused is not "nothing was decoded": the reason is the answer, and it
     # is the difference between a file with no drawing in it and a machine that cannot read one.
     # A refusal is the reader saying it would not read the file, and the reader now says it in
@@ -396,11 +407,11 @@ def main():
                 case_drew = True
             if why:
                 line = f"{route} route, {version}, {name}, source {source}: {why}"
-                print(f"  {route:5s} FAIL  {why}")
+                print(f"  {route:5s} FAIL  file={name} route={route} {why}")
                 failures.append(line)
                 row[route] = {"ok": False, "why": why}
             else:
-                print(f"  {route:5s} ok    {summary}")
+                print(f"  {route:5s} ok    file={name} route={route} {summary}")
                 row[route] = {"ok": True, "summary": summary}
         if case_drew:
             drew.append(f"{version} {name}")

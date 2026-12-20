@@ -5114,8 +5114,8 @@ jobs:
               file         = $copy
               sha256       = $gotSha
               bytes        = $bytes
-              routes       = @('page')
-              why          = "his own drawing, held in $repo and never in this one: the page route must draw it, and the frame is the proof that it did"
+              routes       = @('page','tool')
+              why          = "his own drawing, held in $repo and never in this one: both routes must draw it - the page route answers with walls and the frame is the proof that it drew, and the tool route must decode it into elements that carry a footprint. A tool route that fails on his file fails this step; it is not a line to walk past"
             }
             $manifestPath = Join-Path $env:RUNNER_TEMP 'gate-manifest.json'
             ($manifest | ConvertTo-Json -Depth 8) | Set-Content -Path $manifestPath -Encoding utf8
@@ -5176,6 +5176,31 @@ jobs:
           & (Join-Path $app 'py\python.exe') .github/scripts/drawing_gate.py --manifest $manifestPath `
             --session $session --payload $app --work (Join-Path $env:RUNNER_TEMP 'gate-drawings') --report $report
           $gate = $LASTEXITCODE
+
+          # Every case on every route, in the step's own summary as well as the log: a reader of
+          # this run should see which file drew on which route, with the numbers, without opening
+          # a log file. One line per case and route, named the same way the log names it.
+          $routeLines = @()
+          $rows = @()
+          if (Test-Path $report) {
+            $rows = @((Get-Content $report -Raw | ConvertFrom-Json).cases)
+            foreach ($row in $rows) {
+              $leaf = Split-Path $row.file -Leaf
+              foreach ($route in @('page','tool')) {
+                $cell = $row.$route
+                if ($null -eq $cell) { continue }
+                if ($cell.ok) {
+                  $routeLines += ("gate route: {0} {1} route={2} OK {3}" -f $row.acad_version, $leaf, $route, $cell.summary)
+                } else {
+                  $routeLines += ("gate route: {0} {1} route={2} FAILED {3}" -f $row.acad_version, $leaf, $route, $cell.why)
+                }
+              }
+            }
+          }
+          foreach ($line in $routeLines) {
+            Write-Host $line
+            $line | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
 
           # The picture, for every case whose page route drew something. A frame of a drawing the
           # page could not draw would be a picture of an empty page, which is the thing this gate
@@ -5299,7 +5324,15 @@ jobs:
           if ($gate -ne 0) {
             throw "GATE FAILED for build $env:CONTINUUM_VERSION: the line above names the route, the version, the file and the source. This build does not go to him."
           }
-          "GATE PASSED: every frame shows a drawing measured against the empty canvas of the same build, $($drawn.Count) frame(s) of build $env:CONTINUUM_VERSION" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          # The verdict line counts three different things and says which is which: the cases the
+          # manifest lists, the cases that drew, and the frames that were photographed. "10
+          # frame(s)" on its own read as ten drawings when it was ten pictures of nine cases, and a
+          # number that is not labelled is a number somebody will quote for something else.
+          $drawnNames = @($drawn | ForEach-Object { Split-Path $_.file -Leaf })
+          $verdict = ("GATE PASSED: {0} case(s) in the manifest, {1} case(s) drew a shape, {2} frame(s) photographed against the empty canvas of the same build - build {3}; the files drawn: {4}" -f `
+            $rows.Count, $drawn.Count, $frames.Count, $env:CONTINUUM_VERSION, ($drawnNames -join ', '))
+          Write-Host $verdict
+          $verdict | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: The chain - one message, a drawing read, the page showing it
         # always(): the chain is a diagnostic as much as a proof. If the gate above went red,
