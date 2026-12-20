@@ -1462,8 +1462,8 @@ slint::slint! {
         // 520: the width the pill already had, and now the width a bubble may grow to as well,
         // so the field he types into and the words above it are one column at one width. The
         // 52 on the reading edge is the plus button, which stays outside the pill where it is.
-        property <length> conv-w: 520px;
-        property <length> conv-x: root.is-rtl ? root.col-x + root.col-w - 52px - self.conv-w : root.col-x + root.wall-w;
+        property <length> conv-w: min(root.col-w, 720px);
+        property <length> conv-x: root.col-x + (root.col-w - self.conv-w) / 2;
         // The transcript's own scroll. Both containers in this toolkit read a written
         // viewport and ignored the write - measured: a real max-y of ~1658 and a viewport-y
         // that stayed 0 after every assignment - so the offset is a property here, written
@@ -1503,9 +1503,9 @@ slint::slint! {
             // left-hand column. His word on the other placement was that it was still in the
             // wrong place and that its menu landed on the conversation: the conversation is on
             // the right, so the control lives on the left and its menu opens into empty space.
-            x: root.col-x + 8px;
+            x: root.is-rtl ? root.conv-x + root.conv-w - 124px : root.conv-x;
             y: 54px;
-            width: root.wall-w - 12px; height: 28px;
+            width: 124px; height: 28px;
             border-radius: 14px;
             background: pick-area.has-hover ? fill-hover : control;
             border-width: 1px; border-color: hairline;
@@ -1539,7 +1539,9 @@ slint::slint! {
         // than a request to a container that may or may not honour it.
         transcript-box := Rectangle {
             visible: root.screen == 0 && !root.menu-open;
-            x: root.conv-x; y: 70px;
+            // Below the pill: the head moved onto this column's edge, and a transcript that
+            // starts under it puts the pill on top of the newest row's own marks.
+            x: root.conv-x; y: 92px;
             width: root.conv-w;
             height: parent.height - 190px;
             clip: true;
@@ -2129,7 +2131,10 @@ slint::slint! {
         // in the same place and the same footprint; the log moved to the status line, where a
         // diagnostic belongs, and it kept its own way in from there.
         if root.screen == 0 && !root.menu-open : Rectangle {
-            x: root.col-x + 8px; y: 18px; width: 96px; height: 24px;
+            // On the column's reading edge - the edge the messages end on - so the head and the
+            // body of the page share one line in Arabic, not two.
+            x: root.is-rtl ? root.conv-x + root.conv-w - 96px : root.conv-x;
+            y: 18px; width: 96px; height: 24px;
             background: transparent;
             // History: the conversation column, which already reads real conversations off disk.
             Rectangle {
