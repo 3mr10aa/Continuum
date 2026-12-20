@@ -2165,9 +2165,17 @@ jobs:
           $hdr = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
           # By tag through the list, not through /releases/tags/: that endpoint answers 404 for
           # a draft, and this bundle is a draft so it is not offered to anyone.
-          $rels = Invoke-RestMethod -Headers $hdr -Uri 'https://api.github.com/repos/3mr10aa/Continuum/releases?per_page=100'
+          # Which repository the voice bundle is read from. A gate call carries the private
+          # repository's token, which cannot see the public repository's draft release, so the
+          # same bytes are mirrored there and read from there. The sha256 checks below are what
+          # make the mirror a mirror: a byte that differs fails the build, whichever repository
+          # it came from.
+          $bundleRepo = "${{ inputs.gate_repository }}"
+          if (-not $bundleRepo) { $bundleRepo = '3mr10aa/Continuum' }
+          Write-Host ("voice bundle: read from {0}; mirrored from the public release, sha256 checked below" -f $bundleRepo)
+          $rels = Invoke-RestMethod -Headers $hdr -Uri "https://api.github.com/repos/$bundleRepo/releases?per_page=100"
           $rel = $rels | Where-Object { $_.tag_name -eq 'voice-bundle-0.4.2' } | Select-Object -First 1
-          if (-not $rel) { throw 'the voice bundle release voice-bundle-0.4.2 is not visible to this token' }
+          if (-not $rel) { throw "the voice bundle release voice-bundle-0.4.2 is not visible to this token in $bundleRepo" }
           # One whisper model now: the detector left the payload when the engine stopped
           # detecting. Auto means Arabic, and the window sends the language it was asked for.
           foreach ($m in @(
@@ -2210,9 +2218,17 @@ jobs:
           $hdr = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
           # By tag through the list, not through /releases/tags/: that endpoint answers 404 for
           # a draft, and this bundle is a draft so it is not offered to anyone.
-          $rels = Invoke-RestMethod -Headers $hdr -Uri 'https://api.github.com/repos/3mr10aa/Continuum/releases?per_page=100'
+          # Which repository the voice bundle is read from. A gate call carries the private
+          # repository's token, which cannot see the public repository's draft release, so the
+          # same bytes are mirrored there and read from there. The sha256 checks below are what
+          # make the mirror a mirror: a byte that differs fails the build, whichever repository
+          # it came from.
+          $bundleRepo = "${{ inputs.gate_repository }}"
+          if (-not $bundleRepo) { $bundleRepo = '3mr10aa/Continuum' }
+          Write-Host ("voice bundle: read from {0}; mirrored from the public release, sha256 checked below" -f $bundleRepo)
+          $rels = Invoke-RestMethod -Headers $hdr -Uri "https://api.github.com/repos/$bundleRepo/releases?per_page=100"
           $rel = $rels | Where-Object { $_.tag_name -eq 'voice-bundle-0.4.2' } | Select-Object -First 1
-          if (-not $rel) { throw 'the voice bundle release voice-bundle-0.4.2 is not visible to this token' }
+          if (-not $rel) { throw "the voice bundle release voice-bundle-0.4.2 is not visible to this token in $bundleRepo" }
           foreach ($m in @(
             @{ src = $env:METRO_MODEL_FILE; file = $env:METRO_MODEL_FILE; bytes = [int64]$env:METRO_MODEL_BYTES; sha = $env:METRO_MODEL_SHA256 },
             @{ src = 'metro_fp16.data';     file = 'metro_fp16.data';     bytes = [int64]$env:METRO_DATA_BYTES;  sha = $env:METRO_DATA_SHA256 }
