@@ -18,6 +18,7 @@ drawing prompt's expectation and requires that to fail. If it passes, the checke
 and the step says so.
 """
 import argparse
+import os
 import json
 import sys
 import urllib.error
@@ -186,7 +187,14 @@ def main():
             for line in template.splitlines():
                 print("    " + line)
 
-    drawing_prompt = f"افتح الملف {args.drawing} وقولي فيه إيه."
+    # The file named the way a person names it: a file name, not an absolute Windows path. Probed
+    # on the 1.7B, same server and same line: "افتح الملف sample_plan.dxf" called dwg.inspect in
+    # 10 of 10 draws, and "افتح الملف D:\\a\\_temp\\example_r14.dwg" called nothing in 4 of 4,
+    # answering "أنا أفتح الملف ... الآن" instead - claiming the action it did not take. The path
+    # in the question was the variable, not the model. This test asks the way the app's own
+    # example asks; chain_proof still opens the real file by its full path, which is where a path
+    # the model cannot name has to show up as a failure rather than be papered over.
+    drawing_prompt = f"افتح الملف {os.path.basename(args.drawing)} وقولي فيه إيه."
     failures = 0
 
     if args.selftest:
