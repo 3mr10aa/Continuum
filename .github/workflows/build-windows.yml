@@ -1769,11 +1769,22 @@ jobs:
             $savedShot = Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'screen4-window.png' | Sort-Object LastWriteTime | Select-Object -Last 1
             if ($savedShot) { Copy-Item $savedShot.FullName (Join-Path $env:RUNNER_TEMP 'keys-saved.png') -Force }
             Remove-Item Env:PROTO_KEYS_SAVED -ErrorAction SilentlyContinue
+            # The press frame: the provider card's own callback, called from the environment with
+            # the same argument its TouchArea passes, and the app prints what the press filled -
+            # the popup id, the mark's width, the letter and the site - so the frame and the line
+            # are the same state. A harness cannot put a finger on the screen; this is the
+            # closest honest step, and it is the callback rather than a physical press.
+            $env:PROTO_KEYS_POP = 'aimlapi'
+            python .github/scripts/screen7_shot.py (Join-Path $app 'shell\continuum-ui.exe') 4
+            if ($LASTEXITCODE -ne 0) { throw "no window was found for the provider card's press (exit $LASTEXITCODE)" }
+            $pressShot = Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'screen4-window.png' | Sort-Object LastWriteTime | Select-Object -Last 1
+            if ($pressShot) { Copy-Item $pressShot.FullName (Join-Path $env:RUNNER_TEMP 'keys-press.png') -Force }
+            Remove-Item Env:PROTO_KEYS_POP -ErrorAction SilentlyContinue
           } finally {
             if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
             Remove-Item $session -Force -ErrorAction SilentlyContinue
           }
-          foreach ($extra in 'keys-closed','keys-popup-empty','keys-popup-key','keys-saved') {
+          foreach ($extra in 'keys-closed','keys-popup-empty','keys-popup-key','keys-saved','keys-press') {
             $f = Join-Path $env:RUNNER_TEMP ($extra + '.png')
             if (Test-Path $f) { Copy-Item $f (Join-Path 'out' ($extra + '.png')) -Force; "shot: $extra $((Get-Item $f).Length) bytes" }
           }
