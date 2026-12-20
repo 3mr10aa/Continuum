@@ -3083,9 +3083,12 @@ jobs:
           # Where the 21 came from, in words a reader can check: this script never returns 21 -
           # it either continues or throws, and a throw exits 1. So a 21 in $p2.ExitCode is the
           # setup's own guard, not this step's.
+          $reason = Join-Path $dir 'install-incomplete.txt'
+          $why = if (Test-Path $reason) { ((Get-Content $reason -Raw) -replace "`r?`n", ' ').Trim() } else { 'MISSING' }
           $tamper = @(
             "tamper: the setup exited $($p2.ExitCode) over a folder that does not match what it packed",
             "tamper: install-complete.txt after the tampered install: absent",
+            "tamper: install-incomplete.txt after the tampered install: $why",
             "tamper: the code came from the setup - this step never returns 21; it throws, and a throw is exit 1",
             "tamper: so the payload hash check refused the folder and wrote no sentinel"
           )

@@ -375,13 +375,22 @@ begin
   begin
     VerifyPayload();
     if VerifyFailed then
-      // One message, one button, and the folder is left unstamped. The person is told what to
-      // do next in the same breath, and the update that arrives later repairs it by itself.
-      MsgBox(VerifyReport + #13#10 +
-             'النسخة اللي على الجهاز ناقصة، فمش هتتعامل كتسطيب ناجح. شغّل المشبّك تاني؛ ' +
-             'ولو حصل نفس الكلام، نزّل النسخة المحمولة (ملف ZIP) من صفحة الإصدار وفك ضغطها ' +
-             'في نفس المجلد.',
-             mbError, MB_OK)
+    begin
+      // The reason goes to a file first, because a silent run has nobody to read a box.
+      // A script's own MsgBox is NOT suppressed by /SUPPRESSMSGBOXES: in a silent install it
+      // waits for a click that never comes, and the process hangs instead of failing. On 20
+      // December that is what happened - the tampered install sat for fifteen minutes and the
+      // step was killed, so the exit code the updater reads was never produced at all.
+      SaveStringToFile(ExpandConstant('{app}\install-incomplete.txt'), VerifyReport, False);
+      if not WizardSilent then
+        // One message, one button, and the folder is left unstamped. The person is told what to
+        // do next in the same breath, and the update that arrives later repairs it by itself.
+        MsgBox(VerifyReport + #13#10 +
+               'النسخة اللي على الجهاز ناقصة، فمش هتتعامل كتسطيب ناجح. شغّل المشبّك تاني؛ ' +
+               'ولو حصل نفس الكلام، نزّل النسخة المحمولة (ملف ZIP) من صفحة الإصدار وفك ضغطها ' +
+               'في نفس المجلد.',
+               mbError, MB_OK);
+    end
     else
       SaveStringToFile(ExpandConstant('{app}\install-complete.txt'), '{#AppVersion}', False);
   end;
