@@ -4440,8 +4440,13 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
-          $data = Join-Path $env:RUNNER_TEMP 'upgraded-offline-data'
-          $models = Join-Path $data 'models'
+          # The weights go where the app puts a model it downloaded: {app}\data\models, and the
+          # data directory is the install's own. Both matter, and the first run of this step got
+          # it wrong: the engine finds the runtime the installer shipped by walking up from the
+          # models directory (models_dir.parent.parent\llama\<build>), so a models directory
+          # outside the install makes the shipped runtime invisible and the engine answers from
+          # a keyless provider instead. Measured on 43488432: provider free.ai, model qwen25-vl.
+          $models = Join-Path $dir 'data\models'
           New-Item -ItemType Directory -Force -Path $models | Out-Null
           $bytes = 1107409472
           $sha = 'b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897'
@@ -4449,7 +4454,7 @@ jobs:
           if (-not (Test-Path $cached) -or (Get-Item $cached).Length -ne $bytes) {
             New-Item -ItemType Directory -Force -Path 'C:\qwen' | Out-Null
             curl.exe -sSL -o $cached 'https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf'
-            if ($LASTEXITCODE -ne 0) { throw "the weights could not be fetched for the upgraded install's offline proof" }
+            if ($LASTEXITCODE -ne 0) { throw "the weights could not be fetched for the upgraded install's answer" }
           }
           $got = (Get-FileHash $cached -Algorithm SHA256).Hash.ToLower()
           if ($got -ne $sha) { throw "the weights hash to $got, and the manifest pins $sha" }
@@ -4457,18 +4462,16 @@ jobs:
           $runtime = Join-Path $dir 'llama\b13269\llama-server.exe'
           if (-not (Test-Path $runtime)) { throw 'the upgraded install carries no llama-server.exe' }
           Get-Process llama-server -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          # The only two things set: the folder the engine's own lookup would use is pointed at
+          # nothing, so the runtime it starts can only be the one inside the install, and
+          # downloads are off so any fetch raises instead of arriving quietly.
           $absent = Join-Path $env:RUNNER_TEMP 'no-llama-here'
           Remove-Item $absent -Recurse -Force -ErrorAction SilentlyContinue
-          $env:CONTINUUM_DATA_DIR = $data
-          $env:CONTINUUM_LOCAL_MODELS_DIR = $models
           $env:CONTINUUM_LOCAL_LLAMA_DIR = $absent
           Remove-Item Env:CONTINUUM_LOCAL_LLAMA_BINARY -ErrorAction SilentlyContinue
           $env:CONTINUUM_LOCAL_MODEL = 'qwen3-1.7b-q4_k_m'
           $env:CONTINUUM_LOCAL_ALLOW_DOWNLOAD = '0'
-          $env:CONTINUUM_API_SESSION_PATH = Join-Path $data 'session.json'
-          $env:CONTINUUM_KEY_STORE_DIR = Join-Path $data 'secrets'
-          $env:CONTINUUM_ALLOW_PLAINTEXT_KEYS = '1'
-          $session = Join-Path $data 'session.json'
+          $session = Join-Path $dir 'data\session.json'
           Remove-Item $session -Force -ErrorAction SilentlyContinue
           $engine = Start-Process -FilePath (Join-Path $dir 'py\python.exe') -ArgumentList '-m','continuum_mcp','--api-only' -WorkingDirectory $dir -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP 'upgraded-offline.out') -RedirectStandardError (Join-Path $env:RUNNER_TEMP 'upgraded-offline.err')
           $deadline = (Get-Date).AddSeconds(120)
@@ -4502,7 +4505,7 @@ jobs:
           if (-not $proc) { throw 'no llama-server process was running behind the upgraded install' }
           Write-Host ("llama-server running from: " + $proc.Path)
           if ($proc.Path -ne $runtime) { throw ("llama-server ran from '" + $proc.Path + "', not from the install folder's '" + $runtime + "'") }
-          $runtimeDir = Join-Path $data 'runtime'
+          $runtimeDir = Join-Path $dir 'data\runtime'
           if (Test-Path $runtimeDir) {
             $left = Get-ChildItem $runtimeDir -File -ErrorAction SilentlyContinue
             if ($left) { throw ('the engine fetched a runtime into ' + $runtimeDir + ': ' + ($left.Name -join ', ')) }
