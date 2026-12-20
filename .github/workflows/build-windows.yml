@@ -430,11 +430,13 @@ jobs:
             # short line back.
             $env:PYTHONIOENCODING = 'utf-8'
             [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-            # The engine's tool registry imports pydantic through the agent package. This job has
-            # no payload and installs nothing else: one package, so the block measured here is the
-            # block the app sends rather than a copy of it.
-            python -m pip install --quiet 'pydantic>=2.7,<3'
-            if ($LASTEXITCODE -ne 0) { throw 'pydantic could not be installed, so the tools block cannot be read from the engine' }
+            # The engine's tool registry reaches the platform tools through continuum_mcp.server,
+            # which imports its settings and the MCP client, so the block can only be read with the
+            # engine's own declared dependencies installed. This job has no payload, so it installs
+            # exactly those four from pyproject.toml - the engine's list, not a guess - and measures
+            # the block the app sends rather than a copy of it.
+            python -m pip install --quiet 'mcp>=1.9,<2' 'httpx>=0.27,<1' 'pydantic>=2.7,<3' 'pydantic-settings>=2.2,<3'
+            if ($LASTEXITCODE -ne 0) { throw 'the engine dependencies could not be installed, so the tools block cannot be read from the engine' }
             $spec = (python .github/scripts/app_prompt_spec.py) | ConvertFrom-Json
             if ($LASTEXITCODE -ne 0) { throw 'the prompt spec could not be built from the engine, so a session was not measured' }
             $toolsJson = ($spec.tools | ConvertTo-Json -Depth 30 -Compress)
