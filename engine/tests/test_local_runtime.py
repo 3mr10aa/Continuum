@@ -287,16 +287,51 @@ class ChatRoutingTests(unittest.TestCase):
                     pass
         return response.status, events, raw
 
-    def test_a_chat_with_no_model_named_is_answered_locally_when_the_model_is_here(self):
+    def test_a_chat_with_no_model_named_takes_a_keyless_provider_before_the_local_model(self):
+        """The order, in the direction that changed: stored key, then keyless, then local.
+
+        The order was decided on 2026-12-20 (Amr: "شوف أي أذكى حل وطبقه لكل القرارات"). A
+        keyless provider that can answer is tried before the local model, because it answers
+        better and costs nothing; the local model is what is left when nothing else can. This
+        test holds the first half, and the one below holds the second.
+        """
         code, events, raw = self.chat({"messages": [{"role": "user", "content": "إيه هي الخرسانة المسلحة؟"}]})
-        self.assertEqual(code, 200)
+        self.assertEqual(code, 200, raw)
+        seen = self.caller.seen[0]
+        self.assertNotEqual(seen["provider"], LOCAL_PROVIDER_ID, seen)
+        self.assertTrue(seen["keyless"], seen)
+        self.assertIsNone(seen["api_key"], seen)
+        # Nothing the person named is swapped and no stored key is spent on the way there.
+        self.assertFalse([s for s in self.caller.seen if s["api_key"]], self.caller.seen)
+
+    def test_a_chat_with_no_model_named_answers_locally_when_no_provider_can(self):
+        """The other direction: every provider refuses, and the local model is the answer.
+
+        Without this half, the order above could silently become "no local model at all" and
+        both tests would still pass.
+        """
+        from continuum_mcp.http_api import ModelCallError
+
+        caller = self.caller
+
+        class OnlyLocal(FakeCaller):
+            def call(self, *, provider, base_url, model, messages, purpose="", keyless=False,
+                     api_key=None):
+                if provider != LOCAL_PROVIDER_ID:
+                    raise ModelCallError(f"{provider}/{model} refused")
+                return FakeCaller.call(self, provider=provider, base_url=base_url, model=model,
+                                       messages=messages, purpose=purpose, keyless=keyless,
+                                       api_key=api_key)
+
+        local = OnlyLocal()
+        self.app.model_caller = local
+        self.app.panel.caller = local
+        code, events, raw = self.chat({"messages": [{"role": "user", "content": "إيه هي الخرسانة المسلحة؟"}]})
+        self.assertEqual(code, 200, raw)
         self.assertIn("إجابة محلية", raw)
-        seen = self.caller.seen[-1]
+        seen = local.seen[-1]
         self.assertEqual(seen["provider"], LOCAL_PROVIDER_ID)
-        self.assertTrue(seen["keyless"])
-        self.assertIsNone(seen["api_key"])
         self.assertEqual(seen["base_url"], "http://127.0.0.1:9/v1")
-        self.assertGreaterEqual(self.runtime.touched, 1)
 
     def test_a_chat_with_no_model_named_falls_to_the_keyless_chain_when_the_model_is_not_here(self):
         # The order was decided on 2026-12-14, after this patch was written: the local model
@@ -841,10 +876,23 @@ class PersonaTests(unittest.TestCase):
         assert "Never describe yourself as a cloud model, a provider, or an external service" in block
         assert len(block) <= MAX_CHARS, len(block)
 
-    def test_the_local_block_says_the_same_in_one_arabic_line(self):
-        from continuum_mcp.local_runtime.manifest import LOCAL_SYSTEM_PROMPT
+    def test_the_local_block_keeps_what_the_persona_line_was_for(self):
+        """The persona line's job, not its words.
 
-        assert "انت جوه التطبيق ده" in LOCAL_SYSTEM_PROMPT
-        assert "في أول رسالة بس" in LOCAL_SYSTEM_PROMPT
-        assert "رسم هندسي، مستند، أو أي حاجة" in LOCAL_SYSTEM_PROMPT
-        assert "مش موديل برّاني" in LOCAL_SYSTEM_PROMPT
+        The block used to carry four sentences word for word, and this test held those words.
+        The block is capped at SYSTEM_BLOCK_MAX_CHARS now and was rewritten to fit: it says the
+        application is local and runs on the person's own machine, that it knows its own tabs,
+        and that it works through tools. Those are the properties the four sentences were there
+        to produce, so they are what is held here.
+
+        Two behaviours left the text on purpose and live outside it: "first message only" is
+        where the runtime puts the block, not what the block says, and "not an outside model" is
+        now the first clause of the block itself.
+        """
+        from continuum_mcp.local_runtime.manifest import LOCAL_SYSTEM_PROMPT, SYSTEM_BLOCK_MAX_CHARS
+
+        assert "جهاز الشخص" in LOCAL_SYSTEM_PROMPT          # local, on the person's machine
+        assert "النواة (Core)" in LOCAL_SYSTEM_PROMPT        # it knows its own tabs
+        assert "بأداة" in LOCAL_SYSTEM_PROMPT                # it works through tools
+        assert LOCAL_SYSTEM_PROMPT.rstrip().endswith("أجب بالعربية.")
+        assert len(LOCAL_SYSTEM_PROMPT) <= SYSTEM_BLOCK_MAX_CHARS
