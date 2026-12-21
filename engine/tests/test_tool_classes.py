@@ -52,7 +52,12 @@ def test_a_tool_that_declares_nothing_is_a_write_and_says_so():
 
 def test_the_tools_that_change_something_are_writes_on_the_chat_surface():
     reg = chat_registry()
-    spec = reg.get("model.build")
+    # model.build left the small model's surface - on a machine without Revit it cannot even
+    # reach its own refusal - but wherever it is offered it is still declared a write that needs
+    # approval, and the catalogue is where that is checked now. Off the surface is not off the
+    # gate: the class travels with the tool.
+    assert "model.build" not in CHAT_TOOL_ALLOW
+    spec = chat_catalogue().get("model.build")
     assert spec.permission == "write" and spec.requires_approval is True
     # app.command is one door onto 75 rows, so it cannot be classed by the door: it is a read
     # here and each row that writes is refused inside the handler. test_app_commands.py's
