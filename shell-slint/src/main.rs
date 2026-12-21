@@ -11706,6 +11706,15 @@ fn main() -> Result<(), slint::PlatformError> {
             ui.set_arena_draft(draft.into());
         }
     }
+    // The round's size, chosen the way the popup chooses it - the same callback, so the pill
+    // and the counter agree - because the harness cannot press a menu item and then the arrow
+    // in one frame. Preparation only; the press that starts the round is still a real press.
+    #[cfg(feature = "frames")]
+    if let Ok(pick) = std::env::var("PROTO_ARENA_PICK") {
+        if let Ok(n) = pick.trim().parse::<i32>() {
+            ui.invoke_arena_pick_set(n.clamp(2, 8));
+        }
+    }
     #[cfg(feature = "frames")]
     if let Ok(screen) = std::env::var("PROTO_SCREEN") {
         if let Ok(n) = screen.trim().parse::<i32>() {
