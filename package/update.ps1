@@ -477,23 +477,27 @@ function Reopen-InstalledVersion {
 function Test-InstallManifest([string]$Root) {
   $manifest = Join-Path $Root 'payload-manifest.txt'
   $out = [pscustomobject]@{ Ok = $false; Bad = 0; Missing = 0; Names = @(); Why = '' }
-  if (-not (Test-Path $manifest)) { $out.Why = 'the folder carries no payload-manifest.txt'; return $out }
+  if (-not (Test-Path -LiteralPath $manifest)) { $out.Why = 'the folder carries no payload-manifest.txt'; return $out }
   $bad = 0
   $missing = 0
   $names = @()
-  foreach ($line in @(Get-Content $manifest -ErrorAction SilentlyContinue)) {
+  foreach ($line in @(Get-Content -LiteralPath $manifest -ErrorAction SilentlyContinue)) {
     if ($line.Length -lt 67) { continue }
     $want = $line.Substring(0, 64).ToLower()
     $rel = $line.Substring(66)
     $full = Join-Path $Root $rel
-    if (-not (Test-Path $full)) {
+    # -LiteralPath, not -Path: a payload file really is named '[Content_Types].xml' (python-docx
+    # ships one), and PowerShell reads the brackets in a plain -Path as a wildcard, finds nothing,
+    # and calls a file that is there missing. That is what failed the 0.5.9 update: the setup
+    # installed every file correctly and this check refused to believe one of them.
+    if (-not (Test-Path -LiteralPath $full)) {
       $missing = $missing + 1
       $bad = $bad + 1
       if ($names.Count -lt 6) { $names += "$rel (missing)" }
       continue
     }
     $got = ''
-    try { $got = (Get-FileHash $full -Algorithm SHA256).Hash.ToLower() } catch { $got = '' }
+    try { $got = (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash.ToLower() } catch { $got = '' }
     if ($got -ne $want) {
       $bad = $bad + 1
       if ($names.Count -lt 6) { $names += "$rel (differs)" }
