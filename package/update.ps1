@@ -694,14 +694,18 @@ try {
     if ($what) { Write-Note ("update: Test-InstallManifest is a {0} taking {1}" -f $what.CommandType, (($what.Parameters.Keys | Sort-Object) -join ',')) }
     else { Write-Note 'update: Test-InstallManifest is not a command in this scope' }
     Write-Note ("update: the folder to check is a {0}: {1}" -f $AppDir.GetType().Name, $AppDir)
-    $check = Test-InstallManifest -Root $AppDir
-    if ($check.Why) {
+    # NOT $check: this script has a [switch]$Check parameter, and PowerShell variable names are
+    # case-insensitive, so a script-scope $check IS that parameter. Assigning the verdict object to
+    # it made PowerShell convert a PSCustomObject to SwitchParameter and throw before any of the
+    # checks below could run - the apply path never worked, on any machine, since this was written.
+    $manifestCheck = Test-InstallManifest -Root $AppDir
+    if ($manifestCheck.Why) {
       # An install made by a build that shipped no manifest cannot be checked this way. That is
       # not a failure - it is an older folder - and the version check below still applies.
-      Write-Note "update: $($check.Why), so this folder cannot be checked against one"
-    } elseif (-not $check.Ok) {
-      $detail = if ($check.Names.Count -gt 0) { ': ' + ($check.Names -join ', ') } else { '' }
-      $trouble += "the installer left $($check.Bad) file(s) that do not match what it packed$detail"
+      Write-Note "update: $($manifestCheck.Why), so this folder cannot be checked against one"
+    } elseif (-not $manifestCheck.Ok) {
+      $detail = if ($manifestCheck.Names.Count -gt 0) { ': ' + ($manifestCheck.Names -join ', ') } else { '' }
+      $trouble += "the installer left $($manifestCheck.Bad) file(s) that do not match what it packed$detail"
     }
   }
   }
@@ -713,13 +717,13 @@ try {
     Write-Note "update: $($trouble -join '; '); trying the portable folder instead"
     try {
       Install-Portable $AppDir $zipUrl $zipSha $zipSize $latestText | Out-Null
-      $check = Test-InstallManifest -Root $AppDir
-      if ($check.Ok) {
+      $manifestCheck = Test-InstallManifest -Root $AppDir
+      if ($manifestCheck.Ok) {
         Write-Note 'update: the portable folder replaced the setup on this machine'
         $trouble = @()
       } else {
-        $detail = if ($check.Names.Count -gt 0) { ': ' + ($check.Names -join ', ') } else { '' }
-        $trouble += "the portable folder left $($check.Bad) file(s) that do not match$detail"
+        $detail = if ($manifestCheck.Names.Count -gt 0) { ': ' + ($manifestCheck.Names -join ', ') } else { '' }
+        $trouble += "the portable folder left $($manifestCheck.Bad) file(s) that do not match$detail"
       }
     } catch {
       $trouble += "the portable folder failed too: $($_.Exception.Message)"
