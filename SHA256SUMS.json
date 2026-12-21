@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-20T18:12Z",
+ "generated_at": "2026-12-21T13:25Z",
  "root": "continuum",
  "excludes": [
   "SHA256SUMS.json",
@@ -10,8 +10,8 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "file_count": 1259,
- "total_bytes": 24854750,
+ "file_count": 1266,
+ "total_bytes": 24954278,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -120,6 +120,11 @@
  "reference_sets_rule": "mixed_mode is read from the CLR header of the file itself: ILONLY=False with NATIVE_ENTRYPOINT=True. A mixed-mode assembly cannot be loaded into a .NET process on Linux, for any purpose, so a type can only be resolved from its metadata. That is a permanent property of the assembly, not a gap in the tooling. Nothing in this column says anything about whether the product is installed.",
  "files": [
   {
+   "path": ".git",
+   "bytes": 45,
+   "sha256": "50892b3aad22bca6296c08d2c80a31ed8844cc34d17df9f237a8abf9daec01c5"
+  },
+  {
    "path": ".github/scripts/about_shot.py",
    "bytes": 23998,
    "sha256": "0b06282080d02d3b2d9ea62f0788b5313c50078f82b321ca76cf3f992f8ef03e"
@@ -136,13 +141,13 @@
   },
   {
    "path": ".github/scripts/attachment_proof.py",
-   "bytes": 20042,
-   "sha256": "bbf451292495e579620a03edec68fe7e2f9249322c356085eb12a20988e1d000"
+   "bytes": 20903,
+   "sha256": "8cfe83651381f2f48135f54a5039d9a1436150d22081f79a971c7c3ca46222ec"
   },
   {
    "path": ".github/scripts/chain_proof.py",
-   "bytes": 21852,
-   "sha256": "ea9bf00c3cb661fbde6db6d8c8809faf48a16711704bebbf37878a0b4b37c816"
+   "bytes": 23197,
+   "sha256": "f32f902c029af838c11176b66e4788dbf16bcc6207df357e497c17a7bd971747"
   },
   {
    "path": ".github/scripts/chat_shot.py",
@@ -181,8 +186,8 @@
   },
   {
    "path": ".github/scripts/model_choice.py",
-   "bytes": 14183,
-   "sha256": "71837b926becafe6982bb83eebe194c38b53d923bb37c0a9568ee411ffacbfc1"
+   "bytes": 15160,
+   "sha256": "1f389afbb4e8d59ad608f2c5e54f824034314b5c9cfa037673b6793a9ed394f5"
   },
   {
    "path": ".github/scripts/product_questions.py",
@@ -221,8 +226,8 @@
   },
   {
    "path": ".github/scripts/ticket_proof.py",
-   "bytes": 25390,
-   "sha256": "09754957e8c8677981a5bc713393833e4aad5bb82d29c826b9f918def12bf36a"
+   "bytes": 30086,
+   "sha256": "1391964ab6b69ea5f6f7f478faf4bca7271ed7c5ab6cba3e92cbc7b7b30945b6"
   },
   {
    "path": ".github/scripts/update_prompt_shot.py",
@@ -236,8 +241,8 @@
   },
   {
    "path": ".github/workflows/build-windows.yml",
-   "bytes": 467610,
-   "sha256": "66d558b29a9830804efa31f61a1ab63dec5a14cd00945bbcdfb438085c13c56a"
+   "bytes": 474856,
+   "sha256": "9077f1c373f5bb54cf201b2bb62ff80a4e504c4158b59c6eba39f3bb5a01b2ae"
   },
   {
    "path": ".github/workflows/portable-zip.yml",
@@ -475,14 +480,24 @@
    "sha256": "2a9b0d96d13ca83c9d5aebc9dcab98798819f57ac8758c2878b4140824c23292"
   },
   {
+   "path": "engine/continuum_mcp/agent/actions.py",
+   "bytes": 16760,
+   "sha256": "c4c48b514620112815a077bec36ffbb19b3382b876e2dde6cc54419c0782d18c"
+  },
+  {
    "path": "engine/continuum_mcp/agent/chat_tools.py",
-   "bytes": 26755,
-   "sha256": "789b5296bc17e5ec57481c1ee7b403929938d223eaa2a85bd1ebb6ada5c08638"
+   "bytes": 29445,
+   "sha256": "fcfc5c4f5c2197e8cbb4b01f9dbfd228c7d5daf05420308dbeb38a8142e97266"
   },
   {
    "path": "engine/continuum_mcp/agent/code_mode.py",
    "bytes": 16148,
    "sha256": "8bc11c650074f3a4baf5f6fd873892afcc11688f2b74d7c9f206d87ac6a9e101"
+  },
+  {
+   "path": "engine/continuum_mcp/agent/intent.py",
+   "bytes": 12871,
+   "sha256": "dcf081af291340d21557370f6db4211c82c692dbd34fb6a95fda69c3645f709f"
   },
   {
    "path": "engine/continuum_mcp/agent/local_model.py",
@@ -561,8 +576,8 @@
   },
   {
    "path": "engine/continuum_mcp/config.py",
-   "bytes": 15916,
-   "sha256": "1b3d24da6fa68072f8e79e06745f14e9ff80934f8516ae76c5891638b4330116"
+   "bytes": 16113,
+   "sha256": "4e6f89b1f746903aaa2640399342454c3002720726c6ecb3b8300af895ddabe8"
   },
   {
    "path": "engine/continuum_mcp/converters.py",
@@ -611,8 +626,8 @@
   },
   {
    "path": "engine/continuum_mcp/drawing/dwg_route.py",
-   "bytes": 19935,
-   "sha256": "d0c2e22b52cedea1b2076bb5d0f73bafb921f8eda5091424d4aad48f9ad7de4c"
+   "bytes": 20888,
+   "sha256": "b2975fdfa980ee67a518a269f272b19988f5e834e3ea08ce7362dc5f2112c8f3"
   },
   {
    "path": "engine/continuum_mcp/drawing/legacy/defect_support.py",
@@ -661,8 +676,8 @@
   },
   {
    "path": "engine/continuum_mcp/drawing/legacy/server.py",
-   "bytes": 62843,
-   "sha256": "da0b66c0d3074537ba30ce9d07e6617010a2bd83a1325b6121ae1ca57769c27d"
+   "bytes": 62359,
+   "sha256": "38fbc845d67a44a17da1751bb2a8f84817d6d3f59bc6ff775a96f9fc6c182f41"
   },
   {
    "path": "engine/continuum_mcp/drawing/legacy/test_answer_routes.py",
@@ -841,8 +856,8 @@
   },
   {
    "path": "engine/continuum_mcp/http_api.py",
-   "bytes": 175276,
-   "sha256": "3aa141107f5592777092f93267c50443eaee36b9360f596ea025bcb35f87ffd8"
+   "bytes": 181306,
+   "sha256": "36c464f2ce202552add5bbe310a27d745e688fd22fb6ae9f32b296e7d5dec7c0"
   },
   {
    "path": "engine/continuum_mcp/images.py",
@@ -926,8 +941,8 @@
   },
   {
    "path": "engine/continuum_mcp/local_runtime/manifest.py",
-   "bytes": 9630,
-   "sha256": "0d6fc5cece0f9401a13a36c8c696be137f0699935bb23e165496cd960f336ee5"
+   "bytes": 10027,
+   "sha256": "652c470dcb5accbd64062a1aaf0dcfdc32c0e6f0a5f715ccf740a96c39ad37c0"
   },
   {
    "path": "engine/continuum_mcp/local_runtime/server.py",
@@ -1151,8 +1166,8 @@
   },
   {
    "path": "engine/continuum_mcp/programs/autodesk/surface.py",
-   "bytes": 16450,
-   "sha256": "ddfde6e834ca1640a487a60b7677ad11fced05f83c65a0e04106b1cefbc6ae44"
+   "bytes": 16446,
+   "sha256": "7b4d05e481cf85ed1f466a24015b5d1920850d4f3d37f795edb48569974732a3"
   },
   {
    "path": "engine/continuum_mcp/programs/autodesk/tests/fixtures/csi_parser_fixture.txt",
@@ -1241,8 +1256,8 @@
   },
   {
    "path": "engine/continuum_mcp/programs/autodesk/tools/server.py",
-   "bytes": 20089,
-   "sha256": "7149a6bd03753df9350162134765df11f167ea11d728e9a3cede6b998b43f925"
+   "bytes": 20085,
+   "sha256": "ed4dcfa6d970bddb66745e593f723a942e8c0e8ca38a94542ff58eb84d53decc"
   },
   {
    "path": "engine/continuum_mcp/programs/autodesk/tools/version.txt",
@@ -1471,8 +1486,8 @@
   },
   {
    "path": "engine/continuum_mcp/server.py",
-   "bytes": 58537,
-   "sha256": "de6d90090dda647d8b1353fdea205deb4fc997a0e6c00f4dcd84a7d5e2be8885"
+   "bytes": 58435,
+   "sha256": "7f901c59cecfdebf84a750e40f1fcac16dd53ab0392335085576c9ae1d638249"
   },
   {
    "path": "engine/continuum_mcp/solid.py",
@@ -1795,6 +1810,11 @@
    "sha256": "c6804819b709ab3a00a1454efbf847897315a0200542e954c0a32a88cd95597f"
   },
   {
+   "path": "engine/tests/fixtures/two_walls.dxf",
+   "bytes": 239,
+   "sha256": "6a1c9eabbff6d9f0c608c530cd896093568d482eb943cb08849e07d6de83f9eb"
+  },
+  {
    "path": "engine/tests/glossary_guard.json",
    "bytes": 15896,
    "sha256": "25f26973385c4fc1c0e18e398ada095142529fb737c06880e2058520a6fdfebe"
@@ -1818,6 +1838,11 @@
    "path": "engine/tests/proof_stream_retry.py",
    "bytes": 2749,
    "sha256": "c23d7c9b601b1bd6a26aa4c12ea93327082c80f18db8258905175309687210d3"
+  },
+  {
+   "path": "engine/tests/test_app_commands.py",
+   "bytes": 4807,
+   "sha256": "7b00742769738b8a6035d7c0d7ae1afb2602b36647eb86d4054aa61772f3d9ab"
   },
   {
    "path": "engine/tests/test_app_surface.py",
@@ -1901,8 +1926,8 @@
   },
   {
    "path": "engine/tests/test_chat_tools.py",
-   "bytes": 7557,
-   "sha256": "9894c89c9eac2f57bf50d18ceb5dd9e27e206e7da2f20126f4531cef20422ee4"
+   "bytes": 7667,
+   "sha256": "04e357dd5aaadcc677f187a2d78c5a8f0bf92c460fdc3dc42989d1140ef30eec"
   },
   {
    "path": "engine/tests/test_client_disconnect.py",
@@ -1911,13 +1936,13 @@
   },
   {
    "path": "engine/tests/test_code_mode.py",
-   "bytes": 26627,
-   "sha256": "f28a0fadc7100a36b61775b35d04f96637a0b69181b7da46604bc7b7270b532c"
+   "bytes": 26870,
+   "sha256": "b5276d199e7e678b89bc4332d0869e1cf945b7615dbb3ff931284b2f997a3196"
   },
   {
    "path": "engine/tests/test_connect_retry_real.py",
-   "bytes": 4848,
-   "sha256": "7d1d660de311b0c09b988a3badec4cc3bfc8303976c32ce1e6b3e8191b4a3a01"
+   "bytes": 8313,
+   "sha256": "1dc8ce91077ec211d2ec7b397e189ec7cbf7432f4bb8f42d06668a42ccbf0b15"
   },
   {
    "path": "engine/tests/test_converter_lookup.py",
@@ -1928,6 +1953,11 @@
    "path": "engine/tests/test_definitions.py",
    "bytes": 3670,
    "sha256": "02071c472683c854a2fa9335ea7edd4fe57c07cfcbadaa59235b462b45bfb156"
+  },
+  {
+   "path": "engine/tests/test_drawing_geometry_reaches_the_model.py",
+   "bytes": 3774,
+   "sha256": "5a2183e918f3d95accb69714c08882b8e720b7918f11e960fed4cd659b7eb85a"
   },
   {
    "path": "engine/tests/test_dwg_inspect_route.py",
@@ -1985,6 +2015,11 @@
    "sha256": "9208b5984d3c7edf1a9584f7d00187bae39571cb0075b06cf7b382bd3a096c80"
   },
   {
+   "path": "engine/tests/test_intent.py",
+   "bytes": 11931,
+   "sha256": "02264c896d3ba1c0f306855a7c262f28039bf255751798b87a33fb2d92819634"
+  },
+  {
    "path": "engine/tests/test_key_lifecycle.py",
    "bytes": 15276,
    "sha256": "5a80f6f8352d93bf0c3d40b0fc17a35d87d037e86a67b7dff64a49c31b1ad300"
@@ -2001,8 +2036,8 @@
   },
   {
    "path": "engine/tests/test_local_runtime.py",
-   "bytes": 40297,
-   "sha256": "6c145c935d4964936685591721f31f30fd055797703de82e406500cd947a5e35"
+   "bytes": 44201,
+   "sha256": "54799bdc67e92b06958a1eff4ef2e1a70d5f413f349d79cb34998785da61b37d"
   },
   {
    "path": "engine/tests/test_model_call_body_shapes.py",
@@ -2136,8 +2171,8 @@
   },
   {
    "path": "engine/tests/test_tool_classes.py",
-   "bytes": 4106,
-   "sha256": "6f172f5cfb48b4e0e611919d39d577683e1a6b31b71e3f49177efe07f8ed30cf"
+   "bytes": 5114,
+   "sha256": "cbaab3f87a144a11d67e6cd90145aae9d4426a2ba4e0eaa50b47959534b29a90"
   },
   {
    "path": "engine/tests/test_tool_turn_budget.py",
@@ -2191,8 +2226,8 @@
   },
   {
    "path": "installer/continuum.iss",
-   "bytes": 21352,
-   "sha256": "836c8cc55f4fbd5d26fb433c5af7ff5e3a365d86fc1d89d24fe1d4a60f580249"
+   "bytes": 22141,
+   "sha256": "14180bb9567eb68079f08becab20edc28bc2820cfde4ba8360a4d4960cbf0b5e"
   },
   {
    "path": "installer/sign-manifest.py",
@@ -6096,8 +6131,8 @@
   },
   {
    "path": "shell-slint/src/main.rs",
-   "bytes": 825412,
-   "sha256": "1983c57bdc6c7e1caa5a4f2269e629ed72e677a4b88fc9c2a00c30c5b7461bfb"
+   "bytes": 840196,
+   "sha256": "7338d24642d868314c1d4ba09c67ce20db5871062f89089061ae472e2a581654"
   },
   {
    "path": "shell-slint/src/md.rs",
