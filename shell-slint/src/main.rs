@@ -7763,6 +7763,65 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
                         // How much of the page the drawing fills is decided here, from the
                         // drawing itself, on every load.
                         fit_plan_to_plan(&mut c);
+                        // The drawing's annotation, as shapes on the plan: a dimension is the
+                        // line between its own extension-line origins with the number the file
+                        // states beside it, a hatch and a solid are their closed outline, a
+                        // leader is its chain. Read from the drawing's records and drawn where
+                        // annotation belongs - the plan. The solid view is left alone.
+                        if let Some(list) = v.get("annotation").and_then(|x| x.as_array()) {
+                            for (n, item) in list.iter().enumerate() {
+                                let kind = item.get("kind").and_then(|x| x.as_str()).unwrap_or("");
+                                let mut points: Vec<[f32; 2]> = Vec::new();
+                                if let Some(pts) = item.get("pts").and_then(|x| x.as_array()) {
+                                    for p in pts {
+                                        if let Some(pair) = p.as_array() {
+                                            if pair.len() >= 2 {
+                                                if let (Some(x), Some(y)) =
+                                                    (pair[0].as_f64(), pair[1].as_f64()) {
+                                                    points.push([x as f32, y as f32]);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if points.len() < 2 {
+                                    continue;
+                                }
+                                let (shape_points, label) = match kind {
+                                    "dimension" => {
+                                        let line = if points.len() >= 3 {
+                                            vec![points[1], points[2]]
+                                        } else {
+                                            vec![points[0], points[1]]
+                                        };
+                                        let text = item.get("measurement")
+                                            .and_then(|x| x.as_f64())
+                                            .map(|m| format!("{m:.0}"))
+                                            .unwrap_or_default();
+                                        (line, text)
+                                    }
+                                    "hatch" | "solid" => {
+                                        let mut outline = points.clone();
+                                        if let (Some(first), Some(last)) =
+                                            (outline.first().copied(), outline.last().copied())
+                                        {
+                                            if first != last {
+                                                outline.push(first);
+                                            }
+                                        }
+                                        (outline, String::new())
+                                    }
+                                    _ => (points.clone(), String::new()),
+                                };
+                                c.plan.push(core::geom::PlanShape {
+                                    kind: core::geom::PlanKind::Annotation,
+                                    points: shape_points,
+                                    id: format!("ann-{n}"),
+                                    label,
+                                    step: 0.0,
+                                });
+                            }
+                        }
                         // What the reader decided about this file's units, and whether the file
                         // said. A number that looks measured and is a rule is the worst kind of
                         // wrong, so the page says which it is.

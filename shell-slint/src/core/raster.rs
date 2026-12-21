@@ -232,6 +232,8 @@ pub struct PlanArgs<'a> {
 }
 
 const C_WALL: [f32; 3] = [0.914, 0.925, 0.953];
+/// The drawing's annotation: cool and quiet, so a dimension never reads as a wall.
+const C_ANNOTATION: [f32; 3] = [0.60, 0.84, 0.97];
 const C_EDGE: [f32; 3] = [0.949, 0.957, 0.973];
 const C_DOOR: [f32; 3] = [0.35, 0.72, 0.68];
 const C_WIN: [f32; 3] = [0.40, 0.62, 0.95];
@@ -403,6 +405,19 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
                             x += s.step;
                         }
                     }
+                }
+            }
+            PlanKind::Annotation => {
+                // Lines, not a fill: a dimension is a line and its number, a hatch and a solid
+                // are their closed outline, a leader is its chain.
+                for pair in pts.windows(2) {
+                    buf.line(pair[0], pair[1], C_ANNOTATION, lw * 0.8, 0.95 * k);
+                }
+                if !s.label.is_empty() {
+                    let mid = pts[pts.len() / 2];
+                    let text = s.label.clone();
+                    let w = text.chars().count() as f32 * 6.0 + 10.0;
+                    labels.push(Label { x: mid[0] / ss as f32, y: mid[1] / ss as f32 - 6.0, text, size: 9.0, w });
                 }
             }
             PlanKind::Beam | PlanKind::Foundation => {
