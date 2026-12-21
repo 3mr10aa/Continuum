@@ -45,6 +45,11 @@ jobs:
     steps:
       - name: Take the published setup, and measure what GitHub served
         shell: pwsh
+        # The tag is resolved through the API when the run was not given one, and gh has no token
+        # of its own: run 50874797137 died here with "To use GitHub CLI in a GitHub Actions
+        # workflow, set the GH_TOKEN environment variable".
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $ErrorActionPreference = 'Stop'
           $tag = $env:PORTABLE_TAG
