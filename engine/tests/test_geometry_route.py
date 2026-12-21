@@ -222,6 +222,56 @@ class ReadTests(unittest.TestCase):
         self.assertIn("X-NOTES", caught.exception.message)
 
 
+class BinaryDxfTests(unittest.TestCase):
+    """A binary DXF is the same drawing in a different envelope, not a refusal."""
+
+    @staticmethod
+    def _to_binary(path: str) -> bytes:
+        import struct
+        from continuum_mcp.programs.autodesk.tools import dxf as D
+        lines = Path(path).read_text(errors="replace").split("\n")
+        pairs, i = [], 0
+        while i + 1 < len(lines):
+            code = lines[i].strip()
+            if code.lstrip("-").isdigit():
+                pairs.append((int(code), lines[i + 1].strip())); i += 2
+            else:
+                i += 1
+        out = bytearray(D.BINARY_SIG)
+        for code, value in pairs:
+            out.append(code) if 0 <= code < 255 else (out.append(255), out.extend(code.to_bytes(2, "little")))
+            if code in D._STR_CODES:
+                out += value.encode("utf-8") + b"\x00"
+            elif code in D._DBL_CODES:
+                out += struct.pack("<d", float(value))
+            elif code in D._INT16_CODES:
+                out += struct.pack("<h", int(float(value)))
+            elif code in D._INT32_CODES:
+                out += struct.pack("<i", int(float(value)))
+            elif 290 <= code <= 299:
+                out.append(int(float(value)))
+            else:
+                raise AssertionError(f"the test cannot encode group code {code}")
+        return bytes(out)
+
+    def test_a_binary_dxf_reads_as_the_same_drawing(self):
+        from continuum_mcp.programs.autodesk.tools import dxf as D
+        ascii_path = str(Path(__file__).resolve().parents[1]
+                         / "continuum_mcp/programs/autodesk/examples/sample_plan.dxf")
+        raw = self._to_binary(ascii_path)
+        self.assertTrue(raw.startswith(D.BINARY_SIG))
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "plan_binary.dxf"
+            binary.write_bytes(raw)
+            a = D.read_dxf(ascii_path)
+            b = D.read_dxf(str(binary))
+            self.assertEqual(len(a["entities"]), len(b["entities"]))
+            ma = read_drawing(ascii_path)["model"]
+            mb = read_drawing(str(binary))["model"]
+            for key in ("walls", "openings", "columns", "stairs"):
+                self.assertEqual(len(ma.get(key) or []), len(mb.get(key) or []), key)
+
+
 class RouteTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

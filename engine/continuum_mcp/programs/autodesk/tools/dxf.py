@@ -5,6 +5,7 @@ Output schema of read_dxf() == AutoLISP extractor output (entities, mm)."""
 from __future__ import annotations
 
 import math
+import struct
 from pathlib import Path
 
 INSUNITS_TO_MM = {0: 1.0, 1: 25.4, 2: 304.8, 4: 1.0, 5: 10.0, 6: 1000.0, 14: 100.0}
@@ -155,11 +156,71 @@ def _from_annotation(entity: dict):
         out["measurement"] = got["measurement"]
     return out
 
+BINARY_SIG = b"AutoCAD Binary DXF\r\n\x1a\x00"
+
+_STR_CODES = set(range(0, 10)) | set(range(100, 110)) | set(range(300, 310)) \
+    | set(range(410, 420)) | set(range(430, 440)) | set(range(470, 480)) \
+    | {999} | set(range(1000, 1010))
+_DBL_CODES = set(range(10, 60)) | set(range(110, 150)) | set(range(210, 240)) \
+    | set(range(460, 470)) | set(range(1010, 1060))
+_INT16_CODES = set(range(60, 80)) | set(range(170, 180)) | set(range(270, 290)) \
+    | set(range(370, 390)) | set(range(400, 410)) | {1060, 1070}
+_INT32_CODES = set(range(90, 100)) | set(range(420, 430)) | set(range(440, 460)) | {1071}
+
+
+def binary_to_text(raw: bytes) -> str:
+    """A binary DXF as the ASCII pairs the rest of this module already reads.
+
+    A binary DXF is the same drawing in a different envelope: a signature, then the same
+    group code / value pairs, with the code as one byte (255 escapes a two-byte code) and
+    the value typed by its code. Refusing it with "is this an ASCII DXF?" asked the person
+    to convert a file the reader can convert itself.
+    """
+    if not raw.startswith(BINARY_SIG):
+        raise ValueError("not a binary DXF")
+    i, n, out = len(BINARY_SIG), len(raw), []
+    while i < n:
+        code = raw[i]; i += 1
+        if code == 255:
+            if i + 2 > n:
+                break
+            code = int.from_bytes(raw[i:i + 2], "little"); i += 2
+        if code in _STR_CODES:
+            j = raw.find(b"\x00", i)
+            if j < 0:
+                break
+            value = raw[i:j].decode("utf-8", errors="replace"); i = j + 1
+        elif code in _DBL_CODES:
+            if i + 8 > n:
+                break
+            value = repr(struct.unpack("<d", raw[i:i + 8])[0]); i += 8
+        elif code in _INT16_CODES:
+            if i + 2 > n:
+                break
+            value = str(struct.unpack("<h", raw[i:i + 2])[0]); i += 2
+        elif code in _INT32_CODES:
+            if i + 4 > n:
+                break
+            value = str(struct.unpack("<i", raw[i:i + 4])[0]); i += 4
+        elif 290 <= code <= 299:
+            if i >= n:
+                break
+            value = str(raw[i]); i += 1
+        else:
+            # A code this reader does not know how to size: stop at the last whole pair
+            # rather than slide the cursor by a guess and read noise as geometry.
+            break
+        out.append(f"{code}\n{value}\n")
+    return "".join(out)
+
 
 def read_dxf(path: str) -> dict:
     raw = Path(path).read_bytes()
-    text = raw.decode("utf-8", errors="replace") if b"\xef\xbb\xbf" in raw[:3] or _is_utf8(raw) \
-        else raw.decode("cp1256", errors="replace")  # older Arabic DXFs
+    if raw.startswith(BINARY_SIG):
+        text = binary_to_text(raw)
+    else:
+        text = raw.decode("utf-8", errors="replace") if b"\xef\xbb\xbf" in raw[:3] or _is_utf8(raw) \
+            else raw.decode("cp1256", errors="replace")  # older Arabic DXFs
     pairs = list(_pairs(text))
     insunits, section, ents, cur, i = 0, None, [], None, 0
     poly = None
