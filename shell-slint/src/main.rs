@@ -2285,7 +2285,26 @@ slint::slint! {
                                         : (root.lang == "en" ? "Apply" : "تطبيق");
                                     color: root.ink; font-size: 10px; horizontal-alignment: center;
                                 }
-                                TouchArea { enabled: !root.update-applying; clicked => { root.update_apply(); } }
+                            // One press target for the strip, declared last, reading its own mouse-x:
+                // the same shape that measurably takes a press in the head row. A TouchArea
+                // nested inside a button rectangle never took one here.
+                strip-area := TouchArea {
+                    clicked => {
+                        if root.is-rtl {
+                            if strip-area.mouse-x >= 16px && strip-area.mouse-x < 112px {
+                                root.update_later();
+                            } else if strip-area.mouse-x >= 120px && strip-area.mouse-x < 236px && !root.update-applying {
+                                root.update_apply();
+                            }
+                        } else {
+                            if strip-area.mouse-x >= parent.width - 112px && strip-area.mouse-x < parent.width - 16px {
+                                root.update_later();
+                            } else if strip-area.mouse-x >= parent.width - 236px && strip-area.mouse-x < parent.width - 120px && !root.update-applying {
+                                root.update_apply();
+                            }
+                        }
+                    }
+                }
                             }
                         }
                     }
@@ -4726,16 +4745,15 @@ slint::slint! {
             // scrim was a flat black wash thin enough to let the composer read through it.
             background: sheet;
             animate opacity { duration: 160ms; }
-            scrim := TouchArea { }
             // A strip, not a card. He asked for «شريط زجاجي بألوان البرنامج»: one line across the
             // window carrying the version and what is happening, with the two answers at its
             // trailing end, in the same glass the popovers use and the app's own accent.
             Rectangle {
-                x: (parent.width - 600px) / 2;
+                x: (parent.width - 760px) / 2;
                 // Under the head row, not across it: the row is the app's own line and a
                 // prompt does not get to sit on top of it.
                 y: 64px;
-                width: 600px; height: 64px;
+                width: 760px; height: 76px;
                 border-radius: 14px;
                 background: sheet;
                 border-width: 1px; border-color: hairline-strong;
@@ -4750,27 +4768,29 @@ slint::slint! {
                     // On the side the answers are not: in a right-to-left strip the two buttons
                     // take the left end, so the words start where they end and never run under
                     // them. Both boxes are the same width, so the strip is symmetric.
-                    x: root.is-rtl ? 244px : 16px; y: 12px; width: parent.width - 260px; height: 18px;
+                    x: root.is-rtl ? 244px : 16px; y: 10px; width: parent.width - 260px; height: 18px;
                     text: root.update-version; color: root.ink; font-size: 12px;
                     vertical-alignment: center;
                     horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                 }
+                // Two lines, not an ellipsis: this is the sentence that says what pressing
+                // does, and a cut sentence tells him less than no sentence.
                 Text {
-                    x: root.is-rtl ? 244px : 16px; y: 32px; width: parent.width - 260px; height: 18px;
+                    x: root.is-rtl ? 244px : 16px; y: 30px; width: parent.width - 260px; height: 36px;
                     text: root.update-line; color: root.dim; font-size: 11px;
-                    vertical-alignment: center;
-                    horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                    vertical-alignment: top;
+                    horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
                 }
                 Rectangle {
-                    x: root.is-rtl ? 16px : parent.width - 16px - 96px; y: 17px;
+                    x: root.is-rtl ? 16px : parent.width - 16px - 96px; y: 23px;
                     width: 96px; height: 30px; border-radius: 15px;
                     background: fill-rest;
                     border-width: 1px; border-color: hairline-strong;
                     Text { x: 0; y: 8px; width: parent.width; text: root.lang == "en" ? "Later" : "بعدين"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
-                    TouchArea { clicked => { root.update_later(); } }
+
                 }
                 Rectangle {
-                    x: root.is-rtl ? 120px : parent.width - 16px - 96px - 8px - 116px; y: 17px;
+                    x: root.is-rtl ? 120px : parent.width - 16px - 96px - 8px - 116px; y: 23px;
                     width: 116px; height: 30px; border-radius: 15px;
                     background: root.update-applying ? #ffffff14 : accent;
                     border-width: 1px; border-color: hairline-strong;
@@ -11273,12 +11293,15 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_update_later(move || {
             d2.store(true, std::sync::atomic::Ordering::Relaxed);
             if let Some(ui) = ui_weak.upgrade() {
+                let before = ui.get_update_open();
                 ui.set_update_open(false);
+                eprintln!("update: later pressed - update-open {before} -> {}", ui.get_update_open());
             }
         });
         let ui_weak = ui.as_weak();
         ui.on_update_apply(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
+            eprintln!("update: now pressed -> update.ps1");
             ui.set_update_applying(true);
             let ui_weak = ui_weak.clone();
             off(ui_weak, || {
