@@ -46,18 +46,22 @@ class InspectTests(unittest.TestCase):
 
     def test_no_converter_refuses_with_the_one_shared_sentence(self):
         """On a machine with no converter, the tool result says which file it left unread."""
-        with tempfile.NamedTemporaryFile(suffix=".dwg") as handle:
-            handle.write(b"AC1015" + b"\0" * 64)
-            handle.flush()
+        # A named temporary file, written and closed before the reader sees it. NamedTemporaryFile
+        # keeps the file open for as long as the block runs, and on Windows that is an exclusive
+        # handle: the reader's own open() came back as PermissionError [Errno 13] and this test
+        # could not run there at all (run 50822626216). The product is what it is meant to check.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            victim = Path(tmpdir) / "no-converter.dwg"
+            victim.write_bytes(b"AC1015" + b"\0" * 64)
             with mock.patch.dict("os.environ", {}, clear=False):
                 import os
                 os.environ.pop("DWG2DXF", None)
                 with mock.patch("shutil.which", return_value=None):
-                    result = _inspect_dwg(handle.name, {})
-        self.assertEqual(result["status"], "refused")
-        self.assertEqual(result["code"], "dwg_no_converter")
-        self.assertIn(Path(handle.name).name, result["message"])
-        self.assertIn("was not read", result["message"])
+                    result = _inspect_dwg(str(victim), {})
+            self.assertEqual(result["status"], "refused")
+            self.assertEqual(result["code"], "dwg_no_converter")
+            self.assertIn(victim.name, result["message"])
+            self.assertIn("was not read", result["message"])
 
 
 if __name__ == "__main__":
