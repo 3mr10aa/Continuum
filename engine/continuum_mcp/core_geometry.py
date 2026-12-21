@@ -259,6 +259,30 @@ def read_drawing(path: str, wall_height: float = 3000.0) -> dict:
             shutil.rmtree(scratch, ignore_errors=True)
 
 
+def _annotation_counts(file: Path) -> tuple[dict, dict]:
+    """What the drawing's annotation carries, counted by the reader that reads it.
+
+    The model this route builds is walls, openings and columns; a dimension, a hatch, a leader
+    and a solid are none of those, and the reader that builds it does not read them. They are
+    counted here by the reader that does, over the same file, in one extra pass that costs a
+    fifth of a second on a 9,000-entity drawing. A count the page cannot show is a count that
+    does not exist for the person reading the screen.
+    """
+    from .programs.unified.dxf_reader import read_dxf as read_annotations
+
+    try:
+        got = read_annotations(str(file))
+    except Exception:  # noqa: BLE001 - a counter that fails must not fail the model
+        return {}, {}
+    counts = {"dimension": 0, "hatch": 0, "leader": 0, "solid": 0}
+    for entity in got.get("entities") or []:
+        kind = str(entity.get("type") or "")
+        if kind in counts:
+            counts[kind] += 1
+    unread = {str(k): int(v) for k, v in (got.get("unsupported") or {}).items() if v}
+    return counts, unread
+
+
 def _model_from_dxf(file: Path, wall_height: float, source: Path, route: str) -> dict:
     """A DXF on disk -> the canonical model. Raises GeometryRefused."""
     # The program's own reader, imported here so the engine and the MCP tools
@@ -289,6 +313,7 @@ def _model_from_dxf(file: Path, wall_height: float, source: Path, route: str) ->
             f"{source.name}; its layers are: {', '.join(layers[:8]) or 'none named'}",
         )
     check = verify(model)
+    annotations, unread = _annotation_counts(file)
     unknown = definitions.apply(unknown_elements(entities))
     return {
         "ok": True,
@@ -305,6 +330,9 @@ def _model_from_dxf(file: Path, wall_height: float, source: Path, route: str) ->
         "unknown": unknown,
         # What the read left out and why. Zero on a drawing whose walls all belong to it.
         "dropped": dropped,
+        # The annotation the model has no place for, counted by name, and what is still unread.
+        "annotations": annotations,
+        "unread": unread,
         "unit_rule": units,
         # A plan carries no storey height: its walls are lines. The height they are given is
         # therefore a rule, not a measurement, and the page says so instead of letting a
