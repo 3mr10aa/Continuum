@@ -90,7 +90,16 @@ if ($Apply -and -not $env:CONTINUUM_UPDATER_COPY) {
     }
   }
   $innerCode = 2
+  $reported = $null
   $resultFile = Join-Path $env:TEMP ("continuum-update-{0}.result" -f ([guid]::NewGuid().ToString('N')))
+  # A record of this run that survives the process, in the app's own data folder. The number this
+  # run hands back has been lost on a machine that applied everything, and a line that is only
+  # printed is lost with it: if the file stops at "started", this run never reached its own end,
+  # and if it stops after "the run returned", the loss is further down.
+  $handback = Join-Path (Join-Path $AppDir 'data') 'update-handback.txt'
+  $note = { param($t) try { Add-Content -LiteralPath $handback -Value ("{0}  {1}" -f (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'), $t) -Encoding utf8 } catch { } }
+  try { New-Item -ItemType Directory -Force -Path (Split-Path -Parent $handback) | Out-Null } catch { }
+  & $note ("started: pid {0} for {1}" -f $PID, $tmpSelf)
   try {
     Copy-Item $PSCommandPath $tmpSelf -Force
     $env:CONTINUUM_UPDATER_COPY = '1'
@@ -103,16 +112,20 @@ if ($Apply -and -not $env:CONTINUUM_UPDATER_COPY) {
     # whether to tell the person it failed. A file survives that; a hand-back does not.
     # Both numbers are said out loud, every time: which of the two was lost is the whole
     # question, and a run that says neither leaves the next reader guessing.
+    & $note ("the run returned {0}" -f $innerCode)
     if (Test-Path -LiteralPath $resultFile) {
       try {
         $reported = [int]((Get-Content -LiteralPath $resultFile -Raw).Trim())
         Write-Host "update: the run returned $innerCode and its result file says $reported"
+        & $note ("the result file says {0}" -f $reported)
         $innerCode = $reported
       } catch {
         Write-Host "update: the run returned $innerCode and its result file could not be read: $($_.Exception.Message)"
+        & $note ("the result file could not be read: {0}" -f $_.Exception.Message)
       }
     } else {
       Write-Host "update: the run returned $innerCode and wrote no result file, so that number is the one the app gets"
+      & $note 'the result file was not written'
     }
   } catch {
     Write-Host "update: error $($_.Exception.Message)"
@@ -123,6 +136,7 @@ if ($Apply -and -not $env:CONTINUUM_UPDATER_COPY) {
     Remove-Item $tmpSelf -Force -ErrorAction SilentlyContinue
     Remove-Item $resultFile -Force -ErrorAction SilentlyContinue
   }
+  & $note ("exiting {0}" -f $innerCode)
   exit $innerCode
 }
 

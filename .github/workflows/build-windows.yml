@@ -4762,6 +4762,11 @@ jobs:
           $out2 = & powershell @applyArgs 2>&1
           $code2 = $LASTEXITCODE
           $out2 | ForEach-Object { Write-Host $_ }
+          # The outer run's own record, in the app's data folder: it outlives the process, so it
+          # says whether that run reached its own end when its printed lines stop short of it.
+          $handback = Join-Path $dir 'data\update-handback.txt'
+          if (Test-Path -LiteralPath $handback) { Get-Content -LiteralPath $handback | ForEach-Object { Write-Host "update-handback: $_" } }
+          else { Write-Host 'update-handback: the outer run wrote no record at all' }
           # What the folder says after the apply, printed before the code is judged: an update
           # that landed and a code that did not come back are two different faults, and the
           # number alone cannot tell them apart.
