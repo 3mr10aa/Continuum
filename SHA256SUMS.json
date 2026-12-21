@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-21T20:16Z",
+ "generated_at": "2026-12-21T20:17Z",
  "root": "continuum",
  "excludes": [
   "SHA256SUMS.json",
@@ -10,8 +10,8 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "file_count": 1299,
- "total_bytes": 25730595,
+ "file_count": 1300,
+ "total_bytes": 25730632,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -119,6 +119,11 @@
  ],
  "reference_sets_rule": "mixed_mode is read from the CLR header of the file itself: ILONLY=False with NATIVE_ENTRYPOINT=True. A mixed-mode assembly cannot be loaded into a .NET process on Linux, for any purpose, so a type can only be resolved from its metadata. That is a permanent property of the assembly, not a gap in the tooling. Nothing in this column says anything about whether the product is installed.",
  "files": [
+  {
+   "path": ".git",
+   "bytes": 37,
+   "sha256": "b1a9ae15c9415255081035a3e81a2ba4183c53f885d557355036efbbc024c437"
+  },
   {
    "path": ".github/scripts/about_shot.py",
    "bytes": 23998,
