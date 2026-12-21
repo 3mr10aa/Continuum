@@ -3152,6 +3152,11 @@ jobs:
           if (-not $p.WaitForExit(600000)) { throw 'the installer did not finish within 10 minutes' }
           if ($p.ExitCode -ne 0) {
             Get-Content $log -ErrorAction SilentlyContinue | Select-Object -Last 40 | Write-Host
+            # 21 is the setup's own payload check, and it writes the file names into this
+            # report. The step printed the installer's copy phase and nothing else, so a 21 said
+            # "something did not match" and left the reader to guess which file.
+            $incomplete = Join-Path (Join-Path $env:LOCALAPPDATA 'Continuum') 'install-incomplete.txt'
+            if (Test-Path $incomplete) { Write-Host '--- install-incomplete.txt ---'; Get-Content $incomplete | Write-Host }
             throw "the installer exited with $($p.ExitCode)"
           }
           $dir = Join-Path $env:LOCALAPPDATA 'Continuum'

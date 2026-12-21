@@ -381,6 +381,11 @@ begin
       // waits for a click that never comes, and the process hangs instead of failing. On 20
       // December that is what happened - the tampered install sat for fifteen minutes and the
       // step was killed, so the exit code the updater reads was never produced at all.
+      // The report goes to the setup's own log as well as to the folder. The exit code is
+      // 21 and says only "the payload did not match"; on 21 December a run failed with
+      // that number and the log printed forty lines of the copy phase, none of which
+      // named the file. A failure that cannot name its file costs another full run.
+      Log('payload verify: ' + VerifyReport);
       SaveStringToFile(ExpandConstant('{app}\install-incomplete.txt'), VerifyReport, False);
       if not WizardSilent then
         // One message, one button, and the folder is left unstamped. The person is told what to
