@@ -5896,8 +5896,12 @@ struct App {
     press: Anim,
     focus: Anim,
     last_tick: Option<std::time::Instant>,
-    frames: u32,
-    frame_ms: f64,
+    /// Ticks the loop ran, and frames the window actually presented. Two different
+    /// questions: an idle window ticks and draws nothing, a frozen one stops ticking.
+    ticks: u32,
+    tick_ms: f64,
+    drawn: u32,
+    last_draw: Option<std::time::Instant>,
     // Live platform state.
     sess: Option<Session>,
     platform_line: String,
@@ -6152,8 +6156,10 @@ impl Default for App {
             press: Anim::at(0.0),
             focus: Anim::at(0.0),
             last_tick: None,
-            frames: 0,
-            frame_ms: 0.0,
+            ticks: 0,
+            tick_ms: 0.0,
+            drawn: 0,
+            last_draw: None,
             sess,
             platform_line,
             engine_note: String::new(),
@@ -6315,6 +6321,8 @@ impl Default for App {
 #[derive(Debug, Clone)]
 enum Msg {
     Tick(std::time::Instant),
+    /// One frame the window actually presented, from the graphics driver's own callback.
+    Frame(std::time::Instant),
     PrimaryEnter,
     PrimaryExit,
     PrimaryPress(bool),
@@ -6497,9 +6505,13 @@ impl App {
                 keys,
                 iced::time::every(std::time::Duration::from_millis(16)).map(Msg::Tick),
                 wins,
+                iced::window::frames().map(Msg::Frame),
             ])
         } else {
-            wins
+            // The driver's frame callback costs nothing while nothing is drawn, so it is
+            // subscribed whether or not the tick is: it is the only thing that can say a
+            // window is idle rather than stalled.
+            Subscription::batch(vec![wins, iced::window::frames().map(Msg::Frame)])
         }
     }
 
@@ -6883,6 +6895,11 @@ impl App {
                     Err(e) => format!("فشل الاتصال: {}", e),
                 };
             }
+            Msg::Frame(now) => {
+                self.drawn += 1;
+                self.last_draw = Some(now);
+                Task::none()
+            }
             Msg::Tick(now) => {
                 // A page that reads a source reads it on arrival. These come first,
                 // before the engine retry below: that retry returns every two
@@ -6921,33 +6938,44 @@ impl App {
                     .unwrap_or(16.7);
                 let dt = raw_dt.clamp(0.0, 80.0);
                 self.last_tick = Some(now);
-                self.frames += 1;
-                self.frame_ms += raw_dt as f64;
-                if self.frames >= 20 {
-                    // A window of 20 frames, then the window starts again. The old line
-                    // divided by every frame since the application started, so after a
-                    // minute it reported the average of the whole session and could not
-                    // show a slow screen at all. It also went to stderr, which a windowed
-                    // build has nowhere to put: the same number now goes into the event
-                    // log, where the Log page and any measurement script can read it.
-                    let avg = self.frame_ms / self.frames as f64;
-                    let fps = if avg > 0.0 { 1000.0 / avg } else { 0.0 };
+                self.ticks += 1;
+                self.tick_ms += raw_dt as f64;
+                if self.ticks >= 20 {
+                    // A window of 20 ticks, then the window starts again, and the line
+                    // carries both numbers on purpose. A tick is the loop running; a frame
+                    // is the window presenting. An idle window has ticks and no frames,
+                    // which is normal and must not read as a stall; a window that is
+                    // stalled has neither, and then the line is simply not written. One
+                    // number could not tell those apart, and a line that reported only the
+                    // tick rate called a still window 60 fps.
+                    let avg = self.tick_ms / self.ticks as f64;
+                    let fps = if self.tick_ms > 0.0 {
+                        self.drawn as f64 * 1000.0 / self.tick_ms
+                    } else {
+                        0.0
+                    };
+                    let since = self
+                        .last_draw
+                        .map(|t| now.duration_since(t).as_secs_f32() * 1000.0);
                     event(
                         "fps",
                         serde_json::json!({
-                            "frames": self.frames,
-                            "avg_ms": (avg * 100.0).round() / 100.0,
+                            "ticks": self.ticks,
+                            "frames": self.drawn,
                             "fps": (fps * 10.0).round() / 10.0,
+                            "avg_tick_ms": (avg * 100.0).round() / 100.0,
+                            "since_last_frame_ms": since.map(|v| (v * 10.0).round() / 10.0),
                             "tab": self.tab,
                             "target_ms": 16.7,
                         }),
                     );
                     eprintln!(
-                        "fps {:.1} (avg {:.2} ms over {} frames, target 16.7)",
-                        fps, avg, self.frames
+                        "fps {:.1} ({} frame(s) over {} tick(s), avg tick {:.2} ms, target 16.7)",
+                        fps, self.drawn, self.ticks, avg
                     );
-                    self.frames = 0;
-                    self.frame_ms = 0.0;
+                    self.ticks = 0;
+                    self.tick_ms = 0.0;
+                    self.drawn = 0;
                 }
                 let seg_target = if self.core_profile {
                     0.0

@@ -3480,11 +3480,16 @@ jobs:
           foreach ($line in ($fps | Select-Object -Last 10)) {
             Write-Host ("fps: " + ($line | ConvertTo-Json -Compress))
           }
+          # Two numbers, because one cannot tell an idle window from a stalled one: ticks
+          # are the loop running, frames are the window presenting. Idle is ticks and no
+          # frames; a stall writes no line at all, which the last timestamp shows.
           $lowest = ($fps | Measure-Object -Property fps -Minimum).Minimum
-          $worst = ($fps | Measure-Object -Property avg_ms -Maximum).Maximum
+          $worst = ($fps | Measure-Object -Property avg_tick_ms -Maximum).Maximum
+          $ticks = ($fps | Measure-Object -Property ticks -Sum).Sum
+          $drawn = ($fps | Measure-Object -Property frames -Sum).Sum
           $last = $fps[-1]
-          Write-Host ("fps: {0} window(s), lowest {1} fps, worst average {2} ms per frame, last at {3} on tab {4}" -f $fps.Count, $lowest, $worst, $last.ts, $last.tab)
-          ("fps: the counter wrote {0} window(s) into the app's event log; lowest {1} fps, worst average {2} ms per frame" -f $fps.Count, $lowest, $worst) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          Write-Host ("fps: {0} window(s), {1} tick(s), {2} frame(s) drawn, lowest {3} fps, worst average {4} ms per tick, last at {5} on tab {6}, {7} ms since the last frame" -f $fps.Count, $ticks, $drawn, $lowest, $worst, $last.ts, $last.tab, $last.since_last_frame_ms)
+          ("fps: {0} window(s) in the app's event log - {1} tick(s), {2} frame(s) drawn, lowest {3} fps, worst average {4} ms per tick" -f $fps.Count, $ticks, $drawn, $lowest, $worst) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: CHECK - a key saved on the installed build reaches the store and reads back
         run: |
