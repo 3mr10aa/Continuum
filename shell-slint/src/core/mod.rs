@@ -97,6 +97,11 @@ pub struct Core {
     pub fit_walls: Option<(f32, [f32; 2])>,
     pub fit_file: Option<(f32, [f32; 2])>,
     pub fit_on_walls: bool,
+    /// The pixel scale of the plan is taken from `plan_extents`, not from `plan_span`
+    /// (`raster.rs`, `View2::new`), so the box a page is fitted to has to be written there as
+    /// well: setting only the centre and the span moved nothing on the page.
+    pub fit_walls_extents: Option<[f32; 2]>,
+    pub fit_file_extents: [f32; 2],
     /// Where the press started, whether it has moved, and which button it was: a
     /// press that never moved is a click, and a click names an element.
     pub press: Option<[f32; 2]>,
@@ -164,6 +169,8 @@ impl Default for Core {
             fit_walls: None,
             fit_file: None,
             fit_on_walls: false,
+            fit_walls_extents: None,
+            fit_file_extents: [1.0; 2],
             press: None,
             moved: false,
             panning: false,

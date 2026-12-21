@@ -7791,9 +7791,19 @@ fn fit_plan_to_plan(c: &mut core::Core) {
     // A frame has to be able to show the page as it was before this rule, from the same
     // binary: PROTO_FIT=file keeps the file's own box, which is what every page used.
     let force_file = std::env::var("PROTO_FIT").map(|v| v == "file").unwrap_or(false);
+    c.fit_file_extents = c.plan_extents;
+    c.fit_walls_extents = walls_fit.map(|(span, _)| {
+        // The box without the page's own 1.12 air, which the span carries and the extents do not.
+        let side = span / 1.12;
+        [side, side]
+    });
     if let Some((span, center)) = fits_building.filter(|_| !force_file) {
         c.plan_center = center;
         c.plan_span = span;
+        if let Some(extents) = c.fit_walls_extents {
+            // What the 2D view actually scales by.
+            c.plan_extents = extents;
+        }
         c.fit_on_walls = true;
     }
     if !left_out.is_empty() {
@@ -8674,6 +8684,11 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
             if let Some((span, center)) = pick {
                 c.plan_center = center;
                 c.plan_span = span;
+                c.plan_extents = if to_walls {
+                    c.fit_walls_extents.unwrap_or(c.fit_file_extents)
+                } else {
+                    c.fit_file_extents
+                };
                 c.fit_on_walls = to_walls;
                 c.plan_zoom = 1.0;
                 c.pan = [0.0, 0.0];
