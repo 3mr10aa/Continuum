@@ -18,6 +18,7 @@ What this does not prove: that the glyphs are a menu button and four labels. No 
 and the frames are the evidence - the numbers only keep a frame that did not change from
 passing as a picture of the change.
 """
+import ctypes
 import os
 import subprocess
 import sys
@@ -31,7 +32,28 @@ import about_shot as shot  # noqa: E402  - the window calls and the picture read
 HEAD_HEIGHT = 64
 
 
-def capture(exe: str, outdir: str, name: str, head_open: bool):
+def press(hwnd, x: int, y: int):
+    """A real press at window coordinates: the event a finger makes, not a state a switch sets.
+
+    PROTO_HEAD opens the row and leaves it open, so the closing half of the row cannot be
+    photographed with a switch: only a press closes it. This is that press.
+    """
+    if not hasattr(ctypes, "windll"):
+        raise shot.Failure("a press needs Windows, and this is not one")
+    import ctypes.wintypes as wt
+    user32 = ctypes.windll.user32
+    rect = wt.RECT()
+    user32.GetWindowRect(hwnd, ctypes.byref(rect))
+    sx, sy = int(rect.left + x), int(rect.top + y)
+    user32.SetCursorPos(sx, sy)
+    time.sleep(0.3)
+    user32.mouse_event(0x0002, 0, 0, 0, 0)   # left button down
+    time.sleep(0.08)
+    user32.mouse_event(0x0004, 0, 0, 0, 0)   # left button up
+    print(f"press: window ({x},{y}) -> screen ({sx},{sy})")
+
+
+def capture(exe: str, outdir: str, name: str, head_open: bool, press_frac=None):
     env = dict(os.environ)
     env["PROTO_SCREEN"] = "0"   # the chat, which is where the head row lives
     env["PROTO_OPAQUE"] = "1"
@@ -47,6 +69,9 @@ def capture(exe: str, outdir: str, name: str, head_open: bool):
             raise shot.Failure(f"{name}: the app started as pid {proc.pid} and opened no window big enough in 45s")
         time.sleep(5)
         x, y, w, h = shot.rect_of(hwnd)
+        if press_frac is not None:
+            press(hwnd, int(w * press_frac[0]), int(h * press_frac[1]))
+            time.sleep(1.5)
         image = shot.print_window(hwnd, w, h)
         path = os.path.join(outdir, name + ".png")
         image.save(path)
@@ -93,6 +118,11 @@ def main() -> int:
     outdir = tempfile.mkdtemp(dir=os.environ.get("RUNNER_TEMP") or None)
     closed = capture(exe, outdir, "head-closed", head_open=False)
     opened = capture(exe, outdir, "head-open", head_open=True)
+    # The same open row, then one press far from it - in the chat, below the row. What Amr
+    # rejected twice was a row that stayed open; the two frames above cannot show that either
+    # way, because a switch only opens it.
+    after = capture(exe, outdir, "head-closed-after-press", head_open=True,
+                    press_frac=(0.5, 0.62))
 
     band_closed, band_open = head_band(closed), head_band(opened)
     width, height = band_closed.width, band_closed.height
@@ -104,10 +134,15 @@ def main() -> int:
     ink_button = shot.ink(band_closed, button)
     ink_closed_answers = shot.ink(band_closed, answers)
     ink_open_answers = shot.ink(band_open, answers)
+    band_after = head_band(after)
+    ink_after_answers = shot.ink(band_after, answers)
     differ = changed_fraction(band_closed, band_open)
+    differ_after = changed_fraction(band_open, band_after)
     print(f"head: closed - button {ink_button:.4f}, answers {ink_closed_answers:.4f}")
     print(f"head: open   - answers {ink_open_answers:.4f}")
+    print(f"head: after a press away from it - answers {ink_after_answers:.4f}")
     print(f"head: the two frames differ over {differ * 100:.2f}% of the row")
+    print(f"head: open and after-a-press differ over {differ_after * 100:.2f}% of the row")
 
     problems = []
     if ink_button <= 0:
@@ -121,10 +156,17 @@ def main() -> int:
     if differ < 0.005:
         problems.append(f"the two frames differ over only {differ * 100:.2f}% of the row, so the "
                         "switch changed nothing and this frame proves nothing")
+    if differ_after < 0.005:
+        problems.append(f"a press away from the row changed only {differ_after * 100:.2f}% of it, "
+                        "so the press did not reach the app and the closing half is not shown")
+    elif ink_after_answers > max(0.002, ink_open_answers * 0.25):
+        problems.append(f"the row still carries {ink_after_answers:.4f} ink where the answers go "
+                        f"after a press away from it (open was {ink_open_answers:.4f}): it did not close")
     if problems:
         print("FAIL: " + "; ".join(problems), file=sys.stderr)
         return 1
-    print("ok: closed is the button alone, open carries the four, and the two frames differ")
+    print("ok: closed is the button alone, open carries the four, the two frames differ, and a "
+          "press away from the row closes it")
     return 0
 
 

@@ -2078,7 +2078,7 @@ jobs:
             }
           }
           if ($shots.Count -eq 0) { throw 'no head-row picture was written' }
-          if ($code -ne 0) { throw "the head row's frames did not pass their own check (exit $code): closed is not the button alone, or opening changed nothing" }
+          if ($code -ne 0) { throw "the head row's frames did not pass their own check (exit $code): closed is not the button alone, opening changed nothing, or a press away from the row did not close it" }
 
       - name: The chat transcript on Windows, day and night, photographed with no mouse
         # The chat draws what a person attached: a real file name under a real thumbnail, and the
