@@ -18,10 +18,15 @@ import math
 import re
 
 SCHEMA = "canonical-bim/1"
-WALL_LAYER = re.compile(r"wall|جدار|حائط|حوائط|A-WALL|مباني", re.I)
-COL_LAYER = re.compile(r"col|عمود|أعمدة|اعمدة|S-COLS", re.I)
-DOOR_BLK = re.compile(r"door|باب|DR", re.I)
-WIN_BLK = re.compile(r"win|شباك|نافذة|WD", re.I)
+# The rules are not English and Arabic only: a drawing names its layers in the language of
+# whoever drew it. A Spanish museum plan - Paredes, PUERTAS, VENTANARIOS, ejes - came back as
+# fifty-two thousand unknown elements and not one wall, which reads as "this file is broken"
+# when the file is fine and the dictionary was short.
+WALL_LAYER = re.compile(r"wall|جدار|حائط|حوائط|A-WALL|مباني|pared|muro|mur\b|wand|trennwand|duvar|duvara", re.I)
+COL_LAYER = re.compile(r"col|عمود|أعمدة|اعمدة|S-COLS|pilar|st[üu]tze|s[äa]ule|kolon", re.I)
+DOOR_BLK = re.compile(r"door|باب|\bDR\b|puerta|t[üu]r\b|porte|kapi|kap[ıi]", re.I)
+WIN_BLK = re.compile(r"win|شباك|نافذة|WD|ventana|glaz|glass|fenster|pencere", re.I)
+STAIR_LAYER = re.compile(r"stair|سلم|سلالم|درج|escalera|treppe|escada|merdiven", re.I)
 
 
 # ------------------------------------------------------------- geometry utils
@@ -99,8 +104,9 @@ def recognize(entities: list[dict], height=3000.0, t_min=50.0, t_max=600.0,
     for w in walls:
         wall_layers[w["layer"]] = wall_layers.get(w["layer"], 0) + 1
     model = {"schema": SCHEMA, "units": "mm", "levels": [lvl], "walls": walls,
-             "openings": [], "columns": [], "wall_layers": wall_layers}
+             "openings": [], "columns": [], "stairs": [], "wall_layers": wall_layers}
     _recognize_openings(entities, model)
+    _recognize_stairs(entities, model)
     _recognize_columns(entities, model, height)
     return model
 
@@ -194,6 +200,50 @@ def _recognize_openings(entities, model):
                                   "height": 2100.0 if kind == "door" else 1200.0,
                                   "sill": 0.0 if kind == "door" else 900.0,
                                   "source": {"block": name, "insert": pt}})
+
+
+def _recognize_stairs(entities, model):
+    """A stair is a flight drawn as treads: a run of parallel lines inside one box.
+
+    There was no stair category at all, so a drawing's stairs went to `unrecognized` and the
+    page said the building had none. The box is the flight's own extent; the treads are the
+    lines in it, which is the number of steps it was drawn with.
+    """
+    boxes = []
+    for e in entities:
+        layer = str(e.get("layer") or "")
+        if not STAIR_LAYER.search(layer):
+            continue
+        pts = e.get("points") or e.get("pts") or []
+        if not pts:
+            continue
+        xs = [p[0] for p in pts]
+        ys = [p[1] for p in pts]
+        boxes.append([min(xs), min(ys), max(xs), max(ys), layer])
+    clusters = []
+    for b in boxes:
+        for c in clusters:
+            if not (b[2] < c[0] - 300 or b[0] > c[2] + 300 or b[3] < c[1] - 300 or b[1] > c[3] + 300):
+                c[0] = min(c[0], b[0]); c[1] = min(c[1], b[1])
+                c[2] = max(c[2], b[2]); c[3] = max(c[3], b[3])
+                c[4].append(b[4]); c[5] += 1
+                break
+        else:
+            clusters.append([b[0], b[1], b[2], b[3], [b[4]], 1])
+    for c in clusters:
+        w = c[2] - c[0]
+        h = c[3] - c[1]
+        if w < 300 or h < 300:
+            continue
+        steps = max(2, min(c[5] // 2, 40))
+        model["stairs"].append({
+            "id": f"S{len(model['stairs'])+1}", "level": "L1", "to_level": "L1",
+            "boundary": [round(c[0], 3), round(c[1], 3), round(c[2], 3), round(c[3], 3)],
+            "kind": "straight", "width": round(min(w, h), 3),
+            "riser": round(3000.0 / steps, 1), "tread": round(max(w, h) / steps, 1),
+            "steps": steps, "rise": 3000.0, "direction": "up",
+            "layer": c[4][0], "source": {"elements": c[5]},
+        })
 
 
 def _recognize_columns(entities, model, height):
