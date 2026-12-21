@@ -7129,8 +7129,8 @@ fn update_waiting() -> Option<(String, u64, String)> {
 fn update_sentence(version: &str, size: u64, failed: &str) -> String {
     if !failed.is_empty() {
         return trf(
-            format!("التحديث {version} جاهز على الجهاز، وآخر محاولة فشلت: {failed}. الملف لسه موجود، وينفع نجرّب تاني."),
-            format!("Update {version} is on this machine and the last attempt failed: {failed}. The file is still here, so it can be tried again."),
+            format!("التحديث {version} جاهز على الجهاز، وآخر محاولة فشلت: {failed} جرّب تاني من نفس الزرار، أو نزّل النسخة الكاملة من رابط التحميل."),
+            format!("Update {version} is on this machine and the last attempt failed: {failed} Try again with the same button, or download the full copy from the download link."),
         );
     }
     let mib = size / (1 << 20);
@@ -7159,8 +7159,13 @@ fn update_apply_now() -> (i32, String) {
     } else {
         match dir.parent().map(|p| p.join("update.ps1")) {
             Some(p) if p.exists() => p,
-            _ => return (-1, trf(format!("مفيش update.ps1 جنب البرنامج ({})", script.display()),
-                                 format!("no update.ps1 beside the app ({})", script.display()))),
+            _ => {
+                // The words on screen are for the person; the path is for whoever reads the log.
+                eprintln!("update: no update.ps1 beside the app ({})", script.display());
+                return (-1, trf(
+                    "ملف التحديث مش موجود جنب البرنامج".to_string(),
+                    "the updater file is not beside the app".to_string()));
+            }
         }
     };
     #[cfg(windows)]
@@ -7198,7 +7203,12 @@ fn about_update() -> (i32, String) {
         let up = dir.parent().map(|p| p.join("update.ps1"));
         let script = match up {
             Some(p) if p.exists() => p,
-            _ => return (-1, trf(format!("مفيش update.ps1 جنب البرنامج ({})", script.display()), format!("no update.ps1 beside the app ({})", script.display()))),
+            _ => {
+                eprintln!("update: no update.ps1 beside the app ({})", script.display());
+                return (-1, trf(
+                    "ملف التحديث مش موجود جنب البرنامج".to_string(),
+                    "the updater file is not beside the app".to_string()));
+            }
         };
         return run_updater(&script, &dir);
     }
