@@ -1819,7 +1819,18 @@ class ApiServer:
                     return self._send(200, {"ok": True, "run": _run_view(record)})
                 if len(rest) == 3 and rest[0] == "runs" and rest[2] == "approve":
                     body = self._body() or {}
-                    record = app.panel.approve(rest[1], chat_id=(body.get("chat_id") or None))
+                    try:
+                        record = app.panel.approve(rest[1], chat_id=(body.get("chat_id") or None))
+                    except Exception as exc:  # noqa: BLE001 - a run with no verdict is not a crash
+                        # A judge that did not answer in the required form leaves the run with
+                        # no winner. That is a refusal a person can act on, not a 500: the page
+                        # has to be able to say it, and "provider error" sends the reader to the
+                        # wrong place - the providers answered.
+                        said = str(exc)
+                        if "has no verdict to approve" in said:
+                            why = said.split(": ", 1)[1] if ": " in said else said
+                            return self._fail(409, "no_verdict", why)
+                        raise
                     return self._send(200, {"ok": True, "run": _run_view(record)})
                 return self._fail(404, "not_found", "Unknown path.")
 
