@@ -150,9 +150,15 @@ def _drop_far_walls(model: dict) -> dict:
     if len(far) < 2 or len(far) > len(walls) // 20:
         return {"count": 0}
     kept = {w.get("id") for w in keep}
+    dropped = {w.get("id") for w in walls} - kept
     model["walls"] = keep
     if model.get("openings"):
-        model["openings"] = [o for o in model["openings"] if o.get("host") in kept]
+        # An opening whose host is None is not a wrong opening: it is one the recogniser could
+        # not tie to a particular wall, and the page still has to show the building's doors and
+        # windows. Only an opening whose wall was just dropped loses its place, so only those
+        # go - filtering by `host in kept` deleted every unanchored opening with the walls it
+        # had nothing to do with (26-3: 292 -> 0, a building with no doors or windows).
+        model["openings"] = [o for o in model["openings"] if o.get("host") not in dropped]
     # The by-layer tally is what the page reads out loud; it counts the walls the model has,
     # not the lines the file held, so the numbers on screen add up to the model beside them.
     layers = model.get("wall_layers")
