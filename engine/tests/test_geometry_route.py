@@ -127,6 +127,14 @@ class ReadTests(unittest.TestCase):
             "sys.exit(%d)\n" % (sys.executable, str(log), dxf, code)
         )
         script.chmod(0o755)
+        if os.name == "nt":
+            # Windows finds a command on PATH by its PATHEXT extension, and this stand-in has
+            # none: the extensionless script was invisible to shutil.which there, so the route
+            # found the real dwg2dxf.exe instead, converted a file of zeros, and came back with
+            # "the DXF carries no entities in its model space" (run 50829237370). The .cmd is the
+            # same program under the name Windows looks for.
+            cmd = folder / "dwg2dxf.cmd"
+            cmd.write_text("@echo off\r\n\"%s\" \"%s\" %%*\r\n" % (sys.executable, script))
         return log
 
     def test_a_converter_on_path_reads_the_dwg_and_leaves_nothing_behind(self):
