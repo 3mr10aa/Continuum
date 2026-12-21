@@ -230,11 +230,45 @@ $appliedVersion = (Get-Content (Join-Path $dir 'version.txt') -Raw).Trim()
 $appliedStamp = ''
 if (Test-Path (Join-Path $dir 'install-complete.txt')) { $appliedStamp = (Get-Content (Join-Path $dir 'install-complete.txt') -Raw).Trim() }
 Write-Host "after apply: exit $code2, version.txt says $appliedVersion, install-complete.txt says $appliedStamp"
+
+# Every fact above is judged here, not only printed. A line in a log is a note; a throw is a
+# gate, and this step exists to be a gate.
+if ($appliedVersion -ne $env:CONTINUUM_VERSION) { throw "after the apply version.txt says '$appliedVersion' and this build is $env:CONTINUUM_VERSION, so the update did not land" }
+if ($appliedStamp -ne $env:CONTINUUM_VERSION) { throw "after the apply install-complete.txt says '$appliedStamp' and this build is $env:CONTINUUM_VERSION, so the folder does not carry this build's own stamp" }
+
+# The outer run's record has to reach its own end, for THIS run: the file is appended to by
+# every updater run in this job, so the last "started" line is the one this proof made.
+$hbLines = @(Get-Content -LiteralPath $handback -ErrorAction SilentlyContinue)
+$updaterPid = ''
+$lastStart = -1
+for ($i = 0; $i -lt $hbLines.Count; $i++) {
+  if ($hbLines[$i] -match 'started: pid (\d+)') { $lastStart = $i; $updaterPid = $Matches[1] }
+}
+if ($lastStart -lt 0) { throw "the updater wrote no record of this run in $handback" }
+$tail = @($hbLines[$lastStart..($hbLines.Count - 1)])
+if (-not ($tail -match 'the result file says 10')) { throw ("the last updater run did not record the applied code: " + ($tail -join ' | ')) }
+if (-not ($tail -match 'exiting 10')) { throw ("the last updater run did not record its own exit: " + ($tail -join ' | ')) }
+
+# And the setup's own close-app pass has to show that it spared the updater waiting for it.
+# Without that line the exclusion is unproven, and the run before this one ended the outer
+# updater exactly here.
+$closeLines = @(Get-Content -LiteralPath $closeLog -ErrorAction SilentlyContinue)
+if ($closeLines.Count -eq 0) { throw "close-app wrote no log at $closeLog, so there is no account of what it closed" }
+$skip = @($closeLines | Where-Object { $_ -match 'is the updater waiting for this setup' })
+if ($skip.Count -eq 0) { throw ("close-app recorded no skip for the updater waiting for it (that run was pid $updaterPid): " + ($closeLines -join ' | ')) }
+if ($updaterPid -and -not ($skip -match "\($updaterPid\)")) { throw ("close-app spared a different process than the updater this proof started (pid $updaterPid): " + ($skip -join ' | ')) }
+
+# The setup log's own line carries the code close-app answered with: 2 means something of the
+# app would not close, and a setup that writes over a running app is the fault this proof is for.
+$errcodeLine = @(Get-Content -LiteralPath $setupLog -ErrorAction SilentlyContinue | Where-Object { $_ -match 'close-app exec returned' })
+if ($errcodeLine.Count -eq 0) { throw "the setup log carries no 'close-app exec returned' line, so the close-app pass is not accounted for" }
+$errcode = $null
+if ($errcodeLine[-1] -match 'errcode=(-?\d+)') { $errcode = [int]$Matches[1] }
+if ($null -eq $errcode) { throw "the setup log's close-app line carries no errcode: $($errcodeLine[-1])" }
+if ($errcode -eq 2) { throw "close-app answered 2 - something of the app would not close, so the setup wrote over a running app: $($errcodeLine[-1])" }
+
 if ($code2 -ne 10) {
-  if ($appliedVersion -eq $env:CONTINUUM_VERSION -and $appliedStamp -eq $env:CONTINUUM_VERSION) {
-    throw "the update applied ($appliedVersion is on disk) and the updater still returned $code2 instead of 10, so the app would tell the person it failed"
-  }
-  throw "the update did not apply (exit $code2, expected 10)"
+  throw "the update applied ($appliedVersion is on disk) and the updater returned $code2 instead of 10, so the app is told the wrong thing"
 }
 # The old shell has to be gone: the update closed it before the setup wrote the new
 # files, and if it were still running those files could not have been replaced.
