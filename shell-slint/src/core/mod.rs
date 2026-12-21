@@ -94,13 +94,18 @@ pub struct Core {
     /// person opens a drawing to see; the file is everything the drawing carries, which on a
     /// site plan is a plot around the building. Both are kept so the page can say both numbers
     /// and switch between them without reading the drawing again.
-    pub fit_walls: Option<(f32, [f32; 2])>,
+    /// The boxes a page can be fitted to: the whole file, and the buildings it holds. A site
+    /// plan carries several separate buildings, so a building is a cluster of walls, not "all
+    /// the walls": four structures over a plot are four boxes to look at, not one.
     pub fit_file: Option<(f32, [f32; 2])>,
-    pub fit_on_walls: bool,
+    pub fit_buildings: Vec<(f32, [f32; 2])>,
+    /// Which box the page is on: -1 is the whole file, 0..n is a building. The note line
+    /// walks this list on a press, so every box the drawing has is reachable and none is
+    /// hidden behind another.
+    pub fit_index: i32,
     /// The pixel scale of the plan is taken from `plan_extents`, not from `plan_span`
     /// (`raster.rs`, `View2::new`), so the box a page is fitted to has to be written there as
     /// well: setting only the centre and the span moved nothing on the page.
-    pub fit_walls_extents: Option<[f32; 2]>,
     pub fit_file_extents: [f32; 2],
     /// Where the press started, whether it has moved, and which button it was: a
     /// press that never moved is a click, and a click names an element.
@@ -166,10 +171,9 @@ impl Default for Core {
             plan_center: [0.0; 2],
             plan_extents: [1.0; 2],
             plan_span: 1.0,
-            fit_walls: None,
             fit_file: None,
-            fit_on_walls: false,
-            fit_walls_extents: None,
+            fit_buildings: Vec::new(),
+            fit_index: -1,
             fit_file_extents: [1.0; 2],
             press: None,
             moved: false,

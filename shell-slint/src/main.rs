@@ -3426,12 +3426,6 @@ slint::slint! {
             // words under it, because the engine's message is the fact and the sentence is
             // only the reading of it. Never an empty model in place of a reason.
             if root.core-note != "" : Rectangle {
-                // The line that says how wide the building is and how wide the file is: a
-                // press on it switches the page between the two, so nothing the drawing
-                // carries is out of reach and the sentence itself says how to get there.
-                TouchArea {
-                    clicked => { root.core_fit_toggle(); }
-                }
                 x: root.lang == "en" ? root.col-x : root.col-x + root.col-w - 392px;
                 y: 100px; width: 392px; height: root.core-note-detail == "" ? 56px : 78px;
                 border-radius: 12px; background: #2a1414f2; border-width: 1px; border-color: #ff8a8a55;
@@ -3439,6 +3433,12 @@ slint::slint! {
                     x: 12px; y: 8px; width: parent.width - 24px; height: 34px;
                     text: root.core-note; color: #ffc9c9ff; font-size: 11px; wrap: word-wrap;
                     horizontal-alignment: root.lang == "en" ? left : right;
+                }
+                // The press area is declared last so it sits on top of the words it belongs to:
+                // in this tree z-order is declaration order, and a press on the sentence is
+                // what walks the boxes the drawing has.
+                TouchArea {
+                    clicked => { root.core_fit_toggle(); }
                 }
                 if root.core-note-detail != "" : Text {
                     x: 12px; y: 44px; width: parent.width - 24px; height: 28px;
@@ -7749,28 +7749,71 @@ fn fit_plan_to_plan(c: &mut core::Core) {
     // page's own border and read as clipped.
     c.plan_span = w.max(h) * 1.12;
 
-    // The building, as its own box: every wall, not only the cluster that was fitted. On a
-    // drawing that carries a site around the building - a plot, a terrain, a key plan - the
-    // cluster is a handful of walls and the page opens on a corner of the building.
-    let (mut wx0, mut wy0, mut wx1, mut wy1) =
-        (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
-    let mut walls_seen = 0usize;
+    // The buildings, as their own boxes: the walls grouped by where they sit. A site plan
+    // holds several separate structures, so one box over every wall is a box over a plot, not
+    // over a building - museum-1 has four structures 20 m to 200 m apart, and a page fitted to
+    // all of them at once shows four specks. A building is a cluster of walls, and the reach
+    // that decides a cluster is ten times the median wall: a street's width, not a site's.
+    let mut wall_boxes: Vec<([f32; 2], [f32; 2], f32)> = Vec::new();
+    let mut wall_lens: Vec<f32> = Vec::new();
     for shape in &c.plan {
         if !matches!(shape.kind, core::geom::PlanKind::Wall) {
             continue;
         }
+        let (mut x0, mut y0, mut x1, mut y1) =
+            (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
         for p in &shape.points {
-            wx0 = wx0.min(p[0]); wy0 = wy0.min(p[1]);
-            wx1 = wx1.max(p[0]); wy1 = wy1.max(p[1]);
+            x0 = x0.min(p[0]); y0 = y0.min(p[1]);
+            x1 = x1.max(p[0]); y1 = y1.max(p[1]);
         }
-        walls_seen += 1;
+        if !x0.is_finite() {
+            continue;
+        }
+        wall_lens.push((x1 - x0).max(y1 - y0).max(1.0));
+        wall_boxes.push(([x0, y0], [x1, y1], 0.0));
     }
-    let walls_fit = if walls_seen > 0 && wx0.is_finite() {
-        let span = (wx1 - wx0).max(wy1 - wy0).max(1.0) * 1.12;
-        Some((span, [(wx0 + wx1) / 2.0, (wy0 + wy1) / 2.0]))
-    } else {
-        None
-    };
+    let mut buildings: Vec<(f32, [f32; 2])> = Vec::new();
+    if !wall_boxes.is_empty() {
+        let mut lens = wall_lens.clone();
+        lens.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let median_wall = lens[lens.len() / 2].max(1.0);
+        let reach = median_wall * 10.0;
+        let n = wall_boxes.len();
+        let mut parent: Vec<usize> = (0..n).collect();
+        fn root(parent: &mut Vec<usize>, i: usize) -> usize {
+            let mut r = i;
+            while parent[r] != r { r = parent[r]; }
+            let mut c = i;
+            while parent[c] != r { let next = parent[c]; parent[c] = r; c = next; }
+            r
+        }
+        for i in 0..n {
+            for j in (i + 1)..n {
+                let (a0, a1) = (wall_boxes[i].0, wall_boxes[i].1);
+                let (b0, b1) = (wall_boxes[j].0, wall_boxes[j].1);
+                let dx = (b0[0] - a1[0]).max(a0[0] - b1[0]).max(0.0);
+                let dy = (b0[1] - a1[1]).max(a0[1] - b1[1]).max(0.0);
+                if (dx * dx + dy * dy).sqrt() <= reach {
+                    let (ri, rj) = (root(&mut parent, i), root(&mut parent, j));
+                    if ri != rj { parent[ri] = rj; }
+                }
+            }
+        }
+        let mut groups: std::collections::HashMap<usize, ([f32; 2], [f32; 2])> = std::collections::HashMap::new();
+        for i in 0..n {
+            let r = root(&mut parent, i);
+            let entry = groups.entry(r).or_insert(([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]));
+            entry.0[0] = entry.0[0].min(wall_boxes[i].0[0]);
+            entry.0[1] = entry.0[1].min(wall_boxes[i].0[1]);
+            entry.1[0] = entry.1[0].max(wall_boxes[i].1[0]);
+            entry.1[1] = entry.1[1].max(wall_boxes[i].1[1]);
+        }
+        for (_, (lo, hi)) in groups {
+            let span = (hi[0] - lo[0]).max(hi[1] - lo[1]).max(1.0) * 1.12;
+            buildings.push((span, [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0]));
+        }
+        buildings.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    }
     // The whole file, in the same terms: the scene's own box, which is what the drawing holds
     // whether or not any of it was recognised as an element.
     let file_fit = c.scene.as_ref().map(|sc| {
@@ -7779,32 +7822,22 @@ fn fit_plan_to_plan(c: &mut core::Core) {
             .max(1.0) * 1.12;
         (span, [(sc.bbox_min[0] + sc.bbox_max[0]) / 2.0, (sc.bbox_min[1] + sc.bbox_max[1]) / 2.0])
     });
-    c.fit_walls = walls_fit;
     c.fit_file = file_fit;
-    // The rule is measured, not guessed: the page is fitted to the building only when the
-    // building is at least ten times smaller than the file. A drawing whose building is most
-    // of the file keeps the file's own box, and a drawing with no wall keeps the cluster.
-    let fits_building = match (walls_fit, file_fit) {
-        (Some((ws, wc)), Some((fs, _))) if ws * 10.0 <= fs => Some((ws, wc)),
+    c.fit_buildings = buildings.clone();
+    c.fit_file_extents = c.plan_extents;
+    // The rule is measured, not guessed: the page opens on a building only when that building
+    // is at least ten times smaller than the file. A drawing whose building is most of the
+    // file keeps the file's own box, and a drawing with no wall keeps the cluster.
+    // PROTO_FIT=file keeps the old page from the same binary, for a before picture.
+    let force_file = std::env::var("PROTO_FIT").map(|v| v == "file").unwrap_or(false);
+    let first_building = match (buildings.first().copied(), file_fit) {
+        (Some((bs, _)), Some((fs, _))) if buildings.len() == 1 && bs * 10.0 <= fs => Some(0i32),
         _ => None,
     };
-    // A frame has to be able to show the page as it was before this rule, from the same
-    // binary: PROTO_FIT=file keeps the file's own box, which is what every page used.
-    let force_file = std::env::var("PROTO_FIT").map(|v| v == "file").unwrap_or(false);
-    c.fit_file_extents = c.plan_extents;
-    c.fit_walls_extents = walls_fit.map(|(span, _)| {
-        // The box without the page's own 1.12 air, which the span carries and the extents do not.
-        let side = span / 1.12;
-        [side, side]
-    });
-    if let Some((span, center)) = fits_building.filter(|_| !force_file) {
-        c.plan_center = center;
-        c.plan_span = span;
-        if let Some(extents) = c.fit_walls_extents {
-            // What the 2D view actually scales by.
-            c.plan_extents = extents;
+    if !force_file {
+        if let Some(index) = first_building {
+            apply_fit_index(c, index);
         }
-        c.fit_on_walls = true;
     }
     if !left_out.is_empty() {
         eprintln!(
@@ -7814,26 +7847,69 @@ fn fit_plan_to_plan(c: &mut core::Core) {
     }
 }
 
+/// Put the page - and the solid view - on one of the boxes the drawing has: -1 the whole file,
+/// 0..n a building. Both views take the same box, so a picture cannot say two stories.
+fn apply_fit_index(c: &mut core::Core, index: i32) {
+    let (span, center, extents) = if index < 0 {
+        let Some((span, center)) = c.fit_file else { return };
+        (span, center, c.fit_file_extents)
+    } else {
+        let Some((span, center)) = c.fit_buildings.get(index as usize).copied() else { return };
+        let side = span / 1.12;
+        (span, center, [side, side])
+    };
+    c.plan_center = center;
+    c.plan_span = span;
+    // What the 2D view actually scales by.
+    c.plan_extents = extents;
+    c.fit_index = index;
+    c.plan_zoom = 1.0;
+    c.pan = [0.0, 0.0];
+    // The solid view reads its own camera: the same box goes there, or the page says one thing
+    // in 2D and another in 3D.
+    c.cam.target = [center[0], center[1], c.cam.target[2]];
+    c.cam.distance = (span * 1.5).max(1000.0);
+    c.pivot3d = c.cam.target;
+    c.note = fit_note(c);
+}
+
 /// The line that says how wide the building is, how wide the file is, and which one is on the
 /// page - and is itself the way to the other one. Both numbers are always said, so nobody can
 /// mistake the building for everything the drawing carries.
 fn fit_note(c: &core::Core) -> String {
-    let (Some((walls_span, _)), Some((file_span, _))) = (c.fit_walls, c.fit_file) else {
+    let Some((file_span, _)) = c.fit_file else {
         return String::new();
     };
     // The 1.12 air is the page's, not the drawing's, so it comes off the number that is said.
-    let building = (walls_span / 1.12 / 1000.0).round();
-    let file = (file_span / 1.12 / 1000.0).round();
-    if c.fit_on_walls {
-        trf(
-            format!("المبنى عرضه {building} م والرسمة كلها {file} م — الصفحة على حدود المبنى. اضغط السطر ده تعرض حدود الملف كله."),
-            format!("the building is {building} m across and the whole drawing {file} m - the page is fitted to the building. Press this line to show the whole file."),
-        )
-        .to_string()
+    let metres = |v: f32| (v / 1.12 / 1000.0).round();
+    let file = metres(file_span);
+    let count = c.fit_buildings.len();
+    let building = |i: usize| c.fit_buildings.get(i).map(|(s, _)| metres(*s)).unwrap_or(0.0);
+    if c.fit_index < 0 {
+        if count == 0 {
+            trf(
+                format!("الرسمة عرضها {file} م — اضغط السطر ده تعرض حدود المبنى."),
+                format!("the drawing is {file} m across - press this line to fit the building."),
+            )
+            .to_string()
+        } else if count == 1 {
+            trf(
+                format!("المبنى عرضه {} م والرسمة كلها {file} م — الصفحة على حدود الملف. اضغط السطر ده تعرض المبنى.", building(0)),
+                format!("the building is {} m across and the whole drawing {file} m - the page is fitted to the file. Press this line to fit the building.", building(0)),
+            )
+            .to_string()
+        } else {
+            trf(
+                format!("الموقع عرضه {file} م وفيه {count} مبانٍ متفرقة — اضغط السطر ده تعرض المبنى ١ من {count}."),
+                format!("this is a site {file} m across holding {count} separate buildings - press this line to look at building 1 of {count}."),
+            )
+            .to_string()
+        }
     } else {
+        let i = c.fit_index as usize;
         trf(
-            format!("المبنى عرضه {building} م والرسمة كلها {file} م — الصفحة على حدود الملف. اضغط السطر ده تعرض حدود المبنى."),
-            format!("the building is {building} m across and the whole drawing {file} m - the page is fitted to the file. Press this line to fit the building."),
+            format!("المبنى {} من {count} — عرضه {} م والموقع كله {file} م. اضغط السطر ده لللي بعده.", i + 1, building(i)),
+            format!("building {} of {count} - {} m across, on a site {file} m across. Press this line for the next one.", i + 1, building(i)),
         )
         .to_string()
     }
@@ -8166,7 +8242,7 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
                                             (span / 1000.0).round(), (median / 10.0).round())).to_string();
                             }
                         }
-                        if c.fit_walls.is_some() && c.fit_file.is_some() {
+                        if c.fit_file.is_some() {
                             c.note = fit_note(&c);
                         }
                         if let Some(file) = core::journal_path() {
@@ -8679,22 +8755,13 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
         ui.on_core_fit_toggle(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
             let mut c = lock_core(&st);
-            let to_walls = !c.fit_on_walls;
-            let pick = if to_walls { c.fit_walls } else { c.fit_file };
-            if let Some((span, center)) = pick {
-                c.plan_center = center;
-                c.plan_span = span;
-                c.plan_extents = if to_walls {
-                    c.fit_walls_extents.unwrap_or(c.fit_file_extents)
-                } else {
-                    c.fit_file_extents
-                };
-                c.fit_on_walls = to_walls;
-                c.plan_zoom = 1.0;
-                c.pan = [0.0, 0.0];
-                c.note = fit_note(&c);
-                core_apply(&ui, &mut c);
-            }
+            // The line walks the boxes the drawing has: the whole file, then each building,
+            // then back to the file. Nothing the drawing carries is out of reach, and no box
+            // is hidden behind another.
+            let count = c.fit_buildings.len() as i32;
+            let next = if c.fit_index + 1 < count { c.fit_index + 1 } else { -1 };
+            apply_fit_index(&mut c, next);
+            core_apply(&ui, &mut c);
         });
     }
     {
