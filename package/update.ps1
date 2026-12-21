@@ -753,6 +753,14 @@ try {
 }
 catch {
   Write-Note "update: error $($_.Exception.Message)"
+  # The message names the type, not the line. A run that says only 'Cannot convert value
+  # PSCustomObject to SwitchParameter' costs a whole build to read, so the line is written
+  # down here: the script, the number, and the statement itself.
+  try {
+    $at = $_.InvocationInfo
+    if ($at) { Write-Note ("update: at line {0}: {1}" -f $at.ScriptLineNumber, ([string]$at.Line).Trim()) }
+    Write-Note ("update: stack: " + (($_.ScriptStackTrace -split "`n")[0]))
+  } catch { }
   # Anything that got this far with a setup in hand leaves the same trail: the reason in the
   # state file, the download kept, and the window opened again. A setup deleted or quarantined
   # between the hash check and the launch lands here, and used to leave ready set with no error.
