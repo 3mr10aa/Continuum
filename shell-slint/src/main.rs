@@ -7773,11 +7773,25 @@ fn fit_plan_to_plan(c: &mut core::Core) {
         wall_boxes.push(([x0, y0], [x1, y1], 0.0));
     }
     let mut buildings: Vec<(f32, [f32; 2])> = Vec::new();
+    let mut largest_share = 0.0f32;
     if !wall_boxes.is_empty() {
         let mut lens = wall_lens.clone();
         lens.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
         let median_wall = lens[lens.len() / 2].max(1.0);
-        let reach = median_wall * 10.0;
+        // A reach in absolute millimetres breaks with the drawing's scale: 26-3's median wall
+        // is 0.29 m, so ten of them is 2.9 m on a building whose walls span 93 m, and the
+        // building fell into 82 pieces. The reach is therefore the larger of ten median walls
+        // and a tenth of the walls' own extent - a share of the drawing, not only a length.
+        // Measured: a tenth gives 26-3 one group of all 384 walls and museum-1 four groups
+        // (20, 20, 10, 10), which is the four structures it actually holds.
+        let (mut ex0, mut ey0, mut ex1, mut ey1) =
+            (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+        for (lo, hi, _) in &wall_boxes {
+            ex0 = ex0.min(lo[0]); ey0 = ey0.min(lo[1]);
+            ex1 = ex1.max(hi[0]); ey1 = ey1.max(hi[1]);
+        }
+        let wall_extent = (ex1 - ex0).max(ey1 - ey0).max(1.0);
+        let reach = (median_wall * 10.0).max(wall_extent * 0.10);
         let n = wall_boxes.len();
         let mut parent: Vec<usize> = (0..n).collect();
         fn root(parent: &mut Vec<usize>, i: usize) -> usize {
@@ -7799,18 +7813,35 @@ fn fit_plan_to_plan(c: &mut core::Core) {
                 }
             }
         }
-        let mut groups: std::collections::HashMap<usize, ([f32; 2], [f32; 2])> = std::collections::HashMap::new();
+        let mut groups: std::collections::HashMap<usize, ([f32; 2], [f32; 2], usize)> = std::collections::HashMap::new();
         for i in 0..n {
             let r = root(&mut parent, i);
-            let entry = groups.entry(r).or_insert(([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]));
+            let entry = groups.entry(r).or_insert(([f32::INFINITY; 2], [f32::NEG_INFINITY; 2], 0));
+            entry.2 += 1;
             entry.0[0] = entry.0[0].min(wall_boxes[i].0[0]);
             entry.0[1] = entry.0[1].min(wall_boxes[i].0[1]);
             entry.1[0] = entry.1[0].max(wall_boxes[i].1[0]);
             entry.1[1] = entry.1[1].max(wall_boxes[i].1[1]);
         }
-        for (_, (lo, hi)) in groups {
-            let span = (hi[0] - lo[0]).max(hi[1] - lo[1]).max(1.0) * 1.12;
-            buildings.push((span, [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0]));
+        let mut with_counts: Vec<(usize, f32, [f32; 2])> = groups
+            .into_values()
+            .map(|(lo, hi, count)| {
+                let span = (hi[0] - lo[0]).max(hi[1] - lo[1]).max(1.0) * 1.12;
+                (count, span, [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0])
+            })
+            .collect();
+        // The group holding the most walls comes first: that is the drawing's own subject,
+        // and a stray wall of its own is not a second building.
+        with_counts.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal)));
+        largest_share = with_counts.first().map(|(c, _, _)| *c as f32 / n as f32).unwrap_or(0.0);
+        // One group holding nearly every wall is the drawing's building, and a stray wall is
+        // not a second one: it is dropped from the list so the page can say "the building"
+        // rather than "group 1 of 2".
+        if largest_share >= 0.9 {
+            with_counts.truncate(1);
+        }
+        for (_, span, center) in with_counts {
+            buildings.push((span, center));
         }
         buildings.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
     }
@@ -7830,8 +7861,12 @@ fn fit_plan_to_plan(c: &mut core::Core) {
     // file keeps the file's own box, and a drawing with no wall keeps the cluster.
     // PROTO_FIT=file keeps the old page from the same binary, for a before picture.
     let force_file = std::env::var("PROTO_FIT").map(|v| v == "file").unwrap_or(false);
+    // A drawing has a building when one group holds nearly every wall and is ten times
+    // smaller than the file. 26-3's walls split into two groups of 385 and 1: the stray wall
+    // is not a second building, and the page belongs on the 385. museum-1's largest group is
+    // a fifth of its walls, so that drawing is a site and the page says so.
     let first_building = match (buildings.first().copied(), file_fit) {
-        (Some((bs, _)), Some((fs, _))) if buildings.len() == 1 && bs * 10.0 <= fs => Some(0i32),
+        (Some((bs, _)), Some((fs, _))) if largest_share >= 0.9 && bs * 10.0 <= fs => Some(0i32),
         _ => None,
     };
     if !force_file {

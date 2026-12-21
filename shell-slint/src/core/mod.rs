@@ -648,6 +648,7 @@ impl Core {
             let hidden = self.hidden_indexes();
             let Some(scene) = self.scene.as_ref() else { return };
             let args = raster::SolidArgs {
+                fit_ratio: self.fit_ratio(),
                 ss: self.ss_used,
                 zoom: self.zoom,
                 target: self.pivot3d,
@@ -681,6 +682,21 @@ impl Core {
         }
     }
 
+    /// The chosen box's span over the scene's, for the solid view's own fit: the camera there
+    /// is fitted to the whole scene on every frame, so the box has to be applied as a ratio.
+    fn fit_ratio(&self) -> Option<f32> {
+        let scene_span = self.scene.as_ref().map(|s| s.span()).unwrap_or(0.0);
+        if scene_span <= 0.0 {
+            return None;
+        }
+        let chosen = if self.fit_index < 0 {
+            self.fit_file.map(|(span, _)| span)
+        } else {
+            self.fit_buildings.get(self.fit_index as usize).map(|(span, _)| *span)
+        };
+        chosen.map(|span| (span / scene_span).clamp(0.001, 1.0))
+    }
+
     fn hidden_indexes(&self) -> Vec<usize> {
         self.hidden
             .iter()
@@ -708,6 +724,7 @@ impl Core {
             let hidden = self.hidden_indexes();
             let scene = self.scene.as_ref()?;
             let args = raster::SolidArgs {
+                fit_ratio: self.fit_ratio(),
                 ss: self.ss_used,
                 zoom: self.zoom,
                 target: self.pivot3d,

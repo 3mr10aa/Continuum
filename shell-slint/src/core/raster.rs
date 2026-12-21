@@ -537,6 +537,8 @@ pub fn pick_plan(args: &PlanArgs, x: f32, y: f32, width: u32, height: u32) -> Op
 // ---------------------------------------------------------------- the solid
 
 pub struct SolidArgs<'a> {
+    /// The chosen box's span over the scene's span, when the page is fitted to a box.
+    pub fit_ratio: Option<f32>,
     /// Samples per pixel each way for this frame: QUALITY settled, DRAG while moving.
     pub ss: usize,
     /// What the person has zoomed the view by, on top of the distance that fits the
@@ -660,6 +662,13 @@ pub fn solid_frame(width: u32, height: u32, args: &SolidArgs) -> Frame {
     }
     let mut cam = args.cam.clone();
     cam.fit(args.scene, width as f32, height as f32);
+    // `fit` frames the whole scene, which is the right default and the wrong answer once the
+    // page is on a box: the drawing then says "group 1 of 4, 5 m across" over a picture of the
+    // whole site. The ratio scales the fitted distance to the box the page is on, keeping the
+    // field of view and the aspect the fit worked out.
+    if let Some(ratio) = args.fit_ratio {
+        cam.distance = (cam.distance * ratio).max(1.0);
+    }
     // The fit is the view the page opens with; the person's zoom is applied on top of
     // it, and the pivot is theirs too once they have zoomed at a point.
     cam.distance = (cam.distance * args.zoom).max(1.0);
