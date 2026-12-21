@@ -62,7 +62,11 @@ class ReadTests(unittest.TestCase):
         self.assertEqual(out["units"], "mm")
         self.assertEqual(out["counts"]["walls"], 5)
         self.assertEqual(out["counts"]["columns"], 4)
-        self.assertGreaterEqual(out["counts"]["openings"], 1)
+        # The exact number, not "at least one". `>= 1` passed while a real drawing of his
+        # came through this same route with 0 openings - the sample's four doors are blocks,
+        # and a count that only has to be positive says nothing about the doors a drawing
+        # draws as linework. A number here is a measurement; a floor is a hope.
+        self.assertEqual(out["counts"]["openings"], 4)
         # The verify is the program's, not this route's: its own counts and its own issues.
         self.assertEqual(out["verify"]["errors"], 0)
         self.assertTrue(out["verify"]["ok"])
