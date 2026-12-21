@@ -234,22 +234,21 @@ class ModeChoiceTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"CONTINUUM_TOOL_MODE": "code"}):
             self.assertEqual(code_mode.choose_mode("qwen3:0.6b")[0], "code")
 
-    def test_the_surface_offers_two_specs_in_code_mode_and_eight_in_fixed(self):
+    def test_the_surface_offers_two_specs_in_code_mode_and_seven_in_fixed(self):
         full = chat_catalogue()
         fixed = chat_registry(full=full)
         code_surface = chat_surface(fixed, full, "groq/allam-2-7b")
         fixed_surface = chat_surface(fixed, full, "qwen3:0.6b")
         self.assertEqual(code_surface.names(), ["tools.run", "tools.search"])
-        # Named, not counted: eight tools. workspace_write, drawing.export and model.build left
-        # the surface - the writes a person asks for now go through app.command's table and the
-        # same gate, drawing.export refuses itself where there is no AutoCAD, and model.build
-        # cannot run on a machine without Revit. diag.selfcheck is here so a small model can
-        # answer "why is nothing happening". All four stay in the catalogue.
+        # Named, not counted: nine tools. workspace_write and drawing.export left the surface -
+        # the writes a person asks for now go through app.command's table and the same gate, and
+        # drawing.export refuses itself where there is no AutoCAD. diag.selfcheck is here so a
+        # small model can answer "why is nothing happening". All three stay in the catalogue.
         self.assertEqual(sorted(fixed_surface.names()), sorted([
             "app.command", "diag.selfcheck", "dwg.inspect", "geometry_to_model",
-            "model_to_dxf", "model_verify", "products", "run.status",
+            "model.build", "model_to_dxf", "model_verify", "products", "run.status",
         ]))
-        for name in ("workspace_write", "drawing.export", "model.build"):
+        for name in ("workspace_write", "drawing.export"):
             self.assertIn(name, full.names())
             self.assertNotIn(name, fixed_surface.names())
         self.assertIn("code mode", code_surface.said())

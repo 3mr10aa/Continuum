@@ -156,11 +156,7 @@ def test_an_autodesk_read_tool_answers_from_a_chat_request():
     # is the drawing tools that reach Core, the one Autodesk read tool, the application's own
     # diagnosis, and app.command - the window's own commands, whose writes go through the same
     # gate that workspace_write used to stand in for.
-    # model.build is not on it: on a machine without Revit it cannot even reach its own refusal,
-    # and "ارسم موديل" landed on a tool whose only answer was NO_PLAN. It stays in the catalogue
-    # and off this list, the way drawing.export does.
     assert sorted(names) == sorted([
         "app.command", "diag.selfcheck", "dwg.inspect", "geometry_to_model",
-        "model_to_dxf", "model_verify", "products", "run.status",
+        "model.build", "model_to_dxf", "model_verify", "products", "run.status",
     ])
-    assert "model.build" not in names

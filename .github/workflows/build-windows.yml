@@ -4593,9 +4593,17 @@ jobs:
           }
           $before = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir, 'OrdinalIgnoreCase') -and $_.ProcessName -like '*continuum-ui*' }).Count
           if ($before -eq 0) { throw "the app did not open, so a failed apply has nothing to reopen" }
+          # The feed for this case must name the setup the hold is on. With the published feed the
+          # updater was offered v0.5.5, fetched it - a file nobody was holding - and applied it:
+          # run 50848554905 printed "update: applied 0.5.5" and exited 10 where this case expects
+          # 2. The run's own signed feed names this build's setup, which is the file held open, so
+          # the failure the case claims is the failure that happens.
+          $localFeed = Join-Path (Get-Location).Path 'out/latest.json'
+          $failArgs = $feedArgs
+          if (Test-Path -LiteralPath $localFeed) { $failArgs = @('-ManifestFile', $localFeed) }
           $hold = [System.IO.File]::Open($setup, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::None)
           try {
-            $out3 = & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $updater -AppDir $dir -Apply -Force -Timeout 60 @feedArgs 2>&1 | Out-String
+            $out3 = & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $updater -AppDir $dir -Apply -Force -Timeout 60 @failArgs 2>&1 | Out-String
             $code3 = $LASTEXITCODE
             Write-Host $out3
             if ($code3 -ne 2) { throw "the failed apply exited $code3, expected 2" }

@@ -136,19 +136,11 @@ def detect(message: str, *, attachment_path: str = "", open_drawing: str = "") -
         path = str(open_drawing)
         from_open = True
     if not path:
-        # A build asked for with no drawing named is still a build: «ارسم موديل» is the sentence
-        # a person types most, and with no path it used to fall through to the picture branch on
-        # the word «ارسم» and come back as an image_intent with no text. The verb is ours, so the
-        # answer is ours: say which drawing, in Arabic, instead of handing it to a picture.
-        from ..images import names_a_model
-
-        if names_a_model(text):
-            for intent, patterns in _VERBS:
-                if intent != "build":
-                    continue
-                if any(re.search(p, lowered if p.isascii() else text) for p in patterns):
-                    return {"intent": "build", "kind": "ask", "writes": False, "path": "",
-                            "arguments": {}, "said": _ASK_FOR_DRAWING}
+        # A sentence with no drawing named is not a build. It was answered with «ارسم موديل من
+        # أنهي رسمة؟» for a while, which asked the person to name a drawing for a tool the chat
+        # surface had stopped offering - a question with nothing behind it. The verb is still the
+        # picture chain's when it names no drawing: that layer says so above, and this one leaves
+        # the sentence alone.
         return None
     for intent, patterns in _VERBS:
         if intent == "inspect" and not _is_drawing(path):
@@ -163,11 +155,11 @@ def detect(message: str, *, attachment_path: str = "", open_drawing: str = "") -
             # number nobody can check against what happened.
             tool = "core_geometry" if intent == "build" else spec["tool"]
             return {"intent": intent, "tool": tool,
-                    # A build reads the drawing and puts the model it makes on the Core page -
-                    # the same read that page does by itself when the drawing is opened. It
-                    # writes nothing of the person's, so it is not gated as a write; a verify
-                    # reads, and an export is still a write with its own question.
-                    "writes": spec["writes"] and intent == "export",
+                    # A build is a write and it is gated as one: it puts a model on the Core
+                    # page from a drawing the person named, and the person says «نفّذ» before it
+                    # runs. Treating it as a read ran it from one sentence, which is the door the
+                    # ticket work exists to close. A verify reads; an export is a write.
+                    "writes": spec["writes"],
                     "path": path, "arguments": args, "open_drawing": from_open,
                     "question": _CONFIRM.get(intent, "{what}").format(what=path)}
     return None
@@ -232,27 +224,9 @@ def run(app, plan: dict, *, session_id: str = "") -> dict:
                 "result": {}}
     if plan.get("kind") == "ui":
         return _run_ui(app, plan)
-    if plan.get("intent") == "build":
-        # The build is the Core page's own read, run here so the sentence does the thing instead
-        # of describing it: one drawing in, one model out, and the page opens on that drawing so
-        # what he asked for is what he sees. `geometry_to_model` wanted entities JSON, which a
-        # .dwg is not - it answered "the tool did not reply" for every drawing he owns.
-        from ..core_geometry import GeometryRefused, read_drawing
-
-        try:
-            got = read_drawing(str(plan.get("path") or ""))
-        except GeometryRefused as refused:
-            return {"handled": True, "asked": False, "result": {"ok": False, "code": refused.code},
-                    "said": _REFUSAL_SAID.get(refused.code) or refused.message}
-        counts = got.get("counts") or {}
-        height = (got.get("wall_height") or {}).get("value") or 0
-        said = ("بنيت الموديل من {name}: {walls} حيطة، {opening} فتحة، {column} عمود. "
-                "الارتفاع {height:.1f} م — مفترض، الرسمة مالهاش ارتفاع. فتحته في الكور.").format(
-                    name=os.path.basename(str(plan.get("path") or "")),
-                    walls=counts.get("walls", 0), opening=counts.get("openings", 0),
-                    column=counts.get("columns", 0), height=float(height) / 1000.0)
-        return {"handled": True, "asked": False, "result": got, "said": said,
-                "ui": {"action": "open_drawing", "value": str(plan.get("path") or "")}}
+    # A build asks before it runs, like every other write: the question names the drawing and the
+    # person says «نفّذ». Running read_drawing here from one sentence skipped the gate the ticket
+    # work exists to keep - a build is a write, and a write runs on a yes.
     registry = app.chat_tools()
     if plan.get("writes") and not plan.get("confirmed"):
         # The gate: nothing that changes a file runs from one message. The question names the

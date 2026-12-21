@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-21T17:10Z",
+ "generated_at": "2026-12-21T17:14Z",
  "root": "continuum",
  "excludes": [
   "SHA256SUMS.json",
@@ -11,7 +11,7 @@
   "native/revit-appbundle/Contents/*.dll"
  ],
  "file_count": 1294,
- "total_bytes": 25649585,
+ "total_bytes": 25647727,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -271,8 +271,8 @@
   },
   {
    "path": ".github/workflows/build-windows.yml",
-   "bytes": 485214,
-   "sha256": "771ccb9cd0d4a4fbce6194800d84c9339d580301e7894e32bc4f3b7c6f418aba"
+   "bytes": 485875,
+   "sha256": "36a065b2fea3403d61b699cbccfaf22d77e0f6a6497da644263b8816029345ca"
   },
   {
    "path": ".github/workflows/portable-zip.yml",
@@ -531,8 +531,8 @@
   },
   {
    "path": "engine/continuum_mcp/agent/chat_tools.py",
-   "bytes": 30020,
-   "sha256": "99f749c1c61a6f7b50c169dd85aa58ed1b70dd039616a6faeafcb0701e4617f3"
+   "bytes": 29926,
+   "sha256": "a7a7f32d7443b91aa26014c4c0223e87dddd18baaf84b5666358439dc99d4a1f"
   },
   {
    "path": "engine/continuum_mcp/agent/code_mode.py",
@@ -541,8 +541,8 @@
   },
   {
    "path": "engine/continuum_mcp/agent/intent.py",
-   "bytes": 18640,
-   "sha256": "499c5164c3e7c0b03a1827aa75db0b656ce8165bed46ac3a11c004b42bfc8c3e"
+   "bytes": 16960,
+   "sha256": "464950ed7d79b373375e1154fa9d681c65404c1c0790e887aab14ac78aaefd21"
   },
   {
    "path": "engine/continuum_mcp/agent/local_model.py",
@@ -2011,8 +2011,8 @@
   },
   {
    "path": "engine/tests/test_chat_tools.py",
-   "bytes": 7947,
-   "sha256": "87dca22eeb98ed932cb4999169a232560863ef94f9736449ad9c3802373ed7a7"
+   "bytes": 7667,
+   "sha256": "04e357dd5aaadcc677f187a2d78c5a8f0bf92c460fdc3dc42989d1140ef30eec"
   },
   {
    "path": "engine/tests/test_client_disconnect.py",
@@ -2021,8 +2021,8 @@
   },
   {
    "path": "engine/tests/test_code_mode.py",
-   "bytes": 26944,
-   "sha256": "60fa2678b724a55791baf0be52f92b112619cecba9d10c969f24492baef2df6d"
+   "bytes": 26870,
+   "sha256": "b5276d199e7e678b89bc4332d0869e1cf945b7615dbb3ff931284b2f997a3196"
   },
   {
    "path": "engine/tests/test_connect_retry_real.py",
@@ -2271,8 +2271,8 @@
   },
   {
    "path": "engine/tests/test_tool_classes.py",
-   "bytes": 5505,
-   "sha256": "209fc94fb98403b635a7b4cd1d774efaaccd3771a2505076fc6d32666844aff8"
+   "bytes": 5114,
+   "sha256": "cbaab3f87a144a11d67e6cd90145aae9d4426a2ba4e0eaa50b47959534b29a90"
   },
   {
    "path": "engine/tests/test_tool_turn_budget.py",

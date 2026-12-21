@@ -294,13 +294,13 @@ def run_with_tools(call_model, registry: ToolRegistry, messages: list[dict], *,
 # the executor or the route.
 CHAT_TOOL_ALLOW = (
     "dwg.inspect",      # what is open: layers and curve counts, read through the drawing server
-    # model.build is not on the surface any more, for the same reason drawing.export is not:
-    # on a machine without Revit it refuses itself, and it cannot even reach that refusal from
-    # a chat, because a build is a write and a write needs a plan - a reviewed artefact a chat
-    # cannot mint. So "ارسم موديل" landed on a tool whose only answer was NO_PLAN, in English,
-    # about a plan nobody asked for. The route that draws is the application's own: dwg.inspect
-    # reads the drawing, and app.command's core.open puts it on the Core page, which builds the
-    # model from the same file. model.build stays in the catalogue for the Revit machine.
+    # model.build IS on the surface, and it is a write behind the approval gate. It was taken off
+    # once, because on a machine without Revit it refuses itself and a build needs a plan. Amr's
+    # own request is that the models draw from inside the application with Core's tools, and a
+    # surface that answers "which drawing?" for a tool it does not offer asks a question with
+    # nothing behind it. So the verb and the tool are both here, and the gate is what a build
+    # passes through - the same gate app.command's writing rows pass through.
+    "model.build",
     # drawing.export is not on the surface any more: on a machine without AutoCAD it refuses
     # itself with EXPORT_NEEDS_AUTOCAD, so it was the largest spec for the least use. It stays
     # in the catalogue and comes back to this list when AutoCAD is there. model_to_dxf is the
