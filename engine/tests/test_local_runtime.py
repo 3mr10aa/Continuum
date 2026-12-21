@@ -869,10 +869,12 @@ class PersonaTests(unittest.TestCase):
 
         block = build_instructions(["dwg_inspect", "solid_extrude", "discover"])
         assert "You work inside this application, as part of it" in block
-        assert "On the first turn of a new conversation only, greet" in block
-        assert "do not greet" in block
-        # Only what the app does: a drawing, a document, a model. Nothing invented.
-        assert "an engineering drawing, a document, a model" in block
+        # The owner's decision of 21 December: the program prints the opening line itself, so
+        # the model is told not to greet rather than told to greet on the first turn. This
+        # assertion used to hold the opposite rule; the rule changed, so the test does.
+        assert "That line is not yours to write" in block
+        assert "Never greet, never introduce yourself" in block
+        assert "greet the person in one short sentence" not in block
         assert "Never describe yourself as a cloud model, a provider, or an external service" in block
         assert len(block) <= MAX_CHARS, len(block)
 

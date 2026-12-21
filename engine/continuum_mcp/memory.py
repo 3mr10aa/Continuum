@@ -46,9 +46,10 @@ def question_of(messages) -> str:
 
 def turn_record(*, question: str, answer: str, model: str = "", provider: str = "",
                 session_id: str = "", tools=None, files=None, status: str = "",
-                said: str = "") -> dict:
+                said: str = "", source: str = "chat") -> dict:
     """One turn as it is remembered. `said` is the engine's own note, never the model's."""
     return {
+        "source": source or "chat",
         "question": (question or "").strip()[:4000],
         "answer": (answer or "").strip()[:12000],
         "model": model or "",
@@ -134,7 +135,8 @@ def _one(row: dict, index: int) -> str:
     model = row.get("model") or "?"
     tools = [t for t in (row.get("tools") or []) if t]
     files = [f for f in (row.get("files") or []) if f]
-    line = f"[{index}] {_when(row)} — he asked: {question}"
+    tag = " [arena]" if row.get("source") == "arena" else ""
+    line = f"[{index}] {_when(row)}{tag} — he asked: {question}"
     if answer:
         line += f"\n    you answered ({model}): {answer}"
     else:
