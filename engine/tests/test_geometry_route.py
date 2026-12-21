@@ -62,7 +62,9 @@ class ReadTests(unittest.TestCase):
         self.assertEqual(out["units"], "mm")
         self.assertEqual(out["counts"]["walls"], 5)
         self.assertEqual(out["counts"]["columns"], 4)
-        self.assertGreaterEqual(out["counts"]["openings"], 1)
+        # Exactly four: "at least one" is the assertion that let a building with no doors and
+        # no windows pass, because one is what a model with a single stray opening also says.
+        self.assertEqual(out["counts"]["openings"], 4)
         # The verify is the program's, not this route's: its own counts and its own issues.
         self.assertEqual(out["verify"]["errors"], 0)
         self.assertTrue(out["verify"]["ok"])
@@ -71,6 +73,52 @@ class ReadTests(unittest.TestCase):
         # The model carries what the page draws.
         for key in ("levels", "walls", "openings", "columns"):
             self.assertIn(key, out["model"])
+
+    def test_a_drawing_whose_doors_are_linework_keeps_an_exact_opening_count(self):
+        """A door drawn as linework is a door, and the count is exact.
+
+        This is the shape 26-3 arrives in: no door blocks at all, the doors and windows are
+        polylines on the door and window layers. The model has to hold them - a building with
+        no openings is a building with no doors - and hold the exact number, because
+        "at least one" passes on a model that dropped all but one.
+        """
+        door_layer, wall_layer = "A-DOOR", "A-WALL"
+        body = [
+            (0, "SECTION"), (2, "ENTITIES"),
+            (0, "LINE"), (8, wall_layer), (10, 0), (20, 0), (11, 5000), (21, 0),
+            (0, "LINE"), (8, wall_layer), (10, 0), (20, 200), (11, 5000), (21, 200),
+            # one door leaf and its swing, both on the door layer
+            (0, "LWPOLYLINE"), (8, door_layer), (90, 2), (70, 0),
+            (10, 2000), (20, 0), (10, 2900), (20, 0),
+            (0, "LWPOLYLINE"), (8, door_layer), (90, 2), (70, 0),
+            (10, 2000), (20, 0), (10, 2000), (20, 900),
+            (0, "ENDSEC"), (0, "EOF"),
+        ]
+        text = "".join(f"{code}\n{value}\n" for code, value in body)
+        with tempfile.NamedTemporaryFile("w", suffix=".dxf", delete=False) as f:
+            f.write(text)
+            name = f.name
+        self.addCleanup(lambda: Path(name).unlink(missing_ok=True))
+        out = read_drawing(name)
+        self.assertEqual(out["counts"]["walls"], 1)
+        self.assertEqual(out["counts"]["openings"], 1)
+
+    @unittest.skipUnless(
+        (Path(os.environ.get("CONTINUUM_DXF_FIXTURES", "/downloads")) / "26-3.dxf").is_file(),
+        "the real linework drawing is not on this machine")
+    def test_the_real_linework_drawing_keeps_every_opening(self):
+        """26-3 as it arrives: 384 walls, 292 openings, 5 stairs - the exact numbers.
+
+        The openings are unanchored (`host: None`) because the recogniser cannot tie them to a
+        wall, and a cleanup that dropped the walls parked far from the plan took all 292 with
+        them. This test is what would have caught it: it asserts the number, not that the
+        building has "some" doors.
+        """
+        path = Path(os.environ.get("CONTINUUM_DXF_FIXTURES", "/downloads")) / "26-3.dxf"
+        out = read_drawing(str(path))
+        self.assertEqual(out["counts"]["walls"], 384)
+        self.assertEqual(out["counts"]["openings"], 292)
+        self.assertEqual(out["counts"]["stairs"], 5)
 
     def test_a_missing_file_is_named(self):
         with self.assertRaises(GeometryRefused) as caught:
