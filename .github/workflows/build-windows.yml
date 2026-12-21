@@ -2366,17 +2366,28 @@ jobs:
           $hdr = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
           # By tag through the list, not through /releases/tags/: that endpoint answers 404 for
           # a draft, and this bundle is a draft so it is not offered to anyone.
-          # Which repository the voice bundle is read from. A gate call carries the private
-          # repository's token, which cannot see the public repository's draft release, so the
-          # same bytes are mirrored there and read from there. The sha256 checks below are what
-          # make the mirror a mirror: a byte that differs fails the build, whichever repository
-          # it came from.
-          $bundleRepo = "${{ inputs.gate_repository }}"
-          if (-not $bundleRepo) { $bundleRepo = '3mr10aa/Continuum' }
-          Write-Host ("voice bundle: read from {0}; mirrored from the public release, sha256 checked below" -f $bundleRepo)
-          $rels = Invoke-RestMethod -Headers $hdr -Uri "https://api.github.com/repos/$bundleRepo/releases?per_page=100"
+          # Which repository the voice bundle is read from: this one, always, with this
+          # workflow's own token. It used to follow `gate_repository`, which is the private
+          # repository a gate call keeps its drawing in - so a call that set it read the bundle
+          # from there with a token that cannot see it, failed on the releases list, and took
+          # every proof after it down with it while the log said nothing about the voice bundle
+          # being the cause. GH_TOKEN is scoped to this repository, so this is the only
+          # repository it can read a draft release from.
+          $bundleRepo = '3mr10aa/Continuum'
+          Write-Host ("voice bundle: read from {0} with this workflow's own token; gate_repository ({1}) is for the gate drawing only" -f $bundleRepo, "${{ inputs.gate_repository }}")
+          try {
+            $rels = Invoke-RestMethod -Headers $hdr -Uri "https://api.github.com/repos/$bundleRepo/releases?per_page=100"
+          } catch {
+            $why = ("THE VOICE BUNDLE FAILED, NOT THE DRAWING GATE: the releases list at {0} answered: {1}. gate_repository ({2}) is for the gate drawing only and is not the cause." -f $bundleRepo, $_.Exception.Message, "${{ inputs.gate_repository }}")
+            $why | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            throw $why
+          }
           $rel = $rels | Where-Object { $_.tag_name -eq 'voice-bundle-0.4.2' } | Select-Object -First 1
-          if (-not $rel) { throw "the voice bundle release voice-bundle-0.4.2 is not visible to this token in $bundleRepo" }
+          if (-not $rel) {
+            $why = ("THE VOICE BUNDLE FAILED, NOT THE DRAWING GATE: voice-bundle-0.4.2 is not visible to this token in {0}. gate_repository ({1}) is for the gate drawing only and is not the cause." -f $bundleRepo, "${{ inputs.gate_repository }}")
+            $why | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            throw $why
+          }
           # One whisper model now: the detector left the payload when the engine stopped
           # detecting. Auto means Arabic, and the window sends the language it was asked for.
           foreach ($m in @(
@@ -2419,17 +2430,28 @@ jobs:
           $hdr = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
           # By tag through the list, not through /releases/tags/: that endpoint answers 404 for
           # a draft, and this bundle is a draft so it is not offered to anyone.
-          # Which repository the voice bundle is read from. A gate call carries the private
-          # repository's token, which cannot see the public repository's draft release, so the
-          # same bytes are mirrored there and read from there. The sha256 checks below are what
-          # make the mirror a mirror: a byte that differs fails the build, whichever repository
-          # it came from.
-          $bundleRepo = "${{ inputs.gate_repository }}"
-          if (-not $bundleRepo) { $bundleRepo = '3mr10aa/Continuum' }
-          Write-Host ("voice bundle: read from {0}; mirrored from the public release, sha256 checked below" -f $bundleRepo)
-          $rels = Invoke-RestMethod -Headers $hdr -Uri "https://api.github.com/repos/$bundleRepo/releases?per_page=100"
+          # Which repository the voice bundle is read from: this one, always, with this
+          # workflow's own token. It used to follow `gate_repository`, which is the private
+          # repository a gate call keeps its drawing in - so a call that set it read the bundle
+          # from there with a token that cannot see it, failed on the releases list, and took
+          # every proof after it down with it while the log said nothing about the voice bundle
+          # being the cause. GH_TOKEN is scoped to this repository, so this is the only
+          # repository it can read a draft release from.
+          $bundleRepo = '3mr10aa/Continuum'
+          Write-Host ("voice bundle: read from {0} with this workflow's own token; gate_repository ({1}) is for the gate drawing only" -f $bundleRepo, "${{ inputs.gate_repository }}")
+          try {
+            $rels = Invoke-RestMethod -Headers $hdr -Uri "https://api.github.com/repos/$bundleRepo/releases?per_page=100"
+          } catch {
+            $why = ("THE VOICE BUNDLE FAILED, NOT THE DRAWING GATE: the releases list at {0} answered: {1}. gate_repository ({2}) is for the gate drawing only and is not the cause." -f $bundleRepo, $_.Exception.Message, "${{ inputs.gate_repository }}")
+            $why | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            throw $why
+          }
           $rel = $rels | Where-Object { $_.tag_name -eq 'voice-bundle-0.4.2' } | Select-Object -First 1
-          if (-not $rel) { throw "the voice bundle release voice-bundle-0.4.2 is not visible to this token in $bundleRepo" }
+          if (-not $rel) {
+            $why = ("THE VOICE BUNDLE FAILED, NOT THE DRAWING GATE: voice-bundle-0.4.2 is not visible to this token in {0}. gate_repository ({1}) is for the gate drawing only and is not the cause." -f $bundleRepo, "${{ inputs.gate_repository }}")
+            $why | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            throw $why
+          }
           foreach ($m in @(
             @{ src = $env:METRO_MODEL_FILE; file = $env:METRO_MODEL_FILE; bytes = [int64]$env:METRO_MODEL_BYTES; sha = $env:METRO_MODEL_SHA256 },
             @{ src = 'metro_fp16.data';     file = 'metro_fp16.data';     bytes = [int64]$env:METRO_DATA_BYTES;  sha = $env:METRO_DATA_SHA256 }
