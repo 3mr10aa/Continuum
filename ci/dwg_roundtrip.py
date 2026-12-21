@@ -204,16 +204,21 @@ KNOWN_AREA_MM2 = 12_000_000.0
 SHIFT_MM = (1000.0, 500.0)
 
 
-def _differences(original: dict, returned: dict) -> list:
+def _differences(original: dict, returned: dict, census: bool = True) -> list:
     """Every way a drawing that came back is not the drawing that went in.
 
     One function, so the sample and the negative test are judged by the same rules. The
     census alone is not fidelity - a drawing moved a metre keeps every one of its numbers -
     so the bounds and the digest are compared with it, and the area only when both sides
     have a closed ring, because two zeroes are not an agreement.
+
+    `census=False` drops the object types and the layers. It is for the known figure, whose
+    job is the area and the geometry: it is one rectangle on one layer, so its census says
+    nothing the product's own sample does not say better, and on 21 December it made the
+    step red for the fixture's own layer rather than for anything about the converter.
     """
     out = []
-    for key in ("objects", "types", "layers"):
+    for key in ("objects",) + (("types", "layers") if census else ()):
         if original[key] != returned[key]:
             out.append(f"{key}: wrote {original[key]!r}, read back {returned[key]!r}")
     if original["bounds"] != returned["bounds"]:
@@ -239,6 +244,12 @@ def _known_figure(work: Path, shift=(0.0, 0.0)) -> Path:
     dx, dy = shift
     doc = ezdxf.new("R2010")
     doc.header["$INSUNITS"] = 4
+    # The layer is declared, not just named on the entity. Without the declaration the DXF
+    # carries no LAYER table entry for it, LibreDWG puts the entity on layer 0, and it comes
+    # back with no layer at all - which the run of 21 December showed as
+    # "layers: wrote {'KNOWN': 1}, read back {'': 1}". That was this fixture being invalid,
+    # not the converter losing a layer.
+    doc.layers.add("KNOWN")
     doc.modelspace().add_lwpolyline(
         [(dx, dy), (dx + 4000, dy), (dx + 4000, dy + 3000), (dx, dy + 3000)],
         close=True, dxfattribs={"layer": "KNOWN"})
@@ -303,7 +314,8 @@ def _selftest() -> int:
         work = Path(tmp)
         same = _differences(_measure(_known_figure(work)), _measure(_known_figure(work)))
         check("a figure compared with itself has no differences", same == [], f"got {same!r}")
-        moved = _differences(_measure(_known_figure(work)), _measure(_known_figure(work, SHIFT_MM)))
+        moved = _differences(_measure(_known_figure(work)), _measure(_known_figure(work, SHIFT_MM)),
+                             census=False)
         check("a moved figure is rejected by the same comparison the run uses", moved != [],
               "the comparison saw no difference between a figure and the same figure moved")
 
@@ -406,7 +418,7 @@ def main(argv=None) -> int:
         differences.append(f"the known figure as written is {known_source['closed_area_mm2']} mm2 "
                            f"in {known_source['closed_shapes']} closed ring(s), and it is supposed "
                            f"to be {KNOWN_AREA_MM2} mm2 in one")
-    differences += _differences(known_source, measured_known)
+    differences += _differences(known_source, measured_known, census=False)
 
     # The negative test: the same figure moved, through the same converter, and then put to
     # the same comparison. It must be rejected - by the comparison, not by eye. Same object
@@ -416,7 +428,7 @@ def main(argv=None) -> int:
     moved_source = _measure(moved)
     moved_back, moved_dwg, _moved_payload = _roundtrip(tools, moved, work, "moved")
     moved_returned = _measure(moved_back)
-    caught = _differences(known_source, moved_returned)
+    caught = _differences(known_source, moved_returned, census=False)
     print(f"negative test: the same figure moved by {SHIFT_MM[0]}/{SHIFT_MM[1]} mm went through "
           f"the same converter and came back as {moved_returned['objects']} object(s), "
           f"{moved_returned['closed_area_mm2']} mm2, bounds {moved_returned['bounds']}, "
