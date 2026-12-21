@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-21T22:59Z",
+ "generated_at": "2026-12-21T23:02Z",
  "root": "continuum",
  "excludes": [
   "SHA256SUMS.json",
@@ -10,8 +10,8 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "file_count": 1301,
- "total_bytes": 25781574,
+ "file_count": 1302,
+ "total_bytes": 25792227,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -191,8 +191,8 @@
   },
   {
    "path": ".github/scripts/frame_gate.py",
-   "bytes": 11739,
-   "sha256": "e6ed748d79a35b18fd5084895fbe0ae5fc8d769decd51c25d42f39128bdacaa9"
+   "bytes": 14467,
+   "sha256": "b98fd457e43a956ec16944458f9a43533227541d091251aec2fe312c89f339d8"
   },
   {
    "path": ".github/scripts/handback-child.ps1",
@@ -208,6 +208,11 @@
    "path": ".github/scripts/head_shot.py",
    "bytes": 8268,
    "sha256": "0e441ab7b3b670b0281b856ba44140056d1609c5c53efcf3ba49141686f06920"
+  },
+  {
+   "path": ".github/scripts/installed_shot.py",
+   "bytes": 8014,
+   "sha256": "f471de13eab9973a485e3a9c176a36ad7ec5098cdb454a49bea768597e5204f1"
   },
   {
    "path": ".github/scripts/model_choice.py",
@@ -276,8 +281,8 @@
   },
   {
    "path": ".github/workflows/build-windows.yml",
-   "bytes": 491493,
-   "sha256": "37e3853862e25a526a9c2f2a957465dccfd9fca52750968996806957233e8b67"
+   "bytes": 491404,
+   "sha256": "796ab1a820eb8d33f41a97d9f7299507d476e532d4020a46d505e057a0900dc2"
   },
   {
    "path": ".github/workflows/portable-zip.yml",

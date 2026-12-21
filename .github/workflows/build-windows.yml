@@ -5708,9 +5708,8 @@ jobs:
             $line | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           }
 
-          # The picture, for every case whose page route drew something. A frame of a drawing the
-          # page could not draw would be a picture of an empty page, which is the thing this gate
-          # exists to refuse, so only drawn cases are photographed.
+          # Only cases whose page route drew: a frame of a drawing the page could not draw is a
+          # picture of an empty page, which is what this gate exists to refuse.
           $drawn = @()
           if (Test-Path $report) {
             $drawn = @((Get-Content $report -Raw | ConvertFrom-Json).cases | Where-Object { $_.page.ok })
@@ -5722,13 +5721,9 @@ jobs:
             python -m pip install --quiet pillow
             if ($LASTEXITCODE -ne 0) { throw "pillow did not install" }
 
-            # The empty canvas: the same app, the same build, the same view, with no drawing open.
-            # Every frame below is measured against this one, so a surface that belongs to the page
-            # cancels out and what is left is what the drawing put on the screen.
-            # A drawing this repository owns with nothing in its ENTITIES section: the page opens
-            # a real file, draws nothing, and prints zeros. That is the only honest baseline -
-            # "no file at all" turns out to leave the page's own sample plan on the screen, and a
-            # frame measured against that picture is measured against another drawing.
+            # The empty canvas: the same app and build with a drawing this repository owns whose
+            # ENTITIES section is empty. "No file at all" leaves the page's own sample plan on the
+            # screen, and a frame measured against that is measured against another drawing.
             $emptyStarted = Get-Date
             python .github/scripts/core_shot.py $exe plan ci/drawings/empty.dxf --baseline
             if ($LASTEXITCODE -ne 0) { throw "GATE FAILED: the empty canvas could not be photographed, so no frame has anything to be compared against (exit $LASTEXITCODE)" }
@@ -5825,6 +5820,10 @@ jobs:
             python .github/scripts/frame_gate.py --selftest
             if ($LASTEXITCODE -ne 0) { throw "the frame check failed its own self-test, so no frame verdict it prints can be trusted" }
             python .github/scripts/frame_gate.py out/gate-baseline.png $frames
+            if ($LASTEXITCODE -ne 0) { $gate = 1 }
+            # The frame a person reads comes from the app the setup installed, not the payload
+            # folder, measured by the same gate: ink on the canvas edge fails the build.
+            python .github/scripts/installed_shot.py --installed (Join-Path $env:LOCALAPPDATA 'Continuum') --report $report --out out
             if ($LASTEXITCODE -ne 0) { $gate = 1 }
           }
           if ($gate -ne 0) {
