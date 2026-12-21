@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-21T23:35Z",
+ "generated_at": "2026-12-21T23:37Z",
  "root": "continuum",
  "excludes": [
   "SHA256SUMS.json",
@@ -2357,7 +2357,7 @@
   {
    "path": "engine/version.txt",
    "bytes": 6,
-   "sha256": "97a5d6e540a6120d09c39ddb667e0e8e2bac7fcc2ffef813b82e08fd60365bce"
+   "sha256": "87b241b275c591694846560e9879f50c9da3150f854efdabd782c539772f3033"
   },
   {
    "path": "installer/close-app.ps1",
@@ -2942,7 +2942,7 @@
   {
    "path": "shell-slint/Cargo.toml",
    "bytes": 1792,
-   "sha256": "2621360f3516ac53e010279123622500714f3fc1b22e446139fc8fd93fce5d00"
+   "sha256": "6a21021da89a09a02f0cfb75d4f4b138973f8c5adb49a96e85aa426536e634a3"
   },
   {
    "path": "shell-slint/README.md",
@@ -6312,7 +6312,7 @@
   {
    "path": "shell/Cargo.toml",
    "bytes": 2179,
-   "sha256": "cfb80eb8b32d9a14a0369d7fe317beacc749fb7fb0a2a5250a55fecc0de09dc5"
+   "sha256": "f2d13a4a157000c3a7ebc78149e9c146a4104438ff5e6550f4d618791ce0cba6"
   },
   {
    "path": "shell/DejaVuSans.ttf",
