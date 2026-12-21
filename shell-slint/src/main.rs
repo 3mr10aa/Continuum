@@ -4895,7 +4895,10 @@ slint::slint! {
                 }
             }
         }
-        // The wheel and the drag, at root level and last of all: measured in this shell,
+        // The wheel and the drag, at root level and last of all. Measured: four wheel-ups move
+        // the transcript from messages 112-120 to 103-114, and the head row's band is identical
+        // pixel for pixel before and after. The numbers behind the clamp, read from the app:
+        // box 786, body 11233, preferred 11233, clamp 10447. Measured in this shell,
         // input reaches root-level elements and is ignored inside a nested container - the
         // same rule that cost two hours on the head row and one on the update strip. It sits
         // over the transcript box exactly, and writes the same scroll offset as before.
