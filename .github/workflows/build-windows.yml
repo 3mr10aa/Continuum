@@ -338,9 +338,9 @@ jobs:
           if ($code -ne 10) { throw "a child that exits 10 came back as $code, so the updater's own result is lost on the way to the app" }
           "hand-back: a child that exits 10 reaches the caller as 10 through two Windows PowerShell runs" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           # The step's own exit code is the last native command's, and the last one here is the
-          # probe that deliberately returned 10. A step that passes must still leave 0 behind,
-          # or the proof reads as the failure it was written to catch.
-          exit 0
+          # probe that deliberately returned 10, so it is cleared before the step ends: a proof
+          # that passes must not read as the failure it was written to catch.
+          $global:LASTEXITCODE = 0
 
       - name: Every step of the build's own script parses
         # The scripts inside the workflow were the one place nothing parsed: a stray quote in a
