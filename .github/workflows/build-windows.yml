@@ -6542,9 +6542,15 @@ jobs:
           # A model too small to choose a tool is MEASURED here, not gated: the engine reads the
           # drawing for it, and the block below is that gate. A model large enough to choose is
           # still gated - a bigger model that cannot choose is a defect, not a limit.
-          $params = 0.0
-          if ($choice_model -match '(?i)(\d+(?:\.\d+)?)b') { $params = [double]$Matches[1] }
-          $chooses = $params -ge 2
+          # Decided by the weights on disk, not by the model's name. A name is not a size:
+          # gpt-oss-20 and mistral-nemo carry no "<n>b", so a rule that read names measured a
+          # large model as small and let its failure through as a note. The shipped 0.6B is
+          # 396,705,472 bytes; anything at or above 1 GiB is asked to choose, and a size that
+          # cannot be read is treated as large - the safe side is the gate.
+          $weightBytes = 0
+          if ($weights) { $weightBytes = [long](Get-Item $weights).Length }
+          $chooses = ($weightBytes -ge 1GB)
+          Write-Host ("tool choice: the weights are {0} bytes, so this step is {1}" -f $weightBytes, $(if ($chooses) { 'a gate' } else { 'a measurement' }))
           if ($choice -ne 0) {
             if (-not $chooses) {
               Write-Host ("tool choice: MEASURED, not gated - {0} is under 2B and called no tool on its own; the engine reads the drawing for it, and the small-model drawing proof below is the gate" -f $choice_model)

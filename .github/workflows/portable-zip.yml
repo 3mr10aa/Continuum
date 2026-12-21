@@ -29,8 +29,10 @@ on:
         default: false
 
 env:
-  # A push run uses these; a dispatch run can override the tag and the upload switch.
-  PORTABLE_TAG: ${{ inputs.tag || 'v0.5.8' }}
+  # A push run uses these; a dispatch run can override the tag and the upload switch. The tag is
+  # resolved in the first step when it is empty: a hard-coded v0.5.8 meant every push measured an
+  # old release, and a release published as a prerelease is invisible to `releases/latest`.
+  PORTABLE_TAG: ${{ inputs.tag || '' }}
   PORTABLE_ASSET: ${{ inputs.asset || '' }}
   PORTABLE_UPLOAD: ${{ inputs.upload && 'true' || 'true' }}
 
@@ -46,6 +48,14 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $tag = $env:PORTABLE_TAG
+          if (-not $tag) {
+            # The newest release, prereleases included: the one that was published last is the
+            # one worth measuring, and a prerelease is not in `releases/latest`.
+            $tag = gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=1" --jq '.[0].tag_name'
+            if ($LASTEXITCODE -ne 0 -or -not $tag) { throw "no release tag was given and the newest release could not be read" }
+            Write-Host "tag: none was given, so this run takes the newest release, $tag"
+            "PORTABLE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
           $asset = $env:PORTABLE_ASSET
           if (-not $asset) { $asset = "Continuum-Setup-$($tag.TrimStart('v')).exe" }
           $base = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag"
@@ -172,7 +182,18 @@ jobs:
           # gh needs to be told which repository: there is no checkout in this job, and the
           # first run died with "fatal: not a git repository" before it could say why.
           $existing = @(gh release view $tag --repo $env:GITHUB_REPOSITORY --json assets --jq '.assets[].name')
-          if ($existing -contains $name) { throw "the release already carries $name; nothing was replaced" }
+          if ($existing -contains $name) {
+            # Nothing is ever replaced. But a release that already carries this name is not a
+            # failed run: this workflow's own work - measure the published setup, install it,
+            # zip the folder, hand the zip back as an artifact - is done by the steps above.
+            # The attach is the only thing that cannot happen, and saying so is the honest end.
+            # Run 50869232634 died here on a release that already carried
+            # Continuum-0.5.8-portable.zip, which made a red run out of a finished job.
+            Write-Host "attach: the release already carries $name; nothing was replaced and nothing was attached"
+            Write-Host "attach: the zip this run built is on the portable-zip artifact, with its own sha256 above"
+            ("asset (already present, not replaced): https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/$name" + "`nthe zip this run built is the portable-zip artifact; it was not attached because the name is taken") | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            exit 0
+          }
           gh release upload $tag $zip --repo $env:GITHUB_REPOSITORY
           if ($LASTEXITCODE -ne 0) { throw "gh release upload failed with $LASTEXITCODE" }
           "asset: https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/$name" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
