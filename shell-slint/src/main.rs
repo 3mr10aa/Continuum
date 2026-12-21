@@ -8343,6 +8343,68 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
     }
 }
 
+/// The package carries its own fonts, and registers them from inside the binary before the
+/// window exists: a machine with no Arabic font at all must still draw Arabic words.
+///
+/// The Latin face is registered first and the Arabic face after it, and both become the
+/// generic sans-serif in that order, because a family that is only the last one named turns
+/// every Latin word into an empty box. The system's fonts stay visible behind these two: a
+/// machine that has more is not made worse by the two it now always has.
+///
+/// PROTO_NO_BUNDLED_FONT skips this, so the same build can be photographed without the
+/// bundled faces and the difference between the two frames is the fonts and nothing else.
+fn register_bundled_fonts() {
+    use slint::fontique_012::fontique;
+    if std::env::var("PROTO_NO_BUNDLED_FONT").is_ok() {
+        eprintln!("font: bundled fonts skipped by PROTO_NO_BUNDLED_FONT");
+        return;
+    }
+    let mut collection = fontique::Collection::new(fontique::CollectionOptions {
+        system_fonts: true,
+        ..Default::default()
+    });
+    // The package's fonts are the floor, not the ceiling. If the machine has a font of its
+    // own, that font is what the design was drawn with and these two must not take its
+    // place: they are registered, so a missing letter is found in them, and the generic
+    // family is left exactly as the system had it. Only a machine with no fonts at all gets
+    // the bundled ones as its default - the machine that would otherwise draw nothing.
+    let had_system_fonts = collection.family_names().next().is_some();
+    let mut families: Vec<fontique::FamilyId> = Vec::new();
+    let faces: [(&str, &[u8]); 2] = [
+        ("Geist-Regular.ttf", include_bytes!("../assets/fonts/Geist-Regular.ttf")),
+        ("NotoSansArabic-Medium.ttf", include_bytes!("../assets/fonts/NotoSansArabic-Medium.ttf")),
+    ];
+    for (name, bytes) in faces {
+        let fonts = collection.register_fonts(
+            fontique::Blob::new(std::sync::Arc::new(bytes.to_vec())), None);
+        if fonts.is_empty() {
+            eprintln!("font: {name} carried no face");
+            continue;
+        }
+        println!("font: registered {} face(s) from {name} (in the package)", fonts.len());
+        for (family, _) in fonts.iter() {
+            if !families.contains(family) {
+                families.push(*family);
+            }
+        }
+    }
+    if families.is_empty() {
+        eprintln!("font: the package carries no usable face");
+        return;
+    }
+    if had_system_fonts {
+        println!("font: the system has its own fonts; the package's two are fallbacks only");
+    } else {
+        println!("font: the system has no fonts; the package's two become the default");
+        collection.set_generic_families(
+            fontique::GenericFamily::SansSerif,
+            families.iter().copied());
+    }
+    if let Err(e) = slint::fontique_012::set_shared_collection(collection) {
+        eprintln!("font: the collection was refused: {e}");
+    }
+}
+
 /// A frame on a machine with no system fonts needs one it can find. Slint discovers fonts
 /// through the platform, and on a bare runner there are none, so every glyph comes back
 /// empty and a frame proves nothing about the words. PROTO_FONT names a font file - or a
@@ -8401,6 +8463,7 @@ fn register_fonts_from_env() {
 fn register_fonts_from_env() {}
 
 fn main() -> Result<(), slint::PlatformError> {
+    register_bundled_fonts();
     register_fonts_from_env();
     // The two pages that read the person's own disk are proved on a real folder before
     // anyone sees them: PROTO_SELFTEST prints exactly what the page would show, using the
