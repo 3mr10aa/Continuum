@@ -4864,6 +4864,13 @@ slint::slint! {
     // reaches this, and a press on a row's own mark still belongs to the row.
     transcript-keys := TouchArea {
         // Over the transcript box exactly: same x, y, width and height as the column.
+        //
+        // Only on the chat. It is declared after the pages, so while it was always on it took
+        // every press that landed in the transcript's band on every other page too - including
+        // the arena's ask bar, whose top edge sits inside that band. That is Amr's "I press
+        // approve and send and nothing happens": the press reached this area and never the
+        // field under it.
+        enabled: root.screen == 0;
         x: root.conv-x; y: root.transcript-y;
         width: root.conv-w; height: root.transcript-h;
         property <length> drag-from: 0px;
