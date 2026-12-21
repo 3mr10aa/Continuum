@@ -19,6 +19,7 @@ and the frames are the evidence - the numbers only keep a frame that did not cha
 passing as a picture of the change.
 """
 import ctypes
+import hashlib
 import os
 import subprocess
 import sys
@@ -75,8 +76,9 @@ def capture(exe: str, outdir: str, name: str, head_open: bool, press_frac=None):
         image = shot.print_window(hwnd, w, h)
         path = os.path.join(outdir, name + ".png")
         image.save(path)
-        print(f"{name}: {path} {w}x{h}")
-        return image
+        digest = hashlib.sha256(open(path, "rb").read()).hexdigest()
+        print(f"{name}: {path} {w}x{h} sha256 {digest}")
+        return image, digest
     finally:
         try:
             proc.terminate()
@@ -116,13 +118,13 @@ def main() -> int:
         print(f"error: no exe at {exe}", file=sys.stderr)
         return 2
     outdir = tempfile.mkdtemp(dir=os.environ.get("RUNNER_TEMP") or None)
-    closed = capture(exe, outdir, "head-closed", head_open=False)
-    opened = capture(exe, outdir, "head-open", head_open=True)
+    closed, sha_closed = capture(exe, outdir, "head-closed", head_open=False)
+    opened, sha_open = capture(exe, outdir, "head-open", head_open=True)
     # The same open row, then one press far from it - in the chat, below the row. What Amr
     # rejected twice was a row that stayed open; the two frames above cannot show that either
     # way, because a switch only opens it.
-    after = capture(exe, outdir, "head-closed-after-press", head_open=True,
-                    press_frac=(0.5, 0.62))
+    after, sha_after = capture(exe, outdir, "head-closed-after-press", head_open=True,
+                               press_frac=(0.5, 0.62))
 
     band_closed, band_open = head_band(closed), head_band(opened)
     width, height = band_closed.width, band_closed.height
@@ -141,6 +143,9 @@ def main() -> int:
     print(f"head: closed - button {ink_button:.4f}, answers {ink_closed_answers:.4f}")
     print(f"head: open   - answers {ink_open_answers:.4f}")
     print(f"head: after a press away from it - answers {ink_after_answers:.4f}")
+    print(f"head: sha256 closed {sha_closed}")
+    print(f"head: sha256 open {sha_open}")
+    print(f"head: sha256 after-press {sha_after}")
     print(f"head: the two frames differ over {differ * 100:.2f}% of the row")
     print(f"head: open and after-a-press differ over {differ_after * 100:.2f}% of the row")
 
@@ -156,6 +161,9 @@ def main() -> int:
     if differ < 0.005:
         problems.append(f"the two frames differ over only {differ * 100:.2f}% of the row, so the "
                         "switch changed nothing and this frame proves nothing")
+    if sha_after != sha_closed:
+        problems.append(f"the frame after a press is not the closed frame: sha256 {sha_after} "
+                        f"against the closed frame's {sha_closed}")
     if differ_after < 0.005:
         problems.append(f"a press away from the row changed only {differ_after * 100:.2f}% of it, "
                         "so the press did not reach the app and the closing half is not shown")
@@ -166,7 +174,7 @@ def main() -> int:
         print("FAIL: " + "; ".join(problems), file=sys.stderr)
         return 1
     print("ok: closed is the button alone, open carries the four, the two frames differ, and a "
-          "press away from the row closes it")
+          f"press away from the row closes it back to the same picture ({sha_closed})")
     return 0
 
 
