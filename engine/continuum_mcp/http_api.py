@@ -756,8 +756,16 @@ class ApiApp:
                        float(body.get("z0", 0.0)), float(body.get("z1", 3000.0)))
 
     def geometry(self, path: str) -> dict:
-        """The Core page's one read: a drawing file -> canonical model + verify."""
-        return read_drawing(path)
+        """The Core page's one read: a drawing file -> canonical model + verify.
+
+        The path is remembered here, because it is the answer to the question «ارسم موديل» would
+        otherwise have to ask: the drawing on the Core page is the drawing in front of him, and
+        asking which one when it is already on the screen is a question with one answer. Only a
+        read that worked is remembered - a refused path leaves the previous drawing standing.
+        """
+        got = read_drawing(path)
+        self.last_core_drawing = str(path or "")
+        return got
 
     def provider_rows(self) -> list:
         described = self.key_store.describe()
@@ -1826,7 +1834,8 @@ class ApiServer:
                 # are on disk and their path is known.
                 try:
                     from .agent.intent import detect as _intent_detect_early
-                    _early_plan = _intent_detect_early(message_text)
+                    _early_plan = _intent_detect_early(
+                        message_text, open_drawing=str(getattr(app, "last_core_drawing", "") or ""))
                 except Exception:  # noqa: BLE001 - an intent layer that cannot load changes nothing
                     _early_plan = None
                 if has_drawing and image_chain.wants_image(message_text):
@@ -2119,7 +2128,9 @@ class ApiServer:
                                     if "saved at " in _t:
                                         _attachment_path = _t.split("saved at ")[1].split(" and read")[0]
                         _plan = (_intent_detect_ui(_said)
-                                 or _intent_detect(_said, attachment_path=_attachment_path)
+                                 or _intent_detect(
+                                     _said, attachment_path=_attachment_path,
+                                     open_drawing=str(getattr(app, "last_core_drawing", "") or ""))
                                  or _early_plan)
                     if _plan is not None:
                         if not _plan.get("confirmed") and _plan.get("writes"):
