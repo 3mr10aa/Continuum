@@ -3491,6 +3491,38 @@ jobs:
           Write-Host ("fps: {0} window(s), {1} tick(s), {2} frame(s) drawn, lowest {3} fps, worst average {4} ms per tick, last at {5} on tab {6}, {7} ms since the last frame" -f $fps.Count, $ticks, $drawn, $lowest, $worst, $last.ts, $last.tab, $last.since_last_frame_ms)
           ("fps: {0} window(s) in the app's event log - {1} tick(s), {2} frame(s) drawn, lowest {3} fps, worst average {4} ms per tick" -f $fps.Count, $ticks, $drawn, $lowest, $worst) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
+          # The other half, measured rather than assumed: with the switch unset the counter
+          # must write nothing, because its frame callback wakes the loop at the refresh rate
+          # and an idle window then never reaches the CPU's idle state. The window is closed,
+          # the log is emptied, and the same shortcut is used to open it again with the
+          # variable gone - the same path a person takes, not a direct start of the shell.
+          $kept = Join-Path $env:RUNNER_TEMP 'events-forced.jsonl'
+          Copy-Item $log $kept -Force
+          Remove-Item $log -Force
+          Get-Process -Name 'continuum-ui' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 3
+          Remove-Item Env:CONTINUUM_FPS_LOG -ErrorAction SilentlyContinue
+          $vbs = Join-Path $env:LOCALAPPDATA 'Continuum\Continuum.vbs'
+          if (-not (Test-Path $vbs)) { throw "no $vbs, so the off case cannot be measured" }
+          $w = Start-Process -FilePath (Join-Path $env:WINDIR 'System32\wscript.exe') -ArgumentList "`"$vbs`"" -PassThru
+          Start-Sleep -Seconds 12
+          $stillRunning = @(Get-Process -Name 'continuum-ui' -ErrorAction SilentlyContinue).Count
+          $quiet = 0
+          if (Test-Path $log) {
+            $quiet = @(Get-Content $log | ForEach-Object { try { $_ | ConvertFrom-Json } catch { $null } } | Where-Object { $_ -and $_.kind -eq 'fps' }).Count
+          }
+          Get-Process -Name 'continuum-ui' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Copy-Item $kept $log -Force
+          Write-Host ("counter off: the window came up again ({0} shell process(es) after 12s), and wrote {1} frame-counter line(s)" -f $stillRunning, $quiet)
+          if ($stillRunning -lt 1) { throw "no shell process appeared with the switch unset, so the off case was not measured - that is not a pass" }
+          if ($quiet -ne 0) { throw "the frame counter wrote $quiet line(s) with CONTINUUM_FPS_LOG unset, so it is always on and every idle window pays for it" }
+          "fps: with the switch unset the window came up and wrote no frame-counter line, so the counter is off by default" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          # The window the steps below look at is put back, opened the same way, still with
+          # the switch unset - so the state this step found is the state it leaves.
+          Start-Process -FilePath (Join-Path $env:WINDIR 'System32\wscript.exe') -ArgumentList "`"$vbs`"" | Out-Null
+          Start-Sleep -Seconds 5
+          Write-Host ("window back: {0} shell process(es)" -f @(Get-Process -Name 'continuum-ui' -ErrorAction SilentlyContinue).Count)
+
       - name: CHECK - a key saved on the installed build reaches the store and reads back
         run: |
           $ErrorActionPreference = 'Stop'

@@ -6501,17 +6501,21 @@ impl App {
             // tick stays on with nothing moving.
             || fps_log_forced()
         {
-            Subscription::batch(vec![
+            let mut subs = vec![
                 keys,
                 iced::time::every(std::time::Duration::from_millis(16)).map(Msg::Tick),
                 wins,
-                iced::window::frames().map(Msg::Frame),
-            ])
+            ];
+            // The frame callback is not free: subscribed, it wakes the event loop at the
+            // refresh rate whether or not anything is drawn, and an idle window then never
+            // reaches the CPU's own idle state. It is what a measurement needs and a person
+            // does not, so it is here only when CONTINUUM_FPS_LOG asked for it.
+            if fps_log_forced() {
+                subs.push(iced::window::frames().map(Msg::Frame));
+            }
+            Subscription::batch(subs)
         } else {
-            // The driver's frame callback costs nothing while nothing is drawn, so it is
-            // subscribed whether or not the tick is: it is the only thing that can say a
-            // window is idle rather than stalled.
-            Subscription::batch(vec![wins, iced::window::frames().map(Msg::Frame)])
+            wins
         }
     }
 
