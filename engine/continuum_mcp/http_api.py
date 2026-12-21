@@ -2759,6 +2759,21 @@ class ApiServer:
                             # loopback call to "openai" wrote a state for openai.
                             if (model.get("provider") != LOCAL_PROVIDER_ID
                                     and not model.get("keyless")):
+                                # A turn that answered through a tool, or through a streamed
+                                # finish that carried no status, left `status` at None - and a
+                                # None recorded against a working key reads as `unreachable`, so
+                                # a successful turn downgraded the key it just used. An answer
+                                # that came back with words is a 200; a failure carries its own
+                                # status and is left exactly as it is.
+                                if outcome.get("status") is None and str(text or "").strip():
+                                    outcome["status"] = 200
+                                    # The tool loop reports text and calls, not the provider's
+                                    # choice count, so a turn that answered through a tool had
+                                    # choices 0 and read as unanswered for the same reason. One
+                                    # completion came back, and it said something: that is one
+                                    # choice, and it is the only number this path can honestly
+                                    # report.
+                                    outcome["choices"] = max(int(outcome.get("choices") or 0), 1)
                                 answered = answered_call(outcome)
                                 # The response's own status is recorded whether or not it answered,
                                 # so the key state and the run log cannot disagree in one request.

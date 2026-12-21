@@ -102,45 +102,6 @@ if (-not $stampTrusted) {
 }
 Write-Host "Continuum $appVersion"
 
-# The update check runs before the engine and the shell start, and it DOWNLOADS ONLY. Installing
-# closes whatever the person had open, so it is their press, made in the app, not something a
-# launcher does on its way past. update.ps1 runs from a copy in the temp folder because this
-# folder must hold no open file when a setup eventually does write to it.
-# CONTINUUM_NO_UPDATE=1 skips this (a machine kept on one build on purpose).
-$updater = Join-Path $app 'update.ps1'
-if ((Test-Path $updater) -and ($env:CONTINUUM_NO_UPDATE -ne '1')) {
-  $tmpUpdater = Join-Path $env:TEMP ("continuum-update-{0}.ps1" -f ([guid]::NewGuid().ToString('N')))
-  $psExe = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
-  try {
-    Copy-Item $updater $tmpUpdater -Force
-    # No console for the check either: it runs hidden, it is not interactive, and what it
-    # says goes to a log file beside the update log rather than to a window.
-    $checkLog = Join-Path $data 'update-check.log'
-    $check = Start-Process -FilePath $psExe -WindowStyle Hidden -Wait -PassThru `
-      -RedirectStandardOutput $checkLog -RedirectStandardError "$checkLog.err" -ArgumentList @(
-      '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "`"$tmpUpdater`"", '-AppDir', "`"$app`"", '-Check', '-Timeout', '20')
-    if ($check.ExitCode -eq 10) {
-      # A newer version is published. It is downloaded and verified here, and it is NOT
-      # installed: installing closes whatever the person had open, so it is their decision and
-      # the app asks them for it. The launcher never runs -Apply, on any path.
-      Write-Host 'A newer version is published. Downloading it now; it installs when you say so.' -ForegroundColor Cyan
-      $downloadLog = Join-Path $data 'update-download.log'
-      $download = Start-Process -FilePath $psExe -WindowStyle Hidden -Wait -PassThru `
-        -RedirectStandardOutput $downloadLog -RedirectStandardError "$downloadLog.err" -ArgumentList @(
-        '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "`"$tmpUpdater`"", '-AppDir', "`"$app`"", '-Download', '-Force', '-Timeout', '900')
-      if ($download.ExitCode -ne 10 -and $download.ExitCode -ne 0) {
-        Write-Host 'The update could not be downloaded. Opening the version already installed.' -ForegroundColor DarkYellow
-      }
-    } elseif ($check.ExitCode -ne 0) {
-      Write-Host 'The update check did not answer. Opening the version already installed.' -ForegroundColor DarkYellow
-    }
-  } catch {
-    Write-Host "The update check did not run: $($_.Exception.Message)" -ForegroundColor DarkYellow
-  } finally {
-    Remove-Item $tmpUpdater -Force -ErrorAction SilentlyContinue
-  }
-}
-
 # The launcher runs hidden: Continuum.vbs starts it that way, and a console nobody asked for
 # must not appear. That left a slow first start as silence, and silence for a minute is
 # indistinguishable from a crash. One small borderless window says what is happening and how
@@ -342,6 +303,64 @@ Remove-Item $engineOut, $engineErr -Force -ErrorAction SilentlyContinue
 # is unavailable" with no reason.
 StartSplash
 UpdateSplash ("Starting Continuum..." + [Environment]::NewLine + 'checking the Python runtime')
+# The update check runs before the engine and the shell start. It used to download only, on the
+# rule that installing closes whatever the person had open - and at this point in the start
+# nothing is open at all, so that rule never applied here. What it produced was a machine told
+# an update existed, that downloaded it and stayed on the old build until someone pressed a
+# button: the gate step "the stock previous release upgrades itself to this build" was red for
+# exactly that. A newer version that passes update.ps1's own signature and sha256 check is
+# installed here, at launch, with the window saying so. The person's own check in Settings still
+# exists and still asks them; this is the launcher's own turn, before anything of theirs is open.
+# CONTINUUM_NO_UPDATE=1 skips this (a machine kept on one build on purpose).
+$updater = Join-Path $app 'update.ps1'
+if ((Test-Path $updater) -and ($env:CONTINUUM_NO_UPDATE -ne '1')) {
+  $tmpUpdater = Join-Path $env:TEMP ("continuum-update-{0}.ps1" -f ([guid]::NewGuid().ToString('N')))
+  $psExe = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+  try {
+    Copy-Item $updater $tmpUpdater -Force
+    $checkLog = Join-Path $data 'update-check.log'
+    $check = Start-Process -FilePath $psExe -WindowStyle Hidden -Wait -PassThru `
+      -RedirectStandardOutput $checkLog -RedirectStandardError "$checkLog.err" -ArgumentList @(
+      '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "`"$tmpUpdater`"", '-AppDir', "`"$app`"", '-Check', '-Timeout', '20')
+    if ($check.ExitCode -eq 10) {
+      Write-Host 'A newer version is published. Downloading it now.' -ForegroundColor Cyan
+      UpdateSplash ("Starting Continuum..." + [Environment]::NewLine + 'downloading the newer version')
+      $downloadLog = Join-Path $data 'update-download.log'
+      $download = Start-Process -FilePath $psExe -WindowStyle Hidden -Wait -PassThru `
+        -RedirectStandardOutput $downloadLog -RedirectStandardError "$downloadLog.err" -ArgumentList @(
+        '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "`"$tmpUpdater`"", '-AppDir', "`"$app`"", '-Download', '-Force', '-Timeout', '900')
+      if ($download.ExitCode -eq 10 -or $download.ExitCode -eq 0) {
+        # -Apply verifies the signature and the sha256 again before it installs anything: the
+        # bytes installed are the bytes the feed's own signed manifest names, and a file that
+        # changed on disk is refused there rather than trusted here.
+        Write-Host 'Installing the update that was downloaded and verified.' -ForegroundColor Cyan
+        UpdateSplash ("Starting Continuum..." + [Environment]::NewLine + 'installing the newer version')
+        $applyLog = Join-Path $data 'update-apply.log'
+        $apply = Start-Process -FilePath $psExe -WindowStyle Hidden -Wait -PassThru `
+          -RedirectStandardOutput $applyLog -RedirectStandardError "$applyLog.err" -ArgumentList @(
+          '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "`"$tmpUpdater`"", '-AppDir', "`"$app`"", '-Apply', '-Force', '-Timeout', '900')
+        if ($apply.ExitCode -eq 0 -or $apply.ExitCode -eq 10) {
+          # The installer replaced this folder and starts the new build itself. This process
+          # belongs to the old one, and carrying on would start the old shell over new files.
+          Write-Host 'The newer version is installed. The new build starts on its own.' -ForegroundColor Cyan
+          UpdateSplash ("Starting Continuum..." + [Environment]::NewLine + 'the newer version is installed')
+          CloseSplash
+          exit 0
+        }
+        Write-Host "The update did not install (exit $($apply.ExitCode)). Opening the version already installed." -ForegroundColor DarkYellow
+      } else {
+        Write-Host 'The update could not be downloaded. Opening the version already installed.' -ForegroundColor DarkYellow
+      }
+    } elseif ($check.ExitCode -ne 0) {
+      Write-Host 'The update check did not answer. Opening the version already installed.' -ForegroundColor DarkYellow
+    }
+  } catch {
+    Write-Host "The update check did not run: $($_.Exception.Message)" -ForegroundColor DarkYellow
+  } finally {
+    Remove-Item $tmpUpdater -Force -ErrorAction SilentlyContinue
+  }
+}
+
 Write-Host 'Checking the Python runtime...'
 Write-Host "  interpreter: $python"
 & $python -c "import sys; print('  sys.path:'); [print('    ' + p) for p in sys.path]" 2>&1 | ForEach-Object { Write-Host $_ }
