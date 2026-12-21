@@ -204,6 +204,29 @@ KNOWN_AREA_MM2 = 12_000_000.0
 SHIFT_MM = (1000.0, 500.0)
 
 
+def _differences(original: dict, returned: dict) -> list:
+    """Every way a drawing that came back is not the drawing that went in.
+
+    One function, so the sample and the negative test are judged by the same rules. The
+    census alone is not fidelity - a drawing moved a metre keeps every one of its numbers -
+    so the bounds and the digest are compared with it, and the area only when both sides
+    have a closed ring, because two zeroes are not an agreement.
+    """
+    out = []
+    for key in ("objects", "types", "layers"):
+        if original[key] != returned[key]:
+            out.append(f"{key}: wrote {original[key]!r}, read back {returned[key]!r}")
+    if original["bounds"] != returned["bounds"]:
+        out.append(f"bounds: wrote {original['bounds']}, read back {returned['bounds']}")
+    if original["digest"] != returned["digest"]:
+        out.append("the geometry digest differs: what came back is not the geometry that was written")
+    if original["closed_shapes"] and returned["closed_shapes"]:
+        if original["closed_area_mm2"] != returned["closed_area_mm2"]:
+            out.append(f"closed area: wrote {original['closed_area_mm2']!r} mm2, "
+                       f"read back {returned['closed_area_mm2']!r} mm2")
+    return out
+
+
 def _known_figure(work: Path, shift=(0.0, 0.0)) -> Path:
     """A closed rectangle whose area is known, and - with a shift - the same one moved.
 
@@ -241,11 +264,69 @@ def _roundtrip(tools: Path, source: Path, work: Path, tag: str) -> tuple:
     return back, dwg, payload
 
 
+def _selftest() -> int:
+    """The cases this step has to get right, built here, with no converter involved.
+
+    The step itself needs LibreDWG and a Windows runner; the decisions it makes do not, and
+    a gate whose failing cases were only ever tried by hand is a gate nobody can re-check.
+    Proved here: a file with nothing drawn is a failure, tables are not entities, an object
+    that names no type is not a zero, and a moved figure is rejected by the very comparison
+    the real run uses.
+    """
+    problems: list = []
+
+    def check(name: str, condition: bool, detail: str = "") -> None:
+        if condition:
+            print(f"selftest ok    : {name}")
+        else:
+            print(f"selftest FAILED: {name}" + (f" - {detail}" if detail else ""))
+            problems.append(name)
+
+    drawn, _classes, _tables, _version, _notes = _dwgread_view({"OBJECTS": []})
+    check("a file with no objects reads as nothing drawn", drawn == 0, f"got {drawn!r}")
+
+    drawn, classes, tables, _version, _notes = _dwgread_view(
+        {"OBJECTS": [{"entity": "LAYER"}] * 3 + [{"entity": "LINE"}] * 2})
+    check("tables are counted apart from the drawn entities",
+          (drawn, classes, tables) == (2, {"line": 2}, {"LAYER": 3}),
+          f"got {drawn!r}, {classes!r}, {tables!r}")
+
+    drawn, _classes, _tables, _version, notes = _dwgread_view({"OBJECTS": [{"type": "LINE"}]})
+    check("an object that names no type is not read as a zero",
+          drawn is None and bool(notes) and "['type']" in notes[0], f"got {drawn!r}, {notes!r}")
+
+    drawn, _classes, _tables, _version, notes = _dwgread_view({})
+    check("a JSON with no OBJECTS list is not read as a zero",
+          drawn is None and bool(notes), f"got {drawn!r}, {notes!r}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        same = _differences(_measure(_known_figure(work)), _measure(_known_figure(work)))
+        check("a figure compared with itself has no differences", same == [], f"got {same!r}")
+        moved = _differences(_measure(_known_figure(work)), _measure(_known_figure(work, SHIFT_MM)))
+        check("a moved figure is rejected by the same comparison the run uses", moved != [],
+              "the comparison saw no difference between a figure and the same figure moved")
+
+    if problems:
+        print(f"selftest FAILED: {len(problems)} case(s): " + "; ".join(problems))
+        return 1
+    print("selftest ok: it fails on nothing drawn, on a moved figure, and on a shape it cannot read")
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--tools", required=True, help="directory holding dxf2dwg.exe and dwgread.exe")
+    parser.add_argument("--tools", default="", help="directory holding dxf2dwg.exe and dwgread.exe")
     parser.add_argument("--work", default="", help="scratch directory (default: a temp one)")
+    parser.add_argument("--selftest", action="store_true",
+                        help="run the cases this checker has to fail on, with no converter involved")
     args = parser.parse_args(argv)
+
+    if args.selftest:
+        return _selftest()
+    if not args.tools:
+        print("FAIL: --tools is needed for the round trip itself", file=sys.stderr)
+        return EXIT_TOOL
 
     tools = Path(args.tools)
     for name in ("dxf2dwg.exe", "dwgread.exe", "dwg2dxf.exe"):
@@ -294,23 +375,8 @@ def main(argv=None) -> int:
         differences.append(f"the sample's own area is {original['closed_area_mm2']} mm2 in "
                            f"{original['closed_shapes']} closed ring(s); this step pins "
                            f"{SAMPLE_AREA_MM2} mm2 in {SAMPLE_CLOSED_RINGS}, so the sample changed")
-    # The census. On its own it is not fidelity: a drawing moved a metre keeps every one
-    # of these numbers, which is why the geometry below is compared as well.
-    for key in ("objects", "types", "layers"):
-        if original[key] != returned[key]:
-            differences.append(f"{key}: wrote {original[key]!r}, read back {returned[key]!r}")
-    if original["bounds"] != returned["bounds"]:
-        differences.append(f"bounds: wrote {original['bounds']}, read back {returned['bounds']}")
-    if original["digest"] != returned["digest"]:
-        differences.append("the geometry digest differs: what came back is not the geometry "
-                           "that was written")
-    # Area only from closed rings, and only compared when both sides have one. Two zeroes
-    # are not an agreement, and saying they are is how a step goes green measuring nothing.
-    if original["closed_shapes"] and returned["closed_shapes"]:
-        if original["closed_area_mm2"] != returned["closed_area_mm2"]:
-            differences.append(f"closed area: wrote {original['closed_area_mm2']!r} mm2, "
-                               f"read back {returned['closed_area_mm2']!r} mm2")
-    else:
+    differences += _differences(original, returned)
+    if not (original["closed_shapes"] and returned["closed_shapes"]):
         print("area       : the sample has no closed ring, so no area was measured on it - "
               "the known figure below is the case that carries the area")
     # dwgread is the independent reader, and its silence is a finding, not a pass.
@@ -330,34 +396,41 @@ def main(argv=None) -> int:
     # A figure whose area is known exactly, through the same converter. The product's own
     # sample has no closed ring, so without this the area is never a number.
     known = _known_figure(work)
+    known_source = _measure(known)
     known_back, known_dwg, _known_payload = _roundtrip(tools, known, work, "known")
     measured_known = _measure(known_back)
     print(f"known figure: written 4000 x 3000 mm = {KNOWN_AREA_MM2} mm2, came back "
           f"{measured_known['closed_area_mm2']} mm2 in {measured_known['closed_shapes']} "
           f"closed ring(s), {measured_known['objects']} object(s), bounds {measured_known['bounds']}")
-    if measured_known["closed_shapes"] != 1:
-        differences.append(f"the known figure came back with {measured_known['closed_shapes']} "
-                           "closed ring(s), and one was written")
-    if abs(measured_known["closed_area_mm2"] - KNOWN_AREA_MM2) > 0.5:
-        differences.append(f"the known figure's area came back {measured_known['closed_area_mm2']} mm2, "
-                           f"and it was written as {KNOWN_AREA_MM2} mm2")
+    if known_source["closed_shapes"] != 1 or abs(known_source["closed_area_mm2"] - KNOWN_AREA_MM2) > 0.5:
+        differences.append(f"the known figure as written is {known_source['closed_area_mm2']} mm2 "
+                           f"in {known_source['closed_shapes']} closed ring(s), and it is supposed "
+                           f"to be {KNOWN_AREA_MM2} mm2 in one")
+    differences += _differences(known_source, measured_known)
 
-    # The negative test: the same figure moved. Same object count, same area, same types.
-    # If the fingerprint cannot tell it from the original, the fingerprint measures nothing.
-    moved = _measure(_known_figure(work, SHIFT_MM))
-    same_digest = moved["digest"] == _measure(known)["digest"]
-    same_bounds = moved["bounds"] == _measure(known)["bounds"]
-    print(f"negative test: the same figure moved by {SHIFT_MM[0]}/{SHIFT_MM[1]} mm - "
-          f"digest {'SAME (the fingerprint cannot see it)' if same_digest else 'differs'}, "
-          f"bounds {'SAME' if same_bounds else 'differ'}, "
-          f"area {moved['closed_area_mm2']} mm2")
-    if same_digest:
+    # The negative test: the same figure moved, through the same converter, and then put to
+    # the same comparison. It must be rejected - by the comparison, not by eye. Same object
+    # count, same types, same area: if this comes back as the original, the fingerprint is
+    # not measuring where the drawing is.
+    moved = _known_figure(work, SHIFT_MM)
+    moved_source = _measure(moved)
+    moved_back, moved_dwg, _moved_payload = _roundtrip(tools, moved, work, "moved")
+    moved_returned = _measure(moved_back)
+    caught = _differences(known_source, moved_returned)
+    print(f"negative test: the same figure moved by {SHIFT_MM[0]}/{SHIFT_MM[1]} mm went through "
+          f"the same converter and came back as {moved_returned['objects']} object(s), "
+          f"{moved_returned['closed_area_mm2']} mm2, bounds {moved_returned['bounds']}, "
+          f"digest {moved_returned['digest'][:16]}")
+    print(f"negative test: the comparison against the original "
+          f"{'REJECTED it: ' + '; '.join(caught) if caught else 'DID NOT reject it'}")
+    if not caught:
         differences.append("a copy of the known figure moved by "
-                           f"{SHIFT_MM[0]}/{SHIFT_MM[1]} mm has the same geometry digest, so the "
-                           "fingerprint cannot see a moved drawing")
-    if same_bounds:
-        differences.append("a copy of the known figure moved by "
-                           f"{SHIFT_MM[0]}/{SHIFT_MM[1]} mm has the same bounds")
+                           f"{SHIFT_MM[0]}/{SHIFT_MM[1]} mm went through the same converter and the "
+                           "comparison did not reject it: the fingerprint cannot see a moved drawing")
+    if moved_source["closed_area_mm2"] != moved_returned["closed_area_mm2"]:
+        differences.append(f"the moved figure's own area changed through the converter: "
+                           f"{moved_source['closed_area_mm2']} mm2 written, "
+                           f"{moved_returned['closed_area_mm2']} mm2 back")
 
     if differences:
         print("\nFAIL: the DWG is not the drawing that was written:", file=sys.stderr)

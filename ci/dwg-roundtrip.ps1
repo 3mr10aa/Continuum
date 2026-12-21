@@ -18,6 +18,11 @@ $engine = Join-Path $root "engine"
 # on a developer machine, the one on PATH.
 $py = if ($env:CONTINUUM_PY) { $env:CONTINUUM_PY } else { "python" }
 
+# The checker's own failing cases first, before anything is downloaded: a checker that
+# cannot fail has said nothing about the converter it is about to approve.
+& $py (Join-Path $PSScriptRoot "dwg_roundtrip.py") --selftest
+if ($LASTEXITCODE -ne 0) { throw "the round-trip checker cannot fail: its own selftest did not pass" }
+
 # The pin is read from the engine's own manifest, never typed here: one place, and a
 # workflow that cannot drift from the code it tests.
 $pinJson = & $py -c "import json,sys; sys.path.insert(0,r'$engine'); from continuum_mcp.local_runtime import libredwg as l; print(json.dumps({'version': l.LIBREDWG_VERSION, 'release': l.LIBREDWG_RELEASE, 'asset': l.LIBREDWG_ASSETS['windows-x86_64']}))"
