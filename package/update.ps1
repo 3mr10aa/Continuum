@@ -513,6 +513,13 @@ function Test-InstallManifest([string]$Root) {
     if ($line.Length -lt 67) { continue }
     $want = $line.Substring(0, 64).ToLower()
     $rel = $line.Substring(66)
+    # Python writes the .pyc files under __pycache__ itself, from the .py beside them, and it
+    # rewrites them when the timestamps in their header stop matching the source. A manifest
+    # written by a build that still listed them would therefore refuse a whole install the
+    # moment the app had run once - which is what run 50779665270 saw, four files "(differs)".
+    # Derived bytecode is not something the setup installed, so it is not something to hold
+    # the folder to.
+    if ($rel -match '(^|\\)__pycache__(\\|$)' -or $rel -like '*.pyc') { continue }
     $full = Join-Path $Root $rel
     # -LiteralPath, not -Path: a payload file really is named '[Content_Types].xml' (python-docx
     # ships one), and PowerShell reads the brackets in a plain -Path as a wildcard, finds nothing,

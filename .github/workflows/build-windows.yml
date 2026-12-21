@@ -3046,9 +3046,16 @@ jobs:
         # This is the list the setup checks: the same folder it packs, hashed file by file, with
         # the paths exactly as they land in {app}.
         #
-        # install-complete.txt is the one file left out: it is no longer installed from the
+        # Two kinds of file are left out. install-complete.txt is no longer installed from the
         # payload at all - the setup writes it itself, after this list says the folder is whole -
-        # so listing it here would make every correct install fail its own check.
+        # so listing it here would make every correct install fail its own check. Python's own
+        # bytecode cache is the other: the .pyc files under __pycache__ are written by the
+        # interpreter from the .py beside them, and it rewrites them when the timestamps in their
+        # header stop matching the source, so they are not the same bytes after the app has run
+        # once as they were when the setup wrote them. Run 50779665270 showed exactly that: an
+        # install that was whole refused its own check over four
+        # continuum_mcp\local_runtime\__pycache__ files, each "(differs)", because the engine had
+        # started between the install and the check.
         run: |
           $ErrorActionPreference = 'Stop'
           $root = (Resolve-Path 'package').Path
@@ -3057,6 +3064,7 @@ jobs:
           foreach ($f in @(Get-ChildItem $root -Recurse -File -Force | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })) {
             $rel = $f.FullName.Substring($root.Length + 1)
             if ($rel -eq 'install-complete.txt') { continue }
+            if ($rel -match '(^|\\)__pycache__(\\|$)' -or $rel -like '*.pyc') { continue }
             # Read through the file's own stream, and name a file that cannot be read: the first
             # cut called Get-FileHash straight and one null answer stopped the whole build with
             # "You cannot call a method on a null-valued expression" and no file named.
@@ -4248,6 +4256,27 @@ jobs:
           }
           $again = Run-FolderCheck 'the file put back'
           if ($again -ne 0) { throw "the folder check did not pass again after the file was put back (exit $again, expected 0)" }
+          # A manifest that lists a bytecode cache must not refuse the folder once the
+          # interpreter has rewritten it: every build up to this one wrote those lines, and the
+          # app rewrites those files the first time it runs. One such line is added to the
+          # installed manifest, the file it names is changed, and the check must still answer 0.
+          $pyc = @(Get-ChildItem -LiteralPath $dir -Recurse -Filter '*.pyc' -File -ErrorAction SilentlyContinue | Select-Object -First 1)
+          if ($pyc.Count -eq 1) {
+            $relPyc = $pyc[0].FullName.Substring($dir.Length + 1)
+            $keptManifest = [System.IO.File]::ReadAllText($manifest)
+            $keptPyc = [System.IO.File]::ReadAllBytes($pyc[0].FullName)
+            try {
+              [System.IO.File]::AppendAllText($manifest, ("{0}  {1}`r`n" -f ('0' * 64), $relPyc))
+              [System.IO.File]::WriteAllBytes($pyc[0].FullName, ($keptPyc + [byte]0))
+              $cache = Run-FolderCheck 'a manifest that lists a rewritten bytecode cache'
+              if ($cache -ne 0) { throw "the folder check refused a whole install over $relPyc (exit $cache, expected 0): that file is Python's to write, not the setup's" }
+            } finally {
+              [System.IO.File]::WriteAllText($manifest, $keptManifest)
+              [System.IO.File]::WriteAllBytes($pyc[0].FullName, $keptPyc)
+            }
+          } else {
+            Write-Host 'no .pyc in the installed folder, so the rewritten-cache case is not exercised here'
+          }
           # And a folder it cannot check at all is not the same answer as a folder that passed:
           # 0 means every file the payload lists is there and matches, so a missing manifest
           # cannot also answer 0. Without this, "I could not look" and "I looked, it is fine"
