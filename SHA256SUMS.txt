@@ -1,3 +1,4 @@
+fbef2161dbcbeeb052fd26ff6d52e38303b1798975fd83b21212d6be52d2e53e  .git
 0b06282080d02d3b2d9ea62f0788b5313c50078f82b321ca76cf3f992f8ef03e  .github/scripts/about_shot.py
 3209b660c421a276d0f5c20cf50691510f4ab1344e8fac43df94e76d1a17f984  .github/scripts/app_prompt_spec.py
 8ac341a54051b61eb98ef5738de26c4e8d5aea237134b438b4bb8233167b2c7c  .github/scripts/arena_shot.py
