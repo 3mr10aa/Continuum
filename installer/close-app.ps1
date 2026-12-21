@@ -39,9 +39,28 @@ $updates = Join-Path $AppDir 'updates'
 
 function Get-AppProcess {
   $found = @()
+  # The process that is waiting for this setup is not the app, however much its command line
+  # looks like one. update.ps1 re-runs itself from a copy in TEMP when it applies, so the outer
+  # run sits there with "-File {app}\update.ps1" on its command line, and the command-line half
+  # of the match below selected it and ended it. The update then applied, the copy printed
+  # "applied and done, exiting 10", and the app was told -1 - so it would have told the person
+  # the update failed. Run 50781586400, step "Prove the update path", is that exact trace.
+  # This is the same shape as the setup ending itself, which the /SL5 exclusion below fixes:
+  # anything this setup is descended from is waiting for it and is never the app.
+  $ancestors = @()
+  $cursor = $PID
+  for ($i = 0; $i -lt 12; $i++) {
+    $me = Get-CimInstance Win32_Process -Filter "ProcessId=$cursor" -ErrorAction SilentlyContinue
+    if (-not $me) { break }
+    $parent = [int]$me.ParentProcessId
+    if ($parent -le 0) { break }
+    $ancestors += $parent
+    $cursor = $parent
+  }
   foreach ($proc in @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)) {
     if ($null -eq $proc) { continue }
     if ($proc.ProcessId -eq $PID) { continue }
+    if ($ancestors -contains [int]$proc.ProcessId) { continue }
     $exe = [string]$proc.ExecutablePath
     $cmd = [string]$proc.CommandLine
     if ($exe -and $exe.StartsWith($updates, 'OrdinalIgnoreCase')) { continue }
