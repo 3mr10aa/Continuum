@@ -295,7 +295,7 @@ jobs:
       - name: Both scripts parse
         run: |
           $ErrorActionPreference = 'Stop'
-          foreach ($f in @('package/update.ps1','package/launcher.ps1','installer/close-app.ps1','.github/scripts/folder-check-proof.ps1','.github/scripts/update-path-proof.ps1','.github/scripts/handback-outer.ps1','.github/scripts/handback-child.ps1')) {
+          foreach ($f in @('package/update.ps1','package/launcher.ps1','installer/close-app.ps1','.github/scripts/folder-check-proof.ps1','.github/scripts/update-path-proof.ps1','.github/scripts/handback-outer.ps1','.github/scripts/handback-child.ps1','.github/scripts/feed-destination-test.ps1')) {
             $errors = $null
             [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f).Path, [ref]$null, [ref]$errors) | Out-Null
             if ($errors.Count -gt 0) {
@@ -309,7 +309,7 @@ jobs:
           # a file with no byte-order mark as ANSI, so any non-ASCII text in it breaks the
           # parse, and that is a broken update on a machine with no developer tools.
           $probe = @'
-          foreach ($f in @('package/update.ps1','package/launcher.ps1','installer/close-app.ps1','.github/scripts/folder-check-proof.ps1','.github/scripts/update-path-proof.ps1','.github/scripts/handback-outer.ps1','.github/scripts/handback-child.ps1')) {
+          foreach ($f in @('package/update.ps1','package/launcher.ps1','installer/close-app.ps1','.github/scripts/folder-check-proof.ps1','.github/scripts/update-path-proof.ps1','.github/scripts/handback-outer.ps1','.github/scripts/handback-child.ps1','.github/scripts/feed-destination-test.ps1')) {
             $errors = $null
             [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f).Path, [ref]$null, [ref]$errors) | Out-Null
             if ($errors.Count -gt 0) {
@@ -421,6 +421,14 @@ jobs:
           # this step's failure, so the step states its own result.
           exit 0
           "signature: the key signs, the shipped verifier accepts it, and a one-byte change is refused" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: The local-manifest option does not widen where a feed may point
+        # A gate call signs nothing and publishes nothing, so there is no key to read.
+        if: ${{ !inputs.gate_drawing }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          pwsh -NoProfile -File .github/scripts/feed-destination-test.ps1
+          if ($LASTEXITCODE -ne 0) { throw "the feed-destination test failed (exit $LASTEXITCODE)" }
 
       - name: Remove the key from the machine
         if: always()
