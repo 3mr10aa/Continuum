@@ -88,18 +88,32 @@ if ($Apply -and -not $env:CONTINUUM_UPDATER_COPY) {
     }
   }
   $innerCode = 2
+  $resultFile = Join-Path $env:TEMP ("continuum-update-{0}.result" -f ([guid]::NewGuid().ToString('N')))
   try {
     Copy-Item $PSCommandPath $tmpSelf -Force
     $env:CONTINUUM_UPDATER_COPY = '1'
+    $env:CONTINUUM_UPDATER_RESULT = $resultFile
     $inner = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
     & $inner -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $tmpSelf @argv
     $innerCode = $LASTEXITCODE
+    # The child says what it did in a file as well as in its exit code: the code has been seen
+    # arriving as -1 for a run that applied the update, and the app reads this code to decide
+    # whether to tell the person it failed. A file survives that; a hand-back does not.
+    if (Test-Path -LiteralPath $resultFile) {
+      try {
+        $reported = [int]((Get-Content -LiteralPath $resultFile -Raw).Trim())
+        if ($reported -ne $innerCode) { Write-Host "update: the run said $reported and the process returned $innerCode, so $reported is used" }
+        $innerCode = $reported
+      } catch { }
+    }
   } catch {
     Write-Host "update: error $($_.Exception.Message)"
     Write-Utf8 'التحديث ما اتمش، والنسخة اللي عندك شغالة زي ما هي.'
   } finally {
     Remove-Item Env:CONTINUUM_UPDATER_COPY -ErrorAction SilentlyContinue
+    Remove-Item Env:CONTINUUM_UPDATER_RESULT -ErrorAction SilentlyContinue
     Remove-Item $tmpSelf -Force -ErrorAction SilentlyContinue
+    Remove-Item $resultFile -Force -ErrorAction SilentlyContinue
   }
   exit $innerCode
 }
@@ -777,6 +791,16 @@ try {
   # began; nothing to start here.
   if ($wasOpen.Count -gt 0) {
     Write-Note 'update: the app was open, so the setup opens it again on the new version'
+  }
+  # The last line before the code. A run that prints this and is then reported as -1 says the
+  # work landed and the exit code did not reach the caller, which is a different fault from an
+  # update that did not apply - and the two used to look identical from the outside.
+  Write-Note 'update: applied and done, exiting 10'
+  # The code the caller will read, written down before the process ends. The outer run hands its
+  # child's exit code back to the caller, and on this machine that hand-back has been seen
+  # arriving as -1 for a run that applied everything; a file cannot be lost that way.
+  if ($env:CONTINUUM_UPDATER_RESULT) {
+    try { Set-Content -LiteralPath $env:CONTINUUM_UPDATER_RESULT -Value '10' -Encoding ascii } catch { }
   }
   exit 10
 }

@@ -4720,7 +4720,19 @@ jobs:
           $out2 = & powershell @applyArgs 2>&1
           $code2 = $LASTEXITCODE
           $out2 | ForEach-Object { Write-Host $_ }
-          if ($code2 -ne 10) { throw "the update did not apply (exit $code2, expected 10)" }
+          # What the folder says after the apply, printed before the code is judged: an update
+          # that landed and a code that did not come back are two different faults, and the
+          # number alone cannot tell them apart.
+          $appliedVersion = (Get-Content (Join-Path $dir 'version.txt') -Raw).Trim()
+          $appliedStamp = ''
+          if (Test-Path (Join-Path $dir 'install-complete.txt')) { $appliedStamp = (Get-Content (Join-Path $dir 'install-complete.txt') -Raw).Trim() }
+          Write-Host "after apply: exit $code2, version.txt says $appliedVersion, install-complete.txt says $appliedStamp"
+          if ($code2 -ne 10) {
+            if ($appliedVersion -eq $env:CONTINUUM_VERSION -and $appliedStamp -eq $env:CONTINUUM_VERSION) {
+              throw "the update applied ($appliedVersion is on disk) and the updater still returned $code2 instead of 10, so the app would tell the person it failed"
+            }
+            throw "the update did not apply (exit $code2, expected 10)"
+          }
           # The old shell has to be gone: the update closed it before the setup wrote the new
           # files, and if it were still running those files could not have been replaced.
           $null = $oldShell.WaitForExit(60000)
