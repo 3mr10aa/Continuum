@@ -8046,6 +8046,36 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
                         }
                         c.note.clear();
                         c.note_detail.clear();
+                        // A site a kilometre wide whose walls are centimetres long draws as a
+                        // speck, and that is the drawing's own scale, not a fault in the fit.
+                        // Saying it is better than leaving the person to wonder why the page
+                        // looks empty: the number on the line is the drawing's, read here.
+                        {
+                            let mut lo = [f32::INFINITY; 2];
+                            let mut hi = [f32::NEG_INFINITY; 2];
+                            let mut lens: Vec<f32> = Vec::new();
+                            for s in &c.plan {
+                                for p in &s.points {
+                                    lo[0] = lo[0].min(p[0]); hi[0] = hi[0].max(p[0]);
+                                    lo[1] = lo[1].min(p[1]); hi[1] = hi[1].max(p[1]);
+                                }
+                                if matches!(s.kind, core::geom::PlanKind::Wall) && s.points.len() >= 2 {
+                                    let a = s.points[0];
+                                    let b = s.points[1];
+                                    lens.push(((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt());
+                                }
+                            }
+                            lens.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                            let span = (hi[0] - lo[0]).max(hi[1] - lo[1]);
+                            let median = lens.get(lens.len() / 2).copied().unwrap_or(0.0);
+                            if span.is_finite() && median > 0.0 && span > median * 200.0 {
+                                c.note = trf(
+                                    format!("الرسمة دي واسعة جدًا بالنسبة لتفاصيلها: عرضها {} م ومتوسط طول حيطانها {} سم — التفاصيل مش هتبان على التكبير ده، كبّر على الجزء اللي عايزه.",
+                                            (span / 1000.0).round(), (median / 10.0).round()),
+                                    format!("this drawing is far wider than its detail: {} m across, walls averaging {} cm, so the detail cannot show at this zoom. Zoom into the part you want.",
+                                            (span / 1000.0).round(), (median / 10.0).round())).to_string();
+                            }
+                        }
                         if let Some(file) = core::journal_path() {
                             c.journal_note_to(&file);
                         }

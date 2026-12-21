@@ -105,18 +105,77 @@ def recognize(entities: list[dict], height=3000.0, t_min=50.0, t_max=600.0,
     return model
 
 
+LINEWORK = ("LINE", "LWPOLYLINE", "POLYLINE", "line", "poly")
+
+
+def _longest_edge(pts):
+    """The longest straight edge of a piece of linework: a door's leaf, a window's pane."""
+    best, longest = None, 0.0
+    ring = list(pts) + [pts[0]]
+    for a, b in zip(ring, ring[1:]):
+        d = _len(_sub(b, a))
+        if d > longest:
+            best, longest = (a, b), d
+    return best, longest
+
+
 def _recognize_openings(entities, model):
+    # A drawing that carries door blocks is read from its blocks; the linework on the same
+    # layer is the block's own geometry exploded, and reading both would cut the same door
+    # twice. The linework is the fallback for drawings whose families were exploded.
+    _has_insert = set()
     for e in entities:
         if e["type"] != "INSERT":
             continue
+        n = e.get("name", "")
+        if DOOR_BLK.search(n):
+            _has_insert.add("door")
+        elif WIN_BLK.search(n):
+            _has_insert.add("window")
+    for e in entities:
+        # A door is a hole in a wall whether it arrived as a block or as the linework the
+        # block explodes into. Requiring INSERT meant a drawing whose doors are drawn (81
+        # door polylines in one of Amr's, 64 windows) came back with no openings at all, so
+        # no wall was ever cut and the model said the building had no doors.
         name = e.get("name", "")
-        kind = "door" if DOOR_BLK.search(name) else "window" if WIN_BLK.search(name) else None
+        layer = str(e.get("layer") or "")
+        if e["type"] == "INSERT":
+            kind = "door" if DOOR_BLK.search(name) else "window" if WIN_BLK.search(name) else None
+        elif e["type"] in LINEWORK:
+            kind = "door" if DOOR_BLK.search(layer) else "window" if WIN_BLK.search(layer) else None
+            if kind in _has_insert:
+                continue
+        else:
+            continue
         if not kind:
             continue
         _p = e.get("points") or e.get("pts") or []
         if not _p:
             continue
-        pt = _p[0]
+        if e["type"] in LINEWORK:
+            edge, width = _longest_edge(_p)
+            if edge is None or width <= 0:
+                continue
+            xs = [p[0] for p in _p]
+            ys = [p[1] for p in _p]
+            pt = ((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2)
+            e = dict(e)
+            e["width"] = width
+            name = f"{layer} linework"
+            # One door is drawn as several pieces: the leaf, its swing arc, the frame. They
+            # sit on top of each other, so pieces within a door's width of one another are
+            # one opening - the widest of them is the leaf, and that is the width that counts.
+            _seen = model.setdefault("_open_linework", [])
+            _dup = None
+            for _k, _c in _seen:
+                if _k == kind and _len(_sub(_c, pt)) <= max(300.0, width):
+                    _dup = (_k, _c)
+                    break
+            if _dup is not None:
+                continue
+            _seen.append((kind, pt))
+        else:
+            pt = _p[0]
         host, off, dmin = None, 0.0, float("inf")
         for w in model["walls"]:
             d = _sub(w["end"], w["start"]); L = _len(d); u = (d[0] / L, d[1] / L)

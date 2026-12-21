@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-21T19:05Z",
+ "generated_at": "2026-12-21T19:18Z",
  "root": "continuum",
  "excludes": [
   "SHA256SUMS.json",
@@ -11,7 +11,7 @@
   "native/revit-appbundle/Contents/*.dll"
  ],
  "file_count": 1294,
- "total_bytes": 25653662,
+ "total_bytes": 25661859,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -901,8 +901,8 @@
   },
   {
    "path": "engine/continuum_mcp/http_api.py",
-   "bytes": 187518,
-   "sha256": "fbc0d7fc0502d467a3e5308913bdfee5ed95725e9d3811f2eb03c4c6ff5d138c"
+   "bytes": 189531,
+   "sha256": "d3794b4ed748fce6cce5485cbed68e17a67b5411dbc6ca26815b43c761962ca5"
   },
   {
    "path": "engine/continuum_mcp/images.py",
@@ -1286,8 +1286,8 @@
   },
   {
    "path": "engine/continuum_mcp/programs/autodesk/tools/model.py",
-   "bytes": 13903,
-   "sha256": "6addad418c175098cb67d23af1ff0d7f795074dbc977386cf1be3826d606e036"
+   "bytes": 16467,
+   "sha256": "861c20fafc65859033b343ba6b002bd3059a94f7fddc018bc9cb1b0024aa9f59"
   },
   {
    "path": "engine/continuum_mcp/programs/autodesk/tools/pipelines.py",
@@ -2066,8 +2066,8 @@
   },
   {
    "path": "engine/tests/test_http_api.py",
-   "bytes": 13690,
-   "sha256": "dedd23378fb6ef8f3b9d50f1bd2020c1b23be41e3103652226f7c37ef2eb6c1c"
+   "bytes": 14870,
+   "sha256": "aedb49418a05832d37734a5aa8ac690d779af7ee63270a758a31554057126073"
   },
   {
    "path": "engine/tests/test_http_contract_v2.py",
@@ -6241,8 +6241,8 @@
   },
   {
    "path": "shell-slint/src/main.rs",
-   "bytes": 878206,
-   "sha256": "a7fc12e2d143788094aa913bf9917c18792df6774be4d01814f6937170de146e"
+   "bytes": 880646,
+   "sha256": "180f4667466fcab065bed3ef66de66c3bca16cc6f5afb2e5cfa776edd1067565"
   },
   {
    "path": "shell-slint/src/md.rs",
