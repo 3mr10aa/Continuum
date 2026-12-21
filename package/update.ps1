@@ -108,8 +108,12 @@ if ($Apply -and -not $env:CONTINUUM_UPDATER_COPY) {
     & $inner -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $tmpSelf @argv
     $innerCode = $LASTEXITCODE
     # The child says what it did in a file as well as in its exit code: the code has been seen
-    # arriving as -1 for a run that applied the update, and the app reads this code to decide
-    # whether to tell the person it failed. A file survives that; a hand-back does not.
+    # arriving as -1 for a run that applied the update, and a file survives that where a
+    # hand-back does not. This code is not what the person is told: the app decides from
+    # update-state.json, which the child writes with ready cleared and applied set, so a lost
+    # code is a wrong number in a log rather than a wrong sentence on screen. The proof reads it
+    # because it is the updater's own answer about its own run, and an answer that is sometimes
+    # -1 is not an answer.
     # Both numbers are said out loud, every time: which of the two was lost is the whole
     # question, and a run that says neither leaves the next reader guessing.
     & $note ("the run returned {0}" -f $innerCode)
