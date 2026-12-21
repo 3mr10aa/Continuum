@@ -105,6 +105,13 @@ def detect(message: str, *, attachment_path: str = "", open_drawing: str = "") -
     text = str(message or "")
     lowered = text.lower()
     path = _path_in(text) or str(attachment_path or "")
+    # A picture is a picture even with a drawing on the page. «ارسم صورة قطة» carries the same
+    # verb as «ارسم موديل», so an open drawing must not turn it into a build: the picture chain
+    # owns that sentence, and this layer says so before the open drawing becomes a path.
+    from ..images import wants_image
+
+    if wants_image(text, drawing_attached=bool(path)):
+        return None
     # The drawing the Core page has open is the drawing the sentence is about when it names none
     # of its own: «ارسم موديل» on a screen showing a plan is that plan, and asking which one is a
     # question with one answer.

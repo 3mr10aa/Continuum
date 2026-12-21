@@ -143,7 +143,11 @@ def _drop_far_walls(model: dict) -> dict:
             math.hypot(w["end"][0] - mx, w["end"][1] - my),
         )
         (far if near > limit else keep).append(w)
-    if not far or len(far) > len(walls) // 20:
+    # One wall outside the rest is not a stray line: it is a site boundary, a fence, a wall of
+    # a shed. It is kept, whatever it costs the view, because deleting one real wall is worse
+    # than a model that is hard to frame. A handful - two or more, still under 5% of the
+    # drawing - is a legend or a detail parked off to one side, and those are the ones left out.
+    if len(far) < 2 or len(far) > len(walls) // 20:
         return {"count": 0}
     kept = {w.get("id") for w in keep}
     model["walls"] = keep
