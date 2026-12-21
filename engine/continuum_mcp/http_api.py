@@ -2311,6 +2311,9 @@ class ApiServer:
                     from .agent.intent import run as _intent_run
                 except Exception:  # noqa: BLE001 - an intent layer that cannot load is not an outage
                     _intent_confirms = None
+                # What the intent layer read this turn, so the reply can say it did. A read
+                # that happened and left no trace in the stream is a read nothing can prove.
+                _intent_read = None
                 if _intent_confirms is not None:
                     _said = str(body.get("message") or "")
                     _pending = getattr(app, "intent_pending", None) or {}
@@ -2358,6 +2361,13 @@ class ApiServer:
                                                and str(model.get("provider") or ""))
                             if _read_by_engine:
                                 _numbers = str(_outcome.get("said") or "")
+                                # The route, not a claim: the intent layer ran the tool and
+                                # gave its result to the model, which then spoke. The stream
+                                # says which layer read the drawing and what it returned, so
+                                # the answer is provable without trusting the model's prose.
+                                _intent_read = {"route": "intent", "intent": _plan["intent"],
+                                                "tool": _plan.get("tool"),
+                                                "result": _outcome.get("result") or {}}
                                 messages.append({"role": "system", "content": (
                                     "[the engine read the drawing before you answered] " + _numbers +
                                     " The numbers are the reader's own; answer the person from them "
@@ -2826,7 +2836,11 @@ class ApiServer:
                                       "why": model.get("why", ""),
                                       "why_code": model.get("why_code", ""),
                                       "why_args": model.get("why_args") or {},
-                                      "finish_reason": finish_reason})
+                                      "finish_reason": finish_reason,
+                                      # Present only when the intent layer read something this
+                                      # turn: route=intent, the tool it ran, and the tool's own
+                                      # result. Absent on every other turn.
+                                      **(_intent_read or {})})
                         break
                     except ClientGone as exc:
                         # No fallback and no failure: the model did nothing wrong, and

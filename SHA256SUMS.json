@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-21T22:20Z",
+ "generated_at": "2026-12-21T22:39Z",
  "root": "continuum",
  "excludes": [
   "SHA256SUMS.json",
@@ -10,8 +10,8 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "file_count": 1300,
- "total_bytes": 25765420,
+ "file_count": 1301,
+ "total_bytes": 25775608,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -146,8 +146,8 @@
   },
   {
    "path": ".github/scripts/chain_proof.py",
-   "bytes": 23197,
-   "sha256": "f32f902c029af838c11176b66e4788dbf16bcc6207df357e497c17a7bd971747"
+   "bytes": 23823,
+   "sha256": "80fb3ddebddab5c0608b27faecfb5fe679eb0b5e1060783c85d2f16b6886f4e5"
   },
   {
    "path": ".github/scripts/chat_shot.py",
@@ -251,8 +251,8 @@
   },
   {
    "path": ".github/scripts/ticket_proof.py",
-   "bytes": 30086,
-   "sha256": "1391964ab6b69ea5f6f7f478faf4bca7271ed7c5ab6cba3e92cbc7b7b30945b6"
+   "bytes": 31155,
+   "sha256": "deb4f4f596e33dfcfc543aeb0d4761e159a6c20bf6f300a189abfcde9449dfbd"
   },
   {
    "path": ".github/scripts/update-path-proof.ps1",
@@ -276,8 +276,8 @@
   },
   {
    "path": ".github/workflows/build-windows.yml",
-   "bytes": 491518,
-   "sha256": "f22c5deea496155ec0d5719fcc254eaa0571c78efa9abd2aaa1d0fb82b980e93"
+   "bytes": 491493,
+   "sha256": "37e3853862e25a526a9c2f2a957465dccfd9fca52750968996806957233e8b67"
   },
   {
    "path": ".github/workflows/portable-zip.yml",
@@ -906,8 +906,8 @@
   },
   {
    "path": "engine/continuum_mcp/http_api.py",
-   "bytes": 200436,
-   "sha256": "59ef083ab79b25e1bf0b7164fde834dc5dd0e8f9fa75fe71787df1bbe13bd827"
+   "bytes": 201614,
+   "sha256": "7c1c3072cefc268c66527a546e11ec94d285f7e11e4fb814930e18c380aabbfa"
   },
   {
    "path": "engine/continuum_mcp/images.py",
@@ -2138,6 +2138,11 @@
    "path": "engine/tests/test_intent_open_drawing.py",
    "bytes": 2158,
    "sha256": "cf5f8a0fccf18f7eb715161da06749b3be1bd73c935c002e27b21c752fe362a4"
+  },
+  {
+   "path": "engine/tests/test_intent_read_is_reported.py",
+   "bytes": 7340,
+   "sha256": "d7b7404bea0248d688d5c7e02b568c0c70b3ecbb19515607df9751a7c7f2e1f0"
   },
   {
    "path": "engine/tests/test_key_lifecycle.py",

@@ -383,7 +383,19 @@ def run(args):
                                              {"dwg_path": "ticket-proof/plan.dwg",
                                               "template": "ticket-proof/base.rvt",
                                               "output": "ticket-proof/out.rvt"})
-            events = chat(args.session, "build it", args.chat_id, model_base, args.model_name)
+            # The sentence names the drawing and no verb the intent layer owns. "build it" was
+            # answered by that layer with its own question («ارسم موديل من أنهي رسمة؟»), so no
+            # tool ran and the gate below was never reached; a "build ... <path>" sentence is
+            # worse - the intent layer owns it too, runs core_geometry rather than model.build,
+            # and asks first. model.build is only reachable through the model, and the stub
+            # answers every request with that call. The assertion after the turn keeps this
+            # honest: a turn with no write attempt fails instead of reading as a refusal.
+            events = chat(args.session, "الملف ticket-proof/plan.dwg — كمّل عليه",
+                          args.chat_id, model_base, args.model_name)
+            if not tool_calls(events):
+                raise Link("the model was asked for model.build and the turn carried no write "
+                           "attempt at all, so neither gate was reached and nothing was refused. "
+                           f"Events: {sorted({str(e.get('event')) for e in events})}")
             call, whole, text = the_call(events, "model.build")
             code = str(got(whole, "code") or field(text, "code") or "")
             if call.get("ok") is not False or code not in ("NO_PLAN", "NEEDS_APPROVAL", ""):

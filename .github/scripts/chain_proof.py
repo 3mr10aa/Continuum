@@ -300,11 +300,16 @@ def run(session, drawing, model_base, model_name):
         # and says which tool it ran in the `done` event. That is the product working - the
         # choice was taken away from a model that gets it right five times in six - so it counts
         # as the tool having been chosen, and the line says which layer chose it.
+        # The done event names the layer that read: route=intent, the tool it ran, and the
+        # tool's own result. A done that carries the tool but no route is a build from before
+        # the stream said which layer acted, and it is not evidence of the intent path.
         by_intent = [e for e in events
-                     if str(e.get("event")) == "done" and str(e.get("tool") or "") == "dwg.inspect"]
+                     if str(e.get("event")) == "done" and str(e.get("tool") or "") == "dwg.inspect"
+                     and str(e.get("route") or "") == "intent"]
         if by_intent:
             print(f"  tool     ok    dwg.inspect ran from the intent layer "
-                  f"(intent={by_intent[-1].get('intent')!r}), not from the model's own choice")
+                  f"(route={by_intent[-1].get('route')!r}, intent={by_intent[-1].get('intent')!r}), "
+                  f"not from the model's own choice")
             # The engine carries the reader's own result in the same event, so the numbers below
             # come from what the tool returned and not from a sentence about it.
             carried = by_intent[-1].get("result") or {}
@@ -314,9 +319,11 @@ def run(session, drawing, model_base, model_name):
                       "result": inner if isinstance(inner, str) else json.dumps(carried),
                       "by": "intent"}]
         else:
+            done_seen = [e for e in events if str(e.get("event")) == "done"]
             raise Link("tool link: the model chose no tool at all and the intent layer did not "
-                       "run one. Events seen: "
-                       f"{sorted({str(e.get('event')) for e in events})}")
+                       "report a read. Events seen: "
+                       f"{sorted({str(e.get('event')) for e in events})}. The done event carried: "
+                       f"{ {k: done_seen[-1].get(k) for k in ('route', 'intent', 'tool')} if done_seen else 'no done' }")
     named = [c for c in calls if str(c.get("tool") or "") == "dwg.inspect"]
     if not named:
         raise Link(f"tool link: the model called {[c.get('tool') for c in calls]}, not dwg.inspect")

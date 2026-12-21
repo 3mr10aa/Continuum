@@ -3081,16 +3081,11 @@ jobs:
         # This is the list the setup checks: the same folder it packs, hashed file by file, with
         # the paths exactly as they land in {app}.
         #
-        # Two kinds of file are left out. install-complete.txt is no longer installed from the
-        # payload at all - the setup writes it itself, after this list says the folder is whole -
-        # so listing it here would make every correct install fail its own check. Python's own
-        # bytecode cache is the other: the .pyc files under __pycache__ are written by the
-        # interpreter from the .py beside them, and it rewrites them when the timestamps in their
-        # header stop matching the source, so they are not the same bytes after the app has run
-        # once as they were when the setup wrote them. Run 50779665270 showed exactly that: an
-        # install that was whole refused its own check over four
-        # continuum_mcp\local_runtime\__pycache__ files, each "(differs)", because the engine had
-        # started between the install and the check.
+        # Two kinds of file are left out. install-complete.txt is written by the setup itself
+        # after this list says the folder is whole. Python's bytecode cache is the other: the
+        # interpreter rewrites .pyc when the source timestamp moves, so an install that was whole
+        # refused its own check over four __pycache__ files, each "(differs)", because the engine
+        # had started between the install and the check (run 50779665270).
         run: |
           $ErrorActionPreference = 'Stop'
           $root = (Resolve-Path 'package').Path
@@ -3100,13 +3095,9 @@ jobs:
             $rel = $f.FullName.Substring($root.Length + 1)
             if ($rel -eq 'install-complete.txt') { continue }
             if ($rel -match '(^|\\)__pycache__(\\|$)' -or $rel -like '*.pyc') { continue }
-            # A folder the app writes while the build runs it from the payload, not payload:
-            # conversations\chat.jsonl and conversations\current appear the moment a proof
-            # opens the chat from package\. They were counted in the manifest and the setup
-            # never installed them - it has no line for a folder that is not part of the
-            # payload - so the payload check failed with 21 and named two files that were
-            # never supposed to travel. What is counted is what is installed: a run artifact
-            # is neither, so it is not counted.
+            # Not payload: conversations\chat.jsonl and conversations\current appear the moment
+            # a proof opens the chat from package\. Counting them made the setup's own check
+            # fail with 21 on two files that were never meant to travel.
             if ($rel -match '^conversations(\\|$)') { continue }
             # Read through the file's own stream, and name a file that cannot be read: the first
             # cut called Get-FileHash straight and one null answer stopped the whole build with
@@ -3137,6 +3128,10 @@ jobs:
 
       - name: Build the installer
         run: |
+          # State the app wrote when a proof ran it from package, not payload. The setup has no
+          # line for it, so it leaves before the build; the install check compares the install
+          # against the payload manifest, which never listed it.
+          Remove-Item -Recurse -Force (Join-Path (Get-Location).Path 'package\conversations') -ErrorAction SilentlyContinue
           & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' "/DAppVersion=$env:CONTINUUM_VERSION" 'installer/continuum.iss'
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit $LASTEXITCODE" }
 
@@ -3173,19 +3168,23 @@ jobs:
                              'continuum_mcp\__main__.py','continuum_tokens\__init__.py')) {
             if (-not (Test-Path (Join-Path $dir $rel))) { throw "the installed folder is missing $rel" }
           }
-          # Every file in the payload must be installed, and this is the check that would have
-          # caught the Excludes bug that dropped continuum_mcp\data\: the install succeeded, the
-          # shortcut opened, and the engine died at startup on a file that was in the payload all
-          # along. The installer adds its own uninstaller and the licence trio and takes nothing
-          # away, so the installed tree can only be larger.
-          $payloadFiles = @(Get-ChildItem 'package' -Recurse -File).Count
+          # Every payload file must be installed: this is the check that would have caught the
+          # Excludes bug that dropped continuum_mcp\data\.
+          # The payload manifest is the definition of the payload: the setup checks itself
+          # against this same list, so the two checks cannot contradict each other. Counting the
+          # folder instead made this step fail on conversations\chat.jsonl and conversations\current
+          # - state the app writes when a proof runs it from package, which the manifest never
+          # listed and the setup never installed (run 50910334085). A payload file that did not
+          # install still fails, by name.
+          $manifest = @(Get-Content 'installer/payload-manifest.txt' | Where-Object { $_ -match '^[0-9a-f]{64}  ' })
+          if ($manifest.Count -lt 100) { throw "installer/payload-manifest.txt holds $($manifest.Count) entries; that is not the payload" }
+          $payloadFiles = $manifest.Count
           $installedFiles = @(Get-ChildItem $dir -Recurse -File).Count
           # The comparison runs every time and it is exact, not a count heuristic: a count can
           # match while the sets differ, one file missing and another added, and a count that is
           # merely lower does not say which. Every payload file is tested by name.
-          $root = (Resolve-Path 'package').Path
-          $missing = @(Get-ChildItem 'package' -Recurse -File | ForEach-Object {
-            $rel = $_.FullName.Substring($root.Length + 1)
+          $missing = @($manifest | ForEach-Object {
+            $rel = $_.Substring(66)
             # -LiteralPath, not -Path: Test-Path reads [ and ] as wildcards, so a real payload
             # path such as py\Lib\site-packages\docx\templates\default-docx-template\[Content_Types].xml
             # tests as missing while it sits in the install. That was half of a false failure on
