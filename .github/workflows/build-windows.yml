@@ -325,21 +325,13 @@ jobs:
         # setup cannot replace a script that is still open, and the copy's exit code is handed
         # back to whoever called the first run. A run that applied everything and still reached
         # the app as -1 says that hand-back can lose the number, and the app reads that number to
-        # decide whether to tell the person the update failed. This is the same chain with
-        # nothing else in it: pwsh -> Windows PowerShell -> Windows PowerShell -> exit 10.
+        # decide whether to tell the person the update failed. The two scripts under
+        # .github/scripts are that chain with nothing else in it: pwsh, then Windows PowerShell,
+        # then Windows PowerShell, then a child that exits 10.
         run: |
           $ErrorActionPreference = 'Stop'
           $winps = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
-          $child = Join-Path $env:RUNNER_TEMP 'handback-child.ps1'
-          $outer = Join-Path $env:RUNNER_TEMP 'handback-outer.ps1'
-          [System.IO.File]::WriteAllText($child, "Write-Host 'child: done'; exit 10`n", [System.Text.UTF8Encoding]::new($false))
-          $outerBody = @"
-          & '$winps' -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '$child'
-          `$c = `$LASTEXITCODE
-          Write-Host "outer: the child returned `$c"
-          exit `$c
-          "@
-          [System.IO.File]::WriteAllText($outer, $outerBody, [System.Text.UTF8Encoding]::new($false))
+          $outer = Join-Path (Get-Location).Path '.github/scripts/handback-outer.ps1'
           & $winps -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $outer
           $code = $LASTEXITCODE
           Write-Host "hand-back: a child that exits 10 reached the caller as $code"
