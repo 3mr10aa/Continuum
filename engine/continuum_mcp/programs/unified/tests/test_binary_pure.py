@@ -89,6 +89,44 @@ class BinaryEnvelopeTests(unittest.TestCase):
         self.assertTrue(text.startswith("0\nSECTION\n"))
 
 
+class EnrichmentTests(unittest.TestCase):
+    """ezdxf after the pure reader: it may add, it may never take away.
+
+    Run with no ezdxf installed, by standing a fake in its place: the merge is what is under
+    test here, not the second reader.
+    """
+
+
+    def test_annotations_are_added_and_no_entity_is_taken_away(self):
+        from continuum_mcp.programs.unified import dxf_reader as R
+        pure = R.read_dxf(EXAMPLE)
+        fake = {"annotations": [{"type": "dimension", "measurement": 5000.0},
+                                {"type": "hatch", "area": 20.0}], "reader": "ezdxf"}
+        original = R.read_dxf_with_ezdxf
+        R.read_dxf_with_ezdxf = lambda path, unitless_mm=1.0: fake
+        try:
+            merged = R._with_annotations(EXAMPLE, dict(pure), 1.0)
+        finally:
+            R.read_dxf_with_ezdxf = original
+        self.assertEqual(len(merged["entities"]), len(pure["entities"]))
+        self.assertEqual(len(merged["annotations"]), 2)
+        self.assertEqual(merged["annotations_reader"], "ezdxf")
+
+    def test_a_second_reader_that_fails_leaves_the_pure_answer_standing(self):
+        from continuum_mcp.programs.unified import dxf_reader as R
+        pure = R.read_dxf(EXAMPLE)
+        def boom(path, unitless_mm=1.0):
+            raise R.ReaderFailed("ezdxf exited 9")
+        original = R.read_dxf_with_ezdxf
+        R.read_dxf_with_ezdxf = boom
+        try:
+            merged = R._with_annotations(EXAMPLE, dict(pure), 1.0)
+        finally:
+            R.read_dxf_with_ezdxf = original
+        self.assertEqual(len(merged["entities"]), len(pure["entities"]))
+        self.assertNotIn("annotations", merged)
+
+
 @unittest.skipUnless(MUSEUM.is_file() and SEVEN.is_file(),
                      "the real binary drawings are not on this machine")
 class RealBinaryDrawingTests(unittest.TestCase):
