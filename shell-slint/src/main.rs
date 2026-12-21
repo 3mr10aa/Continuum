@@ -7797,6 +7797,28 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
                         }
                         #[cfg(feature = "frames")]
                         println!("gate units: declared={declared} scale_to_mm={scale} extent={extent} as_mm_m={as_mm} as_m_m={as_m} rule=\"{rule}\"");
+                        // The walls are plan lines: the height they were given is a rule, not
+                        // something the drawing said. Said on the header, in the same place the
+                        // unit rule is said, because a height nobody declared must not read as
+                        // measured. The number and the fact that it is assumed travel together.
+                        if let Some(h) = v.get("wall_height") {
+                            let value = h.get("value").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                            let assumed = h.get("assumed").and_then(|x| x.as_bool()).unwrap_or(false);
+                            if value > 0.0 {
+                                let num = format!("{:.1}", value / 1000.0);
+                                c.status = if assumed {
+                                    format!("{} · {}", c.status,
+                                        trf(format!("الارتفاع {num} م — مفترض، الرسمة مالهاش ارتفاع"),
+                                            format!("height {num} m - assumed, the drawing carries none")))
+                                } else {
+                                    format!("{} · {}", c.status,
+                                        trf(format!("الارتفاع {num} م — من الرسمة"),
+                                            format!("height {num} m - from the drawing")))
+                                };
+                            }
+                        }
+                        #[cfg(feature = "frames")]
+                        println!("gate wall height: {}", v.get("wall_height").cloned().unwrap_or(serde_json::Value::Null));
                         // Where the walls came from, layer by layer. The reader falls back to
                         // every layer when nothing on the file is named like a wall, so without
                         // this a wall traced out of a centre line is indistinguishable from one

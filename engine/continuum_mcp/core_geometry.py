@@ -246,6 +246,15 @@ def _model_from_dxf(file: Path, wall_height: float, source: Path, route: str) ->
         "verify": check,
         "counts": counts,
         "unknown": unknown,
+        # A plan carries no storey height: its walls are lines. The height they are given is
+        # therefore a rule, not a measurement, and the page says so instead of letting a
+        # number that looks measured stand for one. It travels with the model so the sentence
+        # is written where the height is used, not guessed again on the screen.
+        "wall_height": {
+            "value": wall_height,
+            "assumed": True,
+            "why": "the drawing carries no storey height; its walls are plan lines",
+        },
         "unit_rule": units,
         "wall_layers": model.get("wall_layers", {}),
         "layers": layers,
