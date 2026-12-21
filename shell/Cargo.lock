@@ -3108,7 +3108,7 @@ dependencies = [
 
 [[package]]
 name = "proto-iced"
-version = "0.5.10"
+version = "0.6.0"
 dependencies = [
  "bytemuck",
  "cpal",
