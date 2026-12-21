@@ -1707,11 +1707,56 @@ class ApiServer:
                         judge_spec = None
                         picked = len(specs)
                         named = str(body.get("judge") or "").strip()
+                        # The page sends the judge it drew as a whole spec, so the engine does
+                        # not have to look it up: what the panel names is what runs. A judge
+                        # that is also a contestant is refused here, before any call, because
+                        # a model judging its own answer is not a verdict.
+                        given = body.get("judge_spec")
+                        if isinstance(given, dict) and given:
+                            jname = str(given.get("name") or "").strip()
+                            jmodel = str(given.get("model") or "").strip()
+                            jprov = str(given.get("provider") or "").strip()
+                            if not (jname and jmodel and jprov):
+                                return self._fail(400, "judge_incomplete",
+                                                  "The judge sent with this round is missing its provider or its model id.")
+                            taken_now = {s.model for s in specs} | {s.name for s in specs}
+                            if jmodel in taken_now or jname in taken_now:
+                                return self._fail(400, "judge_is_a_contestant",
+                                                  f"The judge {jname} is one of the models in this round. "
+                                                  f"Name a judge from outside the pick.")
+                            judge_spec = ModelSpec(jname, jprov, str(given.get("base_url") or ""),
+                                                   jmodel, bool(given.get("keyless") or False))
+                            named = ""
                         if named:
                             chosen = next((s for s in specs if named in (s.name, s.model)), None)
                             if chosen is not None:
                                 specs = [s for s in specs if s is not chosen]
                                 judge_spec = chosen
+                        # A name that is not one of the contestants is looked up in the whole
+                        # catalogue, not only in `specs`: the page names a model the round did
+                        # not draw, so it is never in `specs`, and looking there alone left the
+                        # engine judging with a model of its own while the page named his.
+                        if judge_spec is None and named:
+                            taken_models = {s.model for s in specs} | {s.name for s in specs}
+                            want = named.split("/", 1)[1] if "/" in named else named
+                            for row in app.provider_rows():
+                                if not row.get("configured"):
+                                    continue
+                                for m in (app.catalog.get(row["id"]) or {}).get("live_models") or []:
+                                    if m in taken_models or f"{row['id']}/{m}" in taken_models:
+                                        continue
+                                    if m == want or f"{row['id']}/{m}" == named:
+                                        judge_spec = ModelSpec(f"{row['id']}/{m}", row["id"],
+                                                               row.get("api_base") or "", m, False)
+                                        break
+                                if judge_spec is not None:
+                                    break
+                            if judge_spec is None:
+                                # Named and not found: the round stops and says whose name it
+                                # could not place, instead of judging with a contestant.
+                                return self._fail(400, "judge_not_available",
+                                                  f"The judge named for this round, {named}, is not a model "
+                                                  f"this engine can call. Name a judge from outside the pick.")
                         # A judge that is also a contestant is judging its own answer.
                         # A keyed provider that is not in the arena judges instead,
                         # and when there is none the record says the judge was one of

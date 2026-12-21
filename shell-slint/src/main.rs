@@ -13457,6 +13457,16 @@ fn ask_arena(question: &str, models: Vec<serde_json::Value>,
     if !judge_name.is_empty() {
         body["judge"] = serde_json::Value::String(judge_name);
     }
+    // The judge goes as a whole spec, not only as a name: the engine then runs exactly the
+    // model the panel names, instead of looking a name up and judging with its own when the
+    // lookup misses. The name stays in the body for the record.
+    if let Some(j) = judge.as_ref() {
+        let field = |k: &str| j.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+        body["judge_spec"] = serde_json::json!({
+            "name": field("name"), "provider": field("provider"),
+            "base_url": field("base_url"), "model": field("model"),
+        });
+    }
     let (code, v) = http("POST", "/v1/runs", Some(&body))?;
     let why = v.as_ref()
         .and_then(|x| x.get("error"))
