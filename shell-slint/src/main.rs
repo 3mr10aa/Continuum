@@ -1565,34 +1565,6 @@ slint::slint! {
             height: parent.height - 190px;
             clip: true;
             background: transparent;
-            // The wheel and the drag, under the rows: a scroll event a row did not take
-            // reaches this, and a press on a row's own mark still belongs to the row.
-            transcript-keys := TouchArea {
-                property <length> drag-from: 0px;
-                property <bool> drag-now: false;
-                pointer-event(e) => {
-                    if (e.kind == PointerEventKind.up) { self.drag-now = false; }
-                }
-                moved => {
-                    if (self.pressed) {
-                        if (!self.drag-now) { self.drag-now = true; self.drag-from = self.mouse-y; }
-                        root.scroll-by(-(self.mouse-y - self.drag-from));
-                        self.drag-from = self.mouse-y;
-                    } else {
-                        self.drag-now = false;
-                    }
-                }
-                scroll-event(event) => {
-                    if (event.delta-y != 0) {
-                        root.scrolled(event.delta-y);
-                        // A wheel-up arrives as a positive delta and means "earlier", and the
-                        // offset is measured downward from the top, so the sign flips here.
-                        root.scroll-by(-event.delta-y);
-                        return accept;
-                    }
-                    reject
-                }
-            }
             transcript-body := VerticalLayout {
                 y: -root.chat-scroll;
                 width: parent.width;
@@ -4923,6 +4895,41 @@ slint::slint! {
                 }
             }
         }
+        // The wheel and the drag, at root level and last of all: measured in this shell,
+        // input reaches root-level elements and is ignored inside a nested container - the
+        // same rule that cost two hours on the head row and one on the update strip. It sits
+        // over the transcript box exactly, and writes the same scroll offset as before.
+    // The wheel and the drag, under the rows: a scroll event a row did not take
+    // reaches this, and a press on a row's own mark still belongs to the row.
+    transcript-keys := TouchArea {
+        // Over the transcript box exactly: same x, y, width and height as the column.
+        x: root.conv-x; y: 92px;
+        width: root.conv-w; height: parent.height - 190px;
+        property <length> drag-from: 0px;
+        property <bool> drag-now: false;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.up) { self.drag-now = false; }
+        }
+        moved => {
+            if (self.pressed) {
+                if (!self.drag-now) { self.drag-now = true; self.drag-from = self.mouse-y; }
+                root.scroll-by(-(self.mouse-y - self.drag-from));
+                self.drag-from = self.mouse-y;
+            } else {
+                self.drag-now = false;
+            }
+        }
+        scroll-event(event) => {
+            if (event.delta-y != 0) {
+                root.scrolled(event.delta-y);
+                // A wheel-up arrives as a positive delta and means "earlier", and the
+                // offset is measured downward from the top, so the sign flips here.
+                root.scroll-by(-event.delta-y);
+                return accept;
+            }
+            reject
+        }
+    }
     }
 
 }
