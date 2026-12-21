@@ -13187,11 +13187,19 @@ fn start_round(ui_weak: slint::Weak<AppWindow>, run_id: std::sync::Arc<std::sync
                need: std::sync::Arc<std::sync::atomic::AtomicBool>,
                question: String) {
     let round_for_work = round.clone();
+    // Whether this round has a judge of his choosing or the engine's. It is said on the page:
+    // a round judged by a model he did not pick is not the round he asked for, and silence
+    // about it would make the screen claim a thing that is not true.
+    let judge_missing = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let judge_missing_work = judge_missing.clone();
     off(ui_weak, move || {
         let n = ARENA_PICK.load(std::sync::atomic::Ordering::Relaxed).clamp(2, 8) as usize;
         let (visible, everything, judge) = round_models(
             round_for_work.load(std::sync::atomic::Ordering::Relaxed), n);
         let total = everything.len();
+        if judge.is_none() && total < n + 1 {
+            judge_missing_work.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         let ask = visible.clone();
         if need.load(std::sync::atomic::Ordering::Relaxed) {
             // The words are the interface's, and the engine reads them as such: granting is
@@ -13227,6 +13235,12 @@ fn start_round(ui_weak: slint::Weak<AppWindow>, run_id: std::sync::Arc<std::sync
         // fetch_add.
         let Round { code, run, why, code_name, failed } = answer;
         ui.set_arena_need_permission(code == 403 && !refused);
+        if judge_missing.load(std::sync::atomic::Ordering::Relaxed) {
+            // Said before anything else about the round: the judge is the engine's, not his.
+            ui.set_arena_status(trf(
+                "الحكم في الجولة دي مش من اختيارك: الموديلات على المحرّك أقل من العدد المختار + حكم، فالمحرّك بيحكم بموديل من عنده.".to_string(),
+                "This round's judge is not one you chose: the engine has fewer models than the round plus a judge, so it judges with a model of its own.".to_string()).into());
+        }
         // The number beside الساحة is how many models the engine lists, not how many
         // answered: a round of four on an install of eight still says eight.
         // The pill carries the round's size - four unless he chose otherwise - not the whole
