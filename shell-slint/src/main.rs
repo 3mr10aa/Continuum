@@ -7817,6 +7817,37 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
                                 };
                             }
                         }
+                        // The annotation the drawing carries that is not a wall: dimensions,
+                        // hatches, leaders, solids. A number in a tool's reply and not on this
+                        // strip does not exist for the person reading the screen, so the counts
+                        // are written here, and whatever the reader still could not read is
+                        // named beside them by its own count.
+                        if let Some(a) = v.get("annotations") {
+                            let n = |k: &str| a.get(k).and_then(|x| x.as_i64()).unwrap_or(0);
+                            let (dims, hatch, leader, solid) =
+                                (n("dimension"), n("hatch"), n("leader"), n("solid"));
+                            if dims + hatch + leader + solid > 0 {
+                                c.status = format!("{} · {}", c.status,
+                                    trf(format!("{dims} بعد · {hatch} هاتش · {leader} ليدر · {solid} سوليد"),
+                                        format!("{dims} dim · {hatch} hatch · {leader} leader · {solid} solid")));
+                            }
+                        }
+                        if let Some(u) = v.get("unread").and_then(|x| x.as_object()) {
+                            let mut names: Vec<(String, i64)> = u.iter()
+                                .map(|(k, x)| (k.clone(), x.as_i64().unwrap_or(0)))
+                                .filter(|(_, c)| *c > 0)
+                                .collect();
+                            names.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+                            let total: i64 = names.iter().map(|(_, c)| *c).sum();
+                            if total > 0 {
+                                let said = names.iter().take(3)
+                                    .map(|(k, c)| format!("{k}x{c}"))
+                                    .collect::<Vec<_>>().join(" ");
+                                c.status = format!("{} · {}", c.status,
+                                    trf(format!("{total} لسه متقراش ({said})"),
+                                        format!("{total} still unread ({said})")));
+                            }
+                        }
                         #[cfg(feature = "frames")]
                         println!("gate wall height: {}", v.get("wall_height").cloned().unwrap_or(serde_json::Value::Null));
                         // Where the walls came from, layer by layer. The reader falls back to
