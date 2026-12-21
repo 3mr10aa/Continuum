@@ -7827,9 +7827,21 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
                             let (dims, hatch, leader, solid) =
                                 (n("dimension"), n("hatch"), n("leader"), n("solid"));
                             if dims + hatch + leader + solid > 0 {
+                                // The hatch count is what is drawn: a hatch inside a block that
+                                // is inserted three times is drawn three times. Where that is
+                                // more than the file's own records, both numbers are said, so
+                                // nobody compares 186 with their CAD program's 96 and thinks
+                                // one of the two is wrong.
+                                let records = a.get("hatch_records").and_then(|x| x.as_i64()).unwrap_or(0);
+                                let hatch_said = if records > 0 && records != hatch {
+                                    trf(format!("{hatch} هاتش ({records} سجل)"),
+                                        format!("{hatch} hatch ({records} records)"))
+                                } else {
+                                    trf(format!("{hatch} هاتش"), format!("{hatch} hatch"))
+                                };
                                 c.status = format!("{} · {}", c.status,
-                                    trf(format!("{dims} بعد · {hatch} هاتش · {leader} ليدر · {solid} سوليد"),
-                                        format!("{dims} dim · {hatch} hatch · {leader} leader · {solid} solid")));
+                                    trf(format!("{dims} بعد · {hatch_said} · {leader} ليدر · {solid} سوليد"),
+                                        format!("{dims} dim · {hatch_said} · {leader} leader · {solid} solid")));
                             }
                         }
                         if let Some(u) = v.get("unread").and_then(|x| x.as_object()) {

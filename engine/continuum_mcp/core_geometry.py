@@ -275,12 +275,41 @@ def _annotation_counts(file: Path) -> tuple[dict, dict]:
     except Exception:  # noqa: BLE001 - a counter that fails must not fail the model
         return {}, {}
     counts = {"dimension": 0, "hatch": 0, "leader": 0, "solid": 0}
+    # A hatch inside a block that is inserted three times is drawn three times, and the reader
+    # counts what is drawn. The file's own record count is kept beside it, because the two
+    # numbers answer different questions and the page says which one it is showing.
+    records = _record_counts(file)
     for entity in got.get("entities") or []:
         kind = str(entity.get("type") or "")
         if kind in counts:
             counts[kind] += 1
     unread = {str(k): int(v) for k, v in (got.get("unsupported") or {}).items() if v}
+    counts["hatch_records"] = records.get("HATCH", 0)
     return counts, unread
+
+
+def _record_counts(file: Path) -> dict:
+    """How many records of each type the ENTITIES section itself holds.
+
+    One walk of the group-code pairs: a 0-code opens a record and the code after it is its
+    type. Nothing is parsed - this counts what the file states, which is the number a person
+    comparing with their CAD program will see there.
+    """
+    try:
+        lines = file.read_text(errors="replace").splitlines()
+    except OSError:
+        return {}
+    section, counts, i = None, {}, 0
+    while i + 1 < len(lines):
+        code, value = lines[i].strip(), lines[i + 1].strip()
+        if code == "0" and value == "SECTION":
+            section = lines[i + 3].strip() if i + 3 < len(lines) else None
+        elif code == "0" and value == "ENDSEC":
+            section = None
+        elif code == "0" and section == "ENTITIES":
+            counts[value] = counts.get(value, 0) + 1
+        i += 2
+    return counts
 
 
 def _model_from_dxf(file: Path, wall_height: float, source: Path, route: str) -> dict:

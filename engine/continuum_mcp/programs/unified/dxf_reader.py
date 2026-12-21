@@ -215,7 +215,10 @@ def _primitive(r: _Record):
         if len(points) < 2:
             return None
         return {**base, "type": "poly", "pts": points, "closed": bool(int(r.num(70)) & 1), "approx": True}
-    if k in ("TEXT", "ATTRIB", "MTEXT"):
+    # ATTDEF is the definition an INSERT's ATTRIB fills in: the same text codes as TEXT (1 is
+    # its default value, 10/20 its position), and it was the last record type still counted as
+    # unread in Amr's plan - sixteen of them. Read as text, it draws where the block puts it.
+    if k in ("TEXT", "ATTRIB", "MTEXT", "ATTDEF"):
         raw = "".join(v for c, v in r.data if c in (3, 1)) if k == "MTEXT" else r.first(1, "")
         point = (r.num(10), r.num(20))
         if k != "MTEXT" and r.first(11) is not None and (int(r.num(72)) or int(r.num(73) or r.num(74))):
