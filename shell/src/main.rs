@@ -3713,49 +3713,6 @@ async fn do_save(prov: String, key: String) -> Result<String, String> {
     }
 }
 
-/// Convert a drawing through the engine: an entity list in, the canonical
-/// model out. Same input and output as the geometry_to_model tool, over the
-/// local HTTP surface, so the shell needs no MCP client to reach it.
-async fn geometry_from_engine(entities_path: String, wall_height: f32) -> Result<serde_json::Value, String> {
-    let join = tokio::task::spawn_blocking(move || {
-        let s = load_session()?;
-        let url = format!("{}/v1/geometry", s.endpoint.trim_end_matches('/'));
-        let body = serde_json::json!({ "entities_path": entities_path, "wall_height": wall_height });
-        let resp = ureq::request("POST", &url)
-            .timeout(std::time::Duration::from_secs(120))
-            .set("Authorization", &format!("Bearer {}", s.token))
-            .set("Content-Type", "application/json")
-            .send_string(&body.to_string());
-        match resp {
-            Ok(r) => r
-                .into_string()
-                .map_err(|_| "تعذّر قراءة الرد".to_string())
-                .and_then(|t| {
-                    serde_json::from_str::<serde_json::Value>(&t)
-                        .map_err(|_| "رد غير مفهوم من المحرك".to_string())
-                }),
-            Err(ureq::Error::Status(_, r)) => {
-                let text = r.into_string().unwrap_or_default();
-                let m = serde_json::from_str::<serde_json::Value>(&text)
-                    .ok()
-                    .and_then(|v| {
-                        v.get("error")
-                            .and_then(|e| e.get("message"))
-                            .and_then(|x| x.as_str())
-                            .map(|x| x.to_string())
-                    })
-                    .unwrap_or_else(|| "المحرك رفض الطلب".to_string());
-                Err(m)
-            }
-            Err(_) => Err("تعذّر الوصول للمحرك المحلي".to_string()),
-        }
-    });
-    match join.await {
-        Ok(r) => r,
-        Err(_) => Err("تعذّر تنفيذ الطلب".to_string()),
-    }
-}
-
 fn sse_field<'v>(v: &'v serde_json::Value, keys: &[&str]) -> Option<&'v str> {
     keys.iter()
         .find_map(|k| v.get(*k).and_then(|x| x.as_str()))
