@@ -600,6 +600,10 @@ slint::slint! {
         in property <bool> arena-can-approve: false;
         // How many models the engine lists for this install, beside the word الساحة.
         in property <string> arena-count-text: "";
+        // How many models go in one round. Amr's choice: two to eight, four unless he says
+        // otherwise, and the next model after them is the judge.
+        in-out property <int> arena-pick: 4;
+        in-out property <bool> arena-menu: false;
         // More than one row of four: the swap control exists only when it does something.
         in property <bool> arena-has-more: false;
         // Which row of four is in front of him. A view over the same run, so swapping
@@ -843,6 +847,7 @@ slint::slint! {
         callback open_media(string);
         callback arena_run(string);
         callback arena_swap();
+        callback arena_pick_set(int);
         // Put the question to one model: the card that was pressed.
         callback arena_ask_one(int, string);
         // Pressing the picture in the account row chooses another one.
@@ -4332,12 +4337,54 @@ slint::slint! {
                 text: root.lang == "en" ? "Arena" : "الساحة";
                 color: root.ink; font-size: 15px; horizontal-alignment: root.is-rtl ? right : left;
             }
-            // The count is part of the title, as his reference draws it: no control, no press.
-            // Asking the whole eight is two rounds - four, swap, four - which is the design.
-            Text {
-                x: root.col-x + root.col-w - 214px; y: 24px; width: 44px;
-                text: root.arena-count-text; color: root.dim; font-size: 12px;
-                horizontal-alignment: root.is-rtl ? left : right;
+            // The round's own size, chosen here. His words: a popup with a nicely drawn arrow
+            // and the model count written on it, two to eight, four by default. The arrow is
+            // two strokes and not a glyph, so it is the same shape on every machine.
+            Rectangle {
+                x: root.col-x + root.col-w - 218px; y: 19px; width: 72px; height: 30px;
+                border-radius: 10px;
+                background: root.arena-menu ? #ffffff24 : #ffffff10;
+                border-width: 1px;
+                border-color: root.arena-menu ? #ffffff40 : #ffffff1a;
+                Text {
+                    x: 8px; y: 0; height: parent.height; width: 34px; vertical-alignment: center;
+                    // The number on the pill is the round's size, read from the choice itself:
+                    // a second string that another part of the page also writes was showing a
+                    // number nobody chose.
+                    text: {root.arena-pick}; color: root.ink; font-size: 13px;
+                    horizontal-alignment: center;
+                }
+                Path {
+                    x: 46px; y: 11px; width: 12px; height: 8px;
+                    commands: "M 0 0 L 6 7 L 12 0";
+                    stroke: root.ink; stroke-width: 1.6px; fill: transparent;
+                }
+                TouchArea { clicked => { root.arena-menu = !root.arena-menu; } }
+            }
+            // The list itself, under the pill, and only while it is open.
+            if root.arena-menu : Rectangle {
+                x: root.col-x + root.col-w - 218px; y: 53px; width: 72px;
+                height: 7 * 30px + 8px;
+                border-radius: 10px; background: #151a22;
+                border-width: 1px; border-color: #ffffff2e;
+                drop-shadow-blur: 12px; drop-shadow-color: #00000066; drop-shadow-offset-y: 4px;
+                for n in [2, 3, 4, 5, 6, 7, 8] : Rectangle {
+                    x: 4px; y: 4px + (n - 2) * 30px; width: parent.width - 8px; height: 30px;
+                    border-radius: 7px;
+                    background: root.arena-pick == n ? #ffffff1f : transparent;
+                    Text {
+                        x: 0; y: 0; width: parent.width; height: parent.height;
+                        vertical-alignment: center; horizontal-alignment: center;
+                        text: n; color: root.ink; font-size: 13px;
+                    }
+                    TouchArea {
+                        clicked => {
+                            root.arena-pick = n;
+                            root.arena-menu = false;
+                            root.arena_pick_set(n);
+                        }
+                    }
+                }
             }
 
             // ---- the judge's panel, at the left end of the content ----
@@ -9800,6 +9847,20 @@ fn main() -> Result<(), slint::PlatformError> {
                 });
             });
         }
+        // The round's size, chosen on the page: the number on the pill is the number he picked,
+        // two to eight. The round itself is wired to this next; until it is, the pill says what
+        // he chose and the run still asks the set the engine lists.
+        {
+            let ui_weak = ui.as_weak();
+            ui.on_arena_pick_set(move |n: i32| {
+                let n = n.clamp(2, 8);
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_arena_pick(n);
+                    ui.set_arena_count_text(digits(&format!("{n}")).into());
+                }
+            });
+        }
+
         // The swap: a view over the run that already exists, so nothing given is lost.
         {
             let ui_weak = ui.as_weak();
@@ -13156,7 +13217,10 @@ fn start_round(ui_weak: slint::Weak<AppWindow>, run_id: std::sync::Arc<std::sync
         ui.set_arena_need_permission(code == 403 && !refused);
         // The number beside الساحة is how many models the engine lists, not how many
         // answered: a round of four on an install of eight still says eight.
-        ui.set_arena_count_text(digits(&format!("{total}")).into());
+        // The pill carries the round's size - four unless he chose otherwise - not the whole
+        // list: the number on it is the number that will run.
+        let picked = ui.get_arena_pick().clamp(2, 8).min(total.max(2) as i32);
+        ui.set_arena_count_text(digits(&format!("{picked}")).into());
         if refused {
             // What came back, in the open: the code and the engine's own words. The route that
             // grants is gated by the automation setting, so this is where a person learns that
