@@ -173,15 +173,35 @@ if ($oldShell.HasExited) {
 }
 Write-Host "the previous version is open: engine pid $($oldEng.Id), shell pid $($oldShell.Id), and it stays open while the update runs"
 
-$feedArgs = @()
-if (-not $env:PROOF_FEED -and $env:PROOF_FEED_DEFAULT) {
-  $env:PROOF_FEED = $env:PROOF_FEED_DEFAULT
-  Write-Host 'update proof: no feed given, so the prerelease feed this run published is the one it proves'
-}
-if ($env:PROOF_FEED) {
-  $feedArgs = @('-Feed', $env:PROOF_FEED)
-  Write-Host "update proof: asking $($env:PROOF_FEED) instead of the default feed"
-}
+# What this proof applies is the setup THIS RUN built, not the one a published feed serves.
+# A feed only ever carries a build that was already published, so a proof that reads it measures
+# an older setup: run 50803322042 applied the published v0.5.9 (251929534 bytes) while this run's
+# own setup was never touched, and the close-app.ps1 inside it was the old one - which is why the
+# outer updater died there and why no close-app.log was written. The feed is still the signed one
+# this run wrote and signed (out/latest.json and its .sig), so the signature path is proven; only
+# the bytes are local. The published route is proven separately, in the publish run, by the step
+# "The stock previous release upgrades itself to this build".
+$localFeed = Join-Path (Get-Location).Path 'out/latest.json'
+if (-not (Test-Path -LiteralPath $localFeed)) { throw "no signed feed at $localFeed, so the update path cannot be proven against this run's own setup" }
+if (-not (Test-Path -LiteralPath "$localFeed.sig")) { throw "no signature beside $localFeed, so the feed this proof reads is not the signed one" }
+$localSetup = Join-Path (Get-Location).Path ("out/Continuum-Setup-{0}.exe" -f $env:CONTINUUM_VERSION)
+if (-not (Test-Path -LiteralPath $localSetup)) { throw "this run built no setup at $localSetup" }
+$signed = Get-Content -LiteralPath $localFeed -Raw | ConvertFrom-Json
+$wantSha = [string]$signed.platforms.'windows-x86_64'.sha256
+$wantSize = [long]$signed.platforms.'windows-x86_64'.size
+$haveSha = (Get-FileHash -LiteralPath $localSetup -Algorithm SHA256).Hash.ToLower()
+$haveSize = (Get-Item -LiteralPath $localSetup).Length
+if ($signed.version -ne $env:CONTINUUM_VERSION) { throw "the signed feed is for $($signed.version) and this run builds $env:CONTINUUM_VERSION" }
+if ($wantSha -and $wantSha.ToLower() -ne $haveSha) { throw "the signed feed lists sha256 $wantSha and this run's setup hashes to $haveSha" }
+if ($wantSize -and $wantSize -ne $haveSize) { throw "the signed feed lists $wantSize bytes and this run's setup is $haveSize" }
+# Staged where the updater looks for a download it already has, so it verifies this file against
+# the signed feed instead of fetching one from a release that this run did not publish.
+$updatesDir = Join-Path $dir 'updates'
+New-Item -ItemType Directory -Force -Path $updatesDir | Out-Null
+$staged = Join-Path $updatesDir ("Continuum-Setup-{0}.exe" -f $env:CONTINUUM_VERSION)
+Copy-Item -LiteralPath $localSetup -Destination $staged -Force
+Write-Host ("update proof: this run's own setup is staged at {0} ({1} bytes, sha256 {2}), and the feed it is checked against is {3}" -f $staged, $haveSize, $haveSha, $localFeed)
+$feedArgs = @('-ManifestFile', $localFeed)
 $checkArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $dir 'update.ps1'), '-AppDir', $dir, '-Check', '-Force') + $feedArgs
 $out = & powershell @checkArgs 2>&1
 $code = $LASTEXITCODE

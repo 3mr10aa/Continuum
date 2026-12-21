@@ -295,7 +295,7 @@ jobs:
       - name: Both scripts parse
         run: |
           $ErrorActionPreference = 'Stop'
-          foreach ($f in @('package/update.ps1','package/launcher.ps1','installer/close-app.ps1')) {
+          foreach ($f in @('package/update.ps1','package/launcher.ps1','installer/close-app.ps1','.github/scripts/folder-check-proof.ps1','.github/scripts/update-path-proof.ps1','.github/scripts/handback-outer.ps1','.github/scripts/handback-child.ps1')) {
             $errors = $null
             [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f).Path, [ref]$null, [ref]$errors) | Out-Null
             if ($errors.Count -gt 0) {
@@ -309,7 +309,7 @@ jobs:
           # a file with no byte-order mark as ANSI, so any non-ASCII text in it breaks the
           # parse, and that is a broken update on a machine with no developer tools.
           $probe = @'
-          foreach ($f in @('package/update.ps1','package/launcher.ps1','installer/close-app.ps1')) {
+          foreach ($f in @('package/update.ps1','package/launcher.ps1','installer/close-app.ps1','.github/scripts/folder-check-proof.ps1','.github/scripts/update-path-proof.ps1','.github/scripts/handback-outer.ps1','.github/scripts/handback-child.ps1')) {
             $errors = $null
             [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f).Path, [ref]$null, [ref]$errors) | Out-Null
             if ($errors.Count -gt 0) {
