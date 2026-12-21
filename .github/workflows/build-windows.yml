@@ -2039,6 +2039,47 @@ jobs:
           if ($code -ne 0) { throw "the About frame was not produced, or a region that must carry ink did not (exit $code)" }
           if ($shots.Count -eq 0) { throw 'no About picture was written' }
 
+      - name: The head row, closed and open, photographed with no mouse
+        # He asked for the menu button alone, with the four answers behind it, twice. No frame
+        # in this build ever showed the row: Settings, the keys page, the Core page, the About
+        # page, the transcript and the arena all leave it closed, so a build with the four
+        # always visible would still have a folder full of pictures that look right.
+        #
+        # Two frames from the same binary, PROTO_HEAD on and off, and the row is read in both:
+        # the button carries ink, the closed row carries almost none where the answers go,
+        # opening adds some, and the two frames differ. What this does not prove is that the
+        # glyphs are a menu button and four labels - no OCR runs here, and the frames are the
+        # evidence rather than the numbers.
+        continue-on-error: true
+        if: ${{ inputs.frame }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app = (Resolve-Path 'package').Path
+          $exe = Join-Path $app 'shell\continuum-ui.exe'
+          if (-not (Test-Path $exe)) { throw "no shell at $exe to photograph" }
+          python -m pip install --quiet pillow
+          if ($LASTEXITCODE -ne 0) { throw "pillow did not install" }
+          $env:PYTHONUTF8 = '1'
+          $env:PYTHONIOENCODING = 'utf-8'
+          $started = Get-Date
+          $code = 0
+          $shots = @()
+          try {
+            python .github/scripts/head_shot.py $exe
+            $code = $LASTEXITCODE
+          } finally {
+            # The pictures are copied before the check is allowed to fail the step: a frame
+            # that failed its own check is the one most worth looking at.
+            $shots = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'head-*.png' | Where-Object { $_.LastWriteTime -gt $started.AddMinutes(-2) } | Sort-Object LastWriteTime)
+            foreach ($s in $shots) {
+              Copy-Item $s.FullName (Join-Path 'out' $s.Name) -Force
+              Write-Host ("shot: {0} {1} bytes" -f $s.Name, $s.Length)
+              "shot: $($s.Name) $($s.Length) bytes" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            }
+          }
+          if ($shots.Count -eq 0) { throw 'no head-row picture was written' }
+          if ($code -ne 0) { throw "the head row's frames did not pass their own check (exit $code): closed is not the button alone, or opening changed nothing" }
+
       - name: The chat transcript on Windows, day and night, photographed with no mouse
         # The chat draws what a person attached: a real file name under a real thumbnail, and the
         # words beside it. A picture of it taken on Linux says nothing about Windows: there the
