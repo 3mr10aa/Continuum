@@ -1410,8 +1410,10 @@ slint::slint! {
                 // Under the pill, on the same left edge, opening into the empty left of the
                 // window rather than over the words: the conversation's own bubbles start at
                 // the reading edge on the right, and this panel never reaches them.
-                x: root.col-x + 8px;
-                y: 90px;
+                // Under the pill itself now, not at the column's left edge: it was opening on
+                // the far side of the conversation from the control that opens it.
+                x: 58px;
+                y: 48px;
                 width: 300px;
                 // Tall enough for four rows and no taller, and the rows inside scroll: a fixed
                 // cap squeezed every row into half a line, which is what printed one model's
@@ -9527,23 +9529,31 @@ fn main() -> Result<(), slint::PlatformError> {
             ui.on_head_item(move |i: i32| {
                 eprintln!("head: click item={i}");
                 let Some(ui) = ui_item.upgrade() else { return };
+                // Before and after, both printed: a line that only reads back what this code
+                // just wrote proves the setter, not the screen.
                 match i {
                     0 => {
+                        let before = ui.get_screen();
                         ui.set_screen(7);
-                        if ui.get_screen() == 7 { eprintln!("head: item=control -> settings opened"); }
+                        let after = ui.get_screen();
+                        eprintln!("head: item=control -> screen {before} -> {after}");
                     }
                     1 => {
+                        let before = ui.get_chat_log_open();
                         ui.set_chat_log_open(true);
                         ui.invoke_logs_load();
-                        if ui.get_chat_log_open() { eprintln!("head: item=engine -> engine log opened"); }
+                        let after = ui.get_chat_log_open();
+                        eprintln!("head: item=engine -> chat-log-open {before} -> {after}");
                     }
                     2 => {
                         ui.invoke_attach_pick();
-                        eprintln!("head: item=file -> file picker opened");
+                        eprintln!("head: item=file -> file picker invoked");
                     }
                     3 => {
+                        let before = ui.get_conv_open();
                         ui.set_conv_open(true);
-                        if ui.get_conv_open() { eprintln!("head: item=chatlog -> conv list opened"); }
+                        let after = ui.get_conv_open();
+                        eprintln!("head: item=chatlog -> conv-open {before} -> {after}");
                     }
                     _ => {}
                 }
@@ -9552,8 +9562,10 @@ fn main() -> Result<(), slint::PlatformError> {
             ui.on_head_picked(move || {
                 eprintln!("head: click pill");
                 let Some(ui) = ui_pill.upgrade() else { return };
+                let before = ui.get_pick_open();
                 ui.set_pick_open(true);
-                if ui.get_pick_open() { eprintln!("head: pill -> model menu opened"); }
+                let after = ui.get_pick_open();
+                eprintln!("head: pill -> pick-open {before} -> {after}");
             });
         }
         ui.on_avatar_tap(move || {
