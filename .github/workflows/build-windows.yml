@@ -4261,13 +4261,18 @@ jobs:
             throw "the previous installer put $installed on the machine, not $prevVersion"
           }
           Remove-Item (Join-Path $dir 'data\update-state.json') -Force -ErrorAction SilentlyContinue
-          # A machine that has only ever had $prevVersion carries no install-complete.txt: this
-          # build's installer writes that stamp, and the older one knows nothing of it. Left in
-          # place from the silent install above it says $env:CONTINUUM_VERSION beside a version.txt
-          # that says $prevVersion, and the updater reads that pair - correctly - as an install that
-          # did not finish, so it reports the installed version as 0.0.0. The proof would then be
-          # about a folder no person has. Removed, the folder is what a $prevVersion machine is.
-          Remove-Item (Join-Path $dir 'install-complete.txt') -Force -ErrorAction SilentlyContinue
+          # The stamp is the previous version's own now: the folder was emptied and that release
+          # installed into it, so version.txt and install-complete.txt agree. Removing it - which
+          # is what this step did while the folder was still the new build's - made the updater
+          # report the installed version as 0.0.0 ("version.txt says X but there is no
+          # install-complete.txt, so the last install did not finish") and offer the previous
+          # release to a machine that already had it. It stays, and what it says is printed.
+          $stamp = Join-Path $dir 'install-complete.txt'
+          if (Test-Path $stamp) {
+            Write-Host "the previous version's own stamp says $((Get-Content $stamp -Raw).Trim())"
+          } else {
+            Write-Host 'the previous release ships no install-complete.txt, so the updater reads this folder as an older one'
+          }
           # The installed previous release carries ITS OWN updater, which knows nothing of
           # -Download. What is being proved is the updater this build ships, so that copy is the
           # one that runs here - and that is also the honest limit of the change: the first
@@ -4570,11 +4575,18 @@ jobs:
           $installed = (Get-Content (Join-Path $dir 'version.txt') -Raw).Trim()
           Write-Host "installed the previous release: version.txt says $installed"
           if ($installed -ne $prevVersion) { throw "the previous installer put $installed on the machine, not $prevVersion" }
-          # The stamp this build's installer writes, left behind by the silent install above, says
-          # this build beside a version.txt that says $prevVersion - which the updater reads, rightly,
-          # as an install that did not finish and reports as 0.0.0. A $prevVersion machine has no such
-          # file, so neither does this one: what updates itself below is $prevVersion, not 0.0.0.
-          Remove-Item (Join-Path $dir 'install-complete.txt') -Force -ErrorAction SilentlyContinue
+          # The stamp is the previous version's own now: the folder was emptied and that release
+          # installed into it, so version.txt and install-complete.txt agree. Removing it - which
+          # is what this step did while the folder was still the new build's - made the updater
+          # report the installed version as 0.0.0 ("version.txt says X but there is no
+          # install-complete.txt, so the last install did not finish") and offer the previous
+          # release to a machine that already had it. It stays, and what it says is printed.
+          $stamp = Join-Path $dir 'install-complete.txt'
+          if (Test-Path $stamp) {
+            Write-Host "the previous version's own stamp says $((Get-Content $stamp -Raw).Trim())"
+          } else {
+            Write-Host 'the previous release ships no install-complete.txt, so the updater reads this folder as an older one'
+          }
           # This step proves the apply path of the updater THIS BUILD ships. Installing the
           # previous release put that release's own update.ps1 in the folder, so this build's
           # copy is put back before anything is applied - otherwise the step would prove the old
@@ -5650,12 +5662,18 @@ jobs:
           $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
           $installed = (Get-Content (Join-Path $dir 'version.txt') -Raw).Trim()
           if ($installed -ne $prevVersion) { throw "the previous installer put $installed on the machine, not $prevVersion" }
-          # The stamp this build's installer writes, left behind by the silent install above, says
-          # this build beside a version.txt that says $prevVersion. The stock updater reads that
-          # pair as an install that did not finish and reports the installed version as 0.0.0, so
-          # it would offer the update to a machine that is up to date. A $prevVersion machine has
-          # no such file, and neither does this one.
-          Remove-Item (Join-Path $dir 'install-complete.txt') -Force -ErrorAction SilentlyContinue
+          # The stamp is the previous version's own now: the folder was emptied and that release
+          # installed into it, so version.txt and install-complete.txt agree. Removing it - which
+          # is what this step did while the folder was still the new build's - made the updater
+          # report the installed version as 0.0.0 ("version.txt says X but there is no
+          # install-complete.txt, so the last install did not finish") and offer the previous
+          # release to a machine that already had it. It stays, and what it says is printed.
+          $stamp = Join-Path $dir 'install-complete.txt'
+          if (Test-Path $stamp) {
+            Write-Host "the previous version's own stamp says $((Get-Content $stamp -Raw).Trim())"
+          } else {
+            Write-Host 'the previous release ships no install-complete.txt, so the updater reads this folder as an older one'
+          }
 
           # Nothing of ours is added. If either of these exists, the step is proving itself.
           Remove-Item (Join-Path $dir 'data\update-state.json') -Force -ErrorAction SilentlyContinue
