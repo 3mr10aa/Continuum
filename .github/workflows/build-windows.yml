@@ -3302,6 +3302,12 @@ jobs:
           $before = @([WindowProbe]::Consoles())
           Write-Host ("console windows on this desktop before the launch: {0}" -f $before.Count)
           $vbs = Join-Path $dir 'Continuum.vbs'
+          # The frame counter is read a few steps below. Its 16 ms tick is otherwise subscribed
+          # only while something on screen is moving, so a window that is launched and left
+          # alone has no frames to count and writes no line at all - which is exactly the case
+          # a freeze looks like. This asks for the tick by name; it travels through wscript,
+          # the batch file and the launcher to the shell.
+          $env:CONTINUUM_FPS_LOG = '1'
           $w = Start-Process -FilePath (Join-Path $env:WINDIR 'System32\wscript.exe') -ArgumentList "`"$vbs`"" -PassThru
           Write-Host ("launched {0} through wscript, pid {1}" -f $vbs, $w.Id)
 

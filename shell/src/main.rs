@@ -1830,6 +1830,21 @@ fn events_path() -> std::path::PathBuf {
     session_path().with_file_name("events.jsonl")
 }
 
+/// Whether the frame counter runs even while nothing on screen is moving.
+///
+/// The 16 ms tick is subscribed only while something animates - a fade, a tween, a page
+/// waiting on its first read - which is what keeps an idle window off the CPU. The price
+/// is that an idle window has no frames to count and writes no line at all: a window that
+/// was launched and left alone looked exactly like a counter that was never built. A
+/// measurement that has to see an idle window, or a frozen one, asks for the tick by name
+/// with CONTINUUM_FPS_LOG=1, and nothing pays for it otherwise.
+fn fps_log_forced() -> bool {
+    match std::env::var("CONTINUUM_FPS_LOG") {
+        Ok(v) => v.trim() == "1" || v.trim().eq_ignore_ascii_case("true"),
+        Err(_) => false,
+    }
+}
+
 fn event(kind: &str, payload: serde_json::Value) {
     use std::io::Write;
     let path = events_path();
@@ -6473,6 +6488,10 @@ impl App {
             || (self.tab == 3 && self.log_line.is_empty())
             || (self.tab == 9 && self.space_line.is_empty())
             || (self.tab == 7 && self.reports.is_empty())
+            // The frame counter needs the tick to have a frame at all: an idle window is
+            // exactly the case a freeze looks like, so when a measurement asks for it the
+            // tick stays on with nothing moving.
+            || fps_log_forced()
         {
             Subscription::batch(vec![
                 keys,
