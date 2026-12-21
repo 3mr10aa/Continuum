@@ -22,7 +22,9 @@ New-Item -ItemType Directory -Force -Path $outside | Out-Null
 
 # The bytes a real update would carry, small enough to copy and hashed the same way.
 $payload = Join-Path $inside 'Continuum-Setup-9.9.9.exe'
-[System.IO.File]::WriteAllBytes($payload, [byte[]](1..512))
+$bytes = New-Object byte[] 512
+for ($i = 0; $i -lt $bytes.Length; $i++) { $bytes[$i] = [byte]($i % 251) }
+[System.IO.File]::WriteAllBytes($payload, $bytes)
 $payloadSize = (Get-Item $payload).Length
 $payloadSha = (Get-FileHash $payload -Algorithm SHA256).Hash.ToLower()
 $outsidePayload = Join-Path $outside 'Continuum-Setup-9.9.9.exe'
