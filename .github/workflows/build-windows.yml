@@ -4275,6 +4275,7 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.prove_update) }}
         env:
           PROOF_FEED: ${{ inputs.feed }}
+          CONTINUUM_UPDATE_SIGNING_KEY: ${{ secrets.CONTINUUM_UPDATE_SIGNING_KEY }}
         run: |
           $ErrorActionPreference = 'Stop'
           $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
@@ -4390,15 +4391,29 @@ jobs:
           # publish step wrote, so what is proved is an installed $prevVersion downloading THIS
           # build and stopping there.
           $updater = Join-Path $dir 'update.ps1'
-          $feedArgs = @()
-          if (-not $env:PROOF_FEED -and $env:PROOF_FEED_DEFAULT) {
-            $env:PROOF_FEED = $env:PROOF_FEED_DEFAULT
-            Write-Host 'download-only proof: no feed given, so the prerelease feed this run published is the one it reads'
+          # The bytes and the feed are both this run's own: out/latest.json is signed by the step
+          # above, and its url is pointed at the setup this run built, on this machine. A
+          # published feed carries only builds that were already published, so a 0.6.0 machine
+          # read the newest stable (v0.5.5), answered "up to date" and failed this step for a
+          # reason that is not a fault (run 50814613795). The download itself is untouched: the
+          # updater's WebClient reads a file:// URI, writes the .part, hashes it, renames it and
+          # writes the same state file.
+          $proofFeed = Join-Path (Get-Location).Path 'out/latest-proof.json'
+          $setupOut = (Resolve-Path ("out/Continuum-Setup-{0}.exe" -f $env:CONTINUUM_VERSION)).Path
+          $proofManifest = Get-Content -LiteralPath (Join-Path (Get-Location).Path 'out/latest.json') -Raw | ConvertFrom-Json
+          $proofManifest.platforms.'windows-x86_64'.url = ([System.Uri]$setupOut).AbsoluteUri
+          $proofManifest | ConvertTo-Json -Depth 6 | Set-Content -Path $proofFeed -Encoding utf8NoBOM
+          if (-not $env:CONTINUUM_UPDATE_SIGNING_KEY) { throw "the update-signing key is not set, so the feed this proof reads cannot be signed" }
+          python -m pip install --disable-pip-version-check --quiet cryptography
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) 'build-signing-key.pem'), ($env:CONTINUUM_UPDATE_SIGNING_KEY.TrimEnd() + "`n"), [System.Text.UTF8Encoding]::new($false))
+          try {
+            python installer/sign-manifest.py --key build-signing-key.pem --manifest $proofFeed --out "$proofFeed.sig"
+            if ($LASTEXITCODE -ne 0) { throw "signing the proof feed failed with $LASTEXITCODE" }
+          } finally {
+            Remove-Item 'build-signing-key.pem' -Force -ErrorAction SilentlyContinue
           }
-          if ($env:PROOF_FEED) {
-            $feedArgs = @('-Feed', $env:PROOF_FEED)
-            Write-Host "download-only proof: asking $($env:PROOF_FEED) instead of the default feed"
-          }
+          Write-Host ("download-only proof: this run's own setup at {0}, read through the signed feed {1}" -f $setupOut, $proofFeed)
+          $feedArgs = @('-ManifestFile', $proofFeed)
           $dlArgs = @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',$updater,'-AppDir',$dir,'-Download','-Force','-Timeout','900') + $feedArgs
           $out = & powershell @dlArgs 2>&1 | Out-String
           $code = $LASTEXITCODE
