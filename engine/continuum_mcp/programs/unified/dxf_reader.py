@@ -2,9 +2,9 @@
 """ASCII DXF reader with no third-party packages.
 
 Handles LINE, LWPOLYLINE/POLYLINE (with bulges), CIRCLE, ARC, ELLIPSE, SPLINE
-(approximated), TEXT, MTEXT, ATTRIB and INSERT (nested blocks, scale, rotation,
-arrays, mirrored extrusion). Anything else is COUNTED in `unsupported`, never
-silently dropped. DWG is handed to LibreDWG's `dwg2dxf` when it is on PATH.
+(approximated), TEXT, MTEXT, ATTRIB, DIMENSION, LEADER, HATCH, SOLID and INSERT
+(nested blocks, scale, rotation, arrays, mirrored extrusion). Anything else is
+COUNTED in `unsupported`, never silently dropped. DWG is handed to LibreDWG's `dwg2dxf` when it is on PATH.
 """
 from __future__ import annotations
 
@@ -224,7 +224,175 @@ def _primitive(r: _Record):
         if not text:
             return None
         return {**base, "type": "text", "pts": [point if k == "MTEXT" else mx(point)], "text": text}
+    if k == "DIMENSION":
+        return _dimension_primitive(r, base, mx)
+    if k == "LEADER":
+        return _leader_primitive(r, base, mx)
+    if k == "SOLID":
+        # A SOLID stores its four corners in the order p1, p2, p3, p4 and draws them p1-p2-p4-p3;
+        # a three-corner solid repeats the last point.
+        corners = [(r.num(10), r.num(20)), (r.num(11), r.num(21)),
+                   (r.num(12), r.num(22)), (r.num(13), r.num(23))]
+        if corners[2] == corners[3]:
+            points = [corners[0], corners[1], corners[2]]
+        else:
+            points = [corners[0], corners[1], corners[3], corners[2]]
+        return {**base, "type": "solid", "pts": [mx(p) for p in points], "closed": True}
+    if k == "HATCH":
+        paths = _hatch_paths(r, mx)
+        if not paths:
+            return None
+        return {**base, "type": "hatch", "pts": paths[0], "closed": True,
+                "pattern": (r.first(2, "") or "").strip(), "solid": bool(int(r.num(70))),
+                "paths": len(paths)}
     return None
+
+
+def _dimension_primitive(r, base, mx):
+    """DIMENSION: its own definition points, its measurement and its style text.
+
+    The graphics of a dimension live in an anonymous block (*D...) that is never inserted, so the
+    entity's own group codes are what a reader can honestly take: where the dimension is drawn, the
+    extension line origins, the text position, and the measurement the file itself states.
+    """
+    points = []
+    for xc, yc in ((10, 20), (13, 23), (14, 24), (11, 21)):
+        if r.first(xc) is not None and r.first(yc) is not None:
+            points.append(mx((r.num(xc), r.num(yc))))
+    if not points:
+        return None
+    measurement = r.first(42)
+    try:
+        measurement = float(measurement) if measurement is not None else None
+    except ValueError:
+        measurement = None
+    return {**base, "type": "dimension", "pts": points,
+            "measurement": measurement,
+            "text": _clean_text(r.first(1, "") or ""),
+            "dimtype": int(r.num(70)),
+            "style": (r.first(3, "") or "").strip(),
+            "block": (r.first(2, "") or "").strip()}
+
+
+def _leader_primitive(r, base, mx):
+    """LEADER: the vertex chain the arrow follows (code 76 states how many)."""
+    count = int(r.num(76)) if r.first(76) is not None else None
+    points, x = [], None
+    for code, value in r.data:
+        if code == 10:
+            x = float(value)
+        elif code == 20 and x is not None:
+            points.append(mx((x, float(value))))
+            x = None
+    if count is not None:
+        points = points[:count]
+    if len(points) < 2:
+        return None
+    return {**base, "type": "leader", "pts": points, "style": (r.first(3, "") or "").strip()}
+
+
+def _hatch_paths(r, mx):
+    """HATCH: one boundary path per entry, from the polyline or edge form the file states.
+
+    Group codes are read in order because a HATCH is a sequence, not a bag: 91 states how many
+    paths follow, 92 the path type, and inside a path 93 how many vertices or edges to expect.
+    """
+    data = list(r.data)
+    start = next((i for i, (c, _v) in enumerate(data) if c == 91), None)
+    if start is None:
+        return []
+    try:
+        count_paths = int(float(data[start][1]))
+    except ValueError:
+        return []
+    i, paths = start + 1, []
+    for _ in range(count_paths):
+        while i < len(data) and data[i][0] != 92:
+            i += 1
+        if i >= len(data):
+            break
+        try:
+            flag = int(float(data[i][1]))
+        except ValueError:
+            break
+        i += 1
+        points = []
+        if flag & 2:
+            vertices = 0
+            while i < len(data) and data[i][0] in (72, 73, 93):
+                if data[i][0] == 93:
+                    try:
+                        vertices = int(float(data[i][1]))
+                    except ValueError:
+                        vertices = 0
+                i += 1
+            got, x = 0, None
+            while i < len(data) and got < vertices:
+                code, value = data[i]
+                if code == 10:
+                    x = float(value)
+                elif code == 20 and x is not None:
+                    points.append(mx((x, float(value))))
+                    x = None
+                    got += 1
+                elif code in (97, 75, 76, 98, 450, 470):
+                    break
+                i += 1
+        else:
+            while i < len(data) and data[i][0] != 93:
+                i += 1
+            if i >= len(data):
+                break
+            try:
+                edges = int(float(data[i][1]))
+            except ValueError:
+                break
+            i += 1
+            for _edge in range(edges):
+                while i < len(data) and data[i][0] != 72:
+                    i += 1
+                if i >= len(data):
+                    break
+                try:
+                    kind = int(float(data[i][1]))
+                except ValueError:
+                    break
+                i += 1
+                segment = {"start": None, "end": None, "centre": None, "radius": None,
+                           "start_angle": None, "end_angle": None}
+                while i < len(data) and data[i][0] not in (72, 92, 97, 75, 76, 98, 450, 470):
+                    code, value = data[i]
+                    if code == 10:
+                        segment["start"] = float(value)
+                    elif code == 20 and segment["start"] is not None:
+                        segment["start"] = (segment["start"], float(value))
+                    elif code == 11:
+                        segment["centre"] = float(value)
+                    elif code == 21 and segment["centre"] is not None:
+                        segment["centre"] = (segment["centre"], float(value))
+                    elif code == 40:
+                        segment["radius"] = float(value)
+                    elif code == 50:
+                        segment["start_angle"] = float(value)
+                    elif code == 51:
+                        segment["end_angle"] = float(value)
+                    i += 1
+                if kind == 1 and segment["start"] and segment["centre"]:
+                    points += [mx(segment["start"]), mx(segment["centre"])]
+                elif kind == 2 and segment["centre"] and segment["radius"]:
+                    a0 = math.radians(segment["start_angle"] or 0.0)
+                    a1 = math.radians(segment["end_angle"] or 360.0)
+                    sweep = (a1 - a0) % (2 * math.pi) or 2 * math.pi
+                    arc = _arc_points(segment["centre"][0], segment["centre"][1],
+                                      segment["radius"], a0, sweep)
+                    points += [mx(p) for p in arc]
+                elif segment["start"] and segment["centre"]:
+                    points += [mx(segment["start"]), mx(segment["centre"])]
+                elif segment["start"]:
+                    points.append(mx(segment["start"]))
+        if len(points) >= 2:
+            paths.append(points)
+    return paths
 
 
 class _Expander:
