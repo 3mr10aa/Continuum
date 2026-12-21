@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-21T23:37Z",
+ "generated_at": "2026-12-21T23:45Z",
  "root": "continuum",
  "excludes": [
   "SHA256SUMS.json",
@@ -2937,7 +2937,7 @@
   {
    "path": "shell-slint/Cargo.lock",
    "bytes": 150167,
-   "sha256": "b6965986d56d80b3b2d66803a457771e111e46dcf7bc1a16eb6619e5eb6373c6"
+   "sha256": "793d8c9ba84301056382c004944de45fda8f106815637a1d1a61063203d04865"
   },
   {
    "path": "shell-slint/Cargo.toml",
@@ -6307,7 +6307,7 @@
   {
    "path": "shell/Cargo.lock",
    "bytes": 136079,
-   "sha256": "31b79edbc0e3942f75e743b86f9751f5fa07e513b8915fd0ce4e6d114b3425e3"
+   "sha256": "64a7ff23c164ef9bf0ad5bc646a92f6ff8d475ce7447b47286aaf718e76ec9ea"
   },
   {
    "path": "shell/Cargo.toml",
