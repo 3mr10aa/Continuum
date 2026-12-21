@@ -13136,14 +13136,20 @@ fn contestants(limit: usize) -> Vec<serde_json::Value> {
 fn round_models(round: usize, n: usize) -> (Vec<serde_json::Value>, Vec<serde_json::Value>,
                                             Option<serde_json::Value>) {
     let all = turn_order(contestants(9), round);
-    // The round is what he chose, and the model after them judges them. With fewer models on
-    // the engine than the round plus a judge, the round shrinks to what exists and no judge is
-    // named: the engine then judges with a model of its own choosing, and the page says so.
-    let room = all.len().saturating_sub(1).max(2);
-    let n = n.clamp(2, 8).min(room).min(all.len().max(2));
-    let contestants_in_round: Vec<serde_json::Value> = all.iter().take(n).cloned().collect();
-    let judge = all.get(n).cloned();
+    let (contestants_in_round, judge) = split_round(&all, n);
     (contestants_in_round.clone(), contestants_in_round, judge)
+}
+
+/// A round of n, and the model after them as the judge.
+///
+/// The judge is his, not the engine's: it is the model that follows the round. When the engine
+/// has no model left over, the round is still the round he chose and nobody is named as judge -
+/// the engine then judges with one of its own, and the page says so in words.
+fn split_round(all: &[serde_json::Value], n: usize) -> (Vec<serde_json::Value>, Option<serde_json::Value>) {
+    let n = n.clamp(2, 8).min(all.len());
+    let contestants: Vec<serde_json::Value> = all.iter().take(n).cloned().collect();
+    let judge = if all.len() > n { all.get(n).cloned() } else { None };
+    (contestants, judge)
 }
 
 /// The order this round asks in: the list turned by one each round, so the model that was
@@ -15374,6 +15380,32 @@ mod core_zoom_tests {
         let back = c.live_camera().distance;
         println!("ZOOM3D distance back {back:.3}");
         assert!(back > after, "a wheel down must move the eye back: {after} -> {back}");
+    }
+
+    #[test]
+    fn a_round_is_the_number_he_chose_and_the_model_after_them_judges() {
+        let models: Vec<serde_json::Value> = (0..9)
+            .map(|i| serde_json::json!({ "model": format!("m{i}") }))
+            .collect();
+        // Four: four contestants and the fifth judges, and the judge is not among them.
+        let (four, judge) = split_round(&models, 4);
+        assert_eq!(four.len(), 4, "four contestants");
+        assert_eq!(judge.as_ref().unwrap()["model"], "m4", "the fifth judges");
+        assert!(!four.iter().any(|c| c["model"] == "m4"), "the judge is not a contestant");
+        // Eight: eight and the ninth.
+        let (eight, judge) = split_round(&models, 8);
+        assert_eq!(eight.len(), 8);
+        assert_eq!(judge.as_ref().unwrap()["model"], "m8");
+        // Two: two and the third.
+        let (two, judge) = split_round(&models, 2);
+        assert_eq!(two.len(), 2);
+        assert_eq!(judge.as_ref().unwrap()["model"], "m2");
+        // A choice larger than the list is the list, and no judge is named: the engine judges.
+        let few: Vec<serde_json::Value> = models.iter().take(3).cloned().collect();
+        let (three, judge) = split_round(&few, 8);
+        assert_eq!(three.len(), 3);
+        assert!(judge.is_none(), "no model left over, so the engine judges");
+        println!("ROUND 4+1 / 8+1 / 2+1 / 3+engine");
     }
 
     #[test]
