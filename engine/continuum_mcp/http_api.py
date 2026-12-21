@@ -18,6 +18,7 @@ from .exceptions import ApprovalRequired
 from .security.keystore import KeyStoreError
 from .security.redaction import redact, redact_obj
 from .instructions import FORMATTING_CONTRACT, chat_instructions
+from . import memory as chat_memory
 from . import terms as vocabulary
 from .core_geometry import GeometryRefused, read_drawing
 from .solid import SolidRefused, extrude
@@ -33,6 +34,55 @@ def eprintln(message: str) -> None:
 
 
 MAX_BODY_BYTES = 16 * 1024 * 1024
+
+# The last instructions this process recorded, per collector directory. The text is written
+# once per distinct version and the hash on every turn: a person reading the log can answer
+# "what was the model told" without the log growing by the whole block every turn.
+_INSTRUCTION_HASHES: dict[str, str] = {}
+
+
+def _note_instructions(app, blocks: list, session_id: str, memory_chars: int = 0) -> None:
+    """Record what the model was actually handed, so the instructions are a fact in the log."""
+    text = "\n\n".join(b for b in blocks if b)
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+    key = str(getattr(getattr(app, "collector", None), "dir", ""))
+    payload = {"hash": digest, "chars": len(text), "blocks": len([b for b in blocks if b]),
+               "memory_chars": memory_chars,
+               "openers": [b.splitlines()[0][:140] for b in blocks if b and b.splitlines()]}
+    if _INSTRUCTION_HASHES.get(key) != digest:
+        payload["text"] = text
+        _INSTRUCTION_HASHES[key] = digest
+    try:
+        app.collector.record("instructions", payload, session_id=session_id)
+    except Exception as exc:  # noqa: BLE001 - the record is not worth the turn
+        app.run_log.append({"event": "instructions_not_recorded",
+                            "error": f"{type(exc).__name__}: {exc}"})
+
+
+def _remember_run(app, record: dict, messages: list, session_id: str = "") -> None:
+    """A round of the arena, or a panel, in the same memory the chat writes to.
+
+    The round's own record goes to runs/<id>.json, and the history index needs an embedder
+    this build does not ship, so a round was remembered nowhere a later model could read.
+    One record here puts it beside the chat turns: the question, how many models answered,
+    which one the judge named, and why.
+    """
+    try:
+        arena = record.get("arena") or {}
+        judge = arena.get("judge") or {}
+        winner = judge.get("winner") or ""
+        reasons = judge.get("reasons") or ""
+        results = record.get("results") or []
+        answer = f"arena: {len(results)} model(s) answered; the judge named {winner or 'no winner'}"
+        if reasons:
+            answer += f" - {reasons}"
+        chat_memory.write(app.collector, chat_memory.turn_record(
+            question=chat_memory.question_of(messages), answer=answer,
+            model=winner or "arena", session_id=session_id, status="arena", source="arena"),
+            session_id=session_id)
+    except Exception as exc:  # noqa: BLE001 - a run is not lost because its memory is
+        app.run_log.append({"event": "run_not_remembered",
+                            "error": f"{type(exc).__name__}: {exc}"})
 
 
 class ClientGone(Exception):
@@ -1824,6 +1874,8 @@ class ApiServer:
                                 "models": short.rows})
                     else:
                         record = app.panel.run(specs, messages, purpose)
+                    # One record of the round, in the memory every model reads from.
+                    _remember_run(app, record, messages, session_id=str(body.get("session_id") or ""))
                     return self._send(200, {"ok": True, "run": _run_view(record)})
                 if len(rest) == 3 and rest[0] == "runs" and rest[2] == "approve":
                     body = self._body() or {}
@@ -2129,17 +2181,42 @@ class ApiServer:
                 # models that can read them. The vocabulary note is ours either way: the same
                 # words spelled the same way.
                 incoming = list(messages)
+                session_id = str(body.get("session_id") or "")
+                # What earlier turns in this conversation actually did. Read from the one
+                # collector, by the conversation's own id, and put in front of the model before
+                # it answers: a model told nothing about the turn before it starts the same
+                # work again, which is what the owner saw. A read that fails is a note in the
+                # log, never a failed turn.
+                memory_block = ""
+                try:
+                    memory_block = chat_memory.render(chat_memory.recent(app.collector,
+                                                                         session_id=session_id))
+                except Exception as exc:  # noqa: BLE001 - memory is never worth a turn
+                    app.run_log.append({"event": "memory_unreadable",
+                                        "error": f"{type(exc).__name__}: {exc}"})
                 # The chat route now carries the identity the MCP routes always had: what this
-                # application is, what Core is, and what the registry can do. A local model gets
-                # the compact block instead - a 0.6B cannot hold the full one - and if the block
+                # application is, what Core is, what the registry can do, how to write, what the
+                # earlier turns did, and what a turn leaves behind. A local model gets the
+                # compact block instead - a 0.6B cannot hold the full one - and if the block
                 # cannot be built the formatting contract is still sent, so a chat answers.
                 if local_route:
                     identity = LOCAL_SYSTEM_PROMPT
                 else:
                     try:
-                        identity = chat_instructions(app.chat_catalogue().names())
+                        identity = chat_instructions(app.chat_catalogue().names(),
+                                                     memory=memory_block)
                     except Exception:  # noqa: BLE001 - a chat without the block still answers
                         identity = FORMATTING_CONTRACT
+                # The instructions are recorded, so "the instructions are empty" and "the
+                # instructions are fine" are both checkable facts instead of opinions. The
+                # stable part is hashed every turn and written once per version; the memory is
+                # counted beside it, because a hash that moved every turn would write the whole
+                # block to the log each time.
+                try:
+                    stable = chat_instructions(app.chat_catalogue().names(), memory="")
+                except Exception:  # noqa: BLE001
+                    stable = identity
+                _note_instructions(app, [stable], session_id, memory_chars=len(memory_block))
                 # One system message, not two. The identity block and the vocabulary note are
                 # joined in the same order with the same words and one blank line between them:
                 # nothing is cut and nothing is reworded. Some chat templates refuse a second
@@ -2170,7 +2247,6 @@ class ApiServer:
                                     # prompt after the system blocks were folded into one.
                                     "note_head": str(hub["note"] or "")[:100],
                                     "note_tail": str(hub["note"] or "")[-100:]})
-                session_id = str(body.get("session_id") or "")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Cache-Control", "no-store")
@@ -2655,6 +2731,25 @@ class ApiServer:
                                                    model=model.get("model", ""), text=text,
                                                    finish_reason=finish_reason, usage=usage,
                                                    attachments=attachment_names, latency_ms=latency)
+                        # The turn, with the person's own words beside the answer: the one record
+                        # the next model reads. A reply stored without its question could not be
+                        # rebuilt into a conversation, which is why the memory existed and
+                        # answered nothing. A failure to write it is a line in the log, never a
+                        # turn the person loses.
+                        try:
+                            asked_text = (chat_memory.question_of(body.get("messages") or [])
+                                          or str(body.get("message") or ""))
+                            chat_memory.write(app.collector, chat_memory.turn_record(
+                                question=asked_text, answer=text,
+                                model=model.get("model", ""), provider=model.get("provider", ""),
+                                session_id=session_id,
+                                tools=[str(a.get("tool", "")) for a in (outcome.get("tool_audit") or [])],
+                                files=attachment_names,
+                                status=finish_reason or ("ok" if text else "empty"),
+                                said=model.get("why", "")), session_id=session_id)
+                        except Exception as exc:  # noqa: BLE001 - the answer is already written
+                            app.run_log.append({"event": "turn_not_remembered",
+                                                "error": f"{type(exc).__name__}: {exc}"})
                         emit("done", {"text": text, "session_id": session_id,
                                       "set_aside": set_aside,
                                       "model": model.get("model"), "usage": usage,
@@ -3044,6 +3139,9 @@ def _with_attachments(messages: list, attachments: list, session_id: str = "") -
 def _run_view(record: dict) -> dict:
     return {"run_id": record.get("run_id"), "status": record.get("status"), "created_at": record.get("created_at"),
             "input_hash": record.get("input_hash"), "purpose": record.get("purpose"),
+            # The question the round was asked: the screen writes a report per round, and a
+            # report with no question in it is a verdict nobody can place afterwards.
+            "question": chat_memory.question_of(record.get("messages") or []),
             "models": [{"name": r.get("model"), "started_at": r.get("started_at"),
                         "finished_at": r.get("finished_at"), "output": r.get("output"),
                         "artifact_path": r.get("artifact_path") or "", "error": r.get("error")}

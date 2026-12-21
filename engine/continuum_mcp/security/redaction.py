@@ -8,6 +8,14 @@ from typing import Any
 
 _PATTERNS = [
     re.compile(r"sk-[A-Za-z0-9_\-]{12,}"),
+    # Groq's own prefix, and the default provider in this build: a key pasted into the chat
+    # matched no pattern here, so it was written to the collector in the clear while the
+    # collector's own docstring promised no key is ever stored. The same hole existed for
+    # the other prefixes below.
+    re.compile(r"\bgsk_[A-Za-z0-9_\-]{16,}"),
+    re.compile(r"\btgp_[A-Za-z0-9_\-]{16,}"),
+    re.compile(r"\bxai-[A-Za-z0-9_\-]{16,}"),
+    re.compile(r"\bhf_[A-Za-z0-9]{20,}"),
     re.compile(r"AIza[0-9A-Za-z_\-]{20,}"),
     re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"),
     re.compile(r"xox[baprs]-[A-Za-z0-9\-]{10,}"),
