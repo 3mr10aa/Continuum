@@ -4727,58 +4727,61 @@ slint::slint! {
             background: sheet;
             animate opacity { duration: 160ms; }
             scrim := TouchArea { }
+            // A strip, not a card. He asked for «شريط زجاجي بألوان البرنامج»: one line across the
+            // window carrying the version and what is happening, with the two answers at its
+            // trailing end, in the same glass the popovers use and the app's own accent.
             Rectangle {
-                x: (parent.width - 460px) / 2; y: (parent.height - 230px) / 2;
-                width: 460px; height: self.card-h;
-                property <length> card-h: 230px;
-                border-radius: 16px;
-                // The sheet brush, not the panel one: a panel is 66% and let the empty-chat
-                // hint read through the sentence carrying the promise. Sheet over sheet is
-                // the tree's own two brushes, not a colour invented for one dialog.
+                x: (parent.width - 600px) / 2;
+                // Under the head row, not across it: the row is the app's own line and a
+                // prompt does not get to sit on top of it.
+                y: 64px;
+                width: 600px; height: 64px;
+                border-radius: 14px;
                 background: sheet;
                 border-width: 1px; border-color: hairline-strong;
-                VerticalLayout {
-                    padding-left: 20px; padding-right: 20px;
-                    padding-top: 18px; padding-bottom: 16px;
-                    spacing: 10px;
-                    alignment: start;
+                // The accent edge on the reading side, the one mark this tree uses to say
+                // "this is the app talking", not a colour invented for one dialog.
+                Rectangle {
+                    x: root.is-rtl ? parent.width - 3px : 0px; y: 12px;
+                    width: 3px; height: parent.height - 24px; border-radius: 2px;
+                    background: accent;
+                }
+                Text {
+                    // On the side the answers are not: in a right-to-left strip the two buttons
+                    // take the left end, so the words start where they end and never run under
+                    // them. Both boxes are the same width, so the strip is symmetric.
+                    x: root.is-rtl ? 244px : 16px; y: 12px; width: parent.width - 260px; height: 18px;
+                    text: root.update-version; color: root.ink; font-size: 12px;
+                    vertical-alignment: center;
+                    horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                }
+                Text {
+                    x: root.is-rtl ? 244px : 16px; y: 32px; width: parent.width - 260px; height: 18px;
+                    text: root.update-line; color: root.dim; font-size: 11px;
+                    vertical-alignment: center;
+                    horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                }
+                Rectangle {
+                    x: root.is-rtl ? 16px : parent.width - 16px - 96px; y: 17px;
+                    width: 96px; height: 30px; border-radius: 15px;
+                    background: fill-rest;
+                    border-width: 1px; border-color: hairline-strong;
+                    Text { x: 0; y: 8px; width: parent.width; text: root.lang == "en" ? "Later" : "بعدين"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
+                    TouchArea { clicked => { root.update_later(); } }
+                }
+                Rectangle {
+                    x: root.is-rtl ? 120px : parent.width - 16px - 96px - 8px - 116px; y: 17px;
+                    width: 116px; height: 30px; border-radius: 15px;
+                    background: root.update-applying ? #ffffff14 : accent;
+                    border-width: 1px; border-color: hairline-strong;
                     Text {
-                        text: root.lang == "en" ? "An update is ready" : "تحديث جاهز";
-                        color: root.ink; font-size: 14px;
-                        horizontal-alignment: root.is-rtl ? right : left;
+                        x: 0; y: 8px; width: parent.width;
+                        text: root.update-applying
+                            ? (root.lang == "en" ? "applying…" : "بيتحدّث…")
+                            : (root.lang == "en" ? "Update now" : "حدّث دلوقتي");
+                        color: root.ink; font-size: 11px; horizontal-alignment: center;
                     }
-                    Text {
-                        text: root.update-version; color: root.ink; font-size: 12px;
-                        horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
-                    }
-                    Text {
-                        text: root.update-line; color: root.dim; font-size: 11px;
-                        horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
-                    }
-                    HorizontalLayout {
-                        alignment: end;
-                        spacing: 8px;
-                        Rectangle {
-                            width: 96px; height: 30px; border-radius: 15px;
-                            background: fill-rest;
-                            border-width: 1px; border-color: hairline-strong;
-                            Text { x: 0; y: 8px; width: parent.width; text: root.lang == "en" ? "Later" : "بعدين"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
-                            TouchArea { clicked => { root.update_later(); } }
-                        }
-                        Rectangle {
-                            width: 116px; height: 30px; border-radius: 15px;
-                            background: root.update-applying ? #ffffff14 : accent;
-                            border-width: 1px; border-color: hairline-strong;
-                            Text {
-                                x: 0; y: 8px; width: parent.width;
-                                text: root.update-applying
-                                    ? (root.lang == "en" ? "applying…" : "بيتحدّث…")
-                                    : (root.lang == "en" ? "Update now" : "حدّث دلوقتي");
-                                color: root.ink; font-size: 11px; horizontal-alignment: center;
-                            }
-                            TouchArea { enabled: !root.update-applying; clicked => { root.update_apply(); } }
-                        }
-                    }
+                    TouchArea { enabled: !root.update-applying; clicked => { root.update_apply(); } }
                 }
             }
         }
@@ -11459,6 +11462,27 @@ fn main() -> Result<(), slint::PlatformError> {
         if std::env::var("PROTO_LIGHT_VEIL").is_ok() {
             ui.set_light_veil(true);
         }
+    }
+    // The update strip, open for a picture: the prompt only appears when the updater has a
+    // real payload to offer, which a test box does not have. This puts the strip on screen
+    // with a version and a sentence so its own drawing can be looked at. It is not in the
+    // video and it does not fake a percentage: the shell has no progress number to show.
+    if std::env::var("PROTO_UPDATE").is_ok() {
+        // After the launch's own check, not before it: the check reads the payload, finds
+        // nothing on a test box, and closes the prompt again. A timer puts the strip on
+        // screen after that has happened, so the picture is of the strip and not of a race.
+        let ui_shot = ui.as_weak();
+        let shot = slint::Timer::default();
+        shot.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(2500), move || {
+            if let Some(ui) = ui_shot.upgrade() {
+                ui.set_update_version(slint::SharedString::from("v0.9.4 · 18.4 MB"));
+                ui.set_update_line(slint::SharedString::from(
+                    "جاهز للتنزيل. التنزيل بيبدأ لما تدوس تحدّث دلوقتي.".to_string()));
+                ui.set_update_ready(true);
+                ui.set_update_open(true);
+            }
+        });
+        std::mem::forget(shot);
     }
     if std::env::var("PROTO_OPAQUE").is_ok() {
         ui.set_solid(true);
