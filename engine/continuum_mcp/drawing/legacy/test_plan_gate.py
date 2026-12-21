@@ -194,8 +194,12 @@ def main():
 
     server12, base12, dwg12 = case()
     inspect = call(server12, "dwg.inspect", {"dwg_path": os.path.join(base12, "plan-copy.dwg")})
-    checks.append(("12 dwg.inspect with no plan is refused although it only reads a drawing",
-                   inspect.get("code") == "NO_PLAN", inspect))
+    # 12 used to read the other way round: the reader was refused without a plan, and the
+    # check asserted that refusal. A reader reads - the drawing server's own job gate lets
+    # dwg.inspect through on every call - so a plan for it was a question nobody asked, and
+    # the answer a person got was "no plan came with it" instead of what is in his drawing.
+    checks.append(("12 dwg.inspect with no plan is answered, not refused: a reader reads",
+                   inspect.get("code") != "NO_PLAN", inspect))
 
     server13, base13, dwg13 = case()
     status = call(server13, "run.status", {})

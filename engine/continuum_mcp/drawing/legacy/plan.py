@@ -48,9 +48,13 @@ WRITE_COMMANDS = (
 
 # dwg.inspect is a reader: it opens a drawing and answers what is in it, and a model that
 # cannot read a drawing can do nothing else with it. It is not in the list above, so a chat
-# tool call may run it without a plan. The one call of it that writes is the one that names
-# a dump_path, and that one still needs a plan like any other write.
-READ_UNLESS = {"dwg.inspect": lambda arguments: bool((arguments or {}).get("dump_path"))}
+# tool call may run it without a plan. Naming a dump_path does not change that: the reader
+# writes its own record of what it saw on every call (tool_dwg_inspect defaults the dump to
+# <drawing>.dump.json), so refusing the named one while letting the default through refused
+# a read for the one argument the tool's own schema invites - and answered it with "no plan
+# came with it", which tells a person nothing about the drawing he asked about. The job gate
+# below already lets the reader through on every call; this is the same rule, in one place.
+READ_UNLESS = {"dwg.inspect": lambda arguments: False}
 
 # The gate's own surface: a plan cannot be required to renew a plan.
 GATE_EXEMPT = ("plan.renew",)
