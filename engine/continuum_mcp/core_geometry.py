@@ -259,32 +259,33 @@ def read_drawing(path: str, wall_height: float = 3000.0) -> dict:
             shutil.rmtree(scratch, ignore_errors=True)
 
 
-def _annotation_counts(file: Path) -> tuple[dict, dict]:
-    """What the drawing's annotation carries, counted by the reader that reads it.
+def _annotation_counts(entities: list[dict], file: Path) -> tuple[dict, dict]:
+    """The annotation this read carries, counted from the entities it produced.
 
-    The model this route builds is walls, openings and columns; a dimension, a hatch, a leader
-    and a solid are none of those, and the reader that builds it does not read them. They are
-    counted here by the reader that does, over the same file, in one extra pass that costs a
-    fifth of a second on a 9,000-entity drawing. A count the page cannot show is a count that
-    does not exist for the person reading the screen.
+    The reader reads DIMENSION, HATCH, LEADER, SOLID and POINT now - it hands them to the
+    unified reader instead of skipping them - so the counts come from the same pass as the
+    model, not from a second reader over the same file. A hatch inside a block that is
+    inserted three times is drawn three times; the file's own record count is kept beside it
+    because the two numbers answer different questions.
     """
-    from .programs.unified.dxf_reader import read_dxf as read_annotations
-
-    try:
-        got = read_annotations(str(file))
-    except Exception:  # noqa: BLE001 - a counter that fails must not fail the model
-        return {}, {}
-    counts = {"dimension": 0, "hatch": 0, "leader": 0, "solid": 0}
-    # A hatch inside a block that is inserted three times is drawn three times, and the reader
-    # counts what is drawn. The file's own record count is kept beside it, because the two
-    # numbers answer different questions and the page says which one it is showing.
+    kinds = {"DIMENSION": "dimension", "HATCH": "hatch", "LEADER": "leader", "SOLID": "solid"}
+    counts = {name: 0 for name in kinds.values()}
+    for entity in entities:
+        name = kinds.get(str(entity.get("type") or ""))
+        if name:
+            counts[name] += 1
     records = _record_counts(file)
-    for entity in got.get("entities") or []:
-        kind = str(entity.get("type") or "")
-        if kind in counts:
-            counts[kind] += 1
-    unread = {str(k): int(v) for k, v in (got.get("unsupported") or {}).items() if v}
     counts["hatch_records"] = records.get("HATCH", 0)
+    # What is still unread: a record type the file holds that produced no entity at all. INSERT,
+    # POLYLINE and their children are not on that list - they are expanded into the geometry they
+    # place, which is reading them, not dropping them.
+    produced = {str(e.get("type") or "") for e in entities}
+    unread = {}
+    for kind, count in records.items():
+        if not count or kind in ("INSERT", "POLYLINE", "VERTEX", "SEQEND", "ATTRIB", "ENDBLK", "BLOCK"):
+            continue
+        if ("TEXT" if kind == "MTEXT" else kind) not in produced:
+            unread[kind] = count
     return counts, unread
 
 
@@ -342,7 +343,7 @@ def _model_from_dxf(file: Path, wall_height: float, source: Path, route: str) ->
             f"{source.name}; its layers are: {', '.join(layers[:8]) or 'none named'}",
         )
     check = verify(model)
-    annotations, unread = _annotation_counts(file)
+    annotations, unread = _annotation_counts(entities, file)
     unknown = definitions.apply(unknown_elements(entities))
     return {
         "ok": True,

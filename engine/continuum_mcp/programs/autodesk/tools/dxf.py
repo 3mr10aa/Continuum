@@ -108,6 +108,51 @@ def decide_by_extent(extent_units: float, decision: dict) -> dict:
             "rule": "the file declares no unit; it is read as millimetres, and this is a rule, not a measurement from the file"}
 
 
+# The record types this reader hands to the unified reader instead of parsing itself. It used
+# to skip them outright: they were absent from the table that decides whether a 0-code starts a
+# record at all, so a DIMENSION, a HATCH, a LEADER, a SOLID or a POINT never became a record and
+# vanished before any other code saw it - Amr's plan lost 560 dimensions and 186 hatches that
+# way. The parsing lives in programs/unified/dxf_reader.py, which reads all five and has tests;
+# this reader only collects the record's own pairs and asks it, so there is one parser and not
+# two that drift.
+ANNOTATION_TYPES = ("DIMENSION", "HATCH", "LEADER", "SOLID", "POINT")
+
+
+def _collect(target: dict, code: str, value: str) -> None:
+    """Keep a delegated record's own group codes, in the order the file wrote them."""
+    target["_pairs"].append((code, value))
+
+
+def _from_annotation(entity: dict):
+    """A delegated record -> this reader's entity shape, or None when it carries no geometry."""
+    from ...unified.dxf_reader import _Record, _primitive
+
+    record = _Record(str(entity.get("type") or ""))
+    try:
+        record.data = [(int(code), value) for code, value in entity.get("_pairs") or []]
+    except (TypeError, ValueError):
+        return None
+    try:
+        got = _primitive(record)
+    except Exception:  # noqa: BLE001 - one unreadable record must not fail the drawing
+        return None
+    if not got:
+        return None
+    points = [list(p) for p in (got.get("pts") or [])
+              if isinstance(p, (list, tuple)) and len(p) >= 2]
+    if not points:
+        return None
+    out = {"type": str(got.get("type") or entity.get("type") or "").upper(),
+           "layer": got.get("layer") or entity.get("layer") or "0", "pts": points}
+    if got.get("closed"):
+        out["closed"] = True
+    if got.get("text"):
+        out["text"] = got["text"]
+    if got.get("measurement") is not None:
+        out["measurement"] = got["measurement"]
+    return out
+
+
 def read_dxf(path: str) -> dict:
     raw = Path(path).read_bytes()
     text = raw.decode("utf-8", errors="replace") if b"\xef\xbb\xbf" in raw[:3] or _is_utf8(raw) \
@@ -133,6 +178,8 @@ def read_dxf(path: str) -> dict:
                 cur = {"_vertex": poly}
             elif v == "SEQEND" and poly is not None:
                 ents.append(poly); poly = None
+            elif v in ANNOTATION_TYPES:
+                cur = {"type": v, "layer": "0", "pts": [], "_pairs": []}
             elif v in ("LINE", "LWPOLYLINE", "POLYLINE", "INSERT", "CIRCLE", "TEXT", "MTEXT"):
                 cur = {"type": "TEXT" if v == "MTEXT" else v, "layer": "0", "pts": [], "_x": None}
                 if v == "LWPOLYLINE":
@@ -142,12 +189,20 @@ def read_dxf(path: str) -> dict:
             i += 1; continue
         tgt = cur if cur is not None else (poly if poly is not None and c in ("8", "70") else None)
         if tgt is not None:
-            _apply(tgt, c, v)
+            if "_pairs" in tgt:
+                _collect(tgt, c, v)
+            else:
+                _apply(tgt, c, v)
         i += 1
     if cur is not None:
         ents.append(cur)
     out = []
     for e in ents:
+        if "_pairs" in e:
+            got = _from_annotation(e)
+            if got is not None:
+                out.append(got)
+            continue
         if "_vertex" in e:
             if e.get("_x") is not None:  # trailing x without y
                 pass
@@ -248,6 +303,8 @@ def read_blocks(pairs) -> dict:
                 elif v == "SEQEND" and poly is not None:
                     cur_block["entities"].append(poly)
                     poly = None
+                elif v in ANNOTATION_TYPES:
+                    cur = {"type": v, "layer": "0", "pts": [], "_pairs": []}
                 elif v in BLOCK_ENTITIES:
                     cur = {"type": "TEXT" if v == "MTEXT" else v, "layer": "0", "pts": [], "_x": None}
                     if v in ("LWPOLYLINE", "POLYLINE"):
@@ -269,13 +326,24 @@ def read_blocks(pairs) -> dict:
             else:
                 tgt = cur if cur is not None else (poly if poly is not None and c in ("8", "70") else None)
                 if tgt is not None:
-                    _apply(tgt, c, v)
+                    if "_pairs" in tgt:
+                        _collect(tgt, c, v)
+                    else:
+                        _apply(tgt, c, v)
         i += 1
     if cur is not None and cur_block is not None:
         cur_block["entities"].append(cur)
     for block in blocks.values():
-        block["entities"] = [_finish_entity(e) for e in block["entities"]
-                             if "_vertex" not in e and e.get("pts")]
+        finished = []
+        for e in block["entities"]:
+            if "_pairs" in e:
+                got = _from_annotation(e)
+                if got is not None:
+                    finished.append(got)
+                continue
+            if "_vertex" not in e and e.get("pts"):
+                finished.append(_finish_entity(e))
+        block["entities"] = finished
     return blocks
 
 
