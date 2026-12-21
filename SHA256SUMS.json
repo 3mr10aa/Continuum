@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-21T22:39Z",
+ "generated_at": "2026-12-21T22:59Z",
  "root": "continuum",
  "excludes": [
   "SHA256SUMS.json",
@@ -11,7 +11,7 @@
   "native/revit-appbundle/Contents/*.dll"
  ],
  "file_count": 1301,
- "total_bytes": 25775608,
+ "total_bytes": 25781574,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -6266,8 +6266,8 @@
   },
   {
    "path": "shell-slint/src/core/raster.rs",
-   "bytes": 30845,
-   "sha256": "43690b42a6318cd6fd5c88d457b83d34438f4fe55757e846efebefc49dfc472c"
+   "bytes": 32733,
+   "sha256": "f48227959aea462ad4b75b410213d14e72a602011d181487ac118c215581af4c"
   },
   {
    "path": "shell-slint/src/files.rs",
@@ -6276,8 +6276,8 @@
   },
   {
    "path": "shell-slint/src/main.rs",
-   "bytes": 900069,
-   "sha256": "6530940697f20df9dd14a71dd811dfdb14526f7be1187cd278ff6e6416aa2771"
+   "bytes": 904147,
+   "sha256": "b312a72b2bfd6d1f1f0dad12e87ae18ccbc9aa0bf28e5e88a159155932be419c"
   },
   {
    "path": "shell-slint/src/md.rs",
