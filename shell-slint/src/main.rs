@@ -11697,6 +11697,15 @@ fn main() -> Result<(), slint::PlatformError> {
     // Settings page, which is otherwise a page you can only reach with a mouse. The three
     // loads are exactly the ones the rail's own click runs, so the page is not photographed
     // empty and the picture shows the row as a person would find it.
+    // A question put in the arena's field by the harness, because this environment takes no
+    // keyboard at all: the text is preparation, and the press on the send arrow is still a
+    // real press on the screen. Nothing here presses anything.
+    #[cfg(feature = "frames")]
+    if let Ok(draft) = std::env::var("PROTO_ARENA_DRAFT") {
+        if !draft.is_empty() {
+            ui.set_arena_draft(draft.into());
+        }
+    }
     #[cfg(feature = "frames")]
     if let Ok(screen) = std::env::var("PROTO_SCREEN") {
         if let Ok(n) = screen.trim().parse::<i32>() {
