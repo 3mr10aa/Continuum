@@ -17,6 +17,7 @@ from pathlib import Path
 
 from continuum_mcp.programs.unified.dxf_reader import (
     ReaderFailed,
+    Unreadable,
     ReaderMissing,
     ReaderTimedOut,
     read_dxf,
@@ -66,14 +67,25 @@ class EzdxfBoundary(unittest.TestCase):
         drawing = read_dxf(self.ascii)
         self.assertNotIn("reader", drawing, "an ASCII drawing must not change reader")
         self.assertEqual(drawing["records_source"], "the file itself")
-        self.assertEqual(drawing["unsupported"], {"DIMENSION": 1, "HATCH": 1, "LEADER": 1})
+        # The pure reader reads a dimension, a hatch and a leader as elements, with the numbers
+        # the file states, so nothing of the three is left over as unsupported.
+        self.assertEqual(drawing["unsupported"], {})
+        kinds = [e["type"] for e in drawing["entities"]]
+        self.assertEqual(kinds.count("dimension"), 1)
+        self.assertEqual(kinds.count("hatch"), 1)
+        self.assertEqual(kinds.count("leader"), 1)
+        dimension = next(e for e in drawing["entities"] if e["type"] == "dimension")
+        self.assertAlmostEqual(dimension["measurement"], 5_000_000.0, places=3)
 
     def test_binary_dxf_is_read_instead_of_refused(self):
         drawing = read_dxf(self.binary)
-        self.assertEqual(drawing["reader"], "ezdxf")
         self.assertIn(drawing["exit_code"], (0, 3))
         kinds = {e["type"] for e in drawing["entities"]}
         self.assertTrue({"line", "poly", "text"} <= kinds, kinds)
+        # The pure reader answers a binary drawing itself: ezdxf is not the one deciding what
+        # the drawing holds, so it cannot be the one that loses an INSERT.
+        self.assertNotIn("reader", drawing)
+        self.assertEqual(len(drawing["entities"]), len(read_dxf(self.ascii)["entities"]))
 
     def test_the_two_readers_agree_on_the_geometry_they_share(self):
         pure, second = read_dxf(self.ascii), read_dxf(self.binary)
@@ -101,8 +113,12 @@ class EzdxfBoundary(unittest.TestCase):
     def test_a_broken_binary_file_is_a_named_failure_not_a_crash(self):
         broken = self.dir / "broken.dxf"
         broken.write_bytes(b"AutoCAD Binary DXF\r\n\x1a\x00" + b"\x00" * 64)
-        with self.assertRaises((ReaderFailed, ReaderMissing, ReaderTimedOut)):
+        # The pure reader answers a binary drawing now, so a broken one comes back as the
+        # reader's own refusal - named, with what it decoded - not as a crash and not as a
+        # missing optional reader.
+        with self.assertRaises(Unreadable) as caught:
             read_dxf(broken)
+        self.assertIn("binary DXF", str(caught.exception))
 
     def test_the_worker_says_by_name_when_the_reader_is_absent(self):
         # Hide the user site-packages from the worker only: the same run must come back

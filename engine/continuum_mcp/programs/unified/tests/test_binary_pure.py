@@ -98,10 +98,11 @@ class RealBinaryDrawingTests(unittest.TestCase):
         self.assertEqual(drawing["unsupported"], {})
         self.assertEqual(drawing["insunits"], 6)
 
-    def test_the_seven_entity_fixture_names_what_it_could_not_read(self):
+    def test_the_seven_entity_fixture_reads_whole(self):
         drawing = read_dxf(SEVEN)
-        self.assertEqual(len(drawing["entities"]), 5)
-        self.assertEqual(drawing["unsupported"], {"DIMENSION": 1, "HATCH": 1, "LEADER": 1})
+        kinds = sorted(e["type"] for e in drawing["entities"])
+        self.assertEqual(kinds, ["dimension", "hatch", "insert", "leader", "line", "line", "poly", "text"])
+        self.assertEqual(drawing["unsupported"], {})
 
 
 if __name__ == "__main__":
