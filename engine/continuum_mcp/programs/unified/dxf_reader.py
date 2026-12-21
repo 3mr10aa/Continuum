@@ -533,7 +533,88 @@ def records_of_text(text: str) -> dict:
     return counts
 
 
+BINARY_SIG = b"AutoCAD Binary DXF\r\n\x1a\x00"
+
+_STR_CODES = set(range(0, 10)) | set(range(100, 110)) | set(range(300, 310)) \
+    | set(range(320, 370)) | set(range(390, 400)) | set(range(410, 420)) \
+    | set(range(430, 440)) | set(range(470, 482)) | {999} | set(range(1000, 1010))
+_DBL_CODES = set(range(10, 60)) | set(range(110, 150)) | set(range(210, 240)) \
+    | set(range(460, 470)) | set(range(1010, 1060))
+_INT16_CODES = set(range(60, 80)) | set(range(170, 180)) | set(range(270, 290)) \
+    | set(range(370, 390)) | set(range(400, 410)) | {1060, 1070}
+_INT32_CODES = set(range(90, 100)) | set(range(420, 430)) | set(range(440, 460)) | {1071}
+_INT64_CODES = set(range(160, 170))
+_BIN_CODES = set(range(310, 320))
+
+
+def binary_to_text(raw: bytes) -> str:
+    """A binary DXF as the same group code / value pairs an ASCII one carries.
+
+    The envelope is a signature, then pairs: the code typed by its group (one byte, with
+    255 escaping a two-byte code) and the value typed by that code. The files this project
+    receives write the code as a two-byte little-endian number instead, so the width is
+    taken from the first record (a code 0 in two bytes is 00 00 then "SECTION"). Decoding
+    here keeps a binary drawing readable on a machine with no ezdxf installed.
+    """
+    if not raw.startswith(BINARY_SIG):
+        raise ValueError("not a binary DXF")
+    import struct
+    i, n, out = len(BINARY_SIG), len(raw), []
+    wide = raw[i + 1:i + 2] == b"\x00" and 32 <= raw[i + 2] < 127
+    while i < n:
+        if wide:
+            if i + 2 > n:
+                break
+            code = raw[i] | (raw[i + 1] << 8); i += 2
+        else:
+            code = raw[i]; i += 1
+            if code == 255:
+                if i + 2 > n:
+                    break
+                code = int.from_bytes(raw[i:i + 2], "little"); i += 2
+        if code in _STR_CODES:
+            j = raw.find(b"\x00", i)
+            if j < 0:
+                break
+            value = raw[i:j].decode("utf-8", errors="replace"); i = j + 1
+        elif code in _DBL_CODES:
+            if i + 8 > n:
+                break
+            value = repr(struct.unpack("<d", raw[i:i + 8])[0]); i += 8
+        elif code in _INT16_CODES:
+            if i + 2 > n:
+                break
+            value = str(struct.unpack("<h", raw[i:i + 2])[0]); i += 2
+        elif code in _INT32_CODES:
+            if i + 4 > n:
+                break
+            value = str(struct.unpack("<i", raw[i:i + 4])[0]); i += 4
+        elif code in _INT64_CODES:
+            if i + 8 > n:
+                break
+            value = str(struct.unpack("<q", raw[i:i + 8])[0]); i += 8
+        elif 290 <= code <= 299:
+            if i >= n:
+                break
+            value = str(raw[i]); i += 1
+        elif code in _BIN_CODES:
+            if i >= n:
+                break
+            ln = raw[i]; i += 1
+            if i + ln > n:
+                break
+            value = raw[i:i + ln].hex(); i += ln
+        else:
+            # A code whose size this reader does not know: stop at the last whole pair
+            # rather than slide the cursor by a guess and read noise as geometry.
+            break
+        out.append(f"{code}\n{value}\n")
+    return "".join(out)
+
+
 def _decode(raw: bytes) -> str:
+    if raw.startswith(BINARY_SIG):
+        return binary_to_text(raw)
     try:
         return raw.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -613,11 +694,15 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
     original = path.read_bytes()
     converted = path.suffix.lower() == ".dwg"
     raw = _dwg_to_dxf(path) if converted else original
-    if raw.startswith(b"AutoCAD Binary DXF"):
-        # The pure reader has no binary tag walker; the MIT reader (ezdxf) does, and it
-        # answers in this same record shape. Every ASCII drawing still goes through the
-        # code below unchanged, so what reads today reads the same afterwards.
-        return read_dxf_with_ezdxf(path, unitless_mm)
+    if raw.startswith(BINARY_SIG):
+        # ezdxf reads a binary drawing and also reports the annotations inside it, so it
+        # answers first when it is installed. When it is not, the envelope is decoded here
+        # instead of refusing a file this reader can read: a missing optional reader used
+        # to turn a whole drawing into "ezdxf is not installed".
+        try:
+            return read_dxf_with_ezdxf(path, unitless_mm)
+        except (ReaderMissing, ReaderFailed):
+            pass
     insunits, section, entity_records, blocks = 0, None, [], {}
     block = None
     for r in _records(_decode(raw)):
