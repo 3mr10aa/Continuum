@@ -3100,6 +3100,14 @@ jobs:
             $rel = $f.FullName.Substring($root.Length + 1)
             if ($rel -eq 'install-complete.txt') { continue }
             if ($rel -match '(^|\\)__pycache__(\\|$)' -or $rel -like '*.pyc') { continue }
+            # A folder the app writes while the build runs it from the payload, not payload:
+            # conversations\chat.jsonl and conversations\current appear the moment a proof
+            # opens the chat from package\. They were counted in the manifest and the setup
+            # never installed them - it has no line for a folder that is not part of the
+            # payload - so the payload check failed with 21 and named two files that were
+            # never supposed to travel. What is counted is what is installed: a run artifact
+            # is neither, so it is not counted.
+            if ($rel -match '^conversations(\\|$)') { continue }
             # Read through the file's own stream, and name a file that cannot be read: the first
             # cut called Get-FileHash straight and one null answer stopped the whole build with
             # "You cannot call a method on a null-valued expression" and no file named.
