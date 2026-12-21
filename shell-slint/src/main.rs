@@ -993,7 +993,9 @@ slint::slint! {
         // the same 16 radius and the same lit top edge, so the two read as one product. The
         // conversation keeps its own column, which shrinks by exactly this width.
         if root.screen == 0 && root.conv-open : Rectangle {
-            x: root.hist-x; y: 8px;
+            // Below the row, not over it: at y 8 the panel was drawn across the head's own
+            // menu button and model pill, which is the row this lane is still fixing.
+            x: root.hist-x; y: 56px;
             width: root.hist-w; height: 519px;
             border-radius: 16px;
             background: rail;
@@ -2164,9 +2166,13 @@ slint::slint! {
                 // opens it lives at the bottom, and a panel that opens away from its own button
                 // reads as belonging to nothing.
                 x: root.col-x + 8px;
-                y: parent.height - 48px - (10px + min(3, root.logs.length) * 22px);
+                y: parent.height - 48px - max(56px, 10px + min(3, root.logs.length) * 22px);
                 width: 300px;
-                height: 10px + min(3, root.logs.length) * 22px;
+                // A real minimum, not a bigger number: defined by its content, the panel was a
+                // 10px sliver whenever no rows had arrived, so a press flipped a flag and drew
+                // nothing. 56 is one row of log plus the card's own padding, and the empty state
+                // below says why it is empty instead of leaving a blank card.
+                height: max(56px, 10px + min(3, root.logs.length) * 22px);
                 border-radius: 10px;
                 background: sheet;
                 border-width: 1px; border-color: hairline-strong;
@@ -2174,6 +2180,13 @@ slint::slint! {
                 // layout with hidden children spaced them 40 then 26 and pushed the third row
                 // past the card's edge. Three rows, three fixed lines, no arithmetic in a
                 // layout engine that is not doing the arithmetic the way this file assumes.
+                if root.logs.length == 0 : Text {
+                    x: 10px; y: 0; width: parent.width - 20px; height: parent.height;
+                    vertical-alignment: center;
+                    text: root.lang == "en" ? "No log lines yet" : "مفيش سطور لوج لسه";
+                    color: root.dim; font-size: 10px;
+                    horizontal-alignment: root.is-rtl ? right : left;
+                }
                 for row[i] in root.logs : Rectangle {
                     visible: i >= root.logs.length - 3;
                     x: 7px;
