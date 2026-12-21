@@ -523,6 +523,7 @@ slint::slint! {
         in property <[CoreRow]> core-dim-rows;
         in property <[CoreLabel]> core-labels;
         // A press, a drag or a release on the drawing. kind: 1 down, 2 move, 3 up.
+        callback core_fit_toggle();
         callback core_pointer(x: float, y: float, kind: int, button: int);
         // The wheel, with where the pointer is: the 3D view zooms at the pointer.
         callback core_wheel(dy: float, ctrl: bool, x: float, y: float);
@@ -3425,6 +3426,12 @@ slint::slint! {
             // words under it, because the engine's message is the fact and the sentence is
             // only the reading of it. Never an empty model in place of a reason.
             if root.core-note != "" : Rectangle {
+                // The line that says how wide the building is and how wide the file is: a
+                // press on it switches the page between the two, so nothing the drawing
+                // carries is out of reach and the sentence itself says how to get there.
+                TouchArea {
+                    clicked => { root.core_fit_toggle(); }
+                }
                 x: root.lang == "en" ? root.col-x : root.col-x + root.col-w - 392px;
                 y: 100px; width: 392px; height: root.core-note-detail == "" ? 56px : 78px;
                 border-radius: 12px; background: #2a1414f2; border-width: 1px; border-color: #ff8a8a55;
@@ -7741,11 +7748,84 @@ fn fit_plan_to_plan(c: &mut core::Core) {
     // 1.12: a little air on every side, so a wall that is the whole drawing does not touch the
     // page's own border and read as clipped.
     c.plan_span = w.max(h) * 1.12;
+
+    // The building, as its own box: every wall, not only the cluster that was fitted. On a
+    // drawing that carries a site around the building - a plot, a terrain, a key plan - the
+    // cluster is a handful of walls and the page opens on a corner of the building.
+    let (mut wx0, mut wy0, mut wx1, mut wy1) =
+        (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+    let mut walls_seen = 0usize;
+    for shape in &c.plan {
+        if !matches!(shape.kind, core::geom::PlanKind::Wall) {
+            continue;
+        }
+        for p in &shape.points {
+            wx0 = wx0.min(p[0]); wy0 = wy0.min(p[1]);
+            wx1 = wx1.max(p[0]); wy1 = wy1.max(p[1]);
+        }
+        walls_seen += 1;
+    }
+    let walls_fit = if walls_seen > 0 && wx0.is_finite() {
+        let span = (wx1 - wx0).max(wy1 - wy0).max(1.0) * 1.12;
+        Some((span, [(wx0 + wx1) / 2.0, (wy0 + wy1) / 2.0]))
+    } else {
+        None
+    };
+    // The whole file, in the same terms: the scene's own box, which is what the drawing holds
+    // whether or not any of it was recognised as an element.
+    let file_fit = c.scene.as_ref().map(|sc| {
+        let span = (sc.bbox_max[0] - sc.bbox_min[0])
+            .max(sc.bbox_max[1] - sc.bbox_min[1])
+            .max(1.0) * 1.12;
+        (span, [(sc.bbox_min[0] + sc.bbox_max[0]) / 2.0, (sc.bbox_min[1] + sc.bbox_max[1]) / 2.0])
+    });
+    c.fit_walls = walls_fit;
+    c.fit_file = file_fit;
+    // The rule is measured, not guessed: the page is fitted to the building only when the
+    // building is at least ten times smaller than the file. A drawing whose building is most
+    // of the file keeps the file's own box, and a drawing with no wall keeps the cluster.
+    let fits_building = match (walls_fit, file_fit) {
+        (Some((ws, wc)), Some((fs, _))) if ws * 10.0 <= fs => Some((ws, wc)),
+        _ => None,
+    };
+    // A frame has to be able to show the page as it was before this rule, from the same
+    // binary: PROTO_FIT=file keeps the file's own box, which is what every page used.
+    let force_file = std::env::var("PROTO_FIT").map(|v| v == "file").unwrap_or(false);
+    if let Some((span, center)) = fits_building.filter(|_| !force_file) {
+        c.plan_center = center;
+        c.plan_span = span;
+        c.fit_on_walls = true;
+    }
     if !left_out.is_empty() {
         eprintln!(
             "plan_fit_excluded: {} shape(s) outside the fitted cluster of {}: {}",
             left_out.len(), biggest_count(&counts, biggest), left_out.join(" ")
         );
+    }
+}
+
+/// The line that says how wide the building is, how wide the file is, and which one is on the
+/// page - and is itself the way to the other one. Both numbers are always said, so nobody can
+/// mistake the building for everything the drawing carries.
+fn fit_note(c: &core::Core) -> String {
+    let (Some((walls_span, _)), Some((file_span, _))) = (c.fit_walls, c.fit_file) else {
+        return String::new();
+    };
+    // The 1.12 air is the page's, not the drawing's, so it comes off the number that is said.
+    let building = (walls_span / 1.12 / 1000.0).round();
+    let file = (file_span / 1.12 / 1000.0).round();
+    if c.fit_on_walls {
+        trf(
+            format!("المبنى عرضه {building} م والرسمة كلها {file} م — الصفحة على حدود المبنى. اضغط السطر ده تعرض حدود الملف كله."),
+            format!("the building is {building} m across and the whole drawing {file} m - the page is fitted to the building. Press this line to show the whole file."),
+        )
+        .to_string()
+    } else {
+        trf(
+            format!("المبنى عرضه {building} م والرسمة كلها {file} م — الصفحة على حدود الملف. اضغط السطر ده تعرض حدود المبنى."),
+            format!("the building is {building} m across and the whole drawing {file} m - the page is fitted to the file. Press this line to fit the building."),
+        )
+        .to_string()
     }
 }
 
@@ -8075,6 +8155,9 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
                                     format!("this drawing is far wider than its detail: {} m across, walls averaging {} cm, so the detail cannot show at this zoom. Zoom into the part you want.",
                                             (span / 1000.0).round(), (median / 10.0).round())).to_string();
                             }
+                        }
+                        if c.fit_walls.is_some() && c.fit_file.is_some() {
+                            c.note = fit_note(&c);
                         }
                         if let Some(file) = core::journal_path() {
                             c.journal_note_to(&file);
@@ -8578,6 +8661,25 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
                     core_apply(&ui, &mut c);
                 });
             });
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_fit_toggle(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut c = lock_core(&st);
+            let to_walls = !c.fit_on_walls;
+            let pick = if to_walls { c.fit_walls } else { c.fit_file };
+            if let Some((span, center)) = pick {
+                c.plan_center = center;
+                c.plan_span = span;
+                c.fit_on_walls = to_walls;
+                c.plan_zoom = 1.0;
+                c.pan = [0.0, 0.0];
+                c.note = fit_note(&c);
+                core_apply(&ui, &mut c);
+            }
         });
     }
     {

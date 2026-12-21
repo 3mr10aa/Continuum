@@ -90,6 +90,13 @@ pub struct Core {
     pub plan_center: [f32; 2],
     pub plan_extents: [f32; 2],
     pub plan_span: f32,
+    /// The two boxes a page can be fitted to, and which one it is on. The building is what a
+    /// person opens a drawing to see; the file is everything the drawing carries, which on a
+    /// site plan is a plot around the building. Both are kept so the page can say both numbers
+    /// and switch between them without reading the drawing again.
+    pub fit_walls: Option<(f32, [f32; 2])>,
+    pub fit_file: Option<(f32, [f32; 2])>,
+    pub fit_on_walls: bool,
     /// Where the press started, whether it has moved, and which button it was: a
     /// press that never moved is a click, and a click names an element.
     pub press: Option<[f32; 2]>,
@@ -154,6 +161,9 @@ impl Default for Core {
             plan_center: [0.0; 2],
             plan_extents: [1.0; 2],
             plan_span: 1.0,
+            fit_walls: None,
+            fit_file: None,
+            fit_on_walls: false,
             press: None,
             moved: false,
             panning: false,
