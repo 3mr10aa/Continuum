@@ -7911,7 +7911,14 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
                     .pick_file()
                     .map(|p| p.to_string_lossy().to_string());
                 if let Some(path) = picked {
-                    core_open(ui_weak, st, path);
+                    // The picker answers on this thread, and a Weak upgraded from a
+                    // thread that is not the window's own upgrades to None: core_open
+                    // was entered and returned having done nothing at all, so a drawing
+                    // chosen in the dialog never reached the page. The answer goes back
+                    // to the event loop first, and core_open runs where the window lives.
+                    let _ = slint::invoke_from_event_loop(move || {
+                        core_open(ui_weak, st, path);
+                    });
                 }
             });
         });
