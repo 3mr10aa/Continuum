@@ -312,6 +312,12 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
     let mut buf = Buf::new(w, h, false, ss);
     let v = View2::new(args, w as f32, h as f32);
     let mut labels: Vec<Label> = Vec::new();
+    // Every box a label already occupies, in logical pixels. A number that would land on
+    // one of them is not written: two numbers over each other read as neither.
+    let mut placed: Vec<[f32; 4]> = Vec::new();
+    // The annotation's numbers wait here with the length of the line they belong to, so the
+    // longest can be written first: at a wide view what survives is the building's grid.
+    let mut ann_text: Vec<(f32, Label)> = Vec::new();
     let lw = ss as f32;
     let d = args.details.clamp(0.0, 1.0);
     let centre = [v.w / 2.0, v.h / 2.0, 0.0];
@@ -335,6 +341,7 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
                     let cy = pts.iter().map(|p| p[1]).sum::<f32>() / pts.len() as f32;
                     let text = s.label.clone();
                     let w = text.chars().count() as f32 * 6.0 + 24.0;
+                    placed.push(label_box(cx / ss as f32, cy / ss as f32, w));
                     labels.push(Label { x: cx / ss as f32, y: cy / ss as f32, text, size: 10.0, w });
                 }
             }
@@ -413,11 +420,30 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
                 for pair in pts.windows(2) {
                     buf.line(pair[0], pair[1], C_ANNOTATION, lw * 0.8, 0.95 * k);
                 }
+                // The line stays at every zoom; the number is written only where it is
+                // readable. Readable means it fits the dimension it belongs to: a number
+                // wider than its own line is a number over its neighbours.
                 if !s.label.is_empty() {
-                    let mid = pts[pts.len() / 2];
+                    let mut len: f32 = 0.0;
+                    for pair in pts.windows(2) {
+                        let (dx, dy) = (pair[1][0] - pair[0][0], pair[1][1] - pair[0][1]);
+                        len = len.max((dx * dx + dy * dy).sqrt());
+                    }
                     let text = s.label.clone();
                     let w = text.chars().count() as f32 * 6.0 + 10.0;
-                    labels.push(Label { x: mid[0] / ss as f32, y: mid[1] / ss as f32 - 6.0, text, size: 9.0, w });
+                    if len / ss as f32 >= w * 1.10 {
+                        let mid = pts[pts.len() / 2];
+                        ann_text.push((
+                            len,
+                            Label {
+                                x: mid[0] / ss as f32,
+                                y: mid[1] / ss as f32 - 6.0,
+                                text,
+                                size: 9.0,
+                                w,
+                            },
+                        ));
+                    }
                 }
             }
             PlanKind::Beam | PlanKind::Foundation => {
@@ -456,7 +482,27 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
         }
     }
 
+    // Longest dimension first, then each number only where its box meets no other box.
+    ann_text.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    for (_, l) in ann_text {
+        let r = label_box(l.x, l.y, l.w);
+        let hits = placed.iter().any(|p| {
+            r[0] < p[0] + p[2] && p[0] < r[0] + r[2] && r[1] < p[1] + p[3] && p[1] < r[1] + r[3]
+        });
+        if hits {
+            continue;
+        }
+        placed.push(r);
+        labels.push(l);
+    }
+
     (buf.finish(width, height), labels)
+}
+
+/// The box a label takes on the page, in logical pixels: the renderer centres the words on
+/// x and sits them above y. Two pixels of margin, so neighbours do not touch.
+fn label_box(x: f32, y: f32, w: f32) -> [f32; 4] {
+    [x - w / 2.0 - 2.0, y - 10.0, w + 4.0, 16.0]
 }
 
 /// The shape a press landed on, in the model's own millimetres. Columns and walls
