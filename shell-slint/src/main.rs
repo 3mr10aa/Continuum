@@ -4717,106 +4717,9 @@ slint::slint! {
             // window carrying the version and what is happening, with the two answers at its
             // trailing end, in the same glass the popovers use and the app's own accent.
         }
-        // ---- the head: one press target, and the row read from where the press landed ----
-        //
-        // What was broken: every item in the row had its own TouchArea, and none of them ever
-        // took a press - measured with a probe on the same pixels that did, so the presses
-        // reached the window and the row did not take them. What works, measured twice, is one
-        // TouchArea filling the row's own rectangle. So there is one, declared last, and it
-        // reads its own mouse-x to say which of the row's six targets the press belongs to.
-        // The row itself is drawn first, unchanged: same places, same sizes, same type.
-        if root.screen == 0 && !root.menu-open : Rectangle {
-            x: 0; y: 0; width: parent.width; height: 56px;
-            background: transparent;
-            // The menu button. Drawn as it was; the press that flips the flag comes from the
-            // one TouchArea at the bottom of this block, by the x it landed on.
-            Rectangle {
-                x: 24px; y: 16px; width: 26px; height: 26px;
-                border-radius: 7px;
-                background: head-area.has-hover && head-area.mouse-x >= 24px && head-area.mouse-x < 52px ? fill-hover : transparent;
-                for d in [ { x: 12px, y: 6px }, { x: 12px, y: 12px }, { x: 12px, y: 18px } ] : Rectangle {
-                    x: d.x; y: d.y; width: 2px; height: 2px; border-radius: 1px;
-                    background: root.light ? ink-muted : root.dim;
-                }
-            }
-            // The model pill: what answers, in the same row. Behind the menu button again: the
-            // four were kept on screen only because a press could not reach them, and a press
-            // reaches them now - so the row he asked for is the row that ships.
-            if root.head-menu : Rectangle {
-                x: 58px; y: 15px; width: 124px; height: 28px;
-                border-radius: 14px;
-                background: head-area.has-hover && head-area.mouse-x >= 58px && head-area.mouse-x < 184px ? fill-hover : control;
-                border-width: 1px; border-color: hairline;
-                Text {
-                    x: root.is-rtl ? 12px : 30px; y: 0; height: parent.height;
-                    vertical-alignment: center; width: parent.width - 44px;
-                    text: root.chosen-label; color: root.ink; font-size: 11.5px;
-                    horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
-                }
-                Path {
-                    x: root.is-rtl ? 8px : parent.width - 22px; y: 11px; width: 12px; height: 8px;
-                    viewbox-width: 12; viewbox-height: 8;
-                    stroke: root.dim; stroke-width: 1.3px; fill: transparent;
-                    commands: "M1 1 L6 6 L11 1";
-                }
-            }
-            // The four, in his order, on the same line, and only while the menu is open.
-            if root.head-menu : Rectangle {
-                x: 190px; y: 15px; width: 62px; height: 28px;
-                background: head-area.has-hover && head-area.mouse-x >= 190px && head-area.mouse-x < 254px ? fill-hover : transparent;
-                border-radius: 7px;
-                Text { x: 0; y: 0; width: parent.width; height: parent.height; vertical-alignment: center;
-                       text: root.lang == "en" ? "Controls" : "التحكم"; color: dim; font-size: 11.5px;
-                       horizontal-alignment: center; }
-            }
-            if root.head-menu : Rectangle {
-                x: 258px; y: 15px; width: 58px; height: 28px;
-                background: head-area.has-hover && head-area.mouse-x >= 254px && head-area.mouse-x < 320px ? fill-hover : transparent;
-                border-radius: 7px;
-                Text { x: 0; y: 0; width: parent.width; height: parent.height; vertical-alignment: center;
-                       text: root.lang == "en" ? "Engine" : "المحرك"; color: dim; font-size: 11.5px;
-                       horizontal-alignment: center; }
-            }
-            if root.head-menu : Rectangle {
-                x: 322px; y: 15px; width: 48px; height: 28px;
-                background: head-area.has-hover && head-area.mouse-x >= 320px && head-area.mouse-x < 372px ? fill-hover : transparent;
-                border-radius: 7px;
-                Text { x: 0; y: 0; width: parent.width; height: parent.height; vertical-alignment: center;
-                       text: root.lang == "en" ? "File" : "الملف"; color: dim; font-size: 11.5px;
-                       horizontal-alignment: center; }
-            }
-            if root.head-menu : Rectangle {
-                x: 376px; y: 15px; width: 76px; height: 28px;
-                background: head-area.has-hover && head-area.mouse-x >= 372px && head-area.mouse-x < 456px ? fill-hover : transparent;
-                border-radius: 7px;
-                Text { x: 0; y: 0; width: parent.width; height: parent.height; vertical-alignment: center;
-                       text: root.lang == "en" ? "Chat log" : "سجل الشات"; color: dim; font-size: 11.5px;
-                       horizontal-alignment: center; }
-            }
-            // The one press target. Last, so nothing in the row is above it, and it covers the
-            // row's own rectangle, which is the shape that measurably takes a press here.
-            head-area := TouchArea {
-                clicked => {
-                    root.head_x(head-area.mouse-x);
-                    if head-area.mouse-x < 52px {
-                        root.head_pressed();
-                        root.head-menu = !root.head-menu;
-                    } else if root.head-menu && head-area.mouse-x < 186px {
-                        // The menu itself is opened from Rust, which is also where the line
-                        // that says it opened is printed: one place decides, one place says so.
-                        root.chat-log-open = false;
-                        root.head_picked();
-                    } else if root.head-menu && head-area.mouse-x < 254px {
-                        root.head_item(0);
-                    } else if root.head-menu && head-area.mouse-x < 320px {
-                        root.head_item(1);
-                    } else if root.head-menu && head-area.mouse-x < 372px {
-                        root.head_item(2);
-                    } else if root.head-menu && head-area.mouse-x < 456px {
-                        root.head_item(3);
-                    }
-                }
-            }
+        // The side list covers the row, so the row is not left open behind it.
+        changed conv-open => {
+            if (root.conv-open) { root.head-menu = false; }
         }
         // ---- the update strip: a root-level sibling, declared last ----
         // Inside the wash it never took a press: two probes in there, one as a direct child
@@ -4941,6 +4844,120 @@ slint::slint! {
             reject
         }
     }
+        // A press anywhere else closes the row. Declared before the head so the head stays above
+        // it and keeps its own presses: the cost is that the first press on anything else closes
+        // the row and does not also do its own job, which is the behaviour the model menu has.
+        if root.head-menu && root.screen == 0 : Rectangle {
+            x: 0; y: 0; width: parent.width; height: parent.height;
+            background: transparent;
+            TouchArea { clicked => { root.head-menu = false; } }
+        }
+        // ---- the head: one press target, and the row read from where the press landed ----
+        //
+        // What was broken: every item in the row had its own TouchArea, and none of them ever
+        // took a press - measured with a probe on the same pixels that did, so the presses
+        // reached the window and the row did not take them. What works, measured twice, is one
+        // TouchArea filling the row's own rectangle. So there is one, declared last, and it
+        // reads its own mouse-x to say which of the row's six targets the press belongs to.
+        // The row itself is drawn first, unchanged: same places, same sizes, same type.
+        if root.screen == 0 && !root.menu-open : Rectangle {
+            x: 0; y: 0; width: parent.width; height: 56px;
+            background: transparent;
+            // The menu button. Drawn as it was; the press that flips the flag comes from the
+            // one TouchArea at the bottom of this block, by the x it landed on.
+            Rectangle {
+                x: 24px; y: 16px; width: 26px; height: 26px;
+                border-radius: 7px;
+                background: head-area.has-hover && head-area.mouse-x >= 24px && head-area.mouse-x < 52px ? fill-hover : transparent;
+                for d in [ { x: 12px, y: 6px }, { x: 12px, y: 12px }, { x: 12px, y: 18px } ] : Rectangle {
+                    x: d.x; y: d.y; width: 2px; height: 2px; border-radius: 1px;
+                    background: root.light ? ink-muted : root.dim;
+                }
+            }
+            // The model pill: what answers, in the same row. Behind the menu button again: the
+            // four were kept on screen only because a press could not reach them, and a press
+            // reaches them now - so the row he asked for is the row that ships.
+            if root.head-menu : Rectangle {
+                x: 58px; y: 15px; width: 124px; height: 28px;
+                border-radius: 14px;
+                background: head-area.has-hover && head-area.mouse-x >= 58px && head-area.mouse-x < 184px ? fill-hover : control;
+                border-width: 1px; border-color: hairline;
+                Text {
+                    x: root.is-rtl ? 12px : 30px; y: 0; height: parent.height;
+                    vertical-alignment: center; width: parent.width - 44px;
+                    text: root.chosen-label; color: root.ink; font-size: 11.5px;
+                    horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                }
+                Path {
+                    x: root.is-rtl ? 8px : parent.width - 22px; y: 11px; width: 12px; height: 8px;
+                    viewbox-width: 12; viewbox-height: 8;
+                    stroke: root.dim; stroke-width: 1.3px; fill: transparent;
+                    commands: "M1 1 L6 6 L11 1";
+                }
+            }
+            // The four, in his order, on the same line, and only while the menu is open.
+            if root.head-menu : Rectangle {
+                x: 190px; y: 15px; width: 62px; height: 28px;
+                background: head-area.has-hover && head-area.mouse-x >= 190px && head-area.mouse-x < 254px ? fill-hover : transparent;
+                border-radius: 7px;
+                Text { x: 0; y: 0; width: parent.width; height: parent.height; vertical-alignment: center;
+                       text: root.lang == "en" ? "Controls" : "التحكم"; color: dim; font-size: 11.5px;
+                       horizontal-alignment: center; }
+            }
+            if root.head-menu : Rectangle {
+                x: 258px; y: 15px; width: 58px; height: 28px;
+                background: head-area.has-hover && head-area.mouse-x >= 254px && head-area.mouse-x < 320px ? fill-hover : transparent;
+                border-radius: 7px;
+                Text { x: 0; y: 0; width: parent.width; height: parent.height; vertical-alignment: center;
+                       text: root.lang == "en" ? "Engine" : "المحرك"; color: dim; font-size: 11.5px;
+                       horizontal-alignment: center; }
+            }
+            if root.head-menu : Rectangle {
+                x: 322px; y: 15px; width: 48px; height: 28px;
+                background: head-area.has-hover && head-area.mouse-x >= 320px && head-area.mouse-x < 372px ? fill-hover : transparent;
+                border-radius: 7px;
+                Text { x: 0; y: 0; width: parent.width; height: parent.height; vertical-alignment: center;
+                       text: root.lang == "en" ? "File" : "الملف"; color: dim; font-size: 11.5px;
+                       horizontal-alignment: center; }
+            }
+            if root.head-menu : Rectangle {
+                x: 376px; y: 15px; width: 76px; height: 28px;
+                background: head-area.has-hover && head-area.mouse-x >= 372px && head-area.mouse-x < 456px ? fill-hover : transparent;
+                border-radius: 7px;
+                Text { x: 0; y: 0; width: parent.width; height: parent.height; vertical-alignment: center;
+                       text: root.lang == "en" ? "Chat log" : "سجل الشات"; color: dim; font-size: 11.5px;
+                       horizontal-alignment: center; }
+            }
+            // The one press target. Last, so nothing in the row is above it, and it covers the
+            // row's own rectangle, which is the shape that measurably takes a press here.
+            head-area := TouchArea {
+                clicked => {
+                    root.head_x(head-area.mouse-x);
+                    if head-area.mouse-x < 52px {
+                        root.head_pressed();
+                        root.head-menu = !root.head-menu;
+                    } else if root.head-menu && head-area.mouse-x < 186px {
+                        // The menu itself is opened from Rust, which is also where the line
+                        // that says it opened is printed: one place decides, one place says so.
+                        root.chat-log-open = false;
+                        root.head_picked();
+                    } else if root.head-menu && head-area.mouse-x < 254px {
+                        root.head_item(0);
+                    } else if root.head-menu && head-area.mouse-x < 320px {
+                        root.head_item(1);
+                    } else if root.head-menu && head-area.mouse-x < 372px {
+                        root.head_item(2);
+                    } else if root.head-menu && head-area.mouse-x < 456px {
+                        root.head_item(3);
+                    }
+                    // Choosing anything in the row closes it, and so does the pill: everything
+                    // past the dots. The dots themselves are how it opens and closes.
+                    if root.head-menu && head-area.mouse-x >= 52px {
+                        root.head-menu = false;
+                    }
+                }
+            }
+        }
     }
 
 }
