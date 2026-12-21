@@ -112,13 +112,16 @@ def decide_by_extent(extent_units: float, decision: dict) -> dict:
 BINARY_SIG = b"AutoCAD Binary DXF\r\n\x1a\x00"
 
 _STR_CODES = set(range(0, 10)) | set(range(100, 110)) | set(range(300, 310)) \
-    | set(range(410, 420)) | set(range(430, 440)) | set(range(470, 480)) \
+    | set(range(320, 370)) | set(range(390, 400)) | set(range(410, 420)) \
+    | set(range(430, 440)) | set(range(470, 482)) \
     | {999} | set(range(1000, 1010))
 _DBL_CODES = set(range(10, 60)) | set(range(110, 150)) | set(range(210, 240)) \
     | set(range(460, 470)) | set(range(1010, 1060))
 _INT16_CODES = set(range(60, 80)) | set(range(170, 180)) | set(range(270, 290)) \
     | set(range(370, 390)) | set(range(400, 410)) | {1060, 1070}
 _INT32_CODES = set(range(90, 100)) | set(range(420, 430)) | set(range(440, 460)) | {1071}
+_INT64_CODES = set(range(160, 170))
+_BIN_CODES = set(range(310, 320))
 
 
 def binary_to_text(raw: bytes) -> str:
@@ -132,12 +135,23 @@ def binary_to_text(raw: bytes) -> str:
     if not raw.startswith(BINARY_SIG):
         raise ValueError("not a binary DXF")
     i, n, out = len(BINARY_SIG), len(raw), []
+    # Two writers put the group code in the envelope differently: AutoCAD writes one byte
+    # (255 escapes a two-byte code), while the files this project actually receives carry
+    # the code as a two-byte little-endian number. Reading a two-byte file as one-byte
+    # produced an empty first pair and then noise, so the width comes from the first
+    # record: a code 0 in two bytes is 00 00 followed by the start of "SECTION".
+    wide = raw[i + 1:i + 2] == b"\x00" and 32 <= raw[i + 2] < 127
     while i < n:
-        code = raw[i]; i += 1
-        if code == 255:
+        if wide:
             if i + 2 > n:
                 break
-            code = int.from_bytes(raw[i:i + 2], "little"); i += 2
+            code = raw[i] | (raw[i + 1] << 8); i += 2
+        else:
+            code = raw[i]; i += 1
+            if code == 255:
+                if i + 2 > n:
+                    break
+                code = int.from_bytes(raw[i:i + 2], "little"); i += 2
         if code in _STR_CODES:
             j = raw.find(b"\x00", i)
             if j < 0:
@@ -159,6 +173,18 @@ def binary_to_text(raw: bytes) -> str:
             if i >= n:
                 break
             value = str(raw[i]); i += 1
+        elif code in _INT64_CODES:
+            if i + 8 > n:
+                break
+            value = str(struct.unpack("<q", raw[i:i + 8])[0]); i += 8
+        elif code in _BIN_CODES:
+            # A binary chunk is length-prefixed: one byte of length, then that many bytes.
+            if i >= n:
+                break
+            ln = raw[i]; i += 1
+            if i + ln > n:
+                break
+            value = raw[i:i + ln].hex(); i += ln
         else:
             # A code this reader does not know how to size: stop at the last whole pair
             # rather than slide the cursor by a guess and read noise as geometry.
