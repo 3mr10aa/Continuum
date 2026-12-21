@@ -4165,6 +4165,32 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File package/update.ps1 -VerifyOnly -Manifest out/latest.json -Signature out/latest.json.sig
           if ($LASTEXITCODE -ne 0) { throw "the feed does not verify against the key that is inside the app" }
 
+      - name: The drawing tests run, and one failure is one red step
+        # An engine fix arrived with a test beside it (two_walls.dxf, and the four cases in
+        # test_drawing_geometry_reaches_the_model.py) and no step ran it: a test nothing executes
+        # is not a gate. This runs the tests that hold the drawing path, and only those - the
+        # whole suite is not one window and has known reds, so it is not what stands in front of a
+        # release. There is no skip, no "|| true" and no continue-on-error here: a test that
+        # cannot run is a red step that says why, because a gate that quietly passes when it
+        # could not look is the defect this project keeps meeting.
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install --disable-pip-version-check --quiet -r engine/requirements-lock-win.txt
+          if ($LASTEXITCODE -ne 0) { throw "the engine's pinned dependencies could not be installed (exit $LASTEXITCODE), so the drawing tests cannot run" }
+          python -m pip install --disable-pip-version-check --quiet pytest==8.4.2
+          if ($LASTEXITCODE -ne 0) { throw "pytest 8.4.2 could not be installed (exit $LASTEXITCODE), so the drawing tests cannot run" }
+          $files = @(
+            'engine/tests/test_drawing_geometry_reaches_the_model.py',
+            'engine/tests/test_dwg_inspect_route.py',
+            'engine/tests/test_geometry_route.py',
+            'engine/tests/test_block_placement.py',
+            'engine/tests/test_converter_lookup.py',
+            'engine/tests/test_local_runtime_libredwg.py'
+          )
+          python -m pytest -q @files
+          if ($LASTEXITCODE -ne 0) { throw "a drawing or geometry test failed (exit $LASTEXITCODE); the failing names are above and this step does not pass on a skip" }
+          "drawing tests: $($files.Count) files, all passed" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
       - name: Publish the release
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
         run: |
