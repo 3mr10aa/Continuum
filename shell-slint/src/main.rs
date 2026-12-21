@@ -1516,6 +1516,12 @@ slint::slint! {
         // 52 on the reading edge is the plus button, which stays outside the pill where it is.
         property <length> conv-w: min(root.col-w, 720px);
         property <length> conv-x: root.col-x + (root.col-w - self.conv-w) / 2;
+        // The transcript's own box, written once. The column draws with it and the root-level
+        // wheel target is placed with it, and two hand-written copies of a number are a bug
+        // waiting for the first person who moves one of them: the target would sit outside the
+        // box and nothing would fail.
+        property <length> transcript-y: 92px;
+        property <length> transcript-h: root.height - 190px;
         // The transcript's own scroll. Both containers in this toolkit read a written
         // viewport and ignored the write - measured: a real max-y of ~1658 and a viewport-y
         // that stayed 0 after every assignment - so the offset is a property here, written
@@ -1560,9 +1566,9 @@ slint::slint! {
             visible: root.screen == 0 && !root.menu-open;
             // Below the pill: the head moved onto this column's edge, and a transcript that
             // starts under it puts the pill on top of the newest row's own marks.
-            x: root.conv-x; y: 92px;
+            x: root.conv-x; y: root.transcript-y;
             width: root.conv-w;
-            height: parent.height - 190px;
+            height: root.transcript-h;
             clip: true;
             background: transparent;
             transcript-body := VerticalLayout {
@@ -4906,8 +4912,8 @@ slint::slint! {
     // reaches this, and a press on a row's own mark still belongs to the row.
     transcript-keys := TouchArea {
         // Over the transcript box exactly: same x, y, width and height as the column.
-        x: root.conv-x; y: 92px;
-        width: root.conv-w; height: parent.height - 190px;
+        x: root.conv-x; y: root.transcript-y;
+        width: root.conv-w; height: root.transcript-h;
         property <length> drag-from: 0px;
         property <bool> drag-now: false;
         pointer-event(e) => {
