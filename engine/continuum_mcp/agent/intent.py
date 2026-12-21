@@ -77,6 +77,22 @@ _CONFIRM = {
     "export": "هكتب الموديل ده في ملف DXF: {what}. تحب أنفّذ؟",
 }
 
+# The drawing reader's own refusals, in the words the person reads. Each one says what happened
+# and what to do next; a code with no sentence here falls back to the reader's own message.
+_REFUSAL_SAID = {
+    "dwg_no_converter": "المحوّل بتاع ملفات DWG مش موجود على الجهاز، فمش قادر أقرا الرسمة دي. "
+                        "سطّب المحوّل أو صدّر الرسمة DXF وابعتها.",
+    "no_elements": "قرأت الرسمة ومالقيتش فيها حيطان ولا أعمدة، فمفيش موديل أبنيه منها. "
+                   "اتأكد إن الرسمة اللي فيها الشغل هي اللي فتحتها.",
+    "read_failed": "الرسمة فيها حاجة مش سليمة فمش قادر أقراها. جرّب تصدّرها DXF من البرنامج اللي عملتها بيه.",
+    "not_found": "مش لاقي الرسمة دي على الجهاز. اتأكد من المسار وأجرّب تاني.",
+    "unsupported_format": "الامتداد ده مش من اللي بقراه. ابعتها DWG أو DXF.",
+    "dwg_convert_failed": "حاولت أحوّل الرسمة ومانفعش. جرّب تصدّرها DXF من البرنامج اللي عملتها بيه.",
+}
+
+_ASK_FOR_DRAWING = ("ارسم موديل من أنهي رسمة؟ ابعتها هنا في الشات، أو اكتب مسارها "
+                    "(مثل C:\\مشروع\\plan.dwg) وأنا أبنيها.")
+
 _YES = re.compile(r"^\s*(نفّذ|نفذ|موافق|أيوه|ايوه|أيوة|تمام|ماشي|يلا|ok|okay|yes|go|do it)\b",
                   re.I)
 
@@ -95,7 +111,7 @@ def _path_in(text: str) -> str:
     return bare.group(1) if bare else ""
 
 
-def detect(message: str, *, attachment_path: str = "") -> dict | None:
+def detect(message: str, *, attachment_path: str = "", open_drawing: str = "") -> dict | None:
     """The intent in one message, or None when it is not one of ours.
 
     A message has to carry a verb AND something to act on - a path in the text or a drawing
@@ -105,7 +121,34 @@ def detect(message: str, *, attachment_path: str = "") -> dict | None:
     text = str(message or "")
     lowered = text.lower()
     path = _path_in(text) or str(attachment_path or "")
+    # A picture is a picture even with a drawing on the page. «ارسم صورة قطة» carries the same
+    # verb as «ارسم موديل», so an open drawing must not turn it into a build: the picture chain
+    # owns that sentence, and this layer says so before the open drawing becomes a path.
+    from ..images import wants_image
+
+    if wants_image(text, drawing_attached=bool(path)):
+        return None
+    # The drawing the Core page has open is the drawing the sentence is about when it names none
+    # of its own: «ارسم موديل» on a screen showing a plan is that plan, and asking which one is a
+    # question with one answer.
+    from_open = False
+    if not path and open_drawing:
+        path = str(open_drawing)
+        from_open = True
     if not path:
+        # A build asked for with no drawing named is still a build: «ارسم موديل» is the sentence
+        # a person types most, and with no path it used to fall through to the picture branch on
+        # the word «ارسم» and come back as an image_intent with no text. The verb is ours, so the
+        # answer is ours: say which drawing, in Arabic, instead of handing it to a picture.
+        from ..images import names_a_model
+
+        if names_a_model(text):
+            for intent, patterns in _VERBS:
+                if intent != "build":
+                    continue
+                if any(re.search(p, lowered if p.isascii() else text) for p in patterns):
+                    return {"intent": "build", "kind": "ask", "writes": False, "path": "",
+                            "arguments": {}, "said": _ASK_FOR_DRAWING}
         return None
     for intent, patterns in _VERBS:
         if intent == "inspect" and not _is_drawing(path):
@@ -115,8 +158,17 @@ def detect(message: str, *, attachment_path: str = "") -> dict | None:
         if any(re.search(p, lowered if p.isascii() else text) for p in patterns):
             spec = _TOOLS[intent]
             args = _arguments(intent, path)
-            return {"intent": intent, "tool": spec["tool"], "writes": spec["writes"],
-                    "path": path, "arguments": args,
+            # The run log names the route that ran. A build goes through the Core page's own
+            # reader, not through geometry_to_model, and a log line that says otherwise is a
+            # number nobody can check against what happened.
+            tool = "core_geometry" if intent == "build" else spec["tool"]
+            return {"intent": intent, "tool": tool,
+                    # A build reads the drawing and puts the model it makes on the Core page -
+                    # the same read that page does by itself when the drawing is opened. It
+                    # writes nothing of the person's, so it is not gated as a write; a verify
+                    # reads, and an export is still a write with its own question.
+                    "writes": spec["writes"] and intent == "export",
+                    "path": path, "arguments": args, "open_drawing": from_open,
                     "question": _CONFIRM.get(intent, "{what}").format(what=path)}
     return None
 
@@ -173,8 +225,34 @@ def run(app, plan: dict, *, session_id: str = "") -> dict:
     and the model is not needed; False means the message was not ours after all.
     """
     from .chat_tools import execute_call
+    if plan.get("kind") == "ask":
+        # Nothing to run: the plan has no drawing yet, so the answer is the question that gets
+        # one. Not stored as pending - there is nothing to confirm until a file is named.
+        return {"handled": True, "asked": True, "said": plan.get("said") or _ASK_FOR_DRAWING,
+                "result": {}}
     if plan.get("kind") == "ui":
         return _run_ui(app, plan)
+    if plan.get("intent") == "build":
+        # The build is the Core page's own read, run here so the sentence does the thing instead
+        # of describing it: one drawing in, one model out, and the page opens on that drawing so
+        # what he asked for is what he sees. `geometry_to_model` wanted entities JSON, which a
+        # .dwg is not - it answered "the tool did not reply" for every drawing he owns.
+        from ..core_geometry import GeometryRefused, read_drawing
+
+        try:
+            got = read_drawing(str(plan.get("path") or ""))
+        except GeometryRefused as refused:
+            return {"handled": True, "asked": False, "result": {"ok": False, "code": refused.code},
+                    "said": _REFUSAL_SAID.get(refused.code) or refused.message}
+        counts = got.get("counts") or {}
+        height = (got.get("wall_height") or {}).get("value") or 0
+        said = ("بنيت الموديل من {name}: {walls} حيطة، {opening} فتحة، {column} عمود. "
+                "الارتفاع {height:.1f} م — مفترض، الرسمة مالهاش ارتفاع. فتحته في الكور.").format(
+                    name=os.path.basename(str(plan.get("path") or "")),
+                    walls=counts.get("walls", 0), opening=counts.get("openings", 0),
+                    column=counts.get("columns", 0), height=float(height) / 1000.0)
+        return {"handled": True, "asked": False, "result": got, "said": said,
+                "ui": {"action": "open_drawing", "value": str(plan.get("path") or "")}}
     registry = app.chat_tools()
     if plan.get("writes") and not plan.get("confirmed"):
         # The gate: nothing that changes a file runs from one message. The question names the

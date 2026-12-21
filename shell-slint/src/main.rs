@@ -4898,9 +4898,17 @@ slint::slint! {
             reject
         }
     }
-        // A press anywhere else closes the row. Declared before the head so the head stays above
-        // it and keeps its own presses: the cost is that the first press on anything else closes
-        // the row and does not also do its own job, which is the behaviour the model menu has.
+        // A press anywhere else closes the row: the cost is that the first press on anything
+        // else closes the row and does not also do its own job, which is what the model menu
+        // does too.
+        //
+        // ORDER, and it is not the order you would guess. This layer has to be declared AFTER
+        // every other root-level press target and BEFORE the head: declared before the
+        // transcript's wheel target it never sees the press at all (that target is declared last
+        // of the root's children and takes it), and declared after the head it would swallow the
+        // head's own presses. So the tail of this component reads: transcript target, then this
+        // layer, then the head. Every press target in this shell has cost a debugging session to
+        // this same rule; when you add one, place it against this list, not against the drawing.
         if root.head-menu && root.screen == 0 : Rectangle {
             x: 0; y: 0; width: parent.width; height: parent.height;
             background: transparent;
@@ -5020,6 +5028,29 @@ slint::slint! {
 /// a literal in the layout: a saved size is what the person left behind.
 /// The interface language, set once from the prefs file the shell already reads.
 static LANG_EN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The number a dimension is written with, as the drawing writes it.
+///
+/// The file states a measurement and, sometimes, its own text for it. A measurement is not
+/// rounded to whole millimetres: 1234.5 is 1234.5, and a number on the screen that the file
+/// does not hold is the one thing this page is not allowed to show. The file's own text wins
+/// when it has one, and "<>" inside it is the file's way of saying "the measurement goes here".
+fn dim_number(measured: Option<f64>, said: &str) -> String {
+    let measured = measured
+        .map(|m| {
+            // Three decimals settles the floating noise a converter leaves behind
+            // (350.0000000013 is 350) without rounding away a number the file means.
+            let s = format!("{m:.3}");
+            s.trim_end_matches('0').trim_end_matches('.').to_string()
+        })
+        .unwrap_or_default();
+    let said = said.trim();
+    if said.is_empty() {
+        measured
+    } else {
+        said.replace("<>", &measured)
+    }
+}
 
 fn trf(arabic: String, english: String) -> String {
     if en() { english } else { arabic }
@@ -7441,7 +7472,7 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     ui.set_core_demo(c.demo);
     ui.set_core_name(c.name.clone().into());
     ui.set_core_sync(c.synced.clone().into());
-    ui.set_core_status(c.status.clone().into());
+    // Set with the frame below, because how many numbers fit is a fact about the frame.
     ui.set_core_note(c.note.clone().into());
     ui.set_core_note_detail(c.note_detail.clone().into());
     ui.set_core_3d(c.mode_3d);
@@ -7492,6 +7523,20 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
             }
         }
     }
+    // The strip says how many dimensions carry a number the page could not write at this
+    // zoom. A number that is missing from the plan is never missing from the sentence.
+    let mut status = c.status.clone();
+    if !c.mode_3d && c.hidden_numbers > 0 {
+        status = format!(
+            "{} · {}",
+            status,
+            trf(
+                format!("{} بُعد من غير رقم على التكبير ده", c.hidden_numbers),
+                format!("{} dim without a number at this zoom", c.hidden_numbers)
+            )
+        );
+    }
+    ui.set_core_status(status.into());
     ui.set_core_perf(core_perf_line(c.ss_used).into());
     let labels: Vec<CoreLabel> = c
         .labels
@@ -7812,6 +7857,70 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
                         // How much of the page the drawing fills is decided here, from the
                         // drawing itself, on every load.
                         fit_plan_to_plan(&mut c);
+                        // The drawing's annotation, as shapes on the plan: a dimension is the
+                        // line between its own extension-line origins with the number the file
+                        // states beside it, a hatch and a solid are their closed outline, a
+                        // leader is its chain. Read from the drawing's records and drawn where
+                        // annotation belongs - the plan. The solid view is left alone.
+                        if let Some(list) = v.get("annotation").and_then(|x| x.as_array()) {
+                            for (n, item) in list.iter().enumerate() {
+                                let kind = item.get("kind").and_then(|x| x.as_str()).unwrap_or("");
+                                let mut points: Vec<[f32; 2]> = Vec::new();
+                                if let Some(pts) = item.get("pts").and_then(|x| x.as_array()) {
+                                    for p in pts {
+                                        if let Some(pair) = p.as_array() {
+                                            if pair.len() >= 2 {
+                                                if let (Some(x), Some(y)) =
+                                                    (pair[0].as_f64(), pair[1].as_f64()) {
+                                                    points.push([x as f32, y as f32]);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if points.len() < 2 {
+                                    continue;
+                                }
+                                let (shape_points, label) = match kind {
+                                    "dimension" => {
+                                        let line = if points.len() >= 3 {
+                                            vec![points[1], points[2]]
+                                        } else {
+                                            vec![points[0], points[1]]
+                                        };
+                                        // The number the drawing writes, not a rounded copy of
+                                        // it: 1234.5 is 1234.5, and a dimension whose own text
+                                        // says something other than its measurement shows that
+                                        // text. "<>" is the file's own way of saying "the
+                                        // measurement goes here".
+                                        let text = dim_number(
+                                            item.get("measurement").and_then(|x| x.as_f64()),
+                                            item.get("text").and_then(|x| x.as_str()).unwrap_or(""),
+                                        );
+                                        (line, text)
+                                    }
+                                    "hatch" | "solid" => {
+                                        let mut outline = points.clone();
+                                        if let (Some(first), Some(last)) =
+                                            (outline.first().copied(), outline.last().copied())
+                                        {
+                                            if first != last {
+                                                outline.push(first);
+                                            }
+                                        }
+                                        (outline, String::new())
+                                    }
+                                    _ => (points.clone(), String::new()),
+                                };
+                                c.plan.push(core::geom::PlanShape {
+                                    kind: core::geom::PlanKind::Annotation,
+                                    points: shape_points,
+                                    id: format!("ann-{n}"),
+                                    label,
+                                    step: 0.0,
+                                });
+                            }
+                        }
                         // What the reader decided about this file's units, and whether the file
                         // said. A number that looks measured and is a rule is the worst kind of
                         // wrong, so the page says which it is.
@@ -7846,6 +7955,71 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
                         }
                         #[cfg(feature = "frames")]
                         println!("gate units: declared={declared} scale_to_mm={scale} extent={extent} as_mm_m={as_mm} as_m_m={as_m} rule=\"{rule}\"");
+                        // The walls are plan lines: the height they were given is a rule, not
+                        // something the drawing said. Said on the header, in the same place the
+                        // unit rule is said, because a height nobody declared must not read as
+                        // measured. The number and the fact that it is assumed travel together.
+                        if let Some(h) = v.get("wall_height") {
+                            let value = h.get("value").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                            let assumed = h.get("assumed").and_then(|x| x.as_bool()).unwrap_or(false);
+                            if value > 0.0 {
+                                let num = format!("{:.1}", value / 1000.0);
+                                c.status = if assumed {
+                                    format!("{} · {}", c.status,
+                                        trf(format!("الارتفاع {num} م — مفترض، الرسمة مالهاش ارتفاع"),
+                                            format!("height {num} m - assumed, the drawing carries none")))
+                                } else {
+                                    format!("{} · {}", c.status,
+                                        trf(format!("الارتفاع {num} م — من الرسمة"),
+                                            format!("height {num} m - from the drawing")))
+                                };
+                            }
+                        }
+                        // The annotation the drawing carries that is not a wall: dimensions,
+                        // hatches, leaders, solids. A number in a tool's reply and not on this
+                        // strip does not exist for the person reading the screen, so the counts
+                        // are written here, and whatever the reader still could not read is
+                        // named beside them by its own count.
+                        if let Some(a) = v.get("annotations") {
+                            let n = |k: &str| a.get(k).and_then(|x| x.as_i64()).unwrap_or(0);
+                            let (dims, hatch, leader, solid) =
+                                (n("dimension"), n("hatch"), n("leader"), n("solid"));
+                            if dims + hatch + leader + solid > 0 {
+                                // The hatch count is what is drawn: a hatch inside a block that
+                                // is inserted three times is drawn three times. Where that is
+                                // more than the file's own records, both numbers are said, so
+                                // nobody compares 186 with their CAD program's 96 and thinks
+                                // one of the two is wrong.
+                                let records = a.get("hatch_records").and_then(|x| x.as_i64()).unwrap_or(0);
+                                let hatch_said = if records > 0 && records != hatch {
+                                    trf(format!("{hatch} هاتش ({records} سجل)"),
+                                        format!("{hatch} hatch ({records} records)"))
+                                } else {
+                                    trf(format!("{hatch} هاتش"), format!("{hatch} hatch"))
+                                };
+                                c.status = format!("{} · {}", c.status,
+                                    trf(format!("{dims} بعد · {hatch_said} · {leader} ليدر · {solid} سوليد"),
+                                        format!("{dims} dim · {hatch_said} · {leader} leader · {solid} solid")));
+                            }
+                        }
+                        if let Some(u) = v.get("unread").and_then(|x| x.as_object()) {
+                            let mut names: Vec<(String, i64)> = u.iter()
+                                .map(|(k, x)| (k.clone(), x.as_i64().unwrap_or(0)))
+                                .filter(|(_, c)| *c > 0)
+                                .collect();
+                            names.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+                            let total: i64 = names.iter().map(|(_, c)| *c).sum();
+                            if total > 0 {
+                                let said = names.iter().take(3)
+                                    .map(|(k, c)| format!("{k}x{c}"))
+                                    .collect::<Vec<_>>().join(" ");
+                                c.status = format!("{} · {}", c.status,
+                                    trf(format!("{total} لسه متقراش ({said})"),
+                                        format!("{total} still unread ({said})")));
+                            }
+                        }
+                        #[cfg(feature = "frames")]
+                        println!("gate wall height: {}", v.get("wall_height").cloned().unwrap_or(serde_json::Value::Null));
                         // Where the walls came from, layer by layer. The reader falls back to
                         // every layer when nothing on the file is named like a wall, so without
                         // this a wall traced out of a centre line is indistinguishable from one
@@ -7960,7 +8134,14 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
                     .pick_file()
                     .map(|p| p.to_string_lossy().to_string());
                 if let Some(path) = picked {
-                    core_open(ui_weak, st, path);
+                    // The picker answers on this thread, and a Weak upgraded from a
+                    // thread that is not the window's own upgrades to None: core_open
+                    // was entered and returned having done nothing at all, so a drawing
+                    // chosen in the dialog never reached the page. The answer goes back
+                    // to the event loop first, and core_open runs where the window lives.
+                    let _ = slint::invoke_from_event_loop(move || {
+                        core_open(ui_weak, st, path);
+                    });
                 }
             });
         });
@@ -8385,6 +8566,68 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
     }
 }
 
+/// The package carries its own fonts, and registers them from inside the binary before the
+/// window exists: a machine with no Arabic font at all must still draw Arabic words.
+///
+/// The Latin face is registered first and the Arabic face after it, and both become the
+/// generic sans-serif in that order, because a family that is only the last one named turns
+/// every Latin word into an empty box. The system's fonts stay visible behind these two: a
+/// machine that has more is not made worse by the two it now always has.
+///
+/// PROTO_NO_BUNDLED_FONT skips this, so the same build can be photographed without the
+/// bundled faces and the difference between the two frames is the fonts and nothing else.
+fn register_bundled_fonts() {
+    use slint::fontique_012::fontique;
+    if std::env::var("PROTO_NO_BUNDLED_FONT").is_ok() {
+        eprintln!("font: bundled fonts skipped by PROTO_NO_BUNDLED_FONT");
+        return;
+    }
+    let mut collection = fontique::Collection::new(fontique::CollectionOptions {
+        system_fonts: true,
+        ..Default::default()
+    });
+    // The package's fonts are the floor, not the ceiling. If the machine has a font of its
+    // own, that font is what the design was drawn with and these two must not take its
+    // place: they are registered, so a missing letter is found in them, and the generic
+    // family is left exactly as the system had it. Only a machine with no fonts at all gets
+    // the bundled ones as its default - the machine that would otherwise draw nothing.
+    let had_system_fonts = collection.family_names().next().is_some();
+    let mut families: Vec<fontique::FamilyId> = Vec::new();
+    let faces: [(&str, &[u8]); 2] = [
+        ("Geist-Regular.ttf", include_bytes!("../assets/fonts/Geist-Regular.ttf")),
+        ("NotoSansArabic-Medium.ttf", include_bytes!("../assets/fonts/NotoSansArabic-Medium.ttf")),
+    ];
+    for (name, bytes) in faces {
+        let fonts = collection.register_fonts(
+            fontique::Blob::new(std::sync::Arc::new(bytes.to_vec())), None);
+        if fonts.is_empty() {
+            eprintln!("font: {name} carried no face");
+            continue;
+        }
+        println!("font: registered {} face(s) from {name} (in the package)", fonts.len());
+        for (family, _) in fonts.iter() {
+            if !families.contains(family) {
+                families.push(*family);
+            }
+        }
+    }
+    if families.is_empty() {
+        eprintln!("font: the package carries no usable face");
+        return;
+    }
+    if had_system_fonts {
+        println!("font: the system has its own fonts; the package's two are fallbacks only");
+    } else {
+        println!("font: the system has no fonts; the package's two become the default");
+        collection.set_generic_families(
+            fontique::GenericFamily::SansSerif,
+            families.iter().copied());
+    }
+    if let Err(e) = slint::fontique_012::set_shared_collection(collection) {
+        eprintln!("font: the collection was refused: {e}");
+    }
+}
+
 /// A frame on a machine with no system fonts needs one it can find. Slint discovers fonts
 /// through the platform, and on a bare runner there are none, so every glyph comes back
 /// empty and a frame proves nothing about the words. PROTO_FONT names a font file - or a
@@ -8492,6 +8735,7 @@ fn write_tick_event(ticks: u32, worst_gap: f32, last_gap: f32, screen: i32) {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    register_bundled_fonts();
     register_fonts_from_env();
     // The two pages that read the person's own disk are proved on a real folder before
     // anyone sees them: PROTO_SELFTEST prints exactly what the page would show, using the
@@ -15426,6 +15670,19 @@ mod core_zoom_tests {
         assert_eq!(three.len(), 3);
         assert!(judge.is_none(), "no model left over, so the engine judges");
         println!("ROUND 4+1 / 8+1 / 2+1 / 3+engine");
+    }
+
+    #[test]
+    fn a_dimension_is_written_as_the_drawing_writes_it() {
+        // Whole millimetres stay whole, a fraction stays a fraction, and the file's own text
+        // wins over its measurement.
+        assert_eq!(dim_number(Some(5000.0), ""), "5000");
+        assert_eq!(dim_number(Some(1234.5), ""), "1234.5");
+        assert_eq!(dim_number(Some(350.0000000012893), ""), "350");
+        assert_eq!(dim_number(Some(349.9999999877588), ""), "350");
+        assert_eq!(dim_number(Some(7700.000000000019), "700x11=7700"), "700x11=7700");
+        assert_eq!(dim_number(Some(1234.5), "<> mm"), "1234.5 mm");
+        println!("DIMNUM 5000/1234.5/350/700x11=7700");
     }
 
     #[test]

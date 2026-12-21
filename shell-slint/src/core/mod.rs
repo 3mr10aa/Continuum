@@ -66,6 +66,10 @@ pub struct Core {
     pub picked: Option<String>,
     pub cam: Camera,
     pub plan_zoom: f32,
+    /// Dimensions whose number the page could not write at the zoom it last drew: too small to
+    /// read, or over a number already written. The strip says the count; a number that is not
+    /// on the page is not allowed to be silent.
+    pub hidden_numbers: usize,
     pub pan: [f32; 2],
     pub hover: Option<usize>,
     pub dragging: bool,
@@ -134,6 +138,7 @@ impl Default for Core {
                 fov_deg: 42.0,
             },
             plan_zoom: 1.0,
+            hidden_numbers: 0,
             pan: [0.0, 0.0],
             hover: None,
             dragging: false,
@@ -683,8 +688,9 @@ impl Core {
             Some(raster::solid_frame(w, h, &args))
         } else {
             let args = self.plan_args();
-            let (frame, labels) = raster::plan_frame(w, h, &args);
+            let (frame, labels, hidden) = raster::plan_frame(w, h, &args);
             self.labels = labels;
+            self.hidden_numbers = hidden;
             Some(frame)
         }
     }

@@ -11,10 +11,13 @@ edition = "2021"
 # without a mouse. A release build without this feature carries none of that code, so no
 # environment variable can put a demo on a person's page or a message in their transcript.
 # The frame job builds with `--features frames`.
-frames = ["slint/unstable-fontique-012"]
+frames = []
 
 [dependencies]
-slint = "1"
+# The package carries its own fonts (assets/fonts) and registers them before the window
+# exists, so a machine with no Arabic font still draws Arabic. That needs fontique in
+# every build, not only in the frame build.
+slint = { version = "1", features = ["unstable-fontique-012"] }
 serde_json = "1"
 # One blocking HTTPS client, the same crate the current shell uses: a POST that
 # streams the engine's own frames, read line by line on a worker thread.

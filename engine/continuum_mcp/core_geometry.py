@@ -18,9 +18,11 @@ What it refuses, and why the refusal is the point:
 """
 from __future__ import annotations
 
+import math
 import os
 import re
 import shutil
+import statistics
 import subprocess
 import tempfile
 import time
@@ -110,6 +112,60 @@ def unknown_elements(entities: list[dict]) -> list[dict]:
         out.append(slot)
     out.sort(key=lambda r: (-r["count"], r["key"]))
     return out
+
+
+def _drop_far_walls(model: dict) -> dict:
+    """Lines parked far from the plan are not part of it; drop them, and say how many.
+
+    A real drawing often carries a wall-type detail or a legend drawn off to one side,
+    on the same layer as the plan. Read as walls, two such lines 1.8 km away stretch the
+    model's footprint to 1.8 km, and everything that fits the model to the view then fits
+    1.8 km: the plan itself becomes a sliver and the storey height, which is real, cannot
+    be seen. So a handful of walls that sit far outside the bulk of the drawing are left
+    out of the model, with the count kept so the read is still honest about what it saw.
+
+    The rule is deliberately timid: it acts only when the far group is a handful (under
+    5% of the walls), so a drawing that genuinely holds two buildings is left as it is.
+    """
+    walls = model.get("walls") or []
+    if len(walls) < 20:
+        return {"count": 0}
+    cx = [(w["start"][0] + w["end"][0]) * 0.5 for w in walls]
+    cy = [(w["start"][1] + w["end"][1]) * 0.5 for w in walls]
+    mx, my = statistics.median(cx), statistics.median(cy)
+    reach = sorted(math.hypot(x - mx, y - my) for x, y in zip(cx, cy))
+    p95 = reach[min(len(reach) - 1, int(len(reach) * 0.95))]
+    limit = max(50_000.0, p95 * 4.0)
+    keep, far = [], []
+    for w in walls:
+        near = min(
+            math.hypot(w["start"][0] - mx, w["start"][1] - my),
+            math.hypot(w["end"][0] - mx, w["end"][1] - my),
+        )
+        (far if near > limit else keep).append(w)
+    # One wall outside the rest is not a stray line: it is a site boundary, a fence, a wall of
+    # a shed. It is kept, whatever it costs the view, because deleting one real wall is worse
+    # than a model that is hard to frame. A handful - two or more, still under 5% of the
+    # drawing - is a legend or a detail parked off to one side, and those are the ones left out.
+    if len(far) < 2 or len(far) > len(walls) // 20:
+        return {"count": 0}
+    kept = {w.get("id") for w in keep}
+    model["walls"] = keep
+    if model.get("openings"):
+        model["openings"] = [o for o in model["openings"] if o.get("host") in kept]
+    # The by-layer tally is what the page reads out loud; it counts the walls the model has,
+    # not the lines the file held, so the numbers on screen add up to the model beside them.
+    layers = model.get("wall_layers")
+    if isinstance(layers, dict):
+        for w in far:
+            name = w.get("layer") or ""
+            if name in layers:
+                layers[name] = max(0, layers[name] - 1)
+    return {
+        "count": len(far),
+        "limit_mm": round(limit, 1),
+        "why": "walls that sit far outside the plan are not part of it",
+    }
 
 
 def _counts(model: dict) -> dict:
@@ -203,6 +259,98 @@ def read_drawing(path: str, wall_height: float = 3000.0) -> dict:
             shutil.rmtree(scratch, ignore_errors=True)
 
 
+def _annotation_counts(entities: list[dict], file: Path) -> tuple[dict, dict]:
+    """The annotation this read carries, counted from the entities it produced.
+
+    The reader reads DIMENSION, HATCH, LEADER, SOLID and POINT now - it hands them to the
+    unified reader instead of skipping them - so the counts come from the same pass as the
+    model, not from a second reader over the same file. A hatch inside a block that is
+    inserted three times is drawn three times; the file's own record count is kept beside it
+    because the two numbers answer different questions.
+    """
+    kinds = {"DIMENSION": "dimension", "HATCH": "hatch", "LEADER": "leader",
+             "SOLID": "solid", "POINT": "point"}
+    counts = {name: 0 for name in kinds.values()}
+    for entity in entities:
+        name = kinds.get(str(entity.get("type") or ""))
+        if name:
+            counts[name] += 1
+    records = _record_counts(file)
+    counts["hatch_records"] = records.get("HATCH", 0)
+    # What is still unread: a record type the file holds that produced no entity at all. INSERT,
+    # POLYLINE and their children are not on that list - they are expanded into the geometry they
+    # place, which is reading them, not dropping them.
+    produced = {str(e.get("type") or "") for e in entities}
+    unread = {}
+    for kind, count in records.items():
+        if not count or kind in ("INSERT", "POLYLINE", "VERTEX", "SEQEND", "ATTRIB", "ENDBLK", "BLOCK"):
+            continue
+        if ("TEXT" if kind == "MTEXT" else kind) not in produced:
+            unread[kind] = count
+    return counts, unread
+
+
+def _record_counts(file: Path) -> dict:
+    """How many records of each type the ENTITIES section itself holds.
+
+    One walk of the group-code pairs: a 0-code opens a record and the code after it is its
+    type. Nothing is parsed - this counts what the file states, which is the number a person
+    comparing with their CAD program will see there.
+    """
+    try:
+        lines = file.read_text(errors="replace").splitlines()
+    except OSError:
+        return {}
+    section, counts, i = None, {}, 0
+    while i + 1 < len(lines):
+        code, value = lines[i].strip(), lines[i + 1].strip()
+        if code == "0" and value == "SECTION":
+            section = lines[i + 3].strip() if i + 3 < len(lines) else None
+        elif code == "0" and value == "ENDSEC":
+            section = None
+        elif code == "0" and section == "ENTITIES":
+            counts[value] = counts.get(value, 0) + 1
+        i += 2
+    return counts
+
+
+def _annotation_shapes(entities: list[dict]) -> list[dict]:
+    """The annotation itself, as shapes the page can draw: points, and the dimension's number.
+
+    The counts say how much there is; this is what it looks like. Only what the reader really
+    produced is here - a record it could not read is not drawn and is named in `unread` instead,
+    because an invented shape would be worse than a missing one.
+    """
+    shapes = []
+    for entity in entities:
+        kind = str(entity.get("type") or "")
+        if kind not in ("DIMENSION", "HATCH", "LEADER", "SOLID"):
+            continue
+        points = []
+        for p in entity.get("pts") or []:
+            try:
+                points.append([round(float(p[0]), 1), round(float(p[1]), 1)])
+            except (TypeError, ValueError, IndexError):
+                continue
+        if len(points) < 2:
+            continue
+        shape = {"kind": kind.lower(), "pts": points,
+                 # A hatch and a solid are closed outlines; a leader and a dimension are open.
+                 "closed": kind in ("HATCH", "SOLID")}
+        if kind == "DIMENSION":
+            value = entity.get("measurement")
+            # Not rounded: a measurement the file states as 1234.5 is 1234.5 on the page. The
+            # page decides how to write it; the reader does not decide what it is.
+            shape["measurement"] = float(value) if isinstance(value, (int, float)) else None
+            # The text the drawing itself carries: a dimension can be written as something
+            # other than its measurement, and when it is, that is what the page must show.
+            said = entity.get("text")
+            if isinstance(said, str) and said.strip():
+                shape["text"] = said
+        shapes.append(shape)
+    return shapes
+
+
 def _model_from_dxf(file: Path, wall_height: float, source: Path, route: str) -> dict:
     """A DXF on disk -> the canonical model. Raises GeometryRefused."""
     # The program's own reader, imported here so the engine and the MCP tools
@@ -223,6 +371,7 @@ def _model_from_dxf(file: Path, wall_height: float, source: Path, route: str) ->
         raise GeometryRefused("no_entities", "the DXF carries no entities in its model space")
 
     model = recognize(entities, height=wall_height)
+    dropped = _drop_far_walls(model)
     counts = _counts(model)
     layers = sorted({str(e.get("layer") or "") for e in entities if e.get("layer")})
     if counts["walls"] == 0 and counts["columns"] == 0:
@@ -232,6 +381,7 @@ def _model_from_dxf(file: Path, wall_height: float, source: Path, route: str) ->
             f"{source.name}; its layers are: {', '.join(layers[:8]) or 'none named'}",
         )
     check = verify(model)
+    annotations, unread = _annotation_counts(entities, file)
     unknown = definitions.apply(unknown_elements(entities))
     return {
         "ok": True,
@@ -246,7 +396,22 @@ def _model_from_dxf(file: Path, wall_height: float, source: Path, route: str) ->
         "verify": check,
         "counts": counts,
         "unknown": unknown,
+        # What the read left out and why. Zero on a drawing whose walls all belong to it.
+        "dropped": dropped,
+        # The annotation the model has no place for, counted by name, and what is still unread.
+        "annotations": annotations,
+        "annotation": _annotation_shapes(entities),
+        "unread": unread,
         "unit_rule": units,
+        # A plan carries no storey height: its walls are lines. The height they are given is
+        # therefore a rule, not a measurement, and the page says so instead of letting a
+        # number that looks measured stand for one. It travels with the model so the sentence
+        # is written where the height is used, not guessed again on the screen.
+        "wall_height": {
+            "value": wall_height,
+            "assumed": True,
+            "why": "the drawing carries no storey height; its walls are plan lines",
+        },
         "wall_layers": model.get("wall_layers", {}),
         "layers": layers,
         "read_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),

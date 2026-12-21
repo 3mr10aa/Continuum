@@ -654,6 +654,10 @@ pub enum PlanKind {
     Stair,
     Beam,
     Foundation,
+    /// A dimension, a hatch, a leader or a solid: the drawing's annotation. It is drawn as
+    /// lines with its number, never as a solid, and it is the one kind the plan reads straight
+    /// from the drawing's own records rather than from the model.
+    Annotation,
 }
 
 #[derive(Debug, Clone)]

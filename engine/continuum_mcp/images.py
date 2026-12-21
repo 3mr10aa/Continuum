@@ -126,6 +126,23 @@ IMAGE_WORDS = (
 )
 
 
+# A model is not a picture. «ارسم موديل» carries the picture verb «ارسم» and is a request to
+# build a model; read as a picture it became an image_intent with no text, so the person typed
+# "draw a model" and the chat answered with nothing at all. A sentence that names a model and no
+# picture is never a picture request, and the words are here so the two readers that ask this
+# question - the chat's picture branch and the intent layer - cannot disagree about it.
+MODEL_WORDS = ("موديل", "مبنى", "حائط", "حيطة", "حيطان", "كور", "model", "dwg", "dxf")
+_PICTURE_NOUNS = ("صورة", "صور", "image", "picture")
+
+
+def names_a_model(text: str) -> bool:
+    """Whether the sentence is about a model, and not about a picture."""
+    low = str(text or "").lower()
+    if any(word in low for word in _PICTURE_NOUNS):
+        return False
+    return any(word in low for word in MODEL_WORDS)
+
+
 def wants_image(text: str, *, drawing_attached: bool = False) -> bool:
     """Whether the sentence asks for a picture. The shell does not guess this and
     neither does the model: the words are here, in one place, so the two surfaces
@@ -139,6 +156,8 @@ def wants_image(text: str, *, drawing_attached: bool = False) -> bool:
     attached, the word points at that file; the drawing is read, and no picture is generated.
     """
     if drawing_attached:
+        return False
+    if names_a_model(text):
         return False
     low = text.lower()
     return any(word in low for word in IMAGE_WORDS)
