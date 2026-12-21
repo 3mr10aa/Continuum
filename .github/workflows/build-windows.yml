@@ -4220,7 +4220,25 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "installing the previous release exited $($p.ExitCode); see $log" }
           $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
           $installed = (Get-Content (Join-Path $dir 'version.txt') -Raw).Trim()
-          if ($installed -ne $prevVersion) { throw "the previous installer put $installed on the machine, not $prevVersion" }
+          if ($installed -ne $prevVersion) {
+            # This assertion failed on the 0.5.9 publish run and said only "the previous installer put
+            # 0.5.9 on the machine, not 0.5.5": a red that names a symptom and hides the cause. Everything
+            # the setup itself wrote is printed here before the throw - its exit code, its own log, and
+            # the file the assertion read.
+            Write-Host "diagnose: the previous setup exited $($p.ExitCode)"
+            Write-Host "diagnose: $prevSetup is $((Get-Item $prevSetup).Length) bytes, sha256 $((Get-FileHash $prevSetup -Algorithm SHA256).Hash.ToLower())"
+            $v = Get-Item (Join-Path $dir 'version.txt') -ErrorAction SilentlyContinue
+            if ($v) { Write-Host ("diagnose: version.txt says '{0}', {1} bytes, written {2}" -f (Get-Content $v.FullName -Raw).Trim(), $v.Length, $v.LastWriteTime) } else { Write-Host 'diagnose: there is no version.txt in the install folder' }
+            $running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir, 'OrdinalIgnoreCase') })
+            Write-Host ("diagnose: {0} process(es) from the install folder are running: {1}" -f $running.Count, (($running | ForEach-Object { "$($_.ProcessName)($($_.Id))" }) -join ', '))
+            if (Test-Path $log) {
+              Write-Host 'diagnose: --- the setup log, last 80 lines ---'
+              Get-Content $log -Tail 80 | ForEach-Object { Write-Host $_ }
+              Write-Host 'diagnose: --- end of the setup log ---'
+              Get-Content $log -Tail 80 | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            } else { Write-Host "diagnose: the setup wrote no log at $log" }
+            throw "the previous installer put $installed on the machine, not $prevVersion"
+          }
           Remove-Item (Join-Path $dir 'data\update-state.json') -Force -ErrorAction SilentlyContinue
           # A machine that has only ever had $prevVersion carries no install-complete.txt: this
           # build's installer writes that stamp, and the older one knows nothing of it. Left in
