@@ -4767,6 +4767,12 @@ jobs:
           $handback = Join-Path $dir 'data\update-handback.txt'
           if (Test-Path -LiteralPath $handback) { Get-Content -LiteralPath $handback | ForEach-Object { Write-Host "update-handback: $_" } }
           else { Write-Host 'update-handback: the outer run wrote no record at all' }
+          # And what the setup's own close-app pass decided: its output goes into the setup's Exec
+          # and is dropped, so its log is the only account of who it ended.
+          $closeLog = Join-Path $dir 'data\close-app.log'
+          if (Test-Path -LiteralPath $closeLog) { Get-Content -LiteralPath $closeLog -Tail 40 | ForEach-Object { Write-Host "close-app: $_" } }
+          $setupLog = Join-Path (Join-Path $dir 'updates') ("setup-{0}.log" -f $env:CONTINUUM_VERSION)
+          if (Test-Path -LiteralPath $setupLog) { Get-Content -LiteralPath $setupLog | Where-Object { $_ -match 'close-app' } | ForEach-Object { Write-Host "setup-log: $_" } }
           # What the folder says after the apply, printed before the code is judged: an update
           # that landed and a code that did not come back are two different faults, and the
           # number alone cannot tell them apart.

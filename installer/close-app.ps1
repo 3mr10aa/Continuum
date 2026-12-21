@@ -57,6 +57,13 @@ function Get-AppProcess {
     $ancestors += $parent
     $cursor = $parent
   }
+  # What this script saw and what it decided, in a file, because its own output goes into the
+  # setup's Exec and is dropped: when a process disappears while the setup runs, the only way to
+  # say who ended it is to have written the decision down first.
+  $log = Join-Path (Join-Path $AppDir 'data') 'close-app.log'
+  try { New-Item -ItemType Directory -Force -Path (Split-Path -Parent $log) | Out-Null } catch { }
+  $say = { param($t) try { Add-Content -LiteralPath $log -Value ("{0}  {1}" -f (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'), $t) -Encoding utf8 } catch { } }
+  & $say ("run: pid {0}, ancestors {1}, app {2}" -f $PID, ($ancestors -join ','), $AppDir)
   foreach ($proc in @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)) {
     if ($null -eq $proc) { continue }
     if ($proc.ProcessId -eq $PID) { continue }
@@ -68,7 +75,10 @@ function Get-AppProcess {
     # update it is in this chain too - and the app is exactly what has to close, so it is not
     # excepted by being above this process.
     $updaterScript = Join-Path $AppDir 'update.ps1'
-    if (($ancestors -contains [int]$proc.ProcessId) -and $cmd -and $cmd.IndexOf($updaterScript, [StringComparison]::OrdinalIgnoreCase) -ge 0) { continue }
+    if (($ancestors -contains [int]$proc.ProcessId) -and $cmd -and $cmd.IndexOf($updaterScript, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+      & $say ("skip: {0} ({1}) is the updater waiting for this setup" -f $proc.Name, $proc.ProcessId)
+      continue
+    }
     if ($exe -and $exe.StartsWith($updates, 'OrdinalIgnoreCase')) { continue }
     # The setup that runs this script is not the app, and it does not look like itself: Inno
     # extracts to a temporary folder and carries the original path in /SL5 on its command line,
@@ -83,6 +93,8 @@ function Get-AppProcess {
     $byExe = $exe -and $exe.StartsWith($root, 'OrdinalIgnoreCase')
     $byCmd = $cmd -and $cmd.IndexOf($root, [StringComparison]::OrdinalIgnoreCase) -ge 0
     if (-not ($byExe -or $byCmd)) { continue }
+    # Named before it is closed: this is the line that says who ended what.
+    & $say ("close: {0} ({1}) exe={2} cmd={3}" -f $proc.Name, $proc.ProcessId, $exe, $cmd)
     $found += $proc
   }
   return $found
