@@ -305,7 +305,7 @@ fn point_in(poly: &[[f32; 2]], p: [f32; 2]) -> bool {
     inside
 }
 
-pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label>) {
+pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label>, usize) {
     let ss = args.ss.max(1);
     let w = (width as usize) * ss;
     let h = (height as usize) * ss;
@@ -318,6 +318,9 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
     // The annotation's numbers wait here with the length of the line they belong to, so the
     // longest can be written first: at a wide view what survives is the building's grid.
     let mut ann_text: Vec<(f32, Label)> = Vec::new();
+    // How many dimensions carry a number the page could not write at this zoom: too small to
+    // read, or landing on a number already written. Counted, never silent.
+    let mut hidden: usize = 0;
     let lw = ss as f32;
     let d = args.details.clamp(0.0, 1.0);
     let centre = [v.w / 2.0, v.h / 2.0, 0.0];
@@ -443,6 +446,8 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
                                 w,
                             },
                         ));
+                    } else {
+                        hidden += 1;
                     }
                 }
             }
@@ -490,13 +495,14 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
             r[0] < p[0] + p[2] && p[0] < r[0] + r[2] && r[1] < p[1] + p[3] && p[1] < r[1] + r[3]
         });
         if hits {
+            hidden += 1;
             continue;
         }
         placed.push(r);
         labels.push(l);
     }
 
-    (buf.finish(width, height), labels)
+    (buf.finish(width, height), labels, hidden)
 }
 
 /// The box a label takes on the page, in logical pixels: the renderer centres the words on

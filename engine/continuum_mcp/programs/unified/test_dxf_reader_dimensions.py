@@ -186,16 +186,24 @@ def test_solid_corner_order_and_the_three_corner_form():
     assert len(triangle["pts"]) == 3, triangle["pts"]
 
 
-def test_what_is_still_unsupported_is_still_named():
-    # POINT is not handled and must keep appearing by name and count, never vanish.
-    path = write("0\nSECTION\n2\nENTITIES\n0\nPOINT\n8\nX\n5\n1\n10\n0\n20\n0\n0\nENDSEC\n0\nEOF\n")
+def test_a_point_is_read_as_the_place_it_is():
+    # The reader's own list names POINT among the records it hands over, so it must be read:
+    # a point is a place, and its position is the whole of it. It used to fall through to
+    # "unsupported" while the comment above said otherwise, and a comment that says one thing
+    # while the code does another is worse than either.
+    path = write("0\nSECTION\n2\nENTITIES\n0\nPOINT\n8\nX\n5\n1\n10\n7\n20\n9\n"
+                 "0\nLINE\n8\nX\n5\n2\n10\n0\n20\n0\n11\n1\n21\n1\n0\nENDSEC\n0\nEOF\n")
     try:
         drawing = R.read_dxf(path)
-    except R.DxfError:
-        return  # a file with no readable entity is refused, which is also correct
     finally:
         os.unlink(path)
-    assert drawing["unsupported"].get("POINT") == 1, drawing["unsupported"]
+    assert drawing["unsupported"] == {}, drawing["unsupported"]
+    points = [e for e in drawing["entities"] if e["type"] == "point"]
+    assert len(points) == 1, [e["type"] for e in drawing["entities"]]
+    assert len(points[0]["pts"]) == 1, points[0]["pts"]
+    x, y = points[0]["pts"][0]
+    assert abs(x - 7.0) < 1e-9 and abs(y - 9.0) < 1e-9, (x, y)
+    assert points[0]["layer"] == "X", points[0]["layer"]
 
 
 def test_the_two_plans_from_the_defect_report_if_present():

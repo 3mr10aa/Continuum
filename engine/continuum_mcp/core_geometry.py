@@ -268,7 +268,8 @@ def _annotation_counts(entities: list[dict], file: Path) -> tuple[dict, dict]:
     inserted three times is drawn three times; the file's own record count is kept beside it
     because the two numbers answer different questions.
     """
-    kinds = {"DIMENSION": "dimension", "HATCH": "hatch", "LEADER": "leader", "SOLID": "solid"}
+    kinds = {"DIMENSION": "dimension", "HATCH": "hatch", "LEADER": "leader",
+             "SOLID": "solid", "POINT": "point"}
     counts = {name: 0 for name in kinds.values()}
     for entity in entities:
         name = kinds.get(str(entity.get("type") or ""))
@@ -338,7 +339,14 @@ def _annotation_shapes(entities: list[dict]) -> list[dict]:
                  "closed": kind in ("HATCH", "SOLID")}
         if kind == "DIMENSION":
             value = entity.get("measurement")
-            shape["measurement"] = round(float(value), 1) if isinstance(value, (int, float)) else None
+            # Not rounded: a measurement the file states as 1234.5 is 1234.5 on the page. The
+            # page decides how to write it; the reader does not decide what it is.
+            shape["measurement"] = float(value) if isinstance(value, (int, float)) else None
+            # The text the drawing itself carries: a dimension can be written as something
+            # other than its measurement, and when it is, that is what the page must show.
+            said = entity.get("text")
+            if isinstance(said, str) and said.strip():
+                shape["text"] = said
         shapes.append(shape)
     return shapes
 

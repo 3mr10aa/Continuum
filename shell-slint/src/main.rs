@@ -4975,6 +4975,29 @@ slint::slint! {
 /// The interface language, set once from the prefs file the shell already reads.
 static LANG_EN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// The number a dimension is written with, as the drawing writes it.
+///
+/// The file states a measurement and, sometimes, its own text for it. A measurement is not
+/// rounded to whole millimetres: 1234.5 is 1234.5, and a number on the screen that the file
+/// does not hold is the one thing this page is not allowed to show. The file's own text wins
+/// when it has one, and "<>" inside it is the file's way of saying "the measurement goes here".
+fn dim_number(measured: Option<f64>, said: &str) -> String {
+    let measured = measured
+        .map(|m| {
+            // Three decimals settles the floating noise a converter leaves behind
+            // (350.0000000013 is 350) without rounding away a number the file means.
+            let s = format!("{m:.3}");
+            s.trim_end_matches('0').trim_end_matches('.').to_string()
+        })
+        .unwrap_or_default();
+    let said = said.trim();
+    if said.is_empty() {
+        measured
+    } else {
+        said.replace("<>", &measured)
+    }
+}
+
 fn trf(arabic: String, english: String) -> String {
     if en() { english } else { arabic }
 }
@@ -7392,7 +7415,7 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     ui.set_core_demo(c.demo);
     ui.set_core_name(c.name.clone().into());
     ui.set_core_sync(c.synced.clone().into());
-    ui.set_core_status(c.status.clone().into());
+    // Set with the frame below, because how many numbers fit is a fact about the frame.
     ui.set_core_note(c.note.clone().into());
     ui.set_core_note_detail(c.note_detail.clone().into());
     ui.set_core_3d(c.mode_3d);
@@ -7443,6 +7466,20 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
             }
         }
     }
+    // The strip says how many dimensions carry a number the page could not write at this
+    // zoom. A number that is missing from the plan is never missing from the sentence.
+    let mut status = c.status.clone();
+    if !c.mode_3d && c.hidden_numbers > 0 {
+        status = format!(
+            "{} · {}",
+            status,
+            trf(
+                format!("{} بُعد من غير رقم على التكبير ده", c.hidden_numbers),
+                format!("{} dim without a number at this zoom", c.hidden_numbers)
+            )
+        );
+    }
+    ui.set_core_status(status.into());
     ui.set_core_perf(core_perf_line(c.ss_used).into());
     let labels: Vec<CoreLabel> = c
         .labels
@@ -7794,10 +7831,15 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
                                         } else {
                                             vec![points[0], points[1]]
                                         };
-                                        let text = item.get("measurement")
-                                            .and_then(|x| x.as_f64())
-                                            .map(|m| format!("{m:.0}"))
-                                            .unwrap_or_default();
+                                        // The number the drawing writes, not a rounded copy of
+                                        // it: 1234.5 is 1234.5, and a dimension whose own text
+                                        // says something other than its measurement shows that
+                                        // text. "<>" is the file's own way of saying "the
+                                        // measurement goes here".
+                                        let text = dim_number(
+                                            item.get("measurement").and_then(|x| x.as_f64()),
+                                            item.get("text").and_then(|x| x.as_str()).unwrap_or(""),
+                                        );
                                         (line, text)
                                     }
                                     "hatch" | "solid" => {
@@ -15392,6 +15434,19 @@ mod core_zoom_tests {
         let back = c.live_camera().distance;
         println!("ZOOM3D distance back {back:.3}");
         assert!(back > after, "a wheel down must move the eye back: {after} -> {back}");
+    }
+
+    #[test]
+    fn a_dimension_is_written_as_the_drawing_writes_it() {
+        // Whole millimetres stay whole, a fraction stays a fraction, and the file's own text
+        // wins over its measurement.
+        assert_eq!(dim_number(Some(5000.0), ""), "5000");
+        assert_eq!(dim_number(Some(1234.5), ""), "1234.5");
+        assert_eq!(dim_number(Some(350.0000000012893), ""), "350");
+        assert_eq!(dim_number(Some(349.9999999877588), ""), "350");
+        assert_eq!(dim_number(Some(7700.000000000019), "700x11=7700"), "700x11=7700");
+        assert_eq!(dim_number(Some(1234.5), "<> mm"), "1234.5 mm");
+        println!("DIMNUM 5000/1234.5/350/700x11=7700");
     }
 
     #[test]

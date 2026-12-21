@@ -241,6 +241,11 @@ def _primitive(r: _Record):
         else:
             points = [corners[0], corners[1], corners[3], corners[2]]
         return {**base, "type": "solid", "pts": [mx(p) for p in points], "closed": True}
+    if k == "POINT":
+        # A point is a marker: the file states where it sits and nothing else. Its position is
+        # the whole of it, so it travels as one point. The marker's size is the page's, not the
+        # file's, and nothing here invents one.
+        return {**base, "type": "point", "pts": [mx((r.num(10), r.num(20)))]}
     if k == "HATCH":
         paths = _hatch_paths(r, mx)
         if not paths:
