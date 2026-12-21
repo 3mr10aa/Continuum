@@ -17,8 +17,11 @@ from .agent.mutations import require_approval
 from .exceptions import ApprovalRequired
 from .security.keystore import KeyStoreError
 from .security.redaction import redact, redact_obj
-from .instructions import FORMATTING_CONTRACT, chat_instructions
+from .instructions import FORMATTING_CONTRACT
+from . import chat_instructions
+from . import memory as chat_memory
 from . import terms as vocabulary
+from .version import app_version
 from .core_geometry import GeometryRefused, read_drawing
 from .solid import SolidRefused, extrude
 from . import definitions
@@ -33,6 +36,29 @@ def eprintln(message: str) -> None:
 
 
 MAX_BODY_BYTES = 16 * 1024 * 1024
+
+# The last instructions this process recorded, per collector directory. The text is written
+# once per distinct version and the hash on every turn: a person reading the log can answer
+# "what was the model told" without the log growing by three kilobytes a turn.
+_INSTRUCTION_HASHES: dict[str, str] = {}
+
+
+def _note_instructions(app, blocks: list, session_id: str, memory_chars: int = 0) -> None:
+    """Record what the model was actually handed, so the instructions are a fact in the log."""
+    text = "\n\n".join(b for b in blocks if b)
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+    key = str(getattr(getattr(app, "collector", None), "dir", ""))
+    payload = {"hash": digest, "chars": len(text), "blocks": len([b for b in blocks if b]),
+               "memory_chars": memory_chars,
+               "openers": [b.splitlines()[0][:140] for b in blocks if b and b.splitlines()]}
+    if _INSTRUCTION_HASHES.get(key) != digest:
+        payload["text"] = text
+        _INSTRUCTION_HASHES[key] = digest
+    try:
+        app.collector.record("instructions", payload, session_id=session_id)
+    except Exception as exc:  # noqa: BLE001 - the record is not worth the turn
+        app.run_log.append({"event": "instructions_not_recorded",
+                            "error": f"{type(exc).__name__}: {exc}"})
 
 
 class ClientGone(Exception):
@@ -2129,27 +2155,43 @@ class ApiServer:
                 # models that can read them. The vocabulary note is ours either way: the same
                 # words spelled the same way.
                 incoming = list(messages)
-                # The chat route now carries the identity the MCP routes always had: what this
-                # application is, what Core is, and what the registry can do. A local model gets
-                # the compact block instead - a 0.6B cannot hold the full one - and if the block
-                # cannot be built the formatting contract is still sent, so a chat answers.
-                if local_route:
-                    identity = LOCAL_SYSTEM_PROMPT
-                else:
-                    try:
-                        identity = chat_instructions(app.chat_catalogue().names())
-                    except Exception:  # noqa: BLE001 - a chat without the block still answers
-                        identity = FORMATTING_CONTRACT
-                # One system message, not two. The identity block and the vocabulary note are
-                # joined in the same order with the same words and one blank line between them:
-                # nothing is cut and nothing is reworded. Some chat templates refuse a second
-                # system message outright - qwen3.5 answers "System message must be at the
-                # beginning" and the request never reaches the model - so this is about being
-                # accepted by the template, not about sending less.
-                messages = [{"role": "system", "content": identity}]
+                session_id = str(body.get("session_id") or "")
+                # What earlier turns in this conversation actually did. Read from the one
+                # collector, by the conversation's own id, and put in front of the model
+                # before it answers: a model that is told nothing about the turn before it
+                # starts the same work again, which is what the owner saw. A read that fails
+                # is a note in the log, never a failed turn.
+                memory_block = ""
+                try:
+                    memory_block = chat_memory.render(chat_memory.recent(app.collector,
+                                                                         session_id=session_id))
+                except Exception as exc:  # noqa: BLE001 - memory is never worth a turn
+                    app.run_log.append({"event": "memory_unreadable",
+                                        "error": f"{type(exc).__name__}: {exc}"})
+                # The formatting contract stays first, because it is the one block every
+                # surface shares. The rest - who it is, what the program can do, how to
+                # open, what the memory means, what a turn leaves behind - follows it, and
+                # the caller's own system message still comes after ours and is never
+                # rewritten.
+                ours = [LOCAL_SYSTEM_PROMPT if local_route else FORMATTING_CONTRACT]
+                ours += chat_instructions.chat_system_messages(
+                    version=app_version(), memory=memory_block, local=local_route)
                 if not local_route:
-                    messages.append({"role": "system", "content": vocabulary.vocabulary_note()})
+                    ours.append(vocabulary.vocabulary_note())
+                messages = [{"role": "system", "content": block} for block in ours]
                 messages += incoming
+                # The instructions are recorded, so "the instructions are empty" and "the
+                # instructions are fine" are both checkable facts instead of opinions. What
+                # is hashed and written is the part that does not change every turn - the
+                # contract, who the model is, what the program can do, the opening rule and
+                # the handoff rule. The memory is counted beside it, because a hash that
+                # moved with every turn would write the whole block to the log each time.
+                stable = [LOCAL_SYSTEM_PROMPT if local_route else FORMATTING_CONTRACT]
+                stable += chat_instructions.chat_system_messages(
+                    version=app_version(), memory="", local=local_route)
+                if not local_route:
+                    stable.append(vocabulary.vocabulary_note())
+                _note_instructions(app, stable, session_id, memory_chars=len(memory_block))
                 # Retrieval before the model sees the question, so a model that cannot call tools
                 # still answers from the hub. The same hub_context() is what the tool exposes.
                 hub = hub_decision(app, str(body.get("message") or ""))
@@ -2170,7 +2212,6 @@ class ApiServer:
                                     # prompt after the system blocks were folded into one.
                                     "note_head": str(hub["note"] or "")[:100],
                                     "note_tail": str(hub["note"] or "")[-100:]})
-                session_id = str(body.get("session_id") or "")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Cache-Control", "no-store")
@@ -2655,6 +2696,25 @@ class ApiServer:
                                                    model=model.get("model", ""), text=text,
                                                    finish_reason=finish_reason, usage=usage,
                                                    attachments=attachment_names, latency_ms=latency)
+                        # The turn, with the person's own words beside the answer: the one record
+                        # the next model reads. A reply stored without its question could not be
+                        # rebuilt into a conversation, which is why the memory existed and
+                        # answered nothing. A failure to write it is a line in the log, never a
+                        # turn the person loses.
+                        try:
+                            asked_text = (chat_memory.question_of(body.get("messages") or [])
+                                          or str(body.get("message") or ""))
+                            chat_memory.write(app.collector, chat_memory.turn_record(
+                                question=asked_text, answer=text,
+                                model=model.get("model", ""), provider=model.get("provider", ""),
+                                session_id=session_id,
+                                tools=[str(a.get("tool", "")) for a in (outcome.get("tool_audit") or [])],
+                                files=attachment_names,
+                                status=finish_reason or ("ok" if text else "empty"),
+                                said=model.get("why", "")), session_id=session_id)
+                        except Exception as exc:  # noqa: BLE001 - the answer is already written
+                            app.run_log.append({"event": "turn_not_remembered",
+                                                "error": f"{type(exc).__name__}: {exc}"})
                         emit("done", {"text": text, "session_id": session_id,
                                       "set_aside": set_aside,
                                       "model": model.get("model"), "usage": usage,
