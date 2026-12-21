@@ -32,6 +32,10 @@ param(
   [switch]$Download,
   [switch]$Apply,
   [switch]$VerifyOnly,
+  # Check the folder the app is in against the manifest it shipped with, and say so with the exit
+  # code. This is the check the apply path runs after a setup; reachable on its own so a test can
+  # prove it can say no. A check that has only ever been seen saying yes is not a check.
+  [switch]$CheckFolder,
   [string]$Manifest = '',
   [string]$Signature = '',
   [string]$ManifestFile = '',
@@ -508,6 +512,20 @@ function Test-InstallManifest([string]$Root) {
   $out.Names = $names
   $out.Ok = ($bad -eq 0)
   return $out
+}
+
+if ($CheckFolder) {
+  $verdict = Test-InstallManifest -Root $AppDir
+  if ($verdict.Why) {
+    Write-Host "folder: cannot be checked - $($verdict.Why)"
+    exit 0
+  }
+  if ($verdict.Ok) {
+    Write-Host 'folder: every file the payload lists is there and matches'
+    exit 0
+  }
+  Write-Host ("folder: {0} file(s) do not match what the payload lists: {1}" -f $verdict.Bad, ($verdict.Names -join ', '))
+  exit 3
 }
 
 try {
