@@ -302,7 +302,23 @@ impl Core {
         let on = |l: &str| l == self.plan_level;
         let (mut x0, mut y0, mut x1, mut y1) =
             (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+        // The slab belongs to what the page is showing. Fitted to one building of a site, the
+        // ring of the whole level is a plane two hundred metres across under a forty-metre
+        // building: the camera ends up inside it and the picture is a grey sheet.
+        let inside = |p: [f32; 2]| -> bool {
+            if self.fit_index < 0 {
+                return true;
+            }
+            let Some((span, center)) = self.fit_buildings.get(self.fit_index as usize) else {
+                return true;
+            };
+            let half = span / 1.12 / 2.0;
+            (p[0] - center[0]).abs() <= half && (p[1] - center[1]).abs() <= half
+        };
         for w in m.walls.iter().filter(|w| on(&w.level)) {
+            if !inside(w.start) && !inside(w.end) {
+                continue;
+            }
             for p in [w.start, w.end] {
                 x0 = x0.min(p[0]);
                 y0 = y0.min(p[1]);
@@ -859,7 +875,14 @@ impl Core {
             }
         };
         self.cam.target = [center[0], center[1], self.cam.target[2]];
-        self.cam.distance = (span * 1.5).max(200.0);
+        // The eye stands off by the box's own size and by the building's height: a distance
+        // taken from the width alone puts the eye inside a tall building's walls.
+        let tallest = self
+            .model
+            .as_ref()
+            .map(|m| m.walls.iter().map(|w| w.height).fold(0.0f32, f32::max))
+            .unwrap_or(0.0);
+        self.cam.distance = (span * 1.5).max(tallest * 2.5).max(200.0);
         self.pivot3d = self.cam.target;
     }
 
