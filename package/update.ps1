@@ -634,7 +634,19 @@ try {
   $sha = ([string]$plat.sha256).ToLower()
   $size = [long]$plat.size
   $allowed = 'https://github.com/3mr10aa/Continuum/releases/download/'
-  if (-not $url.StartsWith($allowed)) { throw "the feed points at $url, which is not this project's releases" }
+  $urlOk = $url.StartsWith($allowed)
+  if (-not $urlOk -and $ManifestFile -and $url.StartsWith('file://')) {
+    # A local feed, named by the operator for this build's own proof, may point at a file that
+    # sits beside it. Nothing else changes: the signature above has already been checked, the
+    # sha256 and size below still have to match the bytes, and no feed this project signs and
+    # publishes ever carries a file:// url - so a downloaded feed cannot reach this branch.
+    $manDir = [System.IO.Path]::GetDirectoryName((Resolve-Path $ManifestFile).Path)
+    $urlDir = [System.IO.Path]::GetDirectoryName(([System.Uri]$url).LocalPath)
+    $manKey = if ($manDir) { ($manDir -replace '/', '\').TrimStart('\').TrimEnd('\').ToLowerInvariant() } else { '' }
+    $urlKey = if ($urlDir) { ($urlDir -replace '/', '\').TrimStart('\').TrimEnd('\').ToLowerInvariant() } else { '' }
+    if ($manKey -and ($manKey -eq $urlKey)) { $urlOk = $true }
+  }
+  if (-not $urlOk) { throw "the feed points at $url, which is not this project's releases" }
   if ($sha -notmatch '^[0-9a-f]{64}$') { throw "the feed's sha256 is not a sha256: $sha" }
   # The same install as a folder, for the machine the setup cannot finish on. Optional: a feed
   # without it is a feed this updater simply has nothing to fall back to, and an older updater
