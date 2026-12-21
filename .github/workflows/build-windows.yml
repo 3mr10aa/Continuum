@@ -5823,7 +5823,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { $gate = 1 }
             # The frame a person reads comes from the app the setup installed, not the payload
             # folder, measured by the same gate: ink on the canvas edge fails the build.
-            python .github/scripts/installed_shot.py --installed (Join-Path $env:LOCALAPPDATA 'Continuum') --report $report --out out
+            python .github/scripts/installed_shot.py --installed (Join-Path $env:LOCALAPPDATA 'Continuum') --report $report --out out --setup (Resolve-Path "out/Continuum-Setup-$env:CONTINUUM_VERSION.exe").Path
             if ($LASTEXITCODE -ne 0) { $gate = 1 }
           }
           if ($gate -ne 0) {

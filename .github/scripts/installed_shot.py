@@ -1,4 +1,4 @@
-"""The frame a person reads: the drawing in the app the setup installed, not in the payload folder.
+r"""The frame a person reads: the drawing in the app the setup installed, not in the payload folder.
 
 The gate photographs `package\shell\continuum-ui.exe` because that is the copy that ships, and a
 build that drew there has proved the drawing was read. It has not proved what a person sees: the
@@ -75,9 +75,28 @@ def newest(folder, name, after):
     return max(found, key=os.path.getmtime) if found else ""
 
 
-def photograph(installed, drawing, work):
+def install(setup):
+    """Put the artifact on the machine, the way the install proof does.
+
+    The uninstall proof runs before this gate and takes the app away - it asserts the shell is
+    gone - so the installed copy has to exist again before a frame can be taken from it. The
+    setup is the artifact this same run built and proved, not a second one.
+    """
+    if not os.path.exists(setup):
+        raise Failure(f"no setup at {setup}, so there is nothing to install the frame from")
+    print("installing:", setup)
+    done = subprocess.run([setup, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"],
+                          timeout=900)
+    if done.returncode != 0:
+        raise Failure(f"the setup exited {done.returncode}: the artifact this run built did not "
+                      "install, so the frame a person would see cannot be taken")
+
+
+def photograph(installed, drawing, work, setup=""):
     """Start the installed app on the drawing and take its window, through core_shot.py."""
     exe = os.path.join(installed, "shell", "continuum-ui.exe")
+    if not os.path.exists(exe) and setup:
+        install(setup)
     if not os.path.exists(exe):
         raise Failure(f"no installed app at {exe}: the copy a person runs is not on this machine, "
                       "so the frame they would see cannot be taken")
@@ -102,7 +121,7 @@ def main() -> int:
     if "--selftest" in sys.argv:
         return selftest()
     args = {}
-    for flag in ("--installed", "--report", "--out", "--baseline", "--work"):
+    for flag in ("--installed", "--report", "--out", "--baseline", "--work", "--setup"):
         if flag in sys.argv:
             args[flag] = sys.argv[sys.argv.index(flag) + 1]
     for flag in ("--installed", "--report", "--out"):
@@ -114,7 +133,9 @@ def main() -> int:
         drawing = str(case.get("file") or "")
         if not drawing or not os.path.exists(drawing):
             raise Failure(f"the case the report names has no file on disk: {drawing!r}")
-        frame = photograph(args["--installed"], drawing, args.get("--work") or os.environ.get("RUNNER_TEMP", ""))
+        frame = photograph(args["--installed"], drawing,
+                           args.get("--work") or os.environ.get("RUNNER_TEMP", ""),
+                           args.get("--setup", ""))
         out = args["--out"]
         os.makedirs(out, exist_ok=True)
         target = os.path.join(out, "gate-installed.png")

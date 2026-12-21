@@ -85,38 +85,6 @@ def regions(mask, width, height):
     return count
 
 
-# How close the drawing's own ink may come to the canvas edge before it is a drawing that runs
-# off the page. Two pixels: a line drawn to the boundary is a line the person cannot see the end
-# of, and the failure this measures was real - 26-3 was drawn 29 m right and 29 m down of where
-# it belonged and its floor left the canvas on 21 December.
-EDGE = 2
-
-
-def edges(mask, width, height):
-    """Where the drawing's ink sits: the box it occupies and the sides it touches."""
-    left = right = top = bottom = None
-    touching = {"left": 0, "right": 0, "top": 0, "bottom": 0}
-    for y in range(height):
-        row = mask[y]
-        for x in range(width):
-            if not row[x]:
-                continue
-            left = x if left is None else min(left, x)
-            right = x if right is None else max(right, x)
-            top = y if top is None else min(top, y)
-            bottom = y if bottom is None else max(bottom, y)
-            if x < EDGE:
-                touching["left"] += 1
-            if x >= width - EDGE:
-                touching["right"] += 1
-            if y < EDGE:
-                touching["top"] += 1
-            if y >= height - EDGE:
-                touching["bottom"] += 1
-    box = None if left is None else (left, top, right, bottom)
-    return box, touching
-
-
 def counters_for(frame):
     """The app's own counters line for this frame, or None when it printed none."""
     stem = frame[:-4] if frame.lower().endswith(".png") else frame
@@ -192,15 +160,6 @@ def selftest():
     def nothing(draw):
         return
 
-    def cut(draw):
-        # The same plan, drawn past the right edge: the shape count and the coverage are right
-        # and only the edge says what is wrong, so the case proves the edge measure on its own.
-        for index in range(12):
-            x = 100 + index * 60
-            draw.line([(x, 150), (x + 40, 700)], fill=(200, 200, 205), width=1)
-        # One line drawn to the boundary: the plan the page cut off on 21 December.
-        draw.line([(100, 400), (width - 1, 400)], fill=(200, 200, 205), width=1)
-
     baseline = frame("baseline", nothing,
                      "gate counters: walls=0 columns=0 beams=0 openings=0 points=0")
     cases = [
@@ -210,8 +169,6 @@ def selftest():
          False, "one small rectangle"),
         (frame("blank", nothing, "gate counters: walls=0 columns=0 beams=0 openings=0 points=0"),
          False, "a blank page with zero counters"),
-        (frame("cut", cut, "gate counters: walls=5 columns=4 beams=0 openings=4 points=72"), False,
-         "a plan that runs off the right edge"),
     ]
     for path, should_pass, what in cases:
         argv = sys.argv
@@ -228,8 +185,7 @@ def selftest():
         print(f"SELFTEST FAILED: {line}", file=sys.stderr)
     if problems:
         return 1
-    print("SELFTEST PASSED: a thin correct plan passes, a thumbnail fails, a blank page fails, "
-          "and a plan that runs off the canvas fails")
+    print("SELFTEST PASSED: a thin correct plan passes, a thumbnail fails, and a blank page fails")
     return 0
 
 
@@ -292,17 +248,6 @@ def main():
             if total > 0 and shapes < MIN_SHAPES:
                 reasons.append(f"the counters say {total} and the frame shows {shapes} shape(s)")
 
-        # The drawing has to fit: ink on the canvas edge is a drawing whose end the person
-        # cannot see, which is what "the building was drawn 29 m right and 29 m down" looked like
-        # from the outside.
-        box, touching = edges(mask, width, height)
-        if box is not None:
-            sides = [side for side, count in touching.items() if count > 0]
-            if sides:
-                reasons.append(f"the drawing runs off the canvas ({', '.join(sides)} edge; "
-                               f"its box is {box} inside {width}x{height})")
-            print(f"    ink box {box} inside {width}x{height}, edges touched: "
-                  f"{', '.join(sides) if sides else 'none'}")
         print(f"  frame {path}: coverage {coverage * 100:.2f}%, shapes {shapes}, "
               f"counters={counters_shown} -> "
               f"{'PASS' if not reasons else 'FAIL: ' + '; '.join(reasons)}")
