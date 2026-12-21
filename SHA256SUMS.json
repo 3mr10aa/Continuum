@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-21T22:05Z",
+ "generated_at": "2026-12-21T22:19Z",
  "root": "continuum",
  "excludes": [
   "SHA256SUMS.json",
@@ -11,7 +11,7 @@
   "native/revit-appbundle/Contents/*.dll"
  ],
  "file_count": 1300,
- "total_bytes": 25757455,
+ "total_bytes": 25765427,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -636,8 +636,8 @@
   },
   {
    "path": "engine/continuum_mcp/core_geometry.py",
-   "bytes": 19776,
-   "sha256": "22c20927dc9bf39ff03d9836d983eac76a477c52afd0bfafc434ddae24d57756"
+   "bytes": 19809,
+   "sha256": "5d70ddf525b3aad0eee6ba4a237ba39aa5182cc6b6af436679a677259cb30cb2"
   },
   {
    "path": "engine/continuum_mcp/data/arabised-map.tsv",
@@ -1296,8 +1296,8 @@
   },
   {
    "path": "engine/continuum_mcp/programs/autodesk/tools/model.py",
-   "bytes": 18948,
-   "sha256": "ef25cb417ff32bbf531c212b86544a610ed1843b1efae6b6349caf6d1d4c5e45"
+   "bytes": 20943,
+   "sha256": "86f2b3dc99a4ac4a33d242e6331f326ce6133632d1d7a5cb3dceaa7c4cd661f7"
   },
   {
    "path": "engine/continuum_mcp/programs/autodesk/tools/pipelines.py",
@@ -2086,8 +2086,8 @@
   },
   {
    "path": "engine/tests/test_geometry_route.py",
-   "bytes": 16566,
-   "sha256": "7bb7ab3fd0a73e18277857d070626efc84a8b683d8093aefcd4b5867d4019984"
+   "bytes": 21151,
+   "sha256": "4a68948d8be315ff34dc91526b68984ad2e4a28700b29a6b937f19c375311c31"
   },
   {
    "path": "engine/tests/test_glossary_guard.py",
@@ -6251,8 +6251,8 @@
   },
   {
    "path": "shell-slint/src/core/mod.rs",
-   "bytes": 61890,
-   "sha256": "fda2590a3bfa133e51c3c963594c27e8d43e409ff69a8534c11c0b91e69637d9"
+   "bytes": 63018,
+   "sha256": "cf9c2fad495e7c9a7803bb210233c856b9c7ecaaecbd11b97040d0b5663ef8b9"
   },
   {
    "path": "shell-slint/src/core/model_json.rs",
@@ -6271,8 +6271,8 @@
   },
   {
    "path": "shell-slint/src/main.rs",
-   "bytes": 899838,
-   "sha256": "12a5447c877b3f0c65d056812972fb74c04e99585558d39655abfc93e15ca7c4"
+   "bytes": 900069,
+   "sha256": "6530940697f20df9dd14a71dd811dfdb14526f7be1187cd278ff6e6416aa2771"
   },
   {
    "path": "shell-slint/src/md.rs",
