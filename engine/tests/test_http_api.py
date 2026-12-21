@@ -133,7 +133,8 @@ class ApiTests(unittest.TestCase):
 
     def test_bad_panel_size_and_unknown_run(self):
         # The rule changed by decision, in e450536 "Arena: accept four models, not only
-        # three or five": the arena takes one to ten models now (arena.py:149), so the
+        # three or five": the arena takes two to eight models (arena.py:27, MIN_ARENA_MODELS
+        # and MAX_ARENA_MODELS), the count Amr asked for, so the
         # two-model body this test used to refuse is legal and the refusal lives at the
         # edges. The second half of the test - an unknown run is a 404 - is unchanged.
         self.gate.grant("automation.model_call", user_words="automatic")
@@ -178,6 +179,19 @@ class ApiTests(unittest.TestCase):
             self.assertEqual((code, json.loads(raw)["error"]["code"]), (400, "bad_panel_size"),
                              f"{count} models must be refused with bad_panel_size")
             self.assertIn("between 2 and 8 models", json.loads(raw)["error"]["message"])
+
+    def test_a_named_judge_that_leaves_one_contestant_says_which_way_out(self):
+        """Two picked and one of them named as judge: the size rule alone would say
+        "between 2 and 8 models", which names neither the cause nor the way out."""
+        self.gate.grant("automation.model_call", user_words="automatic")
+        models = [{"name": f"m{i}", "provider": "p", "base_url": "http://x", "model": f"m{i}"}
+                  for i in range(2)]
+        code, raw = self.req("POST", "/v1/runs", {"request": "x", "models": models,
+                                                  "arena": True, "judge": "m1"})
+        payload = json.loads(raw)
+        self.assertEqual((code, payload["error"]["code"]), (400, "judge_leaves_too_few"), raw[:400])
+        self.assertIn("outside the pick", payload["error"]["message"])
+        self.assertNotIn("between 2 and 8", payload["error"]["message"])
 
     def test_chat_streams_sse_events(self):
         self.gate.grant("automation.model_call", user_words="automatic")
