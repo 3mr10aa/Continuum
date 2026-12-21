@@ -90,6 +90,23 @@ pub struct Core {
     pub plan_center: [f32; 2],
     pub plan_extents: [f32; 2],
     pub plan_span: f32,
+    /// The two boxes a page can be fitted to, and which one it is on. The building is what a
+    /// person opens a drawing to see; the file is everything the drawing carries, which on a
+    /// site plan is a plot around the building. Both are kept so the page can say both numbers
+    /// and switch between them without reading the drawing again.
+    /// The boxes a page can be fitted to: the whole file, and the buildings it holds. A site
+    /// plan carries several separate buildings, so a building is a cluster of walls, not "all
+    /// the walls": four structures over a plot are four boxes to look at, not one.
+    pub fit_file: Option<(f32, [f32; 2])>,
+    pub fit_buildings: Vec<(f32, [f32; 2])>,
+    /// Which box the page is on: -1 is the whole file, 0..n is a building. The note line
+    /// walks this list on a press, so every box the drawing has is reachable and none is
+    /// hidden behind another.
+    pub fit_index: i32,
+    /// The pixel scale of the plan is taken from `plan_extents`, not from `plan_span`
+    /// (`raster.rs`, `View2::new`), so the box a page is fitted to has to be written there as
+    /// well: setting only the centre and the span moved nothing on the page.
+    pub fit_file_extents: [f32; 2],
     /// Where the press started, whether it has moved, and which button it was: a
     /// press that never moved is a click, and a click names an element.
     pub press: Option<[f32; 2]>,
@@ -154,6 +171,10 @@ impl Default for Core {
             plan_center: [0.0; 2],
             plan_extents: [1.0; 2],
             plan_span: 1.0,
+            fit_file: None,
+            fit_buildings: Vec::new(),
+            fit_index: -1,
+            fit_file_extents: [1.0; 2],
             press: None,
             moved: false,
             panning: false,
@@ -238,6 +259,10 @@ impl Core {
             .collect();
         self.hidden = vec![false; self.levels.len()];
         self.cam = Camera::for_scene(&scene);
+        // The camera is rebuilt from the scene here; the box the page is fitted to is the
+        // page's, so it goes back on top of that or the solid view jumps to the whole file
+        // every time the level or the mode changes.
+        self.fit_camera();
         self.pivot3d = self.cam.target;
         self.yaw = 0.0;
         self.pitch = 0.0;
@@ -341,6 +366,10 @@ impl Core {
         self.levels = vec![("S".to_string(), "solid".to_string(), scene.bbox_min[2])];
         self.hidden = vec![false];
         self.cam = Camera::for_scene(&scene);
+        // The camera is rebuilt from the scene here; the box the page is fitted to is the
+        // page's, so it goes back on top of that or the solid view jumps to the whole file
+        // every time the level or the mode changes.
+        self.fit_camera();
         self.pivot3d = self.cam.target;
         self.yaw = 0.0;
         self.pitch = 0.0;
@@ -373,6 +402,10 @@ impl Core {
         self.levels = vec![("S".to_string(), "solid".to_string(), scene.bbox_min[2])];
         self.hidden = vec![false];
         self.cam = Camera::for_scene(&scene);
+        // The camera is rebuilt from the scene here; the box the page is fitted to is the
+        // page's, so it goes back on top of that or the solid view jumps to the whole file
+        // every time the level or the mode changes.
+        self.fit_camera();
         self.pivot3d = self.cam.target;
         self.yaw = 0.0;
         self.pitch = 0.0;
@@ -615,6 +648,7 @@ impl Core {
             let hidden = self.hidden_indexes();
             let Some(scene) = self.scene.as_ref() else { return };
             let args = raster::SolidArgs {
+                fit_ratio: self.fit_ratio(),
                 ss: self.ss_used,
                 zoom: self.zoom,
                 target: self.pivot3d,
@@ -648,6 +682,21 @@ impl Core {
         }
     }
 
+    /// The chosen box's span over the scene's, for the solid view's own fit: the camera there
+    /// is fitted to the whole scene on every frame, so the box has to be applied as a ratio.
+    fn fit_ratio(&self) -> Option<f32> {
+        let scene_span = self.scene.as_ref().map(|s| s.span()).unwrap_or(0.0);
+        if scene_span <= 0.0 {
+            return None;
+        }
+        let chosen = if self.fit_index < 0 {
+            self.fit_file.map(|(span, _)| span)
+        } else {
+            self.fit_buildings.get(self.fit_index as usize).map(|(span, _)| *span)
+        };
+        chosen.map(|span| (span / scene_span).clamp(0.001, 1.0))
+    }
+
     fn hidden_indexes(&self) -> Vec<usize> {
         self.hidden
             .iter()
@@ -675,6 +724,7 @@ impl Core {
             let hidden = self.hidden_indexes();
             let scene = self.scene.as_ref()?;
             let args = raster::SolidArgs {
+                fit_ratio: self.fit_ratio(),
                 ss: self.ss_used,
                 zoom: self.zoom,
                 target: self.pivot3d,
@@ -794,6 +844,25 @@ impl Core {
     }
 
     /// The camera the solid view draws with, deltas applied on top of the fit.
+    /// Put the solid view's camera on the box the page is fitted to: the same box in 2D and
+    /// 3D, so one picture cannot say two stories.
+    pub fn fit_camera(&mut self) {
+        let (span, center) = if self.fit_index < 0 {
+            match self.fit_file {
+                Some(v) => v,
+                None => return,
+            }
+        } else {
+            match self.fit_buildings.get(self.fit_index as usize).copied() {
+                Some(v) => v,
+                None => return,
+            }
+        };
+        self.cam.target = [center[0], center[1], self.cam.target[2]];
+        self.cam.distance = (span * 1.5).max(200.0);
+        self.pivot3d = self.cam.target;
+    }
+
     pub fn live_camera(&self) -> Camera {
         let mut c = self.cam.clone();
         c.yaw += self.yaw;
