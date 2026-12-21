@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-21T22:19Z",
+ "generated_at": "2026-12-21T22:20Z",
  "root": "continuum",
  "excludes": [
   "SHA256SUMS.json",
@@ -11,7 +11,7 @@
   "native/revit-appbundle/Contents/*.dll"
  ],
  "file_count": 1300,
- "total_bytes": 25765427,
+ "total_bytes": 25765420,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -276,8 +276,8 @@
   },
   {
    "path": ".github/workflows/build-windows.yml",
-   "bytes": 491525,
-   "sha256": "5a6b7759d7e9074a4a9133a77ae162f29db5fb7b780728009004fc287416175a"
+   "bytes": 491518,
+   "sha256": "f22c5deea496155ec0d5719fcc254eaa0571c78efa9abd2aaa1d0fb82b980e93"
   },
   {
    "path": ".github/workflows/portable-zip.yml",

@@ -4274,13 +4274,9 @@ jobs:
             'engine/tests/test_converter_lookup.py',
             'engine/tests/test_local_runtime_libredwg.py'
           )
-          # One process per file, not one call for all six: the suite carries state between
-          # tests through data_dir, and test_drawing_geometry_reaches_the_model.py fails with
-          # FileNotFoundError .../data_dir/collector/collector-20261221.jsonl when it runs behind
-          # the others and passes alone (4 passed). A gate that is red for a reason that has
-          # nothing to do with the fix is a gate people learn to step over. The contamination is
-          # a defect of the suite and is fixed on its own line, not by making this step lenient.
+          # One process per file, and the reason goes into the log itself:
           $bad = @()
+          Write-Host ("one pytest run per file, not one call for all six: the suite carries state between tests through data_dir, and test_drawing_geometry_reaches_the_model.py fails behind the others with FileNotFoundError .../data_dir/collector/collector-20261221.jsonl and passes alone (4 passed). That is a defect of the suite, not of the fix, and it is not fixed here: this step would rather run each file on its own than go red for a reason that has nothing to do with the change.")
           foreach ($f in $files) {
             Write-Host ("---- {0}" -f $f)
             python -m pytest -q $f
