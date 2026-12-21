@@ -6460,7 +6460,7 @@ jobs:
           }
           ("local model: {0} ran the arms on llama-server with the app's own flags; the engine route is proved in its own step" -f $choice_model) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
-      - name: The model chooses the tool - the engine route, on a model the engine serves
+      - name: The model chooses the tool, or the engine reads the drawing for it
         # The path a person's message takes: the engine starts its own llama-server and the chat
         # route offers it the engine's own tool list. This step is skipped - not passed - when the
         # engine has no tier for the model under test, because then there is no route to exercise
@@ -6539,7 +6539,20 @@ jobs:
           $choice = $LASTEXITCODE
           $build = $env:CONTINUUM_VERSION
           if (-not $build) { $build = (Get-Content engine/version.txt -Raw).Trim() }
-          if ($choice -ne 0) { throw "TOOLCHOICE FAILED for build ${build}: the lines above are the model's own answers, and they are the finding." }
+          # A model too small to choose a tool is MEASURED here, not gated: the engine reads the
+          # drawing for it, and the block below is that gate. A model large enough to choose is
+          # still gated - a bigger model that cannot choose is a defect, not a limit.
+          $params = 0.0
+          if ($choice_model -match '(?i)(\d+(?:\.\d+)?)b') { $params = [double]$Matches[1] }
+          $chooses = $params -ge 2
+          if ($choice -ne 0) {
+            if (-not $chooses) {
+              Write-Host ("tool choice: MEASURED, not gated - {0} is under 2B and called no tool on its own; the engine reads the drawing for it, and the small-model drawing proof below is the gate" -f $choice_model)
+              ("tool choice (measurement, not a gate): {0} called the drawing tool on none of the six drawing prompts, and answered the plain question. The engine's own read is gated in the same step, below." -f $choice_model) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            } else {
+              throw "TOOLCHOICE FAILED for build ${build}: the lines above are the model's own answers, and they are the finding."
+            }
+          }
           # The selftest belongs to the auto run: with tool_choice required the plain prompt is
           # supposed to call something, so it could not tell a broken checker from a working one.
           if ($mode -eq 'auto') {
@@ -6586,6 +6599,16 @@ jobs:
           } catch {
             Write-Host ("llama-server counter: /metrics did not answer (" + $_.Exception.Message + "); the stream's usage block is the only token source on this run")
           }
+          # The gate that does not depend on the model's judgement: the same sentence, the same
+          # engine, and the model never asked to choose. The engine reads the drawing itself and
+          # the answer carries what it read. Amr's request is that a drawing is shown, and that
+          # cannot rest on a 0.6B's mood - so this runs on the 0.6B on purpose.
+          # Pointed at the engine's own server, so the turn runs on the model the app would run -
+          # not on chain_proof's loopback stub, which would make this a green line about a stub.
+          & $py .github/scripts/chain_proof.py --session $session --drawings $drawing --model-base $local.base_url --model-name $local.model
+          $small = $LASTEXITCODE
+          if ($small -ne 0) { throw "SMALL-DRAWING FAILED: a drawing question on ${choice_model} was not answered from the engine's own read, and the link that broke is named above." }
+          ("small model drawing: {0} answered a drawing question from the engine's own read, with no tool choice of its own" -f $choice_model) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           Stop-Process -Id $engine.Id -Force -ErrorAction SilentlyContinue
           Get-Process llama-server -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           if ($chain -ne 0) { throw "TOOLCHOICE FAILED at the engine chain: the model chose the tool, and the engine route named above did not carry it." }
