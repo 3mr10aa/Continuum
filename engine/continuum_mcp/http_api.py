@@ -60,7 +60,8 @@ from .security.model_call import (ModelCallError, answered_call, estimate_prompt
                                   tool_budget, unanswered_status)
 from .collector import Collector
 from .orchestration.panel import ModelSpec
-from .orchestration.arena import Arena, NotEnoughAnswers, PanelSizeError
+from .orchestration.arena import (Arena, MIN_ARENA_MODELS, NotEnoughAnswers,
+                                     PanelSizeError)
 from . import voice
 from . import voice_stream
 from . import keyless
@@ -1698,21 +1699,45 @@ class ApiServer:
                         record = app.panel.run([judge_spec], messages, purpose)
                         return self._send(200, {"ok": True, "run": _run_view(record)})
                     if body.get("arena"):
+                        # Amr's arena: the fifth model of the round judges the ones before it,
+                        # and the page names it. A named judge is taken as given and is not a
+                        # contestant, so it leaves the list before the run - otherwise it would
+                        # be judging its own answer. When no judge is named the engine chooses
+                        # one, as it always did.
+                        judge_spec = None
+                        picked = len(specs)
+                        named = str(body.get("judge") or "").strip()
+                        if named:
+                            chosen = next((s for s in specs if named in (s.name, s.model)), None)
+                            if chosen is not None:
+                                specs = [s for s in specs if s is not chosen]
+                                judge_spec = chosen
                         # A judge that is also a contestant is judging its own answer.
                         # A keyed provider that is not in the arena judges instead,
                         # and when there is none the record says the judge was one of
                         # the contestants so the screen can say it too.
-                        judge_spec = None
-                        try:
-                            row = judge_model(app, {s.model for s in specs} | {s.name for s in specs})
-                        except Exception:
-                            row = {}
-                        if row.get("model"):
-                            taken = {s.model for s in specs} | {s.name for s in specs}
-                            if row["model"] not in taken:
-                                judge_spec = ModelSpec(f"{row['provider']}/{row['model']}",
-                                                       row["provider"], row.get("base_url") or "",
-                                                       row["model"], False)
+                        if judge_spec is None:
+                          try:
+                              row = judge_model(app, {s.model for s in specs} | {s.name for s in specs})
+                          except Exception:
+                              row = {}
+                          if row.get("model"):
+                              taken = {s.model for s in specs} | {s.name for s in specs}
+                              if row["model"] not in taken:
+                                  judge_spec = ModelSpec(f"{row['provider']}/{row['model']}",
+                                                         row["provider"], row.get("base_url") or "",
+                                                         row["model"], False)
+                        # A named judge that was one of the contestants leaves one fewer
+                        # to compare. One model is not an arena, and the refusal says which
+                        # way out it is - a judge from outside the pick, or three or more
+                        # contestants - instead of the size rule's bare sentence.
+                        if picked >= MIN_ARENA_MODELS and len(specs) < MIN_ARENA_MODELS:
+                            return self._fail(
+                                400, "judge_leaves_too_few",
+                                f"The judge is one of the models in this round, so only "
+                                f"{len(specs)} would be left to compare. Name a judge from "
+                                f"outside the pick, or pick at least {MIN_ARENA_MODELS + 1} "
+                                f"models so at least {MIN_ARENA_MODELS} are judged.")
                         try:
                             record = Arena(app.panel).run(specs, messages, purpose,
                                                           blinded=body.get("blinded", True),

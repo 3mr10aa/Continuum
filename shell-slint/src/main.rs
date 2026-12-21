@@ -600,6 +600,10 @@ slint::slint! {
         in property <bool> arena-can-approve: false;
         // How many models the engine lists for this install, beside the word الساحة.
         in property <string> arena-count-text: "";
+        // How many models go in one round. Amr's choice: two to eight, four unless he says
+        // otherwise, and the next model after them is the judge.
+        in-out property <int> arena-pick: 4;
+        in-out property <bool> arena-menu: false;
         // More than one row of four: the swap control exists only when it does something.
         in property <bool> arena-has-more: false;
         // Which row of four is in front of him. A view over the same run, so swapping
@@ -843,6 +847,7 @@ slint::slint! {
         callback open_media(string);
         callback arena_run(string);
         callback arena_swap();
+        callback arena_pick_set(int);
         // Put the question to one model: the card that was pressed.
         callback arena_ask_one(int, string);
         // Pressing the picture in the account row chooses another one.
@@ -4332,12 +4337,54 @@ slint::slint! {
                 text: root.lang == "en" ? "Arena" : "الساحة";
                 color: root.ink; font-size: 15px; horizontal-alignment: root.is-rtl ? right : left;
             }
-            // The count is part of the title, as his reference draws it: no control, no press.
-            // Asking the whole eight is two rounds - four, swap, four - which is the design.
-            Text {
-                x: root.col-x + root.col-w - 214px; y: 24px; width: 44px;
-                text: root.arena-count-text; color: root.dim; font-size: 12px;
-                horizontal-alignment: root.is-rtl ? left : right;
+            // The round's own size, chosen here. His words: a popup with a nicely drawn arrow
+            // and the model count written on it, two to eight, four by default. The arrow is
+            // two strokes and not a glyph, so it is the same shape on every machine.
+            Rectangle {
+                x: root.col-x + root.col-w - 218px; y: 19px; width: 72px; height: 30px;
+                border-radius: 10px;
+                background: root.arena-menu ? #ffffff24 : #ffffff10;
+                border-width: 1px;
+                border-color: root.arena-menu ? #ffffff40 : #ffffff1a;
+                Text {
+                    x: 8px; y: 0; height: parent.height; width: 34px; vertical-alignment: center;
+                    // The number on the pill is the round's size, read from the choice itself:
+                    // a second string that another part of the page also writes was showing a
+                    // number nobody chose.
+                    text: {root.arena-pick}; color: root.ink; font-size: 13px;
+                    horizontal-alignment: center;
+                }
+                Path {
+                    x: 46px; y: 11px; width: 12px; height: 8px;
+                    commands: "M 0 0 L 6 7 L 12 0";
+                    stroke: root.ink; stroke-width: 1.6px; fill: transparent;
+                }
+                TouchArea { clicked => { root.arena-menu = !root.arena-menu; } }
+            }
+            // The list itself, under the pill, and only while it is open.
+            if root.arena-menu : Rectangle {
+                x: root.col-x + root.col-w - 218px; y: 53px; width: 72px;
+                height: 7 * 30px + 8px;
+                border-radius: 10px; background: #151a22;
+                border-width: 1px; border-color: #ffffff2e;
+                drop-shadow-blur: 12px; drop-shadow-color: #00000066; drop-shadow-offset-y: 4px;
+                for n in [2, 3, 4, 5, 6, 7, 8] : Rectangle {
+                    x: 4px; y: 4px + (n - 2) * 30px; width: parent.width - 8px; height: 30px;
+                    border-radius: 7px;
+                    background: root.arena-pick == n ? #ffffff1f : transparent;
+                    Text {
+                        x: 0; y: 0; width: parent.width; height: parent.height;
+                        vertical-alignment: center; horizontal-alignment: center;
+                        text: n; color: root.ink; font-size: 13px;
+                    }
+                    TouchArea {
+                        clicked => {
+                            root.arena-pick = n;
+                            root.arena-menu = false;
+                            root.arena_pick_set(n);
+                        }
+                    }
+                }
             }
 
             // ---- the judge's panel, at the left end of the content ----
@@ -4817,6 +4864,13 @@ slint::slint! {
     // reaches this, and a press on a row's own mark still belongs to the row.
     transcript-keys := TouchArea {
         // Over the transcript box exactly: same x, y, width and height as the column.
+        //
+        // Only on the chat. It is declared after the pages, so while it was always on it took
+        // every press that landed in the transcript's band on every other page too - including
+        // the arena's ask bar, whose top edge sits inside that band. That is Amr's "I press
+        // approve and send and nothing happens": the press reached this area and never the
+        // field under it.
+        enabled: root.screen == 0;
         x: root.conv-x; y: root.transcript-y;
         width: root.conv-w; height: root.transcript-h;
         property <length> drag-from: 0px;
@@ -7344,6 +7398,9 @@ fn core_tint(tint: i32) -> slint::Color {
 /// The cost of the last frame, in nanoseconds, and the drag's running totals. They are
 /// statics because they are a measurement of the page, not part of the model.
 static LAST_FRAME_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// How many models one arena round asks. Amr's choice on the page: two to eight, four until he
+/// says otherwise, and the model after them judges them.
+static ARENA_PICK: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(4);
 static DRAG_FRAMES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DRAG_NANOS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -9804,6 +9861,20 @@ fn main() -> Result<(), slint::PlatformError> {
                 });
             });
         }
+        // The round's size, chosen on the page: the number on the pill is the number he picked,
+        // two to eight, and it is the number the next round asks.
+        {
+            let ui_weak = ui.as_weak();
+            ui.on_arena_pick_set(move |n: i32| {
+                let n = n.clamp(2, 8);
+                ARENA_PICK.store(n, std::sync::atomic::Ordering::Relaxed);
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_arena_pick(n);
+                    ui.set_arena_count_text(digits(&format!("{n}")).into());
+                }
+            });
+        }
+
         // The swap: a view over the run that already exists, so nothing given is lost.
         {
             let ui_weak = ui.as_weak();
@@ -11630,6 +11701,15 @@ fn main() -> Result<(), slint::PlatformError> {
     // Settings page, which is otherwise a page you can only reach with a mouse. The three
     // loads are exactly the ones the rail's own click runs, so the page is not photographed
     // empty and the picture shows the row as a person would find it.
+    // A question put in the arena's field by the harness, because this environment takes no
+    // keyboard at all: the text is preparation, and the press on the send arrow is still a
+    // real press on the screen. Nothing here presses anything.
+    #[cfg(feature = "frames")]
+    if let Ok(draft) = std::env::var("PROTO_ARENA_DRAFT") {
+        if !draft.is_empty() {
+            ui.set_arena_draft(draft.into());
+        }
+    }
     #[cfg(feature = "frames")]
     if let Ok(screen) = std::env::var("PROTO_SCREEN") {
         if let Ok(n) = screen.trim().parse::<i32>() {
@@ -13073,10 +13153,23 @@ fn contestants(limit: usize) -> Vec<serde_json::Value> {
 /// The models this round asks, in the order it asks them: the four in front, and the
 /// whole set. The order turns by one each round, so the same model is not always the
 /// first card the judge reads.
-fn round_models(round: usize) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
-    let all = turn_order(contestants(8), round);
-    let visible = all.iter().take(4).cloned().collect();
-    (visible, all)
+fn round_models(round: usize, n: usize) -> (Vec<serde_json::Value>, Vec<serde_json::Value>,
+                                            Option<serde_json::Value>) {
+    let all = turn_order(contestants(9), round);
+    let (contestants_in_round, judge) = split_round(&all, n);
+    (contestants_in_round.clone(), contestants_in_round, judge)
+}
+
+/// A round of n, and the model after them as the judge.
+///
+/// The judge is his, not the engine's: it is the model that follows the round. When the engine
+/// has no model left over, the round is still the round he chose and nobody is named as judge -
+/// the engine then judges with one of its own, and the page says so in words.
+fn split_round(all: &[serde_json::Value], n: usize) -> (Vec<serde_json::Value>, Option<serde_json::Value>) {
+    let n = n.clamp(2, 8).min(all.len());
+    let contestants: Vec<serde_json::Value> = all.iter().take(n).cloned().collect();
+    let judge = if all.len() > n { all.get(n).cloned() } else { None };
+    (contestants, judge)
 }
 
 /// The order this round asks in: the list turned by one each round, so the model that was
@@ -13120,9 +13213,19 @@ fn start_round(ui_weak: slint::Weak<AppWindow>, run_id: std::sync::Arc<std::sync
                need: std::sync::Arc<std::sync::atomic::AtomicBool>,
                question: String) {
     let round_for_work = round.clone();
+    // Whether this round has a judge of his choosing or the engine's. It is said on the page:
+    // a round judged by a model he did not pick is not the round he asked for, and silence
+    // about it would make the screen claim a thing that is not true.
+    let judge_missing = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let judge_missing_work = judge_missing.clone();
     off(ui_weak, move || {
-        let (visible, everything) = round_models(round_for_work.load(std::sync::atomic::Ordering::Relaxed));
+        let n = ARENA_PICK.load(std::sync::atomic::Ordering::Relaxed).clamp(2, 8) as usize;
+        let (visible, everything, judge) = round_models(
+            round_for_work.load(std::sync::atomic::Ordering::Relaxed), n);
         let total = everything.len();
+        if judge.is_none() && total < n + 1 {
+            judge_missing_work.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         let ask = visible.clone();
         if need.load(std::sync::atomic::Ordering::Relaxed) {
             // The words are the interface's, and the engine reads them as such: granting is
@@ -13147,7 +13250,7 @@ fn start_round(ui_weak: slint::Weak<AppWindow>, run_id: std::sync::Arc<std::sync
                                           failed: Vec::new() }, true, total),
             }
         }
-        match ask_arena(&question, ask) {
+        match ask_arena(&question, ask, judge) {
             Ok(round) => (round, false, total),
             Err(e) => (Round { code: 0, run: None, why: e, code_name: String::new(), failed: Vec::new() }, false, total),
         }
@@ -13158,9 +13261,18 @@ fn start_round(ui_weak: slint::Weak<AppWindow>, run_id: std::sync::Arc<std::sync
         // fetch_add.
         let Round { code, run, why, code_name, failed } = answer;
         ui.set_arena_need_permission(code == 403 && !refused);
+        if judge_missing.load(std::sync::atomic::Ordering::Relaxed) {
+            // Said before anything else about the round: the judge is the engine's, not his.
+            ui.set_arena_status(trf(
+                "الحكم في الجولة دي مش من اختيارك: الموديلات على المحرّك أقل من العدد المختار + حكم، فالمحرّك بيحكم بموديل من عنده.".to_string(),
+                "This round's judge is not one you chose: the engine has fewer models than the round plus a judge, so it judges with a model of its own.".to_string()).into());
+        }
         // The number beside الساحة is how many models the engine lists, not how many
         // answered: a round of four on an install of eight still says eight.
-        ui.set_arena_count_text(digits(&format!("{total}")).into());
+        // The pill carries the round's size - four unless he chose otherwise - not the whole
+        // list: the number on it is the number that will run.
+        let picked = ui.get_arena_pick().clamp(2, 8).min(total.max(2) as i32);
+        ui.set_arena_count_text(digits(&format!("{picked}")).into());
         if refused {
             // What came back, in the open: the code and the engine's own words. The route that
             // grants is gated by the automation setting, so this is where a person learns that
@@ -13321,7 +13433,8 @@ fn reason_in_words(error: &str, status: Option<i64>) -> String {
     }
 }
 
-fn ask_arena(question: &str, models: Vec<serde_json::Value>) -> Result<Round, String> {
+fn ask_arena(question: &str, models: Vec<serde_json::Value>,
+             judge: Option<serde_json::Value>) -> Result<Round, String> {
     if models.is_empty() {
         return Ok(Round {
             code: 0, run: None, code_name: "no_models".into(),
@@ -13330,7 +13443,15 @@ fn ask_arena(question: &str, models: Vec<serde_json::Value>) -> Result<Round, St
             failed: Vec::new(),
         });
     }
-    let body = serde_json::json!({ "request": question, "models": models, "arena": true });
+    // The judge is named, not left to the engine: it is the model after the round, and the
+    // engine keeps it out of the contest so it is not judging its own answer.
+    let judge_name = judge.as_ref()
+        .and_then(|j| j.get("model").and_then(|x| x.as_str()).map(|m| m.to_string()))
+        .unwrap_or_default();
+    let mut body = serde_json::json!({ "request": question, "models": models, "arena": true });
+    if !judge_name.is_empty() {
+        body["judge"] = serde_json::Value::String(judge_name);
+    }
     let (code, v) = http("POST", "/v1/runs", Some(&body))?;
     let why = v.as_ref()
         .and_then(|x| x.get("error"))
@@ -15279,6 +15400,32 @@ mod core_zoom_tests {
         let back = c.live_camera().distance;
         println!("ZOOM3D distance back {back:.3}");
         assert!(back > after, "a wheel down must move the eye back: {after} -> {back}");
+    }
+
+    #[test]
+    fn a_round_is_the_number_he_chose_and_the_model_after_them_judges() {
+        let models: Vec<serde_json::Value> = (0..9)
+            .map(|i| serde_json::json!({ "model": format!("m{i}") }))
+            .collect();
+        // Four: four contestants and the fifth judges, and the judge is not among them.
+        let (four, judge) = split_round(&models, 4);
+        assert_eq!(four.len(), 4, "four contestants");
+        assert_eq!(judge.as_ref().unwrap()["model"], "m4", "the fifth judges");
+        assert!(!four.iter().any(|c| c["model"] == "m4"), "the judge is not a contestant");
+        // Eight: eight and the ninth.
+        let (eight, judge) = split_round(&models, 8);
+        assert_eq!(eight.len(), 8);
+        assert_eq!(judge.as_ref().unwrap()["model"], "m8");
+        // Two: two and the third.
+        let (two, judge) = split_round(&models, 2);
+        assert_eq!(two.len(), 2);
+        assert_eq!(judge.as_ref().unwrap()["model"], "m2");
+        // A choice larger than the list is the list, and no judge is named: the engine judges.
+        let few: Vec<serde_json::Value> = models.iter().take(3).cloned().collect();
+        let (three, judge) = split_round(&few, 8);
+        assert_eq!(three.len(), 3);
+        assert!(judge.is_none(), "no model left over, so the engine judges");
+        println!("ROUND 4+1 / 8+1 / 2+1 / 3+engine");
     }
 
     #[test]

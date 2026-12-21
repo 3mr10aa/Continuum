@@ -1,6 +1,6 @@
 """The arena tab, as Amr described it.
 
-One to ten models on one request with byte-identical input; every model's raw output stored with
+Two to eight models on one request with byte-identical input; every model's raw output stored with
 its exact start and finish time and latency; then each model reviews the others; then the strongest
 model judges the collected replies and says which wins and why. Eight is a full arena: the count
 that used to stop at five is the same count the shell draws.
