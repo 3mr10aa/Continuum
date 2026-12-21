@@ -69,6 +69,9 @@ _CONFIRM = {
     "export": "هكتب الموديل ده في ملف DXF: {what}. تحب أنفّذ؟",
 }
 
+_ASK_FOR_DRAWING = ("ارسم موديل من أنهي رسمة؟ ابعتها هنا في الشات، أو اكتب مسارها "
+                    "(مثل C:\\مشروع\\plan.dwg) وأنا أبنيها.")
+
 _YES = re.compile(r"^\s*(نفّذ|نفذ|موافق|أيوه|ايوه|أيوة|تمام|ماشي|يلا|ok|okay|yes|go|do it)\b",
                   re.I)
 
@@ -90,6 +93,19 @@ def detect(message: str, *, attachment_path: str = "") -> dict | None:
     lowered = text.lower()
     path = _path_in(text) or str(attachment_path or "")
     if not path:
+        # A build asked for with no drawing named is still a build: «ارسم موديل» is the sentence
+        # a person types most, and with no path it used to fall through to the picture branch on
+        # the word «ارسم» and come back as an image_intent with no text. The verb is ours, so the
+        # answer is ours: say which drawing, in Arabic, instead of handing it to a picture.
+        from ..images import names_a_model
+
+        if names_a_model(text):
+            for intent, patterns in _VERBS:
+                if intent != "build":
+                    continue
+                if any(re.search(p, lowered if p.isascii() else text) for p in patterns):
+                    return {"intent": "build", "kind": "ask", "writes": False, "path": "",
+                            "arguments": {}, "said": _ASK_FOR_DRAWING}
         return None
     for intent, patterns in _VERBS:
         if any(re.search(p, lowered if p.isascii() else text) for p in patterns):
@@ -144,6 +160,11 @@ def run(app, plan: dict, *, session_id: str = "") -> dict:
     and the model is not needed; False means the message was not ours after all.
     """
     from .chat_tools import execute_call
+    if plan.get("kind") == "ask":
+        # Nothing to run: the plan has no drawing yet, so the answer is the question that gets
+        # one. Not stored as pending - there is nothing to confirm until a file is named.
+        return {"handled": True, "asked": True, "said": plan.get("said") or _ASK_FOR_DRAWING,
+                "result": {}}
     if plan.get("kind") == "ui":
         return _run_ui(app, plan)
     registry = app.chat_tools()
