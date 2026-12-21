@@ -4230,7 +4230,22 @@ jobs:
           }
           $again = Run-FolderCheck 'the file put back'
           if ($again -ne 0) { throw "the folder check did not pass again after the file was put back (exit $again, expected 0)" }
-          "folder check: refuses a folder with one file missing (exit 3, named it), and passes again when the file is back" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          # And a folder it cannot check at all is not the same answer as a folder that passed:
+          # 0 means every file the payload lists is there and matches, so a missing manifest
+          # cannot also answer 0. Without this, "I could not look" and "I looked, it is fine"
+          # arrive at the caller as the same number.
+          $heldManifest = "$manifest.held-by-the-proof"
+          Move-Item -LiteralPath $manifest -Destination $heldManifest -Force
+          try {
+            $unchecked = Run-FolderCheck 'no manifest to check against'
+            if ($unchecked -ne 4) { throw "the folder check answered $unchecked for a folder it could not check (expected 4): 0 must mean it looked and the folder matched" }
+            if (-not $script:lastFolderCheck.Contains('cannot be checked')) { throw "the folder check answered 4 without saying it could not check the folder: $($script:lastFolderCheck)" }
+          } finally {
+            Move-Item -LiteralPath $heldManifest -Destination $manifest -Force
+          }
+          $final = Run-FolderCheck 'the manifest put back'
+          if ($final -ne 0) { throw "the folder check did not pass again after the manifest was put back (exit $final, expected 0)" }
+          "folder check: passes the folder as installed, refuses one file missing (exit 3, named it), passes when it is back, answers 4 rather than 0 for a folder it cannot check, and passes again" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: The update downloads and stops there - nothing installs and nothing closes
         # What Amr asked for at 09:11 on 19 December: downloading on its own is fine, installing

@@ -33,8 +33,10 @@ param(
   [switch]$Apply,
   [switch]$VerifyOnly,
   # Check the folder the app is in against the manifest it shipped with, and say so with the exit
-  # code. This is the check the apply path runs after a setup; reachable on its own so a test can
-  # prove it can say no. A check that has only ever been seen saying yes is not a check.
+  # code: 0 every file is there and matches, 3 something does not (and the answer names it),
+  # 4 there is no manifest to check against. This is the check the apply path runs after a setup;
+  # reachable on its own so a test can prove it can say no. A check that has only ever been seen
+  # saying yes is not a check.
   [switch]$CheckFolder,
   [string]$Manifest = '',
   [string]$Signature = '',
@@ -443,9 +445,11 @@ function Write-State($fields) {
     Write-Note "update: could not write the state file: $($_.Exception.Message)"
   }
 }
-# A check on a timer is throttled; a person pressing a button is not. -Download and -Apply
-# are only ever reached because someone asked, so they always look.
-if (-not $Force -and -not $Download -and -not $Apply) {
+# A check on a timer is throttled; a person pressing a button is not. -Download, -Apply and
+# -CheckFolder are only ever reached because someone asked, so they always look. -CheckFolder
+# was missing from this list, so it answered "checked 0 minutes ago" and exited 0 without ever
+# looking at the folder: a check that reported success about something it had not done.
+if (-not $Force -and -not $Download -and -not $Apply -and -not $CheckFolder) {
   if (Test-Path $stateFile) {
     try {
       $state = Get-Content $stateFile -Raw | ConvertFrom-Json
@@ -531,8 +535,11 @@ function Test-InstallManifest([string]$Root) {
 if ($CheckFolder) {
   $verdict = Test-InstallManifest -Root $AppDir
   if ($verdict.Why) {
+    # Not 0: 0 already means "looked, and every file the payload lists is there and matches".
+    # A folder that could not be checked is a different answer, and a caller that cannot tell
+    # them apart cannot act on either.
     Write-Host "folder: cannot be checked - $($verdict.Why)"
-    exit 0
+    exit 4
   }
   if ($verdict.Ok) {
     Write-Host 'folder: every file the payload lists is there and matches'
