@@ -2292,26 +2292,6 @@ slint::slint! {
                     x: 300px; y: 10px; width: 100px; height: 40px;
                     clicked => { root.head_hit(32); }
                 }
-                strip-area := TouchArea {
-                    // Explicit geometry: a TouchArea with no size of its own is a 0x0 target,
-                    // and this one has to be the strip's own rectangle to take its presses.
-                    x: 0; y: 0; width: parent.width; height: parent.height;
-                    clicked => {
-                        if root.is-rtl {
-                            if strip-area.mouse-x >= 16px && strip-area.mouse-x < 112px {
-                                root.update_later();
-                            } else if strip-area.mouse-x >= 120px && strip-area.mouse-x < 236px && !root.update-applying {
-                                root.update_apply();
-                            }
-                        } else {
-                            if strip-area.mouse-x >= parent.width - 112px && strip-area.mouse-x < parent.width - 16px {
-                                root.update_later();
-                            } else if strip-area.mouse-x >= parent.width - 236px && strip-area.mouse-x < parent.width - 120px && !root.update-applying {
-                                root.update_apply();
-                            }
-                        }
-                    }
-                }
                             }
                         }
                     }
@@ -4913,6 +4893,30 @@ slint::slint! {
                     color: root.ink; font-size: 11px; horizontal-alignment: center;
                 }
                 TouchArea { enabled: !root.update-applying; clicked => { root.update_apply(); } }
+            }
+        }
+        // The strip's press target: declared after the strip, at root level, and last.
+        // Measured with two probes at the same point: the one declared last takes the press,
+        // and a TouchArea inside the strip took nothing even when the strip was drawn last.
+        if root.update-open : Rectangle {
+            x: (parent.width - 760px) / 2; y: 64px; width: 760px; height: 76px;
+            background: transparent;
+            strip-hit := TouchArea {
+                clicked => {
+                    if root.is-rtl {
+                        if strip-hit.mouse-x >= 16px && strip-hit.mouse-x < 112px {
+                            root.update_later();
+                        } else if strip-hit.mouse-x >= 120px && strip-hit.mouse-x < 236px && !root.update-applying {
+                            root.update_apply();
+                        }
+                    } else {
+                        if strip-hit.mouse-x >= parent.width - 112px && strip-hit.mouse-x < parent.width - 16px {
+                            root.update_later();
+                        } else if strip-hit.mouse-x >= parent.width - 236px && strip-hit.mouse-x < parent.width - 120px && !root.update-applying {
+                            root.update_apply();
+                        }
+                    }
+                }
             }
         }
     }
