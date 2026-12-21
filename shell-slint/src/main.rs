@@ -7919,6 +7919,9 @@ fn fit_note(c: &core::Core) -> String {
         return String::new();
     };
     // The 1.12 air is the page's, not the drawing's, so it comes off the number that is said.
+    // The number is the model's own box, not the drawing's: the file's entities can span
+    // kilometres around the building (26-3 has one block parked 9.4 km away), and a line that
+    // said "the whole drawing 94 m" about a 9473 m drawing is a number that lies.
     let metres = |v: f32| (v / 1.12 / 1000.0).round();
     let file = metres(file_span);
     let count = c.fit_buildings.len();
@@ -7926,14 +7929,14 @@ fn fit_note(c: &core::Core) -> String {
     if c.fit_index < 0 {
         if count == 0 {
             trf(
-                format!("الرسمة عرضها {file} م — اضغط السطر ده تعرض حدود المبنى."),
-                format!("the drawing is {file} m across - press this line to fit the building."),
+                format!("الموديل عرضه {file} م — اضغط السطر ده تعرض حدود المبنى."),
+                format!("the model is {file} m across - press this line to fit the building."),
             )
             .to_string()
         } else if count == 1 {
             trf(
-                format!("المبنى عرضه {} م والرسمة كلها {file} م — الصفحة على حدود الملف. اضغط السطر ده تعرض المبنى.", building(0)),
-                format!("the building is {} m across and the whole drawing {file} m - the page is fitted to the file. Press this line to fit the building.", building(0)),
+                format!("المبنى عرضه {} م والموديل {file} م — الصفحة على حدود الملف. اضغط السطر ده تعرض المبنى.", building(0)),
+                format!("the building is {} m across and the model {file} m - the page is fitted to the file. Press this line to fit the building.", building(0)),
             )
             .to_string()
         } else {
@@ -7941,8 +7944,8 @@ fn fit_note(c: &core::Core) -> String {
             // details of one small view, and calling a 5 m group of 40 fragments a building
             // would be a number that says nothing true. They are named for what they are.
             trf(
-                format!("الرسمة عرضها {file} م وفيها {count} مجموعات عناصر — اضغط السطر ده تعرض المجموعة ١ من {count}."),
-                format!("the drawing is {file} m across and holds {count} groups of elements - press this line to look at group 1 of {count}."),
+                format!("الموديل عرضه {file} م وفيها {count} مجموعات عناصر — اضغط السطر ده تعرض المجموعة ١ من {count}."),
+                format!("the model is {file} m across and holds {count} groups of elements - press this line to look at group 1 of {count}."),
             )
             .to_string()
         }
@@ -7950,14 +7953,14 @@ fn fit_note(c: &core::Core) -> String {
         let i = c.fit_index as usize;
         if count > 1 {
             trf(
-                format!("المجموعة {} من {count} — عرضها {} م والرسمة كلها {file} م. اضغط السطر ده لللي بعده.", i + 1, building(i)),
-                format!("group {} of {count} - {} m across, in a drawing {file} m across. Press this line for the next one.", i + 1, building(i)),
+                format!("المجموعة {} من {count} — عرضها {} م والموديل {file} م. اضغط السطر ده لللي بعده.", i + 1, building(i)),
+                format!("group {} of {count} - {} m across, in a model {file} m across. Press this line for the next one.", i + 1, building(i)),
             )
             .to_string()
         } else {
             trf(
-                format!("المبنى عرضه {} م والرسمة كلها {file} م. اضغط السطر ده لحدود الرسمة.", building(i)),
-                format!("the building is {} m across in a drawing {file} m across. Press this line for the whole drawing.", building(i)),
+                format!("المبنى عرضه {} م والموديل {file} م. اضغط السطر ده لحدود الرسمة.", building(i)),
+                format!("the building is {} m across in a model {file} m across. Press this line for the whole drawing.", building(i)),
             )
             .to_string()
         }
