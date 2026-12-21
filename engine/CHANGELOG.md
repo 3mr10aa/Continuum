@@ -34,6 +34,17 @@ Six fixes and one shell change, each with a test that fails without it.
   not in the pattern list, so a Groq key - the default provider in this build - pasted into the
   chat was written to the collector in the clear while the collector's docstring promised no
   key is ever stored. `tgp_`, `xai-` and `hf_` were missing for the same reason.
+- **The program opens the chat, not the model** (`shell-slint/src/main.rs`, `chat_instructions.py`):
+  an empty conversation starts with his own line - «أهلاً أنا كونتينيوم هنا لمساعدتك يا بشمهندس —
+  تحب نبدأ بإيه؟» - and three things this build can do (a drawing in the Core, the Arena, a file
+  in the workspace). It is written into the conversation file once, so the model that answers
+  the first real message reads it. The instruction that used to ask a model to write a greeting
+  now tells it the opposite: the line is not yours to write.
+- **A round of the arena goes into the same memory, and writes its report**
+  (`http_api.py` `_remember_run`, `_run_view`; `shell-slint/src/main.rs`): the round's question,
+  how many models answered, the judge's verdict and why, in the collector beside the chat turns.
+  The shell writes one report file per round in the folder the Reports page reads - the page
+  existed and nothing had ever written there, so the tab was empty whatever the app did.
 - **The shell sends the conversation, not one message** (`shell-slint/src/main.rs`): every turn
   was `{"message": …}` with no history and no session id, so the engine could not tell one
   conversation from another and the model began each turn from zero. The shell now sends the

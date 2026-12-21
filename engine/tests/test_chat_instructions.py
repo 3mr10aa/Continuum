@@ -24,13 +24,19 @@ def test_the_model_is_told_what_it_is_and_that_it_is_not_a_cloud_model():
     assert "يا بشمهندس" in text
 
 
-def test_the_opening_is_the_shape_he_asked_for_not_a_paragraph():
-    blocks = ci.chat_system_messages(version="1")
-    text = "\n".join(blocks)
-    # His own sentence, from 21:52 EET 21 December.
-    assert ci.OPENING_EXAMPLE in text
-    assert "1) … 2) … 3) …" in text
-    assert "never answer a greeting with a paragraph about what you are" in text
+def test_the_model_is_told_not_to_write_the_opening():
+    """The program prints his line itself; a model that writes it too would say it twice."""
+    text = "\n".join(ci.chat_system_messages(version="1"))
+    assert "That line is not yours to write" in text
+    assert "Never greet, never introduce yourself" in text
+    assert ci.OPENING_EXAMPLE not in text, "the model was handed the line to paste"
+    assert "it is the task he chose" in text
+
+
+def test_his_own_wording_is_kept_for_the_program_that_prints_it():
+    # 21:52 EET 21 December, Telegram 210801749.
+    assert ci.OPENING_EXAMPLE.startswith("أهلاً أنا كونتينيوم")
+    assert ci.OPENING_EXAMPLE.endswith("تحب نبدأ بإيه؟")
 
 
 def test_the_capabilities_are_the_registry_groups_and_follow_a_new_one():

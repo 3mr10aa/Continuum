@@ -154,7 +154,7 @@ class ChatMemoryThroughTheRouteTests(unittest.TestCase):
         self.assertEqual(sent[-1]["role"], "user")
         self.assertEqual(sent[-1]["content"], "أهلاً")
         joined = "\n".join(m["content"] for m in sent if m.get("role") == "system")
-        self.assertIn("how to open a conversation", joined.lower())
+        self.assertIn("how the conversation starts", joined.lower())
         self.assertIn("يا بشمهندس", joined)
 
     def test_the_turn_and_the_instructions_are_both_in_the_log(self):

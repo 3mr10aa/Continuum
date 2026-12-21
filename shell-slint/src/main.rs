@@ -6988,6 +6988,72 @@ fn reports_dir() -> std::path::PathBuf {
     prefs_path().with_file_name("reports")
 }
 
+/// The line the chat opens with, in his own words (21:52 EET 21 December, Telegram 210801749),
+/// and three things this build can actually do: a drawing read in the Core, the Arena, and a
+/// file in the workspace. Nothing is offered here that the program cannot do.
+fn opening_text(en: bool) -> String {
+    if en {
+        "Hello, I am Continuum, here to help you, engineer — where shall we start?\n\
+         1) Open a drawing in the Core and read it\n\
+         2) Ask more than one model and compare (the Arena)\n\
+         3) Ask me about a file in the workspace".to_string()
+    } else {
+        "أهلاً أنا كونتينيوم هنا لمساعدتك يا بشمهندس — تحب نبدأ بإيه؟\n\
+         1) افتح رسمة في النواة وأقراها\n\
+         2) اسأل أكتر من موديل ونقارن (الساحة)\n\
+         3) اسألني عن ملف في مساحة العمل".to_string()
+    }
+}
+
+/// The moment a report is written, in the shape the page already prints: the same
+/// civil-from-days the conversation ids use, so no date library is needed for it.
+fn stamp_now() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let (y, m, d) = civil_from_days((secs / 86400) as i64);
+    let rem = secs % 86400;
+    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}", y, m, d, rem / 3600, (rem % 3600) / 60, rem % 60)
+}
+
+/// One report per answered turn. The page existed and nothing ever wrote there - `reports_dir`
+/// was read and printed and never written - so the tab was empty whatever the app did, and the
+/// claim in the comment above it ("one report per arena turn") was true of the interface this
+/// one replaced and of nothing here. A turn that answered writes one file, in the four fields
+/// the page draws; a turn that failed writes none, because a failure is already on the note
+/// line above the input and a report is what an answer left behind.
+fn report_write_turn(question: &str, answer: &str, model: &str, tokens: u32) {
+    let dir = reports_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let stamp = stamp_now();
+    let name = stamp.replace(':', "-");
+    let row = serde_json::json!({
+        "ts": stamp,
+        "title": format!("{model} · {tokens}"),
+        "question": question,
+        "answer": answer,
+    });
+    if let Ok(mut f) = std::fs::File::create(dir.join(format!("{name}.json"))) {
+        use std::io::Write;
+        let _ = f.write_all(serde_json::to_string_pretty(&row).unwrap_or_default().as_bytes());
+        let _ = f.flush();
+    }
+}
+
+/// What the person asked, read back from the conversation file by the message's own id. The
+/// question is written to disk before the turn is sent, so it is there when the answer lands;
+/// an id that is not in the file gives an empty question rather than a guess.
+fn question_of_message(id: u64) -> String {
+    let (saved, _) = load_chat();
+    saved
+        .iter()
+        .find(|m| m.get("id").and_then(|x| x.as_u64()) == Some(id))
+        .and_then(|m| m.get("text").and_then(|x| x.as_str()))
+        .unwrap_or("")
+        .to_string()
+}
+
 /// The reports already written, newest first: title, when, question, answer. Nothing
 /// here is invented - a report is a file the shell wrote, and a file that will not parse
 /// is named rather than skipped.
@@ -8978,6 +9044,17 @@ fn main() -> Result<(), slint::PlatformError> {
         }
         let next = saved.iter().filter_map(|m| m.get("id").and_then(|x| x.as_u64())).max().unwrap_or(0) + 1;
         msg_id.store(next, std::sync::atomic::Ordering::Relaxed);
+        // The opening: one line in his own words and three things this build can do now. The
+        // program writes it, not a model - the same shape every time, no tokens spent on a
+        // greeting, and no model introducing itself in its own words. It goes into the
+        // conversation file, so the model that answers the first real message reads it and
+        // knows which three offers are on the table.
+        if saved.is_empty() {
+            let id = msg_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let opening = opening_text(ui.get_lang().as_str() == "en");
+            append_chat(&serde_json::json!({ "id": id, "mine": false, "text": opening, "opening": true }));
+            rows.push(msg_from_saved(&serde_json::json!({ "id": id, "mine": false, "text": opening })));
+        }
     }
 
     // The refusal note, driven from the environment. A press cannot reach the engine on a
@@ -9887,6 +9964,12 @@ fn main() -> Result<(), slint::PlatformError> {
                             note: "".into(),
                             pics: std::rc::Rc::new(slint::VecModel::from(Vec::<Pic>::new())).into(),
                         });
+                        // The turn as a file the Reports page can open: what was asked, what
+                        // came back, which model and how many tokens. The page draws these four
+                        // fields and nothing else, so nothing else is written.
+                        let asked = question_of_message(
+                            last_sent_reply.load(std::sync::atomic::Ordering::Relaxed));
+                        report_write_turn(&asked, &text, &model, tokens);
                         // The line belongs under the person's own message: it is their
                         // file that was left out, and it has to stay with the words it
                         // came with rather than with the answer.
@@ -13640,6 +13723,17 @@ fn start_round(ui_weak: slint::Weak<AppWindow>, run_id: std::sync::Arc<std::sync
             ui.set_arena_can_approve(false);
             return;
         };
+        // The round as a report, in the folder the Reports page reads: the question it was
+        // asked, the judge's verdict and why, and how many models answered. One file per
+        // round, so the page lists rounds and chat turns together instead of only one of them.
+        {
+            let asked = run.pointer("/question").and_then(|x| x.as_str()).unwrap_or("");
+            let winner = run.pointer("/arena/judge/winner").and_then(|x| x.as_str()).unwrap_or("");
+            let reasons = run.pointer("/arena/judge/reasons").and_then(|x| x.as_str()).unwrap_or("");
+            let answered = run.get("models").and_then(|x| x.as_array()).map(|a| a.len()).unwrap_or(0);
+            let who = if winner.is_empty() { "no verdict".to_string() } else { winner.to_string() };
+            report_write_turn(asked, reasons, &format!("arena · {who}"), answered as u32);
+        }
         ui.set_arena_need_permission(false);
         let id = run.get("run_id").and_then(|x| x.as_str()).unwrap_or("").to_string();
         if let Ok(mut held) = run_id.lock() {

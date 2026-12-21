@@ -43,6 +43,32 @@ MAX_BODY_BYTES = 16 * 1024 * 1024
 _INSTRUCTION_HASHES: dict[str, str] = {}
 
 
+def _remember_run(app, record: dict, messages: list, session_id: str = "") -> None:
+    """A round of the arena, or a panel, in the same memory the chat writes to.
+
+    The arena's own record goes to runs/<id>.json and the history index needs an embedder
+    this build does not ship, so a round was remembered nowhere a later model could read.
+    One record here puts it beside the chat turns: the question, how many models answered,
+    which one the judge named and why.
+    """
+    try:
+        arena = record.get("arena") or {}
+        judge = arena.get("judge") or {}
+        winner = judge.get("winner") or ""
+        reasons = judge.get("reasons") or ""
+        results = record.get("results") or []
+        answer = f"arena: {len(results)} model(s) answered; the judge named {winner or 'no winner'}"
+        if reasons:
+            answer += f" - {reasons}"
+        chat_memory.write(app.collector, chat_memory.turn_record(
+            question=chat_memory.question_of(messages), answer=answer,
+            model=winner or "arena", session_id=session_id, status="arena", source="arena"),
+            session_id=session_id)
+    except Exception as exc:  # noqa: BLE001 - a run is not lost because its memory is
+        app.run_log.append({"event": "run_not_remembered",
+                            "error": f"{type(exc).__name__}: {exc}"})
+
+
 def _note_instructions(app, blocks: list, session_id: str, memory_chars: int = 0) -> None:
     """Record what the model was actually handed, so the instructions are a fact in the log."""
     text = "\n\n".join(b for b in blocks if b)
@@ -1850,6 +1876,8 @@ class ApiServer:
                                 "models": short.rows})
                     else:
                         record = app.panel.run(specs, messages, purpose)
+                    # One record of the round, in the memory every model reads from.
+                    _remember_run(app, record, messages, session_id=str(body.get("session_id") or ""))
                     return self._send(200, {"ok": True, "run": _run_view(record)})
                 if len(rest) == 3 and rest[0] == "runs" and rest[2] == "approve":
                     body = self._body() or {}
@@ -3104,6 +3132,9 @@ def _with_attachments(messages: list, attachments: list, session_id: str = "") -
 def _run_view(record: dict) -> dict:
     return {"run_id": record.get("run_id"), "status": record.get("status"), "created_at": record.get("created_at"),
             "input_hash": record.get("input_hash"), "purpose": record.get("purpose"),
+            # The question the round was asked. The screen writes a report per round, and a
+            # report with no question in it is a verdict nobody can place afterwards.
+            "question": chat_memory.question_of(record.get("messages") or []),
             "models": [{"name": r.get("model"), "started_at": r.get("started_at"),
                         "finished_at": r.get("finished_at"), "output": r.get("output"),
                         "artifact_path": r.get("artifact_path") or "", "error": r.get("error")}
