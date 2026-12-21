@@ -4844,9 +4844,17 @@ slint::slint! {
             reject
         }
     }
-        // A press anywhere else closes the row. Declared before the head so the head stays above
-        // it and keeps its own presses: the cost is that the first press on anything else closes
-        // the row and does not also do its own job, which is the behaviour the model menu has.
+        // A press anywhere else closes the row: the cost is that the first press on anything
+        // else closes the row and does not also do its own job, which is what the model menu
+        // does too.
+        //
+        // ORDER, and it is not the order you would guess. This layer has to be declared AFTER
+        // every other root-level press target and BEFORE the head: declared before the
+        // transcript's wheel target it never sees the press at all (that target is declared last
+        // of the root's children and takes it), and declared after the head it would swallow the
+        // head's own presses. So the tail of this component reads: transcript target, then this
+        // layer, then the head. Every press target in this shell has cost a debugging session to
+        // this same rule; when you add one, place it against this list, not against the drawing.
         if root.head-menu && root.screen == 0 : Rectangle {
             x: 0; y: 0; width: parent.width; height: parent.height;
             background: transparent;
