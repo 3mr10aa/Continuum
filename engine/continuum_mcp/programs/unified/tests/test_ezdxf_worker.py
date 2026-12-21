@@ -67,14 +67,16 @@ class EzdxfBoundary(unittest.TestCase):
         drawing = read_dxf(self.ascii)
         self.assertNotIn("reader", drawing, "an ASCII drawing must not change reader")
         self.assertEqual(drawing["records_source"], "the file itself")
-        # The pure reader reads a dimension, a hatch and a leader as elements, with the numbers
-        # the file states, so nothing of the three is left over as unsupported.
+        # The pure reader reads a dimension, a hatch and a leader, with the numbers the file
+        # states, so nothing of the three is left over as unsupported - and none of them is a
+        # building element: they are annotations, kept apart from the geometry.
         self.assertEqual(drawing["unsupported"], {})
-        kinds = [e["type"] for e in drawing["entities"]]
+        kinds = [a["type"] for a in drawing["annotations"]]
         self.assertEqual(kinds.count("dimension"), 1)
         self.assertEqual(kinds.count("hatch"), 1)
         self.assertEqual(kinds.count("leader"), 1)
-        dimension = next(e for e in drawing["entities"] if e["type"] == "dimension")
+        self.assertEqual([e["type"] for e in drawing["entities"]].count("dimension"), 0)
+        dimension = next(a for a in drawing["annotations"] if a["type"] == "dimension")
         self.assertAlmostEqual(dimension["measurement"], 5_000_000.0, places=3)
 
     def test_binary_dxf_is_read_instead_of_refused(self):
