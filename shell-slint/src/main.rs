@@ -7626,12 +7626,17 @@ fn gate_counters(c: &core::Core) {
     if std::env::var("PROTO_GATE_COUNTERS").is_err() {
         return;
     }
-    let (walls, columns, beams, openings, points) = match c.model.as_ref() {
-        Some(m) => (m.walls.len(), m.columns.len(), m.beams.len(), m.openings.len(),
+    // The same seven the status line reads out, in the same order, plus the point count: a
+    // gate that takes its number from this line has to find every kind there, or it is
+    // counting a different model from the one on the page.
+    let (walls, openings, columns, beams, stairs, foundations, rooms, points) = match c.model.as_ref() {
+        Some(m) => (m.walls.len(), m.openings.len(), m.columns.len(), m.beams.len(),
+                    m.stairs.len(), m.foundations.len(), m.rooms.len(),
                     c.plan.iter().map(|s| s.points.len()).sum::<usize>()),
-        None => (0, 0, 0, 0, 0),
+        None => (0, 0, 0, 0, 0, 0, 0, 0),
     };
-    println!("gate counters: walls={walls} columns={columns} beams={beams} openings={openings} points={points}");
+    println!("gate counters: walls={walls} openings={openings} columns={columns} beams={beams} \
+stairs={stairs} foundations={foundations} rooms={rooms} points={points}");
 }
 
 /// The plan is fitted to the plan.
