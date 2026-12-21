@@ -115,7 +115,7 @@ def decide_by_extent(extent_units: float, decision: dict) -> dict:
 # way. The parsing lives in programs/unified/dxf_reader.py, which reads all five and has tests;
 # this reader only collects the record's own pairs and asks it, so there is one parser and not
 # two that drift.
-ANNOTATION_TYPES = ("DIMENSION", "HATCH", "LEADER", "SOLID", "POINT")
+ANNOTATION_TYPES = ("DIMENSION", "HATCH", "LEADER", "SOLID", "POINT", "ARC")
 
 
 def _collect(target: dict, code: str, value: str) -> None:
@@ -142,7 +142,10 @@ def _from_annotation(entity: dict):
               if isinstance(p, (list, tuple)) and len(p) >= 2]
     if not points:
         return None
-    out = {"type": str(got.get("type") or entity.get("type") or "").upper(),
+    # An arc comes back from the unified reader as an approximated polyline; the page names it
+    # by what the file wrote, so the tally says arcs are read instead of leaving them unread.
+    kind = "ARC" if str(entity.get("type") or "").upper() == "ARC" else str(got.get("type") or entity.get("type") or "").upper()
+    out = {"type": kind,
            "layer": got.get("layer") or entity.get("layer") or "0", "pts": points}
     if got.get("closed"):
         out["closed"] = True

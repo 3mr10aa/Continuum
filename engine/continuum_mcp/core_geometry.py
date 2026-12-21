@@ -313,6 +313,36 @@ def _record_counts(file: Path) -> dict:
     return counts
 
 
+def _annotation_shapes(entities: list[dict]) -> list[dict]:
+    """The annotation itself, as shapes the page can draw: points, and the dimension's number.
+
+    The counts say how much there is; this is what it looks like. Only what the reader really
+    produced is here - a record it could not read is not drawn and is named in `unread` instead,
+    because an invented shape would be worse than a missing one.
+    """
+    shapes = []
+    for entity in entities:
+        kind = str(entity.get("type") or "")
+        if kind not in ("DIMENSION", "HATCH", "LEADER", "SOLID"):
+            continue
+        points = []
+        for p in entity.get("pts") or []:
+            try:
+                points.append([round(float(p[0]), 1), round(float(p[1]), 1)])
+            except (TypeError, ValueError, IndexError):
+                continue
+        if len(points) < 2:
+            continue
+        shape = {"kind": kind.lower(), "pts": points,
+                 # A hatch and a solid are closed outlines; a leader and a dimension are open.
+                 "closed": kind in ("HATCH", "SOLID")}
+        if kind == "DIMENSION":
+            value = entity.get("measurement")
+            shape["measurement"] = round(float(value), 1) if isinstance(value, (int, float)) else None
+        shapes.append(shape)
+    return shapes
+
+
 def _model_from_dxf(file: Path, wall_height: float, source: Path, route: str) -> dict:
     """A DXF on disk -> the canonical model. Raises GeometryRefused."""
     # The program's own reader, imported here so the engine and the MCP tools
@@ -362,6 +392,7 @@ def _model_from_dxf(file: Path, wall_height: float, source: Path, route: str) ->
         "dropped": dropped,
         # The annotation the model has no place for, counted by name, and what is still unread.
         "annotations": annotations,
+        "annotation": _annotation_shapes(entities),
         "unread": unread,
         "unit_rule": units,
         # A plan carries no storey height: its walls are lines. The height they are given is
