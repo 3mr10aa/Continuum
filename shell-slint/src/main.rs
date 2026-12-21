@@ -2288,7 +2288,14 @@ slint::slint! {
                             // One press target for the strip, declared last, reading its own mouse-x:
                 // the same shape that measurably takes a press in the head row. A TouchArea
                 // nested inside a button rectangle never took one here.
+                probe-b := TouchArea {
+                    x: 300px; y: 10px; width: 100px; height: 40px;
+                    clicked => { root.head_hit(32); }
+                }
                 strip-area := TouchArea {
+                    // Explicit geometry: a TouchArea with no size of its own is a 0x0 target,
+                    // and this one has to be the strip's own rectangle to take its presses.
+                    x: 0; y: 0; width: parent.width; height: parent.height;
                     clicked => {
                         if root.is-rtl {
                             if strip-area.mouse-x >= 16px && strip-area.mouse-x < 112px {
@@ -4745,65 +4752,8 @@ slint::slint! {
             // scrim was a flat black wash thin enough to let the composer read through it.
             background: sheet;
             animate opacity { duration: 160ms; }
-            // A strip, not a card. He asked for «شريط زجاجي بألوان البرنامج»: one line across the
             // window carrying the version and what is happening, with the two answers at its
             // trailing end, in the same glass the popovers use and the app's own accent.
-            Rectangle {
-                x: (parent.width - 760px) / 2;
-                // Under the head row, not across it: the row is the app's own line and a
-                // prompt does not get to sit on top of it.
-                y: 64px;
-                width: 760px; height: 76px;
-                border-radius: 14px;
-                background: sheet;
-                border-width: 1px; border-color: hairline-strong;
-                // The accent edge on the reading side, the one mark this tree uses to say
-                // "this is the app talking", not a colour invented for one dialog.
-                Rectangle {
-                    x: root.is-rtl ? parent.width - 3px : 0px; y: 12px;
-                    width: 3px; height: parent.height - 24px; border-radius: 2px;
-                    background: accent;
-                }
-                Text {
-                    // On the side the answers are not: in a right-to-left strip the two buttons
-                    // take the left end, so the words start where they end and never run under
-                    // them. Both boxes are the same width, so the strip is symmetric.
-                    x: root.is-rtl ? 244px : 16px; y: 10px; width: parent.width - 260px; height: 18px;
-                    text: root.update-version; color: root.ink; font-size: 12px;
-                    vertical-alignment: center;
-                    horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
-                }
-                // Two lines, not an ellipsis: this is the sentence that says what pressing
-                // does, and a cut sentence tells him less than no sentence.
-                Text {
-                    x: root.is-rtl ? 244px : 16px; y: 30px; width: parent.width - 260px; height: 36px;
-                    text: root.update-line; color: root.dim; font-size: 11px;
-                    vertical-alignment: top;
-                    horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
-                }
-                Rectangle {
-                    x: root.is-rtl ? 16px : parent.width - 16px - 96px; y: 23px;
-                    width: 96px; height: 30px; border-radius: 15px;
-                    background: fill-rest;
-                    border-width: 1px; border-color: hairline-strong;
-                    Text { x: 0; y: 8px; width: parent.width; text: root.lang == "en" ? "Later" : "بعدين"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
-
-                }
-                Rectangle {
-                    x: root.is-rtl ? 120px : parent.width - 16px - 96px - 8px - 116px; y: 23px;
-                    width: 116px; height: 30px; border-radius: 15px;
-                    background: root.update-applying ? #ffffff14 : accent;
-                    border-width: 1px; border-color: hairline-strong;
-                    Text {
-                        x: 0; y: 8px; width: parent.width;
-                        text: root.update-applying
-                            ? (root.lang == "en" ? "applying…" : "بيتحدّث…")
-                            : (root.lang == "en" ? "Update now" : "حدّث دلوقتي");
-                        color: root.ink; font-size: 11px; horizontal-alignment: center;
-                    }
-                    TouchArea { enabled: !root.update-applying; clicked => { root.update_apply(); } }
-                }
-            }
         }
         // ---- the head: one press target, and the row read from where the press landed ----
         //
@@ -4902,6 +4852,67 @@ slint::slint! {
                         root.head_item(3);
                     }
                 }
+            }
+        }
+        // ---- the update strip: a root-level sibling, declared last ----
+        // Inside the wash it never took a press: two probes in there, one as a direct child
+        // of the overlay and one inside the strip, both silent, while the head row above it
+        // logged every press. Root-level and last is the shape that measurably works here.
+        // The wash stays where it was; only the strip moved out of it.
+        if root.update-open : Rectangle {
+            x: (parent.width - 760px) / 2;
+            // Under the head row, not across it: the row is the app's own line and a
+            // prompt does not get to sit on top of it.
+            y: 64px;
+            width: 760px; height: 76px;
+            border-radius: 14px;
+            background: sheet;
+            border-width: 1px; border-color: hairline-strong;
+            // The accent edge on the reading side, the one mark this tree uses to say
+            // "this is the app talking", not a colour invented for one dialog.
+            Rectangle {
+                x: root.is-rtl ? parent.width - 3px : 0px; y: 12px;
+                width: 3px; height: parent.height - 24px; border-radius: 2px;
+                background: accent;
+            }
+            Text {
+                // On the side the answers are not: in a right-to-left strip the two buttons
+                // take the left end, so the words start where they end and never run under
+                // them. Both boxes are the same width, so the strip is symmetric.
+                x: root.is-rtl ? 244px : 16px; y: 10px; width: parent.width - 260px; height: 18px;
+                text: root.update-version; color: root.ink; font-size: 12px;
+                vertical-alignment: center;
+                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+            }
+            // Two lines, not an ellipsis: this is the sentence that says what pressing
+            // does, and a cut sentence tells him less than no sentence.
+            Text {
+                x: root.is-rtl ? 244px : 16px; y: 30px; width: parent.width - 260px; height: 36px;
+                text: root.update-line; color: root.dim; font-size: 11px;
+                vertical-alignment: top;
+                horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
+            }
+            Rectangle {
+                x: root.is-rtl ? 16px : parent.width - 16px - 96px; y: 23px;
+                width: 96px; height: 30px; border-radius: 15px;
+                background: fill-rest;
+                border-width: 1px; border-color: hairline-strong;
+                Text { x: 0; y: 8px; width: parent.width; text: root.lang == "en" ? "Later" : "بعدين"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
+
+            }
+            Rectangle {
+                x: root.is-rtl ? 120px : parent.width - 16px - 96px - 8px - 116px; y: 23px;
+                width: 116px; height: 30px; border-radius: 15px;
+                background: root.update-applying ? #ffffff14 : accent;
+                border-width: 1px; border-color: hairline-strong;
+                Text {
+                    x: 0; y: 8px; width: parent.width;
+                    text: root.update-applying
+                        ? (root.lang == "en" ? "applying…" : "بيتحدّث…")
+                        : (root.lang == "en" ? "Update now" : "حدّث دلوقتي");
+                    color: root.ink; font-size: 11px; horizontal-alignment: center;
+                }
+                TouchArea { enabled: !root.update-applying; clicked => { root.update_apply(); } }
             }
         }
     }
