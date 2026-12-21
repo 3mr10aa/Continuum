@@ -259,6 +259,10 @@ impl Core {
             .collect();
         self.hidden = vec![false; self.levels.len()];
         self.cam = Camera::for_scene(&scene);
+        // The camera is rebuilt from the scene here; the box the page is fitted to is the
+        // page's, so it goes back on top of that or the solid view jumps to the whole file
+        // every time the level or the mode changes.
+        self.fit_camera();
         self.pivot3d = self.cam.target;
         self.yaw = 0.0;
         self.pitch = 0.0;
@@ -362,6 +366,10 @@ impl Core {
         self.levels = vec![("S".to_string(), "solid".to_string(), scene.bbox_min[2])];
         self.hidden = vec![false];
         self.cam = Camera::for_scene(&scene);
+        // The camera is rebuilt from the scene here; the box the page is fitted to is the
+        // page's, so it goes back on top of that or the solid view jumps to the whole file
+        // every time the level or the mode changes.
+        self.fit_camera();
         self.pivot3d = self.cam.target;
         self.yaw = 0.0;
         self.pitch = 0.0;
@@ -394,6 +402,10 @@ impl Core {
         self.levels = vec![("S".to_string(), "solid".to_string(), scene.bbox_min[2])];
         self.hidden = vec![false];
         self.cam = Camera::for_scene(&scene);
+        // The camera is rebuilt from the scene here; the box the page is fitted to is the
+        // page's, so it goes back on top of that or the solid view jumps to the whole file
+        // every time the level or the mode changes.
+        self.fit_camera();
         self.pivot3d = self.cam.target;
         self.yaw = 0.0;
         self.pitch = 0.0;
@@ -815,6 +827,25 @@ impl Core {
     }
 
     /// The camera the solid view draws with, deltas applied on top of the fit.
+    /// Put the solid view's camera on the box the page is fitted to: the same box in 2D and
+    /// 3D, so one picture cannot say two stories.
+    pub fn fit_camera(&mut self) {
+        let (span, center) = if self.fit_index < 0 {
+            match self.fit_file {
+                Some(v) => v,
+                None => return,
+            }
+        } else {
+            match self.fit_buildings.get(self.fit_index as usize).copied() {
+                Some(v) => v,
+                None => return,
+            }
+        };
+        self.cam.target = [center[0], center[1], self.cam.target[2]];
+        self.cam.distance = (span * 1.5).max(200.0);
+        self.pivot3d = self.cam.target;
+    }
+
     pub fn live_camera(&self) -> Camera {
         let mut c = self.cam.clone();
         c.yaw += self.yaw;

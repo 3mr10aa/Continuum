@@ -7867,9 +7867,7 @@ fn apply_fit_index(c: &mut core::Core, index: i32) {
     c.pan = [0.0, 0.0];
     // The solid view reads its own camera: the same box goes there, or the page says one thing
     // in 2D and another in 3D.
-    c.cam.target = [center[0], center[1], c.cam.target[2]];
-    c.cam.distance = (span * 1.5).max(1000.0);
-    c.pivot3d = c.cam.target;
+    c.fit_camera();
     c.note = fit_note(c);
 }
 
@@ -7899,19 +7897,30 @@ fn fit_note(c: &core::Core) -> String {
             )
             .to_string()
         } else {
+            // Several groups of walls are not several buildings: on a sheet they can be
+            // details of one small view, and calling a 5 m group of 40 fragments a building
+            // would be a number that says nothing true. They are named for what they are.
             trf(
-                format!("الموقع عرضه {file} م وفيه {count} مبانٍ متفرقة — اضغط السطر ده تعرض المبنى ١ من {count}."),
-                format!("this is a site {file} m across holding {count} separate buildings - press this line to look at building 1 of {count}."),
+                format!("الرسمة عرضها {file} م وفيها {count} مجموعات عناصر — اضغط السطر ده تعرض المجموعة ١ من {count}."),
+                format!("the drawing is {file} m across and holds {count} groups of elements - press this line to look at group 1 of {count}."),
             )
             .to_string()
         }
     } else {
         let i = c.fit_index as usize;
-        trf(
-            format!("المبنى {} من {count} — عرضه {} م والموقع كله {file} م. اضغط السطر ده لللي بعده.", i + 1, building(i)),
-            format!("building {} of {count} - {} m across, on a site {file} m across. Press this line for the next one.", i + 1, building(i)),
-        )
-        .to_string()
+        if count > 1 {
+            trf(
+                format!("المجموعة {} من {count} — عرضها {} م والرسمة كلها {file} م. اضغط السطر ده لللي بعده.", i + 1, building(i)),
+                format!("group {} of {count} - {} m across, in a drawing {file} m across. Press this line for the next one.", i + 1, building(i)),
+            )
+            .to_string()
+        } else {
+            trf(
+                format!("المبنى عرضه {} م والرسمة كلها {file} م. اضغط السطر ده لحدود الرسمة.", building(i)),
+                format!("the building is {} m across in a drawing {file} m across. Press this line for the whole drawing.", building(i)),
+            )
+            .to_string()
+        }
     }
 }
 
