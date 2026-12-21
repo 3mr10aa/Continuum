@@ -4215,7 +4215,28 @@ jobs:
           curl.exe -sSL -o $prevSetup $asset.browser_download_url
           if ($LASTEXITCODE -ne 0) { throw "downloading the previous installer failed" }
           $log = Join-Path $env:RUNNER_TEMP 'install-previous-for-download.log'
-          $p = Start-Process -FilePath $prevSetup -PassThru -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=$log")
+          # The proof needs a machine that has only ever had $prevVersion, and until this line it
+          # is not one: the steps above installed THIS build and opened it. Running the previous
+          # setup over a newer install is not a downgrade that setup performs - it exits 0 and
+          # leaves the newer folder where it was, so the version read back is this build's and the
+          # proof would be about a machine nobody has. The folder is emptied with its own
+          # uninstaller first, and the previous release is installed into what that leaves behind:
+          # that is the state a person's machine is in before an update, not a downgrade of it.
+          $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
+          Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir, 'OrdinalIgnoreCase') } | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+          $unins = Join-Path $dir 'unins000.exe'
+          if (Test-Path $unins) {
+            $u = Start-Process -FilePath $unins -PassThru -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')
+            if (-not $u.WaitForExit(300000)) { throw 'uninstalling this build did not finish, so the machine cannot be made the previous version' }
+            Write-Host "download-only proof: this build was uninstalled (exit $($u.ExitCode)), and the machine is being made $prevVersion"
+          } else {
+            Write-Host 'download-only proof: no uninstaller was found, so this folder is already empty'
+          }
+          $deadline = (Get-Date).AddSeconds(180)
+          while ((Test-Path (Join-Path $dir 'shell\continuum-ui.exe')) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
+          if (Test-Path (Join-Path $dir 'shell\continuum-ui.exe')) { throw 'the uninstaller left the shell behind, so this is not an empty folder' }
+          $p = Start-Process -FilePath $prevSetup -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=$log","/DIR=$dir") -PassThru
           if (-not $p.WaitForExit(600000)) { throw 'installing the previous release did not finish' }
           if ($p.ExitCode -ne 0) { throw "installing the previous release exited $($p.ExitCode); see $log" }
           $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
@@ -4521,7 +4542,28 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "downloading the previous installer failed" }
 
           $log = Join-Path $env:RUNNER_TEMP 'install-previous.log'
-          $p = Start-Process -FilePath $prevSetup -PassThru -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=$log")
+          # The proof needs a machine that has only ever had $prevVersion, and until this line it
+          # is not one: the steps above installed THIS build and opened it. Running the previous
+          # setup over a newer install is not a downgrade that setup performs - it exits 0 and
+          # leaves the newer folder where it was, so the version read back is this build's and the
+          # proof would be about a machine nobody has. The folder is emptied with its own
+          # uninstaller first, and the previous release is installed into what that leaves behind:
+          # that is the state a person's machine is in before an update, not a downgrade of it.
+          $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
+          Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir, 'OrdinalIgnoreCase') } | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+          $unins = Join-Path $dir 'unins000.exe'
+          if (Test-Path $unins) {
+            $u = Start-Process -FilePath $unins -PassThru -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')
+            if (-not $u.WaitForExit(300000)) { throw 'uninstalling this build did not finish, so the machine cannot be made the previous version' }
+            Write-Host "update-path proof: this build was uninstalled (exit $($u.ExitCode)), and the machine is being made $prevVersion"
+          } else {
+            Write-Host 'update-path proof: no uninstaller was found, so this folder is already empty'
+          }
+          $deadline = (Get-Date).AddSeconds(180)
+          while ((Test-Path (Join-Path $dir 'shell\continuum-ui.exe')) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
+          if (Test-Path (Join-Path $dir 'shell\continuum-ui.exe')) { throw 'the uninstaller left the shell behind, so this is not an empty folder' }
+          $p = Start-Process -FilePath $prevSetup -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=$log","/DIR=$dir") -PassThru
           if (-not $p.WaitForExit(600000)) { throw 'installing the previous release did not finish' }
           if ($p.ExitCode -ne 0) { throw "installing the previous release exited $($p.ExitCode); see $log" }
           $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
@@ -5581,7 +5623,28 @@ jobs:
           curl.exe -sSL -o $prevSetup $asset.browser_download_url
           if ($LASTEXITCODE -ne 0) { throw "downloading the previous installer failed" }
           $log = Join-Path $env:RUNNER_TEMP 'stock-install.log'
-          $p = Start-Process -FilePath $prevSetup -PassThru -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=$log")
+          # The proof needs a machine that has only ever had $prevVersion, and until this line it
+          # is not one: the steps above installed THIS build and opened it. Running the previous
+          # setup over a newer install is not a downgrade that setup performs - it exits 0 and
+          # leaves the newer folder where it was, so the version read back is this build's and the
+          # proof would be about a machine nobody has. The folder is emptied with its own
+          # uninstaller first, and the previous release is installed into what that leaves behind:
+          # that is the state a person's machine is in before an update, not a downgrade of it.
+          $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
+          Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir, 'OrdinalIgnoreCase') } | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+          $unins = Join-Path $dir 'unins000.exe'
+          if (Test-Path $unins) {
+            $u = Start-Process -FilePath $unins -PassThru -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')
+            if (-not $u.WaitForExit(300000)) { throw 'uninstalling this build did not finish, so the machine cannot be made the previous version' }
+            Write-Host "stock upgrade: this build was uninstalled (exit $($u.ExitCode)), and the machine is being made $prevVersion"
+          } else {
+            Write-Host 'stock upgrade: no uninstaller was found, so this folder is already empty'
+          }
+          $deadline = (Get-Date).AddSeconds(180)
+          while ((Test-Path (Join-Path $dir 'shell\continuum-ui.exe')) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
+          if (Test-Path (Join-Path $dir 'shell\continuum-ui.exe')) { throw 'the uninstaller left the shell behind, so this is not an empty folder' }
+          $p = Start-Process -FilePath $prevSetup -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=$log","/DIR=$dir") -PassThru
           if (-not $p.WaitForExit(600000)) { throw 'installing the stock previous release did not finish' }
           if ($p.ExitCode -ne 0) { throw "installing the stock previous release exited $($p.ExitCode); see $log" }
           $dir = Join-Path $env:LOCALAPPDATA 'Continuum'
