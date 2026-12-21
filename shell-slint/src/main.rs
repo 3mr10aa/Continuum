@@ -4739,8 +4739,10 @@ slint::slint! {
                     background: root.light ? ink-muted : root.dim;
                 }
             }
-            // The model pill: what answers, in the same row.
-            Rectangle {
+            // The model pill: what answers, in the same row. Behind the menu button again: the
+            // four were kept on screen only because a press could not reach them, and a press
+            // reaches them now - so the row he asked for is the row that ships.
+            if root.head-menu : Rectangle {
                 x: 58px; y: 15px; width: 124px; height: 28px;
                 border-radius: 14px;
                 background: head-area.has-hover && head-area.mouse-x >= 58px && head-area.mouse-x < 184px ? fill-hover : control;
@@ -4758,8 +4760,8 @@ slint::slint! {
                     commands: "M1 1 L6 6 L11 1";
                 }
             }
-            // The four, in his order, on the same line.
-            Rectangle {
+            // The four, in his order, on the same line, and only while the menu is open.
+            if root.head-menu : Rectangle {
                 x: 190px; y: 15px; width: 62px; height: 28px;
                 background: head-area.has-hover && head-area.mouse-x >= 190px && head-area.mouse-x < 254px ? fill-hover : transparent;
                 border-radius: 7px;
@@ -4767,7 +4769,7 @@ slint::slint! {
                        text: root.lang == "en" ? "Controls" : "التحكم"; color: dim; font-size: 11.5px;
                        horizontal-alignment: center; }
             }
-            Rectangle {
+            if root.head-menu : Rectangle {
                 x: 258px; y: 15px; width: 58px; height: 28px;
                 background: head-area.has-hover && head-area.mouse-x >= 254px && head-area.mouse-x < 320px ? fill-hover : transparent;
                 border-radius: 7px;
@@ -4775,7 +4777,7 @@ slint::slint! {
                        text: root.lang == "en" ? "Engine" : "المحرك"; color: dim; font-size: 11.5px;
                        horizontal-alignment: center; }
             }
-            Rectangle {
+            if root.head-menu : Rectangle {
                 x: 322px; y: 15px; width: 48px; height: 28px;
                 background: head-area.has-hover && head-area.mouse-x >= 320px && head-area.mouse-x < 372px ? fill-hover : transparent;
                 border-radius: 7px;
@@ -4783,7 +4785,7 @@ slint::slint! {
                        text: root.lang == "en" ? "File" : "الملف"; color: dim; font-size: 11.5px;
                        horizontal-alignment: center; }
             }
-            Rectangle {
+            if root.head-menu : Rectangle {
                 x: 376px; y: 15px; width: 76px; height: 28px;
                 background: head-area.has-hover && head-area.mouse-x >= 372px && head-area.mouse-x < 456px ? fill-hover : transparent;
                 border-radius: 7px;
@@ -4799,18 +4801,18 @@ slint::slint! {
                     if head-area.mouse-x < 52px {
                         root.head_pressed();
                         root.head-menu = !root.head-menu;
-                    } else if head-area.mouse-x < 186px {
+                    } else if root.head-menu && head-area.mouse-x < 186px {
                         // The menu itself is opened from Rust, which is also where the line
                         // that says it opened is printed: one place decides, one place says so.
                         root.chat-log-open = false;
                         root.head_picked();
-                    } else if head-area.mouse-x < 254px {
+                    } else if root.head-menu && head-area.mouse-x < 254px {
                         root.head_item(0);
-                    } else if head-area.mouse-x < 320px {
+                    } else if root.head-menu && head-area.mouse-x < 320px {
                         root.head_item(1);
-                    } else if head-area.mouse-x < 372px {
+                    } else if root.head-menu && head-area.mouse-x < 372px {
                         root.head_item(2);
-                    } else if head-area.mouse-x < 456px {
+                    } else if root.head-menu && head-area.mouse-x < 456px {
                         root.head_item(3);
                     }
                 }
