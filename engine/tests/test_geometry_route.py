@@ -170,7 +170,9 @@ class ReadTests(unittest.TestCase):
         self.assertEqual(out["route"], "libre")
         self.assertEqual(out["path"], str(dwg))
         self.assertEqual(out["name"], "ground floor")
-        self.assertGreaterEqual(out["counts"]["walls"], 1)
+        # One wall, measured on this fixture: two parallel lines on a wall layer are a wall,
+        # and a floor of "at least one" would pass a reader that returned a different number.
+        self.assertEqual(out["counts"]["walls"], 1)
         # The converter was given the drawing he opened, and wrote somewhere of the route's
         # choosing rather than beside it.
         self.assertEqual(len(calls), 1)
@@ -318,7 +320,9 @@ class RouteTests(unittest.TestCase):
             status, body = self.get("/v1/geometry?path=" + esc)
         self.assertEqual(status, 200, body)
         self.assertEqual(body["name"], "ground floor plan")
-        self.assertGreater(body["counts"]["walls"], 0)
+        # The same file as the first test in this class, so the same five walls: a number, not
+        # a floor. The floor passed while the app path returned a count nobody had measured.
+        self.assertEqual(body["counts"]["walls"], 5)
 
     def test_the_route_answers_with_the_model(self):
         status, body = self.get("/v1/geometry?path=" + str(SAMPLE).replace("/", "%2F"))

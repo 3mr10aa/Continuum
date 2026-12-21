@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-21T21:44Z",
+ "generated_at": "2026-12-21T22:05Z",
  "root": "continuum",
  "excludes": [
   "SHA256SUMS.json",
@@ -11,7 +11,7 @@
   "native/revit-appbundle/Contents/*.dll"
  ],
  "file_count": 1300,
- "total_bytes": 25755812,
+ "total_bytes": 25757455,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -636,8 +636,8 @@
   },
   {
    "path": "engine/continuum_mcp/core_geometry.py",
-   "bytes": 19252,
-   "sha256": "ab84d51bb6a3c530dcbe39ff4af6f76037003cb012a5a2a6dbf71cb8f3aa927f"
+   "bytes": 19776,
+   "sha256": "22c20927dc9bf39ff03d9836d983eac76a477c52afd0bfafc434ddae24d57756"
   },
   {
    "path": "engine/continuum_mcp/data/arabised-map.tsv",
@@ -2086,8 +2086,8 @@
   },
   {
    "path": "engine/tests/test_geometry_route.py",
-   "bytes": 15854,
-   "sha256": "7dc136688575c0cb391be45be5684ea9b1e049dd49f0e18c5f78202da5d1b865"
+   "bytes": 16566,
+   "sha256": "7bb7ab3fd0a73e18277857d070626efc84a8b683d8093aefcd4b5867d4019984"
   },
   {
    "path": "engine/tests/test_glossary_guard.py",
@@ -6271,8 +6271,8 @@
   },
   {
    "path": "shell-slint/src/main.rs",
-   "bytes": 899431,
-   "sha256": "a3acc807a981f37fa7f7aa3157d10ed6c8e6d78a01c392de585ed50b9478e5c1"
+   "bytes": 899838,
+   "sha256": "12a5447c877b3f0c65d056812972fb74c04e99585558d39655abfc93e15ca7c4"
   },
   {
    "path": "shell-slint/src/md.rs",
