@@ -54,15 +54,26 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $tag = $env:PORTABLE_TAG
           if (-not $tag) {
-            # The newest release, prereleases included: the one that was published last is the
-            # one worth measuring, and a prerelease is not in `releases/latest`.
-            $tag = gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=1" --jq '.[0].tag_name'
-            if ($LASTEXITCODE -ne 0 -or -not $tag) { throw "no release tag was given and the newest release could not be read" }
-            Write-Host "tag: none was given, so this run takes the newest release, $tag"
+            # The newest release that CARRIES an app setup - not simply the newest release. The
+            # newest one is voice-bundle-0.4.2, which is a voice bundle: run 50876183351 took it,
+            # downloaded nine bytes as "Continuum-Setup-oice-bundle-0.4.2.exe" and fell over
+            # parsing that as a feed. Prereleases count, because a release published as one is
+            # not in `releases/latest` and is exactly the one worth measuring.
+            $tag = gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=30" --jq '[.[] | select([.assets[].name] | any(startswith("Continuum-Setup-")))] | .[0].tag_name'
+            if ($LASTEXITCODE -ne 0 -or -not $tag) { throw "no release tag was given and no release carrying an app setup could be read" }
+            Write-Host "tag: none was given, so this run takes the newest release that carries an app setup, $tag"
             "PORTABLE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           }
           $asset = $env:PORTABLE_ASSET
-          if (-not $asset) { $asset = "Continuum-Setup-$($tag.TrimStart('v')).exe" }
+          if (-not $asset) {
+            # The asset's own name, read from the release rather than built from the tag: a tag
+            # is not always "v<version>", and a name assembled from one asked for a file that
+            # does not exist.
+            $asset = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag" --jq '[.assets[].name | select(startswith("Continuum-Setup-"))] | .[0]'
+            if ($LASTEXITCODE -ne 0 -or -not $asset) { throw "release $tag carries no Continuum-Setup-*.exe to measure" }
+            Write-Host "asset: none was given, so this run takes $asset"
+            "PORTABLE_ASSET=$asset" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
           $base = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag"
           $work = Join-Path $env:RUNNER_TEMP 'portable'
           New-Item -ItemType Directory -Force -Path $work | Out-Null

@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-21T19:04Z",
+ "generated_at": "2026-12-21T19:05Z",
  "root": "continuum",
  "excludes": [
   "SHA256SUMS.json",
@@ -11,7 +11,7 @@
   "native/revit-appbundle/Contents/*.dll"
  ],
  "file_count": 1294,
- "total_bytes": 25652650,
+ "total_bytes": 25653662,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -276,8 +276,8 @@
   },
   {
    "path": ".github/workflows/portable-zip.yml",
-   "bytes": 12199,
-   "sha256": "b7ed39fc2f9430eb9fe40223846d04bf1b2f49bac5e9451bf15caa7d20997f25"
+   "bytes": 13211,
+   "sha256": "38451106e8090e36379e1ed9f2085b4a0915cdc458807d9cbd9546d14858d4a6"
   },
   {
    "path": ".github/workflows/probe-callable.yml",
