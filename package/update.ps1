@@ -101,12 +101,18 @@ if ($Apply -and -not $env:CONTINUUM_UPDATER_COPY) {
     # The child says what it did in a file as well as in its exit code: the code has been seen
     # arriving as -1 for a run that applied the update, and the app reads this code to decide
     # whether to tell the person it failed. A file survives that; a hand-back does not.
+    # Both numbers are said out loud, every time: which of the two was lost is the whole
+    # question, and a run that says neither leaves the next reader guessing.
     if (Test-Path -LiteralPath $resultFile) {
       try {
         $reported = [int]((Get-Content -LiteralPath $resultFile -Raw).Trim())
-        if ($reported -ne $innerCode) { Write-Host "update: the run said $reported and the process returned $innerCode, so $reported is used" }
+        Write-Host "update: the run returned $innerCode and its result file says $reported"
         $innerCode = $reported
-      } catch { }
+      } catch {
+        Write-Host "update: the run returned $innerCode and its result file could not be read: $($_.Exception.Message)"
+      }
+    } else {
+      Write-Host "update: the run returned $innerCode and wrote no result file, so that number is the one the app gets"
     }
   } catch {
     Write-Host "update: error $($_.Exception.Message)"
@@ -807,7 +813,12 @@ try {
   # child's exit code back to the caller, and on this machine that hand-back has been seen
   # arriving as -1 for a run that applied everything; a file cannot be lost that way.
   if ($env:CONTINUUM_UPDATER_RESULT) {
-    try { Set-Content -LiteralPath $env:CONTINUUM_UPDATER_RESULT -Value '10' -Encoding ascii } catch { }
+    try {
+      Set-Content -LiteralPath $env:CONTINUUM_UPDATER_RESULT -Value '10' -Encoding ascii
+      Write-Host "update: the result file is written, exiting 10"
+    } catch {
+      Write-Host "update: the result file could not be written ($($_.Exception.Message)), exiting 10 anyway"
+    }
   }
   exit 10
 }

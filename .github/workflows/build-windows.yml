@@ -320,6 +320,32 @@ jobs:
           & (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoProfile -ExecutionPolicy Bypass -File $probePath
           if ($LASTEXITCODE -ne 0) { throw "a shipped script does not parse under Windows PowerShell 5.1, which is what a person's machine has" }
 
+      - name: A child's exit code survives the hand-back to its caller
+        # update.ps1 re-runs itself from a copy in TEMP when it is going to apply, because the
+        # setup cannot replace a script that is still open, and the copy's exit code is handed
+        # back to whoever called the first run. A run that applied everything and still reached
+        # the app as -1 says that hand-back can lose the number, and the app reads that number to
+        # decide whether to tell the person the update failed. This is the same chain with
+        # nothing else in it: pwsh -> Windows PowerShell -> Windows PowerShell -> exit 10.
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $winps = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          $child = Join-Path $env:RUNNER_TEMP 'handback-child.ps1'
+          $outer = Join-Path $env:RUNNER_TEMP 'handback-outer.ps1'
+          [System.IO.File]::WriteAllText($child, "Write-Host 'child: done'; exit 10`n", [System.Text.UTF8Encoding]::new($false))
+          $outerBody = @"
+          & '$winps' -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '$child'
+          `$c = `$LASTEXITCODE
+          Write-Host "outer: the child returned `$c"
+          exit `$c
+          "@
+          [System.IO.File]::WriteAllText($outer, $outerBody, [System.Text.UTF8Encoding]::new($false))
+          & $winps -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $outer
+          $code = $LASTEXITCODE
+          Write-Host "hand-back: a child that exits 10 reached the caller as $code"
+          if ($code -ne 10) { throw "a child that exits 10 came back as $code, so the updater's own result is lost on the way to the app" }
+          "hand-back: a child that exits 10 reaches the caller as 10 through two Windows PowerShell runs" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
       - name: Every step of the build's own script parses
         # The scripts inside the workflow were the one place nothing parsed: a stray quote in a
         # step is not a failing step, it is a step whose code never ran, and the run says so
