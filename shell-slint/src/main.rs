@@ -7391,6 +7391,9 @@ fn core_tint(tint: i32) -> slint::Color {
 /// The cost of the last frame, in nanoseconds, and the drag's running totals. They are
 /// statics because they are a measurement of the page, not part of the model.
 static LAST_FRAME_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// How many models one arena round asks. Amr's choice on the page: two to eight, four until he
+/// says otherwise, and the model after them judges them.
+static ARENA_PICK: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(4);
 static DRAG_FRAMES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DRAG_NANOS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -9848,12 +9851,12 @@ fn main() -> Result<(), slint::PlatformError> {
             });
         }
         // The round's size, chosen on the page: the number on the pill is the number he picked,
-        // two to eight. The round itself is wired to this next; until it is, the pill says what
-        // he chose and the run still asks the set the engine lists.
+        // two to eight, and it is the number the next round asks.
         {
             let ui_weak = ui.as_weak();
             ui.on_arena_pick_set(move |n: i32| {
                 let n = n.clamp(2, 8);
+                ARENA_PICK.store(n, std::sync::atomic::Ordering::Relaxed);
                 if let Some(ui) = ui_weak.upgrade() {
                     ui.set_arena_pick(n);
                     ui.set_arena_count_text(digits(&format!("{n}")).into());
@@ -13130,10 +13133,17 @@ fn contestants(limit: usize) -> Vec<serde_json::Value> {
 /// The models this round asks, in the order it asks them: the four in front, and the
 /// whole set. The order turns by one each round, so the same model is not always the
 /// first card the judge reads.
-fn round_models(round: usize) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
-    let all = turn_order(contestants(8), round);
-    let visible = all.iter().take(4).cloned().collect();
-    (visible, all)
+fn round_models(round: usize, n: usize) -> (Vec<serde_json::Value>, Vec<serde_json::Value>,
+                                            Option<serde_json::Value>) {
+    let all = turn_order(contestants(9), round);
+    // The round is what he chose, and the model after them judges them. With fewer models on
+    // the engine than the round plus a judge, the round shrinks to what exists and no judge is
+    // named: the engine then judges with a model of its own choosing, and the page says so.
+    let room = all.len().saturating_sub(1).max(2);
+    let n = n.clamp(2, 8).min(room).min(all.len().max(2));
+    let contestants_in_round: Vec<serde_json::Value> = all.iter().take(n).cloned().collect();
+    let judge = all.get(n).cloned();
+    (contestants_in_round.clone(), contestants_in_round, judge)
 }
 
 /// The order this round asks in: the list turned by one each round, so the model that was
@@ -13178,7 +13188,9 @@ fn start_round(ui_weak: slint::Weak<AppWindow>, run_id: std::sync::Arc<std::sync
                question: String) {
     let round_for_work = round.clone();
     off(ui_weak, move || {
-        let (visible, everything) = round_models(round_for_work.load(std::sync::atomic::Ordering::Relaxed));
+        let n = ARENA_PICK.load(std::sync::atomic::Ordering::Relaxed).clamp(2, 8) as usize;
+        let (visible, everything, judge) = round_models(
+            round_for_work.load(std::sync::atomic::Ordering::Relaxed), n);
         let total = everything.len();
         let ask = visible.clone();
         if need.load(std::sync::atomic::Ordering::Relaxed) {
@@ -13204,7 +13216,7 @@ fn start_round(ui_weak: slint::Weak<AppWindow>, run_id: std::sync::Arc<std::sync
                                           failed: Vec::new() }, true, total),
             }
         }
-        match ask_arena(&question, ask) {
+        match ask_arena(&question, ask, judge) {
             Ok(round) => (round, false, total),
             Err(e) => (Round { code: 0, run: None, why: e, code_name: String::new(), failed: Vec::new() }, false, total),
         }
@@ -13381,7 +13393,8 @@ fn reason_in_words(error: &str, status: Option<i64>) -> String {
     }
 }
 
-fn ask_arena(question: &str, models: Vec<serde_json::Value>) -> Result<Round, String> {
+fn ask_arena(question: &str, models: Vec<serde_json::Value>,
+             judge: Option<serde_json::Value>) -> Result<Round, String> {
     if models.is_empty() {
         return Ok(Round {
             code: 0, run: None, code_name: "no_models".into(),
@@ -13390,7 +13403,15 @@ fn ask_arena(question: &str, models: Vec<serde_json::Value>) -> Result<Round, St
             failed: Vec::new(),
         });
     }
-    let body = serde_json::json!({ "request": question, "models": models, "arena": true });
+    // The judge is named, not left to the engine: it is the model after the round, and the
+    // engine keeps it out of the contest so it is not judging its own answer.
+    let judge_name = judge.as_ref()
+        .and_then(|j| j.get("model").and_then(|x| x.as_str()).map(|m| m.to_string()))
+        .unwrap_or_default();
+    let mut body = serde_json::json!({ "request": question, "models": models, "arena": true });
+    if !judge_name.is_empty() {
+        body["judge"] = serde_json::Value::String(judge_name);
+    }
     let (code, v) = http("POST", "/v1/runs", Some(&body))?;
     let why = v.as_ref()
         .and_then(|x| x.get("error"))
