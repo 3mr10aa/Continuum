@@ -7815,10 +7815,37 @@ fn fit_plan_to_plan(c: &mut core::Core) {
     }
     let w = (x1 - x0).max(1.0);
     let h = (y1 - y0).max(1.0);
-    c.plan_center = [(x0 + x1) / 2.0, (y0 + y1) / 2.0];
+    let cluster_center = [(x0 + x1) / 2.0, (y0 + y1) / 2.0];
     // 1.12: a little air on every side, so a wall that is the whole drawing does not touch the
     // page's own border and read as clipped.
-    c.plan_span = w.max(h) * 1.12;
+    let cluster_span = w.max(h) * 1.12;
+    // The centre has to be the centre of the box the scale comes from.
+    //
+    // The 2D scale is taken from `plan_extents` (`raster.rs`, `View2::new`), and `plan_extents`
+    // is the scene's box. A centre read from the biggest cluster of element shapes therefore
+    // draws one box at another box's scale: measured on 26-3, the building is a 93 m square
+    // centred on (0,0) and the biggest cluster is 38 m in its corner at (-29.4, 29.4) m, so the
+    // page put the drawing 29 m right and 29 m down and the bottom of the building fell outside
+    // the canvas - a whole building, half off the page, on a fit that had the room for it.
+    //
+    // The cluster is still measured, and still what the excluded-shapes line names. It is not
+    // what the page is centred on: the page is centred on the box it is scaled to.
+    let (center, span, extents) = match c.scene.as_ref() {
+        Some(sc) => (
+            [(sc.bbox_min[0] + sc.bbox_max[0]) / 2.0, (sc.bbox_min[1] + sc.bbox_max[1]) / 2.0],
+            (sc.bbox_max[0] - sc.bbox_min[0]).max(sc.bbox_max[1] - sc.bbox_min[1]).max(1.0) * 1.12,
+            [
+                (sc.bbox_max[0] - sc.bbox_min[0]).max(1.0),
+                (sc.bbox_max[1] - sc.bbox_min[1]).max(1.0),
+            ],
+        ),
+        // No scene to take a box from: the cluster is the only box there is, and its span is
+        // what the scale falls back to when the extents are empty.
+        None => (cluster_center, cluster_span, c.plan_extents),
+    };
+    c.plan_center = center;
+    c.plan_span = span;
+    c.plan_extents = extents;
 
     // The buildings, as their own boxes: the walls grouped by where they sit. A site plan
     // holds several separate structures, so one box over every wall is a box over a plot, not
@@ -16090,6 +16117,59 @@ mod core_zoom_tests {
         assert_eq!(dim_number(Some(7700.000000000019), "700x11=7700"), "700x11=7700");
         assert_eq!(dim_number(Some(1234.5), "<> mm"), "1234.5 mm");
         println!("DIMNUM 5000/1234.5/350/700x11=7700");
+    }
+
+    // The page is centred on the box its scale is taken from.
+    //
+    // The 2D scale comes from `plan_extents`, which is the scene's box, while the centre used to
+    // come from the biggest cluster of element shapes. On 26-3 those are two different places -
+    // a 93 m building on (0,0) and a 38 m cluster in its corner at (-29.4, 29.4) m - and the
+    // drawing was put 29 m right and 29 m down until its bottom fell outside the canvas.
+    #[test]
+    fn the_page_is_centred_on_the_box_its_scale_comes_from() {
+        let mut c = crate::core::Core::default();
+        c.load_demo().expect("the demo model loads");
+        assert!(c.scene.is_some(), "the demo model carries a scene");
+        let square = |x0: f32, y0: f32, x1: f32, y1: f32| {
+            vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+        };
+        // The building's own wall, and two columns that cluster together in its corner: the
+        // cluster holds more shapes than the wall does, so it is the cluster that used to win.
+        c.plan = vec![
+            crate::core::geom::PlanShape {
+                kind: crate::core::geom::PlanKind::Wall,
+                points: square(-46520.0, -46520.0, 46520.0, 46520.0),
+                id: "W1".into(),
+                label: String::new(),
+                step: 0.0,
+            },
+            crate::core::geom::PlanShape {
+                kind: crate::core::geom::PlanKind::Column,
+                points: square(-40000.0, -40000.0, -39500.0, -39500.0),
+                id: "C1".into(),
+                label: String::new(),
+                step: 0.0,
+            },
+            crate::core::geom::PlanShape {
+                kind: crate::core::geom::PlanKind::Column,
+                points: square(-39000.0, -40000.0, -38500.0, -39500.0),
+                id: "C2".into(),
+                label: String::new(),
+                step: 0.0,
+            },
+        ];
+        if let Some(sc) = c.scene.as_mut() {
+            sc.bbox_min = [-46520.0, -46520.0, 0.0];
+            sc.bbox_max = [46520.0, 46520.0, 3000.0];
+        }
+        super::fit_plan_to_plan(&mut c);
+        println!("PAGECENTRE {:?} extents {:?}", c.plan_center, c.plan_extents);
+        assert!(
+            c.plan_center[0].abs() < 1.0 && c.plan_center[1].abs() < 1.0,
+            "the page must be centred on the box it is scaled to, not on the corner cluster: {:?}",
+            c.plan_center
+        );
+        assert_eq!(c.plan_extents, [93040.0, 93040.0]);
     }
 
     #[test]
