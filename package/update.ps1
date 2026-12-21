@@ -32,6 +32,12 @@ param(
   [switch]$Download,
   [switch]$Apply,
   [switch]$VerifyOnly,
+  # Check the folder the app is in against the manifest it shipped with, and say so with the exit
+  # code: 0 every file is there and matches, 3 something does not (and the answer names it),
+  # 4 there is no manifest to check against. This is the check the apply path runs after a setup;
+  # reachable on its own so a test can prove it can say no. A check that has only ever been seen
+  # saying yes is not a check.
+  [switch]$CheckFolder,
   [string]$Manifest = '',
   [string]$Signature = '',
   [string]$ManifestFile = '',
@@ -84,19 +90,57 @@ if ($Apply -and -not $env:CONTINUUM_UPDATER_COPY) {
     }
   }
   $innerCode = 2
+  $reported = $null
+  $resultFile = Join-Path $env:TEMP ("continuum-update-{0}.result" -f ([guid]::NewGuid().ToString('N')))
+  # A record of this run that survives the process, in the app's own data folder. The number this
+  # run hands back has been lost on a machine that applied everything, and a line that is only
+  # printed is lost with it: if the file stops at "started", this run never reached its own end,
+  # and if it stops after "the run returned", the loss is further down.
+  $handback = Join-Path (Join-Path $AppDir 'data') 'update-handback.txt'
+  $note = { param($t) try { Add-Content -LiteralPath $handback -Value ("{0}  {1}" -f (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'), $t) -Encoding utf8 } catch { } }
+  try { New-Item -ItemType Directory -Force -Path (Split-Path -Parent $handback) | Out-Null } catch { }
+  & $note ("started: pid {0} for {1}" -f $PID, $tmpSelf)
   try {
     Copy-Item $PSCommandPath $tmpSelf -Force
     $env:CONTINUUM_UPDATER_COPY = '1'
+    $env:CONTINUUM_UPDATER_RESULT = $resultFile
     $inner = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
     & $inner -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $tmpSelf @argv
     $innerCode = $LASTEXITCODE
+    # The child says what it did in a file as well as in its exit code: the code has been seen
+    # arriving as -1 for a run that applied the update, and a file survives that where a
+    # hand-back does not. This code is not what the person is told: the app decides from
+    # update-state.json, which the child writes with ready cleared and applied set, so a lost
+    # code is a wrong number in a log rather than a wrong sentence on screen. The proof reads it
+    # because it is the updater's own answer about its own run, and an answer that is sometimes
+    # -1 is not an answer.
+    # Both numbers are said out loud, every time: which of the two was lost is the whole
+    # question, and a run that says neither leaves the next reader guessing.
+    & $note ("the run returned {0}" -f $innerCode)
+    if (Test-Path -LiteralPath $resultFile) {
+      try {
+        $reported = [int]((Get-Content -LiteralPath $resultFile -Raw).Trim())
+        Write-Host "update: the run returned $innerCode and its result file says $reported"
+        & $note ("the result file says {0}" -f $reported)
+        $innerCode = $reported
+      } catch {
+        Write-Host "update: the run returned $innerCode and its result file could not be read: $($_.Exception.Message)"
+        & $note ("the result file could not be read: {0}" -f $_.Exception.Message)
+      }
+    } else {
+      Write-Host "update: the run returned $innerCode and wrote no result file, so that number is the one the app gets"
+      & $note 'the result file was not written'
+    }
   } catch {
     Write-Host "update: error $($_.Exception.Message)"
     Write-Utf8 'التحديث ما اتمش، والنسخة اللي عندك شغالة زي ما هي.'
   } finally {
     Remove-Item Env:CONTINUUM_UPDATER_COPY -ErrorAction SilentlyContinue
+    Remove-Item Env:CONTINUUM_UPDATER_RESULT -ErrorAction SilentlyContinue
     Remove-Item $tmpSelf -Force -ErrorAction SilentlyContinue
+    Remove-Item $resultFile -Force -ErrorAction SilentlyContinue
   }
+  & $note ("exiting {0}" -f $innerCode)
   exit $innerCode
 }
 
@@ -134,15 +178,33 @@ function Get-RunningApp([string]$dir) {
   # {app}\updates holds the downloaded installers, and a setup running from there is the one
   # that will do the work - not a copy of the app to close.
   $updates = Join-Path $dir 'updates'
+  $updaterScript = Join-Path $dir 'update.ps1'
+  # Selection is by WMI and not by the process's own Path. This runs from a 32-bit host on a
+  # 64-bit machine, and Process.Path throws for a process of the other bitness - the catch below
+  # turned that into "nothing of the app is running" while the whole app was running, which is
+  # how an install could land on top of a live app. Win32_Process answers for both bitnesses.
+  $ids = @()
+  foreach ($proc in @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)) {
+    if ($null -eq $proc) { continue }
+    if ($proc.ProcessId -eq $PID) { continue }
+    $exe = [string]$proc.ExecutablePath
+    $cmd = [string]$proc.CommandLine
+    # A running copy of this script is the update, not the app. Ending it would make the app
+    # report a failure for an update that applied, and the copy that is waiting for the setup
+    # has "{app}\update.ps1" on its command line whether it sits in {app} or in TEMP.
+    if ($cmd -and $cmd.IndexOf($updaterScript, [StringComparison]::OrdinalIgnoreCase) -ge 0) { continue }
+    # A setup running out of {app}\updates, or one that names it, is the work and not the app.
+    if ($exe -and $exe.StartsWith($updates, 'OrdinalIgnoreCase')) { continue }
+    if ($cmd -and $cmd.IndexOf($updates, [StringComparison]::OrdinalIgnoreCase) -ge 0) { continue }
+    $byExe = $exe -and $exe.StartsWith($root, 'OrdinalIgnoreCase')
+    $byCmd = $cmd -and $cmd.IndexOf($root, [StringComparison]::OrdinalIgnoreCase) -ge 0
+    if (-not ($byExe -or $byCmd)) { continue }
+    $ids += [int]$proc.ProcessId
+  }
   $found = @()
-  foreach ($proc in @(Get-Process -ErrorAction SilentlyContinue)) {
-    if ($proc.Id -eq $PID) { continue }
-    $path = $null
-    try { $path = $proc.Path } catch { $path = $null }
-    if (-not $path) { continue }
-    if (-not $path.StartsWith($root, 'OrdinalIgnoreCase')) { continue }
-    if ($path.StartsWith($updates, 'OrdinalIgnoreCase')) { continue }
-    $found += $proc
+  foreach ($id in $ids) {
+    $live = Get-Process -Id $id -ErrorAction SilentlyContinue
+    if ($live) { $found += $live }
   }
   return $found
 }
@@ -167,7 +229,10 @@ function Close-RunningApp([string]$dir) {
   while ((Get-Date) -lt $deadline -and @(Get-RunningApp $dir).Count -gt 0) { Start-Sleep -Milliseconds 500 }
   $left = @(Get-RunningApp $dir)
   if ($left.Count -gt 0) {
-    throw ("the old version is still running ({0}), so its files cannot be replaced" -f (($left | ForEach-Object { "$($_.ProcessName) ($($_.Id))" }) -join ', '))
+    # Nothing is installed over a running app. This is a failure the person is told about, not a
+    # setup run into a folder that is in use: the files would be half replaced and the app would
+    # keep running the old ones.
+    throw ("the old version is still running ({0}), so nothing is installed over it" -f (($left | ForEach-Object { "$($_.ProcessName) ($($_.Id))" }) -join ', '))
   }
   Write-Note 'update: the old version is closed, so the setup can replace its files'
   return $running
@@ -425,9 +490,11 @@ function Write-State($fields) {
     Write-Note "update: could not write the state file: $($_.Exception.Message)"
   }
 }
-# A check on a timer is throttled; a person pressing a button is not. -Download and -Apply
-# are only ever reached because someone asked, so they always look.
-if (-not $Force -and -not $Download -and -not $Apply) {
+# A check on a timer is throttled; a person pressing a button is not. -Download, -Apply and
+# -CheckFolder are only ever reached because someone asked, so they always look. -CheckFolder
+# was missing from this list, so it answered "checked 0 minutes ago" and exited 0 without ever
+# looking at the folder: a check that reported success about something it had not done.
+if (-not $Force -and -not $Download -and -not $Apply -and -not $CheckFolder) {
   if (Test-Path $stateFile) {
     try {
       $state = Get-Content $stateFile -Raw | ConvertFrom-Json
@@ -472,6 +539,66 @@ function Reopen-InstalledVersion {
   } catch {
     Write-Note "update: could not reopen the app: $($_.Exception.Message)"
   }
+}
+
+function Test-InstallManifest([string]$Root) {
+  $manifest = Join-Path $Root 'payload-manifest.txt'
+  $out = [pscustomobject]@{ Ok = $false; Bad = 0; Missing = 0; Names = @(); Why = '' }
+  if (-not (Test-Path -LiteralPath $manifest)) { $out.Why = 'the folder carries no payload-manifest.txt'; return $out }
+  $bad = 0
+  $missing = 0
+  $names = @()
+  foreach ($line in @(Get-Content -LiteralPath $manifest -ErrorAction SilentlyContinue)) {
+    if ($line.Length -lt 67) { continue }
+    $want = $line.Substring(0, 64).ToLower()
+    $rel = $line.Substring(66)
+    # Python writes the .pyc files under __pycache__ itself, from the .py beside them, and it
+    # rewrites them when the timestamps in their header stop matching the source. A manifest
+    # written by a build that still listed them would therefore refuse a whole install the
+    # moment the app had run once - which is what run 50779665270 saw, four files "(differs)".
+    # Derived bytecode is not something the setup installed, so it is not something to hold
+    # the folder to.
+    if ($rel -match '(^|\\)__pycache__(\\|$)' -or $rel -like '*.pyc') { continue }
+    $full = Join-Path $Root $rel
+    # -LiteralPath, not -Path: a payload file really is named '[Content_Types].xml' (python-docx
+    # ships one), and PowerShell reads the brackets in a plain -Path as a wildcard, finds nothing,
+    # and calls a file that is there missing. That is what failed the 0.5.9 update: the setup
+    # installed every file correctly and this check refused to believe one of them.
+    if (-not (Test-Path -LiteralPath $full)) {
+      $missing = $missing + 1
+      $bad = $bad + 1
+      if ($names.Count -lt 6) { $names += "$rel (missing)" }
+      continue
+    }
+    $got = ''
+    try { $got = (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash.ToLower() } catch { $got = '' }
+    if ($got -ne $want) {
+      $bad = $bad + 1
+      if ($names.Count -lt 6) { $names += "$rel (differs)" }
+    }
+  }
+  $out.Bad = $bad
+  $out.Missing = $missing
+  $out.Names = $names
+  $out.Ok = ($bad -eq 0)
+  return $out
+}
+
+if ($CheckFolder) {
+  $verdict = Test-InstallManifest -Root $AppDir
+  if ($verdict.Why) {
+    # Not 0: 0 already means "looked, and every file the payload lists is there and matches".
+    # A folder that could not be checked is a different answer, and a caller that cannot tell
+    # them apart cannot act on either.
+    Write-Host "folder: cannot be checked - $($verdict.Why)"
+    exit 4
+  }
+  if ($verdict.Ok) {
+    Write-Host 'folder: every file the payload lists is there and matches'
+    exit 0
+  }
+  Write-Host ("folder: {0} file(s) do not match what the payload lists: {1}" -f $verdict.Bad, ($verdict.Names -join ', '))
+  exit 3
 }
 
 try {
@@ -574,42 +701,6 @@ try {
 
   $setupLog = Join-Path $updatesDir ("setup-{0}.log" -f $latestText)
 
-  # What is in the folder, against the list the build packed into it. The setup runs the same
-  # check before it stamps an install finished; this is the updater's copy, used after an apply
-  # and after a fallback, because "the setup exited 0" is a claim about the setup and not about
-  # the folder.
-  function Test-InstallManifest([string]$Root) {
-    $manifest = Join-Path $Root 'payload-manifest.txt'
-    $out = [pscustomobject]@{ Ok = $false; Bad = 0; Missing = 0; Names = @(); Why = '' }
-    if (-not (Test-Path $manifest)) { $out.Why = 'the folder carries no payload-manifest.txt'; return $out }
-    $bad = 0
-    $missing = 0
-    $names = @()
-    foreach ($line in @(Get-Content $manifest -ErrorAction SilentlyContinue)) {
-      if ($line.Length -lt 67) { continue }
-      $want = $line.Substring(0, 64).ToLower()
-      $rel = $line.Substring(66)
-      $full = Join-Path $Root $rel
-      if (-not (Test-Path $full)) {
-        $missing = $missing + 1
-        $bad = $bad + 1
-        if ($names.Count -lt 6) { $names += "$rel (missing)" }
-        continue
-      }
-      $got = ''
-      try { $got = (Get-FileHash $full -Algorithm SHA256).Hash.ToLower() } catch { $got = '' }
-      if ($got -ne $want) {
-        $bad = $bad + 1
-        if ($names.Count -lt 6) { $names += "$rel (differs)" }
-      }
-    }
-    $out.Bad = $bad
-    $out.Missing = $missing
-    $out.Names = $names
-    $out.Ok = ($bad -eq 0)
-    return $out
-  }
-
   # The fallback: the same install as a folder, unpacked over the program's files.
   #
   # Why it exists: on 20 December the setup would not finish on his machine - Windows answered
@@ -691,14 +782,25 @@ try {
     if ($p.ExitCode -eq 21) { Write-Note 'update: the setup finished and its own check says the folder is not what it packed' }
     $trouble += "the installer exited with $($p.ExitCode)"
   } else {
-    $check = Test-InstallManifest $AppDir
-    if ($check.Why) {
+    # Named, not positional: the failure this replaces was 'Cannot convert value
+    # PSCustomObject to type SwitchParameter' at this very call, which is what a function whose
+    # parameters did not bind the way the call assumed looks like from the outside.
+    $what = Get-Command Test-InstallManifest -ErrorAction SilentlyContinue
+    if ($what) { Write-Note ("update: Test-InstallManifest is a {0} taking {1}" -f $what.CommandType, (($what.Parameters.Keys | Sort-Object) -join ',')) }
+    else { Write-Note 'update: Test-InstallManifest is not a command in this scope' }
+    Write-Note ("update: the folder to check is a {0}: {1}" -f $AppDir.GetType().Name, $AppDir)
+    # NOT $check: this script has a [switch]$Check parameter, and PowerShell variable names are
+    # case-insensitive, so a script-scope $check IS that parameter. Assigning the verdict object to
+    # it made PowerShell convert a PSCustomObject to SwitchParameter and throw before any of the
+    # checks below could run - the apply path never worked, on any machine, since this was written.
+    $manifestCheck = Test-InstallManifest -Root $AppDir
+    if ($manifestCheck.Why) {
       # An install made by a build that shipped no manifest cannot be checked this way. That is
       # not a failure - it is an older folder - and the version check below still applies.
-      Write-Note "update: $($check.Why), so this folder cannot be checked against one"
-    } elseif (-not $check.Ok) {
-      $detail = if ($check.Names.Count -gt 0) { ': ' + ($check.Names -join ', ') } else { '' }
-      $trouble += "the installer left $($check.Bad) file(s) that do not match what it packed$detail"
+      Write-Note "update: $($manifestCheck.Why), so this folder cannot be checked against one"
+    } elseif (-not $manifestCheck.Ok) {
+      $detail = if ($manifestCheck.Names.Count -gt 0) { ': ' + ($manifestCheck.Names -join ', ') } else { '' }
+      $trouble += "the installer left $($manifestCheck.Bad) file(s) that do not match what it packed$detail"
     }
   }
   }
@@ -710,13 +812,13 @@ try {
     Write-Note "update: $($trouble -join '; '); trying the portable folder instead"
     try {
       Install-Portable $AppDir $zipUrl $zipSha $zipSize $latestText | Out-Null
-      $check = Test-InstallManifest $AppDir
-      if ($check.Ok) {
+      $manifestCheck = Test-InstallManifest -Root $AppDir
+      if ($manifestCheck.Ok) {
         Write-Note 'update: the portable folder replaced the setup on this machine'
         $trouble = @()
       } else {
-        $detail = if ($check.Names.Count -gt 0) { ': ' + ($check.Names -join ', ') } else { '' }
-        $trouble += "the portable folder left $($check.Bad) file(s) that do not match$detail"
+        $detail = if ($manifestCheck.Names.Count -gt 0) { ': ' + ($manifestCheck.Names -join ', ') } else { '' }
+        $trouble += "the portable folder left $($manifestCheck.Bad) file(s) that do not match$detail"
       }
     } catch {
       $trouble += "the portable folder failed too: $($_.Exception.Message)"
@@ -748,6 +850,21 @@ try {
   # began; nothing to start here.
   if ($wasOpen.Count -gt 0) {
     Write-Note 'update: the app was open, so the setup opens it again on the new version'
+  }
+  # The last line before the code. A run that prints this and is then reported as -1 says the
+  # work landed and the exit code did not reach the caller, which is a different fault from an
+  # update that did not apply - and the two used to look identical from the outside.
+  Write-Note 'update: applied and done, exiting 10'
+  # The code the caller will read, written down before the process ends. The outer run hands its
+  # child's exit code back to the caller, and on this machine that hand-back has been seen
+  # arriving as -1 for a run that applied everything; a file cannot be lost that way.
+  if ($env:CONTINUUM_UPDATER_RESULT) {
+    try {
+      Set-Content -LiteralPath $env:CONTINUUM_UPDATER_RESULT -Value '10' -Encoding ascii
+      Write-Host "update: the result file is written, exiting 10"
+    } catch {
+      Write-Host "update: the result file could not be written ($($_.Exception.Message)), exiting 10 anyway"
+    }
   }
   exit 10
 }

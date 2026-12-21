@@ -39,11 +39,46 @@ $updates = Join-Path $AppDir 'updates'
 
 function Get-AppProcess {
   $found = @()
+  # The process that is waiting for this setup is not the app, however much its command line
+  # looks like one. update.ps1 re-runs itself from a copy in TEMP when it applies, so the outer
+  # run sits there with "-File {app}\update.ps1" on its command line, and the command-line half
+  # of the match below selected it and ended it. The update then applied, the copy printed
+  # "applied and done, exiting 10", and the app was told -1 - so it would have told the person
+  # the update failed. Run 50781586400, step "Prove the update path", is that exact trace.
+  # This is the same shape as the setup ending itself, which the /SL5 exclusion below fixes:
+  # anything this setup is descended from is waiting for it and is never the app.
+  $ancestors = @()
+  $cursor = $PID
+  for ($i = 0; $i -lt 12; $i++) {
+    $me = Get-CimInstance Win32_Process -Filter "ProcessId=$cursor" -ErrorAction SilentlyContinue
+    if (-not $me) { break }
+    $parent = [int]$me.ParentProcessId
+    if ($parent -le 0) { break }
+    $ancestors += $parent
+    $cursor = $parent
+  }
+  # What this script saw and what it decided, in a file, because its own output goes into the
+  # setup's Exec and is dropped: when a process disappears while the setup runs, the only way to
+  # say who ended it is to have written the decision down first.
+  $log = Join-Path (Join-Path $AppDir 'data') 'close-app.log'
+  try { New-Item -ItemType Directory -Force -Path (Split-Path -Parent $log) | Out-Null } catch { }
+  $say = { param($t) try { Add-Content -LiteralPath $log -Value ("{0}  {1}" -f (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'), $t) -Encoding utf8 } catch { } }
+  & $say ("run: pid {0}, ancestors {1}, app {2}" -f $PID, ($ancestors -join ','), $AppDir)
   foreach ($proc in @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)) {
     if ($null -eq $proc) { continue }
     if ($proc.ProcessId -eq $PID) { continue }
     $exe = [string]$proc.ExecutablePath
     $cmd = [string]$proc.CommandLine
+    # One ancestor is the exception: the updater that is waiting for this setup. It carries
+    # "{app}\update.ps1" on its command line and closing it makes the app report a failure for
+    # an update that applied. Every other ancestor is still the app - when the app started the
+    # update it is in this chain too - and the app is exactly what has to close, so it is not
+    # excepted by being above this process.
+    $updaterScript = Join-Path $AppDir 'update.ps1'
+    if (($ancestors -contains [int]$proc.ProcessId) -and $cmd -and $cmd.IndexOf($updaterScript, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+      & $say ("skip: {0} ({1}) is the updater waiting for this setup" -f $proc.Name, $proc.ProcessId)
+      continue
+    }
     if ($exe -and $exe.StartsWith($updates, 'OrdinalIgnoreCase')) { continue }
     # The setup that runs this script is not the app, and it does not look like itself: Inno
     # extracts to a temporary folder and carries the original path in /SL5 on its command line,
@@ -58,6 +93,8 @@ function Get-AppProcess {
     $byExe = $exe -and $exe.StartsWith($root, 'OrdinalIgnoreCase')
     $byCmd = $cmd -and $cmd.IndexOf($root, [StringComparison]::OrdinalIgnoreCase) -ge 0
     if (-not ($byExe -or $byCmd)) { continue }
+    # Named before it is closed: this is the line that says who ended what.
+    & $say ("close: {0} ({1}) exe={2} cmd={3}" -f $proc.Name, $proc.ProcessId, $exe, $cmd)
     $found += $proc
   }
   return $found
