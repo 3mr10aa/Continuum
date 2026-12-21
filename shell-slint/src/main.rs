@@ -8329,6 +8329,51 @@ fn register_fonts_from_env() {
 #[cfg(not(feature = "frames"))]
 fn register_fonts_from_env() {}
 
+/// Whether the tick log runs. Off unless a measurement asks for it by name.
+///
+/// The shipped shell writes no event log of its own: this is the only line it writes, and
+/// only with CONTINUUM_FPS_LOG=1 set, so a machine that did not ask pays nothing for it.
+fn tick_log_forced() -> bool {
+    match std::env::var("CONTINUUM_FPS_LOG") {
+        Ok(v) => v.trim() == "1" || v.trim().eq_ignore_ascii_case("true"),
+        Err(_) => false,
+    }
+}
+
+fn tick_log_path() -> std::path::PathBuf {
+    let base = std::env::var("LOCALAPPDATA").unwrap_or_default();
+    std::path::Path::new(&base).join("Continuum").join("events.jsonl")
+}
+
+/// One line about the event loop: how often the timer fired and the worst gap between two
+/// fires. A window that stops answering stops ticking, so a freeze shows up as a large gap
+/// in the next line - or as a line that never comes. Slint gives no callback for a presented
+/// frame, so there is no frame count in this line and none is invented.
+fn write_tick_event(ticks: u32, worst_gap: f32, last_gap: f32, screen: i32) {
+    let path = tick_log_path();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(meta) = std::fs::metadata(&path) {
+        if meta.len() > 8 * 1024 * 1024 {
+            let _ = std::fs::rename(&path, path.with_extension("jsonl.1"));
+        }
+    }
+    let row = serde_json::json!({
+        "kind": "ticks",
+        "ticks": ticks,
+        "worst_gap_ms": (worst_gap * 10.0).round() / 10.0,
+        "since_last_tick_ms": (last_gap * 10.0).round() / 10.0,
+        "screen": screen,
+        "target_ms": 16.0,
+    });
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(f, "{}", row);
+        let _ = f.flush();
+    }
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     register_fonts_from_env();
     // The two pages that read the person's own disk are proved on a real folder before
@@ -11635,6 +11680,46 @@ fn main() -> Result<(), slint::PlatformError> {
             ui.window().scale_factor()
         );
     }
+    // The tick log, when a measurement asks for it. Slint's timer fires on the thread that
+    // runs the event loop, so a window that stops answering stops ticking - which is the
+    // thing worth knowing. Kept alive for as long as the window is.
+    let _tick_log = if tick_log_forced() {
+        let ui_weak = ui.as_weak();
+        let state = std::rc::Rc::new(std::cell::RefCell::new((
+            0u32,
+            0f32,
+            std::time::Instant::now(),
+        )));
+        let timer = slint::Timer::default();
+        timer.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_millis(16),
+            move || {
+                let (ticks, worst, last_gap) = {
+                    let mut s = state.borrow_mut();
+                    let now = std::time::Instant::now();
+                    let gap = now.duration_since(s.2).as_secs_f32() * 1000.0;
+                    s.2 = now;
+                    s.0 += 1;
+                    if gap > s.1 {
+                        s.1 = gap;
+                    }
+                    if s.0 < 60 {
+                        return;
+                    }
+                    let out = (s.0, s.1, gap);
+                    s.0 = 0;
+                    s.1 = 0.0;
+                    out
+                };
+                let screen = ui_weak.upgrade().map(|u| u.get_screen()).unwrap_or(-1);
+                write_tick_event(ticks, worst, last_gap, screen);
+            },
+        );
+        Some(timer)
+    } else {
+        None
+    };
     slint::run_event_loop()?;
     Ok(())
 }
