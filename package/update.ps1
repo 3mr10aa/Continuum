@@ -474,6 +474,38 @@ function Reopen-InstalledVersion {
   }
 }
 
+function Test-InstallManifest([string]$Root) {
+  $manifest = Join-Path $Root 'payload-manifest.txt'
+  $out = [pscustomobject]@{ Ok = $false; Bad = 0; Missing = 0; Names = @(); Why = '' }
+  if (-not (Test-Path $manifest)) { $out.Why = 'the folder carries no payload-manifest.txt'; return $out }
+  $bad = 0
+  $missing = 0
+  $names = @()
+  foreach ($line in @(Get-Content $manifest -ErrorAction SilentlyContinue)) {
+    if ($line.Length -lt 67) { continue }
+    $want = $line.Substring(0, 64).ToLower()
+    $rel = $line.Substring(66)
+    $full = Join-Path $Root $rel
+    if (-not (Test-Path $full)) {
+      $missing = $missing + 1
+      $bad = $bad + 1
+      if ($names.Count -lt 6) { $names += "$rel (missing)" }
+      continue
+    }
+    $got = ''
+    try { $got = (Get-FileHash $full -Algorithm SHA256).Hash.ToLower() } catch { $got = '' }
+    if ($got -ne $want) {
+      $bad = $bad + 1
+      if ($names.Count -lt 6) { $names += "$rel (differs)" }
+    }
+  }
+  $out.Bad = $bad
+  $out.Missing = $missing
+  $out.Names = $names
+  $out.Ok = ($bad -eq 0)
+  return $out
+}
+
 try {
   if ($ManifestFile) {
     # A local manifest and its .sig, for the build's own tests of the failure paths. The
@@ -574,42 +606,6 @@ try {
 
   $setupLog = Join-Path $updatesDir ("setup-{0}.log" -f $latestText)
 
-  # What is in the folder, against the list the build packed into it. The setup runs the same
-  # check before it stamps an install finished; this is the updater's copy, used after an apply
-  # and after a fallback, because "the setup exited 0" is a claim about the setup and not about
-  # the folder.
-  function Test-InstallManifest([string]$Root) {
-    $manifest = Join-Path $Root 'payload-manifest.txt'
-    $out = [pscustomobject]@{ Ok = $false; Bad = 0; Missing = 0; Names = @(); Why = '' }
-    if (-not (Test-Path $manifest)) { $out.Why = 'the folder carries no payload-manifest.txt'; return $out }
-    $bad = 0
-    $missing = 0
-    $names = @()
-    foreach ($line in @(Get-Content $manifest -ErrorAction SilentlyContinue)) {
-      if ($line.Length -lt 67) { continue }
-      $want = $line.Substring(0, 64).ToLower()
-      $rel = $line.Substring(66)
-      $full = Join-Path $Root $rel
-      if (-not (Test-Path $full)) {
-        $missing = $missing + 1
-        $bad = $bad + 1
-        if ($names.Count -lt 6) { $names += "$rel (missing)" }
-        continue
-      }
-      $got = ''
-      try { $got = (Get-FileHash $full -Algorithm SHA256).Hash.ToLower() } catch { $got = '' }
-      if ($got -ne $want) {
-        $bad = $bad + 1
-        if ($names.Count -lt 6) { $names += "$rel (differs)" }
-      }
-    }
-    $out.Bad = $bad
-    $out.Missing = $missing
-    $out.Names = $names
-    $out.Ok = ($bad -eq 0)
-    return $out
-  }
-
   # The fallback: the same install as a folder, unpacked over the program's files.
   #
   # Why it exists: on 20 December the setup would not finish on his machine - Windows answered
@@ -691,7 +687,14 @@ try {
     if ($p.ExitCode -eq 21) { Write-Note 'update: the setup finished and its own check says the folder is not what it packed' }
     $trouble += "the installer exited with $($p.ExitCode)"
   } else {
-    $check = Test-InstallManifest $AppDir
+    # Named, not positional: the failure this replaces was 'Cannot convert value
+    # PSCustomObject to type SwitchParameter' at this very call, which is what a function whose
+    # parameters did not bind the way the call assumed looks like from the outside.
+    $what = Get-Command Test-InstallManifest -ErrorAction SilentlyContinue
+    if ($what) { Write-Note ("update: Test-InstallManifest is a {0} taking {1}" -f $what.CommandType, (($what.Parameters.Keys | Sort-Object) -join ',')) }
+    else { Write-Note 'update: Test-InstallManifest is not a command in this scope' }
+    Write-Note ("update: the folder to check is a {0}: {1}" -f $AppDir.GetType().Name, $AppDir)
+    $check = Test-InstallManifest -Root $AppDir
     if ($check.Why) {
       # An install made by a build that shipped no manifest cannot be checked this way. That is
       # not a failure - it is an older folder - and the version check below still applies.
@@ -710,7 +713,7 @@ try {
     Write-Note "update: $($trouble -join '; '); trying the portable folder instead"
     try {
       Install-Portable $AppDir $zipUrl $zipSha $zipSize $latestText | Out-Null
-      $check = Test-InstallManifest $AppDir
+      $check = Test-InstallManifest -Root $AppDir
       if ($check.Ok) {
         Write-Note 'update: the portable folder replaced the setup on this machine'
         $trouble = @()
