@@ -60,9 +60,15 @@ function Get-AppProcess {
   foreach ($proc in @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)) {
     if ($null -eq $proc) { continue }
     if ($proc.ProcessId -eq $PID) { continue }
-    if ($ancestors -contains [int]$proc.ProcessId) { continue }
     $exe = [string]$proc.ExecutablePath
     $cmd = [string]$proc.CommandLine
+    # One ancestor is the exception: the updater that is waiting for this setup. It carries
+    # "{app}\update.ps1" on its command line and closing it makes the app report a failure for
+    # an update that applied. Every other ancestor is still the app - when the app started the
+    # update it is in this chain too - and the app is exactly what has to close, so it is not
+    # excepted by being above this process.
+    $updaterScript = Join-Path $AppDir 'update.ps1'
+    if (($ancestors -contains [int]$proc.ProcessId) -and $cmd -and $cmd.IndexOf($updaterScript, [StringComparison]::OrdinalIgnoreCase) -ge 0) { continue }
     if ($exe -and $exe.StartsWith($updates, 'OrdinalIgnoreCase')) { continue }
     # The setup that runs this script is not the app, and it does not look like itself: Inno
     # extracts to a temporary folder and carries the original path in /SL5 on its command line,

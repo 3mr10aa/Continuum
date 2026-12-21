@@ -160,15 +160,33 @@ function Get-RunningApp([string]$dir) {
   # {app}\updates holds the downloaded installers, and a setup running from there is the one
   # that will do the work - not a copy of the app to close.
   $updates = Join-Path $dir 'updates'
+  $updaterScript = Join-Path $dir 'update.ps1'
+  # Selection is by WMI and not by the process's own Path. This runs from a 32-bit host on a
+  # 64-bit machine, and Process.Path throws for a process of the other bitness - the catch below
+  # turned that into "nothing of the app is running" while the whole app was running, which is
+  # how an install could land on top of a live app. Win32_Process answers for both bitnesses.
+  $ids = @()
+  foreach ($proc in @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)) {
+    if ($null -eq $proc) { continue }
+    if ($proc.ProcessId -eq $PID) { continue }
+    $exe = [string]$proc.ExecutablePath
+    $cmd = [string]$proc.CommandLine
+    # A running copy of this script is the update, not the app. Ending it would make the app
+    # report a failure for an update that applied, and the copy that is waiting for the setup
+    # has "{app}\update.ps1" on its command line whether it sits in {app} or in TEMP.
+    if ($cmd -and $cmd.IndexOf($updaterScript, [StringComparison]::OrdinalIgnoreCase) -ge 0) { continue }
+    # A setup running out of {app}\updates, or one that names it, is the work and not the app.
+    if ($exe -and $exe.StartsWith($updates, 'OrdinalIgnoreCase')) { continue }
+    if ($cmd -and $cmd.IndexOf($updates, [StringComparison]::OrdinalIgnoreCase) -ge 0) { continue }
+    $byExe = $exe -and $exe.StartsWith($root, 'OrdinalIgnoreCase')
+    $byCmd = $cmd -and $cmd.IndexOf($root, [StringComparison]::OrdinalIgnoreCase) -ge 0
+    if (-not ($byExe -or $byCmd)) { continue }
+    $ids += [int]$proc.ProcessId
+  }
   $found = @()
-  foreach ($proc in @(Get-Process -ErrorAction SilentlyContinue)) {
-    if ($proc.Id -eq $PID) { continue }
-    $path = $null
-    try { $path = $proc.Path } catch { $path = $null }
-    if (-not $path) { continue }
-    if (-not $path.StartsWith($root, 'OrdinalIgnoreCase')) { continue }
-    if ($path.StartsWith($updates, 'OrdinalIgnoreCase')) { continue }
-    $found += $proc
+  foreach ($id in $ids) {
+    $live = Get-Process -Id $id -ErrorAction SilentlyContinue
+    if ($live) { $found += $live }
   }
   return $found
 }
@@ -193,7 +211,10 @@ function Close-RunningApp([string]$dir) {
   while ((Get-Date) -lt $deadline -and @(Get-RunningApp $dir).Count -gt 0) { Start-Sleep -Milliseconds 500 }
   $left = @(Get-RunningApp $dir)
   if ($left.Count -gt 0) {
-    throw ("the old version is still running ({0}), so its files cannot be replaced" -f (($left | ForEach-Object { "$($_.ProcessName) ($($_.Id))" }) -join ', '))
+    # Nothing is installed over a running app. This is a failure the person is told about, not a
+    # setup run into a folder that is in use: the files would be half replaced and the app would
+    # keep running the old ones.
+    throw ("the old version is still running ({0}), so nothing is installed over it" -f (($left | ForEach-Object { "$($_.ProcessName) ($($_.Id))" }) -join ', '))
   }
   Write-Note 'update: the old version is closed, so the setup can replace its files'
   return $running
