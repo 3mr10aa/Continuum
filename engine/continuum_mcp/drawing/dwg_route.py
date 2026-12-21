@@ -253,6 +253,11 @@ def dxf_geometry(dxf_path: str) -> dict:
                 g["xscale"] = _num(val)
             elif code == "42":
                 g["yscale"] = _num(val)
+        if cur == "LINE" and verts and g.get("x2") is not None and g.get("y2") is not None:
+            # A line has two ends. The walker read the second one into x2/y2 and never put it
+            # where a reader looks, so every LINE came out as a single point and a model built
+            # from it had nothing to pair: a drawing of 22 lines produced zero walls.
+            verts.append([g["x2"], g["y2"]])
         if verts:
             e["points"] = verts
         if cur in ("CIRCLE", "ARC") and verts:

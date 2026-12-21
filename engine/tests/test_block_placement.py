@@ -113,3 +113,27 @@ def test_a_block_that_places_itself_is_not_followed_forever(tmp_path):
            "0", "ENDSEC", "0", "EOF"]) + "\n", encoding="utf-8")
     read = read_dxf(str(path))
     assert read["block_stats"]["too_deep"] >= 1, read["block_stats"]
+
+
+def test_a_line_has_two_ends_and_a_drawing_makes_walls():
+    """The chain the chat needs: read a drawing, build a model from what was read.
+
+    A LINE came out of the walker with one point - the second end was read into x2/y2 and never
+    put where a reader looks - so `geometry_to_model` paired nothing and a drawing of 22 lines
+    produced zero walls. And the two tools disagreed on the field name: the inspect answer says
+    `points`, the builder read `pts`, so every caller had to rename it by hand.
+    """
+    from continuum_mcp.programs.autodesk.tools.server import geometry_to_model
+
+    sample = (Path(__file__).resolve().parents[1]
+              / "continuum_mcp" / "programs" / "autodesk" / "examples" / "sample_plan.dxf")
+    got = dxf_geometry(str(sample))
+    lines = [e for e in got["entities"] if e.get("type") == "LINE"]
+    assert lines, "the sample has lines"
+    for line in lines:
+        assert len(line.get("points") or []) == 2, line
+
+    # No renaming between the two: the reader's own answer goes straight into the builder.
+    model = geometry_to_model(entities=got["entities"])
+    assert model["summary"]["walls"] > 0, model["summary"]
+    assert model["summary"]["openings"] > 0, model["summary"]

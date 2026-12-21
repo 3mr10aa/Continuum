@@ -46,7 +46,9 @@ def _segments(entities, layer_re):
         layer = str(e.get("layer") or "")
         if not use_all and not layer_re.search(layer):
             continue
-        pts = e["pts"]
+        # One field name on the whole surface: `dwg.inspect` answers with `points`, and a
+        # builder that only knew `pts` meant every caller had to rename it by hand.
+        pts = e.get("points") or e.get("pts") or []
         pairs = list(zip(pts, pts[1:]))
         if e.get("closed") and len(pts) > 2:
             pairs.append((pts[-1], pts[0]))
@@ -111,7 +113,10 @@ def _recognize_openings(entities, model):
         kind = "door" if DOOR_BLK.search(name) else "window" if WIN_BLK.search(name) else None
         if not kind:
             continue
-        pt = e["pts"][0]
+        _p = e.get("points") or e.get("pts") or []
+        if not _p:
+            continue
+        pt = _p[0]
         host, off, dmin = None, 0.0, float("inf")
         for w in model["walls"]:
             d = _sub(w["end"], w["start"]); L = _len(d); u = (d[0] / L, d[1] / L)
@@ -138,7 +143,10 @@ def _recognize_columns(entities, model, height):
             continue
         if not COL_LAYER.search(e.get("layer", "")):
             continue
-        xs = [p[0] for p in e["pts"]]; ys = [p[1] for p in e["pts"]]
+        _p = e.get("points") or e.get("pts") or []
+        if not _p:
+            continue
+        xs = [p[0] for p in _p]; ys = [p[1] for p in _p]
         w, d = max(xs) - min(xs), max(ys) - min(ys)
         if 150 <= w <= 2000 and 150 <= d <= 2000:
             model["columns"].append({"id": f"C{len(model['columns'])+1}", "level": "L1",
