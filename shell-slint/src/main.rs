@@ -8417,6 +8417,10 @@ fn write_tick_event(ticks: u32, worst_gap: f32, last_gap: f32, screen: i32) {
     }
     let row = serde_json::json!({
         "kind": "ticks",
+        // Who wrote this line. The gate that reads this file had to tell a line the window it
+        // started wrote from a line a window that was still closing wrote, and without this
+        // the two are the same line.
+        "pid": std::process::id(),
         "ticks": ticks,
         "worst_gap_ms": (worst_gap * 10.0).round() / 10.0,
         "since_last_tick_ms": (last_gap * 10.0).round() / 10.0,

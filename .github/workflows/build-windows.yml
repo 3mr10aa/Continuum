@@ -3565,26 +3565,63 @@ jobs:
 
           # The other half, measured rather than assumed: with the switch unset nothing may be
           # written, because the timer costs a wakeup every 16 ms on a machine that did not ask
-          # for it. The window is closed, the log emptied, and the same shortcut used to open it
-          # again with the variable gone.
+          # for it.
+          #
+          # The order here IS the measurement. This half used to empty the log and then stop the
+          # window, and a window that was still closing wrote its next one-second line into the
+          # fresh file - so the step read a line the switch had asked for and called it a line
+          # the switch did not ask for. That is why it passed in one run and failed in the next
+          # with the same bytes (run 50815140335: one line). Now: stop first, wait until no
+          # shell process exists at all, and only then empty the file. No sleep decides it.
           $kept = Join-Path $env:RUNNER_TEMP 'events-forced.jsonl'
           Copy-Item $log $kept -Force
-          Remove-Item $log -Force
+          $deadline = (Get-Date).AddSeconds(30)
           Get-Process -Name 'continuum-ui' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-          Start-Sleep -Seconds 3
+          $left = @(Get-Process -Name 'continuum-ui' -ErrorAction SilentlyContinue)
+          while ($left.Count -gt 0 -and (Get-Date) -lt $deadline) {
+            Start-Sleep -Milliseconds 250
+            $left = @(Get-Process -Name 'continuum-ui' -ErrorAction SilentlyContinue)
+          }
+          if ($left.Count -gt 0) {
+            throw ("a shell process is still alive 30 s after stopping it (pid {0}), so the off case cannot be measured on a quiet log" -f (($left | ForEach-Object { $_.Id }) -join ','))
+          }
+          Remove-Item $log -Force -ErrorAction SilentlyContinue
+          # A line of our own, written when the file is empty and nothing is running. Every line
+          # after it was written by the window this half is about to start.
+          Add-Content -Path $log -Value '{"kind":"ci-marker","what":"the log is empty and no shell is running"}' -Encoding utf8
           Remove-Item Env:CONTINUUM_FPS_LOG -ErrorAction SilentlyContinue
           $vbs = Join-Path $env:LOCALAPPDATA 'Continuum\Continuum.vbs'
           if (-not (Test-Path $vbs)) { throw "no $vbs, so the off case cannot be measured" }
           $w = Start-Process -FilePath (Join-Path $env:WINDIR 'System32\wscript.exe') -ArgumentList "`"$vbs`"" -PassThru
           Start-Sleep -Seconds 12
-          $stillRunning = @(Get-Process -Name 'continuum-ui' -ErrorAction SilentlyContinue).Count
-          $quiet = 0
-          if (Test-Path $log) {
-            $quiet = @(Get-Content $log | ForEach-Object { try { $_ | ConvertFrom-Json } catch { $null } } | Where-Object { $_ -and $_.kind -eq 'ticks' }).Count
+          $shells = @(Get-Process -Name 'continuum-ui' -ErrorAction SilentlyContinue)
+          $stillRunning = $shells.Count
+          $shellPids = @($shells | ForEach-Object { $_.Id })
+          # Stop it before reading, so its last line is in the file rather than lost.
+          $shells | Stop-Process -Force -ErrorAction SilentlyContinue
+          $deadline = (Get-Date).AddSeconds(30)
+          $left = @(Get-Process -Name 'continuum-ui' -ErrorAction SilentlyContinue)
+          while ($left.Count -gt 0 -and (Get-Date) -lt $deadline) {
+            Start-Sleep -Milliseconds 250
+            $left = @(Get-Process -Name 'continuum-ui' -ErrorAction SilentlyContinue)
           }
-          Get-Process -Name 'continuum-ui' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          $quiet = 0
+          $afterMarker = @()
+          if (Test-Path $log) {
+            $seen = $false
+            foreach ($row in (Get-Content $log)) {
+              $parsed = $null
+              try { $parsed = $row | ConvertFrom-Json } catch { $parsed = $null }
+              if ($seen) { if ($parsed) { $afterMarker += $parsed } }
+              elseif ($parsed -and $parsed.kind -eq 'ci-marker') { $seen = $true }
+            }
+            $quiet = @($afterMarker | Where-Object { $_.kind -eq 'ticks' }).Count
+          }
           Copy-Item $kept $log -Force
-          Write-Host ("tick log off: the window came up again ({0} shell process(es) after 12s), and wrote {1} tick-log line(s)" -f $stillRunning, $quiet)
+          Write-Host ("tick log off: the window came up again ({0} shell process(es) after 12s, pid {1}), and wrote {2} tick-log line(s) after the marker" -f $stillRunning, ($shellPids -join ','), $quiet)
+          foreach ($row in $afterMarker) {
+            Write-Host ("after the marker: " + ($row | ConvertTo-Json -Compress))
+          }
           if ($stillRunning -lt 1) { throw "no shell process appeared with the switch unset, so the off case was not measured - that is not a pass" }
           if ($quiet -ne 0) { throw "the tick log wrote $quiet line(s) with CONTINUUM_FPS_LOG unset, so it is always on and every idle window pays for it" }
           "ticks: with the switch unset the window came up and wrote no tick-log line, so the timer is off by default" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
