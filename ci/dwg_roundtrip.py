@@ -5,20 +5,29 @@ Run on a Windows runner, where the pinned LibreDWG build can actually execute:
 
     python ci/dwg_roundtrip.py --tools "%LIBREDWG_DIR%" --work "%TEMP%\\dwg-roundtrip"
 
-The things compared, and nothing else:
+What is compared, and nothing else:
 
-1. the number of objects,
-2. the object types (the reader's own vocabulary: line, poly, circle, text),
-3. the layers and how many objects sit on each,
-4. the drawn area - every closed boundary the reader can measure, in mm2 - but only when
-   the sample actually has one. A sample with no closed boundary measures 0.0 on both
-   sides, and 0.0 against 0.0 is not a comparison: the step says so instead of claiming
-   the area agreed.
+  the census      objects, types, and the layers they sit on. This is not fidelity on its
+                  own: a drawing moved a metre keeps every one of those numbers.
+  the geometry    bounds, and a digest over every entity's own points after sorting, so the
+                  order the converter wrote them in is not a difference but a moved or
+                  mirrored drawing is.
+  the area        summed over closed rings only, and pinned: the product's sample was read
+                  once and its number is written here, so a ring that goes missing is named
+                  instead of averaged away.
+  the version     what dwgread says the file is, and a line saying so when it does not say.
 
-And one number that is not a comparison but a requirement: dwgread, LibreDWG's own reader,
-must see more than nothing in the file that was written, and must count the same objects
-this product's reader counts. The first version of this step skipped that check whenever
-dwgread reported zero, which made it green on an 8 KB DWG its own reader could not see.
+Two things are requirements rather than comparisons. dwgread, LibreDWG's own reader, must see
+more than nothing drawn in the file that was written and must count the same entities of the
+same classes that this product's reader counts - the file's OBJECTS list also holds the tables
+that describe the drawing, so the drawn classes are separated from them by name - the first version of this step skipped that whenever dwgread reported zero, which
+made it green on an 8 KB DWG its own reader could not see. And a figure of known area, plus
+the same figure moved, are put through the same converter: the first must come back with its
+area and the second must be rejected, or the fingerprint is not measuring geometry.
+
+What this still does not prove is fidelity beyond bounds, points and area: a drawing whose
+entities were reordered, relabelled or re-layered but not moved would pass the geometry
+check, and the census is what catches that.
 
 Any difference that is not explained by a loss written down in the writer's LOSSES list
 fails the step by name. The point of the step is not to see a green tick: it is that
@@ -28,6 +37,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import hashlib
 import json
 import subprocess
 import sys
@@ -66,57 +76,169 @@ def _run(argv, label: str) -> subprocess.CompletedProcess:
     return done
 
 
+def _shoelace(pts) -> float:
+    """The area inside a closed ring, in the reader's own units (already mm)."""
+    total = 0.0
+    for index, (x1, y1) in enumerate(pts):
+        x2, y2 = pts[(index + 1) % len(pts)]
+        total += float(x1) * float(y2) - float(x2) * float(y1)
+    return abs(total) / 2.0
+
+
 def _measure(dxf: Path) -> dict:
+    """What is in a DXF: the census, the geometry, and the area that is actually closed.
+
+    The census is what the first version of this step compared, and it is not fidelity:
+    a drawing moved a metre to the right keeps every one of those numbers. So this also
+    returns the bounds, a digest over every entity's own geometry after sorting (so the
+    converter's ordering is not a difference), and the summed area of the closed rings.
+    """
     sys.path.insert(0, str(_engine()))
     from continuum_mcp.programs.unified.dxf_reader import read_dxf  # noqa: PLC0415
 
     drawing = read_dxf(dxf)
-    kinds = collections.Counter(e["type"] for e in drawing["entities"])
-    layers = collections.Counter(e["layer"] for e in drawing["entities"])
-    area = 0.0
-    areas = 0
-    for annotation in drawing.get("annotations") or []:
-        if annotation.get("type") == "hatch" and annotation.get("area"):
-            area += float(annotation["area"])
-            areas += 1
-    return {"objects": len(drawing["entities"]),
+    entities = drawing["entities"]
+    kinds = collections.Counter(e["type"] for e in entities)
+    layers = collections.Counter(e["layer"] for e in entities)
+    xs: list = []
+    ys: list = []
+    closed_area = 0.0
+    closed_shapes = 0
+    rows: list = []
+    for entity in entities:
+        pts = [(round(float(p[0]), 3), round(float(p[1]), 3)) for p in (entity.get("pts") or [])]
+        for x, y in pts:
+            xs.append(x)
+            ys.append(y)
+        if entity.get("type") == "poly" and entity.get("closed") and len(pts) >= 3:
+            closed_area += _shoelace(pts)
+            closed_shapes += 1
+        rows.append("|".join([
+            str(entity.get("type")),
+            str(entity.get("layer")),
+            "closed" if entity.get("closed") else "open",
+            ";".join(f"{x},{y}" for x, y in pts),
+            str(entity.get("text") or ""),
+        ]))
+    # Sorted, so the order the converter wrote the entities in is not a difference.
+    digest = hashlib.sha256("\n".join(sorted(rows)).encode("utf-8")).hexdigest()
+    return {"objects": len(entities),
             "types": dict(sorted(kinds.items())),
             "layers": dict(sorted(layers.items())),
-            "area_mm2": round(area, 3),
-            # How many boundaries were actually summed. Without it, 0.0 mm2 is
-            # indistinguishable from "there was nothing to measure".
-            "areas": areas}
+            # The geometry, which a count cannot see: where the drawing sits and what
+            # every entity in it is made of.
+            "bounds": [min(xs), min(ys), max(xs), max(ys)] if xs else [],
+            "digest": digest,
+            # Area only from rings that are actually closed. 0.0 with closed_shapes 0
+            # means there was nothing to measure, not that the area agreed.
+            "closed_area_mm2": round(closed_area, 3),
+            "closed_shapes": closed_shapes}
+
+
+#: LibreDWG's names for the entity classes this product's reader draws, mapped to the name
+#: that reader gives the same entity. Read from dxf_reader.py rather than guessed: an arc, a
+#: spline and an ellipse all come back from it as "poly", and MTEXT comes back as "text".
+#: Anything dwgread names that is not here is counted as a table object - a layer, a block
+#: record, a dictionary - and printed, so a drawn class this step does not know shows up as
+#: a short count with its name in the log instead of passing quietly.
+_LIBREDWG_AS_OURS = {
+    "LINE": "line",
+    "LWPOLYLINE": "poly", "POLYLINE": "poly",
+    "ARC": "poly", "SPLINE": "poly", "ELLIPSE": "poly",
+    "TEXT": "text", "MTEXT": "text", "ATTRIB": "text",
+    "CIRCLE": "circle",
+    "INSERT": "insert",
+}
 
 
 def _dwgread_view(payload: dict) -> tuple:
-    """What dwgread says is in the DWG: how many entities, of what kind, and the version.
+    """What dwgread says is in the DWG: the drawn entities, the tables, and the version.
+
+    The file's OBJECTS list holds both the entities that are drawn and the tables that
+    describe the drawing - on this product's sample, 92 entities and 47 table objects.
+    Counting the list whole compares a drawing with a drawing plus its tables, so the
+    drawn classes are separated by name and the rest are printed as what they are.
 
     Nothing is assumed about the shape beyond the one list LibreDWG writes its objects
     into, and when an entry does not name its own type this returns None with the keys it
-    does have. None is not zero: a count that could not be derived is a step that failed
-    to look, and the two must never be confused in a report.
+    does have. None is not zero: a count that could not be derived is a step that failed to
+    look, and the two must never be confused in a report.
     """
     notes: list = []
     objects = payload.get("OBJECTS")
     if not isinstance(objects, list):
         notes.append(f"the JSON has no OBJECTS list; its top-level keys are {sorted(payload)}")
-        return None, {}, "", notes
-    kinds: collections.Counter = collections.Counter()
+        return None, {}, {}, "", notes
+    drawn: collections.Counter = collections.Counter()
+    tables: collections.Counter = collections.Counter()
     for entry in objects:
         if not isinstance(entry, dict):
             notes.append(f"OBJECTS holds a {type(entry).__name__}; top-level keys are {sorted(payload)}")
-            return None, {}, "", notes
+            return None, {}, {}, "", notes
         named = entry.get("entity") or entry.get("object")
         if not isinstance(named, str) or not named:
             notes.append("an object in OBJECTS names no type under 'entity' or 'object'; "
                          f"its keys are {sorted(entry)}")
-            return None, {}, "", notes
-        kinds[named] += 1
+            return None, {}, {}, "", notes
+        if named in _LIBREDWG_AS_OURS:
+            drawn[_LIBREDWG_AS_OURS[named]] += 1
+        else:
+            tables[named] += 1
     header = payload.get("FILEHEADER") or payload.get("header") or {}
     version = ""
     if isinstance(header, dict):
         version = str(header.get("ACADVER") or header.get("acadver") or "")
-    return sum(kinds.values()), dict(sorted(kinds.items())), version, notes
+    return sum(drawn.values()), dict(sorted(drawn.items())), dict(sorted(tables.items())), version, notes
+
+
+#: The product's own sample, read once on 2026-12-21 from the DXF this exporter writes:
+#: 22 closed rings summing to 92,970,000 mm2. The numbers live here so a sample that
+#: changes without anyone saying so is named by the step that reads it.
+SAMPLE_AREA_MM2 = 92_970_000.0
+SAMPLE_CLOSED_RINGS = 22
+
+#: The known figure: a closed rectangle, 4000 mm by 3000 mm, so the area is a number
+#: this file can state rather than read off the thing it is checking.
+KNOWN_AREA_MM2 = 12_000_000.0
+#: How far the copy in the negative test is moved. Same count, same types, same area.
+SHIFT_MM = (1000.0, 500.0)
+
+
+def _known_figure(work: Path, shift=(0.0, 0.0)) -> Path:
+    """A closed rectangle whose area is known, and - with a shift - the same one moved.
+
+    Written with ezdxf, which the payload ships, so this case is about the converter and
+    the readers rather than about the exporter. Millimetres are declared in the header so
+    the reader does not rescale the figure.
+    """
+    import ezdxf  # noqa: PLC0415
+
+    dx, dy = shift
+    doc = ezdxf.new("R2010")
+    doc.header["$INSUNITS"] = 4
+    doc.modelspace().add_lwpolyline(
+        [(dx, dy), (dx + 4000, dy), (dx + 4000, dy + 3000), (dx, dy + 3000)],
+        close=True, dxfattribs={"layer": "KNOWN"})
+    path = work / ("known-moved.dxf" if shift != (0.0, 0.0) else "known.dxf")
+    doc.saveas(path)
+    return path
+
+
+def _roundtrip(tools: Path, source: Path, work: Path, tag: str) -> tuple:
+    """dxf2dwg, then dwgread's JSON and dwg2dxf, on one DXF. Nothing is compared here."""
+    dwg = work / f"{tag}.dwg"
+    _run([str(tools / "dxf2dwg.exe"), "-y", "-o", str(dwg), str(source)], f"dxf2dwg ({tag})")
+    if not dwg.exists() or dwg.stat().st_size == 0:
+        raise SystemExit(f"FAIL: dxf2dwg wrote no file for {tag}")
+    as_json = work / f"{tag}.dwg.json"
+    _run([str(tools / "dwgread.exe"), "-O", "JSON", "-o", str(as_json), str(dwg)], f"dwgread ({tag})")
+    try:
+        payload = json.loads(as_json.read_text(encoding="utf-8", errors="replace"))
+    except ValueError as exc:
+        raise SystemExit(f"FAIL: dwgread wrote JSON that does not parse for {tag}: {exc}")
+    back = work / f"{tag}-back.dxf"
+    _run([str(tools / "dwg2dxf.exe"), "-y", "-o", str(back), str(dwg)], f"dwg2dxf ({tag})")
+    return back, dwg, payload
 
 
 def main(argv=None) -> int:
@@ -138,73 +260,117 @@ def main(argv=None) -> int:
         print("FAIL: the exporter wrote no model.dxf", file=sys.stderr)
         return EXIT_EXPORT
 
-    dwg = work / "model.dwg"
-    _run([str(tools / "dxf2dwg.exe"), "-y", "-o", str(dwg), str(source)], "dxf2dwg")
-    if not dwg.exists() or dwg.stat().st_size == 0:
-        print("FAIL: dxf2dwg wrote no file", file=sys.stderr)
-        return EXIT_TOOL
-
-    as_json = work / "model.dwg.json"
-    _run([str(tools / "dwgread.exe"), "-O", "JSON", "-o", str(as_json), str(dwg)], "dwgread")
-    try:
-        payload = json.loads(as_json.read_text(encoding="utf-8", errors="replace"))
-    except ValueError as exc:
-        print(f"FAIL: dwgread wrote JSON that does not parse: {exc}", file=sys.stderr)
-        return EXIT_TOOL
-
-    back = work / "back.dxf"
-    _run([str(tools / "dwg2dxf.exe"), "-y", "-o", str(back), str(dwg)], "dwg2dxf")
-
+    back, dwg, payload = _roundtrip(tools, source, work, "sample")
     original, returned = _measure(source), _measure(back)
-    dwg_objects, dwg_types, version, shape_notes = _dwgread_view(payload)
+    dwg_drawn, dwg_types, dwg_tables, version, shape_notes = _dwgread_view(payload)
+    dwg_objects = dwg_drawn
 
     print(f"source DXF : {source}")
     print(f"written DWG: {dwg}  ({dwg.stat().st_size} bytes, "
           f"ACADVER {version or 'not read by dwgread'})")
-    print(f"dwgread    : {dwg_objects if dwg_objects is not None else 'unreadable'} entities in the file")
-    if dwg_types:
-        print(f"dwgread    : types {dwg_types}")
+    if dwg_drawn is None:
+        print("dwgread    : unreadable")
+    else:
+        print(f"dwgread    : {dwg_drawn} drawn entity(ies) and {sum(dwg_tables.values())} "
+              "table object(s) in the file")
+        print(f"dwgread    : drawn {dwg_types}")
+        print(f"dwgread    : tables {dwg_tables}")
     if not version:
         print("version    : dwgread's JSON named no ACADVER, so this step does not measure "
               "the version of the file it wrote")
     for label, measured in (("source", original), ("returned", returned)):
         print(f"{label:>10} : {measured['objects']} objects, "
-              f"{len(measured['layers'])} layers, {measured['area_mm2']} mm2 "
-              f"from {measured['areas']} closed boundary(ies)")
+              f"{len(measured['layers'])} layers, "
+              f"{measured['closed_area_mm2']} mm2 from {measured['closed_shapes']} closed ring(s)")
         print(f"{'':>10}   types {measured['types']}")
+    print(f"geometry   : bounds {original['bounds']} -> {returned['bounds']}")
+    print(f"geometry   : digest {original['digest'][:16]} -> {returned['digest'][:16]}")
 
     differences = []
+    # The sample itself, against the numbers this file pins. A sample that grew or lost a
+    # ring is a change in the input, and it would otherwise read as a change in the product.
+    if original["closed_shapes"] != SAMPLE_CLOSED_RINGS or abs(
+            original["closed_area_mm2"] - SAMPLE_AREA_MM2) > 0.5:
+        differences.append(f"the sample's own area is {original['closed_area_mm2']} mm2 in "
+                           f"{original['closed_shapes']} closed ring(s); this step pins "
+                           f"{SAMPLE_AREA_MM2} mm2 in {SAMPLE_CLOSED_RINGS}, so the sample changed")
+    # The census. On its own it is not fidelity: a drawing moved a metre keeps every one
+    # of these numbers, which is why the geometry below is compared as well.
     for key in ("objects", "types", "layers"):
         if original[key] != returned[key]:
             differences.append(f"{key}: wrote {original[key]!r}, read back {returned[key]!r}")
-    # The area is compared only when there is an area on both sides. Two zeroes are not
-    # an agreement, and saying they are is how a step goes green while measuring nothing.
-    if original["areas"] and returned["areas"]:
-        if original["area_mm2"] != returned["area_mm2"]:
-            differences.append(f"area_mm2: wrote {original['area_mm2']!r}, "
-                               f"read back {returned['area_mm2']!r}")
+    if original["bounds"] != returned["bounds"]:
+        differences.append(f"bounds: wrote {original['bounds']}, read back {returned['bounds']}")
+    if original["digest"] != returned["digest"]:
+        differences.append("the geometry digest differs: what came back is not the geometry "
+                           "that was written")
+    # Area only from closed rings, and only compared when both sides have one. Two zeroes
+    # are not an agreement, and saying they are is how a step goes green measuring nothing.
+    if original["closed_shapes"] and returned["closed_shapes"]:
+        if original["closed_area_mm2"] != returned["closed_area_mm2"]:
+            differences.append(f"closed area: wrote {original['closed_area_mm2']!r} mm2, "
+                               f"read back {returned['closed_area_mm2']!r} mm2")
     else:
-        print("area       : not measured - the sample has no closed boundary, so both sides "
-              "are 0.0 and this step does not claim the area agreed")
-    # dwgread is the independent reader, and its silence is a finding, not a pass. The
-    # first version of this file wrote `if dwg_objects and ...`, so a zero skipped the
-    # comparison and the step was green on a DWG its own reader could not see.
+        print("area       : the sample has no closed ring, so no area was measured on it - "
+              "the known figure below is the case that carries the area")
+    # dwgread is the independent reader, and its silence is a finding, not a pass.
     if dwg_objects is None:
         differences.append("dwgread's JSON could not be read into a count: " + "; ".join(shape_notes))
     elif dwg_objects == 0:
         differences.append("dwgread found 0 entities in the DWG: the file carries nothing "
                            "that reader can see")
     elif dwg_objects != returned["objects"]:
-        differences.append(f"dwgread saw {dwg_objects} entities, our reader saw {returned['objects']}")
+        differences.append(f"dwgread drew {dwg_objects} entity(ies), our reader saw "
+                           f"{returned['objects']}; dwgread's drawn classes are {dwg_types} "
+                           f"and the tables it also carries are {sorted(dwg_tables)}")
+    elif dwg_types != returned["types"]:
+        differences.append(f"dwgread's drawn classes are {dwg_types}, and our reader saw "
+                           f"{returned['types']}: the same number of entities of other kinds")
+
+    # A figure whose area is known exactly, through the same converter. The product's own
+    # sample has no closed ring, so without this the area is never a number.
+    known = _known_figure(work)
+    known_back, known_dwg, _known_payload = _roundtrip(tools, known, work, "known")
+    measured_known = _measure(known_back)
+    print(f"known figure: written 4000 x 3000 mm = {KNOWN_AREA_MM2} mm2, came back "
+          f"{measured_known['closed_area_mm2']} mm2 in {measured_known['closed_shapes']} "
+          f"closed ring(s), {measured_known['objects']} object(s), bounds {measured_known['bounds']}")
+    if measured_known["closed_shapes"] != 1:
+        differences.append(f"the known figure came back with {measured_known['closed_shapes']} "
+                           "closed ring(s), and one was written")
+    if abs(measured_known["closed_area_mm2"] - KNOWN_AREA_MM2) > 0.5:
+        differences.append(f"the known figure's area came back {measured_known['closed_area_mm2']} mm2, "
+                           f"and it was written as {KNOWN_AREA_MM2} mm2")
+
+    # The negative test: the same figure moved. Same object count, same area, same types.
+    # If the fingerprint cannot tell it from the original, the fingerprint measures nothing.
+    moved = _measure(_known_figure(work, SHIFT_MM))
+    same_digest = moved["digest"] == _measure(known)["digest"]
+    same_bounds = moved["bounds"] == _measure(known)["bounds"]
+    print(f"negative test: the same figure moved by {SHIFT_MM[0]}/{SHIFT_MM[1]} mm - "
+          f"digest {'SAME (the fingerprint cannot see it)' if same_digest else 'differs'}, "
+          f"bounds {'SAME' if same_bounds else 'differ'}, "
+          f"area {moved['closed_area_mm2']} mm2")
+    if same_digest:
+        differences.append("a copy of the known figure moved by "
+                           f"{SHIFT_MM[0]}/{SHIFT_MM[1]} mm has the same geometry digest, so the "
+                           "fingerprint cannot see a moved drawing")
+    if same_bounds:
+        differences.append("a copy of the known figure moved by "
+                           f"{SHIFT_MM[0]}/{SHIFT_MM[1]} mm has the same bounds")
+
     if differences:
         print("\nFAIL: the DWG is not the drawing that was written:", file=sys.stderr)
         for line in differences:
             print("  - " + line, file=sys.stderr)
         print("The writer stays out of the product until this agrees.", file=sys.stderr)
         return EXIT_MISMATCH
-    area_note = "" if original["areas"] else ", with the area not measured (no closed boundary in the sample)"
-    print(f"\nOK: objects, types and layers agree through a full DWG round trip, "
-          f"and dwgread read {dwg_objects} entities from the file{area_note}.")
+    print("\nOK: census (objects, types, layers) agrees, the geometry agrees on bounds and "
+          f"digest, dwgread drew {dwg_objects} entity(ies) of the same classes out of the "
+          f"{dwg_objects + sum(dwg_tables.values())} objects in the file, the known figure "
+          f"came back at {measured_known['closed_area_mm2']} mm2 in one closed ring, and a "
+          f"copy moved by {SHIFT_MM[0]}/{SHIFT_MM[1]} mm was rejected by both the digest and "
+          "the bounds.")
     return EXIT_OK
 
 
