@@ -13055,6 +13055,34 @@ fn ask_engine_with(message: &str, chosen: Option<&serde_json::Value>, files: &[A
     let token = v.get("token").and_then(|x| x.as_str()).unwrap_or("");
     let url = format!("{endpoint}/v1/chat");
     let mut body = serde_json::json!({ "message": message });
+    // The conversation this answer belongs to, and its turns before this one. Without them
+    // the engine saw one message at a time: the model was handed a question with no history
+    // and no id to remember it under, so it could not know what the turn before it had done
+    // and started the same work again. The file on disk is the record; this is that record,
+    // read back and sent. `message` stays, because the engine's routing, the knowledge hub
+    // and the image intent all read it.
+    if let Some(id) = conv_current() {
+        body["session_id"] = serde_json::json!(id);
+    }
+    let (saved, _) = load_chat();
+    let mut history: Vec<serde_json::Value> = Vec::new();
+    for row in &saved {
+        let text = row.get("text").and_then(|x| x.as_str()).unwrap_or("").trim();
+        if text.is_empty() {
+            continue;
+        }
+        let mine = row.get("mine").and_then(|x| x.as_bool()).unwrap_or(false);
+        let role = if mine { "user" } else { "assistant" };
+        history.push(serde_json::json!({ "role": role, "content": text }));
+    }
+    // A bounded window: the last forty turns. A conversation that runs for hours must not
+    // grow the request without a limit, and the engine keeps its own record of every turn.
+    if history.len() > 40 {
+        history.drain(..history.len() - 40);
+    }
+    if !history.is_empty() {
+        body["messages"] = serde_json::Value::Array(history);
+    }
     if !files.is_empty() {
         // The engine's own contract: an image is bytes as base64 with its mime, a text
         // file is its text, and anything else is refused there by name. The limits are
