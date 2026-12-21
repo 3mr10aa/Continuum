@@ -170,9 +170,17 @@ def _to_reader_shape(e: dict) -> dict:
 
 
 def _from_reader_shape(e: dict) -> dict:
-    """Back again, so this route keeps the field names its callers already read."""
+    """Back again, so this route keeps the field names its callers already read.
+
+    `x2`/`y2` travel too. A LINE's second endpoint is read from group codes 11/21 into those two
+    fields, and this function kept only `type/layer/points/name/radius/text/from_block` - so every
+    entity in a drawing that carries block definitions went through the explosion and came back
+    with the end of every line missing. That is why a real plan produced no walls while a clean
+    two-line file did: the file with blocks is the normal case.
+    """
     out = {"type": e["type"], "layer": e.get("layer") or "0", "points": list(e.get("pts") or [])}
-    for key in ("name", "radius", "text", "from_block"):
+    for key in ("name", "radius", "text", "from_block", "x2", "y2", "xscale", "yscale",
+                "rotation", "insert_at", "closed"):
         if e.get(key) is not None:
             out[key] = e[key]
     return out
@@ -253,11 +261,11 @@ def dxf_geometry(dxf_path: str) -> dict:
                 g["xscale"] = _num(val)
             elif code == "42":
                 g["yscale"] = _num(val)
-        if cur == "LINE" and verts and g.get("x2") is not None and g.get("y2") is not None:
-            # A line has two ends. The walker read the second one into x2/y2 and never put it
-            # where a reader looks, so every LINE came out as a single point and a model built
-            # from it had nothing to pair: a drawing of 22 lines produced zero walls.
-            verts.append([g["x2"], g["y2"]])
+        if cur == "LINE" and len(verts) == 1 and g.get("x2") is not None:
+            # Group codes 11/21 are a LINE's second endpoint, and they were read into x2/y2 and
+            # left there: `points` held the start only, so everything downstream saw half a line.
+            # A line has two ends, and the field that says where it is drawn says both.
+            verts.append([g["x2"], g.get("y2") or 0.0])
         if verts:
             e["points"] = verts
         if cur in ("CIRCLE", "ARC") and verts:

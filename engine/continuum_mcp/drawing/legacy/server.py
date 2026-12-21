@@ -732,8 +732,13 @@ def _inspect_dxf(path, arguments):
         "version_name": "DXF",
         "elements": len(entities),
         "geometry_count": int(got.get("geometry_count") or 0),
+        # `pts`, the one name the model-facing tools use: the canonical reader (`core_geometry`),
+        # the recogniser (`programs/autodesk/tools/model.py:_segments`) and the drawing server's
+        # own adapter all read `pts`. This projection used to emit `points`, so `dwg.inspect`
+        # answered in one vocabulary and `geometry_to_model` asked in another, and the chain
+        # between them was a KeyError rather than a model.
         "geometry": [{"type": e.get("type"), "layer": e.get("layer"),
-                      "points": e.get("points")} for e in drawable[:2000]],
+                      "pts": e.get("points")} for e in drawable[:2000]],
         "layers": [{"layer": name, "curves": count}
                    for name, count in sorted(layers.items(), key=lambda kv: (-kv[1], kv[0]))],
         "classes": dict(sorted(classes.items(), key=lambda kv: (-kv[1], kv[0]))),
@@ -768,7 +773,9 @@ def _inspect_dwg(path, arguments):
         "version_name": record.get("version_name") or "",
         "elements": record.get("elements", 0),
         "geometry_count": record.get("geometry_count", 0),
-        "geometry": record.get("geometry") or [],
+        # The same projection as the DXF route, and for the same reason: one name on the surface.
+        "geometry": [{"type": e.get("type"), "layer": e.get("layer"),
+                      "pts": e.get("points")} for e in (record.get("geometry") or [])],
         "attempts": record.get("attempts") or [],
     }
     if record.get("blocks_only"):
