@@ -106,3 +106,34 @@ def test_the_record_is_redacted_by_the_collector_it_is_written_through(tmp_path)
     raw = "".join(p.read_text(encoding="utf-8") for p in (tmp_path / "collector").glob("*.jsonl"))
     assert "gsk_abcdefghijklmnopqrstuvwxyz0123456789" not in raw
     assert json.loads(raw.splitlines()[0])["kind"] == "turn"
+
+
+def test_an_arena_round_is_remembered_in_the_same_log(tmp_path):
+    collector = _collector(tmp_path)
+    memory.write(collector, memory.turn_record(
+        question="أي إجابة أحسن؟", answer="arena: 4 model(s) answered; the judge named P2/b - أوضح",
+        model="P2/b", status="arena", source="arena"), session_id="c")
+    block = memory.render(memory.recent(collector, session_id=""))
+    assert "[arena]" in block
+    assert "the judge named P2/b" in block
+
+
+def test_a_round_of_the_arena_is_remembered_by_the_route(tmp_path):
+    """ج٣: a round goes into the same log, with the question and the judge's verdict."""
+    from continuum_mcp.http_api import _remember_run
+    collector = _collector(tmp_path)
+
+    class App:
+        run_log = type("Log", (), {"append": staticmethod(lambda row: None)})()
+
+    app = App()
+    app.collector = collector
+    record = {"results": [{}, {}, {}, {}],
+              "arena": {"judge": {"winner": "P2/b", "reasons": "أوضح إجابة"}}}
+    _remember_run(app, record, [{"role": "user", "content": "أي إجابة أحسن؟"}], session_id="c")
+    turns = [r for r in collector.read() if r.get("kind") == "turn"]
+    assert len(turns) == 1
+    assert turns[0]["source"] == "arena"
+    assert turns[0]["question"] == "أي إجابة أحسن؟"
+    assert "P2/b" in turns[0]["answer"] and "أوضح إجابة" in turns[0]["answer"]
+    assert "4 model(s)" in turns[0]["answer"]
