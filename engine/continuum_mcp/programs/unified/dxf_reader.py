@@ -151,6 +151,11 @@ def _with_bulges(vertices, closed):
     return points
 
 
+# The kinds that describe the drawing rather than the building: read whole, kept as
+# annotations, never counted as geometry.
+ANNOTATION_TYPES = ("dimension", "hatch", "leader")
+
+
 def _primitive(r: _Record):
     """One record -> dict in world coordinates of its own space, or None."""
     base = {"layer": r.first(8, "0").strip(), "handle": r.first(5, "").strip(), "closed": False}
@@ -255,8 +260,24 @@ def _primitive(r: _Record):
             return None
         return {**base, "type": "hatch", "pts": paths[0], "closed": True,
                 "pattern": (r.first(2, "") or "").strip(), "solid": bool(int(r.num(70))),
-                "paths": len(paths)}
+                "paths": len(paths), "area": _area(paths[0])}
     return None
+
+
+def _area(points) -> float:
+    """The area a closed boundary encloses: the shoelace sum, always positive.
+
+    A hatch is a filled region, and the number that says how much it fills is the area of its
+    boundary - the same number the ezdxf reader reports, so a page cannot tell which reader
+    answered.
+    """
+    total = 0.0
+    n = len(points)
+    for i in range(n):
+        x0, y0 = points[i]
+        x1, y1 = points[(i + 1) % n]
+        total += x0 * y1 - x1 * y0
+    return abs(total) / 2.0
 
 
 def _dimension_primitive(r, base, mx):
@@ -277,6 +298,14 @@ def _dimension_primitive(r, base, mx):
         measurement = float(measurement) if measurement is not None else None
     except ValueError:
         measurement = None
+    if measurement is None:
+        # A file that was never rendered states no measurement (code 42), so the number the
+        # dimension stands for is the distance between its own definition points - which is
+        # what the dimension draws. Without this the page had a dimension and no number.
+        p13 = (r.num(13), r.num(23)) if r.first(13) is not None and r.first(23) is not None else None
+        p14 = (r.num(14), r.num(24)) if r.first(14) is not None and r.first(24) is not None else None
+        if p13 and p14:
+            measurement = math.hypot(p14[0] - p13[0], p14[1] - p13[1])
     return {**base, "type": "dimension", "pts": points,
             "measurement": measurement,
             "text": _clean_text(r.first(1, "") or ""),
@@ -411,6 +440,11 @@ class _Expander:
         self.blocks = blocks
         self.out = []
         self.unsupported = {}
+        # A dimension, a hatch and a leader are what the drawing says about the building, not
+        # the building: their own lines are not geometry and a page that counted them as walls
+        # counted a dimension's arrow as a wall. They are kept whole here, with the numbers the
+        # file states, and never enter the entity list.
+        self.annotations = []
         self._extents = {}
 
     def extent(self, name, depth=0):
@@ -480,6 +514,9 @@ class _Expander:
                 e["parent"] = parent
             elif not e["handle"]:
                 e["handle"] = "g" + hashlib.sha1(repr((e["type"], e["pts"])).encode()).hexdigest()[:10]
+            if e["type"] in ANNOTATION_TYPES:
+                self.annotations.append(e)
+                continue
             self.emit(e)
 
     def insert(self, r, transform, parent, layer, depth):
@@ -737,6 +774,17 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
         for key in ("r", "width", "depth"):
             if key in e:
                 e[key] *= scale
+    # An annotation is a measurement of the same drawing, so it is in the same unit as the
+    # geometry: a number left in the file's own units next to walls in millimetres is the
+    # dimension reading 5000 on a wall that is 5 m long.
+    for a in expander.annotations:
+        a["pts"] = [(p[0] * scale, p[1] * scale) for p in a.get("pts") or []]
+        if "center" in a:
+            a["center"] = (a["center"][0] * scale, a["center"][1] * scale)
+        if a.get("measurement") is not None:
+            a["measurement"] *= scale
+        if a.get("area") is not None:
+            a["area"] *= scale * scale
     drawing = {"file": path.name, "sha256": hashlib.sha256(original).hexdigest(), "insunits": insunits,
                "units_assumed": assumed, "scale_mm": scale, "entities": expander.out, "exit_code": EXIT_READ,
                "unsupported": dict(sorted(expander.unsupported.items())),
@@ -749,7 +797,15 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
     # only to add what the pure reader cannot say - the number a DIMENSION states, a HATCH's
     # area - never to answer in its place: the reader that lost four INSERTs must not be the
     # one that decides what a binary drawing holds.
-    return _with_annotations(path, drawing, unitless_mm) if binary else drawing
+    if expander.annotations:
+        # Only a drawing that has them carries the key: an ASCII drawing without annotations
+        # answers exactly as it did before, which the byte-for-byte guard pins.
+        drawing["annotations"] = expander.annotations
+    # ezdxf costs a second reader's start-up on every binary file, so it is asked only when
+    # the pure reader saw an annotation it could not build: with nothing missing there is
+    # nothing for it to add, and a drawing should cost one reader, not two.
+    gaps = any(k in ("DIMENSION", "HATCH", "LEADER") for k in drawing["unsupported"])
+    return _with_annotations(path, drawing, unitless_mm) if binary and gaps else drawing
 
 
 def _with_annotations(path, drawing: dict, unitless_mm: float = 1.0) -> dict:
@@ -764,7 +820,7 @@ def _with_annotations(path, drawing: dict, unitless_mm: float = 1.0) -> dict:
     except DxfError:
         return drawing
     annotations = rich.get("annotations") or []
-    if not annotations:
+    if not annotations or drawing.get("annotations"):
         return drawing
     drawing["annotations"] = annotations
     drawing["annotations_reader"] = rich.get("reader") or "ezdxf"

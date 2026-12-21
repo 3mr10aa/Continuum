@@ -124,7 +124,8 @@ class EnrichmentTests(unittest.TestCase):
         finally:
             R.read_dxf_with_ezdxf = original
         self.assertEqual(len(merged["entities"]), len(pure["entities"]))
-        self.assertNotIn("annotations", merged)
+        self.assertEqual(merged.get("annotations"), pure.get("annotations"))
+        self.assertNotIn("annotations_reader", merged)
 
 
 @unittest.skipUnless(MUSEUM.is_file() and SEVEN.is_file(),
@@ -138,8 +139,11 @@ class RealBinaryDrawingTests(unittest.TestCase):
 
     def test_the_seven_entity_fixture_reads_whole(self):
         drawing = read_dxf(SEVEN)
-        kinds = sorted(e["type"] for e in drawing["entities"])
-        self.assertEqual(kinds, ["dimension", "hatch", "insert", "leader", "line", "line", "poly", "text"])
+        # Five building elements, and the three that describe them kept as annotations.
+        self.assertEqual(sorted(e["type"] for e in drawing["entities"]),
+                         ["insert", "line", "line", "poly", "text"])
+        self.assertEqual(sorted(a["type"] for a in drawing["annotations"]),
+                         ["dimension", "hatch", "leader"])
         self.assertEqual(drawing["unsupported"], {})
 
 
