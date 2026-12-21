@@ -1596,9 +1596,13 @@ slint::slint! {
             transcript-body := VerticalLayout {
                 y: -root.chat-scroll;
                 width: parent.width;
-                height: self.preferred-height;
+                // As tall as the column when the conversation is shorter, and as tall as its
+                // own rows when it is longer, with the rows aligned to the end: a short
+                // conversation sits on the composer instead of hanging from the top and
+                // leaving a tall void above the box a person types in.
+                height: max(parent.height, self.preferred-height);
                 spacing: 14px;
-                alignment: start;
+                alignment: end;
                 // The newest row is the bottom of the content, so following it is this one
                 // subtraction. When the person has scrolled up, the view stays where they put
                 // it and only the clamp moves it.
