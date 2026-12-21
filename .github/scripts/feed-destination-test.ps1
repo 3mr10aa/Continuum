@@ -93,7 +93,7 @@ $app = New-FakeApp 'app-local-ok'
 $r = Invoke-Updater @('-AppDir', $app, '-Download', '-Force', '-ManifestFile', $localOk)
 if ($r.code -ne 10) { throw "a local feed pointing at a file beside it was refused (exit $($r.code), expected 10): $($r.out)" }
 $staged = Join-Path $app 'updates/Continuum-Setup-9.9.9.exe'
-if (-not (Test-Path $staged)) { throw "the local feed answered 10 and nothing was written to $staged: $($r.out)" }
+if (-not (Test-Path $staged)) { throw "the local feed answered 10 and nothing was written to ${staged}: $($r.out)" }
 if ((Get-FileHash $staged -Algorithm SHA256).Hash.ToLower() -ne $payloadSha) { throw "the file the local feed produced is not the signed one" }
 Write-Host "accepted, as it must be: a local feed pointing at a file beside it (exit 10, $payloadSize bytes, sha256 matches)"
 
