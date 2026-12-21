@@ -275,8 +275,8 @@ def spec() -> dict:
     return {
         "name": "app.command",
         "description": ("Run one command in the application: move to a screen, switch the "
-                        "language, open a drawing, load a page. One call does it - there is no "
-                        "second round trip.\n" + listed),
+                        "language, change a setting, load a page. One call does it - there is "
+                        "no second round trip.\n" + listed),
         "parameters": {"type": "object",
                        "properties": {
                            "action": {"type": "string",

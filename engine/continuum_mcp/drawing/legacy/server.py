@@ -953,7 +953,7 @@ def tool_run_log(arguments):
 TOOLS = [
     {
         "name": "dwg.inspect",
-        "description": "Read a drawing here and report its layers, curve counts and the "
+        "description": "Open a drawing and read it: opens the .dwg/.dxf file and reports its layers, curve counts and the "
                        "element type each layer maps to. Reads .dwg and .dxf with our own "
                        "reader - no Revit, no AutoCAD, nothing running. Changes nothing. Run it "
                        "before model.build so a refusal comes before any element exists.",
