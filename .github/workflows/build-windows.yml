@@ -3470,9 +3470,9 @@ jobs:
         # answering stops ticking: the gap shows in the next line, or the line never comes.
         #
         # It fails when the switch is on and nothing was written, and when the switch is off
-        # and something was. Not a gate yet: it has to pass once in a full run before it is
-        # allowed to stop one.
-        continue-on-error: true
+        # and something was. It passed in run 50705918277 (e2e393aa) - success, both halves -
+        # so it is a gate now: a shell that stops ticking or a timer that runs when it was not
+        # asked for stops the build.
         run: |
           $ErrorActionPreference = 'Stop'
           $log = Join-Path $env:LOCALAPPDATA 'Continuum\events.jsonl'
