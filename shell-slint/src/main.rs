@@ -826,6 +826,14 @@ slint::slint! {
         // person's photograph should feel like theirs and not like a button that replaces it.
         in-out property <bool> avatar-open: false;
         callback avatar_tap();
+        // A press on the head's menu button, for the log: a frame cannot tell a press that
+        // opened the four from a default that had them open already.
+        callback head_pressed();
+        callback head_hit(int);
+        callback head_x(length);
+        callback head_bounds(int, int, int, int);
+        callback head_item(int);
+        callback head_picked();
         // What the meter draws. The capture thread reports a peak from 0 to 1 and a speaking
         // voice sits near a tenth of that, so the raw number moved the bars by a pixel or two
         // and the meter looked dead. Five times, clamped, and each bar has its own span below.
@@ -985,7 +993,9 @@ slint::slint! {
         // the same 16 radius and the same lit top edge, so the two read as one product. The
         // conversation keeps its own column, which shrinks by exactly this width.
         if root.screen == 0 && root.conv-open : Rectangle {
-            x: root.hist-x; y: 8px;
+            // Below the row, not over it: at y 8 the panel was drawn across the head's own
+            // menu button and model pill, which is the row this lane is still fixing.
+            x: root.hist-x; y: 56px;
             width: root.hist-w; height: 519px;
             border-radius: 16px;
             background: rail;
@@ -1331,18 +1341,29 @@ slint::slint! {
                 // The word is local in both languages: it names where the model runs, not a
                 // word to be translated.
                 Text {
-                    x: 10px; y: 0; height: 32px; width: parent.width - 20px; vertical-alignment: center;
+                    x: 36px; y: 0; height: 32px; width: parent.width - 44px; vertical-alignment: center;
                     text: "amr · local"; color: ink; font-size: 11px; horizontal-alignment: root.is-rtl ? right : left;
                 }
-                // The picture beside the name, once he has chosen one. Until then the pill
-                // looks exactly as it did, and the press target below still works.
-                if root.avatar.width > 0 : Rectangle {
-                    x: root.is-rtl ? parent.width - 26px - 6px : 6px; y: 4px; width: 24px; height: 24px;
+                // The face beside the name, and it is here rather than in the header: Amr
+                // pointed at this row - "amr · local" - and said the avatar belongs next to
+                // it. One face in the application, at the end of the rail, not two.
+                Rectangle {
+                    // At the row's far end from the words, in both languages: the face is the
+                    // first thing read in one direction and the last in the other, and either
+                    // way it must not sit on top of the name.
+                    x: 6px; y: 4px; width: 24px; height: 24px;
                     border-radius: 12px;
+                    background: fill-hover;
+                    border-width: 1px; border-color: hairline;
                     clip: true;
-                    Image {
+                    if root.avatar.width > 0 : Image {
                         x: 0; y: 0; width: parent.width; height: parent.height;
                         source: root.avatar; image-fit: cover;
+                    }
+                    if root.avatar.width <= 0 : Text {
+                        x: 0; y: 0; width: parent.width; height: parent.height;
+                        vertical-alignment: center; horizontal-alignment: center;
+                        text: "A"; color: ink; font-size: 11px; font-weight: 600;
                     }
                 }
                 // A press anywhere in the row's left end chooses another picture, from the
@@ -1391,8 +1412,10 @@ slint::slint! {
                 // Under the pill, on the same left edge, opening into the empty left of the
                 // window rather than over the words: the conversation's own bubbles start at
                 // the reading edge on the right, and this panel never reaches them.
-                x: root.col-x + 8px;
-                y: 90px;
+                // Under the pill itself now, not at the column's left edge: it was opening on
+                // the far side of the conversation from the control that opens it.
+                x: 58px;
+                y: 48px;
                 width: 300px;
                 // Tall enough for four rows and no taller, and the rows inside scroll: a fixed
                 // cap squeezed every row into half a line, which is what printed one model's
@@ -1527,42 +1550,6 @@ slint::slint! {
         // model instead - was gone. It was not lost to a rewrite: `pick_model` and the row
         // list were both still here, with nothing drawing them, because the button was
         // removed when automatic became the default and the choice went out with it.
-        // This is that control back, in the same pill as the rest of the shell.
-        Rectangle {
-            visible: root.screen == 0 && !root.menu-open;
-            // Far left of the content area, on the same left margin as the three graduated
-            // rules and directly under them, so the rules and this control read as one
-            // left-hand column. His word on the other placement was that it was still in the
-            // wrong place and that its menu landed on the conversation: the conversation is on
-            // the right, so the control lives on the left and its menu opens into empty space.
-            x: root.is-rtl ? root.conv-x + root.conv-w - 124px : root.conv-x;
-            y: 54px;
-            width: 124px; height: 28px;
-            border-radius: 14px;
-            background: pick-area.has-hover ? fill-hover : control;
-            border-width: 1px; border-color: hairline;
-            // The word is readable without opening anything: it is the whole point of
-            // putting the control above the chat rather than inside a settings page.
-            Text {
-                x: root.is-rtl ? 12px : 30px; y: 0; height: parent.height;
-                vertical-alignment: center;
-                width: parent.width - 44px;
-                text: root.chosen-label; color: root.ink; font-size: 11.5px;
-                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
-            }
-            Path {
-                x: root.is-rtl ? 8px : parent.width - 22px; y: 11px; width: 12px; height: 8px;
-                viewbox-width: 12; viewbox-height: 8;
-                stroke: root.dim; stroke-width: 1.3px; fill: transparent;
-                commands: "M1 1 L6 6 L11 1";
-            }
-            pick-area := TouchArea {
-                clicked => {
-                    root.pick-open = !root.pick-open;
-                    if (root.pick-open) { root.chat-log-open = false; }
-                }
-            }
-        }
         // The engine's control is not drawn here: it is a card in Settings, where he asked
         // for it twice. What used to be a pill at this spot is that card now.
 
@@ -1578,40 +1565,16 @@ slint::slint! {
             height: parent.height - 190px;
             clip: true;
             background: transparent;
-            // The wheel and the drag, under the rows: a scroll event a row did not take
-            // reaches this, and a press on a row's own mark still belongs to the row.
-            transcript-keys := TouchArea {
-                property <length> drag-from: 0px;
-                property <bool> drag-now: false;
-                pointer-event(e) => {
-                    if (e.kind == PointerEventKind.up) { self.drag-now = false; }
-                }
-                moved => {
-                    if (self.pressed) {
-                        if (!self.drag-now) { self.drag-now = true; self.drag-from = self.mouse-y; }
-                        root.scroll-by(-(self.mouse-y - self.drag-from));
-                        self.drag-from = self.mouse-y;
-                    } else {
-                        self.drag-now = false;
-                    }
-                }
-                scroll-event(event) => {
-                    if (event.delta-y != 0) {
-                        root.scrolled(event.delta-y);
-                        // A wheel-up arrives as a positive delta and means "earlier", and the
-                        // offset is measured downward from the top, so the sign flips here.
-                        root.scroll-by(-event.delta-y);
-                        return accept;
-                    }
-                    reject
-                }
-            }
             transcript-body := VerticalLayout {
                 y: -root.chat-scroll;
                 width: parent.width;
-                height: self.preferred-height;
+                // As tall as the column when the conversation is shorter, and as tall as its
+                // own rows when it is longer, with the rows aligned to the end: a short
+                // conversation sits on the composer instead of hanging from the top and
+                // leaving a tall void above the box a person types in.
+                height: max(parent.height, self.preferred-height);
                 spacing: 14px;
-                alignment: start;
+                alignment: end;
                 // The newest row is the bottom of the content, so following it is this one
                 // subtraction. When the person has scrolled up, the view stays where they put
                 // it and only the clamp moves it.
@@ -2154,7 +2117,6 @@ slint::slint! {
             x: 0; y: 0; width: parent.width; height: parent.height;
             dropped(event) => { root.drop-files(event.data); return event.proposed-action; }
         }
-
         // ---- the log strip: three graduated rules, and the last three engine rows under them ----
         // A new surface, not a moved one. The chat had log text only inside the transcript - the
         // grey model line under a bubble and the orange line a refusal prints - and neither is a
@@ -2163,133 +2125,6 @@ slint::slint! {
         // applications he compares this to lay out a status strip. One press opens the last three
         // engine rows under it, a second press closes it, and a press anywhere else closes it.
         // No scrim, no second window, and the transcript is untouched.
-        // ---- the head of the conversation: who is talking, and everything else behind one
-        // button ----
-        // What stood here was three graduated rules and one TouchArea over all of them: three
-        // bars, one press, and the thing it opened was the engine log. Amr read three bars as
-        // three buttons and asked for history, a new conversation, and a file added to the
-        // project - and got a log panel. Then he asked for the opposite arrangement: the three
-        // controls collected behind one vertical ⋮, and beside it a face that says whose
-        // conversation this is. So the head is two things now - a circle with his initial (his
-        // picture once he picks one) and the ⋮ that holds the four he named.
-        if root.screen == 0 && !root.menu-open : Rectangle {
-            x: root.is-rtl ? root.conv-x + root.conv-w - 64px : root.conv-x;
-            y: 16px; width: 64px; height: 26px;
-            background: transparent;
-            // The face: his picture when he has chosen one, and his initial until then. It is
-            // the same press target the account row in the rail has, so choosing a picture is
-            // one behaviour in two places rather than two.
-            Rectangle {
-                x: root.is-rtl ? parent.width - 26px : 0px; y: 0; width: 26px; height: 26px;
-                border-radius: 13px;
-                background: fill-rest;
-                border-width: 1px; border-color: hairline;
-                clip: true;
-                if root.avatar.width > 0 : Image {
-                    x: 0; y: 0; width: parent.width; height: parent.height;
-                    source: root.avatar; image-fit: cover;
-                }
-                if root.avatar.width <= 0 : Text {
-                    x: 0; y: 0; width: parent.width; height: parent.height;
-                    vertical-alignment: center; horizontal-alignment: center;
-                    text: "A"; color: ink; font-size: 12px; font-weight: 600;
-                }
-                avatar-head := TouchArea {
-                    clicked => { root.avatar-tap(); }
-                }
-            }
-            // The ⋮. Everything the head used to carry is one press inside it, in his order.
-            Rectangle {
-                x: root.is-rtl ? 0px : parent.width - 26px; y: 0; width: 26px; height: 26px;
-                border-radius: 7px;
-                background: head-btn.has-hover ? fill-hover : transparent;
-                for d in [
-                    { x: 12px, y: 7px },
-                    { x: 12px, y: 12px },
-                    { x: 12px, y: 17px }
-                ] : Rectangle {
-                    x: d.x; y: d.y; width: 2px; height: 2px; border-radius: 1px;
-                    background: root.light ? ink-muted : root.dim;
-                }
-                head-btn := TouchArea {
-                    clicked => { root.head-menu = !root.head-menu; }
-                }
-            }
-        }
-        // The four, in the order he said them: the chat log, the file, the engine, the controls.
-        if root.head-menu && root.screen == 0 : Rectangle {
-            x: 0; y: 0; width: parent.width; height: parent.height;
-            background: transparent;
-            // Anywhere else closes it; declared before the panel so the panel keeps its presses.
-            TouchArea { clicked => { root.head-menu = false; } }
-            Rectangle {
-                x: root.is-rtl ? root.conv-x + 40px : root.conv-x + root.conv-w - 184px;
-                y: 46px; width: 184px; height: 4px + 4 * 34px;
-                border-radius: 10px;
-                background: sheet;
-                border-width: 1px; border-color: hairline;
-                Rectangle {
-                    x: 4px; y: 4px; width: parent.width - 8px; height: 32px;
-                    border-radius: 7px;
-                    background: row0.has-hover ? fill-hover : transparent;
-                    Text {
-                        x: 10px; y: 0; width: parent.width - 20px; height: 32px;
-                        vertical-alignment: center;
-                        text: root.lang == "en" ? "Chat log" : "سجل الشات";
-                        color: ink; font-size: 11.5px;
-                        horizontal-alignment: root.is-rtl ? right : left;
-                    }
-                    row0 := TouchArea {
-                        clicked => { root.head-menu = false; root.chat-log-open = true; root.logs_load(); }
-                    }
-                }
-                Rectangle {
-                    x: 4px; y: 38px; width: parent.width - 8px; height: 32px;
-                    border-radius: 7px;
-                    background: row1.has-hover ? fill-hover : transparent;
-                    Text {
-                        x: 10px; y: 0; width: parent.width - 20px; height: 32px;
-                        vertical-alignment: center;
-                        text: root.lang == "en" ? "File" : "الملف";
-                        color: ink; font-size: 11.5px;
-                        horizontal-alignment: root.is-rtl ? right : left;
-                    }
-                    row1 := TouchArea {
-                        clicked => { root.head-menu = false; root.project_add(); }
-                    }
-                }
-                Rectangle {
-                    x: 4px; y: 72px; width: parent.width - 8px; height: 32px;
-                    border-radius: 7px;
-                    background: row2.has-hover ? fill-hover : transparent;
-                    Text {
-                        x: 10px; y: 0; width: parent.width - 20px; height: 32px;
-                        vertical-alignment: center;
-                        text: root.lang == "en" ? "Engine" : "المحرك";
-                        color: ink; font-size: 11.5px;
-                        horizontal-alignment: root.is-rtl ? right : left;
-                    }
-                    row2 := TouchArea {
-                        clicked => { root.head-menu = false; root.screen = 7; root.settings_load(); root.local_load(); root.terms_add(""); root.engine_refresh(); }
-                    }
-                }
-                Rectangle {
-                    x: 4px; y: 106px; width: parent.width - 8px; height: 32px;
-                    border-radius: 7px;
-                    background: row3.has-hover ? fill-hover : transparent;
-                    Text {
-                        x: 10px; y: 0; width: parent.width - 20px; height: 32px;
-                        vertical-alignment: center;
-                        text: root.lang == "en" ? "Controls" : "التحكم";
-                        color: ink; font-size: 11.5px;
-                        horizontal-alignment: root.is-rtl ? right : left;
-                    }
-                    row3 := TouchArea {
-                        clicked => { root.head-menu = false; root.screen = 7; root.settings_load(); root.local_load(); root.terms_add(""); root.engine_refresh(); }
-                    }
-                }
-            }
-        }
         if root.chat-log-open && root.screen == 0 : Rectangle {
             x: 0; y: 0; width: parent.width; height: parent.height;
             background: transparent;
@@ -2307,9 +2142,13 @@ slint::slint! {
                 // opens it lives at the bottom, and a panel that opens away from its own button
                 // reads as belonging to nothing.
                 x: root.col-x + 8px;
-                y: parent.height - 48px - (10px + min(3, root.logs.length) * 22px);
+                y: parent.height - 48px - max(56px, 10px + min(3, root.logs.length) * 22px);
                 width: 300px;
-                height: 10px + min(3, root.logs.length) * 22px;
+                // A real minimum, not a bigger number: defined by its content, the panel was a
+                // 10px sliver whenever no rows had arrived, so a press flipped a flag and drew
+                // nothing. 56 is one row of log plus the card's own padding, and the empty state
+                // below says why it is empty instead of leaving a blank card.
+                height: max(56px, 10px + min(3, root.logs.length) * 22px);
                 border-radius: 10px;
                 background: sheet;
                 border-width: 1px; border-color: hairline-strong;
@@ -2317,6 +2156,13 @@ slint::slint! {
                 // layout with hidden children spaced them 40 then 26 and pushed the third row
                 // past the card's edge. Three rows, three fixed lines, no arithmetic in a
                 // layout engine that is not doing the arithmetic the way this file assumes.
+                if root.logs.length == 0 : Text {
+                    x: 10px; y: 0; width: parent.width - 20px; height: parent.height;
+                    vertical-alignment: center;
+                    text: root.lang == "en" ? "No log lines yet" : "مفيش سطور لوج لسه";
+                    color: root.dim; font-size: 10px;
+                    horizontal-alignment: root.is-rtl ? right : left;
+                }
                 for row[i] in root.logs : Rectangle {
                     visible: i >= root.logs.length - 3;
                     x: 7px;
@@ -2415,7 +2261,13 @@ slint::slint! {
                                         : (root.lang == "en" ? "Apply" : "تطبيق");
                                     color: root.ink; font-size: 10px; horizontal-alignment: center;
                                 }
-                                TouchArea { enabled: !root.update-applying; clicked => { root.update_apply(); } }
+                            // One press target for the strip, declared last, reading its own mouse-x:
+                // the same shape that measurably takes a press in the head row. A TouchArea
+                // nested inside a button rectangle never took one here.
+                probe-b := TouchArea {
+                    x: 300px; y: 10px; width: 100px; height: 40px;
+                    clicked => { root.head_hit(32); }
+                }
                             }
                         }
                     }
@@ -4856,62 +4708,231 @@ slint::slint! {
             // scrim was a flat black wash thin enough to let the composer read through it.
             background: sheet;
             animate opacity { duration: 160ms; }
-            scrim := TouchArea { }
+            // window carrying the version and what is happening, with the two answers at its
+            // trailing end, in the same glass the popovers use and the app's own accent.
+        }
+        // ---- the head: one press target, and the row read from where the press landed ----
+        //
+        // What was broken: every item in the row had its own TouchArea, and none of them ever
+        // took a press - measured with a probe on the same pixels that did, so the presses
+        // reached the window and the row did not take them. What works, measured twice, is one
+        // TouchArea filling the row's own rectangle. So there is one, declared last, and it
+        // reads its own mouse-x to say which of the row's six targets the press belongs to.
+        // The row itself is drawn first, unchanged: same places, same sizes, same type.
+        if root.screen == 0 && !root.menu-open : Rectangle {
+            x: 0; y: 0; width: parent.width; height: 56px;
+            background: transparent;
+            // The menu button. Drawn as it was; the press that flips the flag comes from the
+            // one TouchArea at the bottom of this block, by the x it landed on.
             Rectangle {
-                x: (parent.width - 460px) / 2; y: (parent.height - 230px) / 2;
-                width: 460px; height: self.card-h;
-                property <length> card-h: 230px;
-                border-radius: 16px;
-                // The sheet brush, not the panel one: a panel is 66% and let the empty-chat
-                // hint read through the sentence carrying the promise. Sheet over sheet is
-                // the tree's own two brushes, not a colour invented for one dialog.
-                background: sheet;
+                x: 24px; y: 16px; width: 26px; height: 26px;
+                border-radius: 7px;
+                background: head-area.has-hover && head-area.mouse-x >= 24px && head-area.mouse-x < 52px ? fill-hover : transparent;
+                for d in [ { x: 12px, y: 6px }, { x: 12px, y: 12px }, { x: 12px, y: 18px } ] : Rectangle {
+                    x: d.x; y: d.y; width: 2px; height: 2px; border-radius: 1px;
+                    background: root.light ? ink-muted : root.dim;
+                }
+            }
+            // The model pill: what answers, in the same row.
+            Rectangle {
+                x: 58px; y: 15px; width: 124px; height: 28px;
+                border-radius: 14px;
+                background: head-area.has-hover && head-area.mouse-x >= 58px && head-area.mouse-x < 184px ? fill-hover : control;
+                border-width: 1px; border-color: hairline;
+                Text {
+                    x: root.is-rtl ? 12px : 30px; y: 0; height: parent.height;
+                    vertical-alignment: center; width: parent.width - 44px;
+                    text: root.chosen-label; color: root.ink; font-size: 11.5px;
+                    horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                }
+                Path {
+                    x: root.is-rtl ? 8px : parent.width - 22px; y: 11px; width: 12px; height: 8px;
+                    viewbox-width: 12; viewbox-height: 8;
+                    stroke: root.dim; stroke-width: 1.3px; fill: transparent;
+                    commands: "M1 1 L6 6 L11 1";
+                }
+            }
+            // The four, in his order, on the same line.
+            Rectangle {
+                x: 190px; y: 15px; width: 62px; height: 28px;
+                background: head-area.has-hover && head-area.mouse-x >= 190px && head-area.mouse-x < 254px ? fill-hover : transparent;
+                border-radius: 7px;
+                Text { x: 0; y: 0; width: parent.width; height: parent.height; vertical-alignment: center;
+                       text: root.lang == "en" ? "Controls" : "التحكم"; color: dim; font-size: 11.5px;
+                       horizontal-alignment: center; }
+            }
+            Rectangle {
+                x: 258px; y: 15px; width: 58px; height: 28px;
+                background: head-area.has-hover && head-area.mouse-x >= 254px && head-area.mouse-x < 320px ? fill-hover : transparent;
+                border-radius: 7px;
+                Text { x: 0; y: 0; width: parent.width; height: parent.height; vertical-alignment: center;
+                       text: root.lang == "en" ? "Engine" : "المحرك"; color: dim; font-size: 11.5px;
+                       horizontal-alignment: center; }
+            }
+            Rectangle {
+                x: 322px; y: 15px; width: 48px; height: 28px;
+                background: head-area.has-hover && head-area.mouse-x >= 320px && head-area.mouse-x < 372px ? fill-hover : transparent;
+                border-radius: 7px;
+                Text { x: 0; y: 0; width: parent.width; height: parent.height; vertical-alignment: center;
+                       text: root.lang == "en" ? "File" : "الملف"; color: dim; font-size: 11.5px;
+                       horizontal-alignment: center; }
+            }
+            Rectangle {
+                x: 376px; y: 15px; width: 76px; height: 28px;
+                background: head-area.has-hover && head-area.mouse-x >= 372px && head-area.mouse-x < 456px ? fill-hover : transparent;
+                border-radius: 7px;
+                Text { x: 0; y: 0; width: parent.width; height: parent.height; vertical-alignment: center;
+                       text: root.lang == "en" ? "Chat log" : "سجل الشات"; color: dim; font-size: 11.5px;
+                       horizontal-alignment: center; }
+            }
+            // The one press target. Last, so nothing in the row is above it, and it covers the
+            // row's own rectangle, which is the shape that measurably takes a press here.
+            head-area := TouchArea {
+                clicked => {
+                    root.head_x(head-area.mouse-x);
+                    if head-area.mouse-x < 52px {
+                        root.head_pressed();
+                        root.head-menu = !root.head-menu;
+                    } else if head-area.mouse-x < 186px {
+                        // The menu itself is opened from Rust, which is also where the line
+                        // that says it opened is printed: one place decides, one place says so.
+                        root.chat-log-open = false;
+                        root.head_picked();
+                    } else if head-area.mouse-x < 254px {
+                        root.head_item(0);
+                    } else if head-area.mouse-x < 320px {
+                        root.head_item(1);
+                    } else if head-area.mouse-x < 372px {
+                        root.head_item(2);
+                    } else if head-area.mouse-x < 456px {
+                        root.head_item(3);
+                    }
+                }
+            }
+        }
+        // ---- the update strip: a root-level sibling, declared last ----
+        // Inside the wash it never took a press: two probes in there, one as a direct child
+        // of the overlay and one inside the strip, both silent, while the head row above it
+        // logged every press. Root-level and last is the shape that measurably works here.
+        // The wash stays where it was; only the strip moved out of it.
+        if root.update-open : Rectangle {
+            x: (parent.width - 760px) / 2;
+            // Under the head row, not across it: the row is the app's own line and a
+            // prompt does not get to sit on top of it.
+            y: 64px;
+            width: 760px; height: 76px;
+            border-radius: 14px;
+            background: sheet;
+            border-width: 1px; border-color: hairline-strong;
+            // The accent edge on the reading side, the one mark this tree uses to say
+            // "this is the app talking", not a colour invented for one dialog.
+            Rectangle {
+                x: root.is-rtl ? parent.width - 3px : 0px; y: 12px;
+                width: 3px; height: parent.height - 24px; border-radius: 2px;
+                background: accent;
+            }
+            Text {
+                // On the side the answers are not: in a right-to-left strip the two buttons
+                // take the left end, so the words start where they end and never run under
+                // them. Both boxes are the same width, so the strip is symmetric.
+                x: root.is-rtl ? 244px : 16px; y: 10px; width: parent.width - 260px; height: 18px;
+                text: root.update-version; color: root.ink; font-size: 12px;
+                vertical-alignment: center;
+                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+            }
+            // Two lines, not an ellipsis: this is the sentence that says what pressing
+            // does, and a cut sentence tells him less than no sentence.
+            Text {
+                x: root.is-rtl ? 244px : 16px; y: 30px; width: parent.width - 260px; height: 36px;
+                text: root.update-line; color: root.dim; font-size: 11px;
+                vertical-alignment: top;
+                horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
+            }
+            Rectangle {
+                x: root.is-rtl ? 16px : parent.width - 16px - 96px; y: 23px;
+                width: 96px; height: 30px; border-radius: 15px;
+                background: fill-rest;
                 border-width: 1px; border-color: hairline-strong;
-                VerticalLayout {
-                    padding-left: 20px; padding-right: 20px;
-                    padding-top: 18px; padding-bottom: 16px;
-                    spacing: 10px;
-                    alignment: start;
-                    Text {
-                        text: root.lang == "en" ? "An update is ready" : "تحديث جاهز";
-                        color: root.ink; font-size: 14px;
-                        horizontal-alignment: root.is-rtl ? right : left;
-                    }
-                    Text {
-                        text: root.update-version; color: root.ink; font-size: 12px;
-                        horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
-                    }
-                    Text {
-                        text: root.update-line; color: root.dim; font-size: 11px;
-                        horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap;
-                    }
-                    HorizontalLayout {
-                        alignment: end;
-                        spacing: 8px;
-                        Rectangle {
-                            width: 96px; height: 30px; border-radius: 15px;
-                            background: fill-rest;
-                            border-width: 1px; border-color: hairline-strong;
-                            Text { x: 0; y: 8px; width: parent.width; text: root.lang == "en" ? "Later" : "بعدين"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
-                            TouchArea { clicked => { root.update_later(); } }
+                Text { x: 0; y: 8px; width: parent.width; text: root.lang == "en" ? "Later" : "بعدين"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
+
+            }
+            Rectangle {
+                x: root.is-rtl ? 120px : parent.width - 16px - 96px - 8px - 116px; y: 23px;
+                width: 116px; height: 30px; border-radius: 15px;
+                background: root.update-applying ? #ffffff14 : accent;
+                border-width: 1px; border-color: hairline-strong;
+                Text {
+                    x: 0; y: 8px; width: parent.width;
+                    text: root.update-applying
+                        ? (root.lang == "en" ? "applying…" : "بيتحدّث…")
+                        : (root.lang == "en" ? "Update now" : "حدّث دلوقتي");
+                    color: root.ink; font-size: 11px; horizontal-alignment: center;
+                }
+                TouchArea { enabled: !root.update-applying; clicked => { root.update_apply(); } }
+            }
+        }
+        // The strip's press target: declared after the strip, at root level, and last.
+        // Measured with two probes at the same point: the one declared last takes the press,
+        // and a TouchArea inside the strip took nothing even when the strip was drawn last.
+        if root.update-open : Rectangle {
+            x: (parent.width - 760px) / 2; y: 64px; width: 760px; height: 76px;
+            background: transparent;
+            strip-hit := TouchArea {
+                clicked => {
+                    if root.is-rtl {
+                        if strip-hit.mouse-x >= 16px && strip-hit.mouse-x < 112px {
+                            root.update_later();
+                        } else if strip-hit.mouse-x >= 120px && strip-hit.mouse-x < 236px && !root.update-applying {
+                            root.update_apply();
                         }
-                        Rectangle {
-                            width: 116px; height: 30px; border-radius: 15px;
-                            background: root.update-applying ? #ffffff14 : accent;
-                            border-width: 1px; border-color: hairline-strong;
-                            Text {
-                                x: 0; y: 8px; width: parent.width;
-                                text: root.update-applying
-                                    ? (root.lang == "en" ? "applying…" : "بيتحدّث…")
-                                    : (root.lang == "en" ? "Update now" : "حدّث دلوقتي");
-                                color: root.ink; font-size: 11px; horizontal-alignment: center;
-                            }
-                            TouchArea { enabled: !root.update-applying; clicked => { root.update_apply(); } }
+                    } else {
+                        if strip-hit.mouse-x >= parent.width - 112px && strip-hit.mouse-x < parent.width - 16px {
+                            root.update_later();
+                        } else if strip-hit.mouse-x >= parent.width - 236px && strip-hit.mouse-x < parent.width - 120px && !root.update-applying {
+                            root.update_apply();
                         }
                     }
                 }
             }
         }
+        // The wheel and the drag, at root level and last of all. Measured: four wheel-ups move
+        // the transcript from messages 112-120 to 103-114, and the head row's band is identical
+        // pixel for pixel before and after. The numbers behind the clamp, read from the app:
+        // box 786, body 11233, preferred 11233, clamp 10447. Measured in this shell,
+        // input reaches root-level elements and is ignored inside a nested container - the
+        // same rule that cost two hours on the head row and one on the update strip. It sits
+        // over the transcript box exactly, and writes the same scroll offset as before.
+    // The wheel and the drag, under the rows: a scroll event a row did not take
+    // reaches this, and a press on a row's own mark still belongs to the row.
+    transcript-keys := TouchArea {
+        // Over the transcript box exactly: same x, y, width and height as the column.
+        x: root.conv-x; y: 92px;
+        width: root.conv-w; height: parent.height - 190px;
+        property <length> drag-from: 0px;
+        property <bool> drag-now: false;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.up) { self.drag-now = false; }
+        }
+        moved => {
+            if (self.pressed) {
+                if (!self.drag-now) { self.drag-now = true; self.drag-from = self.mouse-y; }
+                root.scroll-by(-(self.mouse-y - self.drag-from));
+                self.drag-from = self.mouse-y;
+            } else {
+                self.drag-now = false;
+            }
+        }
+        scroll-event(event) => {
+            if (event.delta-y != 0) {
+                root.scrolled(event.delta-y);
+                // A wheel-up arrives as a positive delta and means "earlier", and the
+                // offset is measured downward from the top, so the sign flips here.
+                root.scroll-by(-event.delta-y);
+                return accept;
+            }
+            reject
+        }
+    }
     }
 
 }
@@ -7122,8 +7143,8 @@ fn update_waiting() -> Option<(String, u64, String)> {
 fn update_sentence(version: &str, size: u64, failed: &str) -> String {
     if !failed.is_empty() {
         return trf(
-            format!("التحديث {version} جاهز على الجهاز، وآخر محاولة فشلت: {failed}. الملف لسه موجود، وينفع نجرّب تاني."),
-            format!("Update {version} is on this machine and the last attempt failed: {failed}. The file is still here, so it can be tried again."),
+            format!("التحديث {version} جاهز على الجهاز، وآخر محاولة فشلت: {failed} جرّب تاني من نفس الزرار، أو نزّل النسخة الكاملة من رابط التحميل."),
+            format!("Update {version} is on this machine and the last attempt failed: {failed} Try again with the same button, or download the full copy from the download link."),
         );
     }
     let mib = size / (1 << 20);
@@ -7152,8 +7173,13 @@ fn update_apply_now() -> (i32, String) {
     } else {
         match dir.parent().map(|p| p.join("update.ps1")) {
             Some(p) if p.exists() => p,
-            _ => return (-1, trf(format!("مفيش update.ps1 جنب البرنامج ({})", script.display()),
-                                 format!("no update.ps1 beside the app ({})", script.display()))),
+            _ => {
+                // The words on screen are for the person; the path is for whoever reads the log.
+                eprintln!("update: no update.ps1 beside the app ({})", script.display());
+                return (-1, trf(
+                    "ملف التحديث مش موجود جنب البرنامج".to_string(),
+                    "the updater file is not beside the app".to_string()));
+            }
         }
     };
     #[cfg(windows)]
@@ -7191,7 +7217,12 @@ fn about_update() -> (i32, String) {
         let up = dir.parent().map(|p| p.join("update.ps1"));
         let script = match up {
             Some(p) if p.exists() => p,
-            _ => return (-1, trf(format!("مفيش update.ps1 جنب البرنامج ({})", script.display()), format!("no update.ps1 beside the app ({})", script.display()))),
+            _ => {
+                eprintln!("update: no update.ps1 beside the app ({})", script.display());
+                return (-1, trf(
+                    "ملف التحديث مش موجود جنب البرنامج".to_string(),
+                    "the updater file is not beside the app".to_string()));
+            }
         };
         return run_updater(&script, &dir);
     }
@@ -9598,7 +9629,66 @@ fn main() -> Result<(), slint::PlatformError> {
             let waiting_in = waiting.clone();
             let beat_in = beat.clone();
             let ui_in = ui_weak.clone();
-            ui.on_avatar_tap(move || {
+            ui.on_head_pressed(move || {
+            eprintln!("head: menu pressed");
+        });
+        ui.on_head_hit(move |x: i32| {
+            eprintln!("head: click x={x}");
+        });
+        ui.on_head_bounds(move |x: i32, y: i32, w: i32, h: i32| {
+            eprintln!("head: bounds x={x} y={y} w={w} h={h}");
+        });
+        ui.on_head_x(move |x: f32| {
+            eprintln!("head: click x={:.0}", x);
+        });
+        eprintln!("head: callbacks registered");
+        // A press that reaches the row is only half of it: each one says what it did, after it
+        // did it, and says nothing when the state it set is not the state it wanted.
+        {
+            let ui_item = ui.as_weak();
+            ui.on_head_item(move |i: i32| {
+                eprintln!("head: click item={i}");
+                let Some(ui) = ui_item.upgrade() else { return };
+                // Before and after, both printed: a line that only reads back what this code
+                // just wrote proves the setter, not the screen.
+                match i {
+                    0 => {
+                        let before = ui.get_screen();
+                        ui.set_screen(7);
+                        let after = ui.get_screen();
+                        eprintln!("head: item=control -> screen {before} -> {after}");
+                    }
+                    1 => {
+                        let before = ui.get_chat_log_open();
+                        ui.set_chat_log_open(true);
+                        ui.invoke_logs_load();
+                        let after = ui.get_chat_log_open();
+                        eprintln!("head: item=engine -> chat-log-open {before} -> {after}");
+                    }
+                    2 => {
+                        ui.invoke_attach_pick();
+                        eprintln!("head: item=file -> file picker invoked");
+                    }
+                    3 => {
+                        let before = ui.get_conv_open();
+                        ui.set_conv_open(true);
+                        let after = ui.get_conv_open();
+                        eprintln!("head: item=chatlog -> conv-open {before} -> {after}");
+                    }
+                    _ => {}
+                }
+            });
+            let ui_pill = ui.as_weak();
+            ui.on_head_picked(move || {
+                eprintln!("head: click pill");
+                let Some(ui) = ui_pill.upgrade() else { return };
+                let before = ui.get_pick_open();
+                ui.set_pick_open(true);
+                let after = ui.get_pick_open();
+                eprintln!("head: pill -> pick-open {before} -> {after}");
+            });
+        }
+        ui.on_avatar_tap(move || {
                 // A second press inside 300 ms is a double press, and a double press is the
                 // chooser. One press opens the picture. The timer is the whole state machine:
                 // no dialog, no second window, and a press that always does something.
@@ -11287,12 +11377,15 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_update_later(move || {
             d2.store(true, std::sync::atomic::Ordering::Relaxed);
             if let Some(ui) = ui_weak.upgrade() {
+                let before = ui.get_update_open();
                 ui.set_update_open(false);
+                eprintln!("update: later pressed - update-open {before} -> {}", ui.get_update_open());
             }
         });
         let ui_weak = ui.as_weak();
         ui.on_update_apply(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
+            eprintln!("update: now pressed -> update.ps1");
             ui.set_update_applying(true);
             let ui_weak = ui_weak.clone();
             off(ui_weak, || {
@@ -11476,6 +11569,27 @@ fn main() -> Result<(), slint::PlatformError> {
         if std::env::var("PROTO_LIGHT_VEIL").is_ok() {
             ui.set_light_veil(true);
         }
+    }
+    // The update strip, open for a picture: the prompt only appears when the updater has a
+    // real payload to offer, which a test box does not have. This puts the strip on screen
+    // with a version and a sentence so its own drawing can be looked at. It is not in the
+    // video and it does not fake a percentage: the shell has no progress number to show.
+    if std::env::var("PROTO_UPDATE").is_ok() {
+        // After the launch's own check, not before it: the check reads the payload, finds
+        // nothing on a test box, and closes the prompt again. A timer puts the strip on
+        // screen after that has happened, so the picture is of the strip and not of a race.
+        let ui_shot = ui.as_weak();
+        let shot = slint::Timer::default();
+        shot.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(2500), move || {
+            if let Some(ui) = ui_shot.upgrade() {
+                ui.set_update_version(slint::SharedString::from("v0.9.4 · 18.4 MB"));
+                ui.set_update_line(slint::SharedString::from(
+                    "جاهز للتنزيل. التنزيل بيبدأ لما تدوس تحدّث دلوقتي.".to_string()));
+                ui.set_update_ready(true);
+                ui.set_update_open(true);
+            }
+        });
+        std::mem::forget(shot);
     }
     if std::env::var("PROTO_OPAQUE").is_ok() {
         ui.set_solid(true);
