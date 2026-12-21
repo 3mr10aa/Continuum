@@ -103,6 +103,33 @@ class ReadTests(unittest.TestCase):
         self.assertEqual(out["counts"]["walls"], 1)
         self.assertEqual(out["counts"]["openings"], 1)
 
+    def test_a_column_placed_as_a_block_is_a_column(self):
+        """An INSERT whose block name says column is a column, sized by what the block draws."""
+        block_name = "COLUMN_400"
+        body = [
+            (0, "SECTION"), (2, "BLOCKS"),
+            (0, "BLOCK"), (8, "0"), (2, block_name), (70, 0), (10, 0), (20, 0), (30, 0),
+            (0, "LWPOLYLINE"), (8, "0"), (90, 4), (70, 1),
+            (10, -200), (20, -200), (10, 200), (20, -200), (10, 200), (20, 200), (10, -200), (20, 200),
+            (0, "ENDBLK"), (8, "0"),
+            (0, "ENDSEC"),
+            (0, "SECTION"), (2, "ENTITIES"),
+            (0, "LINE"), (8, "A-WALL"), (10, 0), (20, 0), (11, 5000), (21, 0),
+            (0, "LINE"), (8, "A-WALL"), (10, 0), (20, 200), (11, 5000), (21, 200),
+            (0, "INSERT"), (8, "0_INSERT_BLOCK"), (2, block_name), (10, 2500), (20, 100),
+            (0, "ENDSEC"), (0, "EOF"),
+        ]
+        text = "".join(f"{code}\n{value}\n" for code, value in body)
+        with tempfile.NamedTemporaryFile("w", suffix=".dxf", delete=False) as f:
+            f.write(text)
+            name = f.name
+        self.addCleanup(lambda: Path(name).unlink(missing_ok=True))
+        out = read_drawing(name)
+        self.assertEqual(out["counts"]["columns"], 1)
+        column = out["model"]["columns"][0]
+        self.assertEqual((round(column["width"]), round(column["depth"])), (400, 400))
+        self.assertEqual((round(column["center"][0]), round(column["center"][1])), (2500, 100))
+
     @unittest.skipUnless(
         (Path(os.environ.get("CONTINUUM_DXF_FIXTURES", "/downloads")) / "26-3.dxf").is_file(),
         "the real linework drawing is not on this machine")
@@ -119,6 +146,12 @@ class ReadTests(unittest.TestCase):
         self.assertEqual(out["counts"]["walls"], 384)
         self.assertEqual(out["counts"]["openings"], 292)
         self.assertEqual(out["counts"]["stairs"], 5)
+        # 99 columns, all of them INSERTs of pb-bt-column_hanging_25/29/33: the page drew
+        # them as dots while the header counted none, because a column was only ever looked
+        # for on a closed polyline.
+        self.assertEqual(out["counts"]["columns"], 99)
+        sizes = sorted({round(c["width"]) for c in out["model"]["columns"]})
+        self.assertEqual(sizes, [250, 290, 330], "the size is what the block draws")
 
     def test_a_missing_file_is_named(self):
         with self.assertRaises(GeometryRefused) as caught:

@@ -62,7 +62,7 @@ def _segments(entities, layer_re):
 
 
 def recognize(entities: list[dict], height=3000.0, t_min=50.0, t_max=600.0,
-              level_name="Level 1") -> dict:
+              level_name="Level 1", blocks: dict | None = None) -> dict:
     """Raw CAD entities -> canonical model. Walls from parallel line pairs."""
     lvl = {"id": "L1", "name": level_name, "elevation": 0.0}
     segs = _segments(entities, WALL_LAYER)
@@ -107,7 +107,7 @@ def recognize(entities: list[dict], height=3000.0, t_min=50.0, t_max=600.0,
              "openings": [], "columns": [], "stairs": [], "wall_layers": wall_layers}
     _recognize_openings(entities, model)
     _recognize_stairs(entities, model)
-    _recognize_columns(entities, model, height)
+    _recognize_columns(entities, model, height, blocks)
     return model
 
 
@@ -246,8 +246,48 @@ def _recognize_stairs(entities, model):
         })
 
 
-def _recognize_columns(entities, model, height):
+def _block_size(blocks: dict | None, name: str) -> tuple[float, float] | None:
+    """A block's own footprint, measured from the geometry it holds.
+
+    The number in a block's name is a label its author wrote; the size is what the block
+    draws. `pb-bt-column_hanging_25` measures 250 mm, and the reader takes the measurement,
+    not the name - a block called `..._25` that draws a 300 mm column is a 300 mm column.
+    """
+    block = (blocks or {}).get(name)
+    if not block:
+        return None
+    pts = [p for e in (block.get("entities") or []) for p in (e.get("pts") or [])]
+    if not pts:
+        return None
+    xs = [p[0] for p in pts]; ys = [p[1] for p in pts]
+    return (max(xs) - min(xs), max(ys) - min(ys))
+
+
+def _recognize_columns(entities, model, height, blocks: dict | None = None):
     for e in entities:
+        # A column arrives two ways: a closed polyline on a column layer, or a block placed
+        # with an INSERT whose block name says what it is. 26-3's 99 columns are all the
+        # second kind - `pb-bt-column_hanging_25/29/33` on generic insert layers - and the
+        # page showed them as dots while the header counted none of them.
+        if e["type"] == "INSERT":
+            name = str(e.get("name") or "")
+            if not COL_LAYER.search(name):
+                continue
+            _p = e.get("pts") or []
+            if not _p:
+                continue
+            size = _block_size(blocks, name)
+            if size is None:
+                continue
+            w, d = size
+            if not (150 <= w <= 2000 and 150 <= d <= 2000):
+                continue
+            cx, cy = _p[0][0], _p[0][1]
+            model["columns"].append({"id": f"C{len(model['columns']) + 1}", "level": "L1",
+                                     "center": [round(cx, 3), round(cy, 3)],
+                                     "width": round(w, 3), "depth": round(d, 3), "height": height,
+                                     "source": {"layer": e.get("layer"), "block": name}})
+            continue
         if e["type"] not in ("LWPOLYLINE", "POLYLINE") or not e.get("closed"):
             continue
         if not COL_LAYER.search(e.get("layer", "")):

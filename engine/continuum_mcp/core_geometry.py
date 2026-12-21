@@ -376,7 +376,7 @@ def _model_from_dxf(file: Path, wall_height: float, source: Path, route: str) ->
     if not entities:
         raise GeometryRefused("no_entities", "the DXF carries no entities in its model space")
 
-    model = recognize(entities, height=wall_height)
+    model = recognize(entities, height=wall_height, blocks=read.get("blocks") or {})
     dropped = _drop_far_walls(model)
     counts = _counts(model)
     layers = sorted({str(e.get("layer") or "") for e in entities if e.get("layer")})
