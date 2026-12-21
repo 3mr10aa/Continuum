@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-21T21:05Z",
+ "generated_at": "2026-12-21T21:06Z",
  "root": "continuum",
  "excludes": [
   "SHA256SUMS.json",
@@ -11,7 +11,7 @@
   "native/revit-appbundle/Contents/*.dll"
  ],
  "file_count": 1300,
- "total_bytes": 25738469,
+ "total_bytes": 25739045,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -2356,8 +2356,8 @@
   },
   {
    "path": "installer/continuum.iss",
-   "bytes": 22537,
-   "sha256": "cd79ce364c5b08df0cef761d3d1f5ee049d5da16c7fcba7dc44af54b18cce434"
+   "bytes": 23113,
+   "sha256": "d45cb183fc69a700c17f5e4232750a5ed70236ecbd6b9f8ded048740eb0b68ed"
   },
   {
    "path": "installer/sign-manifest.py",

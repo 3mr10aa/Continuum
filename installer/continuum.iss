@@ -137,6 +137,13 @@ Source: "..\package\build.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\package\sculta\*"; DestDir: "{app}\sculta"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\package\shell\*"; DestDir: "{app}\shell"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\package\py\*"; DestDir: "{app}\py"; Flags: recursesubdirs createallsubdirs ignoreversion
+; The engine's own scripts, copied into the payload by the build (ifc_roundtrip.py,
+; voice_smoke.py, glossary_on_clip.py, voice_routes.py). They were in the payload and in
+; the manifest and had no line here, so the setup never copied them and its own payload
+; check failed with 21 - "a file is missing" - on every build whose voice and IFC steps
+; ran. The rule this line keeps: what the manifest counts is installed, and what is
+; installed is counted.
+Source: "..\package\engine\*"; DestDir: "{app}\engine"; Flags: recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "..\package\continuum_mcp\*"; DestDir: "{app}\continuum_mcp"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\package\continuum_tokens\*"; DestDir: "{app}\continuum_tokens"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\package\autodesk_mcp\*"; DestDir: "{app}\autodesk_mcp"; Flags: recursesubdirs createallsubdirs ignoreversion
