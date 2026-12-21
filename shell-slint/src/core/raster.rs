@@ -799,3 +799,53 @@ fn inside_quad(pts: &[[f32; 3]; 4], x: f32, y: f32) -> bool {
     let poly: Vec<[f32; 2]> = pts.iter().map(|p| [p[0], p[1]]).collect();
     point_in(&poly, [x, y])
 }
+
+
+#[cfg(test)]
+mod fit_tests {
+    use super::*;
+
+    /// The page's own arithmetic, without a picture: a box drawn at the page's scale has to land
+    /// inside the canvas. The numbers are 26-3's - a 93.04 m building on the canvas the shell
+    /// gives it in a 1600x1000 window, 687 px by 876 px - and the two centres are the fitted one
+    /// and the one the corner cluster gave, which is the defect this holds shut.
+    fn corners_inside(center: [f32; 2]) -> (bool, f32) {
+        let side = 93_040.0f32;
+        let args = PlanArgs {
+            ss: 1,
+            shapes: &[],
+            center,
+            span: side * 1.12,
+            extents: [side, side],
+            zoom: 1.0,
+            pan: [0.0, 0.0],
+            hover: None,
+            details: 0.0,
+        };
+        let (w, h) = (687.0f32, 876.0f32);
+        let v = View2::new(&args, w, h);
+        let half = side / 2.0;
+        let mut worst = 0.0f32;
+        for p in [[-half, -half], [half, -half], [half, half], [-half, half]] {
+            let q = v.to(p);
+            let out_x = (0.0 - q[0]).max(q[0] - w).max(0.0);
+            let out_y = (0.0 - q[1]).max(q[1] - h).max(0.0);
+            worst = worst.max(out_x).max(out_y);
+        }
+        (worst <= 0.5, worst)
+    }
+
+    #[test]
+    fn the_box_that_is_drawn_lands_inside_the_canvas() {
+        let (inside, worst) = corners_inside([0.0, 0.0]);
+        println!("FITBOX centre=(0,0) inside={inside} worst={worst:.1}px");
+        assert!(inside, "the fitted box must land inside the canvas: {worst:.1} px outside");
+    }
+
+    #[test]
+    fn the_corner_cluster_centre_puts_the_same_box_outside() {
+        let (inside, worst) = corners_inside([-29_410.0, 29_362.0]);
+        println!("FITBOX centre=cluster inside={inside} worst={worst:.1}px");
+        assert!(!inside, "the defect has to be measurable: {worst:.1} px outside is inside");
+    }
+}
