@@ -129,7 +129,7 @@ def _first(text: str, chars: int) -> str:
     return flat[:chars] + ("…" if len(flat) > chars else "")
 
 
-def _one(row: dict, index: int) -> str:
+def _one(row: dict, index: int, answers: bool = True) -> str:
     question = _first(row.get("question", ""), 220)
     answer = _first(row.get("answer", ""), ANSWER_CHARS)
     model = row.get("model") or "?"
@@ -137,7 +137,14 @@ def _one(row: dict, index: int) -> str:
     files = [f for f in (row.get("files") or []) if f]
     tag = " [arena]" if row.get("source") == "arena" else ""
     line = f"[{index}] {_when(row)}{tag} — he asked: {question}"
-    if answer:
+    if not answers:
+        # The question, what ran and what it touched - and not the reply's words. A small model
+        # copies the sentence it was handed: on run 50916705842 a question about example_r14.dwg
+        # was answered with the previous turn's "example_r13.dwg ... 1484 elements". A turn whose
+        # answer comes from a drawing the engine has just read does not need the earlier prose,
+        # and that prose carries a different file's name.
+        pass
+    elif answer:
         line += f"\n    you answered ({model}): {answer}"
     else:
         line += f"\n    you answered ({model}): nothing — the turn failed ({row.get('status') or 'no reason recorded'})"
@@ -148,8 +155,13 @@ def _one(row: dict, index: int) -> str:
     return line
 
 
-def render(turns: dict, *, max_chars: int = MAX_CHARS) -> str:
-    """The block a model reads. Empty when there is nothing to remember."""
+def render(turns: dict, *, max_chars: int = MAX_CHARS, answers: bool = True) -> str:
+    """The block a model reads. Empty when there is nothing to remember.
+
+    `answers=False` keeps what he asked, what ran and what it touched, and drops the reply's own
+    words: the caller uses it on a turn where the answer comes from something the engine just
+    read, where the earlier sentence is the thing a small model copies instead of answering.
+    """
     same = list((turns or {}).get("same") or [])
     other = list((turns or {}).get("other") or [])
     if not same and not other:
@@ -157,10 +169,10 @@ def render(turns: dict, *, max_chars: int = MAX_CHARS) -> str:
     parts: list[str] = []
     if same:
         parts.append("This conversation so far, oldest first:")
-        parts += [_one(row, i + 1) for i, row in enumerate(same)]
+        parts += [_one(row, i + 1, answers) for i, row in enumerate(same)]
     if other:
         parts.append("Earlier conversations on this machine, newest first:")
-        parts += [_one(row, i + 1) for i, row in enumerate(other)]
+        parts += [_one(row, i + 1, answers) for i, row in enumerate(other)]
     text = "\n".join(parts)
     if len(text) > max_chars:
         # Keep the newest turns, which is the end of the block: what happened last is what the

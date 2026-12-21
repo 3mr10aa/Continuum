@@ -2214,9 +2214,10 @@ class ApiServer:
                 # work again, which is what the owner saw. A read that fails is a note in the
                 # log, never a failed turn.
                 memory_block = ""
+                memory_turns = {}
                 try:
-                    memory_block = chat_memory.render(chat_memory.recent(app.collector,
-                                                                         session_id=session_id))
+                    memory_turns = chat_memory.recent(app.collector, session_id=session_id)
+                    memory_block = chat_memory.render(memory_turns)
                 except Exception as exc:  # noqa: BLE001 - memory is never worth a turn
                     app.run_log.append({"event": "memory_unreadable",
                                         "error": f"{type(exc).__name__}: {exc}"})
@@ -2365,9 +2366,29 @@ class ApiServer:
                                 # gave its result to the model, which then spoke. The stream
                                 # says which layer read the drawing and what it returned, so
                                 # the answer is provable without trusting the model's prose.
+                                _result = _outcome.get("result") or {}
+                                _elements = ""
+                                try:
+                                    _body = json.loads(str(_result.get("content") or "{}"))
+                                    _elements = str(_body.get("elements") or "")
+                                except Exception:  # noqa: BLE001 - a result that is not JSON
+                                    _elements = ""
                                 _intent_read = {"route": "intent", "intent": _plan["intent"],
-                                                "tool": _plan.get("tool"),
-                                                "result": _outcome.get("result") or {}}
+                                                "tool": _plan.get("tool"), "result": _result,
+                                                "file": os.path.basename(str(_plan.get("path") or "")),
+                                                "elements": _elements,
+                                                "said": str(_outcome.get("said") or "")}
+                                # The earlier replies' prose is what a small model copies. On a
+                                # turn where the engine has just read the drawing, the numbers
+                                # are the answer's source; the earlier sentence names another
+                                # file. Same conversation, same facts, no prose to copy.
+                                if memory_block and memory_turns:
+                                    try:
+                                        _shorter = chat_memory.render(memory_turns, answers=False)
+                                        messages[0]["content"] = str(messages[0]["content"]).replace(
+                                            memory_block, _shorter)
+                                    except Exception:  # noqa: BLE001 - memory is never worth a turn
+                                        pass
                                 messages.append({"role": "system", "content": (
                                     "[the engine read the drawing before you answered] " + _numbers +
                                     " The numbers are the reader's own; answer the person from them "
@@ -2532,6 +2553,9 @@ class ApiServer:
                             streamed_chars = 0
                             streamed_text = ""
                             repetition_cut = None
+                            # Held back, not streamed, when a drawing was read this turn: the
+                            # answer is checked against what was read before a person sees it.
+                            _live_deltas = 0
                             for kind, payload in app.model_caller.stream(
                                     provider=model.get("provider", ""), base_url=model.get("base_url", ""),
                                     model=model.get("model", ""), messages=messages,
@@ -2551,14 +2575,17 @@ class ApiServer:
                                         # text does not.
                                         keep = streamed_text[:cut]
                                         fresh = keep[len(streamed_text) - len(payload):] if len(keep) > len(streamed_text) - len(payload) else ""
-                                        if fresh:
+                                        if fresh and not _intent_read:
                                             emit("delta", {"text": fresh})
+                                            _live_deltas += 1
                                         emit("log", {"event": "repetition_stopped",
                                                      "at_chars": cut,
                                                      "model": model.get("model")})
                                         repetition_cut = cut
                                         break
-                                    emit("delta", {"text": payload})
+                                    if not _intent_read:
+                                        emit("delta", {"text": payload})
+                                        _live_deltas += 1
                                 elif kind == "finish":
                                     text = payload.get("text") or ""
                                     finish_reason = payload.get("finish_reason", "")
@@ -2754,6 +2781,43 @@ class ApiServer:
                                 # it twice would double every word on screen.
                                 for i in range(0, len(text), 120):
                                     emit("delta", {"text": text[i:i + 120]})
+                                    _live_deltas += 1
+                        # The barrier. A drawing was read this turn, so the answer has to be
+                        # about that drawing: the reply must name the file or the element count
+                        # the reader returned. It does not always - the small model copies the
+                        # previous turn's sentence (run 50916705842 answered a question about
+                        # example_r14.dwg with "example_r13.dwg read through libre: 1484
+                        # elements") - and a wrong file name with wrong counts is worse than the
+                        # engine's own line. The engine's sentence is used, the stream says so,
+                        # and every time the barrier fires is in the run log with both names.
+                        if _intent_read and _live_deltas == 0:
+                            _read_file = str(_intent_read.get("file") or "")
+                            _read_count = str(_intent_read.get("elements") or "")
+                            # A contradiction, not a silence: the reply names another drawing,
+                            # or gives a count that is not the one the reader returned. A reply
+                            # that says something about this drawing without repeating its name
+                            # or its number is kept - the barrier exists to stop a wrong number,
+                            # not to make every answer sound like the engine.
+                            _named = [n for n in re.findall(r"[^\s\"']+\.(?:dwg|dxf|rvt)", str(text or ""), re.I)
+                                      if os.path.basename(n).lower() != _read_file.lower()]
+                            _counts = re.findall(r"\b(\d{2,7})\b", str(text or ""))
+                            _wrong_count = bool(_read_count and _counts and _read_count not in _counts)
+                            _contradicts = bool(_named) or _wrong_count
+                            if str(text or "").strip() and _contradicts and _intent_read.get("said"):
+                                app.run_log.append({"event": "answer_from_engine",
+                                                    "why": "the reply named another drawing or another count",
+                                                    "model_named": str(text or "")[:160],
+                                                    "named": _named[:4],
+                                                    "read": _read_file,
+                                                    "elements": _read_count})
+                                emit("log", {"event": "answer_from_engine", "read": _read_file,
+                                             "elements": _read_count, "named": _named[:4]})
+                                text = str(_intent_read["said"])
+                                _intent_read = {**_intent_read, "answer_from": "engine"}
+                            else:
+                                _intent_read = {**_intent_read, "answer_from": "model"}
+                            for i in range(0, len(text), 120):
+                                emit("delta", {"text": text[i:i + 120]})
                         if finish_reason in ("length", "max_tokens"):
                             emit("log", {"event": "reply_cut_short", "finish_reason": finish_reason,
                                          "chars_delivered": len(text)})
@@ -2840,7 +2904,9 @@ class ApiServer:
                                       # Present only when the intent layer read something this
                                       # turn: route=intent, the tool it ran, and the tool's own
                                       # result. Absent on every other turn.
-                                      **(_intent_read or {})})
+                                      **({k: _intent_read.get(k) for k in
+                                          ("route", "intent", "tool", "result", "answer_from")}
+                                         if _intent_read else {})})
                         break
                     except ClientGone as exc:
                         # No fallback and no failure: the model did nothing wrong, and

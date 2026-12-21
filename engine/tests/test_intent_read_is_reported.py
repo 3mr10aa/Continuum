@@ -160,6 +160,78 @@ class TheReadIsReportedTests(unittest.TestCase):
         # the engine answering alone. Both facts have to be in the stream at once.
         self.assertTrue(asked, "the model was never asked, so this is not the path under test")
 
+    def test_a_reply_about_another_drawing_is_replaced_by_the_readers_own_line(self):
+        """The barrier: the model copies the previous turn's sentence, the person gets the numbers.
+
+        Run 50916705842: a question about example_r14.dwg was answered with "example_r13.dwg read
+        through libre: 1484 elements" - the previous drawing in the same conversation. A wrong
+        file name and wrong counts are worse than the engine's own sentence, so the engine's
+        sentence is what the person sees, and the stream says where it came from.
+        """
+        drawing = self.root / "plan.dwg"
+        drawing.write_bytes(b"AC1015" + b"\0" * 64)
+        wrong = json.dumps({"choices": [{"message": {
+            "content": "D:\\tmp\\other.dwg read through libre: 1484 elements, 1458 geometry."}}]}).encode()
+        with mock.patch("continuum_mcp.agent.chat_tools.execute_call", return_value=dict(READ)):
+            with FakeProvider(body=wrong) as fake:
+                status, body = self.ask(fake, f"افتح الملف {drawing} وقولي فيه إيه")
+        self.assertEqual(status, 200)
+        done = self.done(body)
+        self.assertEqual(done.get("answer_from"), "engine",
+                         "the reply was about another drawing and the engine did not replace it")
+        self.assertIn("183", str(done.get("text") or ""),
+                      f"the answer the person sees does not carry the reader's numbers: {done.get('text')!r}")
+        self.assertNotIn("1484", str(done.get("text") or ""))
+        logged = [e for e in self.events(body) if e.get("event") == "answer_from_engine"]
+        self.assertTrue(logged, "the barrier fired and the stream did not say so")
+
+    def test_a_reply_about_the_drawing_that_was_read_stands(self):
+        drawing = self.root / "plan.dwg"
+        drawing.write_bytes(b"AC1015" + b"\0" * 64)
+        good = json.dumps({"choices": [{"message": {
+            "content": "plan.dwg فيها 183 عنصر، والتفاصيل على الشاشة."}}]}).encode()
+        with mock.patch("continuum_mcp.agent.chat_tools.execute_call", return_value=dict(READ)):
+            with FakeProvider(body=good) as fake:
+                status, body = self.ask(fake, f"افتح الملف {drawing} وقولي فيه إيه")
+        self.assertEqual(status, 200)
+        done = self.done(body)
+        self.assertEqual(done.get("answer_from"), "model",
+                         "the model answered about the drawing that was read and was overruled")
+        self.assertIn("183", str(done.get("text") or ""))
+
+    def test_a_reply_that_does_not_contradict_the_read_is_kept(self):
+        """No file name, no count: that is not a contradiction, and the words stay."""
+        drawing = self.root / "plan.dwg"
+        drawing.write_bytes(b"AC1015" + b"\0" * 64)
+        prose = json.dumps({"choices": [{"message": {
+            "content": "الرسمة دي خطة دور أرضي، فيها شقق وحوائط."}}]}).encode()
+        with mock.patch("continuum_mcp.agent.chat_tools.execute_call", return_value=dict(READ)):
+            with FakeProvider(body=prose) as fake:
+                status, body = self.ask(fake, f"افتح الملف {drawing} وقولي فيه إيه")
+        done = self.done(body)
+        self.assertEqual(done.get("answer_from"), "model",
+                         "an answer that contradicts nothing was replaced anyway")
+        self.assertIn("شقق", str(done.get("text") or ""))
+
+    def test_the_second_drawing_question_is_not_handed_the_first_reply(self):
+        """The root cause: the earlier reply's words are what the small model copies."""
+        first = self.root / "one.dwg"
+        second = self.root / "two.dwg"
+        for path in (first, second):
+            path.write_bytes(b"AC1015" + b"\0" * 64)
+        with mock.patch("continuum_mcp.agent.chat_tools.execute_call", return_value=dict(READ)):
+            with FakeProvider(body=ANSWER) as fake:
+                self.ask(fake, f"افتح الملف {first} وقولي فيه إيه")
+                self.ask(fake, f"افتح الملف {second} وقولي فيه إيه")
+                sent = fake.seen[-1]["messages"]
+        block = "\n".join(str(m.get("content") or "") for m in sent if m.get("role") == "system")
+        self.assertIn("he asked:", block, "the earlier turn was not offered at all")
+        # The line memory.render writes for a reply is "you answered (<model>): ..." - the
+        # identity block has the words "what you answered" in its own prose, so the check is on
+        # the rendered line, not on the phrase.
+        self.assertNotIn("you answered (", block,
+                         "the second drawing question was handed the first reply's words")
+
     def test_a_turn_the_intent_layer_did_not_read_says_nothing_about_a_route(self):
         with FakeProvider(body=ANSWER) as fake:
             status, body = self.ask(fake, "إزيك يا باشا")
