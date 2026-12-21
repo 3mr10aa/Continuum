@@ -136,11 +136,18 @@ def detect(message: str, *, attachment_path: str = "", open_drawing: str = "") -
         path = str(open_drawing)
         from_open = True
     if not path:
-        # A sentence with no drawing named is not a build. It was answered with «ارسم موديل من
-        # أنهي رسمة؟» for a while, which asked the person to name a drawing for a tool the chat
-        # surface had stopped offering - a question with nothing behind it. The verb is still the
-        # picture chain's when it names no drawing: that layer says so above, and this one leaves
-        # the sentence alone.
+        # A build verb with no drawing named is a question, not a silence. The ask was removed
+        # once because the chat surface had stopped offering an attachment, so «ارسم موديل من
+        # أنهي رسمة؟» asked for a file the person had no way to give. The chat carries a drawing
+        # again and the attachment route is tested, so the question has an answer behind it now:
+        # the build intent comes back as a question naming the way to answer it. A picture is
+        # still a picture - the image chain answers above - and a sentence with no verb of ours
+        # is still left to the model.
+        for intent, patterns in _VERBS:
+            if intent == "build" and any(re.search(p, lowered if p.isascii() else text) for p in patterns):
+                return {"intent": "build", "kind": "ask", "path": "", "open_drawing": False,
+                        "tool": "core_geometry", "writes": True, "arguments": {},
+                        "question": "ارسم موديل من أنهي رسمة؟ ابعت الرسمة مع الرسالة، أو افتحها في النواة."}
         return None
     for intent, patterns in _VERBS:
         if intent == "inspect" and not _is_drawing(path):

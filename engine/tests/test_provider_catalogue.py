@@ -16,10 +16,25 @@ import tempfile
 import unittest
 from collections import Counter
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from continuum_mcp import http_api
 from continuum_mcp.http_api import load_providers
+
+
+def _alone(tmp):
+    """Read one catalogue file as the only catalogue.
+
+    `load_providers` is the shipped list with the person's copy laid over it, on purpose - a
+    stale copy must not hide a shipped provider. A test of what the person's own file says has
+    to take the shipped one out of the picture, or it is measuring the merge and calling it the
+    file: the old-schema test read 447 rows and reported the loader inventing providers.
+    """
+    empty = Path(tmp) / "nothing.json"
+    empty.write_text("{}", encoding="utf-8")
+    return mock.patch.object(http_api, "default_providers_path", lambda: empty)
 
 SHIPPED = Path(__file__).resolve().parents[1] / "continuum_mcp" / "data" / "providers.json"
 
@@ -53,7 +68,8 @@ class CatalogueTests(unittest.TestCase):
                "key_route_gated_login": [{"id": "b", "display_name": "B"}],
                "homepage_only_listed": [{"id": "c", "display_name": "C"}]}
         with tempfile.TemporaryDirectory() as tmp:
-            rows = load_providers(write(tmp, old))
+            with _alone(tmp):
+                rows = load_providers(write(tmp, old))
         self.assertEqual([row["state"] for row in rows], ["verified", "gated_login", "homepage_only"])
         self.assertEqual(rows[0]["key_url"], "https://a/keys")
 
@@ -74,7 +90,8 @@ class CatalogueTests(unittest.TestCase):
         data = {"verified_key_link": [{"id": "a", "display_name": "A"}],
                 "something_new": [{"id": "b", "display_name": "B"}]}
         with tempfile.TemporaryDirectory() as tmp:
-            rows = load_providers(write(tmp, data))
+            with _alone(tmp):
+                rows = load_providers(write(tmp, data))
         self.assertEqual([row["id"] for row in rows], ["a"])
 
 

@@ -49,9 +49,11 @@ def test_the_verbs_are_read_and_anything_else_is_left_alone():
     assert detect("افحص الموديل /tmp/a.dxf")["intent"] == "verify"
     assert detect("ارسم موديل من /tmp/a.dxf")["intent"] == "build"
     assert detect("صدّر /tmp/a.dxf")["intent"] == "export"
-    # No path, no plan: a verb with nothing to act on is a wish, and a tool with no file is
-    # worse than letting the model talk.
-    assert detect("ارسم موديل") is None
+    # A build verb with nothing to act on is a question, not a wish: the chat carries a drawing
+    # again, so «ارسم موديل من أنهي رسمة؟» has a way to be answered. Decided on 21 December,
+    # when the ask was found to have been removed against a premise that no longer held.
+    _ask = detect("ارسم موديل")
+    assert _ask is not None and _ask["kind"] == "ask" and _ask["path"] == ""
     assert detect("ازيك يا صاحبي، عامل ايه؟") is None
     assert confirms("نفّذ") and confirms("تمام") and not confirms("لا")
 

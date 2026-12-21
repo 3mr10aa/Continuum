@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-21T20:17Z",
+ "generated_at": "2026-12-21T20:27Z",
  "root": "continuum",
  "excludes": [
   "SHA256SUMS.json",
@@ -11,7 +11,7 @@
   "native/revit-appbundle/Contents/*.dll"
  ],
  "file_count": 1300,
- "total_bytes": 25730632,
+ "total_bytes": 25734672,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -546,8 +546,8 @@
   },
   {
    "path": "engine/continuum_mcp/agent/intent.py",
-   "bytes": 16960,
-   "sha256": "464950ed7d79b373375e1154fa9d681c65404c1c0790e887aab14ac78aaefd21"
+   "bytes": 17642,
+   "sha256": "1beca802e76532ab04682b5641ee5232d86d627c5d721e0c73b141f6c5aaf660"
   },
   {
    "path": "engine/continuum_mcp/agent/local_model.py",
@@ -906,8 +906,8 @@
   },
   {
    "path": "engine/continuum_mcp/http_api.py",
-   "bytes": 197347,
-   "sha256": "dd7c4409b4ad06ba28f8608587200128352e44ef9a88b522e443367573d7ef86"
+   "bytes": 199115,
+   "sha256": "2c30e693b36b52e2569989780418bf09747295142bba5671531d3f3d71a6f6e7"
   },
   {
    "path": "engine/continuum_mcp/images.py",
@@ -2131,8 +2131,8 @@
   },
   {
    "path": "engine/tests/test_intent.py",
-   "bytes": 11931,
-   "sha256": "02264c896d3ba1c0f306855a7c262f28039bf255751798b87a33fb2d92819634"
+   "bytes": 12167,
+   "sha256": "015864d6869687f528a3b834505e4ed5ff80f4e062002b4456d3f45fabd7be20"
   },
   {
    "path": "engine/tests/test_intent_open_drawing.py",
@@ -2236,8 +2236,8 @@
   },
   {
    "path": "engine/tests/test_provider_catalogue.py",
-   "bytes": 3726,
-   "sha256": "d8faa2f9f9a8630c847b6acfac56b67d376bbe3a78427c9286d170ed6e12cc6f"
+   "bytes": 4474,
+   "sha256": "afc21fac2d66ba496bca023347d1470378ba52c05ff7a27a9ebfa99a794a181e"
   },
   {
    "path": "engine/tests/test_provider_check_message.py",
@@ -2246,8 +2246,8 @@
   },
   {
    "path": "engine/tests/test_provider_models.py",
-   "bytes": 2792,
-   "sha256": "792cf4fbf9a5878fb706588940c5fc9ebf733e1b6973d9106d6c46f6c859a050"
+   "bytes": 3130,
+   "sha256": "36607dc6996a3d4960e4261a38fa9c5ce413b75b9c6451392a1535e61d731fa6"
   },
   {
    "path": "engine/tests/test_providers_freshness.py",
@@ -2291,8 +2291,8 @@
   },
   {
    "path": "engine/tests/test_success_path_redaction.py",
-   "bytes": 1068,
-   "sha256": "3eebdd612801198cca9b4af6270465247a79813cd55ef1e034b73ed043da1a07"
+   "bytes": 1336,
+   "sha256": "0cc1767abb19dfe775b2b453003e26a868835fa5ad9fd5773465f513a8307040"
   },
   {
    "path": "engine/tests/test_terms_correct.py",

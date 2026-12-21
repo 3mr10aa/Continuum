@@ -2346,14 +2346,35 @@ class ApiServer:
                             # carries a name from a short list; the window checks it again.
                             if _outcome.get("ui"):
                                 emit("ui", dict(_outcome["ui"]))
-                            # The tool's own result travels with the answer. A proof that reads
-                            # the numbers out of a sentence is reading the model's prose; this
-                            # is what the reader returned, from the engine that ran it.
-                            emit("done", {"text": _outcome["said"], "session_id": session_id,
-                                          "model": None, "asked": bool(_outcome.get("asked")),
-                                          "intent": _plan["intent"], "tool": _plan.get("tool"),
-                                          "result": _outcome.get("result") or {}})
-                            return
+                            # A read is not an answer when a model is here to answer it. The
+                            # drawing reaches the model in the message, and the numbers the
+                            # reader returned go with it as evidence, so the model starts from a
+                            # measurement instead of a guess and can still say what the drawing
+                            # is. The engine answers alone only when there is no model to answer
+                            # - offline, or no key and nothing local: then the numbers are the
+                            # answer rather than a silence.
+                            _read_by_engine = (_plan.get("intent") == "inspect"
+                                               and not _outcome.get("asked")
+                                               and str(model.get("provider") or ""))
+                            if _read_by_engine:
+                                _numbers = str(_outcome.get("said") or "")
+                                messages.append({"role": "system", "content": (
+                                    "[the engine read the drawing before you answered] " + _numbers +
+                                    " The numbers are the reader's own; answer the person from them "
+                                    "and from the drawing, and say what you cannot tell from it.")})
+                                app.run_log.append({"event": "intent_numbers_given_to_model",
+                                                    "intent": _plan["intent"],
+                                                    "tool": _plan.get("tool"),
+                                                    "model": model.get("model")})
+                            else:
+                                # The tool's own result travels with the answer. A proof that
+                                # reads the numbers out of a sentence is reading the model's
+                                # prose; this is what the reader returned, from the engine.
+                                emit("done", {"text": _outcome["said"], "session_id": session_id,
+                                              "model": None, "asked": bool(_outcome.get("asked")),
+                                              "intent": _plan["intent"], "tool": _plan.get("tool"),
+                                              "result": _outcome.get("result") or {}})
+                                return
                 if asked is not None and not asked.understood:
                     emit("question", {"text": asked.question, "scopes": ["project", "chat"],
                                       "chat_id": body.get("session_id"), "phrase": asked.phrase})

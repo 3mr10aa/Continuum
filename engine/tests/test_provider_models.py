@@ -40,6 +40,12 @@ class FakeKeyStore:
     def load(self, provider):
         return "sk-test-value-that-must-never-appear"
 
+    def describe(self):
+        # The route asks the store which providers have a key before it spends a call. Without
+        # this the store raised, the provider read as "no_key", and the upstream was never
+        # called at all - so `calls == 1` failed at 0 and the cache was never measured.
+        return {"providers": ["groq"]}
+
 
 class FakeApp:
     def __init__(self, provider="groq", api_base="https://api.example/v1"):
