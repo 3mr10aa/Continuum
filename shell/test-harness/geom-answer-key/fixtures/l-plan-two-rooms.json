@@ -1,0 +1,16 @@
+{
+  "schema": "canonical-bim/1",
+  "units": "mm",
+  "levels": [{ "id": "L1", "name": "Ground", "elevation": 0 }],
+  "walls": [
+    { "id": "L1", "level": "L1", "start": [0, 0], "end": [8000, 0], "thickness": 200, "height": 3000 },
+    { "id": "L2", "level": "L1", "start": [8000, 0], "end": [8000, 4000], "thickness": 200, "height": 3000 },
+    { "id": "L3", "level": "L1", "start": [8000, 4000], "end": [4000, 4000], "thickness": 200, "height": 3000 },
+    { "id": "L4", "level": "L1", "start": [4000, 4000], "end": [4000, 8000], "thickness": 200, "height": 3000 },
+    { "id": "L5", "level": "L1", "start": [4000, 8000], "end": [0, 8000], "thickness": 200, "height": 3000 },
+    { "id": "L6", "level": "L1", "start": [0, 8000], "end": [0, 0], "thickness": 200, "height": 3000 },
+    { "id": "L7", "level": "L1", "start": [0, 4000], "end": [4000, 4000], "thickness": 200, "height": 3000 }
+  ],
+  "openings": [],
+  "columns": []
+}

@@ -1,0 +1,16 @@
+[package]
+name = "geom-answer-key"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# The harness is its own crate so the geometry core can be run and measured
+# without the shell, a window or a GPU. It carries the geometry file in by path
+# rather than copying it: one implementation, measured where it is used.
+
+[dependencies]
+serde_json = "1"
+
+[[bin]]
+name = "geom-answer-key"
+path = "src/main.rs"

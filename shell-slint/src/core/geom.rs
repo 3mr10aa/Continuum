@@ -116,6 +116,34 @@ pub struct Room {
     pub boundary: Vec<[f32; 2]>,
 }
 
+/// A closed region of a floor: a room the walls enclose, with both of its areas
+/// named. The floor is cast as one body per closed region, so a room's clear
+/// area can be asked for without inventing a number for it.
+#[derive(Debug, Clone, Default)]
+pub struct Region {
+    pub id: String,
+    pub level: String,
+    /// The clear room, measured to the faces of its walls. On an 8 x 6 m room
+    /// with 300 mm walls that is 43.89 m2.
+    pub area_inner_m2: f32,
+    /// The floor body this region belongs to, run out to the outer face of its
+    /// exterior walls: 52.29 m2 for the same room. The two are never the same
+    /// number, and neither is stored without its name.
+    pub area_outer_m2: f32,
+    pub boundary: Vec<[f32; 2]>,
+    pub source: String,
+}
+
+/// A named refusal. An element that cannot be built honestly is listed here by
+/// code and produces no geometry, rather than being built from a guessed
+/// number.
+#[derive(Debug, Clone, Default)]
+pub struct Refusal {
+    pub code: String,
+    pub element: String,
+    pub detail: String,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct ElementRec {
     pub id: String,
@@ -181,6 +209,14 @@ pub struct Scene {
     pub quad_ids: Vec<String>,
     pub bbox_min: [f32; 3],
     pub bbox_max: [f32; 3],
+    /// Named unknowns. A missing floor is recorded here as well as refused, so a
+    /// log can be read without walking the refusal list.
+    pub warnings: Vec<String>,
+    /// The closed regions the floor is built from, one per room, each with its
+    /// clear area and its floor area by name.
+    pub regions: Vec<Region>,
+    /// Elements refused, by code, with no geometry produced for them.
+    pub refusals: Vec<Refusal>,
 }
 
 impl Scene {
@@ -237,6 +273,9 @@ impl Scene {
             quad_ids: Vec::new(),
             bbox_min: [f32::INFINITY; 3],
             bbox_max: [f32::NEG_INFINITY; 3],
+            warnings: Vec::new(),
+            regions: Vec::new(),
+            refusals: Vec::new(),
         }
     }
 
@@ -347,10 +386,509 @@ fn wall_pieces(wall: &Wall, base: f32, openings: &[Opening]) -> Vec<(f32, f32, f
     out
 }
 
+// ------------------------------------------------------------------- the floor
+//
+// The floor used to be one axis-aligned plate over the bounding box of every
+// wall plus a 400 mm skirt. On a real plan that is a single slab covering the
+// walls, the voids between wings and the ground outside the building, which is
+// what "the solid squashed the drawing into one wide layer" describes.
+//
+// The floor is now the regions the walls actually close: the wall centrelines
+// become a planar graph, its bounded faces are traced, each face is grown to
+// the outer face of its exterior walls and to the centreline of its interior
+// ones, and the face is extruded as one body per region. A level whose walls
+// close nothing is refused by name; nothing is invented.
+
+const SNAP_MM: f32 = 1.0;
+
+#[derive(Clone, Copy)]
+struct Seg {
+    a: [f32; 2],
+    b: [f32; 2],
+    t: f32,
+}
+
+/// Distance from a point to a segment, and where along the segment it lands.
+/// The plan's own `seg_dist` answers the distance alone; splitting a wall where
+/// another wall's end lands on it needs the parameter as well.
+fn seg_dist_at(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> (f32, f32) {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let l2 = dx * dx + dy * dy;
+    if l2 < 1e-9 {
+        return (((p[0] - a[0]).powi(2) + (p[1] - a[1]).powi(2)).sqrt(), 0.0);
+    }
+    let t = (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2).clamp(0.0, 1.0);
+    let q = [a[0] + dx * t, a[1] + dy * t];
+    ((((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)).sqrt()), t)
+}
+
+/// Split segments wherever another segment's endpoint lands on them, so a
+/// partition that meets a wall mid-span becomes a proper graph edge.
+fn split_at_junctions(segs: Vec<Seg>) -> Vec<Seg> {
+    let mut cur = segs;
+    for _ in 0..8 {
+        let mut any = false;
+        let mut out: Vec<Seg> = Vec::new();
+        for s in &cur {
+            let mut cuts: Vec<f32> = vec![0.0, 1.0];
+            for o in &cur {
+                for p in [o.a, o.b] {
+                    let (d, t) = seg_dist_at(p, s.a, s.b);
+                    if d <= SNAP_MM && t > 1e-4 && t < 1.0 - 1e-4 {
+                        cuts.push(t);
+                    }
+                }
+            }
+            if cuts.len() > 2 {
+                any = true;
+            }
+            cuts.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            cuts.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+            for w in cuts.windows(2) {
+                let (t0, t1) = (w[0], w[1]);
+                if t1 - t0 < 1e-6 {
+                    continue;
+                }
+                out.push(Seg {
+                    a: [s.a[0] + (s.b[0] - s.a[0]) * t0, s.a[1] + (s.b[1] - s.a[1]) * t0],
+                    b: [s.a[0] + (s.b[0] - s.a[0]) * t1, s.a[1] + (s.b[1] - s.a[1]) * t1],
+                    t: s.t,
+                });
+            }
+        }
+        cur = out;
+        if !any {
+            break;
+        }
+    }
+    cur
+}
+
+/// Signed area of a polygon: positive counter-clockwise. The plan's
+/// `polygon_area` is the unsigned magnitude a label needs; a face walk needs the
+/// sign, because the outside of the building is traced the other way round.
+fn signed_area(p: &[[f32; 2]]) -> f32 {
+    let mut a = 0.0;
+    for i in 0..p.len() {
+        let j = (i + 1) % p.len();
+        a += p[i][0] * p[j][1] - p[j][0] * p[i][1];
+    }
+    a * 0.5
+}
+
+fn line_cross(o1: [f32; 2], d1: [f32; 2], o2: [f32; 2], d2: [f32; 2]) -> Option<[f32; 2]> {
+    let den = d1[0] * d2[1] - d1[1] * d2[0];
+    if den.abs() < 1e-9 {
+        return None;
+    }
+    let t = ((o2[0] - o1[0]) * d2[1] - (o2[1] - o1[1]) * d2[0]) / den;
+    Some([o1[0] + d1[0] * t, o1[1] + d1[1] * t])
+}
+
+/// Offset a counter-clockwise face by a distance per edge and rebuild the
+/// corners as the intersections of neighbouring offset lines. Exterior edges
+/// move out by half a wall thickness, to the outer face of the building;
+/// interior edges do not move at all, so rooms meet on the shared wall's
+/// centreline. A negative distance pulls the edge in, which is how a room's
+/// clear area is measured to the faces of its walls.
+fn grow(face: &[[f32; 2]], offsets: &[f32]) -> Option<Vec<[f32; 2]>> {
+    let n = face.len();
+    if n < 3 || offsets.len() != n {
+        return None;
+    }
+    let mut lines: Vec<([f32; 2], [f32; 2])> = Vec::with_capacity(n);
+    let mut normals: Vec<[f32; 2]> = Vec::with_capacity(n);
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let (dx, dy) = (face[j][0] - face[i][0], face[j][1] - face[i][1]);
+        let len = (dx * dx + dy * dy).sqrt();
+        if len < 1e-6 {
+            return None;
+        }
+        let d = offsets[i];
+        let nx = dy / len * d;
+        let ny = -dx / len * d; // outward for a counter-clockwise face
+        normals.push([nx, ny]);
+        lines.push(([face[i][0] + nx, face[i][1] + ny], [dx, dy]));
+    }
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let prev = (i + n - 1) % n;
+        let crossed = line_cross(lines[prev].0, lines[prev].1, lines[i].0, lines[i].1);
+        // Two consecutive edges on the same line with different offsets - an
+        // exterior wall running into an interior partition along one line, as
+        // happens where a partition meets an outside wall at a T - have parallel
+        // offset lines that never meet. The boundary steps between them here
+        // instead of failing: the floor runs to the outer face along the exterior
+        // edge and stops on the centreline along the partition.
+        if crossed.is_none() {
+            let (np, ni) = (normals[prev], normals[i]);
+            let same = (np[0] - ni[0]).abs() < 1e-4 && (np[1] - ni[1]).abs() < 1e-4;
+            out.push([face[i][0] + np[0], face[i][1] + np[1]]);
+            if !same {
+                out.push([face[i][0] + ni[0], face[i][1] + ni[1]]);
+            }
+            continue;
+        }
+        let p = crossed?;
+        if !p[0].is_finite() || !p[1].is_finite() {
+            return None;
+        }
+        out.push(p);
+    }
+    let (a0, a1) = (signed_area(face).abs(), signed_area(&out).abs());
+    if a1 <= a0 * 0.5 || a1 > a0 * 4.0 + 1.0 {
+        return None;
+    }
+    Some(out)
+}
+
+/// Ear clipping over a simple polygon, counter-clockwise in, triangles out.
+fn triangulate(poly: &[[f32; 2]]) -> Vec<[usize; 3]> {
+    let n = poly.len();
+    let mut idx: Vec<usize> = (0..n).collect();
+    let mut out: Vec<[usize; 3]> = Vec::new();
+    let cross = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| {
+        (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    };
+    let inside = |p: [f32; 2], a: [f32; 2], b: [f32; 2], c: [f32; 2]| {
+        let d1 = cross(a, b, p);
+        let d2 = cross(b, c, p);
+        let d3 = cross(c, a, p);
+        (d1 >= 0.0 && d2 >= 0.0 && d3 >= 0.0) || (d1 <= 0.0 && d2 <= 0.0 && d3 <= 0.0)
+    };
+    let mut guard = 0;
+    while idx.len() > 3 && guard < n * n + 8 {
+        guard += 1;
+        let mut clipped = false;
+        for k in 0..idx.len() {
+            let (i0, i1, i2) = (
+                idx[(k + idx.len() - 1) % idx.len()],
+                idx[k],
+                idx[(k + 1) % idx.len()],
+            );
+            let (a, b, c) = (poly[i0], poly[i1], poly[i2]);
+            if cross(a, b, c) <= 0.0 {
+                continue;
+            }
+            let mut ok = true;
+            for &m in &idx {
+                if m == i0 || m == i1 || m == i2 {
+                    continue;
+                }
+                if inside(poly[m], a, b, c) {
+                    ok = false;
+                    break;
+                }
+            }
+            if !ok {
+                continue;
+            }
+            out.push([i0, i1, i2]);
+            idx.remove(k);
+            clipped = true;
+            break;
+        }
+        if !clipped {
+            break;
+        }
+    }
+    if idx.len() == 3 {
+        out.push([idx[0], idx[1], idx[2]]);
+    }
+    out
+}
+
+/// Trace the bounded faces of the wall graph for one level.
+///
+/// Returns each face with a per-edge outward offset: half its wall's thickness
+/// on an edge that also bounds the unbounded face (the outside of the
+/// building), and zero on an edge shared with another face or with a
+/// free-standing partition. That is what makes the floor run to the outer face
+/// of an exterior wall and to the centreline of an interior one.
+pub fn closed_regions(walls: &[&Wall], open_ends: &mut Vec<[f32; 2]>) -> Vec<(Vec<[f32; 2]>, Vec<f32>)> {
+    closed_regions_full(walls, open_ends).into_iter().map(|(p, o, _)| (p, o)).collect()
+}
+
+/// The same trace, with the half thickness of every edge's wall as a third
+/// value. A room's clear area is measured to the faces of its walls, which needs
+/// that half thickness on interior edges too, where the outward offset is zero.
+pub fn closed_regions_full(walls: &[&Wall], open_ends: &mut Vec<[f32; 2]>)
+    -> Vec<(Vec<[f32; 2]>, Vec<f32>, Vec<f32>)> {
+    let mut segs: Vec<Seg> = Vec::new();
+    for w in walls {
+        let (dx, dy) = (w.end[0] - w.start[0], w.end[1] - w.start[1]);
+        if (dx * dx + dy * dy).sqrt() < SNAP_MM {
+            continue;
+        }
+        segs.push(Seg { a: w.start, b: w.end, t: w.thickness });
+    }
+    if segs.len() < 3 {
+        return Vec::new();
+    }
+    let segs = split_at_junctions(segs);
+
+    let mut nodes: Vec<[f32; 2]> = Vec::new();
+    let mut edges: Vec<(usize, usize, f32)> = Vec::new();
+    for s in &segs {
+        let mut ids = [0usize; 2];
+        for (k, p) in [s.a, s.b].iter().enumerate() {
+            let mut found = None;
+            for (i, q) in nodes.iter().enumerate() {
+                if (q[0] - p[0]).abs() <= SNAP_MM && (q[1] - p[1]).abs() <= SNAP_MM {
+                    found = Some(i);
+                    break;
+                }
+            }
+            ids[k] = match found {
+                Some(i) => i,
+                None => {
+                    nodes.push(*p);
+                    nodes.len() - 1
+                }
+            };
+        }
+        if ids[0] != ids[1] {
+            edges.push((ids[0], ids[1], s.t));
+        }
+    }
+    if edges.len() < 3 {
+        return Vec::new();
+    }
+
+    let from = |h: usize| if h % 2 == 0 { edges[h / 2].0 } else { edges[h / 2].1 };
+    let to = |h: usize| if h % 2 == 0 { edges[h / 2].1 } else { edges[h / 2].0 };
+
+    let mut adj: Vec<Vec<(usize, f32)>> = vec![Vec::new(); nodes.len()];
+    for h in 0..edges.len() * 2 {
+        let (u, v) = (from(h), to(h));
+        let ang = (nodes[v][1] - nodes[u][1]).atan2(nodes[v][0] - nodes[u][0]);
+        adj[u].push((h, ang));
+    }
+    for a in adj.iter_mut() {
+        a.sort_by(|x, y| x.1.partial_cmp(&y.1).unwrap());
+    }
+
+    // A node with one edge is a wall end that joins nothing: that is what a plan
+    // which does not close looks like, and it is reported, not guessed at.
+    for (i, a) in adj.iter().enumerate() {
+        if a.len() == 1 {
+            open_ends.push(nodes[i]);
+        }
+    }
+
+    // trace every face; a face is a list of (node, half-edge)
+    let mut visited = vec![false; edges.len() * 2];
+    let mut faces: Vec<(Vec<usize>, Vec<usize>, f32)> = Vec::new();
+    for h0 in 0..edges.len() * 2 {
+        if visited[h0] {
+            continue;
+        }
+        let mut nodes_of: Vec<usize> = Vec::new();
+        let mut halves: Vec<usize> = Vec::new();
+        let mut h = h0;
+        let mut guard = 0;
+        loop {
+            visited[h] = true;
+            let (u, v) = (from(h), to(h));
+            nodes_of.push(u);
+            halves.push(h);
+            let back = (nodes[u][1] - nodes[v][1]).atan2(nodes[u][0] - nodes[v][0]);
+            let mut best: Option<(usize, f32)> = None;
+            for &(nh, ang) in &adj[v] {
+                let mut d = back - ang;
+                while d <= 0.0 {
+                    d += std::f32::consts::TAU;
+                }
+                if best.is_none() || d < best.unwrap().1 {
+                    best = Some((nh, d));
+                }
+            }
+            h = match best {
+                Some((nh, _)) => nh,
+                None => break,
+            };
+            guard += 1;
+            if h == h0 || guard > edges.len() * 2 + 4 {
+                break;
+            }
+        }
+        if nodes_of.len() >= 3 {
+            let poly: Vec<[f32; 2]> = nodes_of.iter().map(|&i| nodes[i]).collect();
+            faces.push((nodes_of, halves, signed_area(&poly)));
+        }
+    }
+
+    // an edge that also bounds a face traced clockwise is on the outside
+    let mut outside = vec![false; edges.len()];
+    for (_, halves, area) in &faces {
+        if *area < 0.0 {
+            for &h in halves {
+                outside[h / 2] = true;
+            }
+        }
+    }
+
+    let mut out: Vec<(Vec<[f32; 2]>, Vec<f32>, Vec<f32>)> = Vec::new();
+    for (nodes_of, halves, area) in &faces {
+        if *area <= 1.0 {
+            continue;
+        }
+        let poly: Vec<[f32; 2]> = nodes_of.iter().map(|&i| nodes[i]).collect();
+        let offsets: Vec<f32> = halves
+            .iter()
+            .map(|&h| {
+                let ei = h / 2;
+                if outside[ei] {
+                    edges[ei].2 * 0.5
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        let half: Vec<f32> = halves.iter().map(|&h| edges[h / 2].2 * 0.5).collect();
+        out.push((poly, offsets, half));
+    }
+    out
+}
+
+/// The floor of one level: one body per closed region, with both of the
+/// region's areas measured and named, or a refusal that says why there is none.
+fn build_floor(s: &mut Scene, model: &Model, level_id: &str, elev: f32, slab_on: bool) {
+    let level_walls: Vec<&Wall> = model.walls.iter().filter(|w| &w.level == level_id).collect();
+    if level_walls.is_empty() {
+        return;
+    }
+    let mut open_ends: Vec<[f32; 2]> = Vec::new();
+    let regions = closed_regions_full(&level_walls, &mut open_ends);
+    if regions.is_empty() {
+        let ends: Vec<String> = open_ends
+            .iter()
+            .take(6)
+            .map(|p| format!("({:.0},{:.0})", p[0], p[1]))
+            .collect();
+        s.refusals.push(Refusal {
+            code: "floor_boundary_unknown".into(),
+            element: level_id.to_string(),
+            detail: format!(
+                "level {} has {} walls but no closed region; {} wall ends join nothing{}",
+                level_id,
+                level_walls.len(),
+                open_ends.len(),
+                if ends.is_empty() { String::new() } else { format!(", e.g. {}", ends.join(" ")) }
+            ),
+        });
+        s.warnings.push(format!(
+            "floor_boundary_unknown: level {} has {} walls but no closed region, so no floor was built",
+            level_id,
+            level_walls.len()
+        ));
+        return;
+    }
+    if !slab_on {
+        return;
+    }
+    let (z0, z1) = (elev - 120.0, elev - 2.0);
+    for (face, thick, half) in regions {
+        let region_no = s.regions.iter().filter(|r| r.level == level_id).count() + 1;
+        let region_id = format!("{}-R{}", level_id, region_no);
+        let poly = match grow(&face, &thick) {
+            Some(p) => p,
+            None => {
+                // A region that cannot be built is refused by name, in the same
+                // list as every other refusal. It is not a warning: a floor that
+                // is silently missing is the defect this whole line exists to
+                // remove.
+                s.refusals.push(Refusal {
+                    code: "floor_offset_degenerate".into(),
+                    element: region_id,
+                    detail: format!(
+                        "a closed region on level {} ({} points, {:.2} m2 inside) could not be offset to its walls; no slab for it",
+                        level_id,
+                        face.len(),
+                        signed_area(&face).abs() / 1e6
+                    ),
+                });
+                continue;
+            }
+        };
+        // The clear area of the room: the traced face pulled in to the faces of
+        // its walls, half a wall on every edge.
+        let inward: Vec<f32> = half.iter().map(|h| -h).collect();
+        let area_inner_m2 = match grow(&face, &inward) {
+            Some(inner) => signed_area(&inner).abs() / 1e6,
+            None => {
+                // No number rather than a wrong one: the clear area of this
+                // region could not be measured because its face would not offset
+                // inward to the faces of its walls, so the region is refused by
+                // name and no floor is published for it. 52.29 in place of 43.89
+                // looks like a measurement and is not.
+                s.refusals.push(Refusal {
+                    code: "area_inner_unavailable".into(),
+                    element: region_id,
+                    detail: format!(
+                        "the face of a closed region on level {} ({} points) would not offset inward to its walls' faces, so the clear area is not known and no floor is published for it",
+                        level_id,
+                        face.len()
+                    ),
+                });
+                continue;
+            }
+        };
+        let area_outer_m2 = signed_area(&poly).abs() / 1e6;
+        let tris = triangulate(&poly);
+        if tris.is_empty() {
+            s.refusals.push(Refusal {
+                code: "floor_triangulation_failed".into(),
+                element: region_id,
+                detail: format!(
+                    "a closed region on level {} ({} points, {:.2} m2) could not be triangulated; no slab for it",
+                    level_id,
+                    poly.len(),
+                    area_outer_m2
+                ),
+            });
+            continue;
+        }
+        s.regions.push(Region {
+            id: region_id,
+            level: level_id.to_string(),
+            area_inner_m2,
+            area_outer_m2,
+            boundary: poly.clone(),
+            source: "face_trace".into(),
+        });
+        // The slab is the frame's blue plate: the same factor the single plate
+        // carried, so a region reads as the same surface it always did.
+        for t in tris {
+            let a = [poly[t[0]][0], poly[t[0]][1]];
+            let b = [poly[t[1]][0], poly[t[1]][1]];
+            let c = [poly[t[2]][0], poly[t[2]][1]];
+            // A triangle is carried as a quad with its last corner repeated: the
+            // rasteriser reads the scene four vertices at a time.
+            s.push_quad([a[0], a[1], z1], [b[0], b[1], z1], [c[0], c[1], z1], [c[0], c[1], z1], C_SLAB, 0.0, 6.0);
+            s.push_quad([a[0], a[1], z0], [c[0], c[1], z0], [b[0], b[1], z0], [b[0], b[1], z0], C_SLAB, 0.0, 6.0);
+        }
+        for i in 0..poly.len() {
+            let j = (i + 1) % poly.len();
+            let (p, q) = (poly[i], poly[j]);
+            s.push_quad([p[0], p[1], z0], [q[0], q[1], z0], [q[0], q[1], z1], [p[0], p[1], z1], C_SLAB, 0.0, 6.0);
+        }
+    }
+}
+
 pub fn build_scene(model: &Model) -> Scene {
     let mut s = Scene::new();
 
-    // slab per level, sized to the wall footprint
+    let levels: Vec<(String, f32)> = if model.levels.is_empty() {
+        vec![("L1".to_string(), 0.0)]
+    } else {
+        model.levels.iter().map(|l| (l.id.clone(), l.elevation)).collect()
+    };
+    let slab_on = std::env::var("PROTO_NO_SLAB").is_err();
+
+    // The footprint, for the level's own wire box. The floor no longer comes
+    // from it: a plate over the bounding box is the defect this line removed.
     let (mut x0, mut y0, mut x1, mut y1) = (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
     for w in &model.walls {
         for p in [w.start, w.end] {
@@ -364,21 +902,11 @@ pub fn build_scene(model: &Model) -> Scene {
         let m = 400.0;
         let (cx, cy) = ((x0 - m + x1 + m) * 0.5, (y0 - m + y1 + m) * 0.5);
         let (sx, sy) = ((x1 - x0) * 0.5 + m, (y1 - y0) * 0.5 + m);
-        let levels: Vec<(String, f32)> = if model.levels.is_empty() {
-            vec![("L1".to_string(), 0.0)]
-        } else {
-            model.levels.iter().map(|l| (l.id.clone(), l.elevation)).collect()
-        };
-        let slab_on = std::env::var("PROTO_NO_SLAB").is_err();
-        for (id, elev) in levels {
-            // The level's surface: one flat plate at its elevation, not a thin box
-            // - the frame draws a floor plane, and edge-on a box reads as a sliver.
-            let p = box_axis(cx, cy, elev - 2.0, elev - 2.0, sx, sy);
-            if slab_on {
-                // The slab keeps its own factor: at the frame's 7% face alpha it would
-                // vanish, and Amr chose the blue plate explicitly (12 Dec). 6.0 x 0.07 = 42%.
-                s.push_quad(p[0], p[1], p[2], p[3], C_SLAB, 0.0, 6.0);
-            }
+        for (id, elev) in &levels {
+            // The level's surface is no longer one flat plate over this box: the
+            // floor is built from the closed regions below, so a plate here would
+            // cover the walls, the voids between wings and the ground outside the
+            // building - the wide layer Amr saw.
             // No selection rectangle: Amr chose the blue slab at every level and
             // only the slab (12 Dec, via main). The marker geometry is gone, not
             // hidden behind a variable.
@@ -387,15 +915,20 @@ pub fn build_scene(model: &Model) -> Scene {
             let ht = model
                 .walls
                 .iter()
-                .filter(|w| w.level == id)
+                .filter(|w| &w.level == id)
                 .map(|w| w.height)
                 .fold(0.0f32, f32::max);
             let ht = if ht > 1.0 { ht } else { 3000.0 };
-            let b = box_axis(cx, cy, elev, elev + ht, sx, sy);
+            let b = box_axis(cx, cy, *elev, *elev + ht, sx, sy);
             for f in BOX_FACES {
                 s.push_quad(b[f[0]], b[f[1]], b[f[2]], b[f[3]], C_WALL, 0.0, 1.0);
             }
         }
+    }
+
+    // The floor: the regions the walls close, one body per region per level.
+    for (level_id, elev) in &levels {
+        build_floor(&mut s, model, level_id, *elev, slab_on);
     }
 
     // Beams: a box along the beam's axis, its top at the level plus its offset
@@ -974,15 +1507,20 @@ mod tests {
     #[test]
     fn full_sample_matches_the_python_reference() {
         // plan_model.json is the canonical model the Python renderer drew; the same
-        // model must give the same triangle count here, plus the level's own plate:
-        // one quad, two triangles, added after that reference was taken because Amr
-        // chose a blue slab at every level. So the count is the reference's 288 + 2,
-        // and the difference is the plate and nothing else.
+        // model must give the same triangle count here, plus the floor. The floor
+        // used to be one plate quad over the bounding box, two triangles. It is now
+        // the closed regions of the level: this model is one 12 x 8 m room, so one
+        // region, and its floor is 8 quads - two for the top, two for the bottom and
+        // four sides - which is 16 triangles. So the count is 288 + 16 = 304, and
+        // the difference is the floor and nothing else.
         let s = build_scene(&full_sample());
-        assert_eq!(s.triangles(), 290, "the reference's 288 and the level's plate");
-        assert_eq!(s.vertices.len(), 290 * 2);
-        let plate = s.quad_ids.iter().filter(|id| id.is_empty()).count();
-        assert!(plate >= 1, "the plate is a quad of its own, not an element");
+        assert_eq!(s.triangles(), 304, "the reference's 288 and one region's floor");
+        assert_eq!(s.vertices.len(), 304 * 2);
+        assert_eq!(s.regions.len(), 1, "one room: {:?}", s.regions.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
+        // Quads with no element of their own: the level's wire box (six faces) and
+        // the region's floor (eight). Both belong to the level, not to an element.
+        let loose = s.quad_ids.iter().filter(|id| id.is_empty()).count();
+        assert_eq!(loose, 6 + 8, "six for the level's box and eight for the floor");
     }
 
     #[test]
@@ -1049,5 +1587,239 @@ mod fit_probe {
         }
         eprintln!("probe dist {:.1} eye {:?} max_ndc {:.3}", cam.distance, eye, max);
         assert!(max > 0.5);
+    }
+}
+
+#[cfg(test)]
+mod floor_regions {
+    use super::*;
+
+    fn l_plan(thickness: f32) -> Model {
+        let mut m = Model::default();
+        m.levels.push(Level { id: "L1".into(), name: "G".into(), elevation: 0.0 });
+        // Two rooms: 8 x 4 and 4 x 4. The partition meets the outside wall at a
+        // T, so the outside wall is split where they meet.
+        let segs = [([0.0, 0.0], [8000.0, 0.0]), ([8000.0, 0.0], [8000.0, 4000.0]),
+                    ([8000.0, 4000.0], [4000.0, 4000.0]), ([4000.0, 4000.0], [4000.0, 8000.0]),
+                    ([4000.0, 8000.0], [0.0, 8000.0]), ([0.0, 8000.0], [0.0, 0.0]),
+                    ([0.0, 4000.0], [4000.0, 4000.0])];
+        for (i, (a, b)) in segs.iter().enumerate() {
+            m.walls.push(Wall { id: format!("L{}", i + 1), level: "L1".into(),
+                start: *a, end: *b, thickness, height: 3000.0 });
+        }
+        m
+    }
+
+    fn square_8x6(thickness: f32) -> Model {
+        let mut m = Model::default();
+        m.levels.push(Level { id: "L1".into(), name: "G".into(), elevation: 0.0 });
+        let pts = [[0.0, 0.0], [8000.0, 0.0], [8000.0, 6000.0], [0.0, 6000.0]];
+        for i in 0..4 {
+            let (a, b) = (pts[i], pts[(i + 1) % 4]);
+            m.walls.push(Wall { id: format!("W{}", i + 1), level: "L1".into(),
+                start: a, end: b, thickness, height: 3000.0 });
+        }
+        m
+    }
+
+    fn inside(poly: &[[f32; 2]], p: [f32; 2]) -> bool {
+        let mut c = false;
+        let n = poly.len();
+        let mut j = n - 1;
+        for i in 0..n {
+            let (a, b) = (poly[i], poly[j]);
+            if (a[1] > p[1]) != (b[1] > p[1]) {
+                let x = (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0];
+                if p[0] < x {
+                    c = !c;
+                }
+            }
+            j = i;
+        }
+        c
+    }
+
+    fn edge_dist(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let l2 = dx * dx + dy * dy;
+        if l2 < 1e-9 {
+            return ((p[0] - a[0]).powi(2) + (p[1] - a[1]).powi(2)).sqrt();
+        }
+        let t = (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2).clamp(0.0, 1.0);
+        let q = [a[0] + dx * t, a[1] + dy * t];
+        ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)).sqrt()
+    }
+
+    #[test]
+    fn an_l_plan_gets_a_floor_in_both_rooms() {
+        let s = build_scene(&l_plan(200.0));
+        assert_eq!(s.regions.len(), 2, "two rooms, two regions: {:?}",
+                   s.regions.iter().map(|r| (r.id.clone(), r.area_inner_m2)).collect::<Vec<_>>());
+        let mut inner: Vec<f32> = s.regions.iter().map(|r| r.area_inner_m2).collect();
+        let mut outer: Vec<f32> = s.regions.iter().map(|r| r.area_outer_m2).collect();
+        inner.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        outer.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        // clear areas inside 200 mm walls: 3.8 x 3.8 and 7.8 x 3.8
+        assert!((inner[0] - 14.44).abs() < 0.1, "the 4 x 4 room is 14.44 m2 clear, got {}", inner[0]);
+        assert!((inner[1] - 29.64).abs() < 0.1, "the 8 x 4 room is 29.64 m2 clear, got {}", inner[1]);
+        // the floor runs to the outer face on the exterior edges and stops on the
+        // partition's centreline: 4.2 x 4.1 and 8.2 x 4.1 less the notch at the T
+        assert!((outer[0] - 17.22).abs() < 0.1, "the 4 x 4 floor is 17.22 m2, got {}", outer[0]);
+        assert!((outer[1] - 34.03).abs() < 0.1, "the 8 x 4 floor is 34.03 m2, got {}", outer[1]);
+        assert!(s.warnings.is_empty(), "no warnings: {:?}", s.warnings);
+        assert!(s.refusals.is_empty(), "no refusals: {:?}",
+                s.refusals.iter().map(|r| r.code.clone()).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_plan_that_does_not_close_is_refused_by_name() {
+        let mut m = Model::default();
+        m.levels.push(Level { id: "L1".into(), name: "G".into(), elevation: 0.0 });
+        // three sides of a rectangle: nothing encloses a room
+        for (i, (a, b)) in [([0.0, 0.0], [6000.0, 0.0]), ([6000.0, 0.0], [6000.0, 4000.0]),
+                            ([6000.0, 4000.0], [0.0, 4000.0])].iter().enumerate() {
+            m.walls.push(Wall { id: format!("O{}", i + 1), level: "L1".into(),
+                start: *a, end: *b, thickness: 200.0, height: 3000.0 });
+        }
+        let s = build_scene(&m);
+        assert!(s.regions.is_empty(), "no floor is invented for an open plan");
+        assert!(s.refusals.iter().any(|r| r.code == "floor_boundary_unknown"),
+                "the missing floor is refused by name: {:?}",
+                s.refusals.iter().map(|r| r.code.clone()).collect::<Vec<_>>());
+        // the two free ends of the open side are what the refusal counts
+        let r = s.refusals.iter().find(|r| r.code == "floor_boundary_unknown").unwrap();
+        assert!(r.detail.contains("2 wall ends join nothing"), "the count is measured: {}", r.detail);
+    }
+
+    #[test]
+    fn the_square_room_keeps_both_areas_named_and_the_floor_ends_on_the_outer_face() {
+        let s = build_scene(&square_8x6(300.0));
+        assert_eq!(s.regions.len(), 1);
+        let r = &s.regions[0];
+        assert!((r.area_inner_m2 - 43.89).abs() < 0.1, "inside the walls: 7.7 x 5.7 = 43.89, got {}", r.area_inner_m2);
+        assert!((r.area_outer_m2 - 52.29).abs() < 0.1, "to the outer face: 8.3 x 6.3 = 52.29, got {}", r.area_outer_m2);
+        let (mut x0, mut y0, mut x1, mut y1) = (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+        for p in &r.boundary {
+            x0 = x0.min(p[0]); y0 = y0.min(p[1]);
+            x1 = x1.max(p[0]); y1 = y1.max(p[1]);
+        }
+        assert!((x0 + 150.0).abs() < 0.5 && (x1 - 8150.0).abs() < 0.5,
+                "the floor runs to the outer face in x: {} .. {}", x0, x1);
+        assert!((y0 + 150.0).abs() < 0.5 && (y1 - 6150.0).abs() < 0.5,
+                "the floor runs to the outer face in y: {} .. {}", y0, y1);
+    }
+
+    #[test]
+    fn no_plate_spans_the_bounding_box() {
+        // The old floor was one quad over the walls' bounding box plus 400 mm of
+        // skirt. Nothing of the kind may be left: every slab quad must belong to a
+        // region, and no slab quad may be as wide as that box.
+        let m = square_8x6(300.0);
+        let s = build_scene(&m);
+        let mut slab_quads = 0;
+        let mut plate = 0;
+        let mut q = 0;
+        while q + 3 < s.vertices.len() {
+            let vs = &s.vertices[q..q + 4];
+            if vs[0].color == C_SLAB {
+                slab_quads += 1;
+                let (mut x0, mut y0, mut x1, mut y1) = (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+                for v in vs {
+                    x0 = x0.min(v.pos[0]); y0 = y0.min(v.pos[1]);
+                    x1 = x1.max(v.pos[0]); y1 = y1.max(v.pos[1]);
+                }
+                if (x0 + 400.0).abs() < 1.0 && (y0 + 400.0).abs() < 1.0
+                    && (x1 - 8400.0).abs() < 1.0 && (y1 - 6400.0).abs() < 1.0 {
+                    plate += 1;
+                }
+            }
+            q += 4;
+        }
+        assert!(slab_quads > 0, "the floor is drawn");
+        assert_eq!(plate, 0, "no quad covers the bounding box plus the skirt");
+    }
+
+    #[test]
+    fn the_room_above_its_floor_is_empty() {
+        // The defect was a solid that filled the drawing: a floor, plus everything
+        // above it in one wide layer. Nothing may stand in the clear room.
+        let m = square_8x6(300.0);
+        let s = build_scene(&m);
+        let r = &s.regions[0];
+        let margin = 300.0 + 10.0;
+        let mut intruders = 0;
+        for v in &s.vertices {
+            if v.pos[2] <= 1.0 {
+                continue;
+            }
+            let p = [v.pos[0], v.pos[1]];
+            if !inside(&r.boundary, p) {
+                continue;
+            }
+            let n = r.boundary.len();
+            let mut clear = true;
+            for i in 0..n {
+                if edge_dist(p, r.boundary[i], r.boundary[(i + 1) % n]) <= margin {
+                    clear = false;
+                }
+            }
+            if clear {
+                intruders += 1;
+            }
+        }
+        assert_eq!(intruders, 0, "nothing stands in the middle of the room above its floor");
+    }
+}
+
+#[cfg(test)]
+mod opening_flag {
+    use super::*;
+
+    fn wall_with_door(elev: f32, sill: f32) -> Model {
+        let mut m = Model::default();
+        m.levels.push(Level { id: "L1".into(), name: "G".into(), elevation: elev });
+        m.walls.push(Wall { id: "W1".into(), level: "L1".into(), start: [0.0, 0.0],
+            end: [6000.0, 0.0], thickness: 200.0, height: 3000.0 });
+        m.openings.push(Opening { id: "O1".into(), kind: "door".into(), host: "W1".into(),
+            offset: 2000.0, width: 900.0, height: 2100.0, sill });
+        m
+    }
+
+    #[test]
+    fn the_faces_that_look_into_an_opening_carry_kind_one() {
+        let s = build_scene(&wall_with_door(0.0, 0.0));
+        let flagged = s.vertices.iter().filter(|v| v.kind > 0.5).count();
+        assert!(flagged > 0, "no vertex carries the opening flag");
+        for v in s.vertices.iter().filter(|v| v.kind > 0.5) {
+            assert!(v.color == C_DOOR || v.color == C_WINDOW,
+                    "a flagged face is an opening's own face, not a wall's: {:?}", v.color);
+        }
+        // the wall's own faces stay solid
+        assert!(s.vertices.iter().any(|v| v.kind < 0.5 && v.color == C_WALL));
+    }
+
+    fn opening_min_z(m: &Model) -> f32 {
+        let s = build_scene(m);
+        let mut min_z = f32::MAX;
+        let mut seen = false;
+        for v in &s.vertices {
+            if v.color == C_DOOR || v.color == C_WINDOW {
+                min_z = min_z.min(v.pos[2]);
+                seen = true;
+            }
+        }
+        assert!(seen, "no opening geometry was built at all");
+        min_z
+    }
+
+    #[test]
+    fn a_door_starts_at_its_level() {
+        // Measured, not read: the lowest vertex of the opening's own geometry.
+        assert!(opening_min_z(&wall_with_door(0.0, 0.0)).abs() < 1.0,
+                "a door with sill 0 on level 0 starts at 0, got {}", opening_min_z(&wall_with_door(0.0, 0.0)));
+        assert!((opening_min_z(&wall_with_door(3000.0, 0.0)) - 3000.0).abs() < 1.0,
+                "a door on a level at 3000 starts at 3000, got {}", opening_min_z(&wall_with_door(3000.0, 0.0)));
+        assert!((opening_min_z(&wall_with_door(0.0, 150.0)) - 150.0).abs() < 1.0,
+                "a stated sill of 150 is honoured, got {}", opening_min_z(&wall_with_door(0.0, 150.0)));
     }
 }
