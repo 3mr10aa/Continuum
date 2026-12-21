@@ -694,15 +694,7 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
     original = path.read_bytes()
     converted = path.suffix.lower() == ".dwg"
     raw = _dwg_to_dxf(path) if converted else original
-    if raw.startswith(BINARY_SIG):
-        # ezdxf reads a binary drawing and also reports the annotations inside it, so it
-        # answers first when it is installed. When it is not, the envelope is decoded here
-        # instead of refusing a file this reader can read: a missing optional reader used
-        # to turn a whole drawing into "ezdxf is not installed".
-        try:
-            return read_dxf_with_ezdxf(path, unitless_mm)
-        except (ReaderMissing, ReaderFailed):
-            pass
+    binary = raw.startswith(BINARY_SIG)
     insunits, section, entity_records, blocks = 0, None, [], {}
     block = None
     for r in _records(_decode(raw)):
@@ -731,6 +723,9 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
     expander = _Expander(blocks)
     expander.walk(_group(entity_records))
     if not expander.out:
+        if binary:
+            raise Unreadable(f"{path.name}: this binary DXF decoded to "
+                             f"{sum(1 for _ in _records(_decode(raw)))} group pairs and no drawing entities")
         raise Unreadable(f"{path.name}: no readable entities (is this an ASCII DXF?)")
     scale = INSUNITS_TO_MM.get(insunits)
     assumed = scale is None
@@ -742,14 +737,48 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
         for key in ("r", "width", "depth"):
             if key in e:
                 e[key] *= scale
-    return {"file": path.name, "sha256": hashlib.sha256(original).hexdigest(), "insunits": insunits,
-            "units_assumed": assumed, "scale_mm": scale, "entities": expander.out, "exit_code": EXIT_READ,
-            "unsupported": dict(sorted(expander.unsupported.items())),
-            # A DWG is decoded by dwg2dxf first, so these are the converter's records, not the
-            # DWG container's: the container declares no per-type count of its own.
-            "records": records_of_text(_decode(raw)) if converted else None,
-            "records_source": (f"converted DXF from dwg2dxf ({_converter_version(shutil.which('dwg2dxf') or 'dwg2dxf')})"
-                               if converted else "the file itself")}
+    drawing = {"file": path.name, "sha256": hashlib.sha256(original).hexdigest(), "insunits": insunits,
+               "units_assumed": assumed, "scale_mm": scale, "entities": expander.out, "exit_code": EXIT_READ,
+               "unsupported": dict(sorted(expander.unsupported.items())),
+               # A DWG is decoded by dwg2dxf first, so these are the converter's records, not the
+               # DWG container's: the container declares no per-type count of its own.
+               "records": records_of_text(_decode(raw)) if converted else None,
+               "records_source": (f"converted DXF from dwg2dxf ({_converter_version(shutil.which('dwg2dxf') or 'dwg2dxf')})"
+                                  if converted else "the file itself")}
+    # The pure reader answers every drawing, binary included. ezdxf is asked afterwards, and
+    # only to add what the pure reader cannot say - the number a DIMENSION states, a HATCH's
+    # area - never to answer in its place: the reader that lost four INSERTs must not be the
+    # one that decides what a binary drawing holds.
+    return _with_annotations(path, drawing, unitless_mm) if binary else drawing
+
+
+def _with_annotations(path, drawing: dict, unitless_mm: float = 1.0) -> dict:
+    """ezdxf as enrichment, after the pure reader has answered.
+
+    Missing, slow or failing, the pure answer stands unchanged: an optional reader that is not
+    installed is not a reason to lose a drawing, and one that answers less is not a reason to
+    take shapes away. Only `annotations` and `annotations_reader` are added.
+    """
+    try:
+        rich = read_dxf_with_ezdxf(path, unitless_mm)
+    except DxfError:
+        return drawing
+    annotations = rich.get("annotations") or []
+    if not annotations:
+        return drawing
+    drawing["annotations"] = annotations
+    drawing["annotations_reader"] = rich.get("reader") or "ezdxf"
+    # Whatever the pure reader counted as unread and ezdxf has now read is no longer unread:
+    # the count says what the page could not show, not what one reader could not.
+    left = dict(drawing.get("unsupported") or {})
+    for a in annotations:
+        kind = str(a.get("type", "")).upper()
+        if kind in left:
+            left[kind] -= 1
+            if left[kind] <= 0:
+                left.pop(kind)
+    drawing["unsupported"] = dict(sorted(left.items()))
+    return drawing
 
 
 def read_dxf_with_ezdxf(path, unitless_mm: float = 1.0) -> dict:
