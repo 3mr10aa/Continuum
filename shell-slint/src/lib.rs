@@ -8074,8 +8074,8 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
             "{} · {}",
             status,
             trf(
-                format!("{} بُعد من غير رقم على التكبير ده", c.hidden_numbers),
-                format!("{} dim without a number at this zoom", c.hidden_numbers)
+                format!("أخفيت {} رقم على تكبير أقل من 6 بكسل", c.hidden_numbers),
+                format!("hid {} labels under 6 px at this zoom", c.hidden_numbers)
             )
         );
     }
