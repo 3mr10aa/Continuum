@@ -864,6 +864,22 @@ def _attach_hosts(walls, openings):
         (x1, y1), (x2, y2) = wall["start"], wall["end"]
         length = math.hypot(x2 - x1, y2 - y1) or 1.0
         ux, uy = (x2 - x1) / length, (y2 - y1) / length
+        # The width comes from the whole symbol projected on the axis, but the centre comes only
+        # from the part of it that meets the wall: a door's leaf and swing reach a metre into the
+        # room, and the middle of the whole symbol is half a leaf inside the room, not in the wall.
+        near = []
+        for px, py in jamb_pts:
+            here_lat = (px - x1) * (-uy) + (py - y1) * ux
+            if abs(here_lat) <= wall["thickness"] / 2.0 + 100.0:
+                near.append(((px - x1) * ux + (py - y1) * uy, here_lat))
+        if len(near) >= 2:
+            station = (min(t for t, _ in near) + max(t for t, _ in near)) / 2.0
+            lateral = (min(l for _, l in near) + max(l for _, l in near)) / 2.0
+        elif near:
+            station, lateral = near[0]
+        else:
+            station, lateral = station, min(
+                ((px - x1) * (-uy) + (py - y1) * ux) for px, py in jamb_pts)
         opening["host"] = wall["id"]
         opening["host_type"] = "plate" if wall["id"].startswith("P") else "wall"
         opening["offset"] = round(station, 1)
