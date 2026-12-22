@@ -322,7 +322,7 @@ impl Core {
             self.sheet.push(geom::SheetShape {
                 pts,
                 color,
-                weight: 0.18,
+                weight: 2.4,
                 closed: false,
                 rank: 7,
                 label: String::new(),

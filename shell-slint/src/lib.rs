@@ -14194,6 +14194,12 @@ pub fn run() -> Result<(), slint::PlatformError> {
             let mut c = lock_core(&st);
             match c.load_file(&v) {
                 Ok(()) => {
+                    if std::env::var("PROTO_CORE_COUNT").is_ok() {
+                        let r7 = c.sheet.iter().filter(|s| s.rank == 7).count();
+                        let r8 = c.sheet.iter().filter(|s| s.rank == 8).count();
+                        let two = c.sheet.iter().filter(|s| s.rank == 7 && s.pts.len() >= 2).count();
+                        eprintln!("sheet: {} shapes, rank7 {r7} (of which {two} with two points), rank8 {r8}", c.sheet.len());
+                    }
                     // A frame of a sheet needs a zoom a person would use: a number 8 m long
                     // on a 90 m site is not readable at the fitted view, and a picture of
                     // lines with no numbers proves nothing about dimensions.

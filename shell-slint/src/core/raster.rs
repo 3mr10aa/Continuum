@@ -325,7 +325,9 @@ fn draw_sheet(
     // A sheet can carry thousands of words; at a wide view they are unreadable and only
     // cost the page, so the cap is the page's own budget, not the file's.
     let mut words = 0usize;
+    let mut seen = 0usize;
     for s in args.sheet.iter().filter(|s| s.rank >= from_rank && s.rank <= to_rank) {
+        seen += 1;
         if s.pts.len() == 1 {
             // A word: drawn where the file puts it, at the height the file gives it. Below
             // six pixels a word is a smudge, so it is not written at all.
@@ -388,6 +390,9 @@ fn draw_sheet(
                 buf.line(pair[0], pair[1], s.color, w, alpha);
             }
         }
+    }
+    if std::env::var("PROTO_CORE_COUNT").is_ok() {
+        eprintln!("draw_sheet {from_rank}..{to_rank}: saw {seen} shapes");
     }
 }
 
