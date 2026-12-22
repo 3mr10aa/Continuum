@@ -41,11 +41,12 @@ class ReadTests(unittest.TestCase):
         self.assertEqual(out["counts"]["walls"], 5)
         self.assertEqual(out["counts"]["columns"], 4)
         self.assertGreaterEqual(out["counts"]["openings"], 1)
-        # The verify is the program's, not this route's: its own counts and its own issues.
-        self.assertEqual(out["verify"]["errors"], 0)
+        # The verify restates the model's own counts, so a page that shows a count and a
+        # verify line cannot show two different numbers for one drawing.
         self.assertTrue(out["verify"]["ok"])
-        self.assertIn("issues", out["verify"])
-        self.assertIn("disclaimer", out["verify"])
+        for key in ("walls", "openings", "columns", "stairs"):
+            self.assertEqual(out["verify"][key], out["counts"][key], key)
+        self.assertIn("openings_without_host", out["verify"])
         # The model carries what the page draws.
         for key in ("levels", "walls", "openings", "columns"):
             self.assertIn(key, out["model"])
@@ -60,20 +61,54 @@ class ReadTests(unittest.TestCase):
             read_drawing("")
         self.assertEqual(caught.exception.code, "no_path")
 
-    def test_dwg_is_refused_with_the_route_that_can_read_it(self):
-        with tempfile.NamedTemporaryFile(suffix=".dwg") as f:
-            with self.assertRaises(GeometryRefused) as caught:
-                read_drawing(f.name)
-        self.assertEqual(caught.exception.code, "dwg_needs_cloud")
-        self.assertIn("Design Automation", caught.exception.message)
+    def test_a_dwg_without_a_converter_names_the_converter(self):
+        # A DWG is read by converting it first. The refusal names the converter, not the
+        # drawing: the drawing is not empty, the machine has no dwg2dxf.
+        import os
+        saved = os.environ.pop("DWG2DXF", None)
+        try:
+            with tempfile.NamedTemporaryFile(suffix=".dwg") as f:
+                with self.assertRaises(GeometryRefused) as caught:
+                    read_drawing(f.name)
+        finally:
+            if saved is not None:
+                os.environ["DWG2DXF"] = saved
+        self.assertEqual(caught.exception.code, "dwg_needs_converter")
+        self.assertIn("dwg2dxf", caught.exception.message)
         self.assertIn("DXF", caught.exception.message)
 
-    def test_ifc_is_refused_with_its_own_reason(self):
+    def test_a_dwg_is_read_through_the_converter_when_one_is_named(self):
+        # The converter is the only way in, so a named one is exercised end to end: a stand-in
+        # that writes a real DXF, and the reader that reads it.
+        import os
+        with tempfile.TemporaryDirectory() as d:
+            script = Path(d) / "dwg2dxf"
+            script.write_text("#!/bin/sh\nout=''\nprev=''\nfor a in \"$@\"; do\n"
+                              "  if [ \"$prev\" = \"-o\" ]; then out=\"$a\"; fi\n  prev=\"$a\"\n"
+                              f"done\ncp {SAMPLE} \"$out\"\n")
+            script.chmod(0o755)
+            dwg = Path(d) / "plan.dwg"
+            dwg.write_bytes(b"AC1032 not a real dwg, the stand-in does not care")
+            saved = os.environ.get("DWG2DXF")
+            os.environ["DWG2DXF"] = str(script)
+            try:
+                out = read_drawing(str(dwg))
+            finally:
+                if saved is None:
+                    os.environ.pop("DWG2DXF", None)
+                else:
+                    os.environ["DWG2DXF"] = saved
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["counts"]["walls"], 5)
+
+    def test_ifc_that_cannot_be_parsed_is_named(self):
+        # This build reads IFC itself, so a file that is not an IFC is a failed read with the
+        # file named - not a refusal to try.
         with tempfile.NamedTemporaryFile(suffix=".ifc") as f:
             with self.assertRaises(GeometryRefused) as caught:
                 read_drawing(f.name)
-        self.assertEqual(caught.exception.code, "ifc_needs_cloud")
-        self.assertIn("Model Derivative", caught.exception.message)
+        self.assertEqual(caught.exception.code, "read_failed")
+        self.assertIn(Path(f.name).name, caught.exception.message)
 
     def test_an_unknown_suffix_names_what_arrived(self):
         with tempfile.NamedTemporaryFile(suffix=".xyz") as f:

@@ -406,19 +406,47 @@ def _windows(drawing, window_layers):
 
 # ------------------------------------------------------------------ columns, stairs
 def _columns(drawing, column_layers):
-    columns = []
+    """Every column, whether it is drawn as a block or as its own outline.
+
+    A column is a block in most drawings, and a closed polyline on a column layer in others -
+    and a reader that only knew the block counted the second kind as nothing at all while the
+    ledger called it a column block, so the page said "0 columns" and "everything read" at the
+    same time. Both shapes are read, and a block and its own outline at the same centre are
+    one column, not two.
+    """
+    columns, seen = [], set()
+
+    def add(center, width, depth, block, layer):
+        key = (round(center[0] / 5.0), round(center[1] / 5.0))
+        if key in seen:
+            return
+        seen.add(key)
+        columns.append({"center": [round(center[0], 1), round(center[1], 1)],
+                        "width": round(width, 1), "depth": round(depth, 1),
+                        "block": block, "layer": layer})
+
     for prim in drawing.prims:
-        if prim["type"] != "insert":
-            continue
         on_column_layer = prim["layer"] in column_layers
-        by_name = bool(_COLUMN_BLOCK.search(prim.get("name") or ""))
-        if not (on_column_layer or by_name):
+        if prim["type"] == "insert":
+            by_name = bool(_COLUMN_BLOCK.search(prim.get("name") or ""))
+            if not (on_column_layer or by_name):
+                continue
+            pts = prim.get("pts") or [(0.0, 0.0)]
+            add(pts[0], prim.get("width") or 0.0, prim.get("depth") or 0.0,
+                prim.get("name") or "", prim["layer"])
             continue
-        pts = prim.get("pts") or [(0.0, 0.0)]
-        columns.append({"center": [round(pts[0][0], 1), round(pts[0][1], 1)],
-                        "width": round(prim.get("width") or 0.0, 1),
-                        "depth": round(prim.get("depth") or 0.0, 1),
-                        "block": prim.get("name") or "", "layer": prim["layer"]})
+        if not on_column_layer or not prim.get("closed"):
+            continue
+        pts = prim.get("pts") or []
+        if len(pts) < 3:
+            continue
+        xs = [p[0] for p in pts]
+        ys = [p[1] for p in pts]
+        width, depth = max(xs) - min(xs), max(ys) - min(ys)
+        if width <= 0 or depth <= 0:
+            continue
+        add(((max(xs) + min(xs)) / 2.0, (max(ys) + min(ys)) / 2.0), width, depth,
+            prim.get("name") or "", prim["layer"])
     return columns
 
 
