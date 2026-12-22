@@ -92,6 +92,12 @@ class Drawing:
     """One file, read: primitives in millimetres, the layer table, and what was refused."""
 
     def __init__(self, path: Path, prims: list, layers: dict, meta: dict, notes: list):
+        # Every primitive carries its own id from the moment it is read. A number on a page
+        # that cannot be traced back to the thing it was measured from is a number nobody can
+        # check, and "nothing was lost" cannot be answered by a count that never named what
+        # it counted.
+        for index, prim in enumerate(prims):
+            prim.setdefault("id", f"P{index:05d}")
         self.path = path
         self.prims = prims
         self.layers = layers

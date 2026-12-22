@@ -32,6 +32,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
               "form": w["form"], "path": w.get("path") or [w["start"], w["end"]],
               "length": w.get("length") or math.hypot(w["end"][0] - w["start"][0],
                                                       w["end"][1] - w["start"][1]),
+              "prims": w.get("prims") or [],
               "source": {"layer": w["layer"], "form": w["form"]}}
              for w in plan["walls"]]
     openings = [{"id": f"{'D' if o['kind'] == 'door' else 'O'}{index:03d}",
@@ -39,17 +40,19 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                  "width": o["width"], "height": 2100.0 if o["kind"] == "door" else 1200.0,
                  "sill": 0.0 if o["kind"] == "door" else 900.0,
                  "center": o["center"], "layer": o["layer"], "symbol": o.get("symbol"),
+                 "prims": o.get("prims") or [],
                  "source": {"layer": o["layer"], "symbol": o.get("symbol")}}
                 for index, o in enumerate(plan["openings"], start=1)]
     columns = [{"id": f"C{index:03d}", "level": "L1", "center": c["center"],
                 "width": c["width"], "depth": c["depth"], "height": wall_height,
-                "block": c["block"], "layer": c["layer"]}
+                "block": c["block"], "layer": c["layer"], "prims": c.get("prims") or []}
                for index, c in enumerate(plan["columns"], start=1)]
-    stairs = [{"id": f"S{index:03d}", "bbox": s["bbox"], "width": s["width"],
+    stairs = [{"id": f"S{index:03d}", "prims": s.get("prims") or [], "bbox": s["bbox"], "width": s["width"],
                "length": s["length"], "treads": s["treads"]}
               for index, s in enumerate(plan["stairs"], start=1)]
 
-    plates = [{"id": p["id"], "kind": p.get("kind", "slab_edge"), "start": p["start"],
+    plates = [{"id": p["id"], "kind": p.get("kind", "slab_edge"), "prims": p.get("prims") or [],
+               "start": p["start"],
                "end": p["end"], "thickness": p["thickness"], "length": p["length"],
                "layer": p["layer"]} for p in plan.get("plates") or []]
     legend_items = [{"id": f"G{index:03d}", "kind": "legend", "center": o["center"],

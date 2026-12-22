@@ -132,10 +132,28 @@ def test_a_door_is_read_from_its_swing_when_no_layer_names_it():
     """
     from continuum_mcp.reader.plan import _doors_from_arcs
 
+    # The walls the leaves swing between: the arc's ends land on them.
+    walls = [{"start": [0.0, 0.0], "end": [0.0, 900.0]},
+             {"start": [4000.0, 0.0], "end": [4000.0, 750.0]},
+             {"start": [900.0, 0.0], "end": [900.0, 900.0]},
+             {"start": [4750.0, 0.0], "end": [4750.0, 750.0]}]
     drawing = _Named([_swing(900.0), _swing(750.0, cx=4000.0)])
-    doors = _doors_from_arcs(drawing, set())
+    doors = _doors_from_arcs(drawing, set(), walls)
     assert [d["width"] for d in doors] == [900.0, 750.0]
     assert all(d["symbol"] == "door swing arc" for d in doors)
+
+
+def test_an_arc_with_no_wall_under_it_is_not_a_door():
+    """A city map is full of 900 mm arcs: trees, covers, symbols. Only a wall makes a door.
+
+    Read as doors they made 10,042 openings in a drawing with no walls at all.
+    """
+    from continuum_mcp.reader.plan import _doors_from_arcs
+
+    drawing = _Named([_swing(900.0)])
+    assert _doors_from_arcs(drawing, set(), []) == []
+    far = [{"start": [5000.0, 5000.0], "end": [5000.0, 6000.0]}]
+    assert _doors_from_arcs(drawing, set(), far) == []
 
 
 def test_a_swing_on_a_named_door_layer_is_not_counted_twice():

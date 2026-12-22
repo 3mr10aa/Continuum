@@ -268,6 +268,9 @@ def _walls(segs):
             "thickness": body["t"],
             "length": round(body["b"] - body["a"], 1),
             "layer": body["layer"],
+            # The primitives this wall was measured from, by id: a wall you cannot trace back
+            # to the lines it came from is a number without a source.
+            "prims": [face.get("id") for face in body.get("faces") or [] if face.get("id")],
         }
         if _is_slab_edge(bodies, segs, body):
             entry["kind"] = "slab_edge"
@@ -354,7 +357,7 @@ def _doors(drawing, door_layers):
             width = max(max(xs) - min(xs), max(ys) - min(ys))
         out.append({"kind": "door", "center": [round(position[0], 1), round(position[1], 1)],
                     "width": round(width, 1), "layer": prim["layer"],
-                    "symbol": prim["type"],
+                    "symbol": prim["type"], "prims": [prim.get("id")],
                     "pts": [(round(x, 1), round(y, 1)) for x, y in pts] or [position]})
     return out
 
@@ -378,6 +381,19 @@ def _circumcentre(a, b, c):
           + (cx * cx + cy * cy) * (bx - ax)) / d
     return (ux, uy)
 
+
+
+def _point_to_segment(point, start, end):
+    """How far a point is from a wall face: the distance to the segment, not to its centre."""
+    px, py = point
+    ax, ay = start
+    bx, by = end
+    dx, dy = bx - ax, by - ay
+    length = dx * dx + dy * dy
+    if length <= 1e-12:
+        return math.hypot(px - ax, py - ay)
+    t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / length))
+    return math.hypot(px - (ax + t * dx), py - (ay + t * dy))
 
 def _doors_from_arcs(drawing, skip_layers, walls=()):
     """A door read from its swing arc: the hinge is the arc's centre, the leaf is its radius.
@@ -419,7 +435,7 @@ def _doors_from_arcs(drawing, skip_layers, walls=()):
             continue
         out.append({"kind": "door", "center": [round(hinge[0], 1), round(hinge[1], 1)],
                     "width": round(radius, 1), "layer": prim["layer"],
-                    "symbol": "door swing arc", "pts": [tuple(pts[0]), tuple(pts[-1])],
+                    "symbol": "door swing arc", "prims": [prim.get("id")], "pts": [tuple(pts[0]), tuple(pts[-1])],
                     "_prim": prim})
     return out
 
@@ -482,11 +498,13 @@ def _windows(drawing, window_layers):
         pts = prim.get("pts") or []
         if prim["type"] == "insert":
             ticks.append({"insert": True, "center": pts[0] if pts else (0, 0),
-                          "width": prim.get("width") or 0.0, "layer": prim["layer"]})
+                          "width": prim.get("width") or 0.0, "layer": prim["layer"],
+                          "prim": prim.get("id")})
         elif len(pts) == 2 and not prim.get("arc"):
             (x1, y1), (x2, y2) = pts[0], pts[-1]
             ticks.append({"insert": False, "center": ((x1 + x2) / 2.0, (y1 + y2) / 2.0),
-                          "span": ((x1, y1), (x2, y2)), "layer": prim["layer"]})
+                          "span": ((x1, y1), (x2, y2)), "layer": prim["layer"],
+                          "prim": prim.get("id")})
     # A window block is drawn with its own jamb lines through it. Those lines are that
     # window's, not a tick of their own: paired with the next window's line they invent a
     # window between two windows - on the sample plan two 1350 windows 6 m apart became one
@@ -523,11 +541,13 @@ def _windows(drawing, window_layers):
                    (ticks[i]["center"][1] + ticks[j]["center"][1]) / 2.0)
             pairs.append({"kind": "window", "center": [round(mid[0], 1), round(mid[1], 1)],
                           "width": round(gap, 1), "layer": ticks[i]["layer"], "symbol": "paired jambs",
+                          "prims": [ticks[i].get("prim"), ticks[j].get("prim")],
                           "pts": [ticks[i]["center"], ticks[j]["center"]]})
     for index, tick in enumerate(ticks):
         if tick.get("insert"):
             pairs.append({"kind": "window", "center": [round(tick["center"][0], 1), round(tick["center"][1], 1)],
-                          "width": round(tick["width"], 1), "layer": tick["layer"], "symbol": "block"})
+                          "width": round(tick["width"], 1), "layer": tick["layer"], "symbol": "block",
+                          "prims": [tick.get("prim")]})
     return pairs
 
 
@@ -543,14 +563,15 @@ def _columns(drawing, column_layers):
     """
     columns, seen = [], set()
 
-    def add(center, width, depth, block, layer):
+    def add(center, width, depth, block, layer, prim_id=None):
         key = (round(center[0] / 5.0), round(center[1] / 5.0))
         if key in seen:
             return
         seen.add(key)
         columns.append({"center": [round(center[0], 1), round(center[1], 1)],
                         "width": round(width, 1), "depth": round(depth, 1),
-                        "block": block, "layer": layer})
+                        "block": block, "layer": layer,
+                        "prims": [prim_id] if prim_id else []})
 
     for prim in drawing.prims:
         on_column_layer = prim["layer"] in column_layers
@@ -560,7 +581,7 @@ def _columns(drawing, column_layers):
                 continue
             pts = prim.get("pts") or [(0.0, 0.0)]
             add(pts[0], prim.get("width") or 0.0, prim.get("depth") or 0.0,
-                prim.get("name") or "", prim["layer"])
+                prim.get("name") or "", prim["layer"], prim.get("id"))
             continue
         if not on_column_layer or not prim.get("closed"):
             continue
@@ -573,7 +594,7 @@ def _columns(drawing, column_layers):
         if width <= 0 or depth <= 0:
             continue
         add(((max(xs) + min(xs)) / 2.0, (max(ys) + min(ys)) / 2.0), width, depth,
-            prim.get("name") or "", prim["layer"])
+            prim.get("name") or "", prim["layer"], prim.get("id"))
     return columns
 
 
@@ -594,7 +615,8 @@ def _stairs(drawing, stair_layers):
             flights.append({"bbox": [round(v, 1) for v in group["bbox"]],
                             "width": round(min(x1 - x0, y1 - y0), 1),
                             "length": round(max(x1 - x0, y1 - y0), 1),
-                            "treads": treads})
+                            "treads": treads,
+                            "prims": [p.get("id") for p in group["prims"] if p.get("id")]})
     return flights
 
 
@@ -864,6 +886,29 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
         suspects = _implausible(walls)
     grid = _grid(drawing, axis_layers)
 
+    # Coverage: how much of the file has a shape in the model. `unread` counts record types
+    # the decoder does not support; it never said whether a primitive that was read became
+    # anything. This does: every primitive has an id, every element names the primitives it
+    # was measured from, and the difference is the number that is printed.
+    referenced = set()
+    for group in (walls, plates, openings, columns, stairs, curved, legend_items):
+        for element in group:
+            for prim_id in element.get("prims") or ():
+                if prim_id:
+                    referenced.add(prim_id)
+    total_prims = len(drawing.prims)
+    loose = defaultdict(int)
+    for prim in drawing.prims:
+        if prim.get("id") in referenced:
+            continue
+        loose[f"{prim['type']} on {prim['layer'] or '(no layer)'}"] += 1
+    coverage = {
+        "primitives": total_prims,
+        "modelled": len(referenced),
+        "unmodelled": total_prims - len(referenced),
+        # What the rest of the file is: a count with no names is as unhelpful as "unread".
+        "unmodelled_by": dict(sorted(loose.items(), key=lambda kv: -kv[1])[:12]),
+    }
     counts = {
         "suspects": len(suspects),
         "slabs": len(slabs),
@@ -878,6 +923,7 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
         "curved_walls": len(curved),
         "rooms": len(rooms),
         "grid_lines": len(grid),
+        **coverage,
     }
     return {
         "walls": walls,
