@@ -3490,7 +3490,7 @@ slint::slint! {
             // only the reading of it. Never an empty model in place of a reason.
             if root.core-note != "" : Rectangle {
                 x: root.lang == "en" ? root.col-x : root.col-x + root.col-w - 392px;
-                y: 100px; width: 392px; height: root.core-note-detail == "" ? 56px : 78px;
+                y: parent.height - 104px; width: 392px; height: root.core-note-detail == "" ? 56px : 78px;
                 border-radius: 12px; background: #0c1117d9; border-width: 0px;
                 Text {
                     x: 12px; y: 8px; width: parent.width - 24px; height: 34px;
@@ -12768,6 +12768,28 @@ fn main() -> Result<(), slint::PlatformError> {
         // PROTO_CORE_VIEW, PROTO_CORE_TAB, PROTO_CHAT_FIXTURE, PROTO_SCREEN and
         // PROTO_VOICE_TEST were all absent. A test entry point in the product is a feature a
         // person can find and mistake for one.
+        // A frame that has to show the sheet's own words needs the page closer in than the
+        // whole drawing: the same wait-for-loaded rule as the details layer, then the zoom the
+        // page's own control sets.
+        #[cfg(feature = "frames")]
+        if let Ok(z) = std::env::var("PROTO_CORE_ZOOM") {
+            let want: f32 = z.parse().unwrap_or(1.0);
+            let ui_weak = ui.as_weak();
+            let st = core_state.clone();
+            // Leaked on purpose: a Timer is stopped by its own drop, and this one has to
+            // outlive the block that starts it.
+            let timer: &'static slint::Timer = Box::leak(Box::new(slint::Timer::default()));
+            timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(250), move || {
+                let loaded = { lock_core(&st).loaded };
+                if !loaded {
+                    return;
+                }
+                timer.stop();
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.invoke_core_zoom_set(want);
+                }
+            });
+        }
         #[cfg(feature = "frames")]
         if std::env::var("PROTO_CORE_DETAILS").is_ok() {
             let ui_weak = ui.as_weak();
