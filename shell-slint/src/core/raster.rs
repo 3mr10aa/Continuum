@@ -433,6 +433,35 @@ fn draw_sheet(
                 buf.line(pair[0], pair[1], s.color, w, alpha);
             }
         }
+        // A shape that carries a number: a dimension on the sheet is its line and its number,
+        // and only the line was ever drawn - the label was written only for a shape with one
+        // point, which is a word, so every dimension on every sheet had no number at all. The
+        // number goes on the part of its line that is on the page, at the height the file
+        // gives the text.
+        if !s.label.is_empty() {
+            let mut best = (0.0f32, [0.0f32, 0.0f32]);
+            for pair in pts.windows(2) {
+                if let Some((a, b)) = clip_to_page(pair[0], pair[1], v.w, v.h) {
+                    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                    let l2 = (dx * dx + dy * dy).sqrt();
+                    if l2 > best.0 {
+                        best = (l2, [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]);
+                    }
+                }
+            }
+            if best.0 > 1.0 {
+                let text = s.label.clone();
+                let size = (s.height * v.s / ss as f32).clamp(7.0, 16.0);
+                let w = text.chars().count() as f32 * size * 0.62 + 6.0;
+                labels.push(Label {
+                    x: best.1[0] / ss as f32 - w / 2.0,
+                    y: best.1[1] / ss as f32 - size - 2.0,
+                    text,
+                    size,
+                    w,
+                });
+            }
+        }
     }
 }
 
