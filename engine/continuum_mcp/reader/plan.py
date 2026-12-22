@@ -1491,16 +1491,19 @@ def _plot_scale(drawing) -> dict:
     door_layers = {name for name, role in roles.items() if role == "door"}
     window_layers = {name for name, role in roles.items() if role == "window"}
     if not wall_layers:
-        return {"factor": 1.0, "source": "no_layer_is_named_for_walls", "signals": {}}
+        return {"factor": 1.0, "source": "no_layer_is_named_for_walls", "signals": {},
+                "units_source": "file_header", "assumed_unit": None}
     building = _BuildingOnly(drawing)
     cut = {name for name in wall_layers if _is_cut(name)} or wall_layers
     segs = _segments(building, cut)
     if len(segs) < 8:
-        return {"factor": 1.0, "source": "too_little_wall_linework", "signals": {}}
+        return {"factor": 1.0, "source": "too_little_wall_linework", "signals": {},
+                "units_source": "file_header", "assumed_unit": None}
     walls, _plates, _bodies = _walls(segs)
     if walls:
         thickness = sorted(w["thickness"] for w in walls if w.get("thickness"))
         return {"factor": 1.0, "source": "walls_already_paired_at_file_scale",
+                "units_source": "file_header", "assumed_unit": None,
                 "signals": {"thickness_median": (round(thickness[len(thickness) // 2], 1)
                                                  if thickness else None),
                             "walls": len(walls)}}
@@ -1512,6 +1515,7 @@ def _plot_scale(drawing) -> dict:
         thickness = sorted(w["thickness"] for w in found if w.get("thickness"))
         return found, (thickness[len(thickness) // 2] if thickness else None)
 
+    units = _units_from_geometry(drawing, at)
     signals = {}
     thickness_ok, door_ok, window_ok, storey_ok = [], [], [], []
     for factor in PLOT_SCALES:
@@ -1562,13 +1566,43 @@ def _plot_scale(drawing) -> dict:
     agreed = [f for f in PLOT_SCALES if all(f in band for band in available.values())]
     base = {"signals": signals, "thickness_band": thickness_ok, "door_band": door_ok,
             "window_band": window_ok, "storey_band": storey_ok,
-            "signals_available": sorted(available)}
+            "signals_available": sorted(available), **units}
     if len(available) >= 3 and len(agreed) == 1:
         return dict(base, factor=float(agreed[0]),
                     source="three_signals_agree", ambiguous=False)
     if not available:
         return dict(base, factor=1.0, ambiguous=True, source="no_signal_lands")
     return dict(base, factor=1.0, ambiguous=True, source="signals_do_not_agree")
+
+
+UNITS_MM = (1.0, 10.0, 25.4, 304.8, 1000.0)
+
+
+def _units_from_geometry(drawing, at) -> dict:
+    """Which unit the geometry is drawn in, measured rather than believed.
+
+    The header's $INSUNITS is a claim: the same museum model arrived twice, once declaring
+    inches and once metres, and the two copies read differently. A unit is confirmed when the
+    drawing's own wall faces land in the thickness band at that unit and nowhere else. The
+    table is reported whether or not the header wins, so a caller can see what was tried.
+    """
+    declared = float(drawing.meta.get("scale_mm") or 1.0)
+    table = {}
+    for unit in UNITS_MM:
+        factor = unit / declared if declared else 1.0
+        found, median = at(factor)
+        table[f"{unit:g}"] = {"walls": len(found),
+                              "thickness_median_mm": round(median, 1) if median else None,
+                              "qualifies": bool(len(found) >= 4 and median and T_MIN <= median <= T_MAX)}
+    qualifying = [float(k) for k, row in table.items() if row["qualifies"]]
+    if not qualifying or declared in qualifying:
+        return {"units_source": "file_header", "assumed_unit": None,
+                "declared_unit_mm": declared, "units_evidence": table}
+    if len(qualifying) == 1:
+        return {"units_source": "geometry", "assumed_unit": qualifying[0],
+                "declared_unit_mm": declared, "units_evidence": table}
+    return {"units_source": "ambiguous", "assumed_unit": None,
+            "declared_unit_mm": declared, "units_evidence": table}
 
 
 def _level_gaps(drawing) -> list:

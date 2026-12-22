@@ -140,6 +140,13 @@ def _meta_with_wall_form(meta: dict, plan: dict) -> dict:
     out["plot_scale_source"] = scale.get("source")
     out["plot_scale_signals"] = scale.get("signals") or {}
     out["plot_scale_ambiguous"] = bool(scale.get("ambiguous"))
+    # Where the unit came from: the file's header or the geometry. The header is a claim - one
+    # model arrived as inches and as metres and read differently - so when they disagree the
+    # geometry is the source and the table of what was tried travels with it.
+    out["units_source"] = scale.get("units_source") or "file_header"
+    out["assumed_unit_mm"] = scale.get("assumed_unit")
+    if scale.get("units_evidence"):
+        out["units_evidence"] = scale["units_evidence"]
     return out
 
 
