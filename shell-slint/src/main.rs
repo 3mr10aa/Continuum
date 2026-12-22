@@ -7816,7 +7816,14 @@ stairs={stairs} foundations={foundations} rooms={rooms} points={points}");
 /// changes: this decides how much of the page the drawing fills, not what the drawing is.
 /// The box a drawing with no recognised element still has: every primitive of the sheet,
 /// folded into one frame. Without this the page fits nothing and the file draws off-screen.
-fn fit_plan_to_sheet(c: &mut core::Core) -> (usize, usize) {
+fn fit_plan_to_sheet(c: &mut core::Core, paper: Option<(f32, f32)>) -> (usize, usize) {
+    // A file that states a sheet is framed by the sheet, not by what is drawn on it: the paper
+    // is 0..paper_width_mm by 0..paper_height_mm, and the sheet's own content never decides how
+    // much of the page the paper takes. Fitting to the content instead measured the border and
+    // the title block against the windows, and the paper came out at half the page.
+    // The sheet's size is stated by the file and its paper sits somewhere in paper space, so
+    // the size comes from the layout and only the middle comes from what is drawn.
+    let paper_size = paper.filter(|&(w, h)| w > 1.0 && h > 1.0);
     // The frame is the drawing's body, not the reach of its stray parts. A file can hold a
     // handful of elements parked far outside the drawing - a block reference dropped at a
     // wrong scale, an axis carried over from another sheet - and one of them in the box
@@ -7892,7 +7899,14 @@ fn fit_plan_to_sheet(c: &mut core::Core) -> (usize, usize) {
             let (py0, py1) = (pick(&mut ys, 0.002), pick(&mut ys, 0.998));
             let raw = (x1 - x0).max(y1 - y0);
             let bulk = (px1 - px0).max(py1 - py0);
-            if bulk > 1.0 && raw > bulk * 1.6 {
+            if paper_size.is_some() {
+                // A sheet is what the file drew on it: the outermost half per cent of the
+                // points is a stray line carried over from another sheet, not the paper.
+                x0 = px0;
+                y0 = py0;
+                x1 = px1;
+                y1 = py1;
+            } else if bulk > 1.0 && raw > bulk * 1.6 {
                 x0 = x0.max(px0);
                 y0 = y0.max(py0);
                 x1 = x1.min(px1);
@@ -7900,11 +7914,12 @@ fn fit_plan_to_sheet(c: &mut core::Core) -> (usize, usize) {
             }
         }
     }
-    let w = (x1 - x0).max(1.0);
-    let h = (y1 - y0).max(1.0);
+    let (w, h) = ((x1 - x0).max(1.0), (y1 - y0).max(1.0));
+    // Two per cent past the edge when the sheet is known: the paper is the page.
+    let margin = if paper_size.is_some() { 1.02 } else { 1.08 };
     c.plan_center = [(x0 + x1) / 2.0, (y0 + y1) / 2.0];
-    c.plan_extents = [w * 1.08, h * 1.08];
-    c.plan_span = w.max(h) * 1.08;
+    c.plan_extents = [w * margin, h * margin];
+    c.plan_span = w.max(h) * margin;
     c.plan_zoom = 1.0;
     c.pan = [0.0, 0.0];
     (kept, total)
@@ -7914,7 +7929,7 @@ fn fit_plan_to_plan(c: &mut core::Core) {
     if c.plan.is_empty() {
         // No element to fit to - but the drawing still has a box, and the sheet's own
         // primitives are what decides it. A file of lines is framed by its lines.
-        let _ = fit_plan_to_sheet(c);
+        let _ = fit_plan_to_sheet(c, None);
         return;
     }
     // Boxes and sizes, one per shape: the unit the clustering works in is a shape, not a vertex,
@@ -8550,7 +8565,7 @@ fn core_open_set(
     }
     // The frame is the drawing's own body, decided before the marks go in: a mark is two
     // pixels wide and has no say in how big the drawing is.
-    let (kept, total) = fit_plan_to_sheet(&mut c);
+    let (kept, total) = fit_plan_to_sheet(&mut c, None);
     let outside = total.saturating_sub(kept);
     // A mark for every point element, at the size the frame gives two pixels, so nothing the
     // file lists is silently missing from the page.
@@ -9097,7 +9112,7 @@ fn core_show_answer(
                             c.plan_zoom = 1.0;
                             c.pan = [0.0, 0.0];
                         } else if c.sheet.iter().any(|s| s.pts.len() > 1) {
-                            let _ = fit_plan_to_sheet(&mut c);
+                            let _ = fit_plan_to_sheet(&mut c, sheet_layout.map(|(w, h, _)| (w, h)));
                         } else {
                             fit_plan_to_plan(&mut c);
                         }
