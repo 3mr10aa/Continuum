@@ -162,10 +162,9 @@ def plan_svg(model: dict, drawing, width_px: int = 1800, title: str = "", frame:
                     out.append(f'<polygon points="{points}" fill="{ROOM_FILL}" fill-opacity="0.16" '
                                f'stroke="{ROOM_LINE}" stroke-width="{faint:.1f}" stroke-opacity="0.35"/>')
                 elif "IFCBEAM" in upper or "IFCMEMBER" in upper or "PROXY" in upper:
-                    # What a model calls a proxy or a beam is still something in the building:
-                    # drawn faint, it is the fabric the walls hang on.
-                    out.append(f'<polygon points="{points}" fill="#b9b9b9" fill-opacity="0.35" '
-                               f'stroke="#8a8a8a" stroke-width="{faint:.1f}" stroke-opacity="0.5"/>')
+                    # Beams and proxies are recorded, not drawn: a thousand faint outlines
+                    # over a plan of thin walls is what turned this frame into a haze.
+                    continue
                 elif "IFCWALL" in upper or "IFCCOLUMN" in upper:
                     # A 150 mm wall on a 60 m building is two pixels: filled and outlined at a
                     # floor width it reads as the wall it is, and it still cannot be mistaken
@@ -173,7 +172,9 @@ def plan_svg(model: dict, drawing, width_px: int = 1800, title: str = "", frame:
                     # A wall 150 mm thick on a 60 m building is a fifth of a pixel: a floor of
                     # three pixels is the drawing convention that keeps a wall readable
                     # without claiming it is thicker than it is.
-                    weight = max(faint, span * 0.0028)
+                    # Six pixels at the sheet's own scale: 136 mm on a 60 m building is a
+                    # third of a pixel, and a wall that is not visible is not drawn.
+                    weight = max(faint, span * 0.006)
                     late.append(f'<polygon points="{points}" fill="#5c5c5c" fill-opacity="0.9" '
                                 f'stroke="#2a2a2a" stroke-width="{weight:.1f}"/>')
                 else:
