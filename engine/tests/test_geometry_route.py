@@ -117,14 +117,17 @@ class ReadTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, "unsupported_format")
         self.assertIn(".xyz", caught.exception.message)
 
-    def test_a_dxf_with_nothing_recognisable_names_its_layers(self):
+    def test_a_drawing_with_nothing_but_a_circle_is_read_not_refused(self):
+        # It was refused before it was ever drawn: no walls, so the whole file was thrown
+        # away. A drawing is drawn for what it has. What it does not have is said in a note.
         with tempfile.NamedTemporaryFile("w", suffix=".dxf", delete=False) as f:
             f.write("0\nSECTION\n2\nENTITIES\n0\nCIRCLE\n8\nX-NOTES\n10\n0\n20\n0\n40\n5\n0\nENDSEC\n0\nEOF\n")
             name = f.name
-        with self.assertRaises(GeometryRefused) as caught:
-            read_drawing(name)
-        self.assertEqual(caught.exception.code, "no_elements")
-        self.assertIn("X-NOTES", caught.exception.message)
+        out = read_drawing(name)
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["counts"]["walls"], 0)
+        self.assertEqual(out["counts"]["columns"], 0)
+        self.assertTrue(any("no walls" in note for note in out["notes"]), out["notes"])
 
 
 class RouteTests(unittest.TestCase):
