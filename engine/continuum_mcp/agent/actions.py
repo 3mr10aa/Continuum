@@ -282,7 +282,7 @@ def spec() -> dict:
                         "Core (the drawing page), the arena, the reports, the keys, the log, "
                         "settings and about. Use this tool to move it - open a screen, open a "
                         "drawing in the Core, switch the language, load a page. One call does "
-                        "it: there is no second round trip.\n" + listed +
+                        "it - no second round trip.\n" + listed +
                         "\n- screens: " + ", ".join(SCREENS.keys())),
         "parameters": {"type": "object",
                        "properties": {
