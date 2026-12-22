@@ -8269,6 +8269,9 @@ fn gate_plan(c: &core::Core) {
 }
 
 fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<core::Core>>, path: String) {
+    // The clock starts when the person's press lands, not when the answer arrives: what he
+    // waits for is the whole way from "open" to a drawing on the page.
+    let started = std::time::Instant::now();
     {
         let Some(ui) = ui.upgrade() else { return };
         let mut c = lock_core(&st);
@@ -8667,6 +8670,7 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
                 }
             }
             core_apply(&ui, &mut c);
+            println!("core open: {} ms", started.elapsed().as_millis());
             // After the page has been given the drawing, not before: the line describes what
             // the header now says, and the last line a run prints is the one the gate reads.
             #[cfg(feature = "frames")]
@@ -12629,16 +12633,30 @@ fn main() -> Result<(), slint::PlatformError> {
     // feature, like every other hook, so the released binary does not carry it.
     #[cfg(feature = "frames")]
     if let Ok(cmd) = std::env::var("PROTO_UI_COMMAND") {
-        let mut parts = cmd.split_whitespace();
-        let action = parts.next().unwrap_or("");
-        let arg = parts.next().unwrap_or("");
-        let args = match action {
-            "screen" => serde_json::json!({ "screen": arg }),
-            "core.open" => serde_json::json!({ "path": arg }),
-            _ => serde_json::json!({}),
-        };
-        if !action.is_empty() {
-            apply_ui_command(&ui, action, &args);
+        // A frame that needs two things done - open a drawing and then zoom it - says both,
+        // in order, separated by a semicolon. Opening runs off the UI thread, so the command
+        // after it waits for the page to have the drawing instead of acting on the last one.
+        for piece in cmd.split(';') {
+            let piece = piece.trim();
+            if piece.is_empty() {
+                continue;
+            }
+            let mut parts = piece.split_whitespace();
+            let action = parts.next().unwrap_or("");
+            let arg = parts.next().unwrap_or("");
+            let args = match action {
+                "screen" => serde_json::json!({ "screen": arg }),
+                "core.open" => serde_json::json!({ "path": arg }),
+                "core.zoom" => serde_json::json!({ "value": arg.parse::<f64>().unwrap_or(1.0) }),
+                "core.mode" => serde_json::json!({ "solid": arg == "solid" }),
+                _ => serde_json::json!({}),
+            };
+            if !action.is_empty() {
+                apply_ui_command(&ui, action, &args);
+                if action == "core.open" {
+                    std::thread::sleep(std::time::Duration::from_secs(4));
+                }
+            }
         }
     }
     #[cfg(feature = "frames")]

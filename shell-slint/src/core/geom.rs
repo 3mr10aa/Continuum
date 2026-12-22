@@ -9,21 +9,21 @@
 //! elevation + height, and openings are subtracted from their host wall along
 //! its length.
 
-pub const C_WALL: [f32; 3] = [0.78, 0.82, 0.90];
+pub const C_WALL: [f32; 3] = [0.86, 0.26, 0.26];
 // The frame's orange is an author's colour (#FF6A28 for Claude), not a column's:
 // a column takes the neutral element colour, and an author colour only appears
 // when the drawing is telling who did what.
-pub const C_COLUMN: [f32; 3] = [0.93, 0.94, 0.96];
-pub const C_DOOR: [f32; 3] = [0.35, 0.72, 0.68];
-pub const C_WINDOW: [f32; 3] = [0.40, 0.62, 0.95];
-pub const C_SLAB: [f32; 3] = [0.02, 0.41, 1.0];
+pub const C_COLUMN: [f32; 3] = [0.94, 0.80, 0.26];
+pub const C_DOOR: [f32; 3] = [0.30, 0.82, 0.46];
+pub const C_WINDOW: [f32; 3] = [0.30, 0.82, 0.46];
+pub const C_SLAB: [f32; 3] = [0.55, 0.58, 0.62];
 /// The selection marker's line colour: the frame's dashed rectangle.
 pub const C_MARK: [f32; 3] = [0.55, 0.80, 1.0];
 /// The three structural families the frame keeps in the same grey as the walls:
 /// a beam is structure under the slab, a stair is a run of treads, and a
 /// foundation is below the lowest level.
 pub const C_BEAM: [f32; 3] = [0.72, 0.76, 0.86];
-pub const C_STAIR: [f32; 3] = [0.80, 0.84, 0.92];
+pub const C_STAIR: [f32; 3] = [0.94, 0.80, 0.26];
 pub const C_FOUND: [f32; 3] = [0.62, 0.66, 0.76];
 
 // ---------------------------------------------------------------- the model

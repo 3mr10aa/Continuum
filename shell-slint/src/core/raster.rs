@@ -742,12 +742,15 @@ pub fn solid_frame(width: u32, height: u32, args: &SolidArgs) -> Frame {
     // to be laid down first.
     qs.sort_by(|a, b| b.dist.partial_cmp(&a.dist).unwrap_or(std::cmp::Ordering::Equal));
 
+    // The solid is the same drawing in three dimensions, so it carries the sheet's own
+    // colours and enough face to see them: a wall you cannot see is a wireframe with an
+    // opinion, and the page is read at a glance, not studied.
     let face_alpha = if args.dragging {
-        0.105
+        0.20
     } else if args.solid {
-        0.049
+        0.115
     } else {
-        0.035
+        0.085
     };
     for q in &qs {
         let rgb = shade(q.rgb, q.normal);
