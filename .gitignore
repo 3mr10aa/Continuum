@@ -20,6 +20,10 @@ shell/target/
 # in this crate put 1,236 files of build output into a commit that was meant to carry a feature.
 shell-slint/target/
 engine/data/
+# The app's default data folder is `./data`, which is this folder when the engine is run from
+# the repository root - attachments, runs and the log land here. Two test drawings were
+# committed from it once and the licence gate caught them.
+/data/
 engine/.venv/
 
 # installer payload and output: built by .github/workflows/build-windows.yml, never committed

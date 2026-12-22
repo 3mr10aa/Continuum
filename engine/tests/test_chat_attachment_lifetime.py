@@ -21,11 +21,42 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+# Asked before pytest is imported, because importing it here would make the answer "yes".
+_RUNNING_UNDER_PYTEST = "pytest" in sys.modules
+
+import pytest  # noqa: E402
+
 from continuum_mcp.config import settings  # noqa: E402
 from continuum_mcp.core_geometry import read_drawing  # noqa: E402
 from continuum_mcp.http_api import (  # noqa: E402
     _with_attachments, clear_session_attachments, session_attachments_dir, sweep_attachments,
 )
+
+if not _RUNNING_UNDER_PYTEST:
+    # The build's proof runner executes this file with `python <runner> --file`, not under
+    # pytest, so the fixture below never runs there. Without this line that path writes into
+    # ./data - the app's own folder - and test output ends up in the tree.
+    import tempfile
+
+    settings.data_dir = Path(tempfile.mkdtemp(prefix="continuum-attachments-"))
+
+
+@pytest.fixture(autouse=True)
+def _its_own_data_dir(tmp_path, monkeypatch):
+    """Never write into the repository's data/ folder, whoever runs this file.
+
+    `session_attachments_dir` resolves under `settings.data_dir`, whose default is `./data` -
+    the folder the app itself uses. Under `pytest tests/` the conftest fixture redirects it, but
+    this file is also run by the proof runner outside pytest, and that is how
+    data/chat_attachments/sess-1/0-plan.dxf ended up committed: test output, in the tree, and
+    the licence gate caught it. The test now owns its folder, so the tree cannot be the place a
+    test writes.
+    """
+    root = tmp_path / "data"
+    root.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(settings, "data_dir", root)
+    return root
+
 
 # A drawing that declares nothing and is 58.5 units across: read as metres, seven walls.
 SEGMENTS = [
