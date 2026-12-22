@@ -804,51 +804,63 @@ def _floor_rooms(drawing, floor_layers, min_area=1.0e6) -> list:
 
 
 def _grid(drawing, axis_layers):
-    lines = []
+    """The grid, and every axis primitive that did not become a line of it.
+
+    An axis drawn with its bubble tail is one polyline with a bend in it - 16 of them on 26-3 -
+    and reading only its first and last point dropped them in silence: 264 axis polylines in
+    the file, 248 lines reported, and nothing saying where the other 16 went. Each axis prim
+    now becomes the line of its longest axis-aligned run, the rest of the run is counted as a
+    tail, and a prim that cannot be a line is named with the reason.
+    """
+    lines, bent, skipped = [], [], []
     for prim in drawing.prims:
-        if prim["layer"] not in axis_layers or prim["type"] not in ("line", "poly"):
+        if prim["layer"] not in axis_layers:
+            continue
+        if prim["type"] not in ("line", "poly"):
+            # An axis bubble or its block is on the axis layer and is not a line of the grid.
+            # Counted with its type, so the axis layer adds up.
+            skipped.append({"id": prim.get("id"), "layer": prim["layer"],
+                            "reason": "not_linework", "type": prim["type"],
+                            "space": prim.get("space") or "model"})
             continue
         pts = prim.get("pts") or []
         if len(pts) < 2:
+            skipped.append({"id": prim.get("id"), "layer": prim["layer"],
+                            "reason": "one_point", "space": prim.get("space") or "model"})
             continue
-        (x1, y1), (x2, y2) = pts[0], pts[-1]
-        if abs(y1 - y2) <= TOL or abs(x1 - x2) <= TOL:
-            lines.append({"o": "H" if abs(y1 - y2) <= TOL else "V",
-                          "off": round(y1 if abs(y1 - y2) <= TOL else x1, 1),
-                          "a": round(min(x1, x2) if abs(y1 - y2) <= TOL else min(y1, y2), 1),
-                          "b": round(max(x1, x2) if abs(y1 - y2) <= TOL else max(y1, y2), 1),
-                          "layer": prim["layer"]})
+        runs = []
+        for a, b in zip(pts, pts[1:]):
+            if abs(a[1] - b[1]) <= TOL or abs(a[0] - b[0]) <= TOL:
+                length = abs(a[0] - b[0]) + abs(a[1] - b[1])
+                if length > TOL:
+                    runs.append((length, a, b))
+        if not runs:
+            skipped.append({"id": prim.get("id"), "layer": prim["layer"],
+                            "reason": "no_axis_aligned_run", "space": prim.get("space") or "model"})
+            continue
+        runs.sort(key=lambda run: -run[0])
+        length, (x1, y1), (x2, y2) = runs[0]
+        horizontal = abs(y1 - y2) <= TOL
+        entry = {"o": "H" if horizontal else "V",
+                 "off": round(y1 if horizontal else x1, 1),
+                 "a": round(min(x1, x2) if horizontal else min(y1, y2), 1),
+                 "b": round(max(x1, x2) if horizontal else max(y1, y2), 1),
+                 "layer": prim["layer"],
+                 # Which primitive this line came from: a count nothing can point at is a
+                 # number nobody can check.
+                 "prims": [prim.get("id")],
+                 "space": prim.get("space") or "model"}
+        if len(runs) > 1:
+            entry["tail_segments"] = len(runs) - 1
+        lines.append(entry)
+        if len(pts) > 2:
+            bent.append({"id": prim.get("id"), "layer": prim["layer"], "points": len(pts),
+                         "space": prim.get("space") or "model",
+                         "tail_segments": len(runs) - 1})
+    _grid.bent = bent
+    _grid.skipped = skipped
     return lines
 
-
-def _axis_tally(drawing, axis_layers) -> dict:
-    """What the axis layers hold, split by what each record is and where it sits.
-
-    One number called `grid_lines` said 48 over a file whose axis layers carry 264 polylines,
-    and a count that does not say what it left out reads as a wrong count. Three numbers
-    instead: the straight axes of the model, the axes on the printed sheet (the sheet's own
-    copy of the grid, not the building's), and the records that turn - an axis polyline that
-    carries its bubble on the same record is a real axis, and it is counted and named here
-    instead of falling out of the total without a word.
-    """
-    straight = bent = 0
-    for prim in drawing.prims:
-        if prim["layer"] not in axis_layers or prim["type"] not in ("line", "poly"):
-            continue
-        pts = prim.get("pts") or []
-        if len(pts) < 2:
-            continue
-        (x1, y1), (x2, y2) = pts[0], pts[-1]
-        if abs(y1 - y2) <= TOL or abs(x1 - x2) <= TOL:
-            straight += 1
-        else:
-            bent += 1
-    paper = 0
-    for prim in getattr(drawing, "sheet_prims", ()) or ():
-        if prim.get("layer") in axis_layers and prim.get("type") in ("line", "poly"):
-            paper += 1
-    return {"grid_lines_model": straight, "grid_axes_dropped_bent": bent,
-            "grid_axes_on_paper": paper}
 
 
 def _labels(drawing, text_layers, limit=400):
@@ -2323,15 +2335,24 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         # grid, and beside it the two numbers that make it readable: what sits on the sheet
         # and what turns. A total alone was the number that misled.
         "grid_lines": len(grid),
-        **_axis_tally(drawing, axis_layers),
-        # A storey is a level the building has; a level annotation is a place the drawing
-        # writes one down. One drawing states the same storey on several sheets, so the two
-        # numbers differ and neither is the other: 92 marks, 8 elevations.
+        # Two counts, two names: a line of the grid, and an axis primitive on the page. They
+        # are not the same number and calling both "grid lines" is how 16 axes went missing.
+        "grid_lines_model": sum(1 for line in grid if line.get("space") != "paper"),
+        "grid_axes_on_paper": sum(1 for line in grid if line.get("space") == "paper"),
+        "grid_axes_bent": len(getattr(_grid, "bent", []) or []),
+        # The axis layer adds up: a line of the grid, an axis with a bent tail, a bubble leader
+        # drawn at an angle, and a bubble block. Four things, four names, and their sum is what
+        # the layer holds.
+        "grid_axes_leads": sum(1 for item in (getattr(_grid, "skipped", []) or [])
+                               if item.get("reason") == "no_axis_aligned_run"),
+        "grid_axes_blocks": sum(1 for item in (getattr(_grid, "skipped", []) or [])
+                                if item.get("reason") == "not_linework"),
+        "grid_axes_skipped": len(getattr(_grid, "skipped", []) or []),
+        # The building's elevations and the sheet's, apart: the drawing states its storeys in
+        # its own words and the printed sheet keeps its own copy of them.
         "level_annotations": len(level_annotations),
         "level_annotations_on_paper": level_annotations_on_paper,
         "storeys": len(storeys),
-        # The sheet's own elevations, apart from the building's: a storey written on the
-        # printed sheet is the sheet's, and the two lists are read by different questions.
         "storeys_on_paper": len(storeys_on_paper),
         "dimensions": len(dimensions),
         "dimension_chains": len(dimension_chains),

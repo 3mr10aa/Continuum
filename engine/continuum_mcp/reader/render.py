@@ -382,10 +382,26 @@ def plan_svg(model: dict, drawing, width_px: int = 1800, title: str = "", frame:
             held = counts["openings_with_leaves"]
             leaf_bit += f" in {held} opening" + ("" if held == 1 else "s")
         parts.append(leaf_bit)
+    if counts.get("grid_lines"):
+        # Two counts, two names: a line of the grid and an axis primitive on the page are not
+        # the same number, and calling both "grid lines" is how 16 axes went missing.
+        grid_bit = (f"{counts.get('grid_lines_model', 0)} grid lines in model"
+                    f" + {counts.get('grid_axes_on_paper', 0)} axes on paper")
+        if counts.get("grid_axes_bent"):
+            grid_bit += f" ({counts['grid_axes_bent']} bent axes counted as their line"
+            if counts.get("grid_axes_leads"):
+                grid_bit += f", {counts['grid_axes_leads']} bubble leads"
+            grid_bit += ")"
+        elif counts.get("grid_axes_leads"):
+            grid_bit += f" ({counts['grid_axes_leads']} bubble leads not lines)"
+        if counts.get("grid_axes_blocks"):
+            grid_bit += f" + {counts['grid_axes_blocks']} axis blocks"
+    else:
+        grid_bit = "no grid"
     rooms_bit = f"{counts.get('rooms', 0)} rooms measured"
     if counts.get("rooms_derived"):
         rooms_bit += f" + {counts['rooms_derived']} derived"
-    parts += [f"{counts.get('columns', 0)} columns", f"{counts.get('stairs', 0)} stairs",
+    parts += [grid_bit, f"{counts.get('columns', 0)} columns", f"{counts.get('stairs', 0)} stairs",
               rooms_bit, f"{counts.get('plates', 0)} plates",
               f"{counts.get('curved_walls', 0)} curved{form_bit}"]
     line_one = " · ".join(parts)

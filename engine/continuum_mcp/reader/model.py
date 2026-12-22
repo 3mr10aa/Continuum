@@ -54,11 +54,52 @@ def _heights(texts):
             if kind != "level":
                 value *= 1000.0        # "7 m" is metres; the model is millimetres
             found.append({"kind": kind, "value_mm": round(value, 1), "text": body,
+                          "layer": text.get("layer") or "",
                           "at": [round(v, 1) for v in
                                  (text.get("pts") or [text.get("at") or [0.0, 0.0]])[0][:2]]})
             break
     return found
 
+
+
+def _elevations(heights):
+    """Every elevation the drawing states, grouped by value, with the marks that said it."""
+    grouped = {}
+    for item in heights or ():
+        if item.get("kind") != "level":
+            continue
+        key = round(float(item.get("value_mm") or 0.0), 2)
+        entry = grouped.setdefault(key, {"value_mm": key, "marks": 0, "texts": [], "layers": []})
+        entry["marks"] += 1
+        if item.get("text") not in entry["texts"]:
+            entry["texts"].append(item.get("text"))
+        if item.get("layer") and item["layer"] not in entry["layers"]:
+            entry["layers"].append(item["layer"])
+    return sorted(grouped.values(), key=lambda row: row["value_mm"])
+
+
+_FLOOR_LEVEL_LAYER = re.compile(r"bodenspiegel|floor.?level|niveau|ffb|fok", re.I)
+
+
+def _floor_levels(heights):
+    """The floor levels, taken only from a layer that names itself for floors.
+
+    An elevation mark on a detail layer states a height; it does not declare a storey. The two
+    are counted apart, and a file with no floor-level layer says so instead of presenting its
+    elevation marks as floors - or one hard-coded level.
+    """
+    marks = [item for item in (heights or ()) if item.get("kind") == "level"]
+    on_floor_layers = [item for item in marks if _FLOOR_LEVEL_LAYER.search(item.get("layer") or "")]
+    if not on_floor_layers:
+        return {"levels": [], "reason": (
+            f"no layer in the file is named for floor levels: {len(marks)} elevation marks "
+            f"over {len({round(float(i.get('value_mm') or 0.0), 2) for i in marks})} values, all "
+            f"on detail layers")}
+    values = sorted({round(float(item.get("value_mm") or 0.0), 2) for item in on_floor_layers})
+    return {"levels": [{"elevation": value, "marks": sum(1 for item in on_floor_layers
+                                                         if round(float(item.get('value_mm') or 0.0), 2) == value)}
+                       for value in values],
+            "reason": "read from the layers named for floor levels"}
 
 
 def _origin_suspects(prims):
@@ -252,7 +293,7 @@ def _distance_to_walls(point, walls):
     return best
 
 
-def _zero_notes(drawing, plan, counts):
+def _zero_notes(drawing, plan, counts, heights=()):
     """Every count that came out zero, with what was seen and counted in its place.
 
     A zero printed alone reads as "the file has none of these". When the file carries the
@@ -350,6 +391,17 @@ def _zero_notes(drawing, plan, counts):
             "count": "rooms", "value": 0, "seen": derived,
             "line": (f"0 rooms measured · {derived} spaces derived from walls closing on each other, "
                      f"0 closed floor outlines to measure"),
+        })
+    floors = _floor_levels(heights)
+    marks = _elevations(heights)
+    if not floors.get("levels") and marks:
+        notes.append({
+            "count": "levels", "value": 0, "seen": sum(row["marks"] for row in marks),
+            "line": ("0 floor levels · " + str(sum(row["marks"] for row in marks))
+                     + " elevation marks over " + str(len(marks)) + " values ("
+                     + ", ".join("%+.2f" % row["value_mm"] for row in marks[:4])
+                     + (" ..." if len(marks) > 4 else "")
+                     + ") · " + str(floors.get("reason"))),
         })
     if not counts.get("plates"):
         notes.append({"count": "plates", "value": 0, "seen": 0,
@@ -536,6 +588,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
     counts["dropped"] = sum(1 for prim in drawing.prims if prim.get("id") not in named)
     counts["openings_without_host"] = sum(1 for o in openings if not o["host"])
 
+    heights = _heights(texts)
     model = {
         "schema": SCHEMA,
         "units": "mm",
@@ -588,10 +641,22 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         # a stage ("stage 1.0 m high"). They are read as text, so they are reported as text with
         # the number taken out of them, and the number keeps the words it came from. A height
         # nobody wrote is not guessed: the model carries what the drawing says and nothing else.
-        "heights": _heights(texts),
+        "heights": heights,
+        # A level marker and a floor level are both called a level and they are not the same
+        # number: 26-3 states 80 elevation marks over 7 values and declares one floor. The
+        # marks are reported as they were read, the floor levels only from a layer that names
+        # itself for floors, and the difference says which is which instead of printing 1.
+        "elevations": _elevations(heights),
+        "floor_levels": _floor_levels(heights),
         "origin_suspects": _origin_suspects(drawing.prims),
         "rooms": [dict(room, id=room.get("id") or f"R{index:03d}", certainty=room.get("certainty") or "derived")
                   for index, room in enumerate(plan["rooms"], start=1)],
+        # One number for rooms and another for how each was arrived at: a shell reading `rooms`
+        # alone saw 0 on a drawing with three spaces and asked where they went.
+        "rooms_total": len(plan["rooms"]),
+        "rooms_by_certainty": {
+            "measured": sum(1 for room in plan["rooms"] if room.get("certainty") == "measured"),
+            "derived": sum(1 for room in plan["rooms"] if room.get("certainty") != "measured")},
         "grid": plan["grid"],
         # A dimension states a number the drawing already carries; a chain is the line of them.
         "dimensions": plan.get("dimensions") or [],
@@ -646,7 +711,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         "wall_layer_warnings": plan.get("wall_layer_warnings") or [],
         "layers_used": plan.get("layers_used") or {},
         # A zero is not an answer. Each one carries the line that says what was looked at.
-        "zero_notes": _zero_notes(drawing, plan, counts),
+        "zero_notes": _zero_notes(drawing, plan, counts, heights),
     }
     if svg_path:
         svg = plan_svg(model, drawing)

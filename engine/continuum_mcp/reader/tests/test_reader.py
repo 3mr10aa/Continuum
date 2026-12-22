@@ -173,6 +173,45 @@ def test_the_bracket_adds_up_to_the_number_before_it():
 
 
 @needs_drawing
+def test_levels_are_marks_and_floors_and_rooms_are_counted_both_ways():
+    """26-3 states 80 elevation marks over 7 values and declares no floor level.
+
+    A level mark is not a storey: the marks are reported as they were read, the floor levels
+    only from a layer named for floors - there is none, and the frame says so instead of
+    printing one level. And `rooms` is the measured count, which is 0 here while three spaces
+    were derived: the shell read 0 and asked where the three went.
+    """
+    model = build_model(str(DRAWING))
+    marks = model["elevations"]
+    assert sum(row["marks"] for row in marks) == 80
+    assert len(marks) == 7
+    assert [round(row["value_mm"], 2) for row in marks] == [-0.2, 0.0, 0.2, 16.4, 16.5, 17.9, 18.0]
+    assert model["floor_levels"]["levels"] == []
+    assert "no layer" in model["floor_levels"]["reason"]
+    assert model["rooms_total"] == 3
+    assert model["rooms_by_certainty"] == {"measured": 0, "derived": 3}
+    assert any(note["count"] == "levels" for note in model["zero_notes"])
+
+
+@needs_drawing
+def test_a_sheets_items_add_up_to_its_primitives():
+    """A01 draws 485 items over 589 primitives; the 104 that are not drawn are named.
+
+    92 texts with no value, 10 insert containers whose contents are drawn instead, and 2
+    viewports. Without that, the shell had 485 and the file had 462 and neither could be
+    reconciled with the other.
+    """
+    from continuum_mcp.core_geometry import read_drawing
+
+    read = read_drawing(str(DRAWING))
+    a01 = next(row for row in read["sheet_index"] if row["name"] == "AA4-F04-A01_100")
+    assert a01["items"] == 485 and a01["prims"] == 589
+    assert a01["not_drawn"] == {"viewport": 2, "insert_container": 10, "empty_text": 92}
+    assert a01["items"] + sum(a01["not_drawn"].values()) == a01["prims"]
+    assert all(item.get("pid") for item in read["draw"] if item.get("layout") == "AA4-F04-A01_100")
+
+
+@needs_drawing
 def test_a_zero_window_count_says_what_it_saw():
     """A zero is not an answer: the frame has to say what was counted instead.
 
