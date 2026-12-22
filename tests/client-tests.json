@@ -1,8 +1,8 @@
 {
   "suite": "adsk_da_client offline",
-  "client_version": "0.1.0",
-  "cases": 9,
-  "passed": 9,
+  "client_version": "0.1.1",
+  "cases": 11,
+  "passed": 11,
   "failed": 0,
   "note": "Evidence about this client's own logic. No evidence about Autodesk: nothing here talks to the service.",
   "results": [
@@ -110,6 +110,31 @@
         "report_written_through_redact": true
       },
       "pass": true
+    },
+    {
+      "case": "stored_url_query_is_stripped",
+      "expected": {
+        "url_kept": "https://dasprod-store.s3.us-east-1.amazonaws.com/workItem/ABC/report",
+        "query_params_surviving": []
+      },
+      "actual": {
+        "url_kept": true,
+        "query_params_surviving": []
+      },
+      "pass": true
+    },
+    {
+      "case": "state_is_unknown_before_the_post",
+      "expected": {
+        "state_on_disk": "SUBMISSION_UNKNOWN",
+        "recover_says_do_not_resubmit": true
+      },
+      "actual": {
+        "state_on_disk": "SUBMISSION_UNKNOWN",
+        "recover_says_do_not_resubmit": true
+      },
+      "pass": true
     }
-  ]
+  ],
+  "measured_at": "2026-12-15T00:23:38+02:00"
 }

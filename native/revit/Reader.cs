@@ -3,6 +3,11 @@
 //
 //     Scene Read(string path)
 //
+// Status: NOT VERIFIED - compiled against the product's own assemblies and never
+// run inside the product. Nothing in this repository may describe it as a reader
+// that works; the proof that would lift this tag is a run inside the product,
+// with the artefact kept.
+//
 // State of this file: COMPILED against RevitAPI.dll for Revit 2026 (assembly
 // from NuGet package Nice3point.Revit.Api.RevitAPI 2026.4.0, a third-party
 // repackaging of the Revit reference assemblies; the assemblies are Autodesk's).

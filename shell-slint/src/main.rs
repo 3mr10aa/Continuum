@@ -8869,28 +8869,22 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
                 c.status = tr("بظبط السوليد…", "making the solid…").to_string();
                 core_apply(&ui, &mut c);
             }
-            let (ring, holes, z0) = {
+            // The solid is the drawing, not one level's ring. A ring is the outline of a floor
+            // and extruding it gives a slab; the kernel reads the file itself now and answers
+            // with walls, columns, stairs and a roof band - the building, in the Core tab.
+            let path = {
                 let c = lock_core(&st);
-                let (ring, holes) = c.level_ring();
-                let z0 = c
-                    .levels
-                    .iter()
-                    .find(|(id, _, _)| id == &c.plan_level)
-                    .map(|(_, _, e)| *e)
-                    .unwrap_or(0.0);
-                (ring, holes, z0)
+                c.path.clone()
             };
-            if ring.is_empty() {
+            if path.is_empty() {
                 let mut c = lock_core(&st);
-                c.status = tr("مفيش مستوى بحدود تتعمل سوليد", "no level with an outline to extrude").to_string();
+                c.status = tr("مفيش رسمة مفتوحة", "no drawing is open").to_string();
                 core_apply(&ui, &mut c);
                 return;
             }
             let body = serde_json::json!({
-                "points": ring,
-                "holes": holes,
-                "z0": z0,
-                "z1": z0 + 300.0,
+                "path": path,
+                "roof": "band",
             });
             let ui_weak2 = ui.as_weak();
             let st2 = st.clone();

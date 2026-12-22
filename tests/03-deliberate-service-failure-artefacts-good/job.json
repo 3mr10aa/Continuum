@@ -1,0 +1,127 @@
+{
+  "job_id": "job-781ffc7468a34cc5",
+  "client_version": "adsk_da_client 0.2.0",
+  "created_at": "2026-12-14T22:50:47+00:00",
+  "state": "TERMINAL",
+  "state_history": [
+    {
+      "state": "PREPARED",
+      "at": "2026-12-14T22:50:47+00:00",
+      "reason": "record written before any network call"
+    },
+    {
+      "state": "SUBMISSION_UNKNOWN",
+      "at": "2026-12-14T22:50:47+00:00",
+      "reason": "POST about to be sent: the outcome is unknown until the service answers"
+    },
+    {
+      "state": "SUBMITTED",
+      "at": "2026-12-14T22:50:47+00:00",
+      "reason": "service returned a WorkItem id"
+    },
+    {
+      "state": "POLLING",
+      "at": "2026-12-14T22:50:47+00:00",
+      "reason": "first poll: failedInstructions"
+    },
+    {
+      "state": "TERMINAL",
+      "at": "2026-12-14T22:50:47+00:00",
+      "reason": "service status failedInstructions"
+    }
+  ],
+  "resubmit_permitted": false,
+  "engine": "Autodesk.AutoCAD+26_0",
+  "activity_id": "adsk_mcp_console_job+prod",
+  "appbundle": "",
+  "input": {
+    "path": "/tmp/dacore/tests/03-deliberate-service-failure-artefacts-good/input.dwg",
+    "bytes": 13,
+    "sha256": "092b6c5fe457a50538f12defa6a27bbe9b2a686550495cb71787f7fae241e669",
+    "local_name": "input.dwg"
+  },
+  "arguments": null,
+  "outputs": {
+    "dwg_local_name": "out.dwg",
+    "marker_local_name": "aa_markers.log"
+  },
+  "workitem": {
+    "id": "wi-03-deliberate-service-failure-artefacts-good",
+    "submitted_at": "2026-12-14T22:50:47+00:00",
+    "last_poll_at": "2026-12-14T22:50:47+00:00",
+    "polls": 1,
+    "service_status": "failedInstructions",
+    "report_url": "fake://report",
+    "report_fetched_at": "2026-12-14T22:50:47+00:00",
+    "report_path": "/tmp/dacore/tests/03-deliberate-service-failure-artefacts-good/workitem-report.txt",
+    "activity_ref": "adsk_mcp_console_job+prod",
+    "report_http_status": 200,
+    "report_fetches": 1
+  },
+  "artefacts": [
+    {
+      "kind": "marker_log",
+      "path": "/tmp/dacore/tests/03-deliberate-service-failure-artefacts-good/aa_markers.log",
+      "bytes": 29,
+      "sha256": "26e85136bd024604c9fd0098a4bd6a12e62b7fed83de7371c93e509069fcff1e"
+    },
+    {
+      "kind": "output_dwg",
+      "path": "/tmp/dacore/tests/03-deliberate-service-failure-artefacts-good/out.dwg",
+      "bytes": 31,
+      "sha256": "ffa41c46592391e0656d363ffca1aa853ca2d5f241200691815f7183c62e3b39"
+    }
+  ],
+  "verdict": {
+    "service_state": "failedInstructions",
+    "operation_verdict": "succeeded",
+    "evidence": [
+      {
+        "kind": "marker_log",
+        "path": "/tmp/dacore/tests/03-deliberate-service-failure-artefacts-good/aa_markers.log",
+        "bytes": 29,
+        "sha256": "26e85136bd024604c9fd0098a4bd6a12e62b7fed83de7371c93e509069fcff1e",
+        "content": "START:script\nOK:script\nEND:1"
+      },
+      {
+        "kind": "output_dwg",
+        "path": "/tmp/dacore/tests/03-deliberate-service-failure-artefacts-good/out.dwg",
+        "bytes": 31,
+        "sha256": "ffa41c46592391e0656d363ffca1aa853ca2d5f241200691815f7183c62e3b39"
+      },
+      {
+        "kind": "rule",
+        "rule": "START+OK+END and a non-empty DWG",
+        "result": true
+      },
+      {
+        "kind": "defect",
+        "code": "service_failure_operation_succeeded",
+        "detail": "the service reported failedInstructions; the artefacts show the work done"
+      }
+    ],
+    "defect": {
+      "kind": "defect",
+      "code": "service_failure_operation_succeeded",
+      "detail": "the service reported failedInstructions; the artefacts show the work done"
+    }
+  },
+  "notes": [
+    {
+      "at": "2026-12-14T22:50:47+00:00",
+      "text": "activity alias prod created on adsk_mcp_console_job"
+    },
+    {
+      "at": "2026-12-14T22:50:47+00:00",
+      "text": "submission attempted"
+    },
+    {
+      "at": "2026-12-14T22:50:47+00:00",
+      "text": "downloaded out.dwg (31 bytes)"
+    },
+    {
+      "at": "2026-12-14T22:50:47+00:00",
+      "text": "downloaded aa_markers.log (29 bytes)"
+    }
+  ]
+}

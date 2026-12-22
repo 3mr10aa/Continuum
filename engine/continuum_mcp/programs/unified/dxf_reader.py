@@ -2,20 +2,17 @@
 """ASCII DXF reader with no third-party packages.
 
 Handles LINE, LWPOLYLINE/POLYLINE (with bulges), CIRCLE, ARC, ELLIPSE, SPLINE
-(approximated), TEXT, MTEXT, ATTRIB, DIMENSION, LEADER, HATCH, SOLID and INSERT
-(nested blocks, scale, rotation, arrays, mirrored extrusion). Anything else is
-COUNTED in `unsupported`, never silently dropped. DWG is handed to LibreDWG's `dwg2dxf` when it is on PATH.
+(approximated), TEXT, MTEXT, ATTRIB and INSERT (nested blocks, scale, rotation,
+arrays, mirrored extrusion). Anything else is COUNTED in `unsupported`, never
+silently dropped. DWG is handed to LibreDWG's `dwg2dxf` when it is on PATH.
 """
 from __future__ import annotations
 
 import hashlib
-import json
 import math
-import os
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
@@ -151,11 +148,6 @@ def _with_bulges(vertices, closed):
     return points
 
 
-# The kinds that describe the drawing rather than the building: read whole, kept as
-# annotations, never counted as geometry.
-ANNOTATION_TYPES = ("dimension", "hatch", "leader")
-
-
 def _primitive(r: _Record):
     """One record -> dict in world coordinates of its own space, or None."""
     base = {"layer": r.first(8, "0").strip(), "handle": r.first(5, "").strip(), "closed": False}
@@ -197,7 +189,11 @@ def _primitive(r: _Record):
                     "center": mx((cx, cy)), "r": radius}
         start, end = math.radians(r.num(50)), math.radians(r.num(51))
         sweep = (end - start) % (2 * math.pi)
-        return {**base, "type": "poly", "pts": [mx(p) for p in _arc_points(cx, cy, radius, start, sweep)]}
+        # An arc keeps its own circle: a ring of arcs is how a curved wall is drawn, and a
+        # reader that keeps only the points cannot tell a ring from a dozen short polylines.
+        return {**base, "type": "poly", "arc": True, "pts": [mx(p) for p in _arc_points(cx, cy, radius, start, sweep)],
+                "center": mx((cx, cy)), "r": radius, "start_angle": math.degrees(start),
+                "end_angle": math.degrees(end)}
     if k == "ELLIPSE":
         cx, cy, ax, ay, ratio = r.num(10), r.num(20), r.num(11), r.num(21), r.num(40, 1.0)
         a, b = r.num(41, 0.0), r.num(42, 2 * math.pi)
@@ -223,10 +219,40 @@ def _primitive(r: _Record):
         if len(points) < 2:
             return None
         return {**base, "type": "poly", "pts": points, "closed": bool(int(r.num(70)) & 1), "approx": True}
-    # ATTDEF is the definition an INSERT's ATTRIB fills in: the same text codes as TEXT (1 is
-    # its default value, 10/20 its position), and it was the last record type still counted as
-    # unread in Amr's plan - sixteen of them. Read as text, it draws where the block puts it.
-    if k in ("TEXT", "ATTRIB", "MTEXT", "ATTDEF"):
+    if k == "SOLID" or k == "TRACE":
+        # A filled quadrilateral: four corners, the fourth repeated when the record is a triangle.
+        points = [(r.num(10), r.num(20)), (r.num(11), r.num(21)), (r.num(12), r.num(22)), (r.num(13), r.num(23))]
+        if points[2] == points[3]:
+            points = points[:3]
+        return {**base, "type": "poly", "pts": [mx(p) for p in points], "closed": True, "solid": True}
+    if k == "LEADER":
+        points, x = [], None
+        for code, value in r.data:
+            if code == 10:
+                x = float(value)
+            elif code == 20 and x is not None:
+                points.append((x, float(value))); x = None
+        if len(points) < 2:
+            return None
+        return {**base, "type": "poly", "pts": [mx(p) for p in points]}
+    if k == "HATCH":
+        # A hatch's boundary is what it covers; its pattern lines and seed points are how it is
+        # filled. Only the boundary is read, and the record is left as soon as the seed points
+        # start (98) - reading past that mixes seed points into the outline and draws triangles
+        # that are not in the drawing.
+        points = []
+        for code, value in r.data:
+            if code in (97, 98):
+                break
+            if code == 10:
+                points.append([float(value), None])
+            elif code == 20 and points and points[-1][1] is None:
+                points[-1][1] = float(value)
+        points = [(p[0], p[1]) for p in points if p[1] is not None]
+        if len(points) < 3:
+            return None
+        return {**base, "type": "poly", "pts": [mx(p) for p in points], "closed": True, "fill": True}
+    if k in ("TEXT", "ATTRIB", "MTEXT"):
         raw = "".join(v for c, v in r.data if c in (3, 1)) if k == "MTEXT" else r.first(1, "")
         point = (r.num(10), r.num(20))
         if k != "MTEXT" and r.first(11) is not None and (int(r.num(72)) or int(r.num(73) or r.num(74))):
@@ -234,205 +260,9 @@ def _primitive(r: _Record):
         text = _clean_text(raw)
         if not text:
             return None
-        return {**base, "type": "text", "pts": [point if k == "MTEXT" else mx(point)], "text": text}
-    if k == "DIMENSION":
-        return _dimension_primitive(r, base, mx)
-    if k == "LEADER":
-        return _leader_primitive(r, base, mx)
-    if k == "SOLID":
-        # A SOLID stores its four corners in the order p1, p2, p3, p4 and draws them p1-p2-p4-p3;
-        # a three-corner solid repeats the last point.
-        corners = [(r.num(10), r.num(20)), (r.num(11), r.num(21)),
-                   (r.num(12), r.num(22)), (r.num(13), r.num(23))]
-        if corners[2] == corners[3]:
-            points = [corners[0], corners[1], corners[2]]
-        else:
-            points = [corners[0], corners[1], corners[3], corners[2]]
-        return {**base, "type": "solid", "pts": [mx(p) for p in points], "closed": True}
-    if k == "POINT":
-        # A point is a marker: the file states where it sits and nothing else. Its position is
-        # the whole of it, so it travels as one point. The marker's size is the page's, not the
-        # file's, and nothing here invents one.
-        return {**base, "type": "point", "pts": [mx((r.num(10), r.num(20)))]}
-    if k == "HATCH":
-        paths = _hatch_paths(r, mx)
-        if not paths:
-            return None
-        return {**base, "type": "hatch", "pts": paths[0], "closed": True,
-                "pattern": (r.first(2, "") or "").strip(), "solid": bool(int(r.num(70))),
-                "paths": len(paths), "area": _area(paths[0])}
+        return {**base, "type": "text", "pts": [point if k == "MTEXT" else mx(point)], "text": text,
+                "height": r.num(40, 0.0), "rotation": r.num(50, 0.0)}
     return None
-
-
-def _area(points) -> float:
-    """The area a closed boundary encloses: the shoelace sum, always positive.
-
-    A hatch is a filled region, and the number that says how much it fills is the area of its
-    boundary - the same number the ezdxf reader reports, so a page cannot tell which reader
-    answered.
-    """
-    total = 0.0
-    n = len(points)
-    for i in range(n):
-        x0, y0 = points[i]
-        x1, y1 = points[(i + 1) % n]
-        total += x0 * y1 - x1 * y0
-    return abs(total) / 2.0
-
-
-def _dimension_primitive(r, base, mx):
-    """DIMENSION: its own definition points, its measurement and its style text.
-
-    The graphics of a dimension live in an anonymous block (*D...) that is never inserted, so the
-    entity's own group codes are what a reader can honestly take: where the dimension is drawn, the
-    extension line origins, the text position, and the measurement the file itself states.
-    """
-    points = []
-    for xc, yc in ((10, 20), (13, 23), (14, 24), (11, 21)):
-        if r.first(xc) is not None and r.first(yc) is not None:
-            points.append(mx((r.num(xc), r.num(yc))))
-    if not points:
-        return None
-    measurement = r.first(42)
-    try:
-        measurement = float(measurement) if measurement is not None else None
-    except ValueError:
-        measurement = None
-    if measurement is None:
-        # A file that was never rendered states no measurement (code 42), so the number the
-        # dimension stands for is the distance between its own definition points - which is
-        # what the dimension draws. Without this the page had a dimension and no number.
-        p13 = (r.num(13), r.num(23)) if r.first(13) is not None and r.first(23) is not None else None
-        p14 = (r.num(14), r.num(24)) if r.first(14) is not None and r.first(24) is not None else None
-        if p13 and p14:
-            measurement = math.hypot(p14[0] - p13[0], p14[1] - p13[1])
-    return {**base, "type": "dimension", "pts": points,
-            "measurement": measurement,
-            "text": _clean_text(r.first(1, "") or ""),
-            "dimtype": int(r.num(70)),
-            "style": (r.first(3, "") or "").strip(),
-            "block": (r.first(2, "") or "").strip()}
-
-
-def _leader_primitive(r, base, mx):
-    """LEADER: the vertex chain the arrow follows (code 76 states how many)."""
-    count = int(r.num(76)) if r.first(76) is not None else None
-    points, x = [], None
-    for code, value in r.data:
-        if code == 10:
-            x = float(value)
-        elif code == 20 and x is not None:
-            points.append(mx((x, float(value))))
-            x = None
-    if count is not None:
-        points = points[:count]
-    if len(points) < 2:
-        return None
-    return {**base, "type": "leader", "pts": points, "style": (r.first(3, "") or "").strip()}
-
-
-def _hatch_paths(r, mx):
-    """HATCH: one boundary path per entry, from the polyline or edge form the file states.
-
-    Group codes are read in order because a HATCH is a sequence, not a bag: 91 states how many
-    paths follow, 92 the path type, and inside a path 93 how many vertices or edges to expect.
-    """
-    data = list(r.data)
-    start = next((i for i, (c, _v) in enumerate(data) if c == 91), None)
-    if start is None:
-        return []
-    try:
-        count_paths = int(float(data[start][1]))
-    except ValueError:
-        return []
-    i, paths = start + 1, []
-    for _ in range(count_paths):
-        while i < len(data) and data[i][0] != 92:
-            i += 1
-        if i >= len(data):
-            break
-        try:
-            flag = int(float(data[i][1]))
-        except ValueError:
-            break
-        i += 1
-        points = []
-        if flag & 2:
-            vertices = 0
-            while i < len(data) and data[i][0] in (72, 73, 93):
-                if data[i][0] == 93:
-                    try:
-                        vertices = int(float(data[i][1]))
-                    except ValueError:
-                        vertices = 0
-                i += 1
-            got, x = 0, None
-            while i < len(data) and got < vertices:
-                code, value = data[i]
-                if code == 10:
-                    x = float(value)
-                elif code == 20 and x is not None:
-                    points.append(mx((x, float(value))))
-                    x = None
-                    got += 1
-                elif code in (97, 75, 76, 98, 450, 470):
-                    break
-                i += 1
-        else:
-            while i < len(data) and data[i][0] != 93:
-                i += 1
-            if i >= len(data):
-                break
-            try:
-                edges = int(float(data[i][1]))
-            except ValueError:
-                break
-            i += 1
-            for _edge in range(edges):
-                while i < len(data) and data[i][0] != 72:
-                    i += 1
-                if i >= len(data):
-                    break
-                try:
-                    kind = int(float(data[i][1]))
-                except ValueError:
-                    break
-                i += 1
-                segment = {"start": None, "end": None, "centre": None, "radius": None,
-                           "start_angle": None, "end_angle": None}
-                while i < len(data) and data[i][0] not in (72, 92, 97, 75, 76, 98, 450, 470):
-                    code, value = data[i]
-                    if code == 10:
-                        segment["start"] = float(value)
-                    elif code == 20 and segment["start"] is not None:
-                        segment["start"] = (segment["start"], float(value))
-                    elif code == 11:
-                        segment["centre"] = float(value)
-                    elif code == 21 and segment["centre"] is not None:
-                        segment["centre"] = (segment["centre"], float(value))
-                    elif code == 40:
-                        segment["radius"] = float(value)
-                    elif code == 50:
-                        segment["start_angle"] = float(value)
-                    elif code == 51:
-                        segment["end_angle"] = float(value)
-                    i += 1
-                if kind == 1 and segment["start"] and segment["centre"]:
-                    points += [mx(segment["start"]), mx(segment["centre"])]
-                elif kind == 2 and segment["centre"] and segment["radius"]:
-                    a0 = math.radians(segment["start_angle"] or 0.0)
-                    a1 = math.radians(segment["end_angle"] or 360.0)
-                    sweep = (a1 - a0) % (2 * math.pi) or 2 * math.pi
-                    arc = _arc_points(segment["centre"][0], segment["centre"][1],
-                                      segment["radius"], a0, sweep)
-                    points += [mx(p) for p in arc]
-                elif segment["start"] and segment["centre"]:
-                    points += [mx(segment["start"]), mx(segment["centre"])]
-                elif segment["start"]:
-                    points.append(mx(segment["start"]))
-        if len(points) >= 2:
-            paths.append(points)
-    return paths
 
 
 class _Expander:
@@ -440,12 +270,10 @@ class _Expander:
         self.blocks = blocks
         self.out = []
         self.unsupported = {}
-        # A dimension, a hatch and a leader are what the drawing says about the building, not
-        # the building: their own lines are not geometry and a page that counted them as walls
-        # counted a dimension's arrow as a wall. They are kept whole here, with the numbers the
-        # file states, and never enter the entity list.
-        self.annotations = []
         self._extents = {}
+        self.max_depth = 0          # how deep block references were expanded
+        self.expanded = 0           # block references expanded
+        self.block_names = set()    # the blocks that were expanded
 
     def extent(self, name, depth=0):
         """Bounding box of a block's contents in block coordinates (base at origin)."""
@@ -499,6 +327,23 @@ class _Expander:
             if r.kind == "INSERT":
                 self.insert(r, transform, parent, layer, depth)
                 continue
+            if r.kind == "DIMENSION":
+                # A dimension is drawn by the anonymous block it names: the extension lines, the
+                # dimension line, the arrows and the measurement text are all in there. Drawing
+                # the block is drawing the dimension, and its text is the number on the sheet.
+                name = (r.first(2, "") or "").strip()
+                if name and name in self.blocks:
+                    # The anonymous block of a dimension is drawn in world coordinates, so it is
+                    # walked with the current transform and never with an INSERT matrix (a
+                    # dimension's group 70 is its type and 71 its text attachment, not an array).
+                    base_point, records = self.blocks[name]
+                    handle = r.first(5, "").strip() or f"d{len(self.out)}"
+                    if parent:
+                        handle = f"{parent}/{handle}"
+                    self.walk(records, transform, handle, layer, depth + 1)
+                    continue
+                self.unsupported["DIMENSION"] = self.unsupported.get("DIMENSION", 0) + 1
+                continue
             e = _primitive(r)
             if e is None:
                 self.unsupported[r.kind] = self.unsupported.get(r.kind, 0) + 1
@@ -514,13 +359,13 @@ class _Expander:
                 e["parent"] = parent
             elif not e["handle"]:
                 e["handle"] = "g" + hashlib.sha1(repr((e["type"], e["pts"])).encode()).hexdigest()[:10]
-            if e["type"] in ANNOTATION_TYPES:
-                self.annotations.append(e)
-                continue
             self.emit(e)
 
     def insert(self, r, transform, parent, layer, depth):
         name = r.first(2, "").strip()
+        self.expanded += 1
+        self.block_names.add(name)
+        self.max_depth = max(self.max_depth, depth + 1)
         base, records = self.blocks.get(name, ((0.0, 0.0), []))
         own_layer = r.first(8, "0").strip()
         if own_layer == "0" and layer:
@@ -570,88 +415,7 @@ def records_of_text(text: str) -> dict:
     return counts
 
 
-BINARY_SIG = b"AutoCAD Binary DXF\r\n\x1a\x00"
-
-_STR_CODES = set(range(0, 10)) | set(range(100, 110)) | set(range(300, 310)) \
-    | set(range(320, 370)) | set(range(390, 400)) | set(range(410, 420)) \
-    | set(range(430, 440)) | set(range(470, 482)) | {999} | set(range(1000, 1010))
-_DBL_CODES = set(range(10, 60)) | set(range(110, 150)) | set(range(210, 240)) \
-    | set(range(460, 470)) | set(range(1010, 1060))
-_INT16_CODES = set(range(60, 80)) | set(range(170, 180)) | set(range(270, 290)) \
-    | set(range(370, 390)) | set(range(400, 410)) | {1060, 1070}
-_INT32_CODES = set(range(90, 100)) | set(range(420, 430)) | set(range(440, 460)) | {1071}
-_INT64_CODES = set(range(160, 170))
-_BIN_CODES = set(range(310, 320))
-
-
-def binary_to_text(raw: bytes) -> str:
-    """A binary DXF as the same group code / value pairs an ASCII one carries.
-
-    The envelope is a signature, then pairs: the code typed by its group (one byte, with
-    255 escaping a two-byte code) and the value typed by that code. The files this project
-    receives write the code as a two-byte little-endian number instead, so the width is
-    taken from the first record (a code 0 in two bytes is 00 00 then "SECTION"). Decoding
-    here keeps a binary drawing readable on a machine with no ezdxf installed.
-    """
-    if not raw.startswith(BINARY_SIG):
-        raise ValueError("not a binary DXF")
-    import struct
-    i, n, out = len(BINARY_SIG), len(raw), []
-    wide = raw[i + 1:i + 2] == b"\x00" and 32 <= raw[i + 2] < 127
-    while i < n:
-        if wide:
-            if i + 2 > n:
-                break
-            code = raw[i] | (raw[i + 1] << 8); i += 2
-        else:
-            code = raw[i]; i += 1
-            if code == 255:
-                if i + 2 > n:
-                    break
-                code = int.from_bytes(raw[i:i + 2], "little"); i += 2
-        if code in _STR_CODES:
-            j = raw.find(b"\x00", i)
-            if j < 0:
-                break
-            value = raw[i:j].decode("utf-8", errors="replace"); i = j + 1
-        elif code in _DBL_CODES:
-            if i + 8 > n:
-                break
-            value = repr(struct.unpack("<d", raw[i:i + 8])[0]); i += 8
-        elif code in _INT16_CODES:
-            if i + 2 > n:
-                break
-            value = str(struct.unpack("<h", raw[i:i + 2])[0]); i += 2
-        elif code in _INT32_CODES:
-            if i + 4 > n:
-                break
-            value = str(struct.unpack("<i", raw[i:i + 4])[0]); i += 4
-        elif code in _INT64_CODES:
-            if i + 8 > n:
-                break
-            value = str(struct.unpack("<q", raw[i:i + 8])[0]); i += 8
-        elif 290 <= code <= 299:
-            if i >= n:
-                break
-            value = str(raw[i]); i += 1
-        elif code in _BIN_CODES:
-            if i >= n:
-                break
-            ln = raw[i]; i += 1
-            if i + ln > n:
-                break
-            value = raw[i:i + ln].hex(); i += ln
-        else:
-            # A code whose size this reader does not know: stop at the last whole pair
-            # rather than slide the cursor by a guess and read noise as geometry.
-            break
-        out.append(f"{code}\n{value}\n")
-    return "".join(out)
-
-
 def _decode(raw: bytes) -> str:
-    if raw.startswith(BINARY_SIG):
-        return binary_to_text(raw)
     try:
         return raw.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -671,31 +435,10 @@ def _converter_version(tool: str) -> str:
     return "version not reported"
 
 
-def _dwg2dxf_path() -> str | None:
-    """Where dwg2dxf is: the packaged LibreDWG first, then the person's own PATH.
-
-    The packaged copy is the one the product downloaded and verified against a pinned
-    hash (`local_runtime/libredwg.py`). PATH is honoured second, so a person who
-    installed LibreDWG themselves keeps working exactly as before.
-    """
-    packaged = os.environ.get("CONTINUUM_LIBREDWG_DIR", "")
-    if packaged:
-        for name in ("dwg2dxf.exe", "dwg2dxf"):
-            candidate = Path(packaged) / name
-            if candidate.is_file():
-                return str(candidate)
-        for candidate in sorted(Path(packaged).rglob("dwg2dxf.exe")) + \
-                sorted(Path(packaged).rglob("dwg2dxf")):
-            if candidate.is_file():
-                return str(candidate)
-    return shutil.which("dwg2dxf")
-
-
 def _dwg_to_dxf(path: Path) -> bytes:
-    tool = _dwg2dxf_path()
+    tool = shutil.which("dwg2dxf")
     if not tool:
-        raise ReaderMissing("DWG needs LibreDWG's dwg2dxf on PATH or in the packaged tools "
-                            "directory (or save the drawing as ASCII DXF)")
+        raise ReaderMissing("DWG needs LibreDWG's dwg2dxf on PATH (or save the drawing as ASCII DXF)")
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "out.dxf"
         try:
@@ -731,7 +474,8 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
     original = path.read_bytes()
     converted = path.suffix.lower() == ".dwg"
     raw = _dwg_to_dxf(path) if converted else original
-    binary = raw.startswith(BINARY_SIG)
+    if raw.startswith(b"AutoCAD Binary DXF"):
+        raise Unreadable("binary DXF is not supported; save as ASCII DXF")
     insunits, section, entity_records, blocks = 0, None, [], {}
     block = None
     for r in _records(_decode(raw)):
@@ -760,9 +504,6 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
     expander = _Expander(blocks)
     expander.walk(_group(entity_records))
     if not expander.out:
-        if binary:
-            raise Unreadable(f"{path.name}: this binary DXF decoded to "
-                             f"{sum(1 for _ in _records(_decode(raw)))} group pairs and no drawing entities")
         raise Unreadable(f"{path.name}: no readable entities (is this an ASCII DXF?)")
     scale = INSUNITS_TO_MM.get(insunits)
     assumed = scale is None
@@ -771,101 +512,19 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
         e["pts"] = [(p[0] * scale, p[1] * scale) for p in e["pts"]]
         if "center" in e:
             e["center"] = (e["center"][0] * scale, e["center"][1] * scale)
-        for key in ("r", "width", "depth"):
+        for key in ("r", "width", "depth", "height"):
             if key in e:
                 e[key] *= scale
-    # An annotation is a measurement of the same drawing, so it is in the same unit as the
-    # geometry: a number left in the file's own units next to walls in millimetres is the
-    # dimension reading 5000 on a wall that is 5 m long.
-    for a in expander.annotations:
-        a["pts"] = [(p[0] * scale, p[1] * scale) for p in a.get("pts") or []]
-        if "center" in a:
-            a["center"] = (a["center"][0] * scale, a["center"][1] * scale)
-        if a.get("measurement") is not None:
-            a["measurement"] *= scale
-        if a.get("area") is not None:
-            a["area"] *= scale * scale
-    drawing = {"file": path.name, "sha256": hashlib.sha256(original).hexdigest(), "insunits": insunits,
-               "units_assumed": assumed, "scale_mm": scale, "entities": expander.out, "exit_code": EXIT_READ,
-               "unsupported": dict(sorted(expander.unsupported.items())),
-               # A DWG is decoded by dwg2dxf first, so these are the converter's records, not the
-               # DWG container's: the container declares no per-type count of its own.
-               "records": records_of_text(_decode(raw)) if converted else None,
-               "records_source": (f"converted DXF from dwg2dxf ({_converter_version(shutil.which('dwg2dxf') or 'dwg2dxf')})"
-                                  if converted else "the file itself")}
-    # The pure reader answers every drawing, binary included. ezdxf is asked afterwards, and
-    # only to add what the pure reader cannot say - the number a DIMENSION states, a HATCH's
-    # area - never to answer in its place: the reader that lost four INSERTs must not be the
-    # one that decides what a binary drawing holds.
-    if expander.annotations:
-        # Only a drawing that has them carries the key: an ASCII drawing without annotations
-        # answers exactly as it did before, which the byte-for-byte guard pins.
-        drawing["annotations"] = expander.annotations
-    # ezdxf costs a second reader's start-up on every binary file, so it is asked only when
-    # the pure reader saw an annotation it could not build: with nothing missing there is
-    # nothing for it to add, and a drawing should cost one reader, not two.
-    gaps = any(k in ("DIMENSION", "HATCH", "LEADER") for k in drawing["unsupported"])
-    return _with_annotations(path, drawing, unitless_mm) if binary and gaps else drawing
-
-
-def _with_annotations(path, drawing: dict, unitless_mm: float = 1.0) -> dict:
-    """ezdxf as enrichment, after the pure reader has answered.
-
-    Missing, slow or failing, the pure answer stands unchanged: an optional reader that is not
-    installed is not a reason to lose a drawing, and one that answers less is not a reason to
-    take shapes away. Only `annotations` and `annotations_reader` are added.
-    """
-    try:
-        rich = read_dxf_with_ezdxf(path, unitless_mm)
-    except DxfError:
-        return drawing
-    annotations = rich.get("annotations") or []
-    if not annotations or drawing.get("annotations"):
-        return drawing
-    drawing["annotations"] = annotations
-    drawing["annotations_reader"] = rich.get("reader") or "ezdxf"
-    # Whatever the pure reader counted as unread and ezdxf has now read is no longer unread:
-    # the count says what the page could not show, not what one reader could not.
-    left = dict(drawing.get("unsupported") or {})
-    for a in annotations:
-        kind = str(a.get("type", "")).upper()
-        if kind in left:
-            left[kind] -= 1
-            if left[kind] <= 0:
-                left.pop(kind)
-    drawing["unsupported"] = dict(sorted(left.items()))
-    return drawing
-
-
-def read_dxf_with_ezdxf(path, unitless_mm: float = 1.0) -> dict:
-    """The MIT reader (ezdxf) in its own process, for what the pure reader refuses.
-
-    Reached today for binary DXF only. The record carries the same keys as
-    `read_dxf`, plus `annotations` (each DIMENSION's measured value, each HATCH's
-    boundary and area, each LEADER's points), `reader` and the reader's own version,
-    so no caller can mistake which reader answered.
-    """
-    path = Path(path)
-    with tempfile.TemporaryDirectory() as tmp:
-        out = Path(tmp) / "record.json"
-        worker = Path(__file__).resolve().with_name("ezdxf_worker.py")
-        try:
-            done = subprocess.run([sys.executable, str(worker), "--file", str(path), "--out", str(out),
-                                   "--unitless-mm", str(unitless_mm)],
-                                  capture_output=True, text=True, timeout=300)
-        except subprocess.TimeoutExpired as exc:
-            raise ReaderTimedOut(f"the ezdxf reader did not finish in 300 s: {exc}") from exc
-        if not out.exists():
-            raise ReaderFailed(f"the ezdxf reader exited {done.returncode} and wrote no record: "
-                               f"{(done.stderr or '').strip()[:300]}")
-        record = json.loads(out.read_text(encoding="utf-8"))
-    code = record.get("exit_code")
-    if code == EXIT_MISSING:
-        raise ReaderMissing(record.get("reason") or "ezdxf is not installed")
-    if code not in (EXIT_READ, EXIT_PARTIAL):
-        raise ReaderFailed(record.get("reason") or f"the ezdxf reader exited {code}")
-    record["reader"] = "ezdxf"
-    return record
+    return {"file": path.name, "sha256": hashlib.sha256(original).hexdigest(), "insunits": insunits,
+            "units_assumed": assumed, "scale_mm": scale, "entities": expander.out, "exit_code": EXIT_READ,
+            "unsupported": dict(sorted(expander.unsupported.items())),
+            # A DWG is decoded by dwg2dxf first, so these are the converter's records, not the
+            # DWG container's: the container declares no per-type count of its own.
+            "records": records_of_text(_decode(raw)) if converted else None,
+            "records_source": (f"converted DXF from dwg2dxf ({_converter_version(shutil.which('dwg2dxf') or 'dwg2dxf')})"
+                               if converted else "the file itself"),
+            "expansion": {"max_depth": expander.max_depth, "blocks_expanded": expander.expanded,
+                          "distinct_blocks": len(expander.block_names)}}
 
 
 def summarize(drawing: dict) -> dict:
@@ -875,3 +534,48 @@ def summarize(drawing: dict) -> dict:
         kinds[e["type"]] = kinds.get(e["type"], 0) + 1
     return {k: drawing[k] for k in ("file", "sha256", "insunits", "units_assumed", "scale_mm", "unsupported")} | {
         "entity_count": len(drawing["entities"]), "layers": dict(sorted(layers.items())), "types": kinds}
+
+
+def read_layer_table(path) -> dict:
+    """The file's layer table: name -> colour, off, frozen, locked.
+
+    A drawing can carry every layer switched off (a negative colour is how DXF says "off").
+    A reader that honours that draws a blank sheet, so the state is reported here and the
+    reader decides; it is never applied silently. Frozen layers are the same story: a
+    frozen layer is a view setting, and a wall frozen in the file is still a wall.
+    """
+    path = Path(path)
+    raw = _dwg_to_dxf(path) if path.suffix.lower() == ".dwg" else path.read_bytes()
+    table, section, in_layers, current = {}, None, False, None
+    for record in _records(_decode(raw)):
+        if record.kind == "SECTION":
+            section = record.first(2, "").strip()
+            continue
+        if record.kind == "ENDSEC":
+            section, in_layers = None, False
+            continue
+        if section != "TABLES":
+            continue
+        if record.kind == "TABLE":
+            in_layers = (record.first(2, "") or "").strip().upper() == "LAYER"
+            continue
+        if record.kind == "ENDTAB":
+            in_layers = False
+            continue
+        if in_layers and record.kind == "LAYER":
+            name = (record.first(2, "") or "").strip()
+            try:
+                colour = int(float(record.first(62, "7")))
+            except (TypeError, ValueError):
+                colour = 7
+            try:
+                flags = int(float(record.first(70, "0")))
+            except (TypeError, ValueError):
+                flags = 0
+            try:
+                lineweight = int(float(record.first(370, "-3")))
+            except (TypeError, ValueError):
+                lineweight = -3
+            table[name] = {"color": colour, "off": colour < 0, "frozen": bool(flags & 1),
+                           "locked": bool(flags & 4), "lineweight": lineweight}
+    return table

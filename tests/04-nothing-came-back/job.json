@@ -1,0 +1,94 @@
+{
+  "job_id": "job-0a2cd1ec58d04b1a",
+  "client_version": "adsk_da_client 0.2.0",
+  "created_at": "2026-12-14T22:50:47+00:00",
+  "state": "VERDICT_UNAVAILABLE",
+  "state_history": [
+    {
+      "state": "PREPARED",
+      "at": "2026-12-14T22:50:47+00:00",
+      "reason": "record written before any network call"
+    },
+    {
+      "state": "SUBMISSION_UNKNOWN",
+      "at": "2026-12-14T22:50:47+00:00",
+      "reason": "POST about to be sent: the outcome is unknown until the service answers"
+    },
+    {
+      "state": "SUBMITTED",
+      "at": "2026-12-14T22:50:47+00:00",
+      "reason": "service returned a WorkItem id"
+    },
+    {
+      "state": "POLLING",
+      "at": "2026-12-14T22:50:47+00:00",
+      "reason": "first poll: success"
+    },
+    {
+      "state": "TERMINAL",
+      "at": "2026-12-14T22:50:47+00:00",
+      "reason": "service status success"
+    },
+    {
+      "state": "VERDICT_UNAVAILABLE",
+      "at": "2026-12-14T22:50:47+00:00",
+      "reason": "artefacts insufficient to judge the operation"
+    }
+  ],
+  "resubmit_permitted": false,
+  "engine": "Autodesk.AutoCAD+26_0",
+  "activity_id": "adsk_mcp_console_job+prod",
+  "appbundle": "",
+  "input": {
+    "path": "/tmp/dacore/tests/04-nothing-came-back/input.dwg",
+    "bytes": 13,
+    "sha256": "092b6c5fe457a50538f12defa6a27bbe9b2a686550495cb71787f7fae241e669",
+    "local_name": "input.dwg"
+  },
+  "arguments": null,
+  "outputs": {
+    "dwg_local_name": "out.dwg",
+    "marker_local_name": "aa_markers.log"
+  },
+  "workitem": {
+    "id": "wi-04-nothing-came-back",
+    "submitted_at": "2026-12-14T22:50:47+00:00",
+    "last_poll_at": "2026-12-14T22:50:47+00:00",
+    "polls": 1,
+    "service_status": "success",
+    "report_url": "fake://report",
+    "report_fetched_at": "2026-12-14T22:50:47+00:00",
+    "report_path": "/tmp/dacore/tests/04-nothing-came-back/workitem-report.txt",
+    "activity_ref": "adsk_mcp_console_job+prod",
+    "report_http_status": 200,
+    "report_fetches": 1
+  },
+  "artefacts": [],
+  "verdict": {
+    "service_state": "success",
+    "operation_verdict": "unproven",
+    "evidence": [
+      {
+        "kind": "marker_log",
+        "path": "/tmp/dacore/tests/04-nothing-came-back/aa_markers.log",
+        "missing": true
+      },
+      {
+        "kind": "output_dwg",
+        "path": "/tmp/dacore/tests/04-nothing-came-back/out.dwg",
+        "missing": true
+      }
+    ],
+    "defect": null
+  },
+  "notes": [
+    {
+      "at": "2026-12-14T22:50:47+00:00",
+      "text": "activity alias prod created on adsk_mcp_console_job"
+    },
+    {
+      "at": "2026-12-14T22:50:47+00:00",
+      "text": "submission attempted"
+    }
+  ]
+}

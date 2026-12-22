@@ -31,26 +31,22 @@ Usage: see RUN.md. Summary:
   python3 adsk_da_client.py verdict --job runs/r1/job.json
   python3 adsk_da_client.py recover --job runs/r1/job.json
 
-States (the brief's set, unchanged):
+States (the brief's set, unchanged; the machine itself is in the core):
   PREPARED, SUBMISSION_UNKNOWN, SUBMITTED, POLLING, TERMINAL,
   VERDICT_UNAVAILABLE, ABANDONED
 """
 
 import argparse
 import base64
-import hashlib
 import json
 import os
-import re
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-import uuid
-from datetime import datetime, timezone
 
-CLIENT_VERSION = "0.1.1"
+CLIENT_VERSION = "0.2.0"
 
 BASE = "https://developer.api.autodesk.com"
 DA = BASE + "/da/us-east/v3"
@@ -59,179 +55,33 @@ AUTH_URL = BASE + "/authentication/v2/token"
 # Scope set: token read/write, bucket create/read, DA code.
 SCOPES = "code:all data:read data:write data:create bucket:create bucket:read"
 
-STATES = [
-    "PREPARED",
-    "SUBMISSION_UNKNOWN",
-    "SUBMITTED",
-    "POLLING",
-    "TERMINAL",
-    "VERDICT_UNAVAILABLE",
-    "ABANDONED",
-]
-
-# Legal transitions. Anything else raises rather than being written.
-LEGAL = {
-    # Aligned 2026-12-07 to adskhub/jobrecord.py ALLOWED in the other account's tree
-    # (adskhub-7eb607c). Theirs is stricter than my first version: an unknown
-    # submission may only move forward by reconciliation, never be abandoned, and
-    # a job cannot be abandoned from PREPARED or from VERDICT_UNAVAILABLE.
-    "PREPARED": {"SUBMISSION_UNKNOWN", "SUBMITTED"},
-    "SUBMISSION_UNKNOWN": {"SUBMITTED"},
-    "SUBMITTED": {"POLLING", "TERMINAL", "VERDICT_UNAVAILABLE", "ABANDONED"},
-    "POLLING": {"POLLING", "TERMINAL", "VERDICT_UNAVAILABLE", "ABANDONED"},
-    "TERMINAL": {"VERDICT_UNAVAILABLE"},
-    "VERDICT_UNAVAILABLE": set(),
-    "ABANDONED": set(),
-}
-
-TERMINAL_STATUSES = {
-    "success",
-    "cancelled",
-    "failedLimitProcessingTime",
-    "failedDownload",
-    "failedInstructions",
-    "failedUpload",
-    "failedUploadOptional",
-}
-
-
-def now():
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
-REDACTED = "[redacted]"
-
-# Aligned 2026-12-07 to adskhub/redact.py in the other account's tree (266607c):
-# the same ordered patterns, because their first real WorkItem had a provider
-# error body echo the bearer token back. Anything stored keeps its shape and
-# loses the secret: a report is evidence, a signature in it is not.
-_REDACT = (
-    re.compile(r"(Bearer\s+)[A-Za-z0-9._~+/=\-]+", re.IGNORECASE),
-    re.compile(r"(Basic\s+)[A-Za-z0-9+/=]+", re.IGNORECASE),
-    re.compile(r"(access_token=)[^&\s\"']+", re.IGNORECASE),
-    re.compile(r"(X-Amz-Signature=)[A-Fa-f0-9]+"),
-    re.compile(r"(X-Amz-Credential=)[^&\s\"']+"),
-    re.compile(r"(X-Amz-Security-Token=)[^&\s\"']+"),
-    re.compile(r"(Signature=)[A-Za-z0-9%+/=]+"),
-    re.compile(r"(signedUrl\"?\s*[:=]\s*\"?)[^\s\"',]+", re.IGNORECASE),
-)
-
-# 2026-12-09: a presigned link is a credential in its own right, so a URL that gets
-# stored keeps its address and loses its query whole. Replacing the token and the
-# signature left the shape of a live link in stored reports; the rule now is
-# scheme, host and path, with a marker where the query was so a reader knows
-# something was removed.
-_URL_WITH_QUERY = re.compile(r"(https?://[^\s\"'<>?#]+)\?[^\s\"'<>#]*")
-QUERY_STRIPPED = "?[query stripped]"
-
-
-def redact(value):
-    """Strip credentials, and every URL query, from anything that gets stored."""
-    out = "" if value is None else str(value)
-    for pattern in _REDACT:
-        out = pattern.sub(lambda m: m.group(1) + REDACTED, out)
-    out = _URL_WITH_QUERY.sub(lambda m: m.group(1) + QUERY_STRIPPED, out)
-    return out
-
-
-def sha256_file(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def sha256_bytes(b):
-    return hashlib.sha256(b).hexdigest()
-
-
-# ---------------------------------------------------------------- job record
-
-
-class Job:
-    """The on-disk job record. Written before any POST; every transition is
-    persisted with its reason and time before the next network call."""
-
-    def __init__(self, path, data):
-        self.path = path
-        self.data = data
-
-    @classmethod
-    def create(cls, outdir, args):
-        os.makedirs(outdir, exist_ok=True)
-        job = {
-            "job_id": "job-" + uuid.uuid4().hex[:16],
-            "client_version": CLIENT_VERSION,
-            "created_at": now(),
-            "state": "PREPARED",
-            "state_history": [],
-            "resubmit_permitted": False,
-            "engine": args.engine,
-            "activity_id": args.activity,
-            "appbundle": args.appbundle,
-            "input": {
-                "path": os.path.abspath(args.dwg),
-                "bytes": os.path.getsize(args.dwg),
-                "sha256": sha256_file(args.dwg),
-                "local_name": "input.dwg",
-            },
-            "outputs": {
-                "dwg_local_name": "out.dwg",
-                "marker_local_name": "aa_markers.log",
-            },
-            "workitem": {
-                "id": None,
-                "submitted_at": None,
-                "last_poll_at": None,
-                "polls": 0,
-                "service_status": None,
-                "report_url": None,
-                "report_fetched_at": None,
-                "report_path": None,
-            },
-            "artefacts": [],
-            "verdict": {
-                "service_state": None,
-                "operation_verdict": None,
-                "evidence": [],
-                "defect": None,
-            },
-            "notes": [],
-        }
-        path = os.path.join(outdir, "job.json")
-        j = cls(path, job)
-        j.transition("PREPARED", "record written before any network call")
-        return j
-
-    @classmethod
-    def load(cls, path):
-        with open(path, encoding="utf-8") as f:
-            return cls(path, json.load(f))
-
-    def save(self):
-        tmp = self.path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(self.data, f, indent=2, ensure_ascii=False)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, self.path)
-
-    def transition(self, new_state, reason):
-        cur = self.data["state"]
-        if new_state != cur and new_state not in LEGAL.get(cur, set()):
-            raise SystemExit(
-                "illegal transition %s -> %s (%s)" % (cur, new_state, reason)
-            )
-        self.data["state"] = new_state
-        self.data["state_history"].append(
-            {"state": new_state, "at": now(), "reason": reason}
-        )
-        self.save()
-
-    def note(self, text):
-        self.data["notes"].append({"at": now(), "text": redact(text)})
-        self.save()
+# The one Design Automation core lives in the engine package
+# (`engine/continuum_mcp/da_core.py`), so this client and the engine's own DA tools
+# run one implementation of the job record and the submission path instead of two.
+# This file stays runnable from a checkout with nothing installed: the engine tree
+# beside it goes on the path, and the core imports only the standard library.
+_HERE = os.path.dirname(os.path.abspath(__file__))
+for _root in (os.path.join(_HERE, os.pardir, "engine"), os.path.join(_HERE, os.pardir)):
+    if os.path.isdir(os.path.join(_root, "continuum_mcp")):
+        sys.path.insert(0, os.path.abspath(_root))
+        break
+try:
+    from continuum_mcp.da_core import (  # noqa: E402
+        SUBMISSION_ATTEMPTED,
+        TERMINAL_STATUSES,
+        Job,
+        now,
+        recovery_instruction,
+        redact,
+        sha256_file,
+        submit_once,
+    )
+except ImportError as _error:  # a checkout without the engine tree beside the client
+    raise SystemExit(
+        "the Design Automation core is not importable (%s). It lives at "
+        "engine/continuum_mcp/da_core.py in this repository: run the client from a "
+        "checkout of the repository, or install the continuum-mcp package." % _error
+    )
 
 
 # ---------------------------------------------------------------------- http
@@ -439,7 +289,8 @@ def submit_workitem(token, activity_id, input_url, script_url, lisp_url, output_
     headers = {}
     if region:
         headers["x-ads-region"] = region
-    return http("POST", DA + "/workitems", token, body, headers)
+    status, _headers, payload = http("POST", DA + "/workitems", token, body, headers)
+    return status, payload
 
 
 def get_workitem(token, workitem_id):
@@ -552,9 +403,68 @@ def record_verdict(job, outdir, service_status):
 # -------------------------------------------------------------------- modes
 
 
+def _record_state(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f).get("state", "unknown")
+    except (OSError, ValueError):
+        return "unreadable"
+
+
+def existing_record(outdir):
+    """The record already in this directory, if any."""
+    path = os.path.join(outdir, "job.json")
+    return path if os.path.exists(path) else None
+
+
+def set_aside(record_path):
+    """Move an existing record out of the way instead of overwriting it.
+
+    An old record is evidence - it may be the only trace of a WorkItem whose
+    submission was never confirmed - so `--new-record` keeps it under a name that
+    says what it is, and the new record notes where it went.
+    """
+    directory = os.path.dirname(record_path)
+    stamp = time.strftime("%Y%m%dT%H%M%S")
+    target = os.path.join(directory, "job-superseded-%s.json" % stamp)
+    n = 1
+    while os.path.exists(target):
+        n += 1
+        target = os.path.join(directory, "job-superseded-%s-%d.json" % (stamp, n))
+    os.replace(record_path, target)
+    return target
+
+
 def cmd_submit(args):
     outdir = os.path.abspath(args.outdir)
-    job = Job.create(outdir, args)
+    kept = None
+    record = existing_record(outdir)
+    if record:
+        if not args.new_record:
+            # Refusing is the point, not a usage error: a second submit from a
+            # directory that already holds a record is how the same job gets sent
+            # twice. Both ways forward are named so nobody is stuck.
+            raise SystemExit(
+                "a job record already exists at %s (state %s). This is the guard "
+                "against sending the same job twice, not a usage error: nothing was "
+                "sent. Read what that record needs with: recover --job %s. To start "
+                "a fresh record anyway, pass --new-record and the old one is kept as "
+                "job-superseded-<stamp>.json instead of being overwritten."
+                % (record, _record_state(record), record)
+            )
+        kept = set_aside(record)
+
+    job = Job.create(
+        outdir,
+        engine=args.engine,
+        activity=args.activity,
+        appbundle=args.appbundle,
+        input_path=args.dwg,
+        outputs={"dwg_local_name": "out.dwg", "marker_local_name": "aa_markers.log"},
+        writer="adsk_da_client " + CLIENT_VERSION,
+    )
+    if kept:
+        job.note("superseded an earlier record kept at %s" % kept)
 
     # Payload generation happens before anything is sent, so a dry run and a real
     # run produce the same bytes on disk.
@@ -632,31 +542,16 @@ def cmd_submit(args):
     job.save()
 
     # From here on, an ambiguous outcome is SUBMISSION_UNKNOWN and the client
-    # stops. There is no code path that posts a second WorkItem for this job.
-    job.note("submission attempted")
-    try:
-        status, _, resp = submit_workitem(
-            token, activity_ref, input_url, script_url, lisp_url, output_url,
-            marker_url, job.data["job_id"], args.region
-        )
-    except Exception as e:  # network error: we do not know whether it landed
-        job.transition("SUBMISSION_UNKNOWN", "POST raised %s" % type(e).__name__)
-        print(json.dumps({"job": job.path, "state": "SUBMISSION_UNKNOWN",
-                          "detail": redact(e)}, indent=2))
-        return 3
-
-    if status in (200, 201) and isinstance(resp, dict) and resp.get("id"):
-        job.data["workitem"]["id"] = resp["id"]
-        job.data["workitem"]["submitted_at"] = now()
-        job.transition("SUBMITTED", "service returned a WorkItem id")
-    else:
-        job.transition("SUBMISSION_UNKNOWN", "POST returned HTTP %s without an id" % status)
-        job.data["workitem"]["ambiguous_response"] = {
-            "status": status, "body": redact(json.dumps(resp, ensure_ascii=False))
-        }
-        job.save()
-        print(json.dumps({"job": job.path, "state": "SUBMISSION_UNKNOWN",
-                          "http_status": status}, indent=2))
+    # stops. The record is written before the POST and the POST is sent once:
+    # both rules live in da_core.submit_once, which the engine's DA tools call too.
+    outcome = submit_once(job, lambda: submit_workitem(
+        token, activity_ref, input_url, script_url, lisp_url, output_url,
+        marker_url, job.data["job_id"], args.region
+    ))
+    if not outcome["submitted"]:
+        print(json.dumps({"job": job.path, "state": outcome["state"],
+                          "http_status": outcome["status"],
+                          "detail": outcome["error"]}, indent=2))
         return 3
 
     return cmd_poll(args, job_path=job.path)
@@ -773,28 +668,13 @@ def cmd_recover(args):
     reads and reports. It cannot submit: there is no flag, and no branch, that
     posts a WorkItem from here."""
     job = Job.load(args.job)
-    state = job.data["state"]
     out = {
         "job": job.path,
-        "state": state,
+        "state": job.data["state"],
         "workitem_id": job.data["workitem"]["id"],
         "resubmit_permitted": False,
-        "instruction": None,
+        "instruction": recovery_instruction(job),
     }
-    if state == "SUBMISSION_UNKNOWN":
-        out["instruction"] = (
-            "Do not resubmit. Look in the APS account for a WorkItem carrying "
-            "JobTag=%s (the tag is sent as a WorkItem argument and echoed into the "
-            "marker log). If one exists, set workitem.id in this file by hand and "
-            "run: poll --job %s. If none exists after the account is checked, "
-            "record ABANDONED and start a new job with a new job id." % (job.data["job_id"], job.path)
-        )
-    elif state in ("SUBMITTED", "POLLING"):
-        out["instruction"] = "Run: poll --job %s" % job.path
-    elif state == "TERMINAL":
-        out["instruction"] = "Run: verdict --job %s" % job.path
-    else:
-        out["instruction"] = "No recovery action applies to state %s" % state
     print(json.dumps(out, indent=2))
     return 0
 
@@ -812,6 +692,9 @@ def main():
     s.add_argument("--bucket", default=os.environ.get("APS_BUCKET", "adsk_mcp_handover"))
     s.add_argument("--region", default=os.environ.get("APS_REGION"))
     s.add_argument("--dry-run", action="store_true")
+    s.add_argument("--new-record", action="store_true",
+                   help="start a fresh record when this outdir already holds one; "
+                        "the old record is kept as job-superseded-<stamp>.json")
     s.add_argument("--timeout", type=int, default=900)
     s.add_argument("--initial-delay", type=float, default=2.0)
     s.set_defaults(func=cmd_submit)

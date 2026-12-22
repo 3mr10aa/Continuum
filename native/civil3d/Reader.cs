@@ -1,9 +1,15 @@
 // Civil 3D native entry point. This is the C#/.NET side of Civil 3D: the
+//
 // AeccDbMgd object model that only exists inside Civil 3D. It is not the
 // LandXML reader in civil3d-reader/ (LandXML is the format Civil 3D exports;
 // this reads the drawing itself).
 //
 // Fixed signature the registry calls:  Scene Read(string path)
+//
+// Status: NOT VERIFIED - compiled against the product's own assemblies and never
+// run inside the product. Nothing in this repository may describe it as a reader
+// that works; the proof that would lift this tag is a run inside the product,
+// with the artefact kept.
 //
 // State: COMPILED against AeccDbMgd.dll / AecBaseMgd.dll for Civil 3D 2026
 // (NuGet packages Civil3D.NET 13.8.1516 and AutoCAD.NET.Model/Core 25.1.1,

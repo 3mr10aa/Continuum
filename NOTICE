@@ -1,33 +1,12 @@
-Continuum
-Copyright (C) 2026 Amr Ahmed
-
-This program is free software: you can redistribute it and/or modify it under
-the terms of the GNU General Public License as published by the Free Software
-Foundation, either version 3 of the License, or (at your option) any later
-version.
-
-This program is distributed in the hope that it will be useful, but WITHOUT ANY
-WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
-PARTICULAR PURPOSE. See the GNU General Public License for more details.
-
-You should have received a copy of the GNU General Public License along with
-this program. If not, see <https://www.gnu.org/licenses/>.
-
-Third-party sources, their licences and what is taken from each are recorded in
 CREDITS.md. Where a component's licence requires a notice to travel with the
 program, that notice belongs here and is added at the moment the component is
 taken in.
 
-One component inside this application is itself GNU GPL software that is not ours:
-
-  GNU LibreDWG 0.15.9622 - dwg\dwg2dxf.exe and the LibreDWG library it loads
-  (libredwg-0.dll, libiconv-2.dll, libpcre2-8-0.dll, libpcre2-16-0.dll).
-  Copyright (C) the LibreDWG authors.
-  Licensed under the GNU General Public License, version 3 or any later version.
-  The full licence text is installed beside the binary as dwg\COPYING, and the
-  offer of the corresponding source - the version, the tag and the exact archive
-  it was built from - is installed as dwg\SOURCE-OFFER.txt. The version and the
-  sha256 of every file are in dwg\PROVENANCE.txt.
+Some files under native/ and bridge/ carry an additional permission under section 7 of
+the GNU General Public License, version 3, permitting them to link named Autodesk
+assemblies. That permission is in LICENSE-EXCEPTION.md. It relaxes our licence only; it
+grants no right in any Autodesk assembly, and no Autodesk file is ever conveyed with this
+program.
 
 Third-party notices that travel with the program
 ================================================

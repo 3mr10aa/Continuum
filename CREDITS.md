@@ -38,6 +38,8 @@ Everything else that ships is in section F: the Python runtime, the 50 Python pa
 native libraries, the two Rust interfaces and the installer engine, each with the version and
 the licence its own package states.
 
+Every entry here must also appear in section F once the build inventory lands.
+
 ## B. Development-only instruments
 
 | # | Project | URL | Commit | Licence | Copyright line | What we take |

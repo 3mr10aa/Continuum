@@ -41,10 +41,10 @@ class FakeKeyStore:
         return "sk-test-value-that-must-never-appear"
 
     def describe(self):
-        # The route asks the store which providers have a key before it spends a call. Without
-        # this the store raised, the provider read as "no_key", and the upstream was never
-        # called at all - so `calls == 1` failed at 0 and the cache was never measured.
-        return {"providers": ["groq"]}
+        # The product asks what is stored before it decrypts anything; without this the probe
+        # raised AttributeError, was swallowed, and the HTTP client was never called.
+        return {"protection": "plaintext-fallback", "providers": ["groq"],
+                "fingerprint_scheme": "sha256-8"}
 
 
 class FakeApp:

@@ -16,25 +16,10 @@ import tempfile
 import unittest
 from collections import Counter
 from pathlib import Path
-from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from continuum_mcp import http_api
 from continuum_mcp.http_api import load_providers
-
-
-def _alone(tmp):
-    """Read one catalogue file as the only catalogue.
-
-    `load_providers` is the shipped list with the person's copy laid over it, on purpose - a
-    stale copy must not hide a shipped provider. A test of what the person's own file says has
-    to take the shipped one out of the picture, or it is measuring the merge and calling it the
-    file: the old-schema test read 447 rows and reported the loader inventing providers.
-    """
-    empty = Path(tmp) / "nothing.json"
-    empty.write_text("{}", encoding="utf-8")
-    return mock.patch.object(http_api, "default_providers_path", lambda: empty)
 
 SHIPPED = Path(__file__).resolve().parents[1] / "continuum_mcp" / "data" / "providers.json"
 
@@ -68,10 +53,12 @@ class CatalogueTests(unittest.TestCase):
                "key_route_gated_login": [{"id": "b", "display_name": "B"}],
                "homepage_only_listed": [{"id": "c", "display_name": "C"}]}
         with tempfile.TemporaryDirectory() as tmp:
-            with _alone(tmp):
-                rows = load_providers(write(tmp, old))
-        self.assertEqual([row["state"] for row in rows], ["verified", "gated_login", "homepage_only"])
-        self.assertEqual(rows[0]["key_url"], "https://a/keys")
+            rows = load_providers(write(tmp, old))
+        # The person's file is laid over the shipped 446 rows by design, so the assertion is
+        # about the three rows this file wrote, in its order, not about the whole list.
+        ours = [row for row in rows if row["id"] in {"a", "b", "c"}]
+        self.assertEqual([row["state"] for row in ours], ["verified", "gated_login", "homepage_only"])
+        self.assertEqual(ours[0]["key_url"], "https://a/keys")
 
     def test_a_rev_ten_key_link_carries_its_url_not_the_whole_evidence_object(self):
         rows = load_providers(SHIPPED)
@@ -90,9 +77,11 @@ class CatalogueTests(unittest.TestCase):
         data = {"verified_key_link": [{"id": "a", "display_name": "A"}],
                 "something_new": [{"id": "b", "display_name": "B"}]}
         with tempfile.TemporaryDirectory() as tmp:
-            with _alone(tmp):
-                rows = load_providers(write(tmp, data))
-        self.assertEqual([row["id"] for row in rows], ["a"])
+            rows = load_providers(write(tmp, data))
+        # "something_new" is not a state this build knows, so it adds no row; the shipped rows
+        # are still there, which is the other half of the same rule.
+        ours = [row["id"] for row in rows if row["id"] in {"a", "b"}]
+        self.assertEqual(ours, ["a"])
 
 
 if __name__ == "__main__":  # pragma: no cover

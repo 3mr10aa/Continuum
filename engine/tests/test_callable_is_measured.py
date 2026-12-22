@@ -44,6 +44,15 @@ class FakeRunLog:
     def read(self, limit=50):
         return self.rows[:limit]
 
+    def answered_providers(self):
+        """The same question the real log answers, asked of these rows.
+
+        `provider_rows()` reads this instead of the rows themselves, so a fake without it is a
+        fake of the old interface - which is how six tests here stopped exercising the rule.
+        """
+        return {row.get("provider") for row in self.rows
+                if row.get("event") == "model_call" and row.get("answered") is True}
+
 
 class FakeCollector:
     def record(self, *_a, **_k):
@@ -62,16 +71,14 @@ class CallableIsMeasuredTests(unittest.TestCase):
                       run_log=FakeRunLog(run_log_rows), permissions=None, panel=None,
                       model_caller=None, key_states=_Registry(), collector=FakeCollector())
 
-    def row(self, app, pid="p"):
-        """The row for this test's own provider, by id.
+    def row(self, app, provider_id="p"):
+        """This test's own provider, by id.
 
-        The app lays the person's file over the shipped catalogue, so the list holds every
-        provider the build ships as well as this one; index 0 is a shipped provider with no key.
+        `provider_rows()[0]` was the first row of the *shipped* catalogue: load_providers()
+        layers the person's file over the 446 shipped rows by design, so index 0 was never
+        this test's provider.
         """
-        for row in app.provider_rows():
-            if row.get("id") == pid:
-                return row
-        raise AssertionError(f"no row for {pid!r} in the provider list")
+        return next(row for row in app.provider_rows() if row["id"] == provider_id)
 
     def test_a_stored_key_alone_is_not_callable(self):
         app = self.build([provider()], stored=["p"])

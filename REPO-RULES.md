@@ -12,17 +12,17 @@ message, so nobody has to work from a summary of it.
 > "اوعى ثم اوعى" (never, ever) until it has been reviewed 10 to 15 times and
 > everything works.
 
-**2026-12-09, 08:14:38 EET**, WhatsApp, +201014716301:
+**2026-12-09, 08:14:38 EET**, WhatsApp, the owner's WhatsApp number:
 
 > "سيبه عادي و حدثه اول ب اول"
 > (leave it as it is, and update it first by first)
 
-**2026-12-09, 08:15:11 EET**, WhatsApp, +201014716301:
+**2026-12-09, 08:15:11 EET**, WhatsApp, the owner's WhatsApp number:
 
 > "الكلام د للريبو د بس"
 > (that applies to this repo only)
 
-**2026-12-09, 18:28:55 EET**, WhatsApp voice note, +201014716301:
+**2026-12-09, 18:28:55 EET**, WhatsApp voice note, the owner's WhatsApp number:
 
 > "لو ثلاث مستندات بيسربوا أسرار أو بيسربوا تجارب أو بيسربوا شغل شيلهم طبعا"
 > (if the three documents leak secrets, or experiments, or work, remove them of

@@ -95,7 +95,7 @@ class PanelTests(unittest.TestCase):
         # instruction, and `approve` records the skipped scope instead of asking for it. The
         # old expectation here (PermissionDenied until automation is on) predates that rule.
         self.assertEqual(self.panel.get(record["run_id"])["status"], "awaiting_approval")
-        approved = self.panel.approve(record["run_id"])
+        approved = self.panel.approve_by_person(record["run_id"], surface="test")
         self.assertEqual(approved["status"], "executed")
         self.assertTrue(approved["arena"]["executed"]["output"])
         self.assertTrue(any(r.get("event") == "run_approved" for r in self.log.read()))

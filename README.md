@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/images/logo-c.png" alt="Continuum" width="380">
+</p>
+
 # Continuum
 
 One MCP surface across Autodesk products, headless where each product's own
@@ -10,12 +14,36 @@ execution through Design Automation, session management, and one shape for data
 and reports.
 
 Status: the Design Automation client is built and measured against the live
-service, one accepted WorkItem, recorded in `run-record/`. Everything else is
-labelled DESIGNED, BUILT or MEASURED file by file in `MANIFEST.json`. Nothing
-here is claimed beyond what that record shows.
+service, one accepted WorkItem, recorded in `run-record/`. `MANIFEST.json` lists
+every file with its size and hash, and carries a state (DESIGNED, BUILT or
+MEASURED) wherever one has been assigned; a file with no state says `unclassified`
+rather than being guessed at. Nothing here is claimed beyond what that record shows.
 
-`HANDOVER.md` carries the full handover, including the access limits and the
-file-by-file state.
+## Screenshots
+
+![Our mesh against ifcopenshell](docs/images/mesh-vs-ifc-openings.jpg)
+
+Our mesh, no opening volumes drawn: 18464 triangles, 799.280 m3 against
+ifcopenshell's 799.283. Right: one wall alone (Wand-Ext-ERDG-2) with three real
+window voids, the white being the page behind.
+
+![FZK-Haus in four views](docs/images/fzk-haus-views.jpg)
+
+FZK-Haus in four views: isometric in metres and world coordinates, front
+elevation (x-z, Erdgeschoss only), ground floor plan (Erdgeschoss, looking
+down), upper floor plan (Dachgeschoss, looking down).
+
+![Core's 3D tab](docs/images/core-3d-levels.jpg)
+
+Core's 3D tab: a three-storey model in wireframe, one storey per blue level slab.
+
+![Core's 2D tab](docs/images/core-2d-plan.jpg)
+
+Core's 2D tab: a floor plan with walls, door swings, a stair and columns.
+
+![A solid view](docs/images/core-solid-interior.jpg)
+
+A solid view: grey walls and window openings, seen from above with the roof open.
 
 ## Repository layout
 
@@ -23,15 +51,15 @@ file-by-file state.
 |---|---|
 | `README.md` | This page: the project, the access limits, the live run, what is proven and what is not |
 | `README-ar.md` | The same handover as a one-pager in Egyptian Arabic |
-| `HANDOVER.md` | The full handover this page summarises: the brief's asks, the traps, the build order |
 | `client/` | The Design Automation client: the script, its payload generator, its offline tests, its record schema, how to run it |
 | `resolution/` | The Arabic/English to command layer and its refusal rules. The vocabulary it reads is supplied separately and is not in this repository |
 | `tests/` | Test artefacts: the client's 9 offline cases, the resolution suite's summary, the credential scan |
 | `run-record/` | The one live run: marker log, saved drawing, job record, submitted payload, the service's report, and a dry run |
-| `mass-report/` | The mass-report route: the .NET command, the AppBundle manifest, the activity, and the argument for why the console route cannot do it. DESIGNED, not built |
+| `bridge/mass-report/` | The mass-report route: the .NET command, the AppBundle manifest, the activity, and the argument for why the console route cannot do it. DESIGNED, not built |
 | `reference/` | Source documents: the headless route matrix, the capability check script, the other account's brief, and the alignment note |
 | `engine/` | The application's engine: the MCP server and its `/v1` HTTP API, the provider registry, the key store, the knowledge hub reader, the arena, and the tests that hold the shell contract. `python -m continuum_mcp --api-only`. |
 | `shell/` | The application's shell: the five-tab desktop client, one Rust file, `cargo build --release`, pointed at the engine's session file. |
+| `docs/images/` | The repository's mark and five product screenshots |
 | `MANIFEST.json` | Every file with its size, its sha256 and its state |
 
 ## The project, in the user's terms
@@ -132,10 +160,10 @@ A claim that is none of these is not a claim, and this package labels every file
 | This guide | `README.md` | written |
 | **1. The runnable client** for the AutoCAD cloud route | `client/adsk_da_client.py` | **BUILT** and **MEASURED**: one accepted WorkItem against `developer.api.autodesk.com`, artefact in `run-record/` |
 | Its payload generator (`.scr` + LISP, `*error*`, markers, no MASSPROP) | `client/console_payload.py` | BUILT, generated, submitted, and its markers came back |
-| Its offline tests | `client/tests_offline.py` | BUILT, 9 of 9 pass (`tests/client-tests.json`) |
+| Its offline tests | `client/tests_offline.py` | BUILT, 11 of 11 pass (`tests/client-tests.json`) |
 | How to run it | `client/RUN.md` | written |
 | **2. The job record** and its state machine | `client/job-record.schema.json` + the client | **BUILT**, tested offline, and **MEASURED**: written 6 s before the POST on the live run |
-| **3. The mass report**, as code and as an argument | `mass-report/` | **DESIGNED**. Not compiled, not run |
+| **3. The mass report**, as code and as an argument | `bridge/mass-report/` | **DESIGNED**. Not compiled, not run |
 | **4. The resolution layer** | `resolution/resolve.py` + a separately supplied vocabulary | **BUILT**; 17 of 17 acceptance cases pass on a vocabulary the tests build themselves (`tests/resolution-summary.md`) |
 | The artefacts from the runs that did happen | `run-record/` | MEASURED, on this machine and from the service |
 | File list with hashes | `MANIFEST.json` | generated |
@@ -224,7 +252,7 @@ instead of resubmitted. On the live run the tag came back in the marker log as
 
 ### 3. The mass report
 
-Two halves, in `mass-report/mass_report.md`:
+Two halves, in `bridge/mass-report/mass_report.md`:
 
 - **Why the console route cannot do it**, structurally: MASSPROP is prompt-driven,
   a `.scr` cannot answer prompts (every space is an Enter feeding whatever prompt
@@ -275,13 +303,13 @@ in this repository. The 2026-12-07 run against that supplied vocabulary passed 1
   artefact sizes and hashes above, and the service's own report, all in
   `run-record/`. One accepted run out of five attempts.
 - The client's verdict rule, its state machine, its payload generation and its
-  redaction of stored reports: 9 of 9 offline cases, artefact at
+  redaction of stored reports, and that the record says unknown before the POST leaves: 11 of 11 offline cases, artefact at
   `tests/client-tests.json`.
-- The resolution layer: 13 of 13 cases, artefact at
+- The resolution layer: 17 of 17 cases, artefact at
   `tests/resolution-summary.md` here, the full artefact in the full form.
   Evidence about the rules, no evidence about any installed product.
 - The API shapes the client calls: each one names the page it came from in the code
-  and in `mass-report/mass_report.md` (OAuth token, OSS signed upload/download,
+  and in `bridge/mass-report/mass_report.md` (OAuth token, OSS signed upload/download,
   Activity `commandLine`/`parameters`/`appbundles`, WorkItem POST/GET, the nine
   statuses, `Solid3d.MassProperties`).
 
@@ -295,7 +323,7 @@ in this repository. The 2026-12-07 run against that supplied vocabulary passed 1
   this app's engine list at all.
 - That `.NET` commands load in the core console through `/al`. The mass-report
   route rests on it and it is unmeasured.
-- That the AppBundle manifest in `mass-report/` is correct. It is the least
+- That the AppBundle manifest in `bridge/mass-report/` is correct. It is the least
   evidenced file here.
 - Anything at all about Windows, licensing, or an installed product. Including
   Autodesk's own MCP servers: they are documented above, not tried.

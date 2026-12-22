@@ -1,0 +1,133 @@
+{
+  "job_id": "job-58ebed132f2c46cb",
+  "client_version": "adsk_da_client 0.2.0",
+  "created_at": "2026-12-14T22:50:53+00:00",
+  "state": "TERMINAL",
+  "state_history": [
+    {
+      "state": "PREPARED",
+      "at": "2026-12-14T22:50:53+00:00",
+      "reason": "record written before any network call"
+    },
+    {
+      "state": "SUBMISSION_UNKNOWN",
+      "at": "2026-12-14T22:50:53+00:00",
+      "reason": "POST about to be sent: the outcome is unknown until the service answers"
+    },
+    {
+      "state": "SUBMITTED",
+      "at": "2026-12-14T22:50:53+00:00",
+      "reason": "service returned a WorkItem id"
+    },
+    {
+      "state": "POLLING",
+      "at": "2026-12-14T22:50:53+00:00",
+      "reason": "first poll: success"
+    },
+    {
+      "state": "TERMINAL",
+      "at": "2026-12-14T22:50:53+00:00",
+      "reason": "service status success"
+    }
+  ],
+  "resubmit_permitted": false,
+  "engine": "Autodesk.AutoCAD+26_0",
+  "activity_id": "adsk_mcp_console_job+prod",
+  "appbundle": "",
+  "input": {
+    "path": "/tmp/dacore/tests/10-markers-stop-halfway/input.dwg",
+    "bytes": 13,
+    "sha256": "092b6c5fe457a50538f12defa6a27bbe9b2a686550495cb71787f7fae241e669",
+    "local_name": "input.dwg"
+  },
+  "arguments": null,
+  "outputs": {
+    "dwg_local_name": "out.dwg",
+    "marker_local_name": "aa_markers.log"
+  },
+  "workitem": {
+    "id": "wi-10-markers-stop-halfway",
+    "submitted_at": "2026-12-14T22:50:53+00:00",
+    "last_poll_at": "2026-12-14T22:50:53+00:00",
+    "polls": 1,
+    "service_status": "success",
+    "report_url": "fake://report",
+    "report_fetched_at": "2026-12-14T22:50:53+00:00",
+    "report_path": "/tmp/dacore/tests/10-markers-stop-halfway/workitem-report.txt",
+    "activity_ref": "adsk_mcp_console_job+prod",
+    "report_http_status": 200,
+    "report_fetches": 1
+  },
+  "artefacts": [
+    {
+      "kind": "marker_log",
+      "path": "/tmp/dacore/tests/10-markers-stop-halfway/aa_markers.log",
+      "bytes": 13,
+      "sha256": "c09c72f98003abb9bf1f2ab203d0cdb61a508f1d5a8bd30435d1b7e098325d6c"
+    },
+    {
+      "kind": "output_dwg",
+      "path": "/tmp/dacore/tests/10-markers-stop-halfway/out.dwg",
+      "bytes": 31,
+      "sha256": "ffa41c46592391e0656d363ffca1aa853ca2d5f241200691815f7183c62e3b39"
+    }
+  ],
+  "verdict": {
+    "service_state": "success",
+    "operation_verdict": "failed",
+    "evidence": [
+      {
+        "kind": "marker_log",
+        "path": "/tmp/dacore/tests/10-markers-stop-halfway/aa_markers.log",
+        "bytes": 13,
+        "sha256": "c09c72f98003abb9bf1f2ab203d0cdb61a508f1d5a8bd30435d1b7e098325d6c",
+        "content": "START:script"
+      },
+      {
+        "kind": "output_dwg",
+        "path": "/tmp/dacore/tests/10-markers-stop-halfway/out.dwg",
+        "bytes": 31,
+        "sha256": "ffa41c46592391e0656d363ffca1aa853ca2d5f241200691815f7183c62e3b39"
+      },
+      {
+        "kind": "rule",
+        "rule": "START+OK+END and a non-empty DWG",
+        "result": false,
+        "detail": {
+          "start": true,
+          "ok": false,
+          "end": false,
+          "dwg": true
+        }
+      },
+      {
+        "kind": "defect",
+        "code": "service_success_operation_failed",
+        "detail": "the service reported success; the artefacts say the step failed"
+      }
+    ],
+    "defect": {
+      "kind": "defect",
+      "code": "service_success_operation_failed",
+      "detail": "the service reported success; the artefacts say the step failed"
+    }
+  },
+  "notes": [
+    {
+      "at": "2026-12-14T22:50:53+00:00",
+      "text": "activity alias prod created on adsk_mcp_console_job"
+    },
+    {
+      "at": "2026-12-14T22:50:53+00:00",
+      "text": "submission attempted"
+    },
+    {
+      "at": "2026-12-14T22:50:53+00:00",
+      "text": "downloaded out.dwg (31 bytes)"
+    },
+    {
+      "at": "2026-12-14T22:50:53+00:00",
+      "text": "downloaded aa_markers.log (13 bytes)"
+    }
+  ]
+}

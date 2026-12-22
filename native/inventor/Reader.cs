@@ -4,6 +4,11 @@
 //
 //     Scene Read(string path)
 //
+// Status: NOT VERIFIED - compiled against the product's own assemblies and never
+// run inside the product. Nothing in this repository may describe it as a reader
+// that works; the proof that would lift this tag is a run inside the product,
+// with the artefact kept.
+//
 // State of this file: COMPILED against Autodesk.Inventor.Interop 2026 (assembly
 // from NuGet package TylerWarner.Inventor.Api.Interop 2026.4.1, a third-party
 // repackaging of the Autodesk interop assembly; the assembly itself is

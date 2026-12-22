@@ -151,69 +151,39 @@ class AutomationDownstreamTests(unittest.TestCase):
 
         self.panel = Panel(FakeCaller(), self.log, self.root / "runs", self.gate)
 
-    def awaiting_run(self, run_id="run-1", arena=True):
-        """A run waiting for approval.
-
-        `arena=False` is a plain run, and the difference matters: an arena result is approved
-        without the automation setting (orchestration/panel.py), a plain run is not. The tests
-        below were written before that carve-out existed and asserted the refusal for a record
-        that carried an arena verdict, which is the one case where there is no refusal.
-        """
+    def awaiting_run(self, run_id="run-1"):
         record = {"run_id": run_id, "created_at": "2026-12-11T09:00:00+0200", "purpose": "p",
                   "input_hash": "h", "messages": [], "models": ["a"],
                   "results": [{"model": "a", "output": "answer"}],
-                  "status": "awaiting_approval"}
-        if arena:
-            record["arena"] = {"best": "a", "executed": None}
+                  "status": "awaiting_approval", "arena": {"best": "a", "executed": None}}
         (self.panel.dir / f"{run_id}.json").write_text(json.dumps(record), encoding="utf-8")
         return run_id
 
-    def test_the_setting_still_guards_what_is_not_an_arena_result(self):
-        # `approve` executes an arena result and nothing else, so the guard it applies to a
-        # plain run is the gate's own, asserted here directly. The refusal is the same one the
-        # arena path skips.
+    # The rule changed by decision on 18 December, after the arena carve-out was found: the
+    # button that runs a winner is the person's own act, so it is the approval - not a field in
+    # the run record, and not the automation setting. These tests hold the new rule.
+
+    def test_the_approve_path_refuses_until_the_person_approves(self):
+        run_id = self.awaiting_run()
         with self.assertRaises(PermissionDenied):
-            self.panel.permission.require("automation.execute")
-        self.gate.set_automation(automatic=True, surface="settings")
-        self.panel.permission.require("automation.execute")
-
-    def test_an_arena_result_is_approved_without_the_setting_and_says_so(self):
-        # The carve-out itself, asserted rather than assumed: the arena runs by default, so the
-        # button that runs its winner does too - and the run log records that the setting was
-        # skipped, so a reader can tell this from a run that passed the check.
-        run_id = self.awaiting_run(arena=True)
-        record = self.panel.approve(run_id)
-        self.assertEqual(record["status"], "executed")
-        rows = [r for r in self.log.read(limit=100) if r.get("event") == "permission_skipped"]
-        self.assertTrue(rows, "the arena carve-out was used without a row saying so")
-        self.assertEqual(rows[0].get("scope"), "automation.execute")
-        self.assertEqual(rows[0].get("run_id"), run_id)
-
-    def test_approving_a_run_with_no_verdict_is_refused_in_words(self):
-        # A crash where a refusal belongs: `record["arena"]` raised KeyError for a run that
-        # carries no verdict. Approving executes an arena result, so the answer is a refusal
-        # that says what is missing, in the same shape as the others and in the same log.
-        self.gate.set_automation(automatic=True, surface="settings")
-        run_id = self.awaiting_run(arena=False)
-        with self.assertRaises(PermissionDenied) as raised:
             self.panel.approve(run_id)
-        self.assertIn("no arena verdict", str(raised.exception))
         self.assertEqual(self.panel.get(run_id)["status"], "awaiting_approval",
-                         "a run with no verdict was marked executed")
-        rows = [r for r in self.log.read(limit=100) if r.get("event") == "permission_denied"]
-        self.assertTrue(rows, "the refusal was not written to the run log")
-        self.assertEqual(rows[0].get("run_id"), run_id)
-        self.assertIn("no arena verdict", rows[0].get("why", ""))
+                         "a run executed with no approval")
+        record = self.panel.approve_by_person(run_id, surface="http")
+        self.assertEqual(record["status"], "executed")
 
     def test_a_chat_setting_covers_that_chat_and_not_the_project(self):
+        # The setting's own rule, at the gate that enforces it: a chat record is narrower than
+        # the project record, and the narrower one is the one that answers.
         self.gate.set_automation(automatic=True, chat_id="chat-1", surface="settings")
+        self.gate.require("automation.execute", chat_id="chat-1")
         with self.assertRaises(PermissionDenied):
-            self.panel.permission.require("automation.execute")
-        self.panel.permission.require("automation.execute", chat_id="chat-1")
+            self.gate.require("automation.execute")
 
     def test_the_refusal_is_in_the_log(self):
+        run_id = self.awaiting_run()
         with self.assertRaises(PermissionDenied):
-            self.panel.permission.require("automation.execute")
+            self.panel.approve(run_id)
         rows = [r for r in self.log.read(limit=100) if r.get("event") == "permission_denied"]
         self.assertTrue(rows, "a refusal was not written to the run log")
         self.assertEqual(rows[0].get("scope"), "automation.execute")

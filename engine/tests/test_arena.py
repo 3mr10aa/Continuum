@@ -142,7 +142,9 @@ class ArenaTests(unittest.TestCase):
         record = self.arena.run(SPECS, [{"role": "user", "content": "draw"}], "wall")
         self.assertEqual(self.panel.get(record["run_id"])["status"], "awaiting_approval")
         self.assertIsNone(self.panel.get(record["run_id"])["arena"]["executed"])
-        done = self.panel.approve(record["run_id"])
+        # The approval is the person's act, recorded once against the run (18 December): the
+        # run record's own `arena` field is not authority any more.
+        done = self.panel.approve_by_person(record["run_id"], surface="test")
         self.assertEqual(done["status"], "executed")
         self.assertEqual(done["arena"]["executed"]["model"], record["arena"]["judge"]["winner"])
         events = [r.get("event") for r in self.log.read()]
@@ -324,7 +326,7 @@ class JudgeContractTests(unittest.TestCase):
         self.assertIn(record["arena"]["strongest"], {s.name for s in SPECS})
         self.gate.set_automation(automatic=True, surface="settings")
         with self.assertRaises(RuntimeError) as caught:
-            panel.approve(record["run_id"])
+            panel.approve_by_person(record["run_id"], surface="test")
         self.assertIn("no verdict to approve", str(caught.exception))
         completed = [r for r in self.log.read() if r.get("event") == "arena_complete"]
         self.assertEqual(completed[-1]["verdict"], "judge_failed")

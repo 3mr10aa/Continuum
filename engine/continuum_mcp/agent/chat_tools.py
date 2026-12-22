@@ -449,9 +449,11 @@ def registry_with_platform(base: ToolRegistry | None = None) -> ToolRegistry:
 
     registry = base or ToolRegistry()
     have = set(registry.names())
-    built = server_module.create_mcp_server()
-    manager = getattr(built, "_tool_manager", None)
-    tools = manager.list_tools() if manager is not None else []
+    # The list, not a server: `offered_tools()` reads the registry that is built once
+    # (`server.tool_registry()`). Calling `create_mcp_server()` here built a second full FastMCP -
+    # a second runtime dict, a second registration of the drawing, Autodesk and Unified tools -
+    # to answer a question that only needed the names.
+    tools = server_module.offered_tools()
     for tool in tools:
         name = str(getattr(tool, "name", "") or "")
         if not name or name in have or name in NOT_OFFERED_TO_CLIENTS:

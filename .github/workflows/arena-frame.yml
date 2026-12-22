@@ -1,0 +1,144 @@
+# Photographs both interfaces on a small work area, and claims only what each one has.
+#
+# This workflow is deliberately separate from build-windows and from licence-gate: a release
+# must not be able to fail because a screenshot step did, so the frame steps live in their
+# own workflow with no dependants and their own dispatch button.
+#
+# What the two artifacts are:
+#   arena-frame-fixture-slint  the arena page drawn from shell-slint/fixtures/arena-fixture.json,
+#       a file the shell lane recorded
+#       through the engine against a local stub provider: the layout, the strings it renders,
+#       and the card structure of a five-card run, on a 1366x768 work area, with a saved
+#       window size larger than the screen opening inside it. It does not show that any model
+#       answered, or that the engine ran in this job: with the fixture set the page makes no
+#       engine call, and the answers in the picture are stub answers.
+#   window-size-only-iced  the iced interface as it is today. It has no fixture hook and its
+#       window-size fix has not landed, so this frame asserts nothing about either. It is
+#       here because a frame of the old behaviour is evidence, and asserting the new rule on
+#       an interface that has not got it would be the defect this work exists to avoid.
+name: arena-frame
+
+on:
+  workflow_dispatch:
+    inputs:
+      fixture:
+        description: "Path in the repository to the recorded run the arena draws"
+        type: string
+        default: "shell-slint/fixtures/arena-fixture.json"
+      saved_size:
+        # The size written into the prefs before either app starts, as WxH. The default is
+        # larger than the 1366x768 work area on purpose: it exercises the branch where a
+        # saved window is bigger than the screen it opens on. Dispatch with 100x100 for the
+        # other branch, a saved size too small to hold the layout.
+        description: "Saved window size written into the prefs before launch, as WxH"
+        type: string
+        default: "2400x1600"
+
+permissions:
+  contents: read
+
+jobs:
+  frame:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Rust toolchain (MSVC host target)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            shell
+            shell-slint
+
+      - name: Build the first interface (release, MSVC)
+        working-directory: shell
+        run: cargo build --release --locked
+
+      - name: Build the second interface (release, MSVC)
+        working-directory: shell-slint
+        run: cargo build --release --locked
+
+      - name: A small work area, and the saved size both apps will read
+        # 1366x768 is the machine whose work area is smaller than the window the layout was
+        # drawn for. If the mode does not take, this fails here: a frame at another size
+        # would be a picture labelled with a number it was not taken at.
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.Windows.Forms
+          try { Set-DisplayResolution -Width 1366 -Height 768 -Force -ErrorAction Stop }
+          catch { throw "the display would not go to 1366x768: $($_.Exception.Message)" }
+          Start-Sleep -Seconds 4
+          $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $work = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+          Write-Host "screen: $($bounds.Width)x$($bounds.Height), work area: $($work.Width)x$($work.Height) at $($work.Left),$($work.Top)"
+          if ($bounds.Width -ne 1366 -or $bounds.Height -ne 768) {
+            throw "the screen is $($bounds.Width)x$($bounds.Height), not 1366x768; this frame is only evidence about a small work area if it is taken on one"
+          }
+          $size = '${{ inputs.saved_size }}' -split 'x'
+          $prefs = Join-Path $env:RUNNER_TEMP 'prefs.json'
+          @{ width = [int]$size[0]; height = [int]$size[1]; x = 0; y = 0 } |
+            ConvertTo-Json -Compress | Set-Content -Path $prefs -Encoding utf8
+          Write-Host "saved size in the prefs: $($size[0])x$($size[1]) ($prefs)"
+          "PROTO_PREFS=$prefs" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          python -m pip install --quiet pillow
+          if ($LASTEXITCODE -ne 0) { throw "pillow did not install" }
+          New-Item -ItemType Directory -Force -Path out/slint,out/iced | Out-Null
+
+      - name: The arena, from a recorded run, on the Slint interface
+        # PROTO_ARENA_FIXTURE is set inside this one step, so no other step in the job can
+        # read it. The step fails before it takes a picture: a frame that cannot say how many
+        # cards it should have cannot show one missing, and a missing card photographs as a
+        # page with room in it.
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $fixture = '${{ inputs.fixture }}'
+          if (-not (Test-Path $fixture)) {
+            throw "no fixture at $fixture - the arena frame needs a recorded run; inventing one would put strings in the picture that the engine never produced"
+          }
+          $known = Join-Path $env:RUNNER_TEMP 'arena-fixture.json'
+          Copy-Item $fixture $known -Force
+          Write-Host "fixture: $known ($((Get-Item $known).Length) bytes)"
+          $env:PROTO_ARENA_FIXTURE = $known
+          $exe = Get-ChildItem 'shell-slint/target/release/*.exe' | Select-Object -First 1
+          if (-not $exe) { throw "no shell-slint exe was built" }
+          python .github/scripts/arena_frame_shot.py $exe.FullName $known --out out/slint --saved-size '${{ inputs.saved_size }}'
+          if ($LASTEXITCODE -ne 0) { throw "the arena frame was not produced (exit $LASTEXITCODE)" }
+          Get-ChildItem out/slint -Filter '*.png' | ForEach-Object { Write-Host "shot: $($_.Name) $($_.Length) bytes" }
+          if (-not (Test-Path 'out/slint/arena-window.png')) { throw "no window frame was written" }
+
+      - name: The same work area and saved size, on the iced interface
+        # No assertions on the window-size rule here: this interface has not got the port.
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Get-ChildItem 'shell/target/release/*.exe' | Select-Object -First 1
+          if (-not $exe) { throw "no shell exe was built" }
+          python .github/scripts/arena_frame_shot.py $exe.FullName --window-only --out out/iced --saved-size '${{ inputs.saved_size }}'
+          if ($LASTEXITCODE -ne 0) { throw "the iced frame was not produced (exit $LASTEXITCODE)" }
+          Get-ChildItem out/iced -Filter '*.png' | ForEach-Object { Write-Host "shot: $($_.Name) $($_.Length) bytes" }
+          if (-not (Test-Path 'out/iced/window-size-window.png')) { throw "no window frame was written" }
+
+      - name: Upload the Slint frame
+        uses: actions/upload-artifact@v4
+        with:
+          name: arena-frame-fixture-slint
+          path: out/slint/*
+          if-no-files-found: error
+
+      - name: Upload the iced frame
+        uses: actions/upload-artifact@v4
+        with:
+          name: window-size-only-iced
+          path: out/iced/*
+          if-no-files-found: error

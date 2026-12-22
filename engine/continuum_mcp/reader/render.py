@@ -1,0 +1,287 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The plan the reader understood, drawn as SVG, with the numbers printed on the frame.
+
+The point of this drawing is comparison: put it beside the reference and the difference is
+visible, so a reading can be checked by eye before it is trusted. It draws only what the
+model holds - walls at their measured thickness, openings at their measured width, columns
+at their block size - so a wrong reading cannot hide behind a pretty picture.
+
+The drawing keeps the model's own orientation (y up): the geometry is drawn inside one
+group with the y axis flipped, so a plan is not mirrored against the drawing it came from.
+"""
+from __future__ import annotations
+
+import html
+import math
+
+PAPER = "#ffffff"
+INK = "#1b1b1b"
+WALL_FILL = "#f2c9c4"
+WALL_LINE = "#8c1d1d"
+CONCRETE_FILL = "#d9d9d9"
+CONCRETE_LINE = "#3a3a3a"
+MASONRY_FILL = "#d6e4c8"
+MASONRY_LINE = "#2f5d2f"
+OUTLINE_LINE = "#b8860b"
+OUTLINE_FILL = "#fdf1d6"
+COLUMN_FILL = "#5b3b8c"
+DOOR = "#1f4e9c"
+WINDOW = "#0b7285"
+STAIR = "#a03d8c"
+CURVED = "#c9761f"
+GRID = "#e8c9a0"
+PLATE_FILL = "#e8dcc0"
+PLATE_LINE = "#8a6d1f"
+#: The drawing underneath the model: every layer, thin, so coverage is visible.
+_LINEWORK = {"wall": "#c8c8c8", "column": "#c8c8c8", "door": "#9fb8d8", "window": "#9fb8d8",
+             "glass": "#7fa8cf", "aluminium": "#8f7fbf", "stair": "#d0a8c8", "fill": "#eef2f6",
+             "axis": "#efe0c8", "dimension": "#e6e6e6", "text": "#dddddd", "frame": "#eeeeee",
+             "reference": "#f0f0f0", "other": "#cfcfcf"}
+LABEL = "#333333"
+
+
+
+def aci_to_rgb(index: int) -> str:
+    """The drawing's own colour, from its AutoCAD colour index.
+
+    A layer's colour is what the sheet looks like: the facade blue, the masonry green, the
+    atrium orange. Drawing every layer grey loses the one thing that makes a drawing readable
+    at a glance, so the index is converted rather than replaced.
+    """
+    index = abs(int(index or 7))
+    fixed = {1: (255, 0, 0), 2: (255, 255, 0), 3: (0, 255, 0), 4: (0, 255, 255), 5: (0, 0, 255),
+             6: (255, 0, 255), 7: (40, 40, 40), 8: (128, 128, 128), 9: (192, 192, 192)}
+    if index in fixed:
+        return "#%02x%02x%02x" % fixed[index]
+    if 10 <= index <= 249:
+        hue = ((index - 10) // 10) % 24          # 24 hues, 15 degrees apart
+        shade = (index - 10) % 10                # 10 shades per hue
+        brightness = (shade // 2 + 1) / 5.0      # 5 brightness steps
+        saturation = 1.0 if shade % 2 == 0 else 0.5
+        import colorsys
+        red, green, blue = colorsys.hsv_to_rgb(hue / 24.0, saturation, brightness)
+        return "#%02x%02x%02x" % (int(red * 255), int(green * 255), int(blue * 255))
+    if index >= 250:
+        level = {250: 51, 251: 91, 252: 132, 253: 173, 254: 214, 255: 255}.get(index, 128)
+        return "#%02x%02x%02x" % (level, level, level)
+    return "#282828"
+
+def _fill_for(layer: str) -> tuple[str, str]:
+    name = (layer or "").lower()
+    if "concrete" in name:
+        return CONCRETE_FILL, CONCRETE_LINE
+    if "masonry" in name:
+        return MASONRY_FILL, MASONRY_LINE
+    return WALL_FILL, WALL_LINE
+
+
+def _wall_polygon(wall):
+    (x1, y1), (x2, y2) = wall["start"], wall["end"]
+    half = wall["thickness"] / 2.0
+    dx, dy = x2 - x1, y2 - y1
+    length = math.hypot(dx, dy) or 1.0
+    nx, ny = -dy / length * half, dx / length * half
+    return [(x1 + nx, y1 + ny), (x2 + nx, y2 + ny), (x2 - nx, y2 - ny), (x1 - nx, y1 - ny)]
+
+
+def plan_svg(model: dict, drawing, width_px: int = 1800, title: str = "", frame: bool = True) -> str:
+    """The plan as an SVG string: geometry in mm, one frame, the counts on the frame."""
+    walls = model.get("walls") or []
+    counts = model.get("counts") or {}
+    boxes = []
+    for wall in walls:
+        boxes += _wall_polygon(wall)
+    for column in model.get("columns") or []:
+        cx, cy = column["center"]
+        half = max(column.get("width") or 250.0, column.get("depth") or 250.0) / 2.0
+        boxes += [(cx - half, cy - half), (cx + half, cy + half)]
+    for stair in model.get("stairs") or []:
+        x0s, y0s, x1s, y1s = stair["bbox"]
+        boxes += [(x0s, y0s), (x1s, y1s)]
+    if not boxes:
+        extent = drawing.extent() or (0.0, 0.0, 1000.0, 1000.0)
+        boxes = [(extent[0], extent[1]), (extent[2], extent[3])]
+    xs = [p[0] for p in boxes]; ys = [p[1] for p in boxes]
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    margin = max(x1 - x0, y1 - y0) * 0.03 + 400.0
+    x0 -= margin; x1 += margin; y0 -= margin; y1 += margin
+    span = max(x1 - x0, y1 - y0)
+    header = span * 0.075 if frame else 0.0
+    footer = span * 0.115 if frame else 0.0
+    total_h = (y1 - y0) + header + footer
+    height_px = int(width_px * total_h / (x1 - x0))
+    font = span * 0.012
+    # screen y runs the other way, so the frame is laid out in screen coordinates
+    top = -(y1 + header)
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width_px}" height="{height_px}" '
+           f'viewBox="{x0:.1f} {top:.1f} {x1 - x0:.1f} {total_h:.1f}">',
+           f'<rect x="{x0:.1f}" y="{top:.1f}" width="{x1 - x0:.1f}" height="{total_h:.1f}" fill="{PAPER}"/>',
+           '<g transform="scale(1,-1)">']
+
+    # the sheet: every primitive the reader read, in its own layer's colour and weight
+    layer_state = getattr(drawing, "layers", {}) or {}
+    for prim in getattr(drawing, "prims", ()):
+        state = layer_state.get(prim["layer"], {})
+        colour = aci_to_rgb(state.get("color", 7))
+        weight = state.get("lineweight", -3)
+        width = span * 0.0004
+        if isinstance(weight, int) and weight > 0:
+            width = max(width, weight / 100.0 * 0.9)      # DXF lineweight is 1/100 mm
+        pts = prim.get("pts") or []
+        if prim["type"] in ("line", "poly") and len(pts) >= 2:
+            points = " ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
+            if prim.get("fill"):
+                # a hatch is tone, not linework: a heavy fill turns a floor pattern into a block
+                out.append(f'<polygon points="{points}" fill="{colour}" fill-opacity="0.07" '
+                           f'stroke="none"/>')
+            else:
+                tag = "polygon" if prim.get("closed") else "polyline"
+                out.append(f'<{tag} points="{points}" fill="none" stroke="{colour}" '
+                           f'stroke-width="{width:.1f}"/>')
+        elif prim["type"] == "circle" and prim.get("center"):
+            cx, cy = prim["center"]
+            out.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{prim.get("r") or 0:.1f}" fill="none" '
+                       f'stroke="{colour}" stroke-width="{width:.1f}"/>')
+        elif prim["type"] == "text":
+            text = (prim.get("text") or "").strip()
+            if not text:
+                continue
+            height = prim.get("height") or 0.0
+            if height <= 0:
+                continue
+            x, y = pts[0] if pts else (0.0, 0.0)
+            rotation = prim.get("rotation") or 0.0
+            spin = f' transform="rotate({-rotation:.1f} {x:.1f} {y:.1f})"' if rotation else ""
+            out.append(f'<text x="{x:.1f}" y="{y:.1f}" font-family="DejaVu Sans, sans-serif" '
+                       f'font-size="{height:.1f}" fill="{colour}"{spin}>{html.escape(text)}</text>')
+
+    for line in model.get("grid") or []:
+        if line["o"] == "H":
+            out.append(f'<line x1="{line["a"]:.1f}" y1="{line["off"]:.1f}" x2="{line["b"]:.1f}" '
+                       f'y2="{line["off"]:.1f}" stroke="{GRID}" stroke-width="{span * 0.0008:.1f}"/>')
+        else:
+            out.append(f'<line x1="{line["off"]:.1f}" y1="{line["a"]:.1f}" x2="{line["off"]:.1f}" '
+                       f'y2="{line["b"]:.1f}" stroke="{GRID}" stroke-width="{span * 0.0008:.1f}"/>')
+
+    for ring in model.get("curved_walls") or []:
+        cx, cy = ring["center"]
+        out.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{ring["radius"]:.1f}" fill="none" '
+                   f'stroke="{CURVED}" stroke-width="{span * 0.0018:.1f}"/>')
+
+    for wall in walls:
+        polygon = _wall_polygon(wall)
+        fill, line = _fill_for(wall["layer"])
+        if wall.get("form") == "closed_outline":
+            fill, line = OUTLINE_FILL, OUTLINE_LINE
+        path = " ".join(f"{x:.1f},{y:.1f}" for x, y in polygon)
+        out.append(f'<polygon points="{path}" fill="{fill}" fill-opacity="0.45" stroke="{line}" '
+                   f'stroke-width="{span * 0.0005:.1f}"/>')
+
+    for plate in model.get("plates") or []:
+        (x1p, y1p), (x2p, y2p) = plate["start"], plate["end"]
+        half = plate["thickness"] / 2.0
+        dx, dy = x2p - x1p, y2p - y1p
+        length = math.hypot(dx, dy) or 1.0
+        nx, ny = -dy / length * half, dx / length * half
+        quad = [(x1p + nx, y1p + ny), (x2p + nx, y2p + ny), (x2p - nx, y2p - ny), (x1p - nx, y1p - ny)]
+        path = " ".join(f"{x:.1f},{y:.1f}" for x, y in quad)
+        out.append(f'<polygon points="{path}" fill="{PLATE_FILL}" fill-opacity="0.85" stroke="{PLATE_LINE}" '
+                   f'stroke-width="{span * 0.0006:.1f}" stroke-dasharray="{span * 0.0025:.1f} {span * 0.0018:.1f}"/>')
+
+    for opening in model.get("openings") or []:
+        cx, cy = opening["center"]
+        width = opening.get("width") or 0.0
+        if width <= 0:
+            width = 900.0
+        host = next((w for w in walls if w["id"] == opening.get("host")), None)
+        colour = DOOR if opening["kind"] == "door" else WINDOW
+        if not host:
+            # kept, and drawn as what it is: a door or a window with no wall around it
+            half = width / 2.0
+            out.append(f'<line x1="{cx - half:.1f}" y1="{cy:.1f}" x2="{cx + half:.1f}" y2="{cy:.1f}" '
+                       f'stroke="{colour}" stroke-width="{span * 0.0018:.1f}" '
+                       f'stroke-dasharray="{span * 0.004:.1f} {span * 0.0025:.1f}"/>')
+            continue
+        (x1w, y1w), (x2w, y2w) = host["start"], host["end"]
+        length = math.hypot(x2w - x1w, y2w - y1w) or 1.0
+        ux, uy = (x2w - x1w) / length, (y2w - y1w) / length
+        nx, ny = -uy, ux
+        half = host["thickness"] / 2.0
+        a = (cx - ux * width / 2.0, cy - uy * width / 2.0)
+        b = (cx + ux * width / 2.0, cy + uy * width / 2.0)
+        quad = [(a[0] + nx * half, a[1] + ny * half), (b[0] + nx * half, b[1] + ny * half),
+                (b[0] - nx * half, b[1] - ny * half), (a[0] - nx * half, a[1] - ny * half)]
+        path = " ".join(f"{x:.1f},{y:.1f}" for x, y in quad)
+        out.append(f'<polygon points="{path}" fill="{PAPER}" stroke="none"/>')
+        for side in (1, -1):
+            out.append(f'<line x1="{a[0] + nx * half * side:.1f}" y1="{a[1] + ny * half * side:.1f}" '
+                       f'x2="{b[0] + nx * half * side:.1f}" y2="{b[1] + ny * half * side:.1f}" '
+                       f'stroke="{colour}" stroke-width="{span * 0.0016:.1f}"/>')
+        if opening["kind"] == "door":
+            out.append(f'<path d="M {a[0]:.1f} {a[1]:.1f} L {a[0] + nx * width:.1f} '
+                       f'{a[1] + ny * width:.1f} A {width:.1f} {width:.1f} 0 0 1 {b[0]:.1f} {b[1]:.1f}" '
+                       f'fill="none" stroke="{DOOR}" stroke-width="{span * 0.0008:.1f}"/>')
+
+    for column in model.get("columns") or []:
+        cx, cy = column["center"]
+        half = max(column.get("width") or 250.0, column.get("depth") or 250.0) / 2.0
+        out.append(f'<rect x="{cx - half:.1f}" y="{cy - half:.1f}" width="{2 * half:.1f}" '
+                   f'height="{2 * half:.1f}" fill="{COLUMN_FILL}" stroke="{INK}" '
+                   f'stroke-width="{span * 0.0004:.1f}"/>')
+
+    for stair in model.get("stairs") or []:
+        x0s, y0s, x1s, y1s = stair["bbox"]
+        out.append(f'<rect x="{x0s:.1f}" y="{y0s:.1f}" width="{x1s - x0s:.1f}" '
+                   f'height="{y1s - y0s:.1f}" fill="none" stroke="{STAIR}" '
+                   f'stroke-width="{span * 0.0012:.1f}"/>')
+        count = max(4, int(stair.get("treads") or 8))
+        for step in range(1, count):
+            t = step / count
+            y = y0s + (y1s - y0s) * t
+            out.append(f'<line x1="{x0s:.1f}" y1="{y:.1f}" x2="{x1s:.1f}" y2="{y:.1f}" '
+                       f'stroke="{STAIR}" stroke-width="{span * 0.0005:.1f}"/>')
+        out.append(f'<line x1="{(x0s + x1s) / 2:.1f}" y1="{y0s:.1f}" x2="{(x0s + x1s) / 2:.1f}" '
+                   f'y2="{y1s:.1f}" stroke="{STAIR}" stroke-width="{span * 0.0009:.1f}"/>')
+
+    out.append("</g>")
+
+    title_text = html.escape(title or f"{drawing.name} - {model.get('kind', 'plan')}")
+    line_one = (f"{counts.get('walls', 0)} walls · {counts.get('openings', 0)} openings "
+                f"({counts.get('doors', 0)} doors + {counts.get('windows', 0)} windows) · "
+                f"{counts.get('columns', 0)} columns · {counts.get('stairs', 0)} stairs · "
+                f"{counts.get('rooms', 0)} rooms · {counts.get('plates', 0)} plates · "
+                f"{counts.get('curved_walls', 0)} curved")
+    extent = (x0 + margin, y0 + margin, x1 - margin, y1 - margin)
+    line_two = (f"{drawing.name} · {model.get('kind', 'plan')} ({model.get('confidence', '')}) · "
+                f"{(extent[2] - extent[0]) / 1000.0:.2f} x {(extent[3] - extent[1]) / 1000.0:.2f} m · "
+                f"units {drawing.meta.get('units', 'mm')} · {len(drawing.layers)} layers · "
+                f"{len(drawing.prims)} primitives read")
+    if not frame:
+        out.append("</svg>")
+        return "\n".join(out)
+    out.append(f'<text x="{x0:.1f}" y="{top + header * 0.55:.1f}" font-family="DejaVu Sans, sans-serif" '
+               f'font-size="{font * 1.2:.1f}" fill="{INK}">{title_text}</text>')
+    out.append(f'<text x="{x0:.1f}" y="{-y0 + footer * 0.38:.1f}" font-family="DejaVu Sans, sans-serif" '
+               f'font-size="{font:.1f}" fill="{INK}">{html.escape(line_one)}</text>')
+    out.append(f'<text x="{x0:.1f}" y="{-y0 + footer * 0.66:.1f}" font-family="DejaVu Sans, sans-serif" '
+               f'font-size="{font * 0.82:.1f}" fill="{LABEL}">{html.escape(line_two)}</text>')
+    # the coverage ledger, on the frame: a reading that skipped something says so where the
+    # numbers are, not in a log nobody opens
+    ledger = model.get("ledger") or {}
+    if ledger:
+        types = ledger.get("types") or {}
+        expansion = ledger.get("expansion") or {}
+        read_total = sum(v.get("read", 0) for v in types.values())
+        unread_total = sum(v.get("unread", 0) for v in types.values())
+        kinds = " · ".join(f"{k} {v.get('read', 0)}/{v.get('read', 0) + v.get('unread', 0)}"
+                           for k, v in types.items())
+        state = ("complete: nothing unread" if ledger.get("complete")
+                 else "INCOMPLETE: " + "; ".join(ledger.get("unread") or [])[:160])
+        line_three = (f"ledger · {read_total}/{read_total + unread_total} read ({kinds}) · "
+                      f"blocks depth {expansion.get('max_depth', 0)} "
+                      f"({expansion.get('blocks_expanded', 0)} expanded) · {state}")
+        colour = LABEL if ledger.get("complete") else "#b00020"
+        out.append(f'<text x="{x0:.1f}" y="{-y0 + footer * 0.93:.1f}" font-family="DejaVu Sans, sans-serif" '
+                   f'font-size="{font * 0.72:.1f}" fill="{colour}">{html.escape(line_three)}</text>')
+    out.append("</svg>")
+    return "\n".join(out)

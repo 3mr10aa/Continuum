@@ -1,0 +1,115 @@
+# The holdout, on Windows, where the DWG converter actually is.
+#
+# The reader refuses a DWG on a machine without LibreDWG's dwg2dxf, and that refusal is
+# correct. It is also not an answer to the question the holdout asks - "does this build read
+# the drawings?" - so the holdout runs here, in the build's own shape: the release payload's
+# `dwg/` folder next to the reader, which is where the installed application keeps it.
+#
+# What the job needs from the caller:
+#   drawings_url   a zip of the holdout drawings (52 DWG + 7 RVT), or empty when the drawings
+#                  are already in the repository at `holdout/`
+#   drawings_path  where to run it from, when they are in the repository
+#
+# It prints one line per drawing: read, or refused with the reason. A refusal the reader
+# cannot name fails the job; a refusal caused by a missing converter is reported as that.
+name: holdout-drawings
+
+on:
+  workflow_dispatch:
+    inputs:
+      drawings_url:
+        description: "Zip of the holdout drawings (52 DWG + 7 RVT). Empty reads them from the repository."
+        type: string
+        default: ""
+      drawings_path:
+        description: "Folder of drawings inside the repository, used when drawings_url is empty"
+        type: string
+        default: "holdout"
+      release_tag:
+        description: "Release whose payload carries the converter"
+        type: string
+        default: "v0.6.1"
+
+permissions:
+  contents: read
+
+jobs:
+  holdout:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the engine's dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r engine/requirements-lock-win.txt
+          python -m pip install -e engine
+
+      - name: The converter, from the release payload
+        shell: pwsh
+        env:
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          # The payload is the only place a verified dwg2dxf.exe exists: it is pinned by hash
+          # in the build, and a copy from anywhere else is not the one that was tested.
+          $zip = Join-Path $env:RUNNER_TEMP "payload.zip"
+          $url = "https://github.com/${{ github.repository }}/releases/download/$env:TAG/Continuum-$($env:TAG.TrimStart('v'))-portable.zip"
+          Write-Host "downloading $url"
+          curl.exe -sSL -o $zip $url
+          if (-not (Test-Path $zip)) { throw "the payload did not download: $url" }
+          7z e $zip "Continuum/dwg/*" -o"$env:RUNNER_TEMP\dwg" -y | Out-Null
+          $exe = Join-Path $env:RUNNER_TEMP "dwg\dwg2dxf.exe"
+          if (-not (Test-Path $exe)) { throw "the payload carried no dwg/dwg2dxf.exe" }
+          Write-Host "converter: $exe"
+          & $exe --version 2>&1 | Select-Object -First 2
+          "DWG2DXF=$exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "$env:RUNNER_TEMP\dwg" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: The drawings
+        shell: pwsh
+        env:
+          DRAWINGS_URL: ${{ inputs.drawings_url }}
+          DRAWINGS_PATH: ${{ inputs.drawings_path }}
+        run: |
+          if ($env:DRAWINGS_URL) {
+            $zip = Join-Path $env:RUNNER_TEMP "drawings.zip"
+            curl.exe -sSL -o $zip $env:DRAWINGS_URL
+            Expand-Archive -Path $zip -DestinationPath (Join-Path $env:RUNNER_TEMP "drawings") -Force
+            "HOLDOUT_DIR=$env:RUNNER_TEMP\drawings" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          } else {
+            $folder = Join-Path $env:GITHUB_WORKSPACE $env:DRAWINGS_PATH
+            if (-not (Test-Path $folder)) {
+              throw "no drawings: there is no $folder in the repository, and drawings_url was empty. Name the zip, or commit the drawings."
+            }
+            "HOLDOUT_DIR=$folder" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
+
+      - name: Run the holdout
+        shell: pwsh
+        run: |
+          python -m pytest engine/continuum_mcp/reader/tests/test_holdout.py -q -s 2>&1 | Tee-Object -FilePath holdout.txt
+          exit $LASTEXITCODE
+
+      - name: The table, in the job summary
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path holdout.txt) {
+            "## Holdout" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            '```' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            Get-Content holdout.txt | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            '```' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
+
+      - name: Keep the table
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: holdout-table
+          path: holdout.txt
+          if-no-files-found: warn

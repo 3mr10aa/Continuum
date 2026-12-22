@@ -53,9 +53,9 @@ Revit is the one of the five with a route to running today, and it is the route 
 ## Sources
 
 - **S1** AutoCAD supported programming interfaces (AutoLISP, ObjectARX, Visual LISP, Managed .NET, ActiveX, VBA, JavaScript; Windows/Mac/web table): https://help.autodesk.com/cloudhelp/2027/ENU/AutoCAD-Customization/files/GUID-E6429154-36DF-4D84-8ABC-9FCA15B66158.htm
-- **S2** Engine list measured from his own APS app, 2026-12-07, in the repo README: https://github.com/3mr10aa/Universal-Autodesk/blob/main/README.md
+- **S2** Engine list measured from his own APS app, 2026-12-07, in the repo README: https://github.com/3mr10aa/Continuum/blob/main/README.md
 - **S3** AutoCAD Core Console (headless, full API set, `/product C3D`): https://help.autodesk.com/cloudhelp/2026/ENU/AutoCAD-Core-Console/files/AUTOCAD_CORE_CONSOLE.html
-- **S4** The measured live Design Automation run: https://github.com/3mr10aa/Universal-Autodesk/blob/main/run-record/NOTE.md
+- **S4** The measured live Design Automation run: https://github.com/3mr10aa/Continuum/blob/main/run-record/NOTE.md
 - **S5** Revit API development requirements (.NET 8.0, C#/VB.NET, `RevitAPI.dll`, `RevitAPIUI.dll`): https://help.autodesk.com/cloudhelp/2026/ENU/Revit-API/files/Revit_API_Developers_Guide/Introduction/Getting_Started/Welcome_to_the_Revit_Platform_API/Revit_API_Revit_API_Developers_Guide_Introduction_Getting_Started_Welcome_to_the_Revit_Platform_API_Development_Requirements_html.html
 - **S6** Civil 3D .NET project setup (`AeccDbMgd.dll`, `AecBaseMgd.dll`, C#/VB.NET, `AecBase.dbx`): https://help.autodesk.com/cloudhelp/2026/ENU/Civil3D-DevGuide/files/GUID-DE3A46DA-508E-43A0-8538-C77D978D06B2.htm
 - **S7** Navisworks API overview (.NET plug-in/automation/controls, legacy COM, NWCreate C/C++): https://aps.autodesk.com/developer/overview/navisworks-api

@@ -10,7 +10,7 @@ import uuid
 from importlib import resources
 from pathlib import Path
 
-from . import lessons, model as M
+from . import da as DA, lessons, model as M
 from .adapters import resolve_engine
 from .aps import APS
 
@@ -52,7 +52,8 @@ def extract_lisp() -> str:
     return resources.files(__package__).joinpath("resources/extract_entities.lsp").read_text(encoding="utf-8")
 
 
-def ensure_extract_activity(aps: APS, year: int | None) -> str:
+def ensure_extract_activity(aps: APS, year: int | None):
+    """The extract activity's qualified id, and the engine it resolved to."""
     eng = resolve_engine("autocad", year, aps.engines())
     spec = {"id": EXTRACT_ACTIVITY, "engine": eng,
             "commandLine": ['$(engine.path)\\accoreconsole.exe /i "$(args[inputFile].path)" '
@@ -61,10 +62,11 @@ def ensure_extract_activity(aps: APS, year: int | None) -> str:
                            "entities": {"verb": "put", "localName": "entities.json"}},
             "settings": {"script": {"value": extract_lisp() + "\n"}},
             "description": "Dump model-space geometry to JSON"}
-    return aps.upsert_activity(spec)["qualifiedId"]
+    return aps.upsert_activity(spec)["qualifiedId"], eng
 
 
-def ensure_revit_activity(aps: APS, year: int | None) -> str:
+def ensure_revit_activity(aps: APS, year: int | None):
+    """The Revit activity's qualified id, and the engine it resolved to."""
     eng = resolve_engine("revit", year, aps.engines())
     nick = aps.nickname()
     spec = {"id": REVIT_ACTIVITY, "engine": eng,
@@ -76,7 +78,7 @@ def ensure_revit_activity(aps: APS, year: int | None) -> str:
                            "readback": {"verb": "put", "localName": "readback.json"},
                            "report": {"verb": "put", "localName": "report.json"}},
             "description": "canonical-bim/1 -> Revit"}
-    return aps.upsert_activity(spec)["qualifiedId"]
+    return aps.upsert_activity(spec)["qualifiedId"], eng
 
 
 def _put_arg(aps, bucket, key):
@@ -89,12 +91,14 @@ def dwg_extract(aps: APS, dwg_path: str, year: int | None = None, run: Run | Non
     key_in = f"{run.id}/input.dwg"
     aps.upload(bucket, key_in, Path(dwg_path).read_bytes())
     run.step("sense", "uploaded", key=key_in)
-    act = ensure_extract_activity(aps, year)
-    wi = aps.submit_workitem(act, {
+    act, eng = ensure_extract_activity(aps, year)
+    wid, job = DA.submit(aps, run, act, {
         "inputFile": {"url": aps.signed_url(bucket, key_in, "read")},
-        "entities": _put_arg(aps, bucket, f"{run.id}/entities.json")})
-    st = aps.wait_workitem(wi["id"])
-    run.step("sense", "workitem", id=wi["id"], status=st["status"])
+        "entities": _put_arg(aps, bucket, f"{run.id}/entities.json")},
+        engine=eng, input_path=dwg_path)
+    st = aps.wait_workitem(wid)
+    DA.finish(job, st["status"])
+    run.step("sense", "workitem", id=wid, status=st["status"])
     if st["status"] != "success":
         lessons.record("autocad:extract", f"workitem {st['status']}: {st.get('reportTail', '')[-1500:]}",
                        product="autocad")
@@ -124,10 +128,11 @@ def model_to_revit(aps: APS, model: dict, year: int | None = None, template_path
     if template_path:
         aps.upload(bucket, k("template.rvt"), Path(template_path).read_bytes())
         args["template"] = {"url": aps.signed_url(bucket, k("template.rvt"), "read")}
-    act = ensure_revit_activity(aps, year)
-    wi = aps.submit_workitem(act, args)
-    st = aps.wait_workitem(wi["id"])
-    run.step("act", "revit_workitem", id=wi["id"], status=st["status"])
+    act, eng = ensure_revit_activity(aps, year)
+    wid, job = DA.submit(aps, run, act, args, engine=eng)
+    st = aps.wait_workitem(wid)
+    DA.finish(job, st["status"])
+    run.step("act", "revit_workitem", id=wid, status=st["status"])
     if st["status"] != "success":
         lessons.record("revit:create", f"workitem {st['status']}: {st.get('reportTail', '')[-1500:]}",
                        product="revit")

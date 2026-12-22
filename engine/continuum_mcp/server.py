@@ -70,17 +70,59 @@ def _program_category(name: str) -> str:
 
 
 _REGISTRY = None
+_REGISTRY_KEY = None
+
+
+def _count(value) -> int:
+    """How many items a confirmation question is about: a list, a tuple, a dict, or nothing."""
+    return len(value) if isinstance(value, (list, tuple, dict)) else 0
+
+
+def offered_tools() -> list:
+    """The tools a client is actually offered, read from the registry built once.
+
+    The decorators inside `create_mcp_server()` are the one definition of a tool. A caller that
+    only needs the list - the chat catalogue, the UTCP manual - reads it here instead of calling
+    `create_mcp_server()` again: a second build is a second FastMCP, a second runtime dict and a
+    second registration of the drawing, Autodesk and Unified tools, which is not a list.
+    """
+    registry = tool_registry()
+    manager = getattr(registry, "_tool_manager", None)
+    if manager is None:
+        return []
+    return manager.list_tools()
+
+
+def _registry_key() -> tuple:
+    """What the build reads out of the settings and bakes into the tools.
+
+    The drawing, Autodesk and Unified registrations take absolute paths at build time. A registry
+    built under one data directory is not the registry for another, and a process that keeps the
+    first one answers from paths that are no longer this machine's - which is how one test's
+    Autodesk home became the next test's.
+    """
+    try:
+        workspace = str(settings.workspace_paths()[0])
+    except (AttributeError, IndexError, OSError):
+        workspace = ""
+    return (str(getattr(settings, "data_dir", "")), workspace,
+            str(getattr(settings, "revit_base_dir", "") or ""),
+            str(getattr(settings, "revit_exe", "") or ""))
 
 
 def tool_registry():
-    """The one tool registry: the MCP server's own, built once.
+    """The one tool registry: the MCP server's own, built once per configuration.
 
     Built lazily when nothing has built it yet, because `--api-only` never starts the MCP
-    server, and the UTCP manual must still describe the tools that exist.
+    server, and the UTCP manual must still describe the tools that exist. Rebuilt when the paths
+    the build bakes in have changed, so a long-lived process follows its settings instead of
+    serving the first ones it saw.
     """
-    global _REGISTRY
-    if _REGISTRY is None:
+    global _REGISTRY, _REGISTRY_KEY
+    key = _registry_key()
+    if _REGISTRY is None or _REGISTRY_KEY != key:
         _REGISTRY = create_mcp_server()
+        _REGISTRY_KEY = key
     return _REGISTRY
 
 
@@ -145,13 +187,10 @@ def create_mcp_server():
 
     from .instructions import build_instructions
     from .progress_bridge import record_and_continue, sync_progress_from
-    try:
-        mcp=FastMCP("CONTINUUM Unified MCP Server",lifespan=lifespan,
-                    instructions=build_instructions(_TOOL_NAMES))
-    except TypeError:
-        # An older FastMCP (or a test double) without an instructions parameter. The server
-        # still runs; the instructions are simply not delivered on connect.
-        mcp=FastMCP("CONTINUUM Unified MCP Server",lifespan=lifespan)
+    # No instructions here. They are set once, at the end of this function, from the tools a
+    # client is actually offered: building them here from the manual list and again there was
+    # two answers to one question, and the first one could name a tool the second removed.
+    mcp=FastMCP("CONTINUUM Unified MCP Server",lifespan=lifespan)
 
     def workspace()->Workspace:
         if "workspace" not in runtime:
@@ -222,7 +261,7 @@ def create_mcp_server():
             "provider_key_save",
             {"provider": provider},
             [{"id": "provider", "kind": "confirm",
-              "question": "Save a key for {v}? It will not be shown again.".replace("{v}", str(provider))}],
+              "question": f"Save a key for {provider}? It will not be shown again."}],
             ticket=ticket, answers=answers, gate=permissions())
         if blocked is not None:
             return blocked
@@ -340,7 +379,7 @@ def create_mcp_server():
             "model_call",
             {"model": model},
             [{"id": "model", "kind": "confirm",
-              "question": "Call {v}?".replace("{v}", str(model))}],
+              "question": f"Call {model}?"}],
             ticket=ticket, answers=answers, gate=permissions())
         if blocked is not None:
             return blocked
@@ -374,7 +413,7 @@ def create_mcp_server():
             "panel_run",
             {"models": models},
             [{"id": "models", "kind": "confirm",
-              "question": "Run {v} models on this prompt?".replace("{v}", str(len(models) if isinstance(models, (list, tuple, dict)) else 0))}],
+              "question": f"Run {_count(models)} models on this prompt?"}],
             ticket=ticket, answers=answers, gate=permissions())
         if blocked is not None:
             return blocked
@@ -387,7 +426,7 @@ def create_mcp_server():
             "panel_discuss",
             {"models": models},
             [{"id": "models", "kind": "confirm",
-              "question": "Run a debate across {v} models?".replace("{v}", str(len(models) if isinstance(models, (list, tuple, dict)) else 0))}],
+              "question": f"Run a debate across {_count(models)} models?"}],
             ticket=ticket, answers=answers, gate=permissions())
         if blocked is not None:
             return blocked
@@ -405,7 +444,7 @@ def create_mcp_server():
             "arena_run",
             {"models": models},
             [{"id": "models", "kind": "confirm",
-              "question": "Run a blinded arena across {v} models?".replace("{v}", str(len(models) if isinstance(models, (list, tuple, dict)) else 0))}],
+              "question": f"Run a blinded arena across {_count(models)} models?"}],
             ticket=ticket, answers=answers, gate=permissions())
         if blocked is not None:
             return blocked
@@ -419,8 +458,8 @@ def create_mcp_server():
 
     @mcp.tool()
     def run_approve(run_id:str, ticket:str="", answers:dict[str,Any]|None=None)->dict[str,Any]:
-        """Input: run id awaiting approval; output: the executed record; limit: refuses without the automation.execute grant and logs the refusal."""
-        return panel().approve(run_id)
+        """Input: run id awaiting approval; output: the executed record; limit: refuses unless the run is awaiting approval, records the approval once against the run's digest, and requires the automation.execute setting for anything that is not an arena result."""
+        return panel().approve_by_person(run_id, surface="mcp")
 
     @mcp.tool()
     def run_get(run_id:str)->dict[str,Any]:
@@ -434,7 +473,7 @@ def create_mcp_server():
             "models_refresh",
             {"provider": provider},
             [{"id": "provider", "kind": "confirm",
-              "question": "Refresh the model catalogue for {v} from the provider?".replace("{v}", str(provider))}],
+              "question": f"Refresh the model catalogue for {provider} from the provider?"}],
             ticket=ticket, answers=answers, gate=permissions())
         if blocked is not None:
             return blocked
@@ -456,7 +495,7 @@ def create_mcp_server():
             "chain_run",
             {"models": models},
             [{"id": "models", "kind": "confirm",
-              "question": "Run the chain across {v} models, rotating on failure?".replace("{v}", str(len(models) if isinstance(models, (list, tuple, dict)) else 0))}],
+              "question": f"Run the chain across {_count(models)} models, rotating on failure?"}],
             ticket=ticket, answers=answers, gate=permissions())
         if blocked is not None:
             return blocked
@@ -623,7 +662,7 @@ def create_mcp_server():
             "agent_run",
             {"task": task},
             [{"id": "task", "kind": "confirm",
-              "question": "Let the agent work toward {v}?".replace("{v}", str(task)[:120])}],
+              "question": f"Let the agent work toward {str(task)[:120]}?"}],
             ticket=ticket, answers=answers, gate=permissions())
         if blocked is not None:
             return blocked
@@ -673,7 +712,7 @@ def create_mcp_server():
             "agent_execute_plan",
             {"calls": calls},
             [{"id": "calls", "kind": "confirm",
-              "question": "Execute this plan of {n} steps?".replace("{v}", str(len(calls) if isinstance(calls, (list, tuple, dict)) else 0))}],
+              "question": f"Execute this plan of {_count(calls)} steps?"}],
             ticket=ticket, answers=answers, gate=permissions())
         if blocked is not None:
             return blocked
@@ -834,12 +873,25 @@ def create_mcp_server():
     try:
         offered=[tool.name for tool in mcp._tool_manager.list_tools()]
         mcp._mcp_server.instructions=build_instructions(offered)
-    except Exception:
-        pass  # an older FastMCP: keep the instructions built at construction
+    except Exception as exc:  # noqa: BLE001 - reported below, never swallowed
+        # The client is about to connect and be told what it may call. If the registry cannot be
+        # listed, or the attribute cannot be set, that is a fact the run log carries: the last
+        # fallback is the manual list, and a reader of the log can see which one it got.
+        try:
+            mcp._mcp_server.instructions = build_instructions(_TOOL_NAMES)
+        except Exception:
+            pass
+        try:
+            run_log().append({"event": "instructions_rebuild_failed",
+                              "error": f"{type(exc).__name__}: {exc}",
+                              "fell_back_to": "the manual _TOOL_NAMES list"})
+        except Exception:
+            pass
     # The registry is kept, not rebuilt: the UTCP manual is published from this same object,
     # so the two surfaces cannot disagree about which tools exist.
-    global _REGISTRY
+    global _REGISTRY, _REGISTRY_KEY
     _REGISTRY = mcp
+    _REGISTRY_KEY = _registry_key()
     return mcp
 
 

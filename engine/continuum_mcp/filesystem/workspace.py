@@ -6,9 +6,15 @@ from ..exceptions import PolicyDenied, ApprovalRequired
 class Workspace:
     def __init__(self, roots: list[Path], *, allow_writes: bool=False, require_overwrite_approval: bool=True, audit_path: Path|None=None):
         self.roots=[p.expanduser().resolve() for p in roots]
-        for p in self.roots: p.mkdir(parents=True,exist_ok=True)
         self.allow_writes=allow_writes; self.require_overwrite_approval=require_overwrite_approval
         self.audit_path=audit_path
+        # A read-only workspace creates nothing. Constructing it is what a read path does, and a
+        # directory appearing on a machine where nobody has written anything is a write with no
+        # author. The roots and the audit directory are made here only when this workspace may
+        # write, and the one place that writes still makes its own parent.
+        if self.allow_writes:
+            for p in self.roots: p.mkdir(parents=True,exist_ok=True)
+            if self.audit_path is not None: self.audit_path.parent.mkdir(parents=True,exist_ok=True)
     def resolve(self, relative_path: str) -> Path:
         raw=Path(relative_path)
         if raw.is_absolute() or ".." in raw.parts: raise PolicyDenied("Path must be relative and cannot traverse parent directories.")
@@ -21,8 +27,9 @@ class Workspace:
         if not candidates: raise PolicyDenied("Path is outside the configured workspace roots.")
         return candidates[0]
     def _audit(self,action:str,path:Path,result:str):
-        if self.audit_path:
-            self.audit_path.parent.mkdir(parents=True,exist_ok=True)
+        # Nothing is recorded for a workspace that cannot write: a read changes nothing, so there
+        # is nothing to audit, and a read-only workspace must not open a file for writing.
+        if self.allow_writes and self.audit_path:
             with self.audit_path.open("a",encoding="utf-8") as f: f.write(f"{action}\t{path}\t{result}\n")
     def list_files(self, relative_path: str=".", limit:int=200)->list[str]:
         p=self.resolve(relative_path)

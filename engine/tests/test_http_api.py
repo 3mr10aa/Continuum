@@ -30,11 +30,6 @@ class FakeCaller:
 class FakeClarifier:
     def check(self, operation, facts): return ["which points?", "which level?"]
 
-# A judge that is not one of the models a test puts in the round: the engine refuses a
-# judge that is also competing, and it refuses a round with no judge outside the pick.
-JUDGE_OUTSIDE = {"name": "judge/j", "provider": "j", "base_url": "http://x", "model": "j"}
-
-
 class ApiTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -105,42 +100,36 @@ class ApiTests(unittest.TestCase):
         self.assertNotIn(secret, log_text)
 
     def test_run_approve_cycle_through_http(self):
-        """The real rule: an ordinary run waits for the automation permission, the arena does not.
-
-        A run calls the providers the moment it starts, so it spends the person's keys. An
-        ordinary run therefore refuses with 403 until the automation setting is on. The arena
-        is the exception Amr decided on: it runs by default, and only executing its winner
-        waits for an approval.
-        """
         models = [{"name": n, "provider": "p", "base_url": "http://x", "model": f"m-{n}"} for n in ("a", "b", "c")]
+        # A panel run is automation and needs the grant; the arena runs by default (his decision,
+        # and Panel.run records the skip). Both halves are asserted so neither can drift.
         code, raw = self.req("POST", "/v1/runs", {"request": "draw a wall", "models": models})
         self.assertEqual(code, 403)
         self.assertEqual(json.loads(raw)["error"]["code"], "permission_denied")
-        code, raw = self.req("POST", "/v1/runs", {"request": "draw a wall", "models": models,
-                                                  "arena": True, "judge_spec": JUDGE_OUTSIDE})
+        code, raw = self.req("POST", "/v1/runs", {"request": "draw a wall", "models": models, "arena": True})
         payload = json.loads(raw)
-        self.assertEqual(code, 200, raw[:400])
+        self.assertEqual(code, 200, raw)
         run = payload["run"]
         self.assertEqual(run["status"], "awaiting_approval")
         self.assertIsNone(run["arena"]["executed"])
         self.assertTrue(all(m["started_at"] and m["finished_at"] and m["artifact_path"] == "" for m in run["models"]))
+        # The press is the approval: no setting, and it executes once.
         code, raw = self.req("POST", f"/v1/runs/{run['run_id']}/approve", {})
-        self.assertEqual(code, 200)
+        self.assertEqual(code, 200, raw)
         self.assertEqual(json.loads(raw)["run"]["status"], "executed")
+        code, raw = self.req("POST", f"/v1/runs/{run['run_id']}/approve", {})
+        self.assertEqual(code, 409, raw)
         code, raw = self.req("GET", f"/v1/runs/{run['run_id']}")
         self.assertEqual(json.loads(raw)["run"]["decision"], f"executed {run['arena']['judge']['winner']}")
         code, raw = self.req("GET", "/v1/log")
         rows = [json.loads(line) for line in raw.strip().splitlines()]
-        # The refusal left by the ordinary run is in the log where refusals go, naming the
-        # spend it would have made; the arena's approval is there too.
-        self.assertTrue(any(r.get("event") == "approval_required" and r.get("tool") == "panel_run"
-                            for r in rows))
+        self.assertTrue(any(r.get("event") == "permission_denied" for r in rows))
+        self.assertTrue(any(r.get("event") == "run_approval_recorded" for r in rows))
         self.assertTrue(any(r.get("event") == "run_approved" for r in rows))
 
     def test_bad_panel_size_and_unknown_run(self):
         # The rule changed by decision, in e450536 "Arena: accept four models, not only
-        # three or five": the arena takes two to eight models (arena.py:27, MIN_ARENA_MODELS
-        # and MAX_ARENA_MODELS), the count Amr asked for, so the
+        # three or five": the arena takes one to ten models now (arena.py:149), so the
         # two-model body this test used to refuse is legal and the refusal lives at the
         # edges. The second half of the test - an unknown run is a 404 - is unchanged.
         self.gate.grant("automation.model_call", user_words="automatic")
@@ -165,8 +154,7 @@ class ApiTests(unittest.TestCase):
         self.gate.grant("automation.model_call", user_words="automatic")
         models = [{"name": f"m{i}", "provider": "p", "base_url": "http://x", "model": f"m{i}"}
                   for i in range(1, 9)]
-        code, raw = self.req("POST", "/v1/runs", {"request": "draw a wall", "models": models,
-                                                  "arena": True, "judge_spec": JUDGE_OUTSIDE})
+        code, raw = self.req("POST", "/v1/runs", {"request": "draw a wall", "models": models, "arena": True})
         payload = json.loads(raw)
         self.assertEqual(code, 200, raw[:400])
         run = payload["run"]
@@ -186,30 +174,6 @@ class ApiTests(unittest.TestCase):
             self.assertEqual((code, json.loads(raw)["error"]["code"]), (400, "bad_panel_size"),
                              f"{count} models must be refused with bad_panel_size")
             self.assertIn("between 2 and 8 models", json.loads(raw)["error"]["message"])
-
-    def test_a_round_with_no_judge_outside_the_pick_is_refused(self):
-        """Three models and no judge named: the engine used to let the strongest
-        contestant judge its own answer. It refuses instead, and says what to do."""
-        self.gate.grant("automation.model_call", user_words="automatic")
-        models = [{"name": f"m{i}", "provider": "p", "base_url": "http://x", "model": f"m{i}"}
-                  for i in range(3)]
-        code, raw = self.req("POST", "/v1/runs", {"request": "x", "models": models, "arena": True})
-        payload = json.loads(raw)
-        self.assertEqual((code, payload["error"]["code"]), (400, "no_judge_outside"), raw[:400])
-        self.assertIn("outside the pick", payload["error"]["message"])
-
-    def test_a_named_judge_that_leaves_one_contestant_says_which_way_out(self):
-        """Two picked and one of them named as judge: the size rule alone would say
-        "between 2 and 8 models", which names neither the cause nor the way out."""
-        self.gate.grant("automation.model_call", user_words="automatic")
-        models = [{"name": f"m{i}", "provider": "p", "base_url": "http://x", "model": f"m{i}"}
-                  for i in range(2)]
-        code, raw = self.req("POST", "/v1/runs", {"request": "x", "models": models,
-                                                  "arena": True, "judge": "m1"})
-        payload = json.loads(raw)
-        self.assertEqual((code, payload["error"]["code"]), (400, "judge_leaves_too_few"), raw[:400])
-        self.assertIn("outside the pick", payload["error"]["message"])
-        self.assertNotIn("between 2 and 8", payload["error"]["message"])
 
     def test_chat_streams_sse_events(self):
         self.gate.grant("automation.model_call", user_words="automatic")

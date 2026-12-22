@@ -19,10 +19,11 @@ def test_the_shapes_the_filter_knows():
         "0123456789abcdef0123456789abcdef",
         "token: something-long-enough",
     ]:
-        # The value, not the mapping: `in` on a dict tests its keys, so this line passed
-        # judgement on whether "message" was spelled "[REDACTED]" - it never looked at the
-        # secret at all, and failed on the first shape for the wrong reason.
-        assert "[REDACTED]" in redact_obj({"message": f"failed with {secret}"})["message"], secret
+        # The value, not the dict: `"[REDACTED]" in {...}` tests the keys, which is why this
+        # read as a failure while the filter was doing its job.
+        redacted = redact_obj({"message": f"failed with {secret}"})["message"]
+        assert "[REDACTED]" in redacted, secret
+        assert secret not in redacted, secret
 
 
 def test_a_plain_answer_is_left_alone():
