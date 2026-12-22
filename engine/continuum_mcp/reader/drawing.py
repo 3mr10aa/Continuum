@@ -321,6 +321,73 @@ def _roles_for(names) -> dict:
     return {name: {"role": layer_role(name)} for name in names}
 
 
+def _scaled_prims(prims, factor):
+    """Every model-space coordinate multiplied by one factor, and paper space left alone.
+
+    Paper space is already in paper units: multiplying it by the model's unit a second time
+    put a 1,643 mm title block at 1,643,863 mm. The two spaces are converted separately.
+    """
+    out = []
+    for prim in prims:
+        if prim.get("space") == "paper":
+            out.append(prim)
+            continue
+        prim = dict(prim)
+        prim["pts"] = [(p[0] * factor, p[1] * factor) for p in prim.get("pts") or []]
+        if prim.get("center"):
+            prim["center"] = (prim["center"][0] * factor, prim["center"][1] * factor)
+        for key in ("r", "width", "depth", "height"):
+            if isinstance(prim.get(key), (int, float)):
+                prim[key] = prim[key] * factor
+        for key in ("insertion_pt", "align_pt", "dim_line"):
+            if prim.get(key):
+                prim[key] = [prim[key][0] * factor, prim[key][1] * factor]
+        out.append(prim)
+    return out
+
+
+def _implied_unit_mm(prims, layers, declared):
+    """The unit the walls themselves measure, against the unit the header declares.
+
+    A wall's thickness is the one length a plan states in every file: 80 to 610 mm whatever the
+    sheet. Reading the unit off it is circular - the wall decides the unit, the unit decides
+    the wall - so the answer is never presented as a measurement: it is reported with the
+    table it came from, and every number computed with it says it was derived from the walls.
+    """
+    from .plan import UNITS_MM, _is_cut, _segments, _walls
+
+    wall_layers = {name for name, state in layers.items() if (state or {}).get("role") == "wall"}
+    if not wall_layers:
+        return None, {}
+    cut = {name for name in wall_layers if _is_cut(name)} or wall_layers
+
+    class _Shim:
+        pass
+
+    shim = _Shim()
+    shim.prims = prims
+    segs = _segments(shim, cut)
+    if len(segs) < 8:
+        return None, {"reason": "too_little_wall_linework", "segments": len(segs)}
+    table, qualifying = {}, []
+    for unit in UNITS_MM:
+        factor = unit / declared if declared else 1.0
+        scaled = [dict(seg, a=seg["a"] * factor, b=seg["b"] * factor, off=seg["off"] * factor)
+                  for seg in segs]
+        found, _plates, _bodies = _walls(scaled)
+        thickness = sorted(w["thickness"] for w in found if w.get("thickness"))
+        median = thickness[len(thickness) // 2] if thickness else None
+        qualifies = bool(len(found) >= 4 and median and 80.0 <= median <= 610.0)
+        table[f"{unit:g}"] = {"walls": len(found),
+                              "thickness_median_mm": round(median, 1) if median else None,
+                              "qualifies": qualifies}
+        if qualifies:
+            qualifying.append(unit)
+    if len(qualifying) == 1:
+        return qualifying[0], table
+    return None, table
+
+
 def _from_dxf(path: Path) -> Drawing:
     from ..programs.unified import dxf_reader as dxf
 
@@ -339,6 +406,26 @@ def _from_dxf(path: Path) -> Drawing:
     layers = _roles_for({p["layer"] for p in prims} | set(table))
     for name, state in table.items():
         layers.setdefault(name, {"role": layer_role(name)}).update(state)
+    # One units path: the unit is decided here, applied here, and reported here. The plan used
+    # to decide it too, and only the plan's copy reached recognition while every drawn
+    # coordinate kept the header's: FLOOR was read as metres and drawn at 1 mm per unit, so its
+    # 36 m plan sat on a sheet that read 0.25 m across.
+    declared = float(read.get("scale_mm") or 1.0)
+    implied, evidence = _implied_unit_mm(prims, layers, declared)
+    units = {"declared_mm": declared, "applied_mm": declared, "source": "file_header",
+             "derived_from_walls": False, "unresolved": False, "evidence": evidence}
+    if implied and abs(implied - declared) > 1e-9:
+        if read.get("units_assumed"):
+            # The file declares no unit at all ($INSUNITS = 0): the walls decide, and the
+            # factor is applied to every model-space coordinate so that what was computed is
+            # what is drawn.
+            factor = implied / declared
+            prims = _scaled_prims(prims, factor)
+            units.update(applied_mm=implied, source="geometry", derived_from_walls=True)
+        else:
+            # The header states one unit and the walls measure another. Neither wins: the file
+            # is marked unresolved and no length on it is presented as measured.
+            units.update(source="conflict", unresolved=True)
     off = [n for n, s in layers.items() if s.get("off")]
     notes = []
     if off:
@@ -354,8 +441,17 @@ def _from_dxf(path: Path) -> Drawing:
             f"the sheet is drawn in paper units: paper space was converted at {paper_scale:g} mm "
             f"per unit, not at the model's {read['scale_mm']:g}, because a sheet is not drawn in "
             "the model's unit")
+    if units["derived_from_walls"]:
+        notes.append(f"the file declares no drawing unit; the walls measure it: "
+                     f"{units['applied_mm']:g} mm per unit, applied to every coordinate")
+    if units["unresolved"]:
+        notes.append(f"the header declares {units['declared_mm']:g} mm per unit and the walls "
+                     f"measure another unit ({implied or 'none'}); the file's unit is unresolved "
+                     "and its lengths are not measurements")
     meta = {"suffix": path.suffix.lower(), "insunits": read["insunits"],
-            "units": "mm", "scale_mm": read["scale_mm"],
+            "units": "mm", "scale_mm": units["applied_mm"],
+            # Which unit was applied and where it came from: header, walls, or a conflict.
+            "units_detail": units,
             "paper_scale_mm": paper_scale,
             "plot_paper_units": read.get("plot_paper_units"),
             "sha256": read["sha256"],

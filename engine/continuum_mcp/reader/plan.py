@@ -1708,24 +1708,34 @@ def _plot_scale(drawing) -> dict:
     do not agree the drawing is not rescaled - a wrong factor multiplies every number on the
     sheet - and the disagreement is written out with every number that took part in it.
     """
+    # The unit is decided once, in the drawing, and applied there. This function reads that
+    # decision; it does not take a second one. When the two disagreed the plan's factor was
+    # used for recognition and the drawing's for everything drawn, and a 36 m plan came out on
+    # a sheet 0.25 m wide.
+    units_detail = drawing.meta.get("units_detail") or {}
+    units_bit = {"units_source": units_detail.get("source") or "file_header",
+                 "units_derived_from_walls": bool(units_detail.get("derived_from_walls")),
+                 "units_unresolved": bool(units_detail.get("unresolved")),
+                 "units_applied_mm": units_detail.get("applied_mm"),
+                 "units_declared_mm": units_detail.get("declared_mm")}
     roles = {name: state.get("role") for name, state in drawing.layers.items()}
     wall_layers = {name for name, role in roles.items() if role == "wall"}
     door_layers = {name for name, role in roles.items() if role == "door"}
     window_layers = {name for name, role in roles.items() if role == "window"}
     if not wall_layers:
         return {"factor": 1.0, "source": "no_layer_is_named_for_walls", "signals": {},
-                "units_source": "file_header", "assumed_unit": None}
+                "assumed_unit": None, **units_bit}
     building = _BuildingOnly(drawing)
     cut = {name for name in wall_layers if _is_cut(name)} or wall_layers
     segs = _segments(building, cut)
     if len(segs) < 8:
         return {"factor": 1.0, "source": "too_little_wall_linework", "signals": {},
-                "units_source": "file_header", "assumed_unit": None}
+                "assumed_unit": None, **units_bit}
     walls, _plates, _bodies = _walls(segs)
     if walls:
         thickness = sorted(w["thickness"] for w in walls if w.get("thickness"))
         return {"factor": 1.0, "source": "walls_already_paired_at_file_scale",
-                "units_source": "file_header", "assumed_unit": None,
+                "assumed_unit": None, **units_bit,
                 "signals": {"thickness_median": (round(thickness[len(thickness) // 2], 1)
                                                  if thickness else None),
                             "walls": len(walls)}}
@@ -1789,6 +1799,11 @@ def _plot_scale(drawing) -> dict:
     base = {"signals": signals, "thickness_band": thickness_ok, "door_band": door_ok,
             "window_band": window_ok, "storey_band": storey_ok,
             "signals_available": sorted(available), **units}
+    if units_bit["units_unresolved"]:
+        # A file whose header and walls disagree about the unit is not rescaled and not
+        # measured: a wrong factor multiplies every number on the sheet.
+        return dict(base, factor=1.0, plot_scale_value=1.0, ambiguous=True,
+                    source="units_unresolved", **units_bit)
     if len(available) >= 3 and len(agreed) == 1:
         adopted = float(agreed[0])
         declared = float(drawing.meta.get("scale_mm") or 1.0)
@@ -1803,9 +1818,9 @@ def _plot_scale(drawing) -> dict:
                     source="three_signals_agree", ambiguous=False)
     if not available:
         return dict(base, factor=1.0, plot_scale_value=1.0, ambiguous=True,
-                    source="no_signal_lands")
+                    source="no_signal_lands", **units_bit)
     return dict(base, factor=1.0, plot_scale_value=1.0, ambiguous=True,
-                source="signals_do_not_agree")
+                source="signals_do_not_agree", **units_bit)
 
 
 UNITS_MM = (1.0, 10.0, 25.4, 304.8, 1000.0)

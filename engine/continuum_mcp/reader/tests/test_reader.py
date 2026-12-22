@@ -33,6 +33,57 @@ def test_the_numbers_come_from_one_reading():
                                   + counts.get("openings_unclassified", 0))
 
 
+def test_the_unit_that_is_computed_is_the_unit_that_is_applied():
+    """FLOOR declares no unit and is drawn in metres.
+
+    The plan measured the unit off the walls and used its own factor for recognition while
+    every drawn coordinate kept the header's: the walls came out 36 m wide and the sheet said
+    0.25 m. One path now: the drawing decides, applies, and reports the same number.
+    """
+    floor = Path("/downloads/FLOOR-835be3c5.dxf")
+    if not floor.exists():
+        pytest.skip("the FLOOR drawing is not on this machine")
+    drawing = open_drawing(str(floor))
+    units = drawing.meta["units_detail"]
+    assert drawing.meta["scale_mm"] == units["applied_mm"] == 1000.0
+    assert units["source"] == "geometry" and units["derived_from_walls"] is True
+    assert units["unresolved"] is False
+    # The plan does not take a second decision: its factor is 1 because the unit is applied.
+    model = build_model(str(floor))
+    assert model["plot_scale"]["factor"] == 1.0
+    assert model["plot_scale"]["units_derived_from_walls"] is True
+    assert model["units_detail"]["derived_from_walls"] is True
+    # The walls and the sheet are in one space now: 36 m of walls inside a 255 m extent.
+    extent = drawing.extent()
+    assert (extent[2] - extent[0]) > 200_000.0
+
+
+def test_a_header_and_the_walls_that_disagree_leave_the_unit_unresolved(tmp_path):
+    """A file that says metres and is drawn in millimetres is not a file with a unit.
+
+    Neither signal wins: the header's scale is kept, nothing is rescaled on a guess, and the
+    file comes out `units_unresolved` with every length marked as not a measurement.
+    """
+    conflict = tmp_path / "conflict.dxf"
+    lines = ["0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n6\n0\nENDSEC\n",
+             "0\nSECTION\n2\nTABLES\n0\nENDSEC\n",
+             "0\nSECTION\n2\nENTITIES\n"]
+    for index in range(6):
+        y = index * 3000
+        lines.append(f"0\nLINE\n8\nA-WALL\n10\n0\n20\n{y}\n11\n5000\n21\n{y}\n")
+        lines.append(f"0\nLINE\n8\nA-WALL\n10\n0\n20\n{y + 200}\n11\n5000\n21\n{y + 200}\n")
+    lines.append("0\nENDSEC\n0\nEOF\n")
+    conflict.write_text("".join(lines), encoding="utf-8")
+    drawing = open_drawing(str(conflict))
+    units = drawing.meta["units_detail"]
+    assert units["unresolved"] is True and units["source"] == "conflict"
+    assert units["applied_mm"] == units["declared_mm"] == 1000.0
+    model = build_model(str(conflict))
+    assert model["units_detail"]["unresolved"] is True
+    assert model["plot_scale"]["source"] == "units_unresolved"
+    assert model["plot_scale"]["factor"] == 1.0
+
+
 @needs_drawing
 def test_a_sheet_kept_in_the_entities_section_finds_its_content():
     """26-3's D01: the layout is declared, and its entities sit in ENTITIES with 67=1 and no

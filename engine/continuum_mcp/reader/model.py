@@ -539,9 +539,18 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
             "slabs": plan.get("slabs") or []}),
         "units_detail": {"length": "mm",
                          "source": {"file_header": "declared", "geometry": "derived",
-                                    "ambiguous": "unknown"}.get(
+                                    "conflict": "unresolved", "ambiguous": "unknown"}.get(
                                         (plan.get("plot_scale") or {}).get("units_source"),
-                                        "declared")},
+                                        "declared"),
+                         # A unit read off the walls is an inference from the walls, not a
+                         # measurement of the drawing: every length here leans on it, and the
+                         # frame says so rather than presenting the numbers as measured.
+                         "derived_from_walls": bool((plan.get("plot_scale") or {}).get(
+                             "units_derived_from_walls")),
+                         "unresolved": bool((plan.get("plot_scale") or {}).get("units_unresolved")),
+                         "declared_mm": (plan.get("plot_scale") or {}).get("units_declared_mm"),
+                         "applied_mm": (plan.get("plot_scale") or {}).get("units_applied_mm"),
+                         "evidence": (drawing.meta.get("units_detail") or {}).get("evidence")},
         "counts": counts,
         "ledger": plan["ledger"],
         "layers": {name: {"role": state.get("role"), "off": state.get("off", False),

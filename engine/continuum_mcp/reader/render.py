@@ -405,6 +405,17 @@ def plan_svg(model: dict, drawing, width_px: int = 1800, title: str = "", frame:
             else [(line_one, one_font, INK)])
     two_font, _ = _fit_line(line_two, font * 0.82, frame_w)
     rows.append((line_two, two_font, LABEL))
+    # Which unit these numbers are in, and where that unit came from. A unit read off the walls
+    # is an inference, and an unresolved unit means no length here is a measurement.
+    units = model.get("units_detail") or {}
+    if units.get("unresolved"):
+        rows.append((f"units unresolved · the header declares {units.get('declared_mm'):g} mm per "
+                     f"unit and the walls measure another · no length on this frame is a "
+                     f"measurement", font * 0.72, "#b00020"))
+    elif units.get("derived_from_walls"):
+        rows.append((f"units {units.get('applied_mm'):g} mm per unit derived from wall thickness "
+                     f"(the file declares none) · every length here leans on that",
+                     font * 0.72, ZERO_INK))
     # the coverage ledger, on the frame: a reading that skipped something says so where the
     # numbers are, not in a log nobody opens
     ledger = model.get("ledger") or {}
