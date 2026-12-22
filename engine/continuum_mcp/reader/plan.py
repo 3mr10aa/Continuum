@@ -862,14 +862,35 @@ def _attach_hosts(walls, openings):
         (x1, y1), (x2, y2) = wall["start"], wall["end"]
         length = math.hypot(x2 - x1, y2 - y1) or 1.0
         ux, uy = (x2 - x1) / length, (y2 - y1) / length
-        stations = [(px - x1) * ux + (py - y1) * uy for px, py in (opening.get("pts") or [])]
-        if stations:
+        # The jambs are what an opening is: the two points it was cut between. A door symbol's
+        # centre is its hinge, which stands on a face, so a centre measured against the axis is
+        # half a door out. Where the reader has the jambs - the swing arc's own two ends - the
+        # opening is measured between them; where it does not, the centre is all there is and the
+        # opening says so.
+        jamb_pts = [tuple(point) for point in (opening.get("pts") or []) if point]
+        stations = [(px - x1) * ux + (py - y1) * uy for px, py in jamb_pts]
+        laterals = [(px - x1) * (-uy) + (py - y1) * ux for px, py in jamb_pts]
+        # The jambs are the points of the symbol that sit in the wall: a door is drawn as a leaf
+        # swung into the room plus the arc it swept, and the two points of that outline that lie
+        # within the wall's own thickness are where it was cut. The rest of the symbol is the
+        # leaf and the swing, which are on one side of the wall and are not the opening.
+        on_wall = [station for station, lateral_here in zip(stations, laterals)
+                   if abs(lateral_here) <= wall["thickness"] / 2.0 + 50.0]
+        if len(on_wall) >= 2:
+            station = (min(on_wall) + max(on_wall)) / 2.0
+            span = max(on_wall) - min(on_wall)
+            lateral = 0.0
+            opening["measured_from"] = "jambs"
+        elif len(jamb_pts) >= 2:
             station = (min(stations) + max(stations)) / 2.0
             span = max(stations) - min(stations)
+            lateral = (min(laterals) + max(laterals)) / 2.0
+            opening["measured_from"] = "symbol"
         else:
             station = (opening["center"][0] - x1) * ux + (opening["center"][1] - y1) * uy
             span = opening.get("width") or 0.0
-        lateral = (opening["center"][0] - x1) * (-uy) + (opening["center"][1] - y1) * ux
+            lateral = (opening["center"][0] - x1) * (-uy) + (opening["center"][1] - y1) * ux
+            opening["measured_from"] = "centre"
         opening["host"] = wall["id"]
         opening["host_type"] = "plate" if wall["id"].startswith("P") else "wall"
         opening["offset"] = round(station, 1)
