@@ -8367,8 +8367,12 @@ fn core_show_answer(
                                     // on a dark page is no drawing at all. Dark ink is lifted to
                                     // the page's own light grey; every colour the file states is
                                     // kept exactly as it states it.
-                                    if c[0].max(c[1]).max(c[2]) < 0.35 {
-                                        [0.82, 0.86, 0.92]
+                                    // A drawing made for white paper is dark ink, and a mid
+                                    // grey line is as good as missing on a dark page. Everything
+                                    // that is not already light is lifted to the page's own ink;
+                                    // a colour the file states brightly is kept as it states it.
+                                    if c[0].max(c[1]).max(c[2]) < 0.62 {
+                                        [0.86, 0.90, 0.95]
                                     } else {
                                         c
                                     }
@@ -8418,15 +8422,30 @@ fn core_show_answer(
                                     weight,
                                     closed: t == "poly"
                                         && matches!(kind, "hatch" | "floor_covering" | "facade"),
-                                    under: matches!(
-                                        kind,
-                                        "floor_covering" | "facade" | "dimension" | "text" | "hatch" | "axis" | "other"
-                                    ),
+                                    rank: match kind {
+                                        "floor_covering" => 0,
+                                        "hatch" => 1,
+                                        "facade" => 2,
+                                        "other" => 3,
+                                        "axis" => 4,
+                                        "wall_face" => 5,
+                                        "opening_symbol" => 6,
+                                        "dimension" => 7,
+                                        "text" => 8,
+                                        _ => 3,
+                                    },
                                     label,
                                     height: third,
                                 });
                             }
                         }
+                        #[cfg(feature = "frames")]
+                        println!(
+                            "gate sheet: drawn={} of {} primitives, {} in the plan",
+                            c.sheet.len(),
+                            v.get("draw_count").and_then(|x| x.as_u64()).unwrap_or(0),
+                            c.plan.len()
+                        );
                         fit_plan_to_plan(&mut c);
                         // What the sheet is, and which trade it belongs to, beside the numbers:
                         // a detail and a plan are not the same drawing, and a reader that knows

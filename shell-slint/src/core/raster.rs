@@ -314,14 +314,15 @@ fn draw_sheet(
     v: &View2,
     args: &PlanArgs,
     ss: usize,
-    under: bool,
+    from_rank: u8,
+    to_rank: u8,
     labels: &mut Vec<Label>,
 ) {
     let lw = ss as f32;
     // A sheet can carry thousands of words; at a wide view they are unreadable and only
     // cost the page, so the cap is the page's own budget, not the file's.
     let mut words = 0usize;
-    for s in args.sheet.iter().filter(|s| s.under == under) {
+    for s in args.sheet.iter().filter(|s| s.rank >= from_rank && s.rank <= to_rank) {
         if s.pts.len() == 1 {
             // A word: drawn where the file puts it, at the height the file gives it. Below
             // six pixels a word is a smudge, so it is not written at all.
@@ -356,8 +357,8 @@ fn draw_sheet(
             continue;
         }
         // A weight of 0 in a DXF means "the thinnest the device draws", never nothing.
-        let w = (s.weight * 0.5).clamp(0.7, 2.6) * lw;
-        let alpha = if under { 0.80 } else { 1.0 };
+        let w = (s.weight * 0.5).clamp(0.9, 2.6) * lw;
+        let alpha = if to_rank < 5 { 0.95 } else { 1.0 };
         if s.closed && pts.len() > 2 {
             for i in 0..pts.len() {
                 buf.line(pts[i], pts[(i + 1) % pts.len()], s.color, w, alpha);
@@ -391,7 +392,7 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
     let centre = [v.w / 2.0, v.h / 2.0, 0.0];
 
     // The sheet goes down first: covering, facade, dimensions, text, hatch, axis, other.
-    draw_sheet(&mut buf, &v, args, ss, true, &mut labels);
+    draw_sheet(&mut buf, &v, args, ss, 0, 4, &mut labels);
 
     for (i, s) in args.shapes.iter().enumerate() {
         // Walls and columns come last: they are drawn over what they stand on.
@@ -556,7 +557,9 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
     }
 
     // And the sheet's own lines that belong on top: the wall faces and the opening symbols.
-    draw_sheet(&mut buf, &v, args, ss, false, &mut labels);
+    // Above the elements: the wall faces, the opening symbols, and - over everything - the
+    // dimensions and the words the drawing is read for.
+    draw_sheet(&mut buf, &v, args, ss, 5, 8, &mut labels);
 
     // Longest dimension first, then each number only where its box meets no other box.
     ann_text.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));

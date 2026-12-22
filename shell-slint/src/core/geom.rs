@@ -1216,9 +1216,11 @@ pub struct SheetShape {
     /// Line weight in millimetres, as the drawing states it.
     pub weight: f32,
     pub closed: bool,
-    /// Under everything: covering, facade, dimensions, text, hatch, axis. Over the elements:
-    /// the wall faces and the opening symbols, which are what a plan is read for.
-    pub under: bool,
+    /// Where this primitive sits in the stack, from the sheet's own reading of a drawing:
+    /// 0 covering, 1 hatch, 2 facade, 3 other, 4 axis, 5 wall face, 6 opening symbol,
+    /// 7 dimension, 8 text. A dimension is never under a wall and a word is never under
+    /// anything - the drawing is read for them.
+    pub rank: u8,
     /// The sheet's own words, drawn where the file puts them.
     pub label: String,
     /// Text height in millimetres, so the page can decide whether it is readable at this zoom.
