@@ -70,3 +70,29 @@ The version line matters: `mcp/server/fastmcp/__init__.py` calls `version("mcp")
 - `msvcp140.dll` is not in the embeddable Python and nothing here imports it today. A future
   wheel built against the MSVC C++ runtime will fail with "DLL load failed", and the lock cannot
   see it. Check any new compiled wheel's imports.
+
+## Building the Slint shell on a small Linux box
+
+`shell-slint` is one very large crate: the whole interface lives in `src/main.rs`, and rustc
+builds it in a single unit. On a machine with two gigabytes of memory the link step and the
+code generator together are enough for the kernel to kill the compiler (SIGKILL, no message),
+which looks like a mysterious failure and is not one. Two flags make it fit:
+
+    cargo rustc --features frames -- -C debuginfo=0 -C incremental=off
+
+`debuginfo=0` is most of the saving and `incremental=off` is the rest: the incremental cache
+holds a second copy of everything the crate has ever compiled. Passing the flags through
+`cargo rustc` rather than `RUSTFLAGS` keeps them on this crate alone, so the dependencies that
+are already built are not thrown away. With both, a full build of the shell takes about two
+minutes on one core and no longer dies.
+
+For the tests, the same two flags go on the whole profile, which does rebuild the dependencies
+once:
+
+    RUSTFLAGS="-C debuginfo=0 -C incremental=off" cargo test --features frames
+
+A frame, for the record, is taken from a real run under a virtual display:
+
+    xvfb-run -a -s "-screen 0 2560x1440x24" bash -c \
+      'PROTO_SCREEN=2 PROTO_CORE_DEMO=1 PROTO_CORE_VIEW=plan PROTO_OPAQUE=1 \
+       target/debug/continuum-ui & sleep 13; scrot -o core.png'

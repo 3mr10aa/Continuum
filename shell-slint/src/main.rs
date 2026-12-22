@@ -3621,12 +3621,12 @@ slint::slint! {
             if root.core-has-model && !root.core-profile && !root.core-clock && root.core-sheet-line != "" : Rectangle {
                 x: !root.is-rtl ? root.col-x + 176px : root.col-x;
                 y: parent.height - 34px; width: root.col-w - 176px; height: 26px;
-                background: #ffffff0a; border-radius: 8px;
-                border-width: 1px; border-color: #ffffff14;
+                background: root.fill-rest; border-radius: 8px;
+                border-width: 1px; border-color: root.hairline;
                 Text {
                     x: 10px; width: parent.width - 20px; height: parent.height;
                     vertical-alignment: center; horizontal-alignment: left;
-                    text: root.core-sheet-line; color: #ffffffc4; font-size: 10px;
+                    text: root.core-sheet-line; color: root.ink-body; font-size: 10px;
                     overflow: elide;
                 }
                 TouchArea { clicked => { root.core_sheet(-1); } }
