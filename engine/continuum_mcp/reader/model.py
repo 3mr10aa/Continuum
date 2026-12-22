@@ -52,8 +52,13 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
     plates = [{"id": p["id"], "kind": p.get("kind", "slab_edge"), "start": p["start"],
                "end": p["end"], "thickness": p["thickness"], "length": p["length"],
                "layer": p["layer"]} for p in plan.get("plates") or []]
+    legend_items = [{"id": f"G{index:03d}", "kind": "legend", "center": o["center"],
+                     "width": o["width"], "layer": o["layer"], "symbol": o.get("symbol"),
+                     "source": {"layer": o["layer"], "symbol": o.get("symbol")}}
+                    for index, o in enumerate(plan.get("legend_items") or [], start=1)]
     counts = dict(plan["counts"])
     counts["plates"] = len(plates)
+    counts["legend_items"] = len(legend_items)
     counts["openings_without_host"] = sum(1 for o in openings if not o["host"])
 
     model = {
@@ -68,6 +73,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         "walls": walls,
         "plates": plates,
         "openings": openings,
+        "legend_items": legend_items,
         "columns": columns,
         "stairs": stairs,
         "suspects": plan.get("suspects") or [],

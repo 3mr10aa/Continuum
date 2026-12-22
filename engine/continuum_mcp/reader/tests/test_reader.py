@@ -158,3 +158,33 @@ def test_a_leaf_outside_door_width_is_not_a_door():
     from continuum_mcp.reader.plan import _doors_from_arcs
 
     assert _doors_from_arcs(_Named([_swing(3000.0)]), set()) == []
+
+def _window(width, cx, cy, host=None):
+    return {"kind": "window", "center": [cx, cy], "width": width, "layer": "A-GLAZ",
+            "symbol": "paired jambs", "host": host}
+
+
+def test_a_window_schedule_beside_the_plan_is_not_counted_as_openings():
+    """Three identical symbols stacked closer together than one is wide: a schedule.
+
+    plan-level1 draws its window table at the sheet edge: three 3800 mm symbols at
+    y = 0, 150, 300. They are openings in the file and not one is a hole in a wall.
+    """
+    from continuum_mcp.reader.plan import _legend_items
+
+    openings = [_window(3800.0, 6100.0, 0.0), _window(3800.0, 6100.0, 150.0),
+                _window(3800.0, 6100.0, 300.0), _window(900.0, 0.0, 0.0)]
+    legends = _legend_items(openings)
+    assert len(legends) == 3
+    assert all(o["width"] == 3800.0 for o in legends)
+
+
+def test_a_facade_of_identical_windows_is_not_a_schedule():
+    """The same width in a row, spaced further apart than the windows are wide: a facade.
+
+    26-3 has seven 1400 mm windows 4200 mm apart along a wall. They are windows.
+    """
+    from continuum_mcp.reader.plan import _legend_items
+
+    openings = [_window(1400.0, -46475.0 + 4200.0 * i, 46475.0) for i in range(7)]
+    assert _legend_items(openings) == []

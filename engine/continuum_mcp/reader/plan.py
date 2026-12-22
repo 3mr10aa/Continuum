@@ -414,6 +414,55 @@ def _doors_from_arcs(drawing, skip_layers):
     return out
 
 
+
+def _legend_items(openings, tol=25.0):
+    """The schedule a plan draws beside itself: identical symbols stacked in a row.
+
+    A sheet carries its window and door schedule next to the plan - the same symbol, the
+    same width, one under the other at a pitch far smaller than the symbol itself. They are
+    openings in the file and not one of them is a hole in a wall. Repetition alone is not
+    the sign: a facade of identical windows is also a row of identical widths, evenly
+    spaced - but a facade spaces its windows further apart than they are wide, and a
+    schedule stacks them closer together than they are wide. That ratio is what is measured
+    here, and nothing is taken out of the drawing to say it.
+    """
+    grouped = defaultdict(list)
+    for opening in openings:
+        if opening.get("host"):
+            continue
+        grouped[round((opening.get("width") or 0.0) / 10.0)].append(opening)
+    legends = []
+    for width_key, items in grouped.items():
+        if len(items) < 3:
+            continue
+        width = width_key * 10.0
+        for axis in (0, 1):
+            buckets = defaultdict(list)
+            for opening in items:
+                buckets[round(opening["center"][axis] / tol) * tol].append(opening)
+            for members in buckets.values():
+                if len(members) < 3:
+                    continue
+                ordered = sorted(members, key=lambda o: o["center"][1 - axis])
+                gaps = [b["center"][1 - axis] - a["center"][1 - axis]
+                        for a, b in zip(ordered, ordered[1:])]
+                if min(gaps) <= 0:
+                    continue
+                # Evenly spaced, and stacked closer together than one symbol is wide.
+                if max(gaps) - min(gaps) > tol:
+                    continue
+                if sum(gaps) / len(gaps) >= width * 0.5:
+                    continue
+                legends.extend(ordered)
+    seen, unique = set(), []
+    for opening in legends:
+        if id(opening) in seen:
+            continue
+        seen.add(id(opening))
+        unique.append(opening)
+    return unique
+
+
 def _windows(drawing, window_layers):
     """A window is a gap in a wall between two jambs: the window layer's paired ticks."""
     ticks = []
@@ -749,6 +798,7 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
     # drawing's symbols are not run over them - a door read twice is a wall with two holes
     # where the drawing has one.
     suspects = []
+    legend_items = []
     bim = _bim_elements(drawing)
     if bim["walls"] or bim["columns"] or bim["openings"]:
         walls = walls + bim["walls"]
@@ -758,6 +808,10 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
         # plate it covers the plan it is the floor of. The slabs are counted, not drawn as
         # slab edges, and the floor plate the page draws comes from the walls' own extent.
         openings = _attach_hosts(walls + plates, bim["openings"])
+        legend_items = _legend_items(openings)
+        if legend_items:
+            gone = {id(o) for o in legend_items}
+            openings = [o for o in openings if id(o) not in gone]
     else:
         named = _doors(drawing, door_layers) + _windows(drawing, window_layers)
         # The swing arcs the layer names did not reach: a door is a door at 900 mm on any
@@ -769,6 +823,10 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
             if prim is not None:
                 used.setdefault(id(prim), "door swing arc")
         openings = _attach_hosts(walls + plates, named + arcs)
+        legend_items = _legend_items(openings)
+        if legend_items:
+            gone = {id(o) for o in legend_items}
+            openings = [o for o in openings if id(o) not in gone]
         columns = _columns(drawing, column_layers)
         stairs = _stairs(drawing, stair_layers)
     curved = _curved(drawing, cut_wall_layers)
@@ -788,6 +846,7 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
         "walls": len(walls),
         "plates": len(plates),
         "openings": len(openings),
+        "legend_items": len(legend_items),
         "doors": sum(1 for o in openings if o["kind"] == "door"),
         "windows": sum(1 for o in openings if o["kind"] == "window"),
         "columns": len(columns),
@@ -800,6 +859,7 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
         "walls": walls,
         "plates": plates,
         "openings": openings,
+        "legend_items": legend_items,
         "columns": columns,
         "stairs": stairs,
         "curved_walls": curved,
