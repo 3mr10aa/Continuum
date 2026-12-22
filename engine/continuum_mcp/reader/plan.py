@@ -265,9 +265,30 @@ def _walls(segs):
             start, end = (body["a"], body["off"]), (body["b"], body["off"])
         else:
             start, end = (body["off"], body["a"]), (body["off"], body["b"])
+        # The axis and the two faces, named: a wall is a centreline with a thickness, and every
+        # number that depends on it - where an opening sits, which room a face bounds - is
+        # measured on one of the three. Leaving them to be derived is how a face gets used as an
+        # axis and every opening ends up a metre off.
+        if body["o"] == "H":
+            axis = [[round(body["a"], 1), round(body["off"], 1)],
+                    [round(body["b"], 1), round(body["off"], 1)]]
+            face_left = [[round(body["a"], 1), round(body["f1"], 1)],
+                         [round(body["b"], 1), round(body["f1"], 1)]]
+            face_right = [[round(body["a"], 1), round(body["f2"], 1)],
+                          [round(body["b"], 1), round(body["f2"], 1)]]
+        else:
+            axis = [[round(body["off"], 1), round(body["a"], 1)],
+                    [round(body["off"], 1), round(body["b"], 1)]]
+            face_left = [[round(body["f1"], 1), round(body["a"], 1)],
+                         [round(body["f1"], 1), round(body["b"], 1)]]
+            face_right = [[round(body["f2"], 1), round(body["a"], 1)],
+                          [round(body["f2"], 1), round(body["b"], 1)]]
         entry = {
             "start": [round(start[0], 1), round(start[1], 1)],
             "end": [round(end[0], 1), round(end[1], 1)],
+            "axis": axis,
+            "face_left": face_left,
+            "face_right": face_right,
             "thickness": body["t"],
             "length": round(body["b"] - body["a"], 1),
             "layer": body["layer"],
@@ -716,6 +737,7 @@ def _ledger(drawing, used_prims):
     """
     by_type = defaultdict(lambda: {"read": 0, "unread": 0, "layers": set()})
     named = defaultdict(int)
+    unread_records = []
     for prim in drawing.prims:
         kind = prim["type"]
         role = drawing.layers.get(prim["layer"], {}).get("role")
@@ -737,6 +759,17 @@ def _ledger(drawing, used_prims):
         elif prim.get("parent"):
             slot["read"] += 1
             named["block content"] += 1
+        elif kind == "hatch_line":
+            # A hatch line is the fill the reader itself generated from a HATCH it read. It is
+            # not a file record and it is not an element: counting it as unread made a drawing
+            # with 5,001 correctly read fills look like 5,001 failures.
+            slot["read"] += 1
+            named["hatch/fill lines"] += 1
+        elif kind == "viewport":
+            # A viewport is the window a sheet looks through, not a piece of the drawing. It is
+            # read, and the one type a drawing may carry without being drawn.
+            slot["read"] += 1
+            named["viewport (a window, not geometry)"] += 1
         elif kind in ("line", "poly", "circle", "text", "insert"):
             # a type the reader understands, on a layer no rule claims: named by what it is
             slot["read"] += 1
@@ -745,6 +778,9 @@ def _ledger(drawing, used_prims):
             # a type the reader has no handler for: this is the one thing that must be refused
             slot["unread"] += 1
             named[f"UNREAD {kind} on {prim['layer']}"] += 1
+            # A count says the drawing has a problem; the handle says which record it is.
+            unread_records.append({"kind": kind, "layer": prim["layer"],
+                                   "id": prim.get("id"), "handle": prim.get("handle")})
     # The file's own record names, before any rule. The decoder builds primitives only from
     # the types it knows, so a type it does not know leaves no trace above: without this pass
     # the ledger would call a file complete while 560 dimensions in it were never looked at.
@@ -764,6 +800,10 @@ def _ledger(drawing, used_prims):
         if was_read < count:
             unread_types[name] = count - was_read
             named[f"UNREAD {name} (no rule reads this type)"] += count - was_read
+            for record in (drawing.meta.get("unsupported_records") or []):
+                if record.get("kind") == name:
+                    unread_records.append({"kind": name, "handle": record.get("handle"),
+                                           "source": "file record"})
     # Records defined in a block the drawing never places are defined, not drawn. They leave the
     # "unread" column and get their own, because an unused definition is not a reading failure.
     unused = dict(drawing.meta.get("unused_block_records") or {})
@@ -786,6 +826,9 @@ def _ledger(drawing, used_prims):
         "types": types,
         "named": dict(sorted(named.items(), key=lambda kv: -kv[1])),
         "unread": unread,
+        # The same unread set, named record by record: kind, layer, primitive id and the file's
+        # own handle. A number with no handle is a number nobody can go and look at.
+        "unread_records": unread_records,
         "unread_types": dict(sorted(unread_types.items(), key=lambda kv: -kv[1])),
         "record_types": dict(sorted(record_types.items(), key=lambda kv: -kv[1]["in_file"])),
         "unused_block_records": dict(sorted(unused.items(), key=lambda kv: -kv[1])),
@@ -798,28 +841,68 @@ def _ledger(drawing, used_prims):
 def _attach_hosts(walls, openings):
     """Which wall each opening is cut into, and where along it.
 
-    An opening that sits in no wall is kept and marked as such: on this drawing 24 doors
-    stand in the atrium with no wall around them, and hiding them would lose the doors.
+    An opening is measured the way it is drawn: its symbol's extent projected on the wall's own
+    axis gives its width, the middle of that extent gives its centre, and the wall it belongs to
+    is the one whose axis that centre actually lies on. Matching on the nearest point instead
+    picked whichever parallel wall a leaf or a swing happened to come close to, and put every
+    door a metre off its own axis while looking matched.
     """
     for opening in openings:
+        jamb_pts = [tuple(point) for point in (opening.get("pts") or []) if point] or [tuple(opening["center"])]
         best = None
-        for point in opening.get("pts") or [opening["center"]]:
-            cx, cy = point
-            for wall in walls:
-                (x1, y1), (x2, y2) = wall["start"], wall["end"]
-                length = math.hypot(x2 - x1, y2 - y1) or 1.0
-                ux, uy = (x2 - x1) / length, (y2 - y1) / length
-                along = (cx - x1) * ux + (cy - y1) * uy
-                perp = abs(-(cx - x1) * uy + (cy - y1) * ux)
-                if -300.0 <= along <= length + 300.0 and perp <= wall["thickness"] / 2.0 + 1500.0:
-                    if best is None or perp < best[0]:
-                        best = (perp, wall["id"], along)
-        if best:
-            opening["host"] = best[1]
-            opening["offset"] = round(best[2], 1)
-        else:
+        for wall in walls:
+            (x1, y1), (x2, y2) = wall["start"], wall["end"]
+            length = math.hypot(x2 - x1, y2 - y1) or 1.0
+            ux, uy = (x2 - x1) / length, (y2 - y1) / length
+            stations = [(px - x1) * ux + (py - y1) * uy for px, py in jamb_pts]
+            laterals = [(px - x1) * (-uy) + (py - y1) * ux for px, py in jamb_pts]
+            station = (min(stations) + max(stations)) / 2.0
+            lateral = (min(laterals) + max(laterals)) / 2.0
+            if not (-300.0 <= station <= length + 300.0):
+                continue
+            if abs(lateral) > wall["thickness"] / 2.0 + 1500.0:
+                continue
+            if best is None or abs(lateral) < abs(best[0]):
+                best = (lateral, wall, station, max(stations) - min(stations))
+        if not best:
             opening["host"] = None
             opening["offset"] = None
+            opening["host_type"] = None
+            opening["station_mm"] = None
+            opening["lateral_mm"] = None
+            opening["clear_width_mm"] = None
+            opening["inside_wall"] = False
+            opening["measured_from"] = "none"
+            continue
+        lateral, wall, station, span = best
+        (x1, y1), (x2, y2) = wall["start"], wall["end"]
+        length = math.hypot(x2 - x1, y2 - y1) or 1.0
+        ux, uy = (x2 - x1) / length, (y2 - y1) / length
+        # The width comes from the whole symbol projected on the axis, but the centre comes only
+        # from the part of it that meets the wall: a door's leaf and swing reach a metre into the
+        # room, and the middle of the whole symbol is half a leaf inside the room, not in the wall.
+        near = []
+        for px, py in jamb_pts:
+            here_lat = (px - x1) * (-uy) + (py - y1) * ux
+            if abs(here_lat) <= wall["thickness"] / 2.0 + 100.0:
+                near.append(((px - x1) * ux + (py - y1) * uy, here_lat))
+        if len(near) >= 2:
+            station = (min(t for t, _ in near) + max(t for t, _ in near)) / 2.0
+            lateral = (min(l for _, l in near) + max(l for _, l in near)) / 2.0
+        elif near:
+            station, lateral = near[0]
+        else:
+            station, lateral = station, min(
+                ((px - x1) * (-uy) + (py - y1) * ux) for px, py in jamb_pts)
+        opening["host"] = wall["id"]
+        opening["host_type"] = "plate" if wall["id"].startswith("P") else "wall"
+        opening["offset"] = round(station, 1)
+        opening["station_mm"] = round(station, 1)
+        opening["axis_point"] = [round(x1 + ux * station, 1), round(y1 + uy * station, 1)]
+        opening["lateral_mm"] = round(lateral, 1)
+        opening["clear_width_mm"] = round(span if span > 1.0 else (opening.get("width") or 0.0), 1)
+        opening["measured_from"] = "symbol extent on the axis"
+        opening["inside_wall"] = abs(lateral) <= wall["thickness"] / 2.0 + TOL
     return openings
 
 
@@ -1256,6 +1339,39 @@ def _wall_hatches(drawing, walls):
     return found
 
 
+def _rooms_bound_by(rooms, walls, tol=1.5):
+    """Which walls' faces lie on each room's boundary.
+
+    A room is closed out of the wall faces, so the faces that bound it are a fact about the
+    drawing, not an inference: each boundary segment is matched to the faces that run along it.
+    Without this the page can draw a room but cannot say which walls make it.
+    """
+    for room in rooms:
+        boundary = room.get("boundary") or []
+        found = []
+        for (ax, ay), (bx, by) in zip(boundary, boundary[1:]):
+            length = math.hypot(bx - ax, by - ay)
+            if length <= 0.0:
+                continue
+            ux, uy = (bx - ax) / length, (by - ay) / length
+            for wall in walls:
+                for face in (wall.get("face_left"), wall.get("face_right")):
+                    if not face or len(face) < 2:
+                        continue
+                    (fx1, fy1), (fx2, fy2) = face[0], face[-1]
+                    d1 = abs(-(fx1 - ax) * uy + (fy1 - ay) * ux)
+                    d2 = abs(-(fx2 - ax) * uy + (fy2 - ay) * ux)
+                    if d1 > tol or d2 > tol:
+                        continue
+                    t1 = (fx1 - ax) * ux + (fy1 - ay) * uy
+                    t2 = (fx2 - ax) * ux + (fy2 - ay) * uy
+                    overlap = min(max(t1, t2), length) - max(min(t1, t2), 0.0)
+                    if overlap >= 0.5 * length and wall["id"] not in found:
+                        found.append(wall["id"])
+        room["walls"] = found
+    return rooms
+
+
 def recognise(drawing, wall_height: float = 3000.0) -> dict:
     """A plan Drawing -> the model the page draws and the numbers it prints.
 
@@ -1341,6 +1457,8 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
                          f"wall-like face pairs are on {', '.join(layer for layer, _ in ranked) or 'no layer'}"),
             })
     used = {}
+    # A dimension record is read: it is the measurement, and its block is the drawing of it.
+    # Without this the ledger called 560 dimensions unread while the model carried all 560.
     for body in bodies:
         for face in body.get("faces") or ():
             used[id(face)] = "wall face"
@@ -1426,8 +1544,13 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         # A model names its rooms; a drawing leaves them to be closed from the walls.
         rooms = bim["rooms"]
         suspects = _implausible(walls)
+    rooms = _rooms_bound_by(rooms, walls)
     grid = _grid(drawing, axis_layers)
     dimensions, dimension_chains = _dimensions(drawing)
+    dimension_ids = {prim_id for dimension in dimensions for prim_id in dimension["prims"]}
+    for prim in drawing.prims:
+        if prim.get("id") in dimension_ids:
+            used[id(prim)] = "dimension"
     hatches = _wall_hatches(drawing, walls)
     for wall in walls:
         wall["hatch_prims"] = hatches.get(wall["id"], [])
@@ -1475,6 +1598,8 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "dimension_chains": len(dimension_chains),
         "axis_labels": len(axis_labels),
         "hatched_walls": sum(1 for wall in walls if wall.get("hatched")),
+        "openings_inside_wall": sum(1 for opening in openings if opening.get("inside_wall")),
+        "openings_on_plate": sum(1 for opening in openings if opening.get("host_type") == "plate"),
         **coverage,
     }
     return {

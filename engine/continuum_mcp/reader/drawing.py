@@ -323,6 +323,9 @@ def _from_dxf(path: Path) -> Drawing:
             "plot_paper_units": read.get("plot_paper_units"),
             "sha256": read["sha256"],
             "unsupported": read.get("unsupported") or {},
+            # The same list with a handle on every record: "87 unread" says nothing a person can
+            # act on, "ATTRIB 3F2A, 3F2B, ..." says which ones.
+            "unsupported_records": read.get("unsupported_records") or [],
             "converted_from": "dwg" if path.suffix.lower() == ".dwg" else None,
             "records_source": read.get("records_source"),
             "expansion": read.get("expansion") or {},
