@@ -9361,7 +9361,11 @@ fn core_show_answer(
                         // What the reader decided about this file's units, and whether the file
                         // said. A number that looks measured and is a rule is the worst kind of
                         // wrong, so the page says which it is.
-                        let units = v.get("unit_rule").cloned().unwrap_or(serde_json::Value::Null);
+                        // The reader's own name for what it decided about the units. It used
+                        // to be called `unit_rule`; the engine renamed it `units_detail` when
+                        // the reader was rewritten, and a page that keeps asking for the old
+                        // name draws a units line with nothing in it.
+                        let units = v.get("units_detail").cloned().unwrap_or(serde_json::Value::Null);
                         let declared = units.get("declared").and_then(|x| x.as_bool()).unwrap_or(true);
                         let rule = units.get("rule").and_then(|x| x.as_str()).unwrap_or("").to_string();
                         let scale = units.get("scale_to_mm").and_then(|x| x.as_f64()).unwrap_or(1.0);

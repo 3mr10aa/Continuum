@@ -2837,8 +2837,11 @@ def _with_attachments(messages: list, attachments: list, session_id: str = "") -
                 units = ((summary.get("model") or {}).get("units_detail")
                          or summary.get("units_detail") or {})
                 unit_name = str(summary.get("units") or units.get("length") or "")
-                unit_said = (f"read as {unit_name}" if units.get("derived_from_walls")
-                             else f"declared as {unit_name}")
+                # The page's own sentence for the unit, word for word: the chat and the canvas
+                # must not describe one drawing's units two ways.
+                unit_said = str(units.get("rule") or
+                                (f"read as {unit_name}" if units.get("derived_from_walls")
+                                 else f"declared as {unit_name}"))
                 layers = summary.get("layers") or []
                 route = "dxf"
                 detail = (f"units: {unit_said}; "

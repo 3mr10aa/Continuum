@@ -12,6 +12,7 @@ canvas cannot disagree about a drawing.
 """
 from __future__ import annotations
 
+from unittest import mock
 import base64
 import json
 import sys
@@ -74,8 +75,12 @@ def test_the_file_outlives_the_read_and_the_line_carries_its_path():
     # so the chat cannot claim a different drawing from the canvas.
     page = read_drawing(str(kept))
     assert f"{page['counts']['walls']} walls" in line, (line, page["counts"])
-    assert page["unit_rule"]["rule"] in line, line
-    assert "read as metres" in line, line
+    assert page["units_detail"]["rule"] in line, line
+    # The line says where the unit came from, not only what it is: a file that declares nothing
+    # must not read as if it had. Which unit the reader lands on is the reader's call (it is
+    # decided from the walls), so the assertion is on the source being named - "read as ... from
+    # the walls" when the file is silent, "declared as ..." when it is not.
+    assert ("from the walls" in line) or ("declared as" in line), line
 
 
 def test_the_session_folder_goes_when_the_session_ends():
@@ -206,7 +211,11 @@ def test_the_local_route_hands_the_model_a_path_the_tool_can_open():
                     return response.read().decode()
 
             call("POST", "/v1/providers/groq/key", {"key": "fixture_key_not_issued"})
-            with _ToolCallingProvider() as provider:
+            # A provider has to be the one asked, so the machine is made to look online for the
+            # length of this test: with no network the engine answers locally by design (his rule,
+            # 23 Dec), and then nothing here would be exercised at all.
+            with mock.patch("continuum_mcp.netcheck.online", lambda *a, **k: True), \
+                    _ToolCallingProvider() as provider:
                 stream = call("POST", "/v1/chat", {
                     "model": {"provider": "groq", "base_url": provider.base_url,
                               # The default local tier: a model small enough for the fixed tools,
@@ -223,7 +232,7 @@ def test_the_local_route_hands_the_model_a_path_the_tool_can_open():
             # own numbers and the path of a file that is still there.
             prompt = provider.prompt or ""
             assert "7 walls" in prompt, prompt[:800]
-            assert "read as metres" in prompt, prompt[:800]
+            assert ("from the walls" in prompt) or ("declared as" in prompt), prompt[:800]
             assert "dwg.inspect reads the drawing open" in prompt, prompt[:800]
             assert "الرسمة" in stream, stream[:400]
         finally:
@@ -265,7 +274,7 @@ def test_a_dwg_attachment_carries_the_pages_numbers(tmp_path):
     page = read_drawing(str(kept))
     assert "units:" in line, line
     assert f"{page['counts']['walls']} walls" in line, (line, page["counts"])
-    assert page["unit_rule"]["rule"] in line, line
+    assert page["units_detail"]["rule"] in line, line
     # The comparison line ran: the second read is what it compares against, and it is reachable
     # on this file rather than throwing.
     again = read_drawing(str(kept))

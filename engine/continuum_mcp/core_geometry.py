@@ -219,6 +219,23 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
         "plan_svg": plan_svg(model, drawing) if include_svg else None,
         "read_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
+    # The unit, in one object the page can draw without a second call: what the file said, what
+    # was applied, how far the drawing reaches in its own units, and what that size is under each
+    # reading. A file that declares nothing gets a size that is measured and a rule that says so -
+    # the number on screen must never read as if the file had stated it.
+    detail = dict(model.get("units_detail") or {})
+    extent = _extent_of(answer.get("draw") or [])
+    if extent > 0.0:
+        detail["extent_units"] = round(extent, 4)
+        detail["scale_to_mm"] = float(detail.get("applied_mm") or 1.0)
+        detail["size_as_millimetres_m"] = round(extent / 1000.0, 4)
+        detail["size_as_metres_m"] = round(extent, 4)
+    unit_name = str(answer.get("units") or detail.get("length") or "")
+    detail["declared"] = str(detail.get("source") or "") == "declared"
+    detail["rule"] = (f"declared as {unit_name}" if detail["declared"]
+                      else f"read as {unit_name} from the walls")
+    model["units_detail"] = detail
+    answer["units_detail"] = detail
     _cache_put(named, wall_height, include_svg, answer)
     return answer
 
@@ -275,6 +292,50 @@ def _cache_get(path: str, wall_height: float, include_svg: bool) -> dict | None:
         return None
     answer["cached"] = True
     return answer
+
+
+def _extent_of(items) -> float:
+    """How many file units the drawing is across: the longest side of every point it holds.
+
+    The number the page says out loud when a file does not declare its units - "it measures N
+    units across, so it was read as metres" - has to come from the drawing itself. Every point a
+    drawn item carries is collected here (a wall's two ends, a polyline's vertices, a column's
+    corners), and the largest span on either axis is the extent. Nothing is assumed about the
+    item's shape: an item with no points contributes nothing rather than a zero that would drag
+    the box to the origin.
+    """
+    xs, ys = [], []
+
+    def take(point):
+        if isinstance(point, (list, tuple)) and len(point) >= 2:
+            try:
+                xs.append(float(point[0]))
+                ys.append(float(point[1]))
+            except (TypeError, ValueError):
+                return
+
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        for key in ("start", "end", "center", "centre", "point", "position"):
+            take(item.get(key))
+        # The drawn item's own geometry: `p` is the point list every kind uses (a line's two
+        # ends, a polyline's vertices, a solid's corners), whatever the item is called.
+        for key in ("p", "points", "vertices", "corners", "polygon"):
+            value = item.get(key) or []
+            if isinstance(value, (list, tuple)) and len(value) >= 2 and \
+                    isinstance(value[0], (int, float)):
+                take(value)
+                continue
+            for point in value:
+                take(point)
+        for key in ("x", "y"):
+            value = item.get(key)
+            if isinstance(value, (int, float)):
+                (xs if key == "x" else ys).append(float(value))
+    if len(xs) < 2 or len(ys) < 2:
+        return 0.0
+    return max(max(xs) - min(xs), max(ys) - min(ys))
 
 
 def _drop_far_walls(model: dict) -> dict:
