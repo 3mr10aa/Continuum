@@ -265,9 +265,30 @@ def _walls(segs):
             start, end = (body["a"], body["off"]), (body["b"], body["off"])
         else:
             start, end = (body["off"], body["a"]), (body["off"], body["b"])
+        # The axis and the two faces, named: a wall is a centreline with a thickness, and every
+        # number that depends on it - where an opening sits, which room a face bounds - is
+        # measured on one of the three. Leaving them to be derived is how a face gets used as an
+        # axis and every opening ends up a metre off.
+        if body["o"] == "H":
+            axis = [[round(body["a"], 1), round(body["off"], 1)],
+                    [round(body["b"], 1), round(body["off"], 1)]]
+            face_left = [[round(body["a"], 1), round(body["f1"], 1)],
+                         [round(body["b"], 1), round(body["f1"], 1)]]
+            face_right = [[round(body["a"], 1), round(body["f2"], 1)],
+                          [round(body["b"], 1), round(body["f2"], 1)]]
+        else:
+            axis = [[round(body["off"], 1), round(body["a"], 1)],
+                    [round(body["off"], 1), round(body["b"], 1)]]
+            face_left = [[round(body["f1"], 1), round(body["a"], 1)],
+                         [round(body["f1"], 1), round(body["b"], 1)]]
+            face_right = [[round(body["f2"], 1), round(body["a"], 1)],
+                          [round(body["f2"], 1), round(body["b"], 1)]]
         entry = {
             "start": [round(start[0], 1), round(start[1], 1)],
             "end": [round(end[0], 1), round(end[1], 1)],
+            "axis": axis,
+            "face_left": face_left,
+            "face_right": face_right,
             "thickness": body["t"],
             "length": round(body["b"] - body["a"], 1),
             "layer": body["layer"],
@@ -819,15 +840,45 @@ def _attach_hosts(walls, openings):
                 ux, uy = (x2 - x1) / length, (y2 - y1) / length
                 along = (cx - x1) * ux + (cy - y1) * uy
                 perp = abs(-(cx - x1) * uy + (cy - y1) * ux)
-                if -300.0 <= along <= length + 300.0 and perp <= wall["thickness"] / 2.0 + 1500.0:
+                # An opening is cut into the wall it stands in, so its centre has to be inside
+                # that wall's thickness, not merely near it: a 1500 mm tolerance matched a door
+                # to the parallel wall a metre across the corridor and put every door a metre off
+                # its own axis. A door whose centre is off every wall is reported unhosted.
+                if -300.0 <= along <= length + 300.0 and perp <= wall["thickness"] / 2.0 + 300.0:
                     if best is None or perp < best[0]:
-                        best = (perp, wall["id"], along)
-        if best:
-            opening["host"] = best[1]
-            opening["offset"] = round(best[2], 1)
-        else:
+                        best = (perp, wall, along)
+        if not best:
             opening["host"] = None
             opening["offset"] = None
+            opening["host_type"] = None
+            opening["station_mm"] = None
+            opening["lateral_mm"] = None
+            opening["inside_wall"] = False
+            continue
+        perp, wall, _along = best
+        # Everything about an opening is measured on the wall's own axis, not on a face and not
+        # on the symbol's centre: a door's symbol is an arc whose centre is the hinge, which sits
+        # on a face, so a centre measured against the axis is half a door width out.
+        (x1, y1), (x2, y2) = wall["start"], wall["end"]
+        length = math.hypot(x2 - x1, y2 - y1) or 1.0
+        ux, uy = (x2 - x1) / length, (y2 - y1) / length
+        stations = [(px - x1) * ux + (py - y1) * uy for px, py in (opening.get("pts") or [])]
+        if stations:
+            station = (min(stations) + max(stations)) / 2.0
+            span = max(stations) - min(stations)
+        else:
+            station = (opening["center"][0] - x1) * ux + (opening["center"][1] - y1) * uy
+            span = opening.get("width") or 0.0
+        lateral = (opening["center"][0] - x1) * (-uy) + (opening["center"][1] - y1) * ux
+        opening["host"] = wall["id"]
+        opening["host_type"] = "plate" if wall["id"].startswith("P") else "wall"
+        opening["offset"] = round(station, 1)
+        opening["station_mm"] = round(station, 1)
+        opening["axis_point"] = [round(x1 + ux * station, 1), round(y1 + uy * station, 1)]
+        opening["lateral_mm"] = round(lateral, 1)
+        opening["clear_width_mm"] = round(span if span > 1.0 else (opening.get("width") or 0.0), 1)
+        opening["inside_wall"] = (abs(lateral) <= wall["thickness"] / 2.0 + TOL
+                                  and 0.0 <= station <= length)
     return openings
 
 
@@ -1264,6 +1315,39 @@ def _wall_hatches(drawing, walls):
     return found
 
 
+def _rooms_bound_by(rooms, walls, tol=1.5):
+    """Which walls' faces lie on each room's boundary.
+
+    A room is closed out of the wall faces, so the faces that bound it are a fact about the
+    drawing, not an inference: each boundary segment is matched to the faces that run along it.
+    Without this the page can draw a room but cannot say which walls make it.
+    """
+    for room in rooms:
+        boundary = room.get("boundary") or []
+        found = []
+        for (ax, ay), (bx, by) in zip(boundary, boundary[1:]):
+            length = math.hypot(bx - ax, by - ay)
+            if length <= 0.0:
+                continue
+            ux, uy = (bx - ax) / length, (by - ay) / length
+            for wall in walls:
+                for face in (wall.get("face_left"), wall.get("face_right")):
+                    if not face or len(face) < 2:
+                        continue
+                    (fx1, fy1), (fx2, fy2) = face[0], face[-1]
+                    d1 = abs(-(fx1 - ax) * uy + (fy1 - ay) * ux)
+                    d2 = abs(-(fx2 - ax) * uy + (fy2 - ay) * ux)
+                    if d1 > tol or d2 > tol:
+                        continue
+                    t1 = (fx1 - ax) * ux + (fy1 - ay) * uy
+                    t2 = (fx2 - ax) * ux + (fy2 - ay) * uy
+                    overlap = min(max(t1, t2), length) - max(min(t1, t2), 0.0)
+                    if overlap >= 0.5 * length and wall["id"] not in found:
+                        found.append(wall["id"])
+        room["walls"] = found
+    return rooms
+
+
 def recognise(drawing, wall_height: float = 3000.0) -> dict:
     """A plan Drawing -> the model the page draws and the numbers it prints.
 
@@ -1434,6 +1518,7 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         # A model names its rooms; a drawing leaves them to be closed from the walls.
         rooms = bim["rooms"]
         suspects = _implausible(walls)
+    rooms = _rooms_bound_by(rooms, walls)
     grid = _grid(drawing, axis_layers)
     dimensions, dimension_chains = _dimensions(drawing)
     hatches = _wall_hatches(drawing, walls)
@@ -1483,6 +1568,8 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "dimension_chains": len(dimension_chains),
         "axis_labels": len(axis_labels),
         "hatched_walls": sum(1 for wall in walls if wall.get("hatched")),
+        "openings_inside_wall": sum(1 for opening in openings if opening.get("inside_wall")),
+        "openings_on_plate": sum(1 for opening in openings if opening.get("host_type") == "plate"),
         **coverage,
     }
     return {
