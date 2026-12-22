@@ -33,35 +33,90 @@ def _box(x0, y0, z0, x1, y1, z1):
     return faces
 
 
-def _wall_faces(wall, height):
+def _wall_pieces(wall, openings, height):
+    """A wall as solid pieces around its openings: what is left of it after the holes.
+
+    A wall with a door is not a wall with a picture of a door on it. The opening takes its
+    width out of the wall, from the sill to the head, so the 3D shows a hole where the drawing
+    shows a door - and the lintel above it and the sill below it are real pieces of wall.
+    """
+    (wx1, wy1), (wx2, wy2) = wall["start"], wall["end"]
+    length = math.hypot(wx2 - wx1, wy2 - wy1) or 1.0
+    holes = []
+    for opening in openings:
+        if opening.get("host") != wall["id"] or opening.get("offset") is None:
+            continue
+        width = float(opening.get("width") or 0.0)
+        if width <= 0:
+            continue
+        centre = float(opening["offset"])
+        s0, s1 = max(0.0, centre - width / 2.0), min(length, centre + width / 2.0)
+        if s1 - s0 < 1.0:
+            continue
+        z0 = float(opening.get("sill") or 0.0)
+        z1 = z0 + float(opening.get("height") or (2100.0 if opening["kind"] == "door" else 1200.0))
+        holes.append((s0, s1, min(z0, height), min(z1, height)))
+    holes.sort()
+    pieces, cursor = [], 0.0
+    for s0, s1, z0, z1 in holes:
+        if s0 > cursor + 1.0:
+            pieces.append((cursor, s0, 0.0, height))
+        if z0 > 1.0:
+            pieces.append((s0, s1, 0.0, z0))
+        if z1 < height - 1.0:
+            pieces.append((s0, s1, z1, height))
+        cursor = max(cursor, s1)
+    if cursor < length - 1.0:
+        pieces.append((cursor, length, 0.0, height))
+    return pieces
+
+
+def _wall_faces(wall, height, openings=()):
     (x1, y1), (x2, y2) = wall["start"], wall["end"]
     half = wall["thickness"] / 2.0
     dx, dy = x2 - x1, y2 - y1
     length = math.hypot(dx, dy) or 1.0
-    nx, ny = -dy / length * half, dx / length * half
-    a = (x1 + nx, y1 + ny)
-    b = (x2 + nx, y2 + ny)
-    c = (x2 - nx, y2 - ny)
-    d = (x1 - nx, y1 - ny)
-    faces = [
-        ([(a[0], a[1], height), (b[0], b[1], height), (c[0], c[1], height), (d[0], d[1], height)], (0, 0, 1)),
-        ([(a[0], a[1], 0.0), (b[0], b[1], 0.0), (b[0], b[1], height), (a[0], a[1], height)],
-         (-dy / length, dx / length, 0.0)),
-        ([(b[0], b[1], 0.0), (c[0], c[1], 0.0), (c[0], c[1], height), (b[0], b[1], height)],
-         (dx / length, dy / length, 0.0)),
-        ([(c[0], c[1], 0.0), (d[0], d[1], 0.0), (d[0], d[1], height), (c[0], c[1], height)],
-         (dy / length, -dx / length, 0.0)),
-        ([(d[0], d[1], 0.0), (a[0], a[1], 0.0), (a[0], a[1], height), (d[0], d[1], height)],
-         (-dx / length, -dy / length, 0.0)),
-    ]
+    ux, uy = dx / length, dy / length
+    nx, ny = -uy * half, ux * half
+    faces = []
+    for s0, s1, z0, z1 in _wall_pieces(wall, openings, height):
+        a = (x1 + ux * s0 + nx, y1 + uy * s0 + ny)
+        b = (x1 + ux * s1 + nx, y1 + uy * s1 + ny)
+        c = (x1 + ux * s1 - nx, y1 + uy * s1 - ny)
+        d = (x1 + ux * s0 - nx, y1 + uy * s0 - ny)
+        faces += [
+            ([(a[0], a[1], z1), (b[0], b[1], z1), (c[0], c[1], z1), (d[0], d[1], z1)], (0, 0, 1)),
+            ([(a[0], a[1], z0), (d[0], d[1], z0), (c[0], c[1], z0), (b[0], b[1], z0)], (0, 0, -1)),
+            ([(a[0], a[1], z0), (b[0], b[1], z0), (b[0], b[1], z1), (a[0], a[1], z1)], (-uy, ux, 0.0)),
+            ([(b[0], b[1], z0), (c[0], c[1], z0), (c[0], c[1], z1), (b[0], b[1], z1)], (ux, uy, 0.0)),
+            ([(c[0], c[1], z0), (d[0], d[1], z0), (d[0], d[1], z1), (c[0], c[1], z1)], (uy, -ux, 0.0)),
+            ([(d[0], d[1], z0), (a[0], a[1], z0), (a[0], a[1], z1), (d[0], d[1], z1)], (-ux, -uy, 0.0)),
+        ]
     return faces
+
+
+def footprint(model: dict):
+    """The outline the slabs are built on: the hull of the walls, in mm."""
+    xs, ys = [], []
+    for wall in model.get("walls") or []:
+        xs += [wall["start"][0], wall["end"][0]]
+        ys += [wall["start"][1], wall["end"][1]]
+    if not xs:
+        return None
+    try:
+        from shapely.geometry import MultiPoint
+        hull = MultiPoint(list(zip(xs, ys))).convex_hull
+        return [(x, y) for x, y in hull.exterior.coords]
+    except Exception:
+        return [(min(xs), min(ys)), (max(xs), min(ys)), (max(xs), max(ys)), (min(xs), max(ys))]
 
 
 def solids(model: dict, wall_height: float = 3000.0):
     """Every element of the model as (faces, colour) - the 3D of the 2D, nothing else."""
     out = []
+    openings = model.get("openings") or []
     for wall in model.get("walls") or []:
-        out.append((_wall_faces(wall, wall_height), "#d9c9c6", "wall"))
+        out.append((_wall_faces(wall, wall_height, openings), "#e3d3cf", "wall"))
     for plate in model.get("plates") or []:
         (x1, y1), (x2, y2) = plate["start"], plate["end"]
         half = plate["thickness"] / 2.0
@@ -102,6 +157,12 @@ def solids(model: dict, wall_height: float = 3000.0):
     for stair in model.get("stairs") or []:
         x0, y0, x1, y1 = stair["bbox"]
         out.append((_box(x0, y0, 0.0, x1, y1, 1000.0), "#b98aa8", "stair"))
+    outline = footprint(model)
+    if outline:
+        xs = [p[0] for p in outline]; ys = [p[1] for p in outline]
+        x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+        out.append((_box(x0, y0, -250.0, x1, y1, 0.0), "#9fb6d4", "floor_slab"))
+        out.append((_box(x0, y0, wall_height, x1, y1, wall_height + 250.0), "#b7c8de", "roof_slab"))
     return out
 
 
@@ -149,19 +210,31 @@ def view3d_svg(model: dict, drawing, width_px: int = 1600, azimuth: float = -35.
            f'viewBox="{x0:.1f} {y0 - header:.1f} {x1 - x0:.1f} {(y1 - y0) + header + footer:.1f}">',
            f'<rect x="{x0:.1f}" y="{y0 - header:.1f}" width="{x1 - x0:.1f}" '
            f'height="{(y1 - y0) + header + footer:.1f}" fill="{PAPER}"/>']
-    # back to front
-    for depth, points, colour, shade, kind in sorted(projected, key=lambda p: -p[0]):
+    # The floor is one big polygon: sorted by its centroid it can land in front of walls that stand
+    # on it, and then it covers them. It goes first, always. Everything else goes back to front.
+    floors = [p for p in projected if p[4] == "floor_slab"]
+    rest = [p for p in projected if p[4] != "floor_slab"]
+    projected = floors + sorted(rest, key=lambda p: -p[0])
+    for depth, points, colour, shade, kind in projected:
         path = " ".join(f"{px:.1f},{py:.1f}" for px, py in points)
         red = int(int(colour[1:3], 16) * shade)
         green = int(int(colour[3:5], 16) * shade)
         blue = int(int(colour[5:7], 16) * shade)
+        if kind == "roof_slab":
+            # the roof is drawn as its outline: a solid roof hides the floor it covers, and the
+            # point of this frame is to see what was read
+            out.append(f'<polygon points="{path}" fill="none" stroke="#7f95b0" '
+                       f'stroke-width="{span * 0.0012:.1f}" stroke-dasharray="{span * 0.004:.1f} {span * 0.003:.1f}"/>')
+            continue
         out.append(f'<polygon points="{path}" fill="#{red:02x}{green:02x}{blue:02x}" '
-                   f'stroke="#5a5a5a" stroke-width="{span * 0.00035:.1f}" stroke-opacity="0.5"/>')
+                   f'fill-opacity="0.95" stroke="#5a5a5a" stroke-width="{span * 0.00035:.1f}" '
+                   f'stroke-opacity="0.5"/>')
     if frame:
         counts = model.get("counts") or {}
         title_text = html.escape(title or f"{drawing.name} - 3D from the same model")
-        line_one = (f"{counts.get('walls', 0)} walls · {counts.get('plates', 0)} plates · "
+        line_one = (f"{counts.get('walls', 0)} walls · {counts.get('openings', 0)} openings cut in them · "
                     f"{counts.get('columns', 0)} columns · {counts.get('stairs', 0)} stairs · "
+                    f"{counts.get('plates', 0)} plates · floor and roof derived · "
                     f"height {wall_height / 1000.0:.1f} m · azimuth {azimuth:.0f}° · elevation {elevation:.0f}°")
         line_two = (f"{drawing.name} · the solids are the 2D model extruded: a wall is its measured "
                     f"centreline and thickness, a column its block, a plate its slab edge")
