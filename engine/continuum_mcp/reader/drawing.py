@@ -166,7 +166,11 @@ def _from_dxf(path: Path) -> Drawing:
             "converted_from": "dwg" if path.suffix.lower() == ".dwg" else None,
             "records_source": read.get("records_source"),
             "expansion": read.get("expansion") or {}}
-    return Drawing(path, prims, layers, meta, notes)
+    drawing = Drawing(path, prims, layers, meta, notes)
+    # The four counts travel with the drawing: what the file holds, what its blocks expand to,
+    # what was cut into primitives, and what could not be drawn at all.
+    drawing.read_counts = read.get("read_counts")
+    return drawing
 
 
 def converter_roots(module_file: str, executable: str | None = None,

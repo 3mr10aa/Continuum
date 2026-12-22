@@ -529,7 +529,18 @@ def read_dxf(path, unitless_mm: float = 1.0, include_paperspace: bool = True) ->
         for key in ("r", "width", "depth", "height"):
             if key in e:
                 e[key] *= scale
+    # Four units, and each one keeps its own name. What the file holds is records; what the
+    # blocks expand to is expanded; what the reader cut into drawable primitives is primitives;
+    # and what a page puts on the screen is drawn. Comparing across the four is how a number
+    # that is right reads as a number that is missing.
+    records = len(entity_records) + sum(len(grouped) for (_, grouped) in blocks.values())
+    not_drawn = dict(sorted(expander.unsupported.items()))
     return {"file": path.name, "sha256": hashlib.sha256(original).hexdigest(), "insunits": insunits,
+            "read_counts": {"records": records,
+                            "expanded": len(expander.out) + sum(not_drawn.values()),
+                            "primitives": len(expander.out),
+                            "not_drawn": sum(not_drawn.values()),
+                            "not_drawn_by_type": not_drawn},
             "include_paperspace": include_paperspace, "paperspace_entities": expander.paperspace,
             "units_assumed": assumed, "scale_mm": scale, "entities": expander.out, "exit_code": EXIT_READ,
             "unsupported": dict(sorted(expander.unsupported.items())),

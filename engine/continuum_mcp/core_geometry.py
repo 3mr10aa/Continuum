@@ -204,6 +204,7 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
         "model": model,
         "draw": draw_items(drawing),
         "draw_count": len(drawing.prims),
+        "read_counts": getattr(drawing, "read_counts", None),
         # A block reference is drawn by the primitives it expanded into, which are in the list
         # themselves; the reference is counted here so the two numbers can be reconciled.
         "draw_note": (f"{len(drawing.prims)} primitives read; the "

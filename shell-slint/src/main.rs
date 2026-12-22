@@ -8707,6 +8707,34 @@ fn core_show_answer(
                             v.get("draw_count").and_then(|x| x.as_u64()).unwrap_or(0),
                             c.plan.len()
                         );
+                        // Four counts, four names, one line: what the file holds, what its
+                        // blocks expand to, what the reader cut into primitives, and what the
+                        // page actually drew. A drawn count beside a record count is how a
+                        // number that is right reads as a number that is missing.
+                        if let Some(rc) = v.get("read_counts") {
+                            let n = |k: &str| rc.get(k).and_then(|x| x.as_i64()).unwrap_or(0);
+                            let mut missing: Vec<(String, i64)> = rc
+                                .get("not_drawn_by_type")
+                                .and_then(|x| x.as_object())
+                                .map(|o| o.iter().map(|(k, x)| (k.clone(), x.as_i64().unwrap_or(0))).collect())
+                                .unwrap_or_default();
+                            missing.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+                            let said = missing
+                                .iter()
+                                .filter(|(_, c)| *c > 0)
+                                .map(|(k, c)| format!("{k} x{c}"))
+                                .collect::<Vec<_>>()
+                                .join(" ");
+                            c.status = trf(
+                                format!("الملف {} سجل · بعد فك البلوكات {} · بدائيات {} · مرسوم {} · مش مرسوم {}{}",
+                                        n("records"), n("expanded"), n("primitives"), c.sheet.len(), n("not_drawn"),
+                                        if said.is_empty() { String::new() } else { format!(" ({said})") }),
+                                format!("file {} records · expanded {} · primitives {} · drawn {} · not drawn {}{}",
+                                        n("records"), n("expanded"), n("primitives"), c.sheet.len(), n("not_drawn"),
+                                        if said.is_empty() { String::new() } else { format!(" ({said})") }),
+                            )
+                            .to_string();
+                        }
                         fit_plan_to_plan(&mut c);
                         // What the sheet is, and which trade it belongs to, beside the numbers:
                         // a detail and a plan are not the same drawing, and a reader that knows
