@@ -286,8 +286,10 @@ def carries_image(body: dict) -> bool:
 # How many models a failing turn may walk before it gives up and says so. A fallback that
 # spends a provider's quota is bounded on purpose: the chain below is every live model of every
 # verified provider, which on a machine with a few keys is dozens of calls, and "the answer must
-# come from somewhere" is not a licence to spend without a ceiling.
-MAX_FALLBACKS = 3
+# come from somewhere" is not a licence to spend without a ceiling. The number is his: ten
+# attempts, the same ten ROLLOVER_ATTEMPTS allows, so the two ceilings cannot disagree about
+# how far a turn may go.
+MAX_FALLBACKS = 10
 
 
 def fallback_chain(app, body: dict, already: set, failed_provider: str = "") -> list[dict]:
@@ -456,11 +458,10 @@ def auto_model(app) -> dict:
 
 
 # How many models one turn may try before it stops and reports. Two numbers cap the roll:
-# this many attempts, and the `rollover_seconds` setting of wall-clock time. Six attempts at a
-# fifteen-second timeout is two and a half minutes of a person waiting on a chain that is not
-# answering, which is the failure the roll exists to prevent - so the clock stops it even when
-# attempts are left, and both ceilings say so in the log.
-ROLLOVER_ATTEMPTS = 6
+# this many attempts, and the `rollover_seconds` setting of wall-clock time. Ten is his number
+# (23 Dec: "المحاولات = 10 قبل ما يوقف"), and the clock still stops a chain that is not answering
+# even when attempts are left - both ceilings say so in the log.
+ROLLOVER_ATTEMPTS = 10
 
 MODEL_HEALTH_FILE = "model_health.json"
 
@@ -1907,7 +1908,15 @@ class ApiServer:
                     # not as a fallback: an answer that cannot have seen the image is worse
                     # than a refusal that says why.
                     picture = carries_image(body)
-                    if local is not None and local.artifacts_ready() and not picture:
+                    # Which one is asked first is `rollover_local_first`, the same switch the
+                    # chain's order reads: false means his own provider answers first and the
+                    # machine's model is what is left when it cannot, so the local model is not
+                    # chosen here at all - it stays at the end of the roll. The offline branch
+                    # below is not the switch's business: a machine with no network cannot
+                    # reach a provider, so the local model answers there whatever the switch
+                    # says (his rule, 23 Dec).
+                    if (getattr(settings, "rollover_local_first", False)
+                            and local is not None and local.artifacts_ready() and not picture):
                         model = {"provider": LOCAL_PROVIDER_ID, "model": local.model_id,
                                  "keyless": True, "why": "the local model on this machine"}
                         # One plain line, because this is the line someone opens the log to

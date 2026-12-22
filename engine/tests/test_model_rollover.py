@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 import urllib.request
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -118,7 +119,10 @@ class RolloverTests(_Harness):
         self.assertIn("attempt", fallbacks[-1], fallbacks)
 
     def test_the_roll_stops_at_the_attempt_ceiling_and_says_so(self):
-        # Every provider, including the keyless ones: nothing can answer this message.
+        # Every provider, including the keyless ones: nothing can answer this message. Enough
+        # models are listed that the ceiling, not the catalogue, is what stops the roll - a
+        # ceiling that never binds proves nothing.
+        self.app.catalog["alpha"]["live_models"].extend(f"a{i}" for i in range(4, 12))
         self.caller.dead_all = True
         events = self.chat()
         error = [e for e in events if e.get("event") == "error"][-1]
@@ -187,16 +191,38 @@ class LocalFirstTests(_Harness):
         self.assertEqual(tried[1][0], "alpha", tried)
         self.assertEqual(tried[2][0], "beta", tried)
 
-    def test_with_the_switch_off_the_provider_answers_first_and_local_is_last(self):
+    def test_with_the_switch_off_and_a_network_the_provider_answers_first_and_local_is_last(self):
+        """His rule, one half: with a network, the switch decides, and off means providers first."""
         self.settings.rollover_local_first = False
         self.caller.dead = {"alpha"}
-        events = self.chat()
+        with mock.patch("continuum_mcp.netcheck.online", lambda *a, **k: True):
+            events = self.chat()
         done = [e for e in events if e.get("event") == "done"][-1]
         self.assertIn("answer from b1", done.get("text") or "", done)
         tried = self.caller.seen
         self.assertEqual(tried[0][0], "alpha", tried)
         self.assertEqual(tried[1][0], "beta", tried)
         self.assertNotIn("continuum-local", [t[0] for t in tried], tried)
+
+    def test_with_no_network_the_local_model_answers_first_whatever_the_switch_says(self):
+        """His rule, the other half (23 Dec): "النت فاصل → المحلي يتولى".
+
+        The switch says "do not spend a provider's quota"; a machine with no network cannot
+        reach a provider at all, so the switch has nothing to protect and the local model is
+        the first move rather than the thing reached after a ConnectError. A picture is the
+        one exception, because the local model reads text only.
+        """
+        self.settings.rollover_local_first = False
+        self.caller.dead = set()
+        with mock.patch("continuum_mcp.netcheck.online", lambda *a, **k: False):
+            events = self.chat()
+        done = [e for e in events if e.get("event") == "done"][-1]
+        self.assertEqual(done.get("provider"), "continuum-local", done)
+        # The local model was the only one asked: no provider was tried, and nothing was waited
+        # on. The call goes through the same caller as any model, so it is in `seen` - what
+        # must not be there is a provider.
+        self.assertEqual({provider for provider, _ in self.caller.seen}, {"continuum-local"},
+                         self.caller.seen)
 
 
 if __name__ == "__main__":  # pragma: no cover
