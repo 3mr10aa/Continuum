@@ -92,6 +92,48 @@ def install(setup):
                       "install, so the frame a person would see cannot be taken")
 
 
+def start_engine(installed, data, work):
+    """The installed app's own engine, started the way the launcher starts it.
+
+    The window does not start an engine by itself: launcher.ps1 starts the engine, writes the
+    session file, and then opens the window. A gate that runs the exe alone gets a window whose
+    every call to 127.0.0.1:<port> is refused (runs 50928292623 and 50940875070, eight refused
+    calls and an empty journal) - a harness fault, not a finding about the product: the install
+    proof's own step, "The upgraded install opens, and its engine answers", is green.
+    """
+    python = os.path.join(installed, "py", "python.exe")
+    if not os.path.exists(python):
+        raise Failure(f"no engine interpreter at {python}, so the installed app has nothing to "
+                      "answer with and this gate would be measuring its own harness")
+    session = os.path.join(data, "session.json")
+    if os.path.exists(session):
+        os.remove(session)
+    out = open(os.path.join(work or tempfile.gettempdir(), "installed-engine.out"), "wb")
+    err = open(os.path.join(work or tempfile.gettempdir(), "installed-engine.err"), "wb")
+    print("starting the installed engine:", python)
+    proc = subprocess.Popen([python, "-m", "continuum_mcp", "--api-only"], cwd=installed,
+                            stdout=out, stderr=err, env=dict(os.environ, **{
+                                "CONTINUUM_DATA_DIR": data,
+                                "CONTINUUM_API_SESSION_PATH": session,
+                                "CONTINUUM_KEY_STORE_DIR": os.path.join(data, "secrets"),
+                                "CONTINUUM_ALLOW_PLAINTEXT_KEYS": "1"}))
+    deadline = time.time() + 120
+    while not os.path.exists(session) and time.time() < deadline and proc.poll() is None:
+        time.sleep(2)
+    if not os.path.exists(session):
+        tail = ""
+        try:
+            with open(os.path.join(work or tempfile.gettempdir(), "installed-engine.err"),
+                      "r", encoding="utf-8", errors="replace") as handle:
+                tail = "\n".join(handle.read().splitlines()[-8:])
+        except OSError:
+            pass
+        raise Failure(f"the installed app's engine published no session file in 120s "
+                      f"(exit {proc.poll()}). Its own last lines: {tail or 'none'}")
+    print("installed engine published:", session)
+    return proc
+
+
 def photograph(installed, drawing, work, setup=""):
     """Start the installed app on the drawing and take its window, through core_shot.py."""
     exe = os.path.join(installed, "shell", "continuum-ui.exe")
@@ -113,14 +155,22 @@ def photograph(installed, drawing, work, setup=""):
     # A session file the uninstall left behind names a port whose engine is gone: the app trusts
     # it, asks it, and gets a refusal. The app starts its own engine when there is nothing to
     # trust, so a stale file is removed before the frame - a harness fault is not a finding.
-    stale = os.path.join(data, "session.json")
-    if os.path.exists(stale):
-        os.remove(stale)
-        print("removed a stale session file:", stale)
+    # The engine first, exactly as the launcher does it, so the window has something to answer
+    # with; the session file it publishes is what the window reads.
+    engine = start_engine(installed, data, work)
+    env["PROTO_SESSION"] = os.path.join(data, "session.json")
     command = [sys.executable, os.path.join(HERE, "core_shot.py"), exe, "plan", drawing]
     print("installed app:", exe)
     print("drawing:", drawing)
-    done = subprocess.run(command, env=env)
+    try:
+        done = subprocess.run(command, env=env)
+    finally:
+        if engine.poll() is None:
+            engine.terminate()
+            try:
+                engine.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                engine.kill()
     if done.returncode != 0:
         raise Failure(f"the installed app did not draw {os.path.basename(drawing)} "
                       f"(core_shot.py exited {done.returncode}); the lines above are its own")
