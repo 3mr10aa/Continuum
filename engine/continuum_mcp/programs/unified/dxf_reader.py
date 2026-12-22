@@ -378,17 +378,21 @@ class _Expander:
         for r in records:
             if r.first(67, "0").strip() == "1":
                 # Paper space is the sheet: the title block, the notes, the height the drawing
-                # declares ("7 m clear") - the sentence a person reads first. Its geometry is
-                # a viewport's copy of the model, so the geometry is left out and named as a
-                # decision, but its text is text, and leaving it out deleted the drawing's own
-                # statement of its height.
-                if r.kind in ("TEXT", "MTEXT", "ATTRIB"):
-                    e = _primitive(r)
-                    if e is not None:
-                        e["space"] = "paper"
-                        self.emit(e)
-                        continue
-                self.ignored[r.kind] = self.ignored.get(r.kind, 0) + 1
+                # declares ("7 m clear"), and the axis marks drawn on the sheet's own border.
+                # Only a VIEWPORT is a copy of the model rather than part of the drawing, and
+                # only that is left out - with its reason written down. Everything else is the
+                # drawing and goes in the model, marked as living on the sheet.
+                if r.kind == "VIEWPORT":
+                    slot = self.ignored.setdefault("VIEWPORT", {"count": 0, "reason":
+                        "a viewport is a window onto the model, not an element of the drawing"})
+                    slot["count"] += 1
+                    continue
+                e = _primitive(r)
+                if e is not None:
+                    e["space"] = "paper"
+                    self.emit(e)
+                    continue
+                self.unsupported[r.kind] = self.unsupported.get(r.kind, 0) + 1
                 continue
             if r.kind == "INSERT":
                 self.insert(r, transform, parent, layer, depth)
