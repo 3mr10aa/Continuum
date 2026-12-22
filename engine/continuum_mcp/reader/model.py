@@ -270,6 +270,9 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         # A drawing turned against the world is read in its own axes; this says so, and says
         # whether the turn was applied, so nobody has to infer it from the numbers.
         "rotation": plan.get("rotation") or {"deg": 0.0, "source": "none", "applied": False},
+        # The same angle as a plain number, because that is the field a caller asks for and a
+        # nested one is easy to miss: how far the drawing is turned against its own axes.
+        "rotation_deg": (plan.get("rotation") or {}).get("deg", 0.0),
         # A layer the reader could not name is not silently "other": it is listed with what it
         # carries, so an unknown naming convention shows up as a number instead of a zero.
         "unclassified_layers": _unclassified(drawing),
