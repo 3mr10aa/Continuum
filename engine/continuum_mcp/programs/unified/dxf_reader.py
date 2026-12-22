@@ -276,6 +276,11 @@ def _primitive(r: _Record):
         points = [(r.num(10), r.num(20)), (r.num(11), r.num(21)), (r.num(12), r.num(22)), (r.num(13), r.num(23))]
         if points[2] == points[3]:
             points = points[:3]
+        # A SOLID written with one point has no shape: drawing it would put a phantom triangle
+        # at the origin, and returning it quietly would leave it in neither the model nor the
+        # ledger. It is refused here, so the reader names it as unsupported instead.
+        if len({tuple(round(v, 6) for v in p) for p in points}) < 3:
+            return None
         return {**base, "type": "poly", "pts": [mx(p) for p in points], "closed": True, "solid": True}
     if k == "LEADER":
         points, x = [], None
