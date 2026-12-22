@@ -389,6 +389,7 @@ class _Expander:
         self.max_depth = 0          # how deep block references were expanded
         self.expanded = 0           # block references expanded
         self.block_names = set()    # the blocks that were expanded
+        self.layer_changes = 0      # records whose layer came from the insert, not from them
 
     def extent(self, name, depth=0):
         """Bounding box of a block's contents in block coordinates (base at origin)."""
@@ -405,6 +406,8 @@ class _Expander:
                     m = self.matrix(r, self.blocks.get(child, ((0.0, 0.0), []))[0])
                     points += [_apply(m, (x, y)) for x in (inner[0], inner[2]) for y in (inner[1], inner[3])]
                 continue
+            # Measuring a block's extent is not placing it: the layer rule belongs to the walk
+            # that draws the drawing, and there is no insert layer here to apply.
             e = _primitive(r)
             if e and e["type"] != "text":
                 points += e["pts"]
@@ -429,6 +432,18 @@ class _Expander:
         if r.num(230, 1.0) < 0:
             m = _compose((-1.0, 0.0, 0.0, 1.0, 0.0, 0.0), m)
         return m
+
+    def _block_layer(self, entity, insert_layer):
+        """A record on layer 0 inside a block takes the layer of the INSERT that placed it.
+
+        This is the DXF rule, and it is the difference between reading a drawing's content on
+        the layer it was drawn for and reading it all on layer 0. Every time it changes a
+        record's layer it is counted, so the rule is a number in the answer, not a habit.
+        """
+        if entity is not None and insert_layer and (entity.get("layer") or "0") == "0":
+            entity["layer"] = insert_layer
+            self.layer_changes += 1
+        return entity
 
     def emit(self, entity):
         if len(self.out) >= MAX_ENTITIES:
@@ -455,7 +470,7 @@ class _Expander:
                     self.read_by_kind["INSERT"] = self.read_by_kind.get("INSERT", 0) + 1
                     self.insert(r, transform, parent, layer, depth)
                 else:
-                    e = _primitive(r)
+                    e = self._block_layer(_primitive(r), layer)
                     if e is not None:
                         self.read_by_kind[r.kind] = self.read_by_kind.get(r.kind, 0) + 1
                         self.emit(e)
@@ -466,7 +481,7 @@ class _Expander:
                 self.unsupported[r.kind] = self.unsupported.get(r.kind, 0) + 1
                 self.unsupported_records.append({"kind": r.kind, "handle": r.first(5, "").strip()})
                 continue
-                e = _primitive(r)
+                e = self._block_layer(_primitive(r), layer)
                 if e is not None:
                     e["space"] = "paper"
                     # A record on the sheet is read like any other: the sheet's own text and the
@@ -526,7 +541,7 @@ class _Expander:
                 self.unsupported_records.append({"kind": "DIMENSION",
                                                  "handle": r.first(5, "").strip()})
                 continue
-            e = _primitive(r)
+            e = self._block_layer(_primitive(r), layer)
             if e is None:
                 self.unsupported[r.kind] = self.unsupported.get(r.kind, 0) + 1
                 self.unsupported_records.append({"kind": r.kind, "handle": r.first(5, "").strip()})
@@ -595,6 +610,7 @@ class _Expander:
         own_layer = r.first(8, "0").strip()
         if own_layer == "0" and layer:
             own_layer = layer
+            self.layer_changes += 1
         handle = r.first(5, "").strip() or f"i{len(self.out)}"
         if parent:
             handle = f"{parent}/{handle}"
@@ -878,6 +894,11 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
     # separate space, and it is what a sheet is drawn in.
     plot_paper_units = 1
     block = None
+    # A name defined twice overwrites: the later definition is the one an INSERT draws, and the
+    # earlier one is gone from the table. That is legal DXF and it is also how a converter can
+    # quietly drop half a drawing, so the collisions are counted with the records they cost.
+    block_collisions = {}
+    block_records_lost = 0
     # Pass one: the header's units, the blocks, and (for a DWG) the converter's own record
     # counts. The blocks are what an INSERT is drawn by, so they have to be in hand before
     # the entities that reference them are read - and they are small next to the entities.
@@ -907,6 +928,9 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
             if r.kind == "BLOCK":
                 block = (r.first(2, "").strip(), (r.num(10), r.num(20)), [])
             elif r.kind == "ENDBLK" and block:
+                if block[0] in blocks:
+                    block_collisions[block[0]] = block_collisions.get(block[0], 1) + 1
+                    block_records_lost += len(blocks[block[0]][1])
                 blocks[block[0]] = (block[1], _group(block[2]))
                 block = None
             elif block:
@@ -1059,7 +1083,19 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
                        "inserts_placed": inserts_placed,
                        "expanded": expander.expanded,
                        "expanded_distinct": len(expander.block_names),
-                       "unused_records": sum(unused_blocks.values())}}
+                       "unused_records": sum(unused_blocks.values()),
+                       # The rule that put block content on the insert's layer, and how often
+                       # it changed a record's layer.
+                       "layer_rule": "insert_layer",
+                       "layer_changes": expander.layer_changes,
+                       # Names defined more than once, worst first, and the records the
+                       # overwritten definitions held.
+                       "name_collisions": len(block_collisions),
+                       "collision_records_lost": block_records_lost,
+                       "worst_collisions": [{"name": name, "copies": copies}
+                                            for name, copies in
+                                            sorted(block_collisions.items(),
+                                                   key=lambda kv: -kv[1])[:5]]}}
 
 
 def summarize(drawing: dict) -> dict:
