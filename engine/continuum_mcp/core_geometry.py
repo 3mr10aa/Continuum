@@ -183,7 +183,7 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
         "evidence": built["evidence"],
         "discipline": verdict.get("discipline"),
         "model": model,
-        "draw": draw_items(drawing),
+        "draw": draw_items(drawing, model),
         # The same annotation the sheet needs, in one list a page can draw without walking the
         # model: dimensions with their chains and their numbers, plus the fill. A dimension is
         # not a wall, a room or a column, so a page that draws only the plan's shapes draws a
@@ -323,7 +323,7 @@ def annotation_items(model) -> list[dict]:
     return out
 
 
-def draw_items(drawing) -> list[dict]:
+def draw_items(drawing, model=None) -> list[dict]:
     """Every primitive the reader read, as something a page can draw.
 
     The model carries the elements the reader recognised - walls, openings, columns. A sheet
@@ -334,6 +334,15 @@ def draw_items(drawing) -> list[dict]:
     """
     from .reader.render import aci_to_rgb
 
+    # Which element each primitive belongs to, so a page can select a line on the sheet and get
+    # back the wall, opening, column, stair or dimension it is part of.
+    element_of = {}
+    for key in ("walls", "plates", "openings", "columns", "stairs", "legend_items",
+                "dimensions", "curved_walls"):
+        for element in (model or {}).get(key) or ():
+            for prim_id in element.get("prims") or ():
+                if prim_id:
+                    element_of[prim_id] = element.get("id")
     items = []
     # A dimension's block already draws its dimension line and its number. The record is what
     # carries the measurement, and emitting its line and number on top of the block's would draw
@@ -381,12 +390,14 @@ def draw_items(drawing) -> list[dict]:
         weight = float(weight) / 100.0 if isinstance(weight, int) and weight > 0 else 0.0
         pts = prim.get("pts") or []
         if prim.get("type") in ("line", "poly") and len(pts) >= 2:
-            items.append({"k": kind, "t": "poly" if prim.get("closed") else "line",
+            items.append({"k": kind, "eid": element_of.get(prim.get("id")),
+                          "t": "poly" if prim.get("closed") else "line",
                           "c": colour, "w": round(weight, 2), "l": prim.get("layer") or "",
                           "p": [[round(x, 1), round(y, 1)] for x, y in pts]})
         elif prim.get("type") == "circle" and prim.get("center"):
             cx, cy = prim["center"]
-            items.append({"k": kind, "t": "circle", "c": colour, "w": round(weight, 2),
+            items.append({"k": kind, "eid": element_of.get(prim.get("id")), "t": "circle",
+                          "c": colour, "w": round(weight, 2),
                           "l": prim.get("layer") or "",
                           "p": [[round(cx, 1), round(cy, 1), round(prim.get("r") or 0.0, 1)]]})
         elif prim.get("type") == "dimension":
@@ -403,7 +414,8 @@ def draw_items(drawing) -> list[dict]:
             if number in ("", "<>") and prim.get("measure"):
                 number = f"{(prim.get('measure') or 0.0):.0f}"
             if not _line_already_drawn(start, end):
-                entry = {"k": "dimension", "t": "line", "c": colour, "w": round(weight, 2),
+                entry = {"k": "dimension", "eid": element_of.get(prim.get("id")),
+                         "t": "line", "c": colour, "w": round(weight, 2),
                          "l": prim.get("layer") or "",
                          "p": [[round(start[0], 1), round(start[1], 1)],
                                [round(end[0], 1), round(end[1], 1)]]}
@@ -418,7 +430,8 @@ def draw_items(drawing) -> list[dict]:
             if not text:
                 continue
             at = pts[0] if pts else (0.0, 0.0)
-            items.append({"k": "text", "t": "text", "c": colour, "w": round(weight, 2),
+            items.append({"k": "text", "eid": element_of.get(prim.get("id")), "t": "text",
+                          "c": colour, "w": round(weight, 2),
                           "l": prim.get("layer") or "",
                           "p": [[round(at[0], 1), round(at[1], 1), round(prim.get("height") or 0.0, 1),
                                  round(prim.get("rotation") or 0.0, 1)]],

@@ -665,9 +665,17 @@ def _rooms(segs, min_area=1.0e6):
         if face.area < min_area:
             continue
         x0, y0, x1, y1 = face.bounds
-        rooms.append({"area": round(face.area / 1.0e6, 2), "bbox": [round(v, 1) for v in face.bounds],
-                      "centroid": [round(face.centroid.x, 1), round(face.centroid.y, 1)]})
+        # A room with no boundary is a room a page can only draw as a rectangle, and a room with
+        # no id is one nothing can point at: the page selects it and the model cannot say which
+        # room was selected. Both travel with the room itself.
+        boundary = [[round(x, 1), round(y, 1)] for x, y in face.exterior.coords]
+        rooms.append({"area": round(face.area / 1.0e6, 2),
+                      "bbox": [round(v, 1) for v in face.bounds],
+                      "centroid": [round(face.centroid.x, 1), round(face.centroid.y, 1)],
+                      "boundary": boundary})
     rooms.sort(key=lambda r: -r["area"])
+    for index, room in enumerate(rooms, start=1):
+        room["id"] = f"R{index:03d}"
     return rooms
 
 
