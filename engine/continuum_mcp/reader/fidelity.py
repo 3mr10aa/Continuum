@@ -290,15 +290,22 @@ def compare(model, reference, tolerance_mm=150.0, max_match_mm=3000.0, frame=Non
             # A column is measured by its width in the model and its size in the reference;
             # reading the same field name on both sides is how a perfect match reports -250.
             model_size = element.get(size_key) or 0.0
-            ref_size = best.get("size" if kind == "columns" else size_key) or 0.0
-            size_delta = model_size - ref_size
+            ref_size = best.get("size" if kind == "columns" else size_key)
+            # A reference row with no stated width is not a zero-width opening: it is
+            # silence, and comparing against it would report a deviation the reference
+            # never claimed. Keep the row, mark the size unchecked.
+            size_checked = ref_size is not None and ref_size > 0
+            size_delta = (model_size - ref_size) if size_checked else None
+            deviates = distance > tolerance_mm or (size_checked and abs(size_delta) > tolerance_mm)
             rows.append({"id": element.get("id"), "reference": best["id"],
                          "centre_delta_mm": round(distance, 1),
-                         "size_delta_mm": round(size_delta, 1),
-                         "certainty": "observed",
-                         "deviation": distance > tolerance_mm or abs(size_delta) > tolerance_mm})
+                         "size_delta_mm": None if size_delta is None else round(size_delta, 1),
+                         "size_checked": size_checked,
+                         "certainty": "observed", "deviation": deviates})
             total["matched"] += 1
-            if distance > tolerance_mm or abs(size_delta) > tolerance_mm:
+            if not size_checked:
+                total["size_unchecked"] = total.get("size_unchecked", 0) + 1
+            if deviates:
                 total["deviations"] += 1
                 report["errors"].append({"code": "GEOMETRIC_DEVIATION_EXCEEDED", "kind": kind,
                                          "id": element.get("id"), "reference": best["id"],
