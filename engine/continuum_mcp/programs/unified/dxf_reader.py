@@ -267,10 +267,13 @@ def _primitive(r: _Record):
     if k == "POINT":
         return {**base, "type": "point", "pts": [(r.num(10), r.num(20))]}
     if k == "ATTDEF":
+        # A field definition carries a default (1), a prompt (3) and a tag (2). The prompt is
+        # what the program asks the draughtsman, never what the drawing shows: an empty default
+        # is an empty field, and putting the prompt on the sheet would invent text.
         point = (r.num(10), r.num(20))
-        text = (r.first(1, "") or "").strip() or (r.first(3, "") or "").strip()
-        return {**base, "type": "text", "pts": [point], "text": text,
-                "height": r.num(40, 0.0), "rotation": r.num(50, 0.0), "attdef": True}
+        return {**base, "type": "text", "pts": [point], "text": (r.first(1, "") or "").strip(),
+                "height": r.num(40, 0.0), "rotation": r.num(50, 0.0),
+                "attdef": True, "tag": (r.first(2, "") or "").strip()}
     if k == "SOLID" or k == "TRACE":
         # A filled quadrilateral: four corners, the fourth repeated when the record is a triangle.
         points = [(r.num(10), r.num(20)), (r.num(11), r.num(21)), (r.num(12), r.num(22)), (r.num(13), r.num(23))]
