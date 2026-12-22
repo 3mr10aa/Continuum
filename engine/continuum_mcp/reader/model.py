@@ -76,6 +76,12 @@ def _origin_suspects(prims):
         diagonals.append(math.hypot(max(xs) - min(xs), max(ys) - min(ys)))
     if not diagonals:
         return []
+    # The drawing's own origin corner is shared: several primitives meet at (0, 0) because that
+    # is where the building is. A corner no other primitive shares is the suspicious one.
+    touching = sum(1 for prim in prims or ()
+                   if any(abs(p[0]) < 1e-9 and abs(p[1]) < 1e-9 for p in (prim.get("pts") or ())))
+    if touching > 1:
+        return []
     diagonals.sort()
     median = diagonals[len(diagonals) // 2] or 1.0
     found = []
