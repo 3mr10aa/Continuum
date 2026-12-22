@@ -302,6 +302,39 @@ def draw_items(drawing) -> list[dict]:
     from .reader.render import aci_to_rgb
 
     items = []
+    # A dimension's block already draws its dimension line and its number. The record is what
+    # carries the measurement, and emitting its line and number on top of the block's would draw
+    # every dimension twice: the same line, and the same digits in the same place. What the
+    # drawing already draws is kept, and the record only fills in what is missing.
+    drawn_segments = []
+    drawn_text_points = []
+    for prim in getattr(drawing, "prims", ()):
+        kind_of = prim.get("type")
+        if kind_of in ("line", "poly"):
+            pts = prim.get("pts") or ()
+            if len(pts) >= 2:
+                drawn_segments.append((pts[0], pts[-1]))
+        elif kind_of == "text":
+            pts = prim.get("pts") or ()
+            if pts:
+                drawn_text_points.append(pts[0])
+
+    def _line_already_drawn(start, end, tol=2.0):
+        for first, second in drawn_segments:
+            if (abs(first[0] - start[0]) <= tol and abs(first[1] - start[1]) <= tol
+                    and abs(second[0] - end[0]) <= tol and abs(second[1] - end[1]) <= tol):
+                return True
+            if (abs(first[0] - end[0]) <= tol and abs(first[1] - end[1]) <= tol
+                    and abs(second[0] - start[0]) <= tol and abs(second[1] - start[1]) <= tol):
+                return True
+        return False
+
+    def _text_already_drawn(point, tol=150.0):
+        for other in drawn_text_points:
+            if abs(other[0] - point[0]) <= tol and abs(other[1] - point[1]) <= tol:
+                return True
+        return False
+
     for prim in getattr(drawing, "prims", ()):
         state = (drawing.layers or {}).get(prim.get("layer"), {})
         role = state.get("role")
@@ -333,22 +366,22 @@ def draw_items(drawing) -> list[dict]:
             if len(pts) < 2:
                 continue
             start, end = pts[0], pts[-1]
-            items.append({"k": "dimension", "t": "line", "c": colour, "w": round(weight, 2),
-                          "l": prim.get("layer") or "",
-                          "p": [[round(start[0], 1), round(start[1], 1)],
-                                [round(end[0], 1), round(end[1], 1)]]})
             number = (prim.get("text") or "").strip()
-            if not number:
-                measured = prim.get("measure") or 0.0
-                number = f"{measured:.0f}" if measured else ""
-            if number:
-                mid = [(start[0] + end[0]) / 2.0, (start[1] + end[1]) / 2.0]
-                items.append({"k": "dimension", "t": "text", "c": colour,
-                              "w": round(weight, 2), "l": prim.get("layer") or "",
-                              "p": [[round(mid[0], 1), round(mid[1], 1),
-                                     round(prim.get("height") or 0.0, 1),
-                                     round(prim.get("rotation") or 0.0, 1)]],
-                              "s": number[:200]})
+            # "<>" is the drawing saying "put the measured value here"; it is a placeholder, not
+            # a dimension anybody can read.
+            if number in ("", "<>") and prim.get("measure"):
+                number = f"{(prim.get('measure') or 0.0):.0f}"
+            if not _line_already_drawn(start, end):
+                entry = {"k": "dimension", "t": "line", "c": colour, "w": round(weight, 2),
+                         "l": prim.get("layer") or "",
+                         "p": [[round(start[0], 1), round(start[1], 1)],
+                               [round(end[0], 1), round(end[1], 1)]]}
+                if number:
+                    # The block that draws a dimension already draws its number, in its own
+                    # place: the number travels with the line as its text rather than as a
+                    # second item that would put the same digits on the sheet twice.
+                    entry["s"] = number[:200]
+                items.append(entry)
         elif prim.get("type") == "text":
             text = (prim.get("text") or "").strip()
             if not text:
