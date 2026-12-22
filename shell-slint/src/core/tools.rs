@@ -754,7 +754,7 @@ mod tests {
         assert!(!Keys::is_ready(t));
         let mut k = keys();
         let said = k.run_tool(t);
-        assert!(said.contains("مش متاحة"), "{said}");
+        assert!(said.contains("مش متاح"), "{said}");
     }
 
     #[test]
