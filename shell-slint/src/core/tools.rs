@@ -189,6 +189,7 @@ pub const TOOLS: &[Tool] = &[
     Tool { sec: Sec::View, act: Act::ZoomAll, ar: "زوم كل", en: "Zoom all", key: "ZA", ready: Ready::Yes },
     Tool { sec: Sec::View, act: Act::ZoomWindow, ar: "زوم نافذة", en: "Zoom window", key: "ZW", ready: Ready::Yes },
     Tool { sec: Sec::View, act: Act::ZoomPrev, ar: "زوم سابق", en: "Zoom previous", key: "ZP", ready: Ready::Yes },
+    Tool { sec: Sec::View, act: Act::ZoomPicked, ar: "زوم على المختار", en: "Zoom selection", key: "Z", ready: Ready::Yes },
     Tool { sec: Sec::View, act: Act::Pan, ar: "تحريك", en: "Pan", key: "P", ready: Ready::Yes },
     Tool { sec: Sec::View, act: Act::Orbit, ar: "مدار 3D", en: "Orbit 3D", key: "3DO", ready: Ready::Yes },
     Tool { sec: Sec::View, act: Act::ViewTop, ar: "أعلى", en: "Top", key: "TOP", ready: Ready::Yes },
@@ -327,13 +328,27 @@ impl Default for Keys {
 }
 
 impl Keys {
+    /// The two names Amr types that are not a row of their own. `Z` is AutoCAD's zoom, and
+    /// on this page the zoom that matters is the one on the picked element, which is what
+    /// Z then Enter does here. `LA` is AutoCAD's layer command; the layers are a section of
+    /// the palette, and what a typed LA can honestly do is put the page on its current
+    /// layer rather than open a manager this page does not have.
+    const ALIASES: &'static [(&'static str, Act)] = &[
+        ("Z", Act::ZoomPicked),
+        ("LA", Act::LayerCurrent),
+    ];
+
     /// The tool behind an alias, AutoCAD's own names included.
     pub fn tool_for(alias: &str) -> Option<&'static Tool> {
         let up = alias.trim().to_uppercase();
         if up.is_empty() {
             return None;
         }
-        TOOLS.iter().find(|t| t.key.eq_ignore_ascii_case(&up))
+        if let Some(t) = TOOLS.iter().find(|t| t.key.eq_ignore_ascii_case(&up)) {
+            return Some(t);
+        }
+        let act = Keys::ALIASES.iter().find(|(k, _)| k.eq_ignore_ascii_case(&up))?.1;
+        TOOLS.iter().find(|t| t.act == act)
     }
 
     /// One key, as the page saw it. `text` is what Slint hands over: the character for a
@@ -645,7 +660,7 @@ impl Keys {
         let want = (c.plan_span / span_e) * 0.8;
         c.plan_zoom = want.clamp(0.2, 40.0);
         // The plan's own scale, from the same two lines View2::new uses.
-        let fit = if c.sheet.is_empty() { 0.86 } else { 0.99 };
+        let fit: f32 = if c.sheet.is_empty() { 0.86 } else { 0.99 };
         let base = if c.plan_extents[0] > 0.0 && c.plan_extents[1] > 0.0 {
             (w * fit / c.plan_extents[0].max(1.0)).min(h * fit / c.plan_extents[1].max(1.0))
         } else {
@@ -761,10 +776,13 @@ mod tests {
     fn every_section_has_rows_and_every_row_has_a_shortcut() {
         for sec in [
             Sec::Draw, Sec::Edit, Sec::Snap, Sec::Layers, Sec::View, Sec::Measure, Sec::Text,
-            Sec::Back, Sec::Scale, Sec::Aids, Sec::Building,
+            Sec::Back, Sec::Aids, Sec::Building,
         ] {
             assert!(TOOLS.iter().any(|t| t.sec == sec), "{sec:?} has no row");
         }
+        // Scale is the one section whose rows are not tools: one row per scale, built from
+        // the list itself, so the palette and the status bar cannot disagree about it.
+        assert!(!SCALES.is_empty());
         for t in TOOLS {
             assert!(!t.key.is_empty(), "{} has no shortcut", t.en);
             assert!(!t.ar.is_empty() && !t.en.is_empty());
@@ -797,8 +815,8 @@ mod tests {
         c.picked = Some("w1".into());
         assert!(Keys::zoom_to_picked(&mut c));
         // The element's centre is the page's centre: the transform's own arithmetic.
-        let fit = if c.sheet.is_empty() { 0.86 } else { 0.99 };
-        let base = (1000.0 * fit / 10000.0).min(700.0 * fit / 10000.0);
+        let fit: f32 = if c.sheet.is_empty() { 0.86 } else { 0.99 };
+        let base: f32 = (1000.0f32 * fit / 10000.0).min(700.0 * fit / 10000.0);
         let s = base * c.plan_zoom;
         let ce = [1500.0, 1250.0];
         let sx = 1000.0 / 2.0 + c.pan[0] + (ce[0] - c.plan_center[0]) * s;
