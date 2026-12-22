@@ -48,7 +48,10 @@ def _segments(drawing, layers):
     for prim in drawing.prims:
         if prim["layer"] not in layers:
             continue
-        if prim["type"] not in ("line", "poly"):
+        # A hatch line is a fill, not an edge: on a wall layer (A-DUVAR-TARAMA is a hatch on a
+        # wall) its thousands of 45-degree lines paired into walls that are not there. Its
+        # boundary polygon is the fill too, and a fill is not a wall.
+        if prim["type"] not in ("line", "poly") or prim.get("fill"):
             continue
         pts = prim.get("pts") or []
         closed = prim.get("closed") and len(pts) > 2
