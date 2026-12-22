@@ -184,7 +184,8 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
         # What each sheet holds, counted from the items themselves, plus the paper geometry the
         # file gives no sheet name at all: a page opens a tab per line here instead of inferring
         # which sheet an element belongs to from its coordinates.
-        "sheet_index": _sheet_index(model, draw_items(drawing, model)),
+        "sheet_index": _with_empty_attribs(_sheet_index(model, draw_items(drawing, model)),
+                                           drawing),
         "draw": draw_items(drawing, model),
         # The same annotation the sheet needs, in one list a page can draw without walking the
         # model: dimensions with their chains and their numbers, plus the fill. A dimension is
@@ -292,6 +293,26 @@ _DRAW_KIND = {
     "insulation": "other", "facing": "other", "detail": "other", "legend": "other",
     "reference": "other", "frame": "other", "space": "other",
 }
+
+
+def _with_empty_attribs(rows, drawing) -> list[dict]:
+    """How many attribute fields on each sheet the drawing left blank.
+
+    A blank attribute draws nothing, so it is not a draw item; but it is an entity the sheet
+    carries, and a title block with three empty fields is a fact about the drawing. Counting it
+    here keeps the drawing honest without putting empty text on the page.
+    """
+    counts = {}
+    for prim in getattr(drawing, "prims", ()):
+        if not prim.get("attrib_tag"):
+            continue
+        if (prim.get("text") or "").strip():
+            continue
+        key = prim.get("layout") or ""
+        counts[key] = counts.get(key, 0) + 1
+    for row in rows:
+        row["empty_attribs"] = counts.get(row.get("name") if row.get("name") != "(no sheet)" else "", 0)
+    return rows
 
 
 def _sheet_index(model, items) -> list[dict]:
