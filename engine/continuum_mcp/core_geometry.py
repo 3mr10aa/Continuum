@@ -217,9 +217,13 @@ def _reader_stamp() -> str:
     """
     here = Path(__file__).resolve()
     folder = here.parent / "reader"
+    # The DXF/DWG decode lives beside the reader, not in it: a cache keyed on the reader
+    # alone served answers decoded by the older decoder, which is how a fix looks like it
+    # did nothing (26-3 read 13,270 primitives from the cache and 13,286 from the code).
+    decoder = folder.parent / "programs" / "unified" / "dxf_reader.py"
     stamps = []
     # This file draws the answer together with the reader, so its own change counts too.
-    for file in [here] + sorted(folder.glob("*.py")):
+    for file in [here, decoder] + sorted(folder.glob("*.py")):
         try:
             stamps.append(int(file.stat().st_mtime))
         except OSError:

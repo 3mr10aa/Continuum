@@ -9,6 +9,7 @@ silently dropped. DWG is handed to LibreDWG's `dwg2dxf` when it is on PATH.
 from __future__ import annotations
 
 import hashlib
+import io
 import math
 import re
 import shutil
@@ -82,14 +83,27 @@ class _Record:
 
 
 def _records(text: str):
-    lines = text.splitlines()
+    """Group-code pairs, read as a stream.
+
+    `text.splitlines()` is a list of every line in the file: on an 80 MB DXF that is 9.7
+    million line objects, about half a gigabyte before a single record is built, and it is
+    what put a 14 MB DWG over a 2 GB machine's head. The lines are read one at a time here
+    instead - the same records, without the copy of the file that was only ever a means to
+    them.
+    """
+    stream = io.StringIO(text)
+    number = 0
     current = None
-    for i in range(0, len(lines) - 1, 2):
+    for code_line in stream:
+        value_line = stream.readline()
+        if not value_line:
+            break
+        number += 2
         try:
-            code = int(lines[i].strip())
+            code = int(code_line.strip())
         except ValueError as exc:
-            raise DxfError(f"line {i + 1}: expected a group code, got {lines[i][:30]!r}") from exc
-        value = lines[i + 1].rstrip("\r")
+            raise DxfError(f"line {number - 1}: expected a group code, got {code_line[:30]!r}") from exc
+        value = value_line.rstrip("\r\n")
         if code == 0:
             if current is not None:
                 yield current
@@ -98,6 +112,37 @@ def _records(text: str):
             current.data.append((code, value))
     if current is not None:
         yield current
+
+
+def _group_stream(records):
+    """`_group`, one record at a time.
+
+    The list version holds every record of the ENTITIES section in memory beside the
+    primitives they become. Nothing needs them after they are read, so they are handed on as
+    they are decoded: the same attachment of VERTEX/ATTRIB children to their parent, without
+    the second copy of the drawing.
+    """
+    pending = None
+    for r in records:
+        if pending is not None:
+            if r.kind in ("VERTEX", "ATTRIB"):
+                pending.children.append(r)
+                continue
+            if r.kind == "SEQEND":
+                yield pending
+                pending = None
+                continue
+            # The next entity is not this one's child: the parent is complete now, and only
+            # now - a primitive built before its vertices and attributes were attached is a
+            # polyline with no shape and a block reference with no text (16 of them on 26-3).
+            yield pending
+            pending = None
+        if r.kind == "POLYLINE" or (r.kind == "INSERT" and r.first(66, "0").strip() == "1"):
+            pending = r
+            continue
+        yield r
+    if pending is not None:
+        yield pending
 
 
 def _group(records):
@@ -399,9 +444,12 @@ def records_of_text(text: str) -> dict:
     """Group-0 record counts by type, from DXF text: the file's own, or a converter's."""
     counts, section, named = {}, None, False
     structural = {"BLOCK", "ENDBLK", "SECTION", "ENDSEC", "EOF", "TABLE", "ENDTAB", "CLASS"}
-    lines = text.splitlines()
-    for i in range(0, len(lines) - 1, 2):
-        code, value = lines[i].strip(), lines[i + 1].strip()
+    stream = io.StringIO(text)
+    for code_line in stream:
+        value_line = stream.readline()
+        if not value_line:
+            break
+        code, value = code_line.strip(), value_line.strip()
         if code == "0":
             named = False
             if value == "SECTION":
@@ -472,13 +520,25 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
     if path.stat().st_size > MAX_BYTES:
         raise Unreadable("file larger than 200 MB")
     original = path.read_bytes()
+    digest = hashlib.sha256(original).hexdigest()
     converted = path.suffix.lower() == ".dwg"
     raw = _dwg_to_dxf(path) if converted else original
     if raw.startswith(b"AutoCAD Binary DXF"):
         raise Unreadable("binary DXF is not supported; save as ASCII DXF")
-    insunits, section, entity_records, blocks = 0, None, [], {}
+    # The bytes are not needed once they are text: a 14 MB DWG is an 80 MB DXF and a 230 MB
+    # string, and holding all three at once is what a 2 GB machine cannot do. The record
+    # counts are taken in the one pass that reads them, instead of decoding the whole file a
+    # second time for the count.
+    text = _decode(raw)
+    del raw, original
+    counted = {} if converted else None
+    structural = {"BLOCK", "ENDBLK", "SECTION", "ENDSEC", "EOF", "TABLE", "ENDTAB", "CLASS"}
+    insunits, section, blocks = 0, None, {}
     block = None
-    for r in _records(_decode(raw)):
+    # Pass one: the header's units, the blocks, and (for a DWG) the converter's own record
+    # counts. The blocks are what an INSERT is drawn by, so they have to be in hand before
+    # the entities that reference them are read - and they are small next to the entities.
+    for r in _records(text):
         if r.kind == "SECTION":
             section = r.first(2, "").strip()
             if section == "HEADER":
@@ -489,10 +549,10 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
                     elif variable == "$INSUNITS" and code == 70:
                         insunits = int(value.strip())
             continue
+        if counted is not None and section in ("ENTITIES", "BLOCKS") and r.kind not in structural:
+            counted[r.kind] = counted.get(r.kind, 0) + 1
         if r.kind == "ENDSEC":
             section = None
-        elif section == "ENTITIES":
-            entity_records.append(r)
         elif section == "BLOCKS":
             if r.kind == "BLOCK":
                 block = (r.first(2, "").strip(), (r.num(10), r.num(20)), [])
@@ -502,7 +562,21 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
             elif block:
                 block[2].append(r)
     expander = _Expander(blocks)
-    expander.walk(_group(entity_records))
+
+    def entities():
+        """The ENTITIES section, decoded as the expander asks for it."""
+        inside = None
+        for r in _records(text):
+            if r.kind == "SECTION":
+                inside = r.first(2, "").strip()
+                continue
+            if r.kind == "ENDSEC":
+                inside = None
+                continue
+            if inside == "ENTITIES":
+                yield r
+
+    expander.walk(_group_stream(entities()))
     if not expander.out:
         raise Unreadable(f"{path.name}: no readable entities (is this an ASCII DXF?)")
     scale = INSUNITS_TO_MM.get(insunits)
@@ -515,12 +589,12 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
         for key in ("r", "width", "depth", "height"):
             if key in e:
                 e[key] *= scale
-    return {"file": path.name, "sha256": hashlib.sha256(original).hexdigest(), "insunits": insunits,
+    return {"file": path.name, "sha256": digest, "insunits": insunits,
             "units_assumed": assumed, "scale_mm": scale, "entities": expander.out, "exit_code": EXIT_READ,
             "unsupported": dict(sorted(expander.unsupported.items())),
             # A DWG is decoded by dwg2dxf first, so these are the converter's records, not the
             # DWG container's: the container declares no per-type count of its own.
-            "records": records_of_text(_decode(raw)) if converted else None,
+            "records": dict(sorted(counted.items())) if counted is not None else None,
             "records_source": (f"converted DXF from dwg2dxf ({_converter_version(shutil.which('dwg2dxf') or 'dwg2dxf')})"
                                if converted else "the file itself"),
             "expansion": {"max_depth": expander.max_depth, "blocks_expanded": expander.expanded,
