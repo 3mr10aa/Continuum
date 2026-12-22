@@ -253,8 +253,11 @@ struct View2 {
 
 impl View2 {
     fn new(args: &PlanArgs, w: f32, h: f32) -> Self {
-        let sx = w * 0.86 / args.extents[0].max(1.0);
-        let sy = h * 0.86 / args.extents[1].max(1.0);
+        // A drawing gets a margin so it is not edge to edge. A sheet is a page: the paper is
+        // the page, and the margin that suits a model leaves an A1 sheet at half the window.
+        let fit = if args.sheet.is_empty() { 0.86 } else { 0.99 };
+        let sx = w * fit / args.extents[0].max(1.0);
+        let sy = h * fit / args.extents[1].max(1.0);
         let base = if args.extents[0] > 0.0 && args.extents[1] > 0.0 {
             sx.min(sy)
         } else {

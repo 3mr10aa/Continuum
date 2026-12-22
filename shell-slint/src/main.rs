@@ -8888,6 +8888,10 @@ fn core_show_answer(
                                 });
                             }
                         }
+                        // Everything up to here is this sheet's paper. What comes after is the
+                        // model inside its windows, in model millimetres, and it must not
+                        // decide how much of the page the paper takes.
+                        let paper_end = c.sheet.len();
                         #[cfg(feature = "frames")]
                         {
                             let mut per: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
@@ -8996,26 +9000,42 @@ fn core_show_answer(
                                     height: third,
                                 });
                             }
-                            // The frame is the union of the windows the sheet states: they are
-                            // where the sheet's content actually is. A box taken from every
-                            // stray element stretches the sheet to nothing.
-                            let (mut fx0, mut fy0) = (cx - pw / 2.0, cy - ph / 2.0);
-                            let (mut fx1, mut fy1) = (cx + pw / 2.0, cy + ph / 2.0);
-                            for shape in &c.sheet {
+                            // The frame is the sheet's paper, not the windows drawn on it: the
+                            // outermost fifth of a per cent of the paper's points is a stray
+                            // line carried over from another sheet, and the rest is the sheet.
+                            let mut xs: Vec<f32> = Vec::new();
+                            let mut ys: Vec<f32> = Vec::new();
+                            let mut skipped_dims = 0usize;
+                            for shape in &c.sheet[..paper_end] {
+                                // A dimension states its points in model millimetres while it
+                                // sits on paper: in the sheet's box it is a line forty metres
+                                // long on an A1 page. It is drawn where it says; it does not
+                                // decide the page.
+                                if shape.rank == 7 {
+                                    skipped_dims += 1;
+                                    continue;
+                                }
                                 for p in &shape.pts {
-                                    if p[0] >= fx0 - pw && p[0] <= fx1 + pw && p[1] >= fy0 - ph && p[1] <= fy1 + ph {
-                                        fx0 = fx0.min(p[0]);
-                                        fy0 = fy0.min(p[1]);
-                                        fx1 = fx1.max(p[0]);
-                                        fy1 = fy1.max(p[1]);
-                                    }
+                                    xs.push(p[0]);
+                                    ys.push(p[1]);
                                 }
                             }
+                            let _ = skipped_dims;
+                            let (fx0, fy0, fx1, fy1) = if xs.len() > 64 {
+                                let pick = |v: &mut Vec<f32>, q: f32| -> f32 {
+                                    v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                                    v[((v.len() - 1) as f32 * q) as usize]
+                                };
+                                (pick(&mut xs, 0.002), pick(&mut ys, 0.002), pick(&mut xs, 0.998), pick(&mut ys, 0.998))
+                            } else {
+                                (cx - pw / 2.0, cy - ph / 2.0, cx + pw / 2.0, cy + ph / 2.0)
+                            };
+                            #[cfg(feature = "frames")]
+                            println!("gate frame: paper={} dims_skipped={} pts={} box=({:.1},{:.1})..({:.1},{:.1})", paper_end, skipped_dims, xs.len(), fx0, fy0, fx1, fy1);
                             c.plan_center = [(fx0 + fx1) / 2.0, (fy0 + fy1) / 2.0];
-                            // Fifteen per cent past the windows, so the title block beside them
-                            // is on the page and not cut at its edge.
-                            c.plan_extents = [(fx1 - fx0) * 1.15, (fy1 - fy0) * 1.15];
-                            c.plan_span = (fx1 - fx0).max(fy1 - fy0) * 1.15;
+                            // Two per cent past the paper's edge: the paper is the page.
+                            c.plan_extents = [(fx1 - fx0) * 1.02, (fy1 - fy0) * 1.02];
+                            c.plan_span = (fx1 - fx0).max(fy1 - fy0) * 1.02;
                             c.plan_zoom = 1.0;
                             c.pan = [0.0, 0.0];
                         }
@@ -9111,6 +9131,10 @@ fn core_show_answer(
                             c.plan_span = w.max(h) * 1.05;
                             c.plan_zoom = 1.0;
                             c.pan = [0.0, 0.0];
+                        } else if sheet_layout.is_some() {
+                            // The sheet's box was taken from its paper above. Fitting it again
+                            // from what is drawn on it is what put a dimension forty metres
+                            // long into the page's box and shrank the paper to a stamp.
                         } else if c.sheet.iter().any(|s| s.pts.len() > 1) {
                             let _ = fit_plan_to_sheet(&mut c, sheet_layout.map(|(w, h, _)| (w, h)));
                         } else {
