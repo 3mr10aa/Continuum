@@ -745,6 +745,7 @@ def _ledger(drawing, used_prims):
     """
     by_type = defaultdict(lambda: {"read": 0, "unread": 0, "layers": set()})
     named = defaultdict(int)
+    unread_records = []
     for prim in drawing.prims:
         kind = prim["type"]
         role = drawing.layers.get(prim["layer"], {}).get("role")
@@ -766,6 +767,17 @@ def _ledger(drawing, used_prims):
         elif prim.get("parent"):
             slot["read"] += 1
             named["block content"] += 1
+        elif kind == "hatch_line":
+            # A hatch line is the fill the reader itself generated from a HATCH it read. It is
+            # not a file record and it is not an element: counting it as unread made a drawing
+            # with 5,001 correctly read fills look like 5,001 failures.
+            slot["read"] += 1
+            named["hatch/fill lines"] += 1
+        elif kind == "viewport":
+            # A viewport is the window a sheet looks through, not a piece of the drawing. It is
+            # read, and the one type a drawing may carry without being drawn.
+            slot["read"] += 1
+            named["viewport (a window, not geometry)"] += 1
         elif kind in ("line", "poly", "circle", "text", "insert"):
             # a type the reader understands, on a layer no rule claims: named by what it is
             slot["read"] += 1
@@ -774,6 +786,9 @@ def _ledger(drawing, used_prims):
             # a type the reader has no handler for: this is the one thing that must be refused
             slot["unread"] += 1
             named[f"UNREAD {kind} on {prim['layer']}"] += 1
+            # A count says the drawing has a problem; the handle says which record it is.
+            unread_records.append({"kind": kind, "layer": prim["layer"],
+                                   "id": prim.get("id"), "handle": prim.get("handle")})
     # The file's own record names, before any rule. The decoder builds primitives only from
     # the types it knows, so a type it does not know leaves no trace above: without this pass
     # the ledger would call a file complete while 560 dimensions in it were never looked at.
@@ -793,6 +808,10 @@ def _ledger(drawing, used_prims):
         if was_read < count:
             unread_types[name] = count - was_read
             named[f"UNREAD {name} (no rule reads this type)"] += count - was_read
+            for record in (drawing.meta.get("unsupported_records") or []):
+                if record.get("kind") == name:
+                    unread_records.append({"kind": name, "handle": record.get("handle"),
+                                           "source": "file record"})
     # Records defined in a block the drawing never places are defined, not drawn. They leave the
     # "unread" column and get their own, because an unused definition is not a reading failure.
     unused = dict(drawing.meta.get("unused_block_records") or {})
@@ -815,6 +834,9 @@ def _ledger(drawing, used_prims):
         "types": types,
         "named": dict(sorted(named.items(), key=lambda kv: -kv[1])),
         "unread": unread,
+        # The same unread set, named record by record: kind, layer, primitive id and the file's
+        # own handle. A number with no handle is a number nobody can go and look at.
+        "unread_records": unread_records,
         "unread_types": dict(sorted(unread_types.items(), key=lambda kv: -kv[1])),
         "record_types": dict(sorted(record_types.items(), key=lambda kv: -kv[1]["in_file"])),
         "unused_block_records": dict(sorted(unused.items(), key=lambda kv: -kv[1])),
@@ -1443,6 +1465,8 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
                          f"wall-like face pairs are on {', '.join(layer for layer, _ in ranked) or 'no layer'}"),
             })
     used = {}
+    # A dimension record is read: it is the measurement, and its block is the drawing of it.
+    # Without this the ledger called 560 dimensions unread while the model carried all 560.
     for body in bodies:
         for face in body.get("faces") or ():
             used[id(face)] = "wall face"
@@ -1531,6 +1555,10 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
     rooms = _rooms_bound_by(rooms, walls)
     grid = _grid(drawing, axis_layers)
     dimensions, dimension_chains = _dimensions(drawing)
+    dimension_ids = {prim_id for dimension in dimensions for prim_id in dimension["prims"]}
+    for prim in drawing.prims:
+        if prim.get("id") in dimension_ids:
+            used[id(prim)] = "dimension"
     hatches = _wall_hatches(drawing, walls)
     for wall in walls:
         wall["hatch_prims"] = hatches.get(wall["id"], [])

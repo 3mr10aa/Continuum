@@ -356,6 +356,13 @@ def _primitive(r: _Record):
             aligned = point
         text = _clean_text(raw)
         if not text:
+            # A TEXT or ATTRIB that carries no value is a field the drawing left blank. It was
+            # read; calling it unread put 72 records in the unsupported column and said nothing
+            # about the drawing. It is kept, marked empty, and the sheet draws nothing for it.
+            if k in ("TEXT", "ATTRIB", "MTEXT"):
+                return {**base, "type": "text", "pts": [point if k == "MTEXT" else mx(point)],
+                        "text": "", "empty": True, "height": r.num(40, 0.0),
+                        "rotation": r.num(50, 0.0), "insertion_pt": list(mx(insertion))}
             return None
         prim = {**base, "type": "text", "pts": [point if k == "MTEXT" else mx(point)], "text": text,
                 "height": r.num(40, 0.0), "rotation": r.num(50, 0.0),
@@ -371,6 +378,9 @@ class _Expander:
         self.blocks = blocks
         self.out = []
         self.unsupported = {}
+        # A count of unread records by type says a drawing has 87 problems; naming the records
+        # says which 87. Every unread record is kept here with its handle.
+        self.unsupported_records = []
         self.ignored = {}
         self.read_by_kind = {}
         self.hatch_counts = {"boundaries": 0, "lines_generated": 0, "capped": 0}
@@ -434,6 +444,27 @@ class _Expander:
                 # drawing and goes in the model, marked as living on the sheet.
                 # A viewport is read now: it is the window that gives the sheet its scale.
                 # It is never a wall, a room or a solid - it is a window.
+                # A sheet's own hatching and its block references are drawing, not noise: the
+                # title block is an INSERT, the legend's fill is a HATCH, and routing them
+                # through the flat primitive reader counted every one of them as unread.
+                before = len(self.out)
+                if r.kind == "HATCH":
+                    self.hatch(r, transform, parent, layer)
+                elif r.kind == "INSERT":
+                    self.read_by_kind["INSERT"] = self.read_by_kind.get("INSERT", 0) + 1
+                    self.insert(r, transform, parent, layer, depth)
+                else:
+                    e = _primitive(r)
+                    if e is not None:
+                        self.read_by_kind[r.kind] = self.read_by_kind.get(r.kind, 0) + 1
+                        self.emit(e)
+                for prim in self.out[before:]:
+                    prim["space"] = "paper"
+                if len(self.out) > before or r.kind in ("HATCH", "INSERT"):
+                    continue
+                self.unsupported[r.kind] = self.unsupported.get(r.kind, 0) + 1
+                self.unsupported_records.append({"kind": r.kind, "handle": r.first(5, "").strip()})
+                continue
                 e = _primitive(r)
                 if e is not None:
                     e["space"] = "paper"
@@ -443,6 +474,7 @@ class _Expander:
                     self.emit(e)
                     continue
                 self.unsupported[r.kind] = self.unsupported.get(r.kind, 0) + 1
+                self.unsupported_records.append({"kind": r.kind, "handle": r.first(5, "").strip()})
                 continue
             if r.kind == "HATCH":
                 self.hatch(r, transform, parent, layer)
@@ -490,10 +522,13 @@ class _Expander:
                     self.read_by_kind["DIMENSION"] = self.read_by_kind.get("DIMENSION", 0) + 1
                     continue
                 self.unsupported["DIMENSION"] = self.unsupported.get("DIMENSION", 0) + 1
+                self.unsupported_records.append({"kind": "DIMENSION",
+                                                 "handle": r.first(5, "").strip()})
                 continue
             e = _primitive(r)
             if e is None:
                 self.unsupported[r.kind] = self.unsupported.get(r.kind, 0) + 1
+                self.unsupported_records.append({"kind": r.kind, "handle": r.first(5, "").strip()})
                 continue
             self.read_by_kind[r.kind] = self.read_by_kind.get(r.kind, 0) + 1
             if parent:
@@ -836,6 +871,7 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
             "plot_paper_units": plot_paper_units,
             "entities": expander.out, "exit_code": EXIT_READ,
             "unsupported": dict(sorted(expander.unsupported.items())),
+            "unsupported_records": list(expander.unsupported_records),
             "ignored": dict(sorted(expander.ignored.items())),
             "read_by_kind": dict(sorted(expander.read_by_kind.items())),
             "block_names": sorted(expander.block_names),
