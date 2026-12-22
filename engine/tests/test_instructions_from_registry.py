@@ -46,7 +46,10 @@ class InstructionsFromRegistryTests(unittest.TestCase):
         undescribed = [group for group in groups if GROUPS.get(group, "other tools") not in text]
         self.assertEqual(undescribed, [], f"a group with tools has no line in the instructions: {undescribed}")
         core = sorted(name for name in offered if group_of(name) == "core")
-        self.assertEqual(core, ["discover", "ping"],
+        # No tool lands in "core" by falling through the prefix table any more: `discover` and
+        # `ping` are named as system tools now, which is what they are. The list stays in the
+        # assertion so a new tool that falls through is caught by name, not by count.
+        self.assertEqual(core, [],
                          f"a tool fell through to 'core' and is described as discovery: {core}")
         self.assertIn("discover", text, "the instructions do not say how to list every tool")
 

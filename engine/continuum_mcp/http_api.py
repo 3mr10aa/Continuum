@@ -634,6 +634,13 @@ def _read_health(app) -> dict:
         return {}
 
 
+# model_health.json is a read-modify-write file: two runs that finish at the same moment both
+# read the old map and the later write drops the earlier provider's row. One writer at a time,
+# in this process and across processes (the API and the stdio server can share one data dir), and
+# the file is replaced whole so a reader never sees half of it.
+MODEL_HEALTH_LOCK = "model_health.lock"
+
+
 def _record_model(app, provider: str, model: str, ok: bool, status=None) -> None:
     """Remember what a provider did with one model id.
 
@@ -642,16 +649,27 @@ def _record_model(app, provider: str, model: str, ok: bool, status=None) -> None
     into the same wall.
     """
     import json, time
-    data = _read_health(app)
-    row = data.setdefault(provider, {}).setdefault(model, {})
-    row["ok"] = bool(ok)
-    row["status"] = status
-    row["at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+    from .drawing.legacy.filelock import LockTimeout, exclusive
+    path = _health_path(app)
     try:
-        _health_path(app).parent.mkdir(parents=True, exist_ok=True)
-        _health_path(app).write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    except Exception:
-        pass
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with exclusive(str(path.parent / MODEL_HEALTH_LOCK), timeout=5.0):
+            data = _read_health(app)
+            row = data.setdefault(provider, {}).setdefault(model, {})
+            row["ok"] = bool(ok)
+            row["status"] = status
+            row["at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+            os.replace(tmp, path)
+    except (OSError, LockTimeout) as exc:
+        # A health note that could not be written is worth a line in the log, never a silence:
+        # the next attempt will walk into the same model again and nobody would know why.
+        try:
+            app.run_log.append({"event": "model_health_write_failed", "provider": provider,
+                                "model": model, "error": f"{type(exc).__name__}: {exc}"})
+        except Exception:  # noqa: BLE001 - the log is the report; failing to report is not fatal
+            pass
 
 
 def next_model(app, model: dict, *, tried: set | None = None,
@@ -1344,6 +1362,11 @@ class ApiServer:
                 self._send(code, redact_obj(payload))
 
             def _body(self) -> dict:
+                # A chunked body has no Content-Length, and reading it as "no body" turned a
+                # request the engine cannot parse into a request that looked empty. Say which.
+                if (self.headers.get("Transfer-Encoding") or "").strip():
+                    raise ValueError(
+                        "Transfer-Encoding is not supported: send Content-Length with the body.")
                 raw_length = self.headers.get("Content-Length") or 0
                 try:
                     length = int(raw_length)
@@ -1736,7 +1759,7 @@ class ApiServer:
                     # could grant was unusable from the interface the person is
                     # actually looking at, so the person's own sentence gets a route.
                     body = self._body() or {}
-                    extra = sorted(set(body) - {"words"})
+                    extra = sorted(set(body) - {"words", "chat_id"})
                     if extra:
                         # A scope name, a boolean or a flag is the interface speaking,
                         # not the person, and this route refuses to read it as consent.
@@ -1757,12 +1780,23 @@ class ApiServer:
                         # being told what to say, not shown a broken server.
                         return self._fail(403, "approval_required",
                                           str(exc).replace("ApprovalRequired: ", ""))
-                    ask = read_automation_words(words)
+                    # The chat the sentence was typed in is context, not a permission flag: it is
+                    # what "for this chat" resolves against. Without it a sentence naming one chat
+                    # resolved to no scope at all, and this route wrote the project-wide grant.
+                    ask = read_automation_words(words, chat_id=(body.get("chat_id") or None))
                     if ask is None or not ask.understood or not ask.automatic:
                         return self._fail(403, "not_a_grant",
                                           (ask.question if ask is not None and not ask.understood else
                                            "That sentence is not a grant the engine recognises. "
                                            "Nothing was granted."))
+                    if ask.names_chat or ask.chat_id is not None:
+                        # One scope, said out loud: this route grants the project-wide model-call
+                        # scope, and a sentence about a single chat cannot widen into it. The chat
+                        # has its own record, written by the settings surface.
+                        return self._fail(403, "one_chat_only",
+                                          "That sentence is about one chat. This route sets the "
+                                          "project-wide model-call grant, so nothing was granted: "
+                                          "set the chat's own automation in Settings.")
                     record = app.permissions.grant("automation.model_call", user_words=words)
                     app.run_log.append({"event": "permission_granted",
                                         "scope": "automation.model_call", "surface": "http",
@@ -1774,7 +1808,7 @@ class ApiServer:
                     # the same shape as grant and no stricter a lock: his own sentence,
                     # read by the engine, logged with the words and the time.
                     body = self._body() or {}
-                    extra = sorted(set(body) - {"words"})
+                    extra = sorted(set(body) - {"words", "chat_id"})
                     if extra:
                         return self._fail(400, "bad_request",
                                           "This route takes the person's own sentence in 'words' and "
@@ -1784,11 +1818,17 @@ class ApiServer:
                     if not words:
                         return self._fail(400, "bad_request",
                                           "Nothing to read: send the person's own sentence in 'words'.")
-                    ask = read_automation_words(words)
+                    ask = read_automation_words(words, chat_id=(body.get("chat_id") or None))
                     if ask is None or not ask.understood or ask.automatic:
                         return self._fail(403, "not_a_grant",
                                           "That sentence is not a revoke the engine recognises. "
                                           "Nothing was revoked.")
+                    if ask.names_chat or ask.chat_id is not None:
+                        # "stop it in this chat" must not take the project-wide grant with it.
+                        return self._fail(403, "one_chat_only",
+                                          "That sentence is about one chat. This route revokes the "
+                                          "project-wide model-call grant, so nothing was revoked: "
+                                          "set the chat's own automation in Settings.")
                     removed = app.permissions.revoke("automation.model_call")
                     app.run_log.append({"event": "permission_revoked",
                                         "scope": "automation.model_call", "surface": "http",
@@ -3132,6 +3172,11 @@ MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024
 # rather than a refusal once that route exists, and that becomes a one-line change here.
 SET_ASIDE_SAID = {
     "unsupported_kind": "{name}: the chat cannot read a {kind} attachment, so it was left out",
+    # A drawing that arrived with no usable bytes is not a failed read: there was nothing to
+    # read. The two are different sentences because they send the person to different places -
+    # one to the file, one to the reader - and this key was lost in the reader merge, which sent
+    # both through "the reader could not open it".
+    "unreadable_drawing": "{name}: the drawing arrived without usable bytes, so it was left out",
     "unreadable_image": "{name}: the image arrived without usable data, so it was left out",
     "unreadable_text": "{name}: the text file arrived without its text, so it was left out",
     "too_large": "{name}: the files together are over the 8 MB limit, so it was left out",
@@ -3301,7 +3346,9 @@ def _with_attachments(messages: list, attachments: list, session_id: str = "") -
                 continue
             raw = item.get("data_b64")
             if not raw:
-                put_aside(name, kind, "drawing_read_failed")
+                # Nothing arrived to read. That is not the reader failing to open a file - the
+                # person is sent to the file, not to the reader - so the reason says which.
+                put_aside(name, kind, "unreadable_drawing")
                 continue
             try:
                 payload = base64.b64decode(raw, validate=True)
