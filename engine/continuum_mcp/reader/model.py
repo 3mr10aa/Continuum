@@ -42,6 +42,45 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
     else:
         model_only = drawing
     plan = recognise(model_only, wall_height=wall_height)
+    if not plan.get("walls"):
+        # Two recognisers read a plan in this tree. When the one this page draws from finds no
+        # wall at all and the other one reads the same lines into walls, the drawing is not
+        # empty - and a page that says "nothing to build" over a plan full of walls is the
+        # worse of the two answers. The model says which one drew it.
+        from ..programs.autodesk.tools import model as autodesk_model
+
+        try:
+            # The two readers name the same shapes differently - one says "line", the other
+            # "LINE" - and a recogniser fed the wrong names finds nothing and blames the file.
+            names = {"line": "LINE", "poly": "LWPOLYLINE", "circle": "CIRCLE", "text": "TEXT",
+                     "insert": "INSERT", "point": "POINT", "solid": "SOLID"}
+            other = autodesk_model.recognize(
+                [{**dict(prim), "type": names.get(str(prim.get("type")).lower(), str(prim.get("type")).upper())}
+                 for prim in model_only.prims])
+        except Exception:
+            other = {}
+        if other.get("walls"):
+            plan["walls"] = [
+                {"id": w["id"], "level": "L1", "start": tuple(w["start"]), "end": tuple(w["end"]),
+                 "thickness": w["thickness"], "height": wall_height, "layer": w["layer"],
+                 "form": "straight", "path": [tuple(w["start"]), tuple(w["end"])],
+                 "length": math.hypot(w["end"][0] - w["start"][0], w["end"][1] - w["start"][1]),
+                 "source": {"layer": w["layer"], "form": "straight"}}
+                for w in other["walls"]]
+            plan["openings"] = [
+                {"id": o["id"], "kind": o["kind"], "host": o.get("host"), "offset": o.get("offset"),
+                 "width": o["width"], "height": o.get("height", 2100.0), "sill": o.get("sill", 0.0),
+                 "level": "L1", "layer": o.get("layer", ""),
+                 # The page marks an opening at the point it was drawn at; an opening read
+                 # without one is placed at the middle of the wall it sits in.
+                 "center": o.get("center") or ((o.get("host_wall") or {}).get("center") if isinstance(o.get("host_wall"), dict) else None)
+                           or (0.0, 0.0),
+                 "symbol": o.get("symbol")}
+                for o in (other.get("openings") or [])]
+            plan["recogniser"] = "programs/autodesk/tools/model.py"
+            drawing.notes.append(
+                f"{len(plan['walls'])} walls and {len(plan['openings'])} openings were read by "
+                f"programs/autodesk/tools/model.py: the page's own recogniser found none in this file")
     verdict = classify(drawing, plan)
 
     walls = [{"id": w["id"], "level": "L1", "start": w["start"], "end": w["end"],
