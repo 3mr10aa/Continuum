@@ -1380,6 +1380,41 @@ def _rooms_bound_by(rooms, walls, tol=1.5):
     return rooms
 
 
+def _axis_walls(segs):
+    """Walls read from a single line each, when the drawing carries no second face.
+
+    A plan drawn with one line per wall has no thickness anywhere in it. Reading that as zero
+    walls hides a building; inventing a thickness would put a number on the sheet that the
+    drawing never stated. So each line becomes a wall with its axis and no thickness, marked
+    axis_only and given the reason, and it is counted apart from the measured walls.
+    """
+    bodies = _merge([{"layer": seg["layer"], "o": seg["o"], "off": seg["off"],
+                      "a": seg["a"], "b": seg["b"], "t": 0.0,
+                      "f1": seg["off"], "f2": seg["off"], "faces": [seg["prim"]]}
+                     for seg in segs])
+    walls = []
+    for body in bodies:
+        if body["o"] == "H":
+            start, end = (body["a"], body["off"]), (body["b"], body["off"])
+            axis = [[round(body["a"], 1), round(body["off"], 1)],
+                    [round(body["b"], 1), round(body["off"], 1)]]
+        else:
+            start, end = (body["off"], body["a"]), (body["off"], body["b"])
+            axis = [[round(body["off"], 1), round(body["a"], 1)],
+                    [round(body["off"], 1), round(body["b"], 1)]]
+        walls.append({
+            "id": f"A{len(walls) + 1:03d}",
+            "start": [round(start[0], 1), round(start[1], 1)],
+            "end": [round(end[0], 1), round(end[1], 1)],
+            "axis": axis, "face_left": None, "face_right": None,
+            "thickness": None, "thickness_reason": "not_in_source",
+            "length": round(body["b"] - body["a"], 1), "layer": body["layer"],
+            "form": "axis_only", "kind": "wall",
+            "prims": [p.get("id") for p in body["faces"] if p.get("id")],
+        })
+    return walls
+
+
 def recognise(drawing, wall_height: float = 3000.0) -> dict:
     """A plan Drawing -> the model the page draws and the numbers it prints.
 
@@ -1439,6 +1474,28 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
             cut_wall_layers = set(cut_wall_layers) | set(by_geometry)
             segs = _segments(building, cut_wall_layers)
     walls, plates, bodies = _walls(segs)
+    axis_walls = []
+    if not walls and segs:
+        # No face pair anywhere on the wall layers: this drawing writes each wall as one line.
+        axis_walls = _axis_walls(segs)
+    # The form is decided once per file, from what the file carries, and written where every
+    # reader of the model can see it: two faces paired, one line per wall, or no wall at all.
+    # A zero with no reason next to it is the worst answer available.
+    if walls:
+        wall_form = "two_faces"
+        wall_form_reason = (f"{len(walls)} walls, each paired from two faces on "
+                            f"{len({w['layer'] for w in walls})} layer(s)")
+    elif axis_walls:
+        wall_form = "axis_only"
+        wall_form_reason = (f"{len(axis_walls)} wall lines on the layers the file names for "
+                            "walls and no second face anywhere in the file: each wall is its "
+                            "axis, and its thickness is not in the source")
+    else:
+        wall_form = "none"
+        named = ", ".join(f"{name} ({_linework(name)} linework primitives)"
+                           for name in sorted(wall_layers)) or "no layer is named for walls"
+        wall_form_reason = (f"no layer in the file pairs into closed faces; layers named for "
+                            f"walls: {named}")
     # A layer called Paredes that carries no wall is a fact, not a detail: say which layer is
     # named for walls and empty, and which layers do carry wall-like face pairs, so a zero has
     # a reason written next to it instead of a shrug.
@@ -1592,6 +1649,7 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "suspects": len(suspects),
         "slabs": len(slabs),
         "walls": len(walls),
+        "walls_axis_only": len(axis_walls),
         "plates": len(plates),
         "openings": len(openings),
         "legend_items": len(legend_items),
@@ -1612,6 +1670,9 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
     }
     return {
         "walls": walls,
+        "axis_walls": axis_walls,
+        "wall_form": wall_form,
+        "wall_form_reason": wall_form_reason,
         "plates": plates,
         "openings": openings,
         "legend_items": legend_items,

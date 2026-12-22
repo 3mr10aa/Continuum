@@ -121,6 +121,20 @@ def _unclassified(drawing) -> list:
     return rows
 
 
+def _meta_with_wall_form(meta: dict, plan: dict) -> dict:
+    """The drawing's own meta, with the form its walls take written into it once.
+
+    The form is a property of the file, not of one frame: two faces paired, one line per wall,
+    or none. It is written here as well as at the top of the model so that anything reading the
+    file's meta - a shell, a report, the next reader - gets it without knowing where to look,
+    and gets the reason with it.
+    """
+    out = dict(meta or {})
+    out["wall_form"] = plan.get("wall_form")
+    out["wall_form_reason"] = plan.get("wall_form_reason")
+    return out
+
+
 def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                 pdf_scale: float | None = None, keep: bool = False,
                 svg3d_path: str | None = None):
@@ -236,6 +250,11 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         "levels": [{"id": "L1", "name": "Level 1", "elevation": 0.0}],
         "walls": walls,
         "plates": plates,
+        # Walls read as one line each, with no thickness in the drawing, and the form this
+        # drawing's walls take: two faces, one axis, or none at all.
+        "axis_walls": plan.get("axis_walls") or [],
+        "wall_form": plan.get("wall_form"),
+        "wall_form_reason": plan.get("wall_form_reason"),
         "openings": openings,
         "legend_items": legend_items,
         "lines": lines,
@@ -267,7 +286,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                           "frozen": state.get("frozen", False)}
                    for name, state in drawing.layers.items()},
         "notes": list(drawing.notes),
-        "meta": drawing.meta,
+        "meta": _meta_with_wall_form(drawing.meta, plan),
         "wall_height": wall_height,
         # Two units, two fields: the model's and the sheet's. A number that does not say which
         # one it is in cannot be checked, and the sheet is not drawn in the model's unit.
