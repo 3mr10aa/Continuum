@@ -156,6 +156,19 @@ class ReadTests(unittest.TestCase):
         self.assertEqual(out["counts"]["columns"], 99)
         sizes = sorted({round(c["width"]) for c in out["model"]["columns"]})
         self.assertEqual(sizes, [250, 290, 330], "the size is what the block draws")
+        # Every opening carries the layer it was drawn on. Without it the page had 292 holes in
+        # walls and could not say what any of them was: the glass panels, the window family and
+        # the door family arrived as one anonymous list, and no rule about a layer could name
+        # them. Measured on this drawing: 144 on a_bu_glass_s, 84 on a_bu_door_s, 64 on
+        # a_bu_window_s - the same 292, every one of them named.
+        layers = [o.get("layer") or "" for o in out["model"]["openings"]]
+        self.assertEqual(sum(1 for l in layers if l), 292, "no opening may arrive without its layer")
+        by_layer = {}
+        for l in layers:
+            by_layer[l] = by_layer.get(l, 0) + 1
+        self.assertEqual(by_layer.get("a_bu_glass_s"), 144, by_layer)
+        self.assertEqual(by_layer.get("a_bu_door_s"), 84, by_layer)
+        self.assertEqual(by_layer.get("a_bu_window_s"), 64, by_layer)
 
     def test_a_missing_file_is_named(self):
         with self.assertRaises(GeometryRefused) as caught:

@@ -195,7 +195,12 @@ def _recognize_openings(entities, model):
             width = round(900.0 * float(e["scale"]), 3)
         else:
             width = 900.0 if kind == "door" else 1200.0
-        model["openings"].append({"id": f"O{len(model['openings'])+1}", "kind": kind, "host": host,
+        # The opening carries the layer it came from. Without it every opening arrived with an
+        # empty layer - all 292 of 26-3 did - so nothing on the page could say what a hole in a
+        # wall was drawn on: a glass panel, a window family and a door family were one anonymous
+        # list, and no rule about a layer could ever name them.
+        model["openings"].append({"id": f"O{len(model['openings'])+1}", "kind": kind, "layer": layer,
+                                  "host": host,
                                   "offset": round(off, 3), "width": width,
                                   "height": 2100.0 if kind == "door" else 1200.0,
                                   "sill": 0.0 if kind == "door" else 900.0,
