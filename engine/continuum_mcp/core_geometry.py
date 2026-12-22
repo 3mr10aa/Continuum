@@ -419,7 +419,10 @@ def draw_items(drawing, model=None) -> list[dict]:
                           "eid": element_of.get(prim.get("id")),
                           "lay": prim.get("layer") or "",
                           "layout": prim.get("layout") or "",
-                          "t": "poly" if prim.get("closed") else "line",
+                          # A polyline is a polyline whether or not it closes: an axis line
+                          # drawn as an open polyline was counted as a line, so the sheet's
+                          # polylines read 65 where the drawing has 132.
+                          "t": "poly" if prim.get("type") == "poly" else "line",
                           "c": colour, "w": round(weight, 2), "l": prim.get("layer") or "",
                           "p": [[round(x, 1), round(y, 1)] for x, y in pts]})
         elif prim.get("type") == "circle" and prim.get("center"):
