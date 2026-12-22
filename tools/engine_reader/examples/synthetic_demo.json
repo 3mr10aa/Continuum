@@ -1,0 +1,172 @@
+{
+  "project": {
+    "name": "Synthetic QA Demo - NOT the supplied hall",
+    "note": "All dimensions in this demo are invented test values used only to prove that the pipeline runs. Never reuse them as project dimensions."
+  },
+  "units": "mm",
+  "levels": [
+    {
+      "name": "Ground",
+      "elevation_mm": 0
+    }
+  ],
+  "elements": [
+    {
+      "id": "wall-north",
+      "type": "wall",
+      "name": "North wall",
+      "axis": [
+        [
+          0,
+          4000
+        ],
+        [
+          6000,
+          4000
+        ]
+      ],
+      "thickness_mm": 200,
+      "height_mm": 3000,
+      "openings": [
+        {
+          "offset_mm": 2200,
+          "width_mm": 1000,
+          "sill_mm": 0,
+          "height_mm": 2100
+        }
+      ],
+      "certainty": "assumed"
+    },
+    {
+      "id": "wall-south",
+      "type": "wall",
+      "name": "South wall",
+      "axis": [
+        [
+          0,
+          0
+        ],
+        [
+          6000,
+          0
+        ]
+      ],
+      "thickness_mm": 200,
+      "height_mm": 3000,
+      "certainty": "assumed"
+    },
+    {
+      "id": "wall-west",
+      "type": "wall",
+      "name": "West wall",
+      "axis": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          4000
+        ]
+      ],
+      "thickness_mm": 200,
+      "height_mm": 3000,
+      "certainty": "assumed"
+    },
+    {
+      "id": "wall-east",
+      "type": "wall",
+      "name": "East wall",
+      "axis": [
+        [
+          6000,
+          0
+        ],
+        [
+          6000,
+          4000
+        ]
+      ],
+      "thickness_mm": 200,
+      "height_mm": 3000,
+      "certainty": "assumed"
+    },
+    {
+      "id": "floor-demo",
+      "type": "floor",
+      "polygon": [
+        [
+          0,
+          0
+        ],
+        [
+          6000,
+          0
+        ],
+        [
+          6000,
+          4000
+        ],
+        [
+          0,
+          4000
+        ]
+      ],
+      "thickness_mm": 150,
+      "base_z_mm": 0,
+      "certainty": "assumed"
+    },
+    {
+      "id": "stair-demo",
+      "type": "stair",
+      "origin": [
+        900,
+        700
+      ],
+      "direction": [
+        1,
+        0
+      ],
+      "width_mm": 1000,
+      "total_run_mm": 1200,
+      "total_rise_mm": 600,
+      "steps": 4,
+      "base_z_mm": 0,
+      "certainty": "assumed"
+    },
+    {
+      "id": "seat-demo",
+      "type": "retractable_seating",
+      "origin": [
+        3000,
+        1000
+      ],
+      "direction": [
+        1,
+        0
+      ],
+      "width_mm": 1800,
+      "row_depth_mm": 500,
+      "row_rise_mm": 250,
+      "rows": 3,
+      "base_z_mm": 0,
+      "certainty": "assumed"
+    },
+    {
+      "id": "court-demo",
+      "type": "court",
+      "origin": [
+        1200,
+        1600
+      ],
+      "width_mm": 3600,
+      "length_mm": 1800,
+      "line_width_mm": 40,
+      "line_height_mm": 2,
+      "centre_circle_radius_mm": 250,
+      "base_z_mm": 1,
+      "certainty": "assumed"
+    }
+  ],
+  "unresolved": []
+}

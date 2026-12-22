@@ -141,6 +141,58 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+#: What the reader turns into a primitive, or reads past on purpose. A type in neither set
+#: is in the file and not in the model: the ledger names it with its count rather than
+#: reporting a complete reading of a file part of which was never looked at.
+HANDLED_TYPES = frozenset((
+    "LINE", "LWPOLYLINE", "POLYLINE", "VERTEX", "SEQEND", "CIRCLE", "ARC", "ELLIPSE", "SPLINE",
+    "TEXT", "MTEXT", "ATTDEF", "ATTRIB", "INSERT", "POINT", "SOLID", "3DFACE", "TRACE",
+    "BLOCK", "ENDBLK", "SECTION", "ENDSEC", "EOF", "VIEWPORT",
+))
+#: A record name is letters and underscores. A value that drifted into the record position
+#: is not a type, and counting it would invent types the file does not hold.
+_RECORD_NAME = re.compile(r"[A-Z][A-Z_]{2,}$")
+#: Read past on purpose, each with the reason it is not a loss.
+READ_PAST_TYPES = {"VIEWPORT": "a sheet viewport is a window onto the model, not geometry"}
+
+
+def entity_type_census(path: Path) -> dict:
+    """Every entity type the file's ENTITIES and BLOCKS sections hold, counted.
+
+    The decoder builds primitives from the types it knows, so a type it does not know leaves
+    no trace in the primitives and cannot be counted there. This pass reads the file's own
+    record names, before any rule, so the ledger can say "the file holds 560 DIMENSION and
+    this reader reads none of them" instead of calling the reading complete.
+
+    A DXF record is a group code line and a value line, in pairs. SECTION is followed by the
+    code "2" and then the section's name, which is why the section is read two lines later
+    rather than on the next line.
+    """
+    counts: dict[str, int] = {}
+    section = None
+    after_section = 0
+    previous = ""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                value = line.strip()
+                if after_section == 1:
+                    after_section = 2          # the group code line that names the section
+                elif after_section == 2:
+                    section = value.upper()
+                    after_section = 0
+                elif previous == "0" and value:
+                    name = value.upper()
+                    if name == "SECTION":
+                        after_section = 1
+                    elif section in ("ENTITIES", "BLOCKS") and _RECORD_NAME.match(name):
+                        counts[name] = counts.get(name, 0) + 1
+                previous = value
+    except OSError:
+        return {}
+    return counts
+
+
 def _roles_for(names) -> dict:
     return {name: {"role": layer_role(name)} for name in names}
 
@@ -173,7 +225,8 @@ def _from_dxf(path: Path) -> Drawing:
             "unsupported": read.get("unsupported") or {},
             "converted_from": "dwg" if path.suffix.lower() == ".dwg" else None,
             "records_source": read.get("records_source"),
-            "expansion": read.get("expansion") or {}}
+            "expansion": read.get("expansion") or {},
+            "file_types": entity_type_census(path)}
     return Drawing(path, prims, layers, meta, notes)
 
 

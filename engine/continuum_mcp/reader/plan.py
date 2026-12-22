@@ -742,6 +742,16 @@ def _ledger(drawing, used_prims):
             # a type the reader has no handler for: this is the one thing that must be refused
             slot["unread"] += 1
             named[f"UNREAD {kind} on {prim['layer']}"] += 1
+    # The file's own record names, before any rule. The decoder builds primitives only from
+    # the types it knows, so a type it does not know leaves no trace above: without this pass
+    # the ledger would call a file complete while 560 dimensions in it were never looked at.
+    from .drawing import HANDLED_TYPES, READ_PAST_TYPES
+    unread_types = {}
+    for name, count in (drawing.meta.get("file_types") or {}).items():
+        if name in HANDLED_TYPES or name in READ_PAST_TYPES:
+            continue
+        unread_types[name] = unread_types.get(name, 0) + count
+        named[f"UNREAD {name} (no rule reads this type)"] += count
     types = {kind: {"read": value["read"], "unread": value["unread"],
                     "layers": sorted(value["layers"])[:12]}
              for kind, value in sorted(by_type.items())}
@@ -750,6 +760,7 @@ def _ledger(drawing, used_prims):
         "types": types,
         "named": dict(sorted(named.items(), key=lambda kv: -kv[1])),
         "unread": unread,
+        "unread_types": dict(sorted(unread_types.items(), key=lambda kv: -kv[1])),
         "complete": not unread,
         "primitives": len(drawing.prims),
         "expansion": drawing.meta.get("expansion") or {},

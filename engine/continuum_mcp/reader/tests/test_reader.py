@@ -29,15 +29,25 @@ def test_the_numbers_come_from_one_reading():
 
 @needs_drawing
 def test_every_primitive_is_read_or_named():
-    """Amr's rule as a test: a drawing with an unread element fails, it does not warn."""
+    """Amr's rule as a test: nothing passes unread or unnamed.
+
+    Two different failures are checked, because they are two different facts: a primitive
+    that no rule claimed, and a record type in the file that never became a primitive at
+    all. The second one is why a file holding 560 dimensions cannot report a complete
+    reading while the reader has no rule for a dimension.
+    """
     model = build_model(str(DRAWING))
     ledger = model["ledger"]
-    assert ledger["complete"] is True, ledger["unread"]
-    assert ledger["unread"] == []
     read = sum(v["read"] for v in ledger["types"].values())
     unread = sum(v["unread"] for v in ledger["types"].values())
     assert read + unread == ledger["primitives"]
     assert ledger["expansion"]["max_depth"] >= 1
+    # This drawing carries dimensions and hatches; neither has a rule yet, so the ledger
+    # must name them with their counts and must not call the reading complete.
+    assert ledger["unread_types"].get("DIMENSION", 0) > 0, ledger["unread_types"]
+    assert ledger["unread_types"].get("HATCH", 0) > 0, ledger["unread_types"]
+    assert ledger["complete"] is False
+    assert any("DIMENSION" in name for name in ledger["unread"]), ledger["unread"]
 
 
 @needs_drawing
