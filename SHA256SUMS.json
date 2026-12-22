@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-22T01:47Z",
+ "generated_at": "2026-12-22T02:20Z",
  "root": "continuum",
  "excludes": [
   "SHA256SUMS.json",
@@ -11,7 +11,7 @@
   "native/revit-appbundle/Contents/*.dll"
  ],
  "file_count": 1302,
- "total_bytes": 25816708,
+ "total_bytes": 25820287,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -1301,8 +1301,8 @@
   },
   {
    "path": "engine/continuum_mcp/programs/autodesk/tools/model.py",
-   "bytes": 20943,
-   "sha256": "86f2b3dc99a4ac4a33d242e6331f326ce6133632d1d7a5cb3dceaa7c4cd661f7"
+   "bytes": 22609,
+   "sha256": "23c6d0b903a70673ff8c843d835959f7db09f0f592b2c0507478555bbfd04801"
   },
   {
    "path": "engine/continuum_mcp/programs/autodesk/tools/pipelines.py",
@@ -2091,8 +2091,8 @@
   },
   {
    "path": "engine/tests/test_geometry_route.py",
-   "bytes": 21151,
-   "sha256": "4a68948d8be315ff34dc91526b68984ad2e4a28700b29a6b937f19c375311c31"
+   "bytes": 23064,
+   "sha256": "155592ce468919cf037360f62cd0086cd597efe31a3c420a891e323ac6d3d773"
   },
   {
    "path": "engine/tests/test_glossary_guard.py",
