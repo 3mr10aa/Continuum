@@ -30,7 +30,12 @@ import re
 from dataclasses import dataclass, field
 
 from . import sandbox
-from .chat_tools import execute_call, tool_specs
+# The module, not the names: a suite that patches `chat_tools.execute_call` has to reach the
+# call this file makes. Binding the function here froze whichever object existed at import time,
+# and because this module is imported lazily the first time a program runs, a test that patched
+# the name before that import left its stub behind for every test after it.
+from . import chat_tools
+from .chat_tools import tool_specs
 from .registry import ToolRegistry, ToolSpec
 
 SEARCH_TOOL = "tools.search"
@@ -190,8 +195,8 @@ def _dispatch(registry: ToolRegistry, *, ticket: str = "", chat_id: str = ""):
     """
 
     def dispatch(name: str, args: dict):
-        out = execute_call(registry, {"function": {"name": name, "arguments": args}},
-                           allow_writes=True, ticket=ticket, chat_id=chat_id)
+        out = chat_tools.execute_call(registry, {"function": {"name": name, "arguments": args}},
+                                      allow_writes=True, ticket=ticket, chat_id=chat_id)
         content = out.get("content") or ""
         try:
             value = json.loads(content)

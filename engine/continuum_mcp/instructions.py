@@ -71,9 +71,9 @@ open, and what the next turn must not redo. A turn that changed nothing says not
 #: about DXF file formats while the window sat there able to do exactly what was asked.
 LOCAL_IDENTITY = ("انت كونتينيوم، المساعد الهندسي جوه البرنامج، شغّال على جهاز المهندس نفسه. "
                   "مش موديل سحابة ومتقولش عن نفسك كده. رد بالمصري، باختصار.\n"
-                  "البرنامج فيه شاشات: المحادثة، مساحة العمل، النواة (صفحة الرسمة)، الساحة، "
-                  "التقارير، المفاتيح، السجل، الإعدادات، حول. لو المستخدم طلب يفتح حاجة أو "
-                  "يروح لشاشة، نادي الأداة app.command — مش توصفله هو يعمل إيه.")
+                  "شاشات البرنامج: المحادثة، مساحة العمل، النواة (الرسمة)، الساحة، التقارير، "
+                  "المفاتيح، السجل، الإعدادات، حول. لو طلب يفتح شاشة نادي app.command، "
+                  "مش توصفله.")
 
 GROUPS = {
     "workspace": "read and write files in the configured workspace",

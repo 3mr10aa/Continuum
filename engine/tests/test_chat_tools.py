@@ -75,6 +75,11 @@ def test_the_fixed_surface_stays_small_enough_for_a_small_model_to_answer():
     from continuum_mcp.agent.chat_tools import chat_registry
 
     blob = _json.dumps(tool_specs(chat_registry()), ensure_ascii=False)
+    # The number, every run, so growth is visible before it is a failure. Trimming words is not
+    # the way past the ceiling - at 4192 of 4200 there is no sentence left to shorten. The next
+    # tool needs structure: a short description with the detail behind `list`, or tools grouped
+    # under one entry. Amr's call, and it is a decision, not an edit.
+    print(f"fixed surface: {len(blob)} of 4200 characters")
     assert len(blob) <= 4200, (
         f"the fixed surface is {len(blob)} characters, over the 4200 measured for a 4096-token "
         "context; see the numbers in this test before adding a tool")
