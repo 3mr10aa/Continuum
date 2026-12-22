@@ -213,11 +213,29 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
 _CACHE_DIR = Path(tempfile.gettempdir()) / "continuum-geometry-cache"
 
 
+def _reader_stamp() -> str:
+    """The reader's own last change, so an answer drawn by older code is never served.
+
+    A cache keyed on the file alone hands back the drawing as the previous version of the
+    reader drew it - which is how a fix looks like it did nothing. The reader's files are the
+    other half of the key.
+    """
+    folder = Path(__file__).resolve().parent / "reader"
+    stamps = []
+    for file in sorted(folder.glob("*.py")):
+        try:
+            stamps.append(int(file.stat().st_mtime))
+        except OSError:
+            continue
+    return str(max(stamps) if stamps else 0)
+
+
 def _cache_key(path: str, wall_height: float, include_svg: bool) -> str:
     import hashlib
 
     stat = Path(path).stat()
-    raw = f"{Path(path).resolve()}|{stat.st_size}|{int(stat.st_mtime)}|{wall_height}|{include_svg}"
+    raw = (f"{Path(path).resolve()}|{stat.st_size}|{int(stat.st_mtime)}|{wall_height}|"
+           f"{include_svg}|{_reader_stamp()}")
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
 
 
