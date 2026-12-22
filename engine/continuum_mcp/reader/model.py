@@ -252,6 +252,10 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
     counts["legend_items"] = len(legend_items)
     counts["lines"] = len(lines)
     counts["texts"] = len(texts)
+    # A wall is two faces paired; the faces are what a drawing carries and the wall is what it
+    # means. Both numbers are reported, because two readers counting the same drawing must be
+    # able to say which unit they are counting in.
+    counts["wall_faces"] = sum(len(w.get("prims") or []) for w in walls)
     counts["solids"] = len(walls) + len(plates) + len(openings) + len(columns) + len(stairs)
     # Nothing may fall between the three lists: a primitive in none of them was dropped, and
     # a model with a dropped primitive is refused, not accepted with a note.
