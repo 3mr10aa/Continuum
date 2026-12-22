@@ -1,0 +1,294 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""A drawing of any supported type -> primitives with layers, or a refusal that names why.
+
+Nothing here recognises walls. This module answers one question: what did the file
+actually contain, in a shape the rest of the reader can measure. Every path ends in one
+of two ways - a `Drawing`, or a `Refusal` whose `code` is stable and whose `message` is a
+sentence a person can act on.
+
+A refusal is never silence. A format this build cannot open says which program or which
+tool would open it, and a file that opened but carries nothing the reader understands
+says what it did carry.
+"""
+from __future__ import annotations
+
+import hashlib
+import math
+import re
+from pathlib import Path
+
+SUPPORTED_SUFFIXES = (".dxf", ".dwg", ".ifc", ".rvt", ".pdf", ".png", ".jpg", ".jpeg",
+                      ".tif", ".tiff", ".bmp")
+
+#: A layer name -> what the drawing uses it for. The names are the drawing's own, in the
+#: three languages the drawings in this project carry: German practice names (a_bu_*),
+#: English (A-WALL) and Arabic. A rule that matches nothing leaves the layer as "other",
+#: which the ledger counts rather than hides.
+_ROLE_RULES = (
+    ("wall", re.compile(r"(^|[_\-\s])(drywall|masonry|concrete|wall|walls|partition)([_\-\s]|$)"
+                        r"|a-wal|جدار|حوائط|حائط|مباني", re.I)),
+    ("column", re.compile(r"(^|[_\-\s])(col|cols|column|columns|stütze|stuetze)([_\-\s]|$)"
+                          r"|s-cols|عمود|أعمدة|اعمدة", re.I)),
+    ("door", re.compile(r"(^|[_\-\s])(door|doors|tür|tuer|dr)([_\-\s]|$)|a-door|باب|أبواب", re.I)),
+    ("window", re.compile(r"(^|[_\-\s])(window|windows|fenster|win)([_\-\s]|$)|a-glaz|شباك|نافذة", re.I)),
+    ("glass", re.compile(r"glass|verre|زجاج", re.I)),
+    ("aluminium", re.compile(r"alu|aluminium|aluminum|ألمنيوم|الومنيوم", re.I)),
+    ("stair", re.compile(r"stair|stairs|treppe|سلم|سلالم|درج", re.I)),
+    ("axis", re.compile(r"axis|axes|raster|achse|محور|محاور", re.I)),
+    ("dimension", re.compile(r"dim|bem|بعد|أبعاد|ابعاد", re.I)),
+    ("fill", re.compile(r"floorcover|floor|boden|belag|hatch|fill|تغطية|أرضية", re.I)),
+    ("text", re.compile(r"text|lettering|beschrift|نص|كتابة", re.I)),
+    ("frame", re.compile(r"frame|plankopf|rahmen|border|إطار", re.I)),
+    ("steel", re.compile(r"steel|stahl|حديد", re.I)),
+    ("stone", re.compile(r"naturalstone|stone|marmor|حجر|رخام", re.I)),
+    ("insulation", re.compile(r"insulation|dämm|damm|عزل", re.I)),
+    ("facing", re.compile(r"facing|verkleid|تشطيب|واجهة", re.I)),
+    ("detail", re.compile(r"detail|تفاصيل|تفصيل", re.I)),
+    ("legend", re.compile(r"legend|index|جدول|مفتاح", re.I)),
+    ("reference", re.compile(r"hilf|helper|defpoints|insert_block|referenz", re.I)),
+)
+
+#: Wall layer suffixes that mean "drawn at this level, cut by the section plane". The
+#: other suffixes in the same family (`_hb`, `_hf`, `_e`) are the same wall above or below
+#: the cut, or its edge, and counting them as walls is how a plan reports twice the walls
+#: it has.
+_CUT_SUFFIX = re.compile(r"_s$", re.I)
+#: Names that mark a layer as construction linework rather than a built element: the
+#: drawing's own "xxx" auxiliary family, the "-u1" variants, and helper layers.
+_AUXILIARY = re.compile(r"xxx|[-_]u\d+($|-)|hilf|helper|construction|defpoints", re.I)
+
+
+class Refusal(Exception):
+    """A drawing that will not become primitives, with a code and a sentence."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def layer_role(name: str) -> str:
+    """What the drawing uses this layer for, from the layer's own name."""
+    for role, pattern in _ROLE_RULES:
+        if pattern.search(name or ""):
+            return role
+    return "other"
+
+
+def is_cut_layer(name: str) -> bool:
+    """A wall layer that carries the walls cut at this level (not above/below the cut)."""
+    if layer_role(name) != "wall":
+        return False
+    if _AUXILIARY.search(name or ""):
+        return False
+    if re.search(r"_(hb|hf|e)$", name or "", re.I):
+        return False
+    return True
+
+
+class Drawing:
+    """One file, read: primitives in millimetres, the layer table, and what was refused."""
+
+    def __init__(self, path: Path, prims: list, layers: dict, meta: dict, notes: list):
+        self.path = path
+        self.prims = prims
+        self.layers = layers
+        self.meta = meta
+        self.notes = notes
+
+    # -- convenience -----------------------------------------------------
+    @property
+    def name(self) -> str:
+        return self.path.stem
+
+    def prims_on(self, *roles: str) -> list:
+        return [p for p in self.prims if self.layers.get(p["layer"], {}).get("role") in roles]
+
+    def extent(self):
+        """(x0, y0, x1, y1) over every primitive that has a position, in mm."""
+        xs, ys = [], []
+        for p in self.prims:
+            for point in p.get("pts") or ():
+                xs.append(point[0]); ys.append(point[1])
+            centre = p.get("center")
+            if centre:
+                r = p.get("r") or 0.0
+                xs += [centre[0] - r, centre[0] + r]; ys += [centre[1] - r, centre[1] + r]
+        if not xs:
+            return None
+        return (min(xs), min(ys), max(xs), max(ys))
+
+    def layer_counts(self) -> dict:
+        counts = {}
+        for p in self.prims:
+            counts[p["layer"]] = counts.get(p["layer"], 0) + 1
+        return dict(sorted(counts.items(), key=lambda kv: -kv[1]))
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _roles_for(names) -> dict:
+    return {name: {"role": layer_role(name)} for name in names}
+
+
+def _from_dxf(path: Path) -> Drawing:
+    from ..programs.unified import dxf_reader as dxf
+
+    try:
+        read = dxf.read_dxf(str(path))
+    except dxf.DxfError as exc:
+        raise Refusal("read_failed", f"{path.name} could not be read: {exc}") from exc
+    prims = read["entities"]
+    if not prims:
+        raise Refusal("no_entities", f"{path.name} opened but carries no entities in its model space")
+    table = dxf.read_layer_table(str(path)) if hasattr(dxf, "read_layer_table") else {}
+    layers = _roles_for({p["layer"] for p in prims} | set(table))
+    for name, state in table.items():
+        layers.setdefault(name, {"role": layer_role(name)}).update(state)
+    off = [n for n, s in layers.items() if s.get("off")]
+    notes = []
+    if off:
+        notes.append(
+            f"{len(off)} of {len(layers)} layers are switched off in the file (negative colour); "
+            "they are read and drawn anyway, because a layer state is a view, not a fact")
+    if read.get("units_assumed"):
+        notes.append("the file declares no drawing unit ($INSUNITS=0); lengths are read as "
+                     f"{read['scale_mm']:.0f} mm per unit")
+    meta = {"suffix": path.suffix.lower(), "insunits": read["insunits"],
+            "units": "mm", "scale_mm": read["scale_mm"], "sha256": read["sha256"],
+            "unsupported": read.get("unsupported") or {},
+            "converted_from": "dwg" if path.suffix.lower() == ".dwg" else None,
+            "records_source": read.get("records_source"),
+            "expansion": read.get("expansion") or {}}
+    return Drawing(path, prims, layers, meta, notes)
+
+
+def _from_dwg(path: Path) -> Drawing:
+    import shutil
+
+    from ..programs.unified import dxf_reader as dxf
+
+    if not shutil.which("dwg2dxf"):
+        raise Refusal(
+            "dwg_needs_converter",
+            f"{path.name} is a DWG and this build has no DWG reader of its own. A DWG is read by "
+            "converting it with LibreDWG's dwg2dxf, which is not on this machine's PATH. Install "
+            "LibreDWG, or save the drawing as DXF and open that.")
+    return _from_dxf(path)
+
+
+def _from_ifc(path: Path) -> Drawing:
+    from ..programs.unified.ifc_reader import IfcReadError, read_ifc
+
+    try:
+        record = read_ifc(path)
+    except IfcReadError as exc:
+        raise Refusal("read_failed", f"{path.name} could not be read: {exc}") from exc
+    prims, layers = [], {}
+    for product in record.get("products") or ():
+        footprint = product.get("footprint") or []
+        if len(footprint) < 3:
+            continue
+        layer = f"IFC/{product.get('type', 'element')}"
+        layers.setdefault(layer, {"role": _ifc_role(product.get("type"))})
+        prims.append({"type": "poly", "layer": layer, "handle": product.get("guid") or "",
+                      "closed": True, "pts": [(p[0] * 1000.0, p[1] * 1000.0) for p in footprint]})
+    if not prims:
+        raise Refusal("no_geometry",
+                      f"{path.name} opened as IFC but carries no product with a plan footprint")
+    notes = ["IFC is read with IfcOpenShell; a product's plan footprint is its own solid's "
+             "bounding footprint, not its axis"]
+    meta = {"suffix": ".ifc", "insunits": 6, "units": "mm", "scale_mm": 1000.0,
+            "sha256": _sha256(path), "unsupported": {}, "records_source": "IfcOpenShell"}
+    return Drawing(path, prims, layers, meta, notes)
+
+
+def _ifc_role(ifc_type: str) -> str:
+    kind = (ifc_type or "").upper()
+    if "WALL" in kind:
+        return "wall"
+    if "COLUMN" in kind:
+        return "column"
+    if "SLAB" in kind or "FOOTING" in kind or "PLATE" in kind:
+        return "slab"
+    if "DOOR" in kind:
+        return "door"
+    if "WINDOW" in kind:
+        return "window"
+    if "STAIR" in kind:
+        return "stair"
+    if "SPACE" in kind:
+        return "space"
+    return "other"
+
+
+def open_drawing(path, pdf_scale: float | None = None) -> Drawing:
+    """Open a drawing of any supported type. Raises Refusal with the reason.
+
+    `pdf_scale` is the drawing scale a vector PDF was plotted at (100 for 1:100). A PDF
+    carries no units, so without it the file cannot be read at a real size and the
+    refusal says so rather than guessing one.
+    """
+    file = Path(str(path or "").strip())
+    if not str(path or "").strip():
+        raise Refusal("no_path", "no drawing was named")
+    if not file.exists():
+        raise Refusal("not_found", f"there is no file at {file}")
+    if not file.is_file():
+        raise Refusal("not_a_file", f"{file} is not a file")
+    suffix = file.suffix.lower()
+    if suffix == ".dxf":
+        return _from_dxf(file)
+    if suffix == ".dwg":
+        return _from_dwg(file)
+    if suffix == ".ifc":
+        return _from_ifc(file)
+    if suffix == ".rvt":
+        raise Refusal(
+            "rvt_needs_revit",
+            f"{file.name} is a Revit model. A Revit model is read by the Revit reader running inside "
+            "Revit; without Revit installed there is nothing on this machine that can open it. "
+            "Open it in Revit and export IFC or DXF, and this reads that.")
+    if suffix == ".pdf":
+        return _from_pdf(file, pdf_scale)
+    if suffix in (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp"):
+        raise Refusal(
+            "raster_needs_vector",
+            f"{file.name} is a picture: pixels, not lines. This reader reads vector drawings - DXF, "
+            "DWG, IFC, and vector PDF - and will not invent walls out of pixels. Save the drawing as "
+            "DXF/PDF from the program that made it, or vectorise the scan first.")
+    raise Refusal("unsupported_format",
+                  f"{file.name}: {suffix or 'no suffix'} is not a drawing format this build reads. "
+                  f"It reads: {', '.join(SUPPORTED_SUFFIXES)}.")
+
+
+def _from_pdf(path: Path, scale: float | None) -> Drawing:
+    from ..programs.unified import pdf_reader
+
+    if not scale or scale <= 0:
+        raise Refusal(
+            "pdf_needs_scale",
+            f"{path.name} is a vector PDF. A PDF carries no drawing unit, so it is read at a scale "
+            "you give (100 for 1:100); without that number the lengths would be a guess. Pass the "
+            "scale, or open the DXF the PDF was plotted from.")
+    try:
+        read = pdf_reader.read_pdf(str(path), scale=scale, layer="PDF")
+    except Exception as exc:  # the optional reader says why it cannot, in its own words
+        raise Refusal("pdf_reader_unavailable",
+                      f"{path.name} is a PDF and the PDF reader could not run: {exc}") from exc
+    prims = read.get("entities") or read.get("prims") or []
+    if not prims:
+        raise Refusal("raster_pdf",
+                      f"{path.name} opened as a PDF but its pages carry no vector linework - a scanned "
+                      "page is a picture, and this reader does not invent lines for one")
+    layers = _roles_for({p.get("layer", "PDF") for p in prims})
+    meta = {"suffix": ".pdf", "insunits": 0, "units": "mm", "scale_mm": 1.0,
+            "sha256": _sha256(path), "unsupported": {}, "records_source": "pdfplumber"}
+    return Drawing(path, prims, layers, meta,
+                   [f"PDF has no layers and no units; it was read at the scale you gave (1:{scale:g})"])

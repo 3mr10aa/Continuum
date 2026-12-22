@@ -189,7 +189,11 @@ def _primitive(r: _Record):
                     "center": mx((cx, cy)), "r": radius}
         start, end = math.radians(r.num(50)), math.radians(r.num(51))
         sweep = (end - start) % (2 * math.pi)
-        return {**base, "type": "poly", "pts": [mx(p) for p in _arc_points(cx, cy, radius, start, sweep)]}
+        # An arc keeps its own circle: a ring of arcs is how a curved wall is drawn, and a
+        # reader that keeps only the points cannot tell a ring from a dozen short polylines.
+        return {**base, "type": "poly", "arc": True, "pts": [mx(p) for p in _arc_points(cx, cy, radius, start, sweep)],
+                "center": mx((cx, cy)), "r": radius, "start_angle": math.degrees(start),
+                "end_angle": math.degrees(end)}
     if k == "ELLIPSE":
         cx, cy, ax, ay, ratio = r.num(10), r.num(20), r.num(11), r.num(21), r.num(40, 1.0)
         a, b = r.num(41, 0.0), r.num(42, 2 * math.pi)
@@ -215,6 +219,39 @@ def _primitive(r: _Record):
         if len(points) < 2:
             return None
         return {**base, "type": "poly", "pts": points, "closed": bool(int(r.num(70)) & 1), "approx": True}
+    if k == "SOLID" or k == "TRACE":
+        # A filled quadrilateral: four corners, the fourth repeated when the record is a triangle.
+        points = [(r.num(10), r.num(20)), (r.num(11), r.num(21)), (r.num(12), r.num(22)), (r.num(13), r.num(23))]
+        if points[2] == points[3]:
+            points = points[:3]
+        return {**base, "type": "poly", "pts": [mx(p) for p in points], "closed": True, "solid": True}
+    if k == "LEADER":
+        points, x = [], None
+        for code, value in r.data:
+            if code == 10:
+                x = float(value)
+            elif code == 20 and x is not None:
+                points.append((x, float(value))); x = None
+        if len(points) < 2:
+            return None
+        return {**base, "type": "poly", "pts": [mx(p) for p in points]}
+    if k == "HATCH":
+        # A hatch's boundary is what it covers; its pattern lines and seed points are how it is
+        # filled. Only the boundary is read, and the record is left as soon as the seed points
+        # start (98) - reading past that mixes seed points into the outline and draws triangles
+        # that are not in the drawing.
+        points = []
+        for code, value in r.data:
+            if code in (97, 98):
+                break
+            if code == 10:
+                points.append([float(value), None])
+            elif code == 20 and points and points[-1][1] is None:
+                points[-1][1] = float(value)
+        points = [(p[0], p[1]) for p in points if p[1] is not None]
+        if len(points) < 3:
+            return None
+        return {**base, "type": "poly", "pts": [mx(p) for p in points], "closed": True, "fill": True}
     if k in ("TEXT", "ATTRIB", "MTEXT"):
         raw = "".join(v for c, v in r.data if c in (3, 1)) if k == "MTEXT" else r.first(1, "")
         point = (r.num(10), r.num(20))
@@ -223,7 +260,8 @@ def _primitive(r: _Record):
         text = _clean_text(raw)
         if not text:
             return None
-        return {**base, "type": "text", "pts": [point if k == "MTEXT" else mx(point)], "text": text}
+        return {**base, "type": "text", "pts": [point if k == "MTEXT" else mx(point)], "text": text,
+                "height": r.num(40, 0.0), "rotation": r.num(50, 0.0)}
     return None
 
 
@@ -233,6 +271,9 @@ class _Expander:
         self.out = []
         self.unsupported = {}
         self._extents = {}
+        self.max_depth = 0          # how deep block references were expanded
+        self.expanded = 0           # block references expanded
+        self.block_names = set()    # the blocks that were expanded
 
     def extent(self, name, depth=0):
         """Bounding box of a block's contents in block coordinates (base at origin)."""
@@ -286,6 +327,23 @@ class _Expander:
             if r.kind == "INSERT":
                 self.insert(r, transform, parent, layer, depth)
                 continue
+            if r.kind == "DIMENSION":
+                # A dimension is drawn by the anonymous block it names: the extension lines, the
+                # dimension line, the arrows and the measurement text are all in there. Drawing
+                # the block is drawing the dimension, and its text is the number on the sheet.
+                name = (r.first(2, "") or "").strip()
+                if name and name in self.blocks:
+                    # The anonymous block of a dimension is drawn in world coordinates, so it is
+                    # walked with the current transform and never with an INSERT matrix (a
+                    # dimension's group 70 is its type and 71 its text attachment, not an array).
+                    base_point, records = self.blocks[name]
+                    handle = r.first(5, "").strip() or f"d{len(self.out)}"
+                    if parent:
+                        handle = f"{parent}/{handle}"
+                    self.walk(records, transform, handle, layer, depth + 1)
+                    continue
+                self.unsupported["DIMENSION"] = self.unsupported.get("DIMENSION", 0) + 1
+                continue
             e = _primitive(r)
             if e is None:
                 self.unsupported[r.kind] = self.unsupported.get(r.kind, 0) + 1
@@ -305,6 +363,9 @@ class _Expander:
 
     def insert(self, r, transform, parent, layer, depth):
         name = r.first(2, "").strip()
+        self.expanded += 1
+        self.block_names.add(name)
+        self.max_depth = max(self.max_depth, depth + 1)
         base, records = self.blocks.get(name, ((0.0, 0.0), []))
         own_layer = r.first(8, "0").strip()
         if own_layer == "0" and layer:
@@ -451,7 +512,7 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
         e["pts"] = [(p[0] * scale, p[1] * scale) for p in e["pts"]]
         if "center" in e:
             e["center"] = (e["center"][0] * scale, e["center"][1] * scale)
-        for key in ("r", "width", "depth"):
+        for key in ("r", "width", "depth", "height"):
             if key in e:
                 e[key] *= scale
     return {"file": path.name, "sha256": hashlib.sha256(original).hexdigest(), "insunits": insunits,
@@ -461,7 +522,9 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
             # DWG container's: the container declares no per-type count of its own.
             "records": records_of_text(_decode(raw)) if converted else None,
             "records_source": (f"converted DXF from dwg2dxf ({_converter_version(shutil.which('dwg2dxf') or 'dwg2dxf')})"
-                               if converted else "the file itself")}
+                               if converted else "the file itself"),
+            "expansion": {"max_depth": expander.max_depth, "blocks_expanded": expander.expanded,
+                          "distinct_blocks": len(expander.block_names)}}
 
 
 def summarize(drawing: dict) -> dict:
@@ -471,3 +534,48 @@ def summarize(drawing: dict) -> dict:
         kinds[e["type"]] = kinds.get(e["type"], 0) + 1
     return {k: drawing[k] for k in ("file", "sha256", "insunits", "units_assumed", "scale_mm", "unsupported")} | {
         "entity_count": len(drawing["entities"]), "layers": dict(sorted(layers.items())), "types": kinds}
+
+
+def read_layer_table(path) -> dict:
+    """The file's layer table: name -> colour, off, frozen, locked.
+
+    A drawing can carry every layer switched off (a negative colour is how DXF says "off").
+    A reader that honours that draws a blank sheet, so the state is reported here and the
+    reader decides; it is never applied silently. Frozen layers are the same story: a
+    frozen layer is a view setting, and a wall frozen in the file is still a wall.
+    """
+    path = Path(path)
+    raw = _dwg_to_dxf(path) if path.suffix.lower() == ".dwg" else path.read_bytes()
+    table, section, in_layers, current = {}, None, False, None
+    for record in _records(_decode(raw)):
+        if record.kind == "SECTION":
+            section = record.first(2, "").strip()
+            continue
+        if record.kind == "ENDSEC":
+            section, in_layers = None, False
+            continue
+        if section != "TABLES":
+            continue
+        if record.kind == "TABLE":
+            in_layers = (record.first(2, "") or "").strip().upper() == "LAYER"
+            continue
+        if record.kind == "ENDTAB":
+            in_layers = False
+            continue
+        if in_layers and record.kind == "LAYER":
+            name = (record.first(2, "") or "").strip()
+            try:
+                colour = int(float(record.first(62, "7")))
+            except (TypeError, ValueError):
+                colour = 7
+            try:
+                flags = int(float(record.first(70, "0")))
+            except (TypeError, ValueError):
+                flags = 0
+            try:
+                lineweight = int(float(record.first(370, "-3")))
+            except (TypeError, ValueError):
+                lineweight = -3
+            table[name] = {"color": colour, "off": colour < 0, "frozen": bool(flags & 1),
+                           "locked": bool(flags & 4), "lineweight": lineweight}
+    return table

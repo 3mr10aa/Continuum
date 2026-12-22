@@ -1,0 +1,701 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""A plan read into what is actually drawn on it: walls, openings, columns, stairs.
+
+The rules, and why each one is a rule rather than a guess:
+
+* **A wall is the space between two faces.** Two parallel segments on a wall layer, 80 mm
+  to 610 mm apart and overlapping by at least 300 mm, bound one wall body. The thickness is
+  the measured distance, never a default.
+* **A face can serve several bodies along its length.** A long face drawn unbroken past a
+  junction, against a face that is broken there, is two walls, not one: the body is the
+  overlap of the two faces.
+* **Collinear bodies that touch are one wall.** A drafter draws one wall in pieces; the
+  reader joins them back.
+* **A wall is at least 450 mm long.** Anything shorter is a jamb, a reveal or a tick.
+* **Two bodies never occupy the same space.** Where three parallel lines exist, the pair
+  that encloses the others is the wall and the inner pair is not a second wall.
+* **A door is drawn as a leaf, a window as two jambs.** The door layer's leaves and arcs
+  are doors; the window layer's paired jamb ticks are windows. A curtain wall's mullions
+  and glass are not windows: they are not an opening in a wall, and counting them is how a
+  facade of 265 units becomes 144 windows that do not exist.
+* **A body closed at both ends by its own caps is reported as an outline**, not silently
+  counted as a wall: at the edge of a void that shape is a slab edge or a beam, and the
+  person reading the numbers should see which is which.
+
+Every primitive on a wall layer is either part of a body or counted in the ledger as not
+read, with its layer and type. Nothing is dropped in silence.
+"""
+from __future__ import annotations
+
+import math
+import re
+from collections import Counter, defaultdict
+
+TOL = 1.0            # mm: two coordinates closer than this are the same line
+T_MIN = 80.0         # mm: the thinnest partition the reader will call a wall
+T_MAX = 610.0        # mm: the thickest
+MIN_OVERLAP = 300.0  # mm: how much of the two faces must run together
+MIN_WALL = 450.0     # mm: shortest wall body
+MERGE_GAP = 20.0     # mm: collinear bodies this close are one wall
+CLUSTER = 120.0      # mm: primitives closer than this belong to one symbol
+
+_COLUMN_BLOCK = re.compile(r"col|st[üu]tze|عمود|pillar", re.I)
+
+
+def _segments(drawing, layers):
+    """Axis-aligned segments of the primitives on these layers, in mm."""
+    segs = []
+    for prim in drawing.prims:
+        if prim["layer"] not in layers:
+            continue
+        if prim["type"] not in ("line", "poly"):
+            continue
+        pts = prim.get("pts") or []
+        closed = prim.get("closed") and len(pts) > 2
+        pairs = list(zip(pts, pts[1:])) + ([(pts[-1], pts[0])] if closed else [])
+        for (x1, y1), (x2, y2) in pairs:
+            if abs(y1 - y2) <= TOL and abs(x1 - x2) > TOL:
+                segs.append({"o": "H", "off": y1, "a": min(x1, x2), "b": max(x1, x2),
+                             "layer": prim["layer"], "prim": prim})
+            elif abs(x1 - x2) <= TOL and abs(y1 - y2) > TOL:
+                segs.append({"o": "V", "off": x1, "a": min(y1, y2), "b": max(y1, y2),
+                             "layer": prim["layer"], "prim": prim})
+    return segs
+
+
+def _bodies(segs):
+    groups = defaultdict(list)
+    for index, seg in enumerate(segs):
+        groups[(seg["layer"], seg["o"])].append(index)
+    out = []
+    for key, index_list in groups.items():
+        index_list.sort(key=lambda i: segs[i]["off"])
+        for pos, i in enumerate(index_list):
+            first = segs[i]
+            for j in index_list[pos + 1:]:
+                second = segs[j]
+                thickness = second["off"] - first["off"]
+                if thickness > T_MAX:
+                    break
+                if thickness < T_MIN:
+                    continue
+                a, b = max(first["a"], second["a"]), min(first["b"], second["b"])
+                if b - a < MIN_OVERLAP:
+                    continue
+                out.append({"layer": first["layer"], "o": first["o"],
+                            "off": round((first["off"] + second["off"]) / 2.0, 1),
+                            "a": a, "b": b, "t": round(thickness, 1),
+                            "f1": first["off"], "f2": second["off"],
+                            "faces": [first["prim"], second["prim"]]})
+    return out
+
+
+def _merge(bodies):
+    """Collinear pieces that meet are one wall, whatever order the drawing lists them in.
+
+    A wall drawn in three pieces with a junction in the middle arrives as three bodies whose
+    ends touch; joining only neighbours in sorted order leaves the middle piece stranded and
+    reports two walls where the drawing has one. So the merge is repeated against every body
+    already kept, until nothing changes.
+    """
+    bodies = [dict(b) for b in bodies if b["b"] - b["a"] >= 1.0]
+    changed = True
+    while changed:
+        changed = False
+        kept = []
+        for body in sorted(bodies, key=lambda b: (b["layer"], b["o"], b["off"], b["a"])):
+            target = None
+            for other in kept:
+                if other["layer"] != body["layer"] or other["o"] != body["o"]:
+                    continue
+                if abs(other["off"] - body["off"]) > 15.0 or abs(other["t"] - body["t"]) > 15.0:
+                    continue
+                if (abs(other["b"] - body["a"]) <= 25.0) or (abs(other["a"] - body["b"]) <= 25.0):
+                    target = other
+                    break
+            if target is None:
+                kept.append(body)
+                continue
+            target["a"] = min(target["a"], body["a"])
+            target["b"] = max(target["b"], body["b"])
+            target["off"] = (target["off"] + body["off"]) / 2.0
+            changed = True
+        bodies = kept
+    bodies = [b for b in bodies if b["b"] - b["a"] >= MIN_WALL]
+    unique = []
+    for body in bodies:
+        twin = None
+        for kept in unique:
+            if kept["layer"] != body["layer"] or kept["o"] != body["o"]:
+                continue
+            if abs(kept["off"] - body["off"]) > 5.0 or abs(kept["t"] - body["t"]) > 5.0:
+                continue
+            overlap = min(kept["b"], body["b"]) - max(kept["a"], body["a"])
+            if overlap > 0.9 * min(kept["b"] - kept["a"], body["b"] - body["a"]):
+                twin = kept
+                break
+        if twin is None:
+            unique.append(body)
+        elif body["b"] - body["a"] > twin["b"] - twin["a"]:
+            unique[unique.index(twin)] = body
+    return unique
+
+
+def _drop_double_counted(bodies):
+    """Two bodies in the same space are one wall read twice; the enclosing pair wins."""
+    bodies.sort(key=lambda w: (-w["t"], -(w["b"] - w["a"])))
+    kept = []
+    for body in bodies:
+        clash = False
+        for other in kept:
+            if other["layer"] != body["layer"] or other["o"] != body["o"]:
+                continue
+            lo1, hi1 = sorted((body["f1"], body["f2"]))
+            lo2, hi2 = sorted((other["f1"], other["f2"]))
+            overlap = min(hi1, hi2) - max(lo1, lo2)
+            if overlap < 0.30 * min(hi1 - lo1, hi2 - lo2):
+                continue
+            span = min(body["b"], other["b"]) - max(body["a"], other["a"])
+            if span > 0.5 * min(body["b"] - body["a"], other["b"] - other["a"]):
+                clash = True
+                break
+        if not clash:
+            kept.append(body)
+    return kept
+
+
+def _cap_length(segs, body, end):
+    """Length of the segment that closes this body's end, or None when nothing closes it."""
+    perpendicular = "V" if body["o"] == "H" else "H"
+    lo, hi = sorted((body["f1"], body["f2"]))
+    for seg in segs:
+        if seg["o"] != perpendicular:
+            continue
+        if abs(seg["off"] - end) > 50.0:
+            continue
+        if seg["a"] <= lo + 50.0 and seg["b"] >= hi - 50.0:
+            return seg["b"] - seg["a"]
+    return None
+
+
+def _cap_of(segs, body, end):
+    """The segment that closes this body's end, or None when nothing closes it."""
+    perpendicular = "V" if body["o"] == "H" else "H"
+    lo, hi = sorted((body["f1"], body["f2"]))
+    for seg in segs:
+        if seg["o"] != perpendicular:
+            continue
+        if abs(seg["off"] - end) > 50.0:
+            continue
+        if seg["a"] <= lo + 50.0 and seg["b"] >= hi - 50.0:
+            return seg
+    return None
+
+
+def _belongs_to_a_body(seg, bodies):
+    """Is this cap the face of another body (a wall the body runs into)?"""
+    for other in bodies:
+        if other["o"] != seg["o"]:
+            continue
+        if abs(other["f1"] - seg["off"]) < 10.0 or abs(other["f2"] - seg["off"]) < 10.0:
+            if other["a"] - 10.0 <= seg["b"] and seg["a"] <= other["b"] + 10.0:
+                return True
+    return False
+
+
+def _collinear_neighbour(bodies, body, tol=60.0):
+    for other in bodies:
+        if other is body or other["o"] != body["o"] or other["layer"] != body["layer"]:
+            continue
+        if abs(other["off"] - body["off"]) < 10.0:
+            if abs(other["a"] - body["b"]) < tol or abs(other["b"] - body["a"]) < tol:
+                return True
+    return False
+
+
+def _crossed(segs, body, tol=60.0):
+    perpendicular = "V" if body["o"] == "H" else "H"
+    lo, hi = sorted((body["f1"], body["f2"]))
+    for seg in segs:
+        if seg["o"] != perpendicular:
+            continue
+        if not (body["a"] + tol < seg["off"] < body["b"] - tol):
+            continue
+        if seg["a"] - 20.0 <= lo and seg["b"] + 20.0 >= hi:
+            return True
+    return False
+
+
+def _is_slab_edge(bodies, segs, body):
+    """A floating pair on a concrete layer is a slab edge or a beam, not a wall.
+
+    Three things have to be true together, and each one rules out a different false positive:
+    nothing closes either end (so it is not a capped wall), no other body runs on from either
+    end (so it is not a piece of a wall chain), and no perpendicular wall crosses it (so it is
+    not a wall that other walls meet). What is left, at 400 mm or thinner, is the edge of a
+    slab or a beam - Amr's rule: the raft and the footing are drawn as a plate, not a wall.
+    """
+    if "concrete" not in (body["layer"] or "").lower():
+        return False
+    if body["t"] > 400.0:
+        return False
+    # Either nothing closes the ends, or the ends are closed by the body's own short caps
+    # (a step in a slab edge). A cap that is another body's face means a wall runs into it.
+    for end in (body["a"], body["b"]):
+        cap = _cap_of(segs, body, end)
+        if cap is None:
+            continue
+        if (cap["b"] - cap["a"]) > max(1.2 * body["t"], 500.0):
+            return False
+        if _belongs_to_a_body(cap, bodies):
+            return False
+    if _collinear_neighbour(bodies, body) or _crossed(segs, body):
+        return False
+    return True
+
+
+def _walls(segs):
+    bodies = _merge(_bodies(segs))
+    walls, plates = [], []
+    for body in bodies:
+        if body["o"] == "H":
+            start, end = (body["a"], body["off"]), (body["b"], body["off"])
+        else:
+            start, end = (body["off"], body["a"]), (body["off"], body["b"])
+        entry = {
+            "start": [round(start[0], 1), round(start[1], 1)],
+            "end": [round(end[0], 1), round(end[1], 1)],
+            "thickness": body["t"],
+            "length": round(body["b"] - body["a"], 1),
+            "layer": body["layer"],
+        }
+        if _is_slab_edge(bodies, segs, body):
+            entry["kind"] = "slab_edge"
+            entry["id"] = f"P{len(plates) + 1:03d}"
+            plates.append(entry)
+        else:
+            entry["form"] = "wall"
+            entry["id"] = f"W{len(walls) + 1:03d}"
+            walls.append(entry)
+    return walls, plates, bodies
+
+
+# ------------------------------------------------------------------ openings
+def _cluster(prims, tol=CLUSTER):
+    """Primitives grouped by proximity of their bounding boxes."""
+    boxes = []
+    for prim in prims:
+        pts = prim.get("pts") or []
+        centre = prim.get("center")
+        if pts:
+            xs = [p[0] for p in pts]; ys = [p[1] for p in pts]
+            boxes.append((prim, (min(xs), min(ys), max(xs), max(ys))))
+        elif centre:
+            r = prim.get("r") or 0.0
+            boxes.append((prim, (centre[0] - r, centre[1] - r, centre[0] + r, centre[1] + r)))
+    parent = list(range(len(boxes)))
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    for i in range(len(boxes)):
+        bi = boxes[i][1]
+        for j in range(i + 1, len(boxes)):
+            bj = boxes[j][1]
+            if not (bi[2] < bj[0] - tol or bj[2] < bi[0] - tol
+                    or bi[3] < bj[1] - tol or bj[3] < bi[1] - tol):
+                union(i, j)
+    groups = defaultdict(list)
+    for i, (prim, box) in enumerate(boxes):
+        groups[find(i)].append((prim, box))
+    out = []
+    for items in groups.values():
+        xs = [b[0] for _, b in items] + [b[2] for _, b in items]
+        ys = [b[1] for _, b in items] + [b[3] for _, b in items]
+        out.append({"prims": [p for p, _ in items],
+                    "bbox": (min(xs), min(ys), max(xs), max(ys))})
+    return out
+
+
+def _doors(drawing, door_layers):
+    """A door is a leaf (a polyline of its own) or a leaf with its swing arc."""
+    doors = []
+    for prim in drawing.prims:
+        if prim["layer"] not in door_layers:
+            continue
+        kind = prim["type"]
+        if kind == "poly" and len(prim.get("pts") or []) >= 2:
+            doors.append(prim)
+        elif kind == "arc":
+            doors.append(prim)
+        elif kind == "insert":
+            doors.append(prim)
+    out = []
+    for prim in doors:
+        pts = prim.get("pts") or []
+        if prim["type"] == "arc":
+            centre = prim.get("center") or (0.0, 0.0)
+            width = 2 * (prim.get("r") or 0.0)
+            position = centre
+        elif prim["type"] == "insert":
+            position = pts[0] if pts else (0.0, 0.0)
+            width = prim.get("width") or 0.0
+        else:
+            xs = [p[0] for p in pts]; ys = [p[1] for p in pts]
+            position = ((min(xs) + max(xs)) / 2.0, (min(ys) + max(ys)) / 2.0)
+            width = max(max(xs) - min(xs), max(ys) - min(ys))
+        out.append({"kind": "door", "center": [round(position[0], 1), round(position[1], 1)],
+                    "width": round(width, 1), "layer": prim["layer"],
+                    "symbol": prim["type"],
+                    "pts": [(round(x, 1), round(y, 1)) for x, y in pts] or [position]})
+    return out
+
+
+def _windows(drawing, window_layers):
+    """A window is a gap in a wall between two jambs: the window layer's paired ticks."""
+    ticks = []
+    for prim in drawing.prims:
+        if prim["layer"] not in window_layers:
+            continue
+        pts = prim.get("pts") or []
+        if prim["type"] == "insert":
+            ticks.append({"insert": True, "center": pts[0] if pts else (0, 0),
+                          "width": prim.get("width") or 0.0, "layer": prim["layer"]})
+        elif len(pts) == 2 and not prim.get("arc"):
+            (x1, y1), (x2, y2) = pts[0], pts[-1]
+            ticks.append({"insert": False, "center": ((x1 + x2) / 2.0, (y1 + y2) / 2.0),
+                          "span": ((x1, y1), (x2, y2)), "layer": prim["layer"]})
+    pairs, used = [], set()
+    ordered = sorted(range(len(ticks)), key=lambda i: (ticks[i]["center"][0], ticks[i]["center"][1]))
+    for pos, i in enumerate(ordered):
+        if i in used or ticks[i].get("insert"):
+            continue
+        best = None
+        for j in ordered[pos + 1:]:
+            if j in used or ticks[j].get("insert"):
+                continue
+            dx = abs(ticks[j]["center"][0] - ticks[i]["center"][0])
+            dy = abs(ticks[j]["center"][1] - ticks[i]["center"][1])
+            gap = math.hypot(dx, dy)
+            if gap < 300.0 or gap > 6000.0:
+                continue
+            best = (gap, j)
+            break
+        if best:
+            gap, j = best
+            used.add(i); used.add(j)
+            mid = ((ticks[i]["center"][0] + ticks[j]["center"][0]) / 2.0,
+                   (ticks[i]["center"][1] + ticks[j]["center"][1]) / 2.0)
+            pairs.append({"kind": "window", "center": [round(mid[0], 1), round(mid[1], 1)],
+                          "width": round(gap, 1), "layer": ticks[i]["layer"], "symbol": "paired jambs",
+                          "pts": [ticks[i]["center"], ticks[j]["center"]]})
+    for index, tick in enumerate(ticks):
+        if tick.get("insert"):
+            pairs.append({"kind": "window", "center": [round(tick["center"][0], 1), round(tick["center"][1], 1)],
+                          "width": round(tick["width"], 1), "layer": tick["layer"], "symbol": "block"})
+    return pairs
+
+
+# ------------------------------------------------------------------ columns, stairs
+def _columns(drawing, column_layers):
+    columns = []
+    for prim in drawing.prims:
+        if prim["type"] != "insert":
+            continue
+        on_column_layer = prim["layer"] in column_layers
+        by_name = bool(_COLUMN_BLOCK.search(prim.get("name") or ""))
+        if not (on_column_layer or by_name):
+            continue
+        pts = prim.get("pts") or [(0.0, 0.0)]
+        columns.append({"center": [round(pts[0][0], 1), round(pts[0][1], 1)],
+                        "width": round(prim.get("width") or 0.0, 1),
+                        "depth": round(prim.get("depth") or 0.0, 1),
+                        "block": prim.get("name") or "", "layer": prim["layer"]})
+    return columns
+
+
+def _stairs(drawing, stair_layers):
+    """A stair is a flight: a run of parallel treads. One tread line is not a stair."""
+    prims = [p for p in drawing.prims if p["layer"] in stair_layers]
+    flights = []
+    for group in _cluster(prims):
+        treads = 0
+        for prim in group["prims"]:
+            pts = prim.get("pts") or []
+            if prim["type"] in ("line", "poly") and len(pts) >= 2:
+                (x1, y1), (x2, y2) = pts[0], pts[-1]
+                if abs(y1 - y2) <= TOL or abs(x1 - x2) <= TOL:
+                    treads += 1
+        if treads >= 6:
+            x0, y0, x1, y1 = group["bbox"]
+            flights.append({"bbox": [round(v, 1) for v in group["bbox"]],
+                            "width": round(min(x1 - x0, y1 - y0), 1),
+                            "length": round(max(x1 - x0, y1 - y0), 1),
+                            "treads": treads})
+    return flights
+
+
+# ------------------------------------------------------------------ curved walls
+def _curved(drawing, wall_layers):
+    rings = defaultdict(lambda: {"arcs": 0, "layer": None})
+    for prim in drawing.prims:
+        if prim["layer"] not in wall_layers:
+            continue
+        if prim["type"] not in ("arc", "circle") and not prim.get("arc"):
+            continue
+        centre = prim.get("center") or (0.0, 0.0)
+        key = (round(centre[0] / 10.0), round(centre[1] / 10.0), round((prim.get("r") or 0.0) / 10.0))
+        rings[key]["arcs"] += 1
+        rings[key]["layer"] = prim["layer"]
+        rings[key]["centre"] = centre
+        rings[key]["r"] = prim.get("r")
+    out = []
+    for key, ring in rings.items():
+        if ring["arcs"] < 2:
+            continue
+        out.append({"center": [round(ring["centre"][0], 1), round(ring["centre"][1], 1)],
+                    "radius": round(ring["r"], 1), "arcs": ring["arcs"], "layer": ring["layer"]})
+    return out
+
+
+# ------------------------------------------------------------------ rooms, grid, labels
+def _rooms(segs, min_area=1.0e6):
+    """Closed regions bounded by wall faces, with their area in mm²."""
+    try:
+        from shapely.geometry import LineString
+        from shapely.ops import polygonize, unary_union
+    except Exception:
+        return []
+    lines = [LineString([(s["a"], s["off"]), (s["b"], s["off"])]) if s["o"] == "H"
+             else LineString([(s["off"], s["a"]), (s["off"], s["b"])]) for s in segs]
+    if not lines:
+        return []
+    faces = list(polygonize(unary_union(lines)))
+    rooms = []
+    for face in faces:
+        if face.area < min_area:
+            continue
+        x0, y0, x1, y1 = face.bounds
+        rooms.append({"area": round(face.area / 1.0e6, 2), "bbox": [round(v, 1) for v in face.bounds],
+                      "centroid": [round(face.centroid.x, 1), round(face.centroid.y, 1)]})
+    rooms.sort(key=lambda r: -r["area"])
+    return rooms
+
+
+def _grid(drawing, axis_layers):
+    lines = []
+    for prim in drawing.prims:
+        if prim["layer"] not in axis_layers or prim["type"] not in ("line", "poly"):
+            continue
+        pts = prim.get("pts") or []
+        if len(pts) < 2:
+            continue
+        (x1, y1), (x2, y2) = pts[0], pts[-1]
+        if abs(y1 - y2) <= TOL or abs(x1 - x2) <= TOL:
+            lines.append({"o": "H" if abs(y1 - y2) <= TOL else "V",
+                          "off": round(y1 if abs(y1 - y2) <= TOL else x1, 1),
+                          "a": round(min(x1, x2) if abs(y1 - y2) <= TOL else min(y1, y2), 1),
+                          "b": round(max(x1, x2) if abs(y1 - y2) <= TOL else max(y1, y2), 1),
+                          "layer": prim["layer"]})
+    return lines
+
+
+def _labels(drawing, text_layers, limit=400):
+    out = []
+    for prim in drawing.prims:
+        if prim["layer"] not in text_layers or prim["type"] != "text":
+            continue
+        text = (prim.get("text") or "").strip()
+        if not text:
+            continue
+        pts = prim.get("pts") or [(0.0, 0.0)]
+        out.append({"text": text[:120], "at": [round(pts[0][0], 1), round(pts[0][1], 1)],
+                    "layer": prim["layer"]})
+        if len(out) >= limit:
+            break
+    return out
+
+
+# ------------------------------------------------------------------ ledger
+def _ledger(drawing, used_prims):
+    """Every primitive either took part in something or is named here. No "unknown" bucket.
+
+    Amr's rule: nothing passes unread or unnamed. A type is read when a rule claims it; when
+    no rule does, the type is named with its layer and its count, and the ledger says the
+    reading is incomplete. A count that looks complete while part of the file was skipped is
+    the failure this exists to prevent.
+    """
+    by_type = defaultdict(lambda: {"read": 0, "unread": 0, "layers": set()})
+    named = defaultdict(int)
+    for prim in drawing.prims:
+        kind = prim["type"]
+        role = drawing.layers.get(prim["layer"], {}).get("role")
+        slot = by_type[kind]
+        slot["layers"].add(prim["layer"])
+        claim = used_prims.get(id(prim))
+        if claim:
+            slot["read"] += 1
+            named[claim] += 1
+        elif kind == "text":
+            slot["read"] += 1
+            named["text/annotation"] += 1
+        elif prim.get("fill"):
+            slot["read"] += 1
+            named["hatch/fill"] += 1
+        elif role in ("dimension", "frame", "reference"):
+            slot["read"] += 1
+            named[f"{role} linework"] += 1
+        elif prim.get("parent"):
+            slot["read"] += 1
+            named["block content"] += 1
+        elif kind in ("line", "poly", "circle", "text", "insert"):
+            # a type the reader understands, on a layer no rule claims: named by what it is
+            slot["read"] += 1
+            named[f"{role or 'unclaimed'} linework on {prim['layer']}"] += 1
+        else:
+            # a type the reader has no handler for: this is the one thing that must be refused
+            slot["unread"] += 1
+            named[f"UNREAD {kind} on {prim['layer']}"] += 1
+    types = {kind: {"read": value["read"], "unread": value["unread"],
+                    "layers": sorted(value["layers"])[:12]}
+             for kind, value in sorted(by_type.items())}
+    unread = sorted(name for name in named if name.startswith("UNREAD"))
+    return {
+        "types": types,
+        "named": dict(sorted(named.items(), key=lambda kv: -kv[1])),
+        "unread": unread,
+        "complete": not unread,
+        "primitives": len(drawing.prims),
+        "expansion": drawing.meta.get("expansion") or {},
+    }
+
+
+def _attach_hosts(walls, openings):
+    """Which wall each opening is cut into, and where along it.
+
+    An opening that sits in no wall is kept and marked as such: on this drawing 24 doors
+    stand in the atrium with no wall around them, and hiding them would lose the doors.
+    """
+    for opening in openings:
+        best = None
+        for point in opening.get("pts") or [opening["center"]]:
+            cx, cy = point
+            for wall in walls:
+                (x1, y1), (x2, y2) = wall["start"], wall["end"]
+                length = math.hypot(x2 - x1, y2 - y1) or 1.0
+                ux, uy = (x2 - x1) / length, (y2 - y1) / length
+                along = (cx - x1) * ux + (cy - y1) * uy
+                perp = abs(-(cx - x1) * uy + (cy - y1) * ux)
+                if -300.0 <= along <= length + 300.0 and perp <= wall["thickness"] / 2.0 + 1500.0:
+                    if best is None or perp < best[0]:
+                        best = (perp, wall["id"], along)
+        if best:
+            opening["host"] = best[1]
+            opening["offset"] = round(best[2], 1)
+        else:
+            opening["host"] = None
+            opening["offset"] = None
+    return openings
+
+
+def recognise(drawing, wall_height: float = 3000.0) -> dict:
+    """A plan Drawing -> the model the page draws and the numbers it prints."""
+    roles = {name: state.get("role") for name, state in drawing.layers.items()}
+    wall_layers = {n for n, r in roles.items() if r == "wall"}
+    cut_wall_layers = {n for n in wall_layers if _is_cut(n)}
+    door_layers = {n for n, r in roles.items() if r == "door"}
+    window_layers = {n for n, r in roles.items() if r == "window"}
+    column_layers = {n for n, r in roles.items() if r == "column"}
+    stair_layers = {n for n, r in roles.items() if r == "stair"}
+    axis_layers = {n for n, r in roles.items() if r == "axis"}
+    text_layers = {n for n, r in roles.items() if r in ("text", "other")}
+
+    segs = _segments(drawing, cut_wall_layers)
+    walls, plates, bodies = _walls(segs)
+    used = {}
+    for body in bodies:
+        for face in body.get("faces") or ():
+            used[id(face)] = "wall face"
+    for seg in segs:
+        used.setdefault(id(seg["prim"]), "wall-layer linework")
+    for prim in drawing.prims:
+        role = drawing.layers.get(prim["layer"], {}).get("role")
+        if role == "door":
+            used.setdefault(id(prim), "door symbol")
+        elif role == "window":
+            used.setdefault(id(prim), "window symbol")
+        elif role == "column" or (prim["type"] == "insert" and _COLUMN_BLOCK.search(prim.get("name") or "")):
+            used.setdefault(id(prim), "column block")
+        elif role == "stair":
+            used.setdefault(id(prim), "stair linework")
+        elif role == "axis":
+            used.setdefault(id(prim), "grid line")
+        elif role == "fill":
+            used.setdefault(id(prim), "floor covering")
+        elif role == "aluminium" or role == "glass":
+            used.setdefault(id(prim), "facade linework")
+        elif role == "steel":
+            used.setdefault(id(prim), "steel linework")
+        elif role == "stone":
+            used.setdefault(id(prim), "stone facing")
+        elif role == "insulation":
+            used.setdefault(id(prim), "insulation")
+        elif role == "facing":
+            used.setdefault(id(prim), "facing")
+        elif role == "detail":
+            used.setdefault(id(prim), "detail linework")
+        elif role == "legend":
+            used.setdefault(id(prim), "legend")
+        elif role == "reference":
+            used.setdefault(id(prim), "reference linework")
+        elif role == "frame":
+            used.setdefault(id(prim), "sheet frame")
+    openings = _doors(drawing, door_layers) + _windows(drawing, window_layers)
+    openings = _attach_hosts(walls + plates, openings)
+    columns = _columns(drawing, column_layers)
+    stairs = _stairs(drawing, stair_layers)
+    curved = _curved(drawing, cut_wall_layers)
+    rooms = _rooms(segs)
+    grid = _grid(drawing, axis_layers)
+
+    counts = {
+        "walls": len(walls),
+        "plates": len(plates),
+        "openings": len(openings),
+        "doors": sum(1 for o in openings if o["kind"] == "door"),
+        "windows": sum(1 for o in openings if o["kind"] == "window"),
+        "columns": len(columns),
+        "stairs": len(stairs),
+        "curved_walls": len(curved),
+        "rooms": len(rooms),
+        "grid_lines": len(grid),
+    }
+    return {
+        "walls": walls,
+        "plates": plates,
+        "openings": openings,
+        "columns": columns,
+        "stairs": stairs,
+        "curved_walls": curved,
+        "rooms": rooms,
+        "grid": grid,
+        "counts": counts,
+        "ledger": _ledger(drawing, used),
+        "wall_height": wall_height,
+        "layers_used": {"wall": sorted(cut_wall_layers), "door": sorted(door_layers),
+                        "window": sorted(window_layers), "column": sorted(column_layers),
+                        "stair": sorted(stair_layers), "axis": sorted(axis_layers)},
+    }
+
+
+def _is_cut(name: str) -> bool:
+    from .drawing import is_cut_layer
+    return is_cut_layer(name)

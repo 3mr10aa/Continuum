@@ -120,61 +120,73 @@ def _counts(model: dict) -> dict:
     }
 
 
-def read_drawing(path: str, wall_height: float = 3000.0) -> dict:
-    """A drawing's path -> {model, verify, counts, layers}. Raises GeometryRefused."""
+def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = None,
+                 pdf_scale: float | None = None, include_svg: bool = False) -> dict:
+    """A drawing's path -> {model, verify, counts, layers, kind, plan}. Raises GeometryRefused.
+
+    One reader for every format: the same call the MCP tools make (`reader.build_model`), so
+    the Core page and a tool cannot report two different numbers for one file. A format this
+    build cannot open is a refusal that names what would open it, never a blank page.
+    """
+    from .reader import Refusal, build_model
+    from .reader.render import plan_svg
+    from .reader.drawing import open_drawing
+    from .reader.plan import recognise
+    from .reader.classify import classify
+
     named = (path or "").strip()
     if not named:
         raise GeometryRefused("no_path", "no drawing was named: call /v1/geometry?path=<file>")
-    file = Path(named)
-    if not file.exists():
-        raise GeometryRefused("not_found", f"there is no file at {named}")
-    if not file.is_file():
-        raise GeometryRefused("not_a_file", f"{named} is not a file")
-
-    suffix = file.suffix.lower()
-    if suffix in CLOUD_ONLY:
-        code, message = CLOUD_ONLY[suffix]
-        raise GeometryRefused(code, message)
-    if suffix != ".dxf":
-        raise GeometryRefused(
-            "unsupported_format",
-            f"this reads .dxf; {suffix or 'the path has no suffix'} was given",
-        )
-
-    # The program's own reader, imported here so the engine and the MCP tools
-    # cannot drift: one reader, one recognition, one verification.
-    from .programs.autodesk.tools.dxf import read_dxf
-    from .programs.autodesk.tools.model import recognize, verify
-
     try:
-        read = read_dxf(str(file))
-    except Exception as exc:  # a broken DXF is a refusal, not a 500
-        raise GeometryRefused("read_failed", f"the DXF could not be read: {type(exc).__name__}: {exc}")
-    entities = read.get("entities") or []
-    if not entities:
-        raise GeometryRefused("no_entities", "the DXF carries no entities in its model space")
+        built, drawing, plan = build_model(named, wall_height=wall_height, svg_path=svg_path,
+                                           pdf_scale=pdf_scale, keep=True)
+    except Refusal as refusal:
+        raise GeometryRefused(refusal.code, refusal.message) from refusal
+    except FileNotFoundError as exc:
+        raise GeometryRefused("not_found", str(exc)) from exc
 
-    model = recognize(entities, height=wall_height)
-    counts = _counts(model)
-    layers = sorted({str(e.get("layer") or "") for e in entities if e.get("layer")})
-    if counts["walls"] == 0 and counts["columns"] == 0:
+    counts = dict(built["counts"])
+    counts.setdefault("levels", len(built.get("levels") or []))
+    counts.setdefault("beams", 0)
+    counts.setdefault("foundations", 0)
+    if counts.get("walls", 0) == 0 and counts.get("columns", 0) == 0:
+        layers = list(built.get("layers") or {})
         raise GeometryRefused(
             "no_elements",
-            "no walls and no columns were recognised in "
-            f"{file.name}; its layers are: {', '.join(layers[:8]) or 'none named'}",
-        )
-    check = verify(model)
-    unknown = definitions.apply(unknown_elements(entities))
+            f"no walls and no columns were recognised in {Path(named).name}; "
+            f"its layers are: {', '.join(layers[:8]) or 'none named'}")
+
+    verdict = classify(drawing, plan)
+    model = {"schema": built["schema"], "units": built["units"], "levels": built["levels"],
+             "walls": built["walls"], "openings": built["openings"], "columns": built["columns"],
+             "stairs": built["stairs"], "curved_walls": built["curved_walls"],
+             "rooms": built["rooms"], "grid": built["grid"], "counts": counts,
+             "kind": built["kind"], "confidence": built["confidence"], "evidence": built["evidence"]}
+    check = {
+        "walls": counts.get("walls", 0), "openings": counts.get("openings", 0),
+        "columns": counts.get("columns", 0), "stairs": counts.get("stairs", 0),
+        "openings_without_host": counts.get("openings_without_host", 0),
+        "ok": True,
+    }
     return {
         "ok": True,
-        "path": str(file),
-        "name": file.stem,
-        "schema": model.get("schema", SCHEMA),
-        "units": model.get("units", "mm"),
+        "path": str(Path(named)),
+        "name": Path(named).stem,
+        "schema": built["schema"],
+        "units": built["units"],
+        "kind": built["kind"],
+        "confidence": built["confidence"],
+        "evidence": built["evidence"],
         "model": model,
         "verify": check,
         "counts": counts,
-        "unknown": unknown,
-        "layers": layers,
+        "unknown": [],
+        "layers": sorted(built.get("layers") or {}),
+        "layer_roles": {name: state.get("role") for name, state in (built.get("layers") or {}).items()},
+        "ledger": built.get("ledger"),
+        "notes": built.get("notes"),
+        # The Core page draws from the model, so the sheet SVG is opt-in: it is ~1 MB for a
+        # 13k-primitive drawing and paying that on every read is latency the page feels.
+        "plan_svg": plan_svg(model, drawing) if include_svg else None,
         "read_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }

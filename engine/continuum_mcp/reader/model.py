@@ -1,0 +1,92 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""One drawing in, one model out: the numbers, the ledger, and the drawing of what was read.
+
+This is the single entry point the Core page and the MCP tools both call, so a drawing has
+one reading and one set of numbers. `build_model` returns a dict with the canonical model
+(`canonical-bim/1`), what the drawing was classified as and why, the counts printed on the
+page, the coverage ledger, and the SVG of the plan the reader understood.
+"""
+from __future__ import annotations
+
+from .classify import classify
+from .drawing import open_drawing
+from .plan import recognise
+from .render import plan_svg
+from .solid import view3d_svg
+
+SCHEMA = "canonical-bim/1"
+
+
+def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
+                pdf_scale: float | None = None, keep: bool = False,
+                svg3d_path: str | None = None):
+    """A drawing's path -> the model, the counts, the ledger and (optionally) the SVG file."""
+    drawing = open_drawing(path, pdf_scale=pdf_scale)
+    plan = recognise(drawing, wall_height=wall_height)
+    verdict = classify(drawing, plan)
+
+    walls = [{"id": w["id"], "level": "L1", "start": w["start"], "end": w["end"],
+              "thickness": w["thickness"], "height": wall_height, "layer": w["layer"],
+              "form": w["form"], "source": {"layer": w["layer"], "form": w["form"]}}
+             for w in plan["walls"]]
+    openings = [{"id": f"{'D' if o['kind'] == 'door' else 'O'}{index:03d}",
+                 "kind": o["kind"], "host": o.get("host"), "offset": o.get("offset"),
+                 "width": o["width"], "height": 2100.0 if o["kind"] == "door" else 1200.0,
+                 "sill": 0.0 if o["kind"] == "door" else 900.0,
+                 "center": o["center"], "layer": o["layer"], "symbol": o.get("symbol"),
+                 "source": {"layer": o["layer"], "symbol": o.get("symbol")}}
+                for index, o in enumerate(plan["openings"], start=1)]
+    columns = [{"id": f"C{index:03d}", "level": "L1", "center": c["center"],
+                "width": c["width"], "depth": c["depth"], "height": wall_height,
+                "block": c["block"], "layer": c["layer"]}
+               for index, c in enumerate(plan["columns"], start=1)]
+    stairs = [{"id": f"S{index:03d}", "bbox": s["bbox"], "width": s["width"],
+               "length": s["length"], "treads": s["treads"]}
+              for index, s in enumerate(plan["stairs"], start=1)]
+
+    plates = [{"id": p["id"], "kind": p.get("kind", "slab_edge"), "start": p["start"],
+               "end": p["end"], "thickness": p["thickness"], "length": p["length"],
+               "layer": p["layer"]} for p in plan.get("plates") or []]
+    counts = dict(plan["counts"])
+    counts["plates"] = len(plates)
+    counts["openings_without_host"] = sum(1 for o in openings if not o["host"])
+
+    model = {
+        "schema": SCHEMA,
+        "units": "mm",
+        "name": drawing.name,
+        "path": str(drawing.path),
+        "kind": verdict["kind"],
+        "confidence": verdict["confidence"],
+        "evidence": verdict["evidence"],
+        "levels": [{"id": "L1", "name": "Level 1", "elevation": 0.0}],
+        "walls": walls,
+        "plates": plates,
+        "openings": openings,
+        "columns": columns,
+        "stairs": stairs,
+        "curved_walls": plan["curved_walls"],
+        "rooms": plan["rooms"],
+        "grid": plan["grid"],
+        "counts": counts,
+        "ledger": plan["ledger"],
+        "layers": {name: {"role": state.get("role"), "off": state.get("off", False),
+                          "frozen": state.get("frozen", False)}
+                   for name, state in drawing.layers.items()},
+        "notes": list(drawing.notes),
+        "meta": drawing.meta,
+        "wall_height": wall_height,
+    }
+    if svg_path:
+        svg = plan_svg(model, drawing)
+        with open(svg_path, "w", encoding="utf-8") as handle:
+            handle.write(svg)
+        model["svg"] = str(svg_path)
+    if svg3d_path:
+        # the same model standing up: no second reading, no second set of numbers
+        with open(svg3d_path, "w", encoding="utf-8") as handle:
+            handle.write(view3d_svg(model, drawing))
+        model["svg3d"] = str(svg3d_path)
+    # `keep` hands back the drawing and the recognition that produced the numbers, so a caller
+    # that also wants the plan does not read and recognise the file a second time.
+    return (model, drawing, plan) if keep else model
