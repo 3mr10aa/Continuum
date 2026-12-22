@@ -662,6 +662,8 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
             used.setdefault(id(prim), "window symbol")
         elif role == "column" or (prim["type"] == "insert" and _COLUMN_BLOCK.search(prim.get("name") or "")):
             used.setdefault(id(prim), "column block")
+        elif role == "space":
+            used.setdefault(id(prim), "room boundary")
         elif role == "stair":
             used.setdefault(id(prim), "stair linework")
         elif role == "axis":
@@ -706,6 +708,9 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
         stairs = _stairs(drawing, stair_layers)
     curved = _curved(drawing, cut_wall_layers)
     rooms = _rooms(segs)
+    if bim["walls"] or bim["columns"] or bim["openings"]:
+        # A model names its rooms; a drawing leaves them to be closed from the walls.
+        rooms = bim["rooms"]
     grid = _grid(drawing, axis_layers)
 
     counts = {
@@ -751,7 +756,7 @@ def _bim_elements(drawing):
     becomes its centreline and its thickness, a column its section, a slab its edge, and an
     opening is placed on the wall it sits in.
     """
-    found = {"walls": [], "columns": [], "plates": [], "stairs": [], "openings": []}
+    found = {"walls": [], "columns": [], "plates": [], "stairs": [], "openings": [], "rooms": []}
     for prim in drawing.prims:
         if prim.get("type") != "poly" or not prim.get("closed"):
             continue
@@ -762,7 +767,7 @@ def _bim_elements(drawing):
         if not (prim.get("layer") or "").startswith("IFC/"):
             continue
         role = drawing.layers.get(prim["layer"], {}).get("role")
-        if role not in ("wall", "column", "slab", "stair", "door", "window"):
+        if role not in ("wall", "column", "slab", "stair", "door", "window", "space"):
             continue
         pts = prim.get("pts") or []
         if len(pts) < 3:
@@ -776,10 +781,9 @@ def _bim_elements(drawing):
         cx, cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
         handle = prim.get("handle") or ""
         if role == "wall":
-            if width >= depth:
-                start, end, thickness = (x0, cy), (x1, cy), depth
-            else:
-                start, end, thickness = (cx, y0), (cx, y1), width
+            start, end, thickness = _axis_of(pts)
+            if thickness <= 0:
+                continue
             found["walls"].append({"id": handle or f"ifc-wall-{len(found['walls'])}",
                                    "start": [round(start[0], 1), round(start[1], 1)],
                                    "end": [round(end[0], 1), round(end[1], 1)],
@@ -801,6 +805,10 @@ def _bim_elements(drawing):
                                     "thickness": round(thickness, 1),
                                     "length": round(max(width, depth), 1),
                                     "layer": prim["layer"], "source": "ifc"})
+        elif role == "space":
+            # A model names its rooms. A drawing leaves you to close them from the walls.
+            found["rooms"].append({"bbox": [round(x0, 1), round(y0, 1), round(x1, 1), round(y1, 1)],
+                                   "area": round(width * depth / 1e6, 2), "layer": prim["layer"]})
         elif role == "stair":
             found["stairs"].append({"bbox": [round(x0, 1), round(y0, 1), round(x1, 1), round(y1, 1)],
                                     "width": round(min(width, depth), 1),
@@ -814,3 +822,38 @@ def _bim_elements(drawing):
                                       "layer": prim["layer"], "source": "ifc",
                                       "symbol": None, "host": None, "offset": None})
     return found
+
+def _axis_of(points):
+    """A wall's centreline and thickness from its own outline, not from a box around it.
+
+    A wall that runs at an angle has a bounding box the size of the room it crosses. Taking
+    that box as the wall drew two enormous walls across a building that has none: the plan
+    said 146 walls and showed two. The longest edge of the outline is the wall's direction;
+    the area over that length is its thickness; and the centreline is that edge moved in by
+    half the thickness.
+    """
+    best = (0.0, None, None)
+    for index, point in enumerate(points):
+        following = points[(index + 1) % len(points)]
+        length = math.hypot(following[0] - point[0], following[1] - point[1])
+        if length > best[0]:
+            best = (length, point, following)
+    length, a, b = best
+    if not a or length <= 0:
+        return (0.0, 0.0), (0.0, 0.0), 0.0
+    area = 0.0
+    for index, point in enumerate(points):
+        following = points[(index + 1) % len(points)]
+        area += point[0] * following[1] - following[0] * point[1]
+    area = abs(area) / 2.0
+    thickness = area / length if length else 0.0
+    cx = sum(p[0] for p in points) / len(points)
+    cy = sum(p[1] for p in points) / len(points)
+    midx, midy = (a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0
+    ux, uy = (b[0] - a[0]) / length, (b[1] - a[1]) / length
+    nx, ny = -uy, ux
+    sign = 1.0 if ((cx - midx) * nx + (cy - midy) * ny) >= 0 else -1.0
+    shift = thickness / 2.0 * sign
+    return ((midx + nx * shift, midy + ny * shift),
+            (midx + nx * shift + ux * length, midy + ny * shift + uy * length),
+            thickness)

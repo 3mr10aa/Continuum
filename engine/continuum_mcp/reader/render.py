@@ -32,6 +32,8 @@ CURVED = "#c9761f"
 GRID = "#e8c9a0"
 PLATE_FILL = "#e8dcc0"
 PLATE_LINE = "#8a6d1f"
+ROOM_FILL = "#cfd8e3"   # a named room, from the model, under everything else
+ROOM_LINE = "#7f8fa3"
 #: The drawing underneath the model: every layer, thin, so coverage is visible.
 _LINEWORK = {"wall": "#c8c8c8", "column": "#c8c8c8", "door": "#9fb8d8", "window": "#9fb8d8",
              "glass": "#7fa8cf", "aluminium": "#8f7fbf", "stair": "#d0a8c8", "fill": "#eef2f6",
@@ -120,7 +122,16 @@ def plan_svg(model: dict, drawing, width_px: int = 1800, title: str = "", frame:
 
     # the sheet: every primitive the reader read, in its own layer's colour and weight
     layer_state = getattr(drawing, "layers", {}) or {}
+    # A BIM model carries thousands of solids - beams, proxies, the same wall twice - and
+    # drawing every one of them over the plan turns the plan into a stack of rectangles. The
+    # model's own elements are drawn below; from the file's own primitives only the rooms and
+    # the slab edges are drawn here, faint, because those are what a plan shows.
+    bim = any(str(layer).startswith("IFC/") for layer in layer_state)
     for prim in getattr(drawing, "prims", ()):
+        if bim:
+            upper = str(prim.get("layer") or "").upper()
+            if "IFCSPACE" not in upper and "IFCSLAB" not in upper:
+                continue
         state = layer_state.get(prim["layer"], {})
         colour = aci_to_rgb(state.get("color", 7))
         weight = state.get("lineweight", -3)
@@ -130,6 +141,15 @@ def plan_svg(model: dict, drawing, width_px: int = 1800, title: str = "", frame:
         pts = prim.get("pts") or []
         if prim["type"] in ("line", "poly") and len(pts) >= 2:
             points = " ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
+            if bim:
+                faint = span * 0.0004
+                if "IFCSPACE" in str(prim.get("layer") or "").upper():
+                    out.append(f'<polygon points="{points}" fill="{ROOM_FILL}" fill-opacity="0.16" '
+                               f'stroke="{ROOM_LINE}" stroke-width="{faint:.1f}" stroke-opacity="0.35"/>')
+                else:
+                    out.append(f'<polygon points="{points}" fill="none" stroke="{PLATE_LINE}" '
+                               f'stroke-width="{faint:.1f}" stroke-opacity="0.45"/>')
+                continue
             if prim.get("fill"):
                 # a hatch is tone, not linework: a heavy fill turns a floor pattern into a block
                 out.append(f'<polygon points="{points}" fill="{colour}" fill-opacity="0.07" '
@@ -173,6 +193,10 @@ def plan_svg(model: dict, drawing, width_px: int = 1800, title: str = "", frame:
         fill, line = _fill_for(wall["layer"])
         if wall.get("form") == "closed_outline":
             fill, line = OUTLINE_FILL, OUTLINE_LINE
+        if str(wall.get("layer") or "").startswith("IFC/"):
+            # A model's wall has no drawing colour of its own; it is the wall, and it is drawn
+            # as one so the plan reads as a plan and not as a haze of room outlines.
+            fill, line = "#9a9a9a", "#3a3a3a"
         path = " ".join(f"{x:.1f},{y:.1f}" for x, y in polygon)
         out.append(f'<polygon points="{path}" fill="{fill}" fill-opacity="0.45" stroke="{line}" '
                    f'stroke-width="{span * 0.0005:.1f}"/>')
