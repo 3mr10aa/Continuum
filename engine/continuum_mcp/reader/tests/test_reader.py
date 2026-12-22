@@ -33,6 +33,24 @@ def test_the_numbers_come_from_one_reading():
                                   + counts.get("openings_unclassified", 0))
 
 
+def test_a_symbol_with_no_wall_to_cut_is_not_an_opening():
+    """The ASCII museum: 36 door symbols over a plan with no wall face pair.
+
+    Read as openings they put 36 doors on a drawing that has no wall to cut them into. They
+    are symbols, they are counted, and the frame says what they are standing in: nothing.
+    """
+    museum = Path("/downloads/museum-1-ascii-81b8247a.dxf")
+    if not museum.exists():
+        pytest.skip("the ASCII museum is not on this machine")
+    model = build_model(str(museum))
+    counts = model["counts"]
+    assert counts["walls"] == 0 and counts["openings"] == 0
+    assert counts["opening_leaves"] == 36
+    note = next(n for n in model["zero_notes"] if n["count"] == "openings")
+    assert "0 wall bodies" in note["line"]
+    assert "36 door/window symbols" in note["line"]
+
+
 @needs_drawing
 def test_the_bracket_adds_up_to_the_number_before_it():
     """The frame read "96 openings (12 doors + 0 windows + 32 in curtain walls + 84)": 128.

@@ -275,9 +275,34 @@ def _zero_notes(drawing, plan, counts):
             "line": (f"0 walls · form {plan.get('wall_form')} ({plan.get('wall_form_reason') or 'no reason recorded'})"
                      f" · {len(layers)} layers read, none carrying a face pair"),
         })
+    if not counts.get("openings"):
+        # No wall to be cut: the symbols are on the page, the wall they belong to is not.
+        symbols = [l for l in leaves if (l.get("kind") or "").lower() in ("door", "window")]
+        by_layer = {}
+        for leaf in symbols:
+            by_layer[leaf.get("layer") or "(no layer)"] = by_layer.get(leaf.get("layer") or "(no layer)", 0) + 1
+        named = ", ".join(f"{count} on {layer}" for layer, count in
+                          sorted(by_layer.items(), key=lambda kv: -kv[1])[:4])
+        notes.append({
+            "count": "openings", "value": 0, "seen": len(symbols),
+            "line": (f"0 openings · {counts.get('walls', 0)} wall bodies and "
+                     f"{counts.get('walls_axis_only', 0)} wall axes in the file · "
+                     + (f"{len(symbols)} door/window symbols left as leaves ({named})"
+                        if symbols else "no door or window symbol on the page")),
+        })
     if not counts.get("windows"):
         win = prims_with_role("window")
-        if win:
+        if not win:
+            # No window layer at all is a fact too: it is not the same as a window layer the
+            # rule could not accept, and a bare 0 does not say which one this is.
+            window_layers = sorted({p.get("layer") or "(no layer)" for p in drawing.prims
+                                    if roles.get(p.get("layer")) == "window"})
+            notes.append({
+                "count": "windows", "value": 0, "seen": 0, "layers": window_layers,
+                "line": (f"0 windows · no window layer in the file: {len(drawing.layers)} layers read, "
+                         f"{len(window_layers)} of them named for windows"),
+            })
+        else:
             arcs = sum(1 for p in win if p.get("r"))
             layers = sorted({p.get("layer") for p in win})
             paired = [l for l in leaves if (l.get("kind") or "").lower() == "window"]

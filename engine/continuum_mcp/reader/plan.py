@@ -1073,7 +1073,9 @@ def _attach_hosts(walls, openings):
             lateral = (min(laterals) + max(laterals)) / 2.0
             if not (-300.0 <= station <= length + 300.0):
                 continue
-            if abs(lateral) > wall["thickness"] / 2.0 + 1500.0:
+            # A wall drawn as one line has no thickness in the file; the tolerance is the
+            # only thing left to match on, and it is not a default thickness.
+            if abs(lateral) > (wall.get("thickness") or 0.0) / 2.0 + 1500.0:
                 continue
             if best is None or abs(lateral) < abs(best[0]):
                 best = (lateral, wall, station, max(stations) - min(stations))
@@ -1097,7 +1099,7 @@ def _attach_hosts(walls, openings):
         near = []
         for px, py in jamb_pts:
             here_lat = (px - x1) * (-uy) + (py - y1) * ux
-            if abs(here_lat) <= wall["thickness"] / 2.0 + 100.0:
+            if abs(here_lat) <= (wall.get("thickness") or 0.0) / 2.0 + 100.0:
                 near.append(((px - x1) * ux + (py - y1) * uy, here_lat))
         if len(near) >= 2:
             station = (min(t for t, _ in near) + max(t for t, _ in near)) / 2.0
@@ -1115,7 +1117,7 @@ def _attach_hosts(walls, openings):
         opening["lateral_mm"] = round(lateral, 1)
         opening["clear_width_mm"] = round(span if span > 1.0 else (opening.get("width") or 0.0), 1)
         opening["measured_from"] = "symbol extent on the axis"
-        opening["inside_wall"] = abs(lateral) <= wall["thickness"] / 2.0 + TOL
+        opening["inside_wall"] = abs(lateral) <= (wall.get("thickness") or 0.0) / 2.0 + TOL
     return openings
 
 
@@ -2085,7 +2087,19 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         # The gap is the opening; the symbols inside it are the leaves it is filled with. What
         # the symbols said about the kind is kept on the opening, and a symbol with no gap is
         # reported as a leaf rather than counted as an opening.
-        openings = gap_openings if gap_openings else _attach_hosts(walls + plates, named + arcs)
+        if gap_openings:
+            openings = gap_openings
+        elif walls or axis_walls:
+            # A wall drawn as one line still hosts its doors: the wall is there, only its
+            # thickness is not. The symbol is an opening in that wall line.
+            openings = _attach_hosts(walls + plates + axis_walls, named + arcs)
+        else:
+            # No wall body in the file at all: a door or window symbol there is a symbol, not
+            # an opening in something that is not there. The ASCII museum drew 36 door symbols
+            # over a plan with no wall face pair, and calling them 36 openings put a number on
+            # the page that the drawing cannot support. They stay leaves, and the frame says
+            # how many and why.
+            openings = []
         opening_leaves = leaves
         if legend_items:
             gone = {id(o) for o in legend_items}
