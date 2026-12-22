@@ -8695,6 +8695,15 @@ fn core_show_answer(
                                     Some((w, h, window))
                                 })
                             });
+                        let sheet_name = v
+                            .get("layouts")
+                            .and_then(|x| x.as_array())
+                            .and_then(|list| {
+                                list.iter()
+                                    .find(|l| (l.get("viewports").and_then(|x| x.as_array()).map(|v| !v.is_empty()).unwrap_or(false)))
+                                    .and_then(|l| l.get("name").and_then(|x| x.as_str()).map(|s| s.to_string()))
+                            })
+                            .unwrap_or_default();
                         let mut model_shapes: Vec<core::geom::SheetShape> = Vec::new();
                         // The frame is the sheet's own border where the file draws one: the
                         // paper edge, not the plan inside it. A file that states its border
@@ -8746,6 +8755,16 @@ fn core_show_answer(
                                 }
                             };
                             for item in list {
+                                if sheet_layout.is_some() {
+                                    // One sheet at a time: a file with five sheets has five
+                                    // paper origins, and drawing them together is drawing five
+                                    // sheets on top of each other.
+                                    let sp = item.get("sp").and_then(|x| x.as_str()).unwrap_or("model");
+                                    let lay = item.get("lay").and_then(|x| x.as_str()).unwrap_or("");
+                                    if sp == "paper" && !sheet_name.is_empty() && lay != sheet_name {
+                                        continue;
+                                    }
+                                }
                                 if sheet_layout.is_some()
                                     && item.get("sp").and_then(|x| x.as_str()) == Some("model")
                                 {
@@ -8839,7 +8858,40 @@ fn core_show_answer(
                             }
                         }
                         // The paper is down; the model goes into its window.
-                        if let Some((paper_w, paper_h, (cx, cy, pw, ph, mx, my, scale))) = sheet_layout {
+                        if let Some((paper_w, paper_h, (cx, cy, pw, ph, mx, my, scale_stated))) = sheet_layout {
+                            // The window's own scale is the file's number; what the page needs
+                            // is the model placed in the window it was cut for. The model's box
+                            // goes into the window's box, so the sheet shows the building and
+                            // not a corner of it.
+                            let (mut bx0, mut by0) = (f32::INFINITY, f32::INFINITY);
+                            let (mut bx1, mut by1) = (f32::NEG_INFINITY, f32::NEG_INFINITY);
+                            for item in &model_items {
+                                if let Some(points) = item.get("p").and_then(|x| x.as_array()) {
+                                    for q in points {
+                                        let Some(pair) = q.as_array() else { continue };
+                                        let f = |i: usize| pair.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
+                                        bx0 = bx0.min(f(0));
+                                        by0 = by0.min(f(1));
+                                        bx1 = bx1.max(f(0));
+                                        by1 = by1.max(f(1));
+                                    }
+                                }
+                            }
+                            let (mw, mh_box) = if bx0.is_finite() {
+                                ((bx1 - bx0).max(1.0), (by1 - by0).max(1.0))
+                            } else {
+                                (1.0, 1.0)
+                            };
+                            let scale = if bx0.is_finite() {
+                                (pw / mw).min(ph / mh_box) * 0.98
+                            } else {
+                                scale_stated
+                            };
+                            let (mx, my) = if bx0.is_finite() {
+                                ((bx0 + bx1) / 2.0, (by0 + by1) / 2.0)
+                            } else {
+                                (mx, my)
+                            };
                             for item in &model_items {
                                 let kind = item.get("k").and_then(|x| x.as_str()).unwrap_or("other");
                                 let t = item.get("t").and_then(|x| x.as_str()).unwrap_or("line");
