@@ -26,6 +26,9 @@ WALL_LAYER = re.compile(r"wall|جدار|حائط|حوائط|A-WALL|مباني|pa
 COL_LAYER = re.compile(r"col|عمود|أعمدة|اعمدة|S-COLS|pilar|st[üu]tze|s[äa]ule|kolon", re.I)
 DOOR_BLK = re.compile(r"door|باب|\bDR\b|puerta|t[üu]r\b|porte|kapi|kap[ıi]", re.I)
 WIN_BLK = re.compile(r"win|شباك|نافذة|WD|ventana|glaz|glass|fenster|pencere", re.I)
+#: The longest side a stair own box can have. A flight that needs more than eight
+#: metres of run is a section line crossing the drawing, not a stair.
+MAX_FLIGHT = 8000.0
 STAIR_LAYER = re.compile(r"stair|سلم|سلالم|درج|escalera|treppe|escada|merdiven", re.I)
 
 
@@ -195,7 +198,12 @@ def _recognize_openings(entities, model):
             width = round(900.0 * float(e["scale"]), 3)
         else:
             width = 900.0 if kind == "door" else 1200.0
-        model["openings"].append({"id": f"O{len(model['openings'])+1}", "kind": kind, "host": host,
+        # The opening carries the layer it came from. Without it every opening arrived with an
+        # empty layer - all 292 of 26-3 did - so nothing on the page could say what a hole in a
+        # wall was drawn on: a glass panel, a window family and a door family were one anonymous
+        # list, and no rule about a layer could ever name them.
+        model["openings"].append({"id": f"O{len(model['openings'])+1}", "kind": kind, "layer": layer,
+                                  "host": host,
                                   "offset": round(off, 3), "width": width,
                                   "height": 2100.0 if kind == "door" else 1200.0,
                                   "sill": 0.0 if kind == "door" else 900.0,
@@ -220,10 +228,15 @@ def _recognize_stairs(entities, model):
         xs = [p[0] for p in pts]
         ys = [p[1] for p in pts]
         boxes.append([min(xs), min(ys), max(xs), max(ys), layer])
+    # Two treads of one flight overlap; two flights do not. The first rule let a box join a
+    # cluster when it was within 300 mm of it, and a tolerance chains: on 26-3's four stair
+    # cores it walked from one core to the next through the long section lines that cross the
+    # whole building, and the page said the drawing had five stairs, one of them 23.5 m wide.
+    # A flight is a box its treads share, so a box joins a cluster only when it overlaps it.
     clusters = []
     for b in boxes:
         for c in clusters:
-            if not (b[2] < c[0] - 300 or b[0] > c[2] + 300 or b[3] < c[1] - 300 or b[1] > c[3] + 300):
+            if not (b[2] < c[0] or b[0] > c[2] or b[3] < c[1] or b[1] > c[3]):
                 c[0] = min(c[0], b[0]); c[1] = min(c[1], b[1])
                 c[2] = max(c[2], b[2]); c[3] = max(c[3], b[3])
                 c[4].append(b[4]); c[5] += 1
@@ -233,9 +246,17 @@ def _recognize_stairs(entities, model):
     for c in clusters:
         w = c[2] - c[0]
         h = c[3] - c[1]
-        if w < 300 or h < 300:
+        # A flight is a box with two sides, and no flight is longer than a stair well: a 25 m
+        # "stair" is the section line that crosses the drawing, not a place anyone climbs.
+        if w < 300 or h < 300 or w > MAX_FLIGHT or h > MAX_FLIGHT:
             continue
+        # A stair is climbed: a box with two treads in it is the landing's arrow or the break
+        # line, not a flight. Measured on 26-3, the four real cores hold 28 lines each (14
+        # treads, 228.6 mm going, 214.3 mm riser over a 3 m storey) and the four fragments
+        # inside them hold 5 (2 treads, 822 mm going, a 1.5 m riser that no one climbs).
         steps = max(2, min(c[5] // 2, 40))
+        if steps < 3 or w < 900 or h < 900:
+            continue
         model["stairs"].append({
             "id": f"S{len(model['stairs'])+1}", "level": "L1", "to_level": "L1",
             "boundary": [round(c[0], 3), round(c[1], 3), round(c[2], 3), round(c[3], 3)],

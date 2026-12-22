@@ -149,13 +149,38 @@ class ReadTests(unittest.TestCase):
         out = read_drawing(str(path))
         self.assertEqual(out["counts"]["walls"], 384)
         self.assertEqual(out["counts"]["openings"], 292)
-        self.assertEqual(out["counts"]["stairs"], 5)
+        # Four flights, not five. The four stair cores at the corners of the plan hold 28
+        # drawn lines each; the fifth "stair" was a 23.5 m box - the section lines that cross
+        # the whole drawing, walked into one cluster by a 300 mm tolerance that chained from
+        # core to core. A stair is a flight with treads in it, and this drawing has four.
+        self.assertEqual(out["counts"]["stairs"], 4)
+        flights = out["model"]["stairs"]
+        self.assertEqual(sorted(round(s["width"]) for s in flights), [2700, 2700, 2700, 2700])
+        # The treads are the flight's own property, not elements of their own: 14 goings of
+        # 228.6 mm and a 214.3 mm riser over a 3 m storey, from 28 drawn lines.
+        self.assertEqual(sorted({s["steps"] for s in flights}), [14])
+        self.assertEqual(sorted({round(s["tread"], 1) for s in flights}), [228.6])
+        self.assertEqual(sorted({round(s["riser"], 1) for s in flights}), [214.3])
+        self.assertEqual(sorted({s["source"]["elements"] for s in flights}), [28])
         # 99 columns, all of them INSERTs of pb-bt-column_hanging_25/29/33: the page drew
         # them as dots while the header counted none, because a column was only ever looked
         # for on a closed polyline.
         self.assertEqual(out["counts"]["columns"], 99)
         sizes = sorted({round(c["width"]) for c in out["model"]["columns"]})
         self.assertEqual(sizes, [250, 290, 330], "the size is what the block draws")
+        # Every opening carries the layer it was drawn on. Without it the page had 292 holes in
+        # walls and could not say what any of them was: the glass panels, the window family and
+        # the door family arrived as one anonymous list, and no rule about a layer could name
+        # them. Measured on this drawing: 144 on a_bu_glass_s, 84 on a_bu_door_s, 64 on
+        # a_bu_window_s - the same 292, every one of them named.
+        layers = [o.get("layer") or "" for o in out["model"]["openings"]]
+        self.assertEqual(sum(1 for l in layers if l), 292, "no opening may arrive without its layer")
+        by_layer = {}
+        for l in layers:
+            by_layer[l] = by_layer.get(l, 0) + 1
+        self.assertEqual(by_layer.get("a_bu_glass_s"), 144, by_layer)
+        self.assertEqual(by_layer.get("a_bu_door_s"), 84, by_layer)
+        self.assertEqual(by_layer.get("a_bu_window_s"), 64, by_layer)
 
     def test_a_missing_file_is_named(self):
         with self.assertRaises(GeometryRefused) as caught:
