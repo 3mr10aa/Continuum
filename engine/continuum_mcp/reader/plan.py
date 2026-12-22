@@ -863,6 +863,17 @@ def _grid(drawing, axis_layers):
 
 
 
+def _axis_on_paper(drawing, axis_layers) -> int:
+    """Axis linework on the printed sheet, which the model never sees."""
+    count = 0
+    for prim in getattr(drawing, "sheet_prims", ()) or ():
+        if prim.get("layer") in axis_layers and prim.get("type") in ("line", "poly"):
+            pts = prim.get("pts") or []
+            if len(pts) >= 2:
+                count += 1
+    return count
+
+
 def _labels(drawing, text_layers, limit=400):
     out = []
     for prim in drawing.prims:
@@ -2338,7 +2349,10 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         # Two counts, two names: a line of the grid, and an axis primitive on the page. They
         # are not the same number and calling both "grid lines" is how 16 axes went missing.
         "grid_lines_model": sum(1 for line in grid if line.get("space") != "paper"),
-        "grid_axes_on_paper": sum(1 for line in grid if line.get("space") == "paper"),
+        # The sheet's own copy of the grid: the model is recognised from model space, so no
+        # line of `grid` is ever on paper and the field read zero. Counted from the sheet's
+        # primitives directly, which is where the 200 axes on the printed sheet live.
+        "grid_axes_on_paper": _axis_on_paper(drawing, axis_layers),
         "grid_axes_bent": len(getattr(_grid, "bent", []) or []),
         # The axis layer adds up: a line of the grid, an axis with a bent tail, a bubble leader
         # drawn at an angle, and a bubble block. Four things, four names, and their sum is what
