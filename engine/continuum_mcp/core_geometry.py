@@ -188,9 +188,12 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
         "openings_without_host": counts.get("openings_without_host", 0),
         "ok": True,
     }
+    if built.get("room_note"):
+        notes.append(built["room_note"])
     answer = {
         "ok": True,
         "path": str(Path(named)),
+        "route": _route_of(named),
         "name": Path(named).stem,
         "schema": built["schema"],
         "units": built["units"],
@@ -273,3 +276,10 @@ def _cache_put(path: str, wall_height: float, include_svg: bool, answer: dict) -
         (_CACHE_DIR / f"{key}.json").write_text(json.dumps(stored), encoding="utf-8")
     except (OSError, TypeError, ValueError):
         pass
+
+
+def _route_of(path: str) -> str:
+    """Which reading produced this answer: dxf, dwg through its converter, ifc, rvt or pdf."""
+    suffix = Path(path).suffix.lower().lstrip(".")
+    return {"dxf": "dxf", "dwg": "dwg via dwg2dxf", "ifc": "ifc via IfcOpenShell",
+            "rvt": "revit preview only", "pdf": "pdf vector"}.get(suffix, suffix or "unknown")

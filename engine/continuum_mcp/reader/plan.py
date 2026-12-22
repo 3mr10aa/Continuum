@@ -500,7 +500,8 @@ def _rooms(segs, min_area=1.0e6):
     try:
         from shapely.geometry import LineString
         from shapely.ops import polygonize, unary_union
-    except Exception:
+    except Exception as exc:  # shapely missing: say so, do not answer zero rooms
+        _rooms.error = f"rooms were not counted: {type(exc).__name__} ({exc})"
         return []
     lines = [LineString([(s["a"], s["off"]), (s["b"], s["off"])]) if s["o"] == "H"
              else LineString([(s["off"], s["a"]), (s["off"], s["b"])]) for s in segs]
@@ -708,6 +709,7 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
         columns = _columns(drawing, column_layers)
         stairs = _stairs(drawing, stair_layers)
     curved = _curved(drawing, cut_wall_layers)
+    _rooms.error = None
     rooms = _rooms(segs)
     slabs = []
     if bim["walls"] or bim["columns"] or bim["openings"]:
@@ -741,6 +743,7 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
         "rooms": rooms,
         "grid": grid,
         "counts": counts,
+        "room_note": getattr(_rooms, "error", None),
         "suspects": suspects,
         "slabs": slabs,
         "ledger": _ledger(drawing, used),
