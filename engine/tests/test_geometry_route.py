@@ -91,6 +91,15 @@ class ReadTests(unittest.TestCase):
         self.assertIn("dwg2dxf", caught.exception.message)
         self.assertIn("DXF", caught.exception.message)
 
+    def test_the_page_names_the_reader_the_tool_names(self):
+        # One file, read once, must not answer with two route names. The tool says "libre" for
+        # a DWG because LibreDWG read it; the page said "dwg via dwg2dxf" for the same read,
+        # and the build's chain asks the page for the route the tool reported.
+        from continuum_mcp.core_geometry import _route_of
+        self.assertEqual(_route_of("plan.dwg"), "libre")
+        self.assertEqual(_route_of("plan.dxf"), "dxf")
+        self.assertEqual(_route_of("plan.ifc"), "ifc via IfcOpenShell")
+
     def _stand_in(self, folder, body):
         """A converter written by the test, launched the way this system launches one.
 

@@ -279,9 +279,16 @@ def _cache_put(path: str, wall_height: float, include_svg: bool, answer: dict) -
 
 
 def _route_of(path: str) -> str:
-    """Which reading produced this answer: dxf, dwg through its converter, ifc, rvt or pdf."""
+    """Which reading produced this answer: dxf, dwg through LibreDWG, ifc, rvt or pdf.
+
+    The word for a DWG is `libre`, the same word `drawing/dwg_route.py` answers with, because
+    it is the same reader: LibreDWG, whether it arrives as dwgread's JSON or as the DXF its
+    dwg2dxf writes. The page said "dwg via dwg2dxf" while the tool said "libre" for one file
+    read once, and the build's chain - which asks the page for the route the tool reported -
+    stopped at that difference. A route name is a fact about the reader, not about the tool.
+    """
     suffix = Path(path).suffix.lower().lstrip(".")
-    return {"dxf": "dxf", "dwg": "dwg via dwg2dxf", "ifc": "ifc via IfcOpenShell",
+    return {"dxf": "dxf", "dwg": "libre", "ifc": "ifc via IfcOpenShell",
             "rvt": "revit preview only", "pdf": "pdf vector"}.get(suffix, suffix or "unknown")
 
 # What each layer role is called on the sheet, in the vocabulary the page draws by.
