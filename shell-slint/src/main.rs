@@ -3482,14 +3482,14 @@ slint::slint! {
             if !root.core-profile && !root.core-clock : Rectangle {
                 x: root.pal-docked
                     ? (root.is-rtl ? root.col-x : root.col-x - 208px)
-                    : (root.is-rtl ? root.col-x + root.col-w - 218px : root.col-x + 186px);
+                    : (root.is-rtl ? root.col-x + 10px : root.col-x + 186px);
                 y: 100px;
                 width: 208px;
                 height: root.pal-docked ? parent.height - 190px : Math.min(parent.height - 190px, 560px);
                 border-radius: 12px;
-                background: root.pal-docked ? #ffffff05 : #0e1420c9;
+                background: root.pal-docked ? transparent : root.pop-card;
                 border-width: 1px;
-                border-color: root.pal-docked ? #ffffff0a : #ffffff14;
+                border-color: root.hairline;
                 clip: true;
                 Flickable {
                     x: 6px; y: 6px; width: parent.width - 12px; height: parent.height - 12px;
@@ -3501,12 +3501,12 @@ slint::slint! {
                         for r in root.pal-rows : Rectangle {
                             height: r.head ? 25px : 21px;
                             width: parent.width;
-                            background: r.head ? transparent : (rowtap.has-hover && r.ready ? #ffffff12 : transparent);
+                            background: r.head ? transparent : (rowtap.has-hover && r.ready ? root.fill-hover : transparent);
                             Text {
                                 x: 4px; y: 0; width: parent.width - 8px; height: parent.height;
                                 vertical-alignment: center;
                                 text: r.head ? r.ar : (r.ar + (r.key == "" ? "" : "   " + r.key));
-                                color: r.head ? #ffffff8c : (r.ready ? #ffffffd9 : #ffffff77);
+                                color: r.head ? root.ink-muted : (r.ready ? root.ink-body : root.ink-muted);
                                 font-size: r.head ? 9.5px : 11px;
                                 horizontal-alignment: root.is-rtl ? right : left;
                                 overflow: elide;
@@ -3521,30 +3521,30 @@ slint::slint! {
             // drawing; in form A it floats over the drawing above the status bar. What is
             // typed is what runs, and what ran is said beside it.
             if !root.core-profile && !root.core-clock : Rectangle {
-                x: root.bar-fixed ? root.col-x : (root.is-rtl ? root.col-x + 12px : root.col-x + 186px);
+                x: root.bar-fixed ? root.col-x : (root.is-rtl ? root.col-x + 10px : root.col-x + 186px);
                 y: root.bar-fixed ? parent.height - 56px : parent.height - 92px;
                 width: root.bar-fixed ? root.col-w : Math.min(root.col-w - 200px, 560px);
                 height: 26px;
                 border-radius: 13px;
-                background: #0e1420d9;
+                background: root.pop-card;
                 border-width: 1px;
-                border-color: #ffffff1c;
+                border-color: root.hairline;
                 Text {
                     x: 12px; y: 0; width: parent.width - 24px; height: parent.height;
                     vertical-alignment: center;
                     text: root.cmd-buf == "" ? (root.lang == "en" ? "type a command" : "اكتب أمر") : "> " + root.cmd-buf;
-                    color: root.cmd-buf == "" ? #ffffff4d : #ffffffff;
+                    color: root.cmd-buf == "" ? root.ink-muted : root.ink;
                     font-size: 11px;
                     horizontal-alignment: root.is-rtl ? right : left;
                     overflow: elide;
                 }
             }
             if !root.core-profile && !root.core-clock && root.cmd-note != "" : Text {
-                x: root.bar-fixed ? root.col-x : (root.is-rtl ? root.col-x + 12px : root.col-x + 186px);
+                x: root.bar-fixed ? root.col-x : (root.is-rtl ? root.col-x + 10px : root.col-x + 186px);
                 y: root.bar-fixed ? parent.height - 78px : parent.height - 114px;
                 width: Math.min(root.col-w - 40px, 620px);
                 text: root.cmd-note;
-                color: #ffffff8c; font-size: 10px;
+                color: root.ink-dim; font-size: 10px;
                 horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
             }
 
@@ -3556,56 +3556,56 @@ slint::slint! {
                 background: transparent;
                 Text {
                     x: 2px; y: 0; width: 96px; height: parent.height; vertical-alignment: center;
-                    text: root.stat-level; color: #ffffff8c; font-size: 9.5px;
+                    text: root.stat-level; color: root.ink-dim; font-size: 9.5px;
                     horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                 }
                 Text {
                     x: 100px; y: 0; width: 118px; height: parent.height; vertical-alignment: center;
-                    text: root.stat-sheet; color: #ffffff8c; font-size: 9.5px;
+                    text: root.stat-sheet; color: root.ink-dim; font-size: 9.5px;
                     horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                 }
                 Text {
                     x: 220px; y: 0; width: 64px; height: parent.height; vertical-alignment: center;
-                    text: root.stat-scale; color: #ffffff8c; font-size: 9.5px;
+                    text: root.stat-scale; color: root.ink-dim; font-size: 9.5px;
                     horizontal-alignment: root.is-rtl ? right : left;
                 }
                 Text {
                     x: 286px; y: 0; width: 54px; height: parent.height; vertical-alignment: center;
-                    text: root.stat-units; color: #ffffff8c; font-size: 9.5px;
+                    text: root.stat-units; color: root.ink-dim; font-size: 9.5px;
                     horizontal-alignment: root.is-rtl ? right : left;
                 }
                 Text {
                     x: 344px; y: 0; width: 22px; height: parent.height; vertical-alignment: center;
-                    text: "F3"; color: root.aid-osnap ? #7fb4ffff : #ffffff45; font-size: 9.5px;
+                    text: "F3"; color: root.aid-osnap ? root.accent : root.ink-muted; font-size: 9.5px;
                     horizontal-alignment: center;
                     TouchArea { clicked => { root.core_aid(0); } }
                 }
                 Text {
                     x: 368px; y: 0; width: 22px; height: parent.height; vertical-alignment: center;
-                    text: "F8"; color: root.aid-ortho ? #7fb4ffff : #ffffff45; font-size: 9.5px;
+                    text: "F8"; color: root.aid-ortho ? root.accent : root.ink-muted; font-size: 9.5px;
                     horizontal-alignment: center;
                     TouchArea { clicked => { root.core_aid(1); } }
                 }
                 Text {
                     x: 392px; y: 0; width: 22px; height: parent.height; vertical-alignment: center;
-                    text: "F9"; color: root.aid-grid ? #7fb4ffff : #ffffff45; font-size: 9.5px;
+                    text: "F9"; color: root.aid-grid ? root.accent : root.ink-muted; font-size: 9.5px;
                     horizontal-alignment: center;
                     TouchArea { clicked => { root.core_aid(2); } }
                 }
                 Text {
                     x: 416px; y: 0; width: 22px; height: parent.height; vertical-alignment: center;
-                    text: "F10"; color: root.aid-polar ? #7fb4ffff : #ffffff45; font-size: 9.5px;
+                    text: "F10"; color: root.aid-polar ? root.accent : root.ink-muted; font-size: 9.5px;
                     horizontal-alignment: center;
                     TouchArea { clicked => { root.core_aid(3); } }
                 }
                 Text {
                     x: 444px; y: 0; width: 56px; height: parent.height; vertical-alignment: center;
-                    text: root.stat-zoom; color: #ffffff8c; font-size: 9.5px;
+                    text: root.stat-zoom; color: root.ink-dim; font-size: 9.5px;
                     horizontal-alignment: root.is-rtl ? right : left;
                 }
                 Text {
                     x: 506px; y: 0; width: parent.width - 510px; height: parent.height; vertical-alignment: center;
-                    text: root.stat-coords; color: #ffffff6b; font-size: 9.5px;
+                    text: root.stat-coords; color: root.ink-muted; font-size: 9.5px;
                     horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                 }
             }
