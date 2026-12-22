@@ -184,6 +184,11 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
         "discipline": verdict.get("discipline"),
         "model": model,
         "draw": draw_items(drawing),
+        # The same annotation the sheet needs, in one list a page can draw without walking the
+        # model: dimensions with their chains and their numbers, plus the fill. A dimension is
+        # not a wall, a room or a column, so a page that draws only the plan's shapes draws a
+        # sheet with no numbers on it.
+        "annotation": annotation_items(model),
         "draw_count": len(drawing.prims),
         # A block reference is drawn by the primitives it expanded into, which are in the list
         # themselves; the reference is counted here so the two numbers can be reconciled.
@@ -285,6 +290,37 @@ _DRAW_KIND = {
     "insulation": "other", "facing": "other", "detail": "other", "legend": "other",
     "reference": "other", "frame": "other", "space": "other",
 }
+
+
+def annotation_items(model) -> list[dict]:
+    """What a sheet carries besides the plan: dimensions with their chains, and the fill."""
+    out = []
+    chains = {chain["id"]: chain for chain in (model.get("dimension_chains") or [])}
+    for dimension in model.get("dimensions") or []:
+        chain = chains.get(dimension.get("chain") or "", {})
+        number = (dimension.get("text") or "").strip()
+        if number in ("", "<>") and dimension.get("measured_mm"):
+            number = f"{dimension['measured_mm']:.0f}"
+        out.append({
+            "k": "dimension",
+            "id": dimension.get("id"),
+            "chain": dimension.get("chain"),
+            "position": dimension.get("position"),
+            "p": [dimension.get("start"), dimension.get("end")],
+            "s": number,
+            "measured_mm": dimension.get("measured_mm"),
+            "stated_mm": dimension.get("stated_mm"),
+            "stated_mismatch": dimension.get("stated_mismatch"),
+            "layer": dimension.get("layer"),
+            "chain_segments": chain.get("segments"),
+            "chain_total_mm": chain.get("measured_total_mm"),
+        })
+    for wall in model.get("walls") or []:
+        if wall.get("hatched"):
+            out.append({"k": "hatch", "id": wall.get("id"),
+                        "p": [wall.get("start"), wall.get("end")],
+                        "prims": wall.get("hatch_prims") or [], "layer": wall.get("layer")})
+    return out
 
 
 def draw_items(drawing) -> list[dict]:
