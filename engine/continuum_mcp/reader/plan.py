@@ -1137,7 +1137,7 @@ def _walls_by_geometry(building, known_walls, min_pairs=2):
             """Whether a layer's pairs are structure: enough of them, joined, one thickness."""
             if len(bodies) < max(3, min_pairs):
                 return False
-            if rule == "closed_pairs":
+            if True:
                 # A wall joins other walls; furniture stands alone. Most of the layer's pairs
                 # have to meet another pair of the same layer for the layer to be structure.
                 connected = 0
@@ -1151,9 +1151,19 @@ def _walls_by_geometry(building, known_walls, min_pairs=2):
                                 or abs(other["b"] - body["a"]) <= 50.0 or abs(other["b"] - body["b"]) <= 50.0):
                             connected += 1
                             break
-                if connected < 0.6 * len(bodies):
+                # Walls join other walls; a contour line that happens to run beside another
+                # one does not. The threshold is lower for uncapped pairs because they were
+                # never claimed to be joined at the ends, but a layer whose pairs stand alone
+                # is furniture, or terrain, and not structure.
+                needed = 0.6 if rule == "closed_pairs" else 0.4
+                if connected < needed * len(bodies):
                     return False
             # A building is drawn to a few thicknesses; a site plan's contour lines are not.
+            # Terrain is thousands of short pieces with a handful of accidental pairs; a wall
+            # layer is mostly wall. Eleven of eleven thousand segments pairing is a contour
+            # drawing, not a plan, and it read as eleven walls on the museum sheet.
+            if len(segs) >= 5000 and len(bodies) < 0.005 * len(segs):
+                return False
             thicknesses = sorted(body["t"] for body in bodies)
             median = thicknesses[len(thicknesses) // 2]
             # A building is drawn to a few thicknesses. The window is a fifth of the median,
