@@ -1906,20 +1906,29 @@ def _level_annotations(drawing) -> list:
     import re as _re
     marks = []
     pattern = _re.compile(r"([\u00b1+\-])\s?(\d{1,3})[.,](\d{1,3})")
+    # A contact line carries a signed number too - "Tel: +84.4.7667475" read as an elevation of
+    # 84.4 m and a telephone number became a storey. A line that names a telephone, a fax or a
+    # mail address states no level, whatever numbers are in it.
+    contact = _re.compile(r"(\b(tel|fax|phone|email|e-mail|mobile|www)\b|@)", _re.I)
     for prim in drawing.prims:
         if prim.get("type") != "text":
             continue
         text = (prim.get("text") or "").strip()
-        match = pattern.search(text)
-        if not match:
+        if not text or contact.search(text):
             continue
-        sign = -1.0 if match.group(1) == "-" else 1.0
-        value = sign * float(f"{match.group(2)}.{match.group(3)}")
+        found = list(pattern.finditer(text))
+        if not found or len(found) > 3:
+            continue
         pts = prim.get("pts") or [(0.0, 0.0)]
-        marks.append({"text": text[:80], "elevation": round(value, 3),
-                      "at": [round(pts[0][0], 1), round(pts[0][1], 1)],
-                      "layer": prim.get("layer"), "space": prim.get("space") or "model",
-                      "id": prim.get("id")})
+        for index, match in enumerate(found):
+            sign = -1.0 if match.group(1) == "-" else 1.0
+            value = sign * float(f"{match.group(2)}.{match.group(3)}")
+            # One line can state two elevations - "+-0.000 = +9.00 above sea level" - and
+            # taking the first and dropping the second loses the level the line is about.
+            marks.append({"text": text[:80], "elevation": round(value, 3),
+                          "at": [round(pts[0][0], 1), round(pts[0][1], 1)],
+                          "layer": prim.get("layer"), "space": prim.get("space") or "model",
+                          "id": prim.get("id"), "of": len(found), "index": index + 1})
     return marks
 
 
