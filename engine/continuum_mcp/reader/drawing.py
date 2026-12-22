@@ -325,7 +325,11 @@ def _from_dxf(path: Path) -> Drawing:
         raise Refusal("read_failed", f"{path.name} could not be read: {exc}") from exc
     prims = read["entities"]
     if not prims:
-        raise Refusal("no_entities", f"{path.name} opened but carries no entities in its model space")
+        # A DWG whose conversion yields nothing is a converter loss, and saying "no entities"
+        # would file a readable drawing as an empty one.
+        code = "converter_loss" if path.suffix.lower() == ".dwg" else "no_entities"
+        raise Refusal(code, f"{path.name} opened but carries no entities in its model space"
+                            + (" - the converter lost the drawing" if code == "converter_loss" else ""))
     table = dxf.read_layer_table(str(path)) if hasattr(dxf, "read_layer_table") else {}
     layers = _roles_for({p["layer"] for p in prims} | set(table))
     for name, state in table.items():

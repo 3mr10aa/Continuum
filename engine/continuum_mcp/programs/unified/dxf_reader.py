@@ -375,8 +375,9 @@ def _primitive(r: _Record):
 
 
 class _Expander:
-    def __init__(self, blocks):
+    def __init__(self, blocks, by_handle=None):
         self.blocks = blocks
+        self.by_handle = by_handle or {}
         self.out = []
         self.unsupported = {}
         # A count of unread records by type says a drawing has 87 problems; naming the records
@@ -561,6 +562,39 @@ class _Expander:
                 e["handle"] = "g" + hashlib.sha1(repr((e["type"], e["pts"])).encode()).hexdigest()[:10]
             self.emit(e)
 
+    def _referenced_loops(self, record):
+        """Boundary loops built from the entities a hatch points at."""
+        loops, current = [], []
+        for code, value in record.data:
+            if code != 330:
+                continue
+            target = self.by_handle.get((value or "").strip().upper())
+            if target is None:
+                continue
+            points = []
+            if target.kind in ("LINE", "LWPOLYLINE", "POLYLINE"):
+                xs = [float(v) for c, v in target.data if c == 10]
+                ys = [float(v) for c, v in target.data if c == 20]
+                points = list(zip(xs, ys))
+            elif target.kind == "CIRCLE" and target.num(40):
+                cx, cy, radius = target.num(10), target.num(20), target.num(40)
+                points = [(cx + radius * math.cos(step * math.pi / 12),
+                           cy + radius * math.sin(step * math.pi / 12)) for step in range(24)]
+            if not points:
+                continue
+            closed = target.kind == "CIRCLE" or target.first(70, "0").strip() in ("1", "129")
+            if current and (target.kind == "LINE" or closed):
+                if len(current) >= 3:
+                    loops.append(current)
+                current = []
+            current.extend(points)
+            if closed and len(current) >= 3:
+                loops.append(current)
+                current = []
+        if len(current) >= 3:
+            loops.append(current)
+        return loops
+
     def hatch(self, r, transform, parent, layer):
         """A hatch becomes the lines its pattern puts inside its boundary."""
         from ...reader import hatch as hatch_module
@@ -568,6 +602,13 @@ class _Expander:
         info = hatch_module.parse(r.data)
         loops = [[_apply(transform, point) for point in loop]
                  for loop in info["loops"] if len(loop) >= 3]
+        if not loops:
+            # A hatch can name its boundary instead of carrying it: the record holds the
+            # handles of the entities that enclose the fill. Those hatches read as nothing -
+            # 51 of the 138 in one drawing - and the fills vanished from the sheet. The named
+            # entities are read into a loop here, in the order the record lists them.
+            loops = [[_apply(transform, point) for point in loop]
+                     for loop in self._referenced_loops(r) if len(loop) >= 3]
         base = {"layer": layer or r.first(8, "0").strip(), "closed": True,
                 "handle": r.first(5, "") or "", "parent": parent,
                 "pattern": info["name"], "solid": info["solid"],
@@ -929,6 +970,7 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
     # in such a file is anonymous, every INSERT misses, and the whole drawing inside blocks is
     # lost - which is what 167 anonymous definitions and 379 unmatched inserts looked like.
     block_record_names = {}
+    entities_by_handle = {}
     # Pass one: the header's units, the blocks, and (for a DWG) the converter's own record
     # counts. The blocks are what an INSERT is drawn by, so they have to be in hand before
     # the entities that reference them are read - and they are small next to the entities.
@@ -950,6 +992,10 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
             continue
         if counted is not None and section in ("ENTITIES", "BLOCKS") and r.kind not in structural:
             counted[r.kind] = counted.get(r.kind, 0) + 1
+        if section == "ENTITIES" and r.kind not in structural:
+            entity_handle = (r.first(5, "") or "").strip().upper()
+            if entity_handle:
+                entities_by_handle[entity_handle] = r
         if section == "TABLES" and r.kind == "BLOCK_RECORD":
             record_handle = (r.first(5, "") or "").strip().upper()
             record_name = (r.first(2, "") or "").strip()
@@ -990,7 +1036,7 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
                 block[2].append(r)
                 if r.kind in entity_kinds:
                     definition_entities += 1
-    expander = _Expander(blocks)
+    expander = _Expander(blocks, entities_by_handle)
 
     def entities():
         """The ENTITIES section, decoded as the expander asks for it."""
@@ -1082,6 +1128,13 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
         for record in block_records:
             unused_blocks[record.kind] = unused_blocks.get(record.kind, 0) + 1
     if not expander.out:
+        if converted:
+            # A DWG that converts to a DXF with an empty ENTITIES section is not an empty
+            # drawing: LibreDWG writes a large file, exits 0, and hands over nothing, while
+            # dwgread reads tens of thousands of objects from the same bytes. Calling that an
+            # empty file hides a converter failure behind a drawing that looks blank.
+            raise Unreadable(f"{path.name}: the converter produced a DXF with no entities in "
+                             "ENTITIES - converter_loss, not an empty drawing")
         raise Unreadable(f"{path.name}: no readable entities (is this an ASCII DXF?)")
     scale = INSUNITS_TO_MM.get(insunits)
     assumed = scale is None
