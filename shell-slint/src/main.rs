@@ -1562,7 +1562,7 @@ slint::slint! {
         // narrower. In form B it is zero and the column is exactly what it was. This pair is
         // the one thin connection between the palette and the page's layout.
         property <length> pal-w: root.screen == 2 && root.pal-docked && !root.core-profile && !root.core-clock ? 208px : 0px;
-        property <length> col-x: (root.is-rtl ? 24px + root.hist-span : 200px) + (root.is-rtl ? 0px : root.pal-w);
+        property <length> col-x: (root.is-rtl ? 24px + root.hist-span : 200px) + root.pal-w;
         property <length> col-w: root.width - 224px - root.hist-span - root.pal-w;
         // The wall the chat's own controls live on: inside the chat's area, at its left
         // edge, so nothing sits above the chat and nothing is tucked into a bottom corner.
@@ -3575,49 +3575,6 @@ slint::slint! {
                 }
             }
 
-            // ---- القايمة الهندسية: eleven sections, every tool with its shortcut. Form A
-            // docks it inside the window, where the column has already moved over for it;
-            // form B floats it over the drawing's own reading edge. One list, drawn once,
-            // and the saved setting decides only where it sits. No scrollbar: a list that
-            // is longer than its box is dragged, and the page shows no bar anywhere.
-            if !root.core-profile && !root.core-clock : Rectangle {
-                x: root.pal-docked
-                    ? (root.is-rtl ? root.col-x : root.col-x - 208px)
-                    : (root.is-rtl ? root.col-x + 10px : root.col-x + 186px);
-                y: 100px;
-                width: 208px;
-                height: root.pal-docked ? parent.height - 190px : Math.min(parent.height - 190px, 560px);
-                border-radius: 12px;
-                background: root.pal-docked ? transparent : root.pop-card;
-                border-width: 1px;
-                border-color: root.hairline;
-                clip: true;
-                Flickable {
-                    x: 6px; y: 6px; width: parent.width - 12px; height: parent.height - 12px;
-                    content-height: palcol.preferred-height;
-                    content-width: self.width;
-                    palcol := VerticalLayout {
-                        width: parent.width;
-                        spacing: 0px;
-                        for r in root.pal-rows : Rectangle {
-                            height: r.head ? 25px : 21px;
-                            width: parent.width;
-                            background: r.head ? transparent : (rowtap.has-hover && r.ready ? root.fill-hover : transparent);
-                            Text {
-                                x: 4px; y: 0; width: parent.width - 8px; height: parent.height;
-                                vertical-alignment: center;
-                                text: r.head ? r.ar : (r.ar + (r.key == "" ? "" : "   " + r.key));
-                                color: r.head ? root.ink-muted : (r.ready ? root.ink-body : root.ink-muted);
-                                font-size: r.head ? 9.5px : 11px;
-                                horizontal-alignment: root.is-rtl ? right : left;
-                                overflow: elide;
-                            }
-                            rowtap := TouchArea { clicked => { root.core_tool(r.act); } }
-                        }
-                    }
-                }
-            }
-
             // ---- سطر الأوامر: the line AutoCAD keeps. In form B it is a fixed bar under the
             // drawing; in form A it floats over the drawing above the status bar. What is
             // typed is what runs, and what ran is said beside it.
@@ -3966,6 +3923,68 @@ slint::slint! {
                     background: #ffffff14;
                     Text { x: 0; y: 0; width: 16px; height: 16px; text: "×"; color: #ffffffcc; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
                     TouchArea { clicked => { root.core_flag("clear"); } }
+                }
+            }
+
+            // Drawn after the canvas, not before it: a floating panel that the drawing is
+            // painted over is a panel nobody can read, and in Arabic the column starts exactly
+            // where the panel sits.
+            // ---- القايمة الهندسية: eleven sections, every tool with its shortcut. Form A
+            // docks it inside the window, where the column has already moved over for it;
+            // form B floats it over the drawing's own edge. One list, drawn once, and the
+            // saved setting decides only where it sits.
+            //
+            // The rows are placed by arithmetic, not by a layout: every row is one ROW_H tall
+            // and starts at index times ROW_H, so no row can sit on another and the list's own
+            // height is the count times ROW_H. A layout here squeezed the rows into whatever
+            // height the flickable offered, which cut the words in half - a list that cannot be
+            // read is not a list.
+            if !root.core-profile && !root.core-clock : Rectangle {
+                x: root.pal-docked
+                    ? root.col-x - 208px
+                    : (root.is-rtl ? root.col-x + 10px : root.col-x + 186px);
+                y: 96px;
+                width: 208px;
+                height: Math.min(parent.height - 220px, 600px);
+                border-radius: 12px;
+                background: root.pal-docked ? root.panel : root.pop-card;
+                border-width: 1px;
+                border-color: root.hairline;
+                clip: true;
+                Flickable {
+                    x: 4px; y: 4px; width: parent.width - 8px; height: parent.height - 8px;
+                    content-width: self.width;
+                    content-height: palcol.height;
+                    palcol := Rectangle {
+                        width: parent.width;
+                        height: root.pal-rows.length * 21px;
+                        for r[i] in root.pal-rows : Rectangle {
+                            y: i * 21px; width: parent.width; height: 21px;
+                            background: r.head ? transparent : (rowtap.has-hover && r.ready ? root.fill-hover : transparent);
+                            // The name on the reading edge, the shortcut on the other, so a
+                            // long name never runs into its own key: each half elides on its own.
+                            Text {
+                                x: root.is-rtl ? 58px : 6px;
+                                width: parent.width - 64px; height: parent.height;
+                                vertical-alignment: center;
+                                text: r.ar;
+                                color: r.head ? root.ink-muted : (r.ready ? root.ink-body : root.ink-muted);
+                                font-size: r.head ? 9.5px : 10.5px;
+                                horizontal-alignment: root.is-rtl ? right : left;
+                                overflow: elide;
+                            }
+                            if !r.head : Text {
+                                x: root.is-rtl ? 6px : parent.width - 58px;
+                                width: 52px; height: parent.height;
+                                vertical-alignment: center;
+                                text: r.key;
+                                color: root.ink-muted; font-size: 9px;
+                                horizontal-alignment: root.is-rtl ? left : right;
+                                overflow: elide;
+                            }
+                            rowtap := TouchArea { clicked => { root.core_tool(r.act); } }
+                        }
+                    }
                 }
             }
 
