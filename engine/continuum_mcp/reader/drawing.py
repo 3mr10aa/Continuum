@@ -153,7 +153,12 @@ HANDLED_TYPES = frozenset((
 #: is not a type, and counting it would invent types the file does not hold.
 _RECORD_NAME = re.compile(r"[A-Z][A-Z_]{2,}$")
 #: Read past on purpose, each with the reason it is not a loss.
-READ_PAST_TYPES = {"VIEWPORT": "a sheet viewport is a window onto the model, not geometry"}
+READ_PAST_TYPES = {
+    "VIEWPORT": "a sheet viewport is a window onto the model, not geometry",
+    # SEQEND carries nothing: it ends the run of attributes that follow a block reference, and
+    # those attributes are read. Counting the terminator as unread would be counting a full stop.
+    "SEQEND": "ends a block's attribute run; the attributes themselves are read",
+}
 
 
 def entity_type_census(path: Path) -> dict:

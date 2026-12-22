@@ -445,6 +445,16 @@ class _Expander:
             self.emit(e)
 
     def insert(self, r, transform, parent, layer, depth):
+        # A block stands for something - a room, a door, a window type - and what it stands for
+        # is in the ATTRIB children the grouping attached to this INSERT. Reading them is the
+        # difference between "18 rooms" and "18 rooms called what".
+        attributes = {}
+        for child in getattr(r, "children", None) or ():
+            if child.kind == "ATTRIB":
+                tag = (child.first(2, "") or "").strip()
+                if tag:
+                    attributes[tag] = _clean_text(child.first(1, "") or "")
+                self.read_by_kind["ATTRIB"] = self.read_by_kind.get("ATTRIB", 0) + 1
         name = r.first(2, "").strip()
         self.expanded += 1
         self.block_names.add(name)
@@ -468,7 +478,7 @@ class _Expander:
                 scale_x, scale_y = math.hypot(m[0], m[1]), math.hypot(m[2], m[3])
                 key = handle if rows * columns == 1 else f"{handle}[{row},{column}]"
                 self.emit({"type": "insert", "name": name, "layer": own_layer, "handle": key,
-                           "closed": False, "parent": parent,
+                           "closed": False, "parent": parent, "attributes": dict(attributes),
                            "pts": [_apply(m, base)], "center": center,
                            "width": (extent[2] - extent[0]) * scale_x, "depth": (extent[3] - extent[1]) * scale_y,
                            "angle": math.atan2(m[1], m[0])})
