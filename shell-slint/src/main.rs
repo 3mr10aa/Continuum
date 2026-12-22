@@ -12759,9 +12759,22 @@ fn main() -> Result<(), slint::PlatformError> {
     if let Ok(path) = std::env::var("PROTO_CORE_PATH") {
         let ui_weak = ui.as_weak();
         let st = core_state.clone();
+        let first = path.clone();
         slint::Timer::single_shot(std::time::Duration::from_millis(400), move || {
-            core_open(ui_weak.clone(), st.clone(), path.clone());
+            core_open(ui_weak.clone(), st.clone(), first.clone());
         });
+        // The same file a second time, for the number a person actually meets: the first
+        // read pays the engine, the second is the same file already known.
+        #[cfg(feature = "frames")]
+        if let Ok(again) = std::env::var("PROTO_CORE_REOPEN") {
+            let after: u64 = again.parse().unwrap_or(9);
+            let ui_weak2 = ui.as_weak();
+            let st2 = core_state.clone();
+            let path2 = path.clone();
+            slint::Timer::single_shot(std::time::Duration::from_secs(after), move || {
+                core_open(ui_weak2.clone(), st2.clone(), path2.clone());
+            });
+        }
         // The details layer, turned on when the load has actually landed rather than after a
         // guessed delay. Core::load_value sets details = false on every load, so a flag set
         // before the read is cleared by it, and a fixed delay fails whenever the engine is

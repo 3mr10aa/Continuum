@@ -866,13 +866,13 @@ fn build_floor(s: &mut Scene, model: &Model, level_id: &str, elev: f32, slab_on:
             let c = [poly[t[2]][0], poly[t[2]][1]];
             // A triangle is carried as a quad with its last corner repeated: the
             // rasteriser reads the scene four vertices at a time.
-            s.push_quad([a[0], a[1], z1], [b[0], b[1], z1], [c[0], c[1], z1], [c[0], c[1], z1], C_SLAB, 0.0, 6.0);
-            s.push_quad([a[0], a[1], z0], [c[0], c[1], z0], [b[0], b[1], z0], [b[0], b[1], z0], C_SLAB, 0.0, 6.0);
+            s.push_quad([a[0], a[1], z1], [b[0], b[1], z1], [c[0], c[1], z1], [c[0], c[1], z1], C_SLAB, 0.0, 1.8);
+            s.push_quad([a[0], a[1], z0], [c[0], c[1], z0], [b[0], b[1], z0], [b[0], b[1], z0], C_SLAB, 0.0, 1.8);
         }
         for i in 0..poly.len() {
             let j = (i + 1) % poly.len();
             let (p, q) = (poly[i], poly[j]);
-            s.push_quad([p[0], p[1], z0], [q[0], q[1], z0], [q[0], q[1], z1], [p[0], p[1], z1], C_SLAB, 0.0, 6.0);
+            s.push_quad([p[0], p[1], z0], [q[0], q[1], z0], [q[0], q[1], z1], [p[0], p[1], z1], C_SLAB, 0.0, 1.8);
         }
     }
 }
