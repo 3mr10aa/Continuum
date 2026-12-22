@@ -7864,6 +7864,36 @@ fn fit_plan_to_sheet(c: &mut core::Core) -> (usize, usize) {
     if !(x0.is_finite() && y0.is_finite() && x1.is_finite() && y1.is_finite()) {
         return (0, total);
     }
+    // A handful of points can still reach far past the drawing - a dimension line carried over
+    // from another sheet, a leader drawn to a point off the plan - and one such endpoint in the
+    // box shrinks everything else to a stamp. When the box is far bigger than the box that holds
+    // the bulk of the points, the bulk is the drawing and the far points are what is trimmed.
+    {
+        let mut xs: Vec<f32> = Vec::new();
+        let mut ys: Vec<f32> = Vec::new();
+        for shape in &c.sheet {
+            for p in &shape.pts {
+                xs.push(p[0]);
+                ys.push(p[1]);
+            }
+        }
+        if xs.len() > 32 {
+            let pick = |v: &mut Vec<f32>, q: f32| -> f32 {
+                v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                v[((v.len() - 1) as f32 * q) as usize]
+            };
+            let (px0, px1) = (pick(&mut xs, 0.002), pick(&mut xs, 0.998));
+            let (py0, py1) = (pick(&mut ys, 0.002), pick(&mut ys, 0.998));
+            let raw = (x1 - x0).max(y1 - y0);
+            let bulk = (px1 - px0).max(py1 - py0);
+            if bulk > 1.0 && raw > bulk * 1.6 {
+                x0 = x0.max(px0);
+                y0 = y0.max(py0);
+                x1 = x1.min(px1);
+                y1 = y1.min(py1);
+            }
+        }
+    }
     let w = (x1 - x0).max(1.0);
     let h = (y1 - y0).max(1.0);
     c.plan_center = [(x0 + x1) / 2.0, (y0 + y1) / 2.0];
@@ -8644,8 +8674,33 @@ fn core_show_answer(
                             for item in list {
                                 let kind = item.get("k").and_then(|x| x.as_str()).unwrap_or("other");
                                 let t = item.get("t").and_then(|x| x.as_str()).unwrap_or("line");
-                                let color = color_of(item.get("c").and_then(|x| x.as_str()).unwrap_or(""));
-                                let weight = item.get("w").and_then(|x| x.as_f64()).unwrap_or(0.25) as f32;
+                                let mut color = color_of(item.get("c").and_then(|x| x.as_str()).unwrap_or(""));
+                                // A word is the thing a person reads first on a sheet: it is
+                                // drawn at the page's brightest ink, never at a layer's grey.
+                                if kind == "text" {
+                                    color = [0.97, 0.98, 1.0];
+                                }
+                                // The file's own lineweight decides the stroke, and where the
+                                // file states none the role does: a wall face is heavier than a
+                                // dimension, and a hatch is lighter than both. One weight for
+                                // every line draws a diagram, not a drawing.
+                                let weight = {
+                                    let stated = item.get("w").and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
+                                    if stated > 0.0 {
+                                        stated.max(0.35)
+                                    } else {
+                                        match kind {
+                                            "wall_face" => 2.4,
+                                            "opening_symbol" => 1.6,
+                                            "facade" => 1.4,
+                                            "axis" => 0.9,
+                                            "dimension" => 0.7,
+                                            "hatch" => 0.55,
+                                            "floor_covering" => 0.5,
+                                            _ => 1.0,
+                                        }
+                                    }
+                                };
                                 let label = item.get("s").and_then(|x| x.as_str()).unwrap_or("").to_string();
                                 let mut pts: Vec<[f32; 2]> = Vec::new();
                                 let mut third = 0.0f32;
