@@ -827,70 +827,43 @@ def _ledger(drawing, used_prims):
 def _attach_hosts(walls, openings):
     """Which wall each opening is cut into, and where along it.
 
-    An opening that sits in no wall is kept and marked as such: on this drawing 24 doors
-    stand in the atrium with no wall around them, and hiding them would lose the doors.
+    An opening is measured the way it is drawn: its symbol's extent projected on the wall's own
+    axis gives its width, the middle of that extent gives its centre, and the wall it belongs to
+    is the one whose axis that centre actually lies on. Matching on the nearest point instead
+    picked whichever parallel wall a leaf or a swing happened to come close to, and put every
+    door a metre off its own axis while looking matched.
     """
     for opening in openings:
+        jamb_pts = [tuple(point) for point in (opening.get("pts") or []) if point] or [tuple(opening["center"])]
         best = None
-        for point in opening.get("pts") or [opening["center"]]:
-            cx, cy = point
-            for wall in walls:
-                (x1, y1), (x2, y2) = wall["start"], wall["end"]
-                length = math.hypot(x2 - x1, y2 - y1) or 1.0
-                ux, uy = (x2 - x1) / length, (y2 - y1) / length
-                along = (cx - x1) * ux + (cy - y1) * uy
-                perp = abs(-(cx - x1) * uy + (cy - y1) * ux)
-                # An opening is cut into the wall it stands in, so its centre has to be inside
-                # that wall's thickness, not merely near it: a 1500 mm tolerance matched a door
-                # to the parallel wall a metre across the corridor and put every door a metre off
-                # its own axis. A door whose centre is off every wall is reported unhosted.
-                if -300.0 <= along <= length + 300.0 and perp <= wall["thickness"] / 2.0 + 300.0:
-                    if best is None or perp < best[0]:
-                        best = (perp, wall, along)
+        for wall in walls:
+            (x1, y1), (x2, y2) = wall["start"], wall["end"]
+            length = math.hypot(x2 - x1, y2 - y1) or 1.0
+            ux, uy = (x2 - x1) / length, (y2 - y1) / length
+            stations = [(px - x1) * ux + (py - y1) * uy for px, py in jamb_pts]
+            laterals = [(px - x1) * (-uy) + (py - y1) * ux for px, py in jamb_pts]
+            station = (min(stations) + max(stations)) / 2.0
+            lateral = (min(laterals) + max(laterals)) / 2.0
+            if not (-300.0 <= station <= length + 300.0):
+                continue
+            if abs(lateral) > wall["thickness"] / 2.0 + 1500.0:
+                continue
+            if best is None or abs(lateral) < abs(best[0]):
+                best = (lateral, wall, station, max(stations) - min(stations))
         if not best:
             opening["host"] = None
             opening["offset"] = None
             opening["host_type"] = None
             opening["station_mm"] = None
             opening["lateral_mm"] = None
+            opening["clear_width_mm"] = None
             opening["inside_wall"] = False
+            opening["measured_from"] = "none"
             continue
-        perp, wall, _along = best
-        # Everything about an opening is measured on the wall's own axis, not on a face and not
-        # on the symbol's centre: a door's symbol is an arc whose centre is the hinge, which sits
-        # on a face, so a centre measured against the axis is half a door width out.
+        lateral, wall, station, span = best
         (x1, y1), (x2, y2) = wall["start"], wall["end"]
         length = math.hypot(x2 - x1, y2 - y1) or 1.0
         ux, uy = (x2 - x1) / length, (y2 - y1) / length
-        # The jambs are what an opening is: the two points it was cut between. A door symbol's
-        # centre is its hinge, which stands on a face, so a centre measured against the axis is
-        # half a door out. Where the reader has the jambs - the swing arc's own two ends - the
-        # opening is measured between them; where it does not, the centre is all there is and the
-        # opening says so.
-        jamb_pts = [tuple(point) for point in (opening.get("pts") or []) if point]
-        stations = [(px - x1) * ux + (py - y1) * uy for px, py in jamb_pts]
-        laterals = [(px - x1) * (-uy) + (py - y1) * ux for px, py in jamb_pts]
-        # The jambs are the points of the symbol that sit in the wall: a door is drawn as a leaf
-        # swung into the room plus the arc it swept, and the two points of that outline that lie
-        # within the wall's own thickness are where it was cut. The rest of the symbol is the
-        # leaf and the swing, which are on one side of the wall and are not the opening.
-        on_wall = [station for station, lateral_here in zip(stations, laterals)
-                   if abs(lateral_here) <= wall["thickness"] / 2.0 + 50.0]
-        if len(on_wall) >= 2:
-            station = (min(on_wall) + max(on_wall)) / 2.0
-            span = max(on_wall) - min(on_wall)
-            lateral = 0.0
-            opening["measured_from"] = "jambs"
-        elif len(jamb_pts) >= 2:
-            station = (min(stations) + max(stations)) / 2.0
-            span = max(stations) - min(stations)
-            lateral = (min(laterals) + max(laterals)) / 2.0
-            opening["measured_from"] = "symbol"
-        else:
-            station = (opening["center"][0] - x1) * ux + (opening["center"][1] - y1) * uy
-            span = opening.get("width") or 0.0
-            lateral = (opening["center"][0] - x1) * (-uy) + (opening["center"][1] - y1) * ux
-            opening["measured_from"] = "centre"
         opening["host"] = wall["id"]
         opening["host_type"] = "plate" if wall["id"].startswith("P") else "wall"
         opening["offset"] = round(station, 1)
@@ -898,8 +871,8 @@ def _attach_hosts(walls, openings):
         opening["axis_point"] = [round(x1 + ux * station, 1), round(y1 + uy * station, 1)]
         opening["lateral_mm"] = round(lateral, 1)
         opening["clear_width_mm"] = round(span if span > 1.0 else (opening.get("width") or 0.0), 1)
-        opening["inside_wall"] = (abs(lateral) <= wall["thickness"] / 2.0 + TOL
-                                  and 0.0 <= station <= length)
+        opening["measured_from"] = "symbol extent on the axis"
+        opening["inside_wall"] = abs(lateral) <= wall["thickness"] / 2.0 + TOL
     return openings
 
 
