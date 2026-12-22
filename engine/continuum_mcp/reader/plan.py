@@ -894,9 +894,13 @@ def _wall_path(points):
         following = ring[(index + 1) % len(ring)]
         area += point[0] * following[1] - following[0] * point[1]
     area = abs(area) / 2.0
-    length = sum(math.hypot(middle[i + 1][0] - middle[i][0], middle[i + 1][1] - middle[i][1])
-                 for i in range(len(middle) - 1))
-    thickness = area / length if length > 0 else 0.0
+    # Mean width, not area over the centreline: a wall outline that carries a large void is
+    # not a band, and area over one run of it reported a 44 m thick wall. Twice the area over
+    # the perimeter is the width of the band that has the same area and the same edge.
+    perimeter = sum(math.hypot(ring[(i + 1) % len(ring)][0] - ring[i][0],
+                               ring[(i + 1) % len(ring)][1] - ring[i][1])
+                    for i in range(len(ring)))
+    thickness = 2.0 * area / perimeter if perimeter > 0 else 0.0
     return middle, thickness
 
 def _implausible(walls):
@@ -909,14 +913,13 @@ def _implausible(walls):
     """
     if len(walls) < 8:
         return []
-    lengths = sorted(math.hypot(w["end"][0] - w["start"][0], w["end"][1] - w["start"][1])
-                     for w in walls)
+    lengths = sorted(_path_length(w) for w in walls)
     thicknesses = sorted(w["thickness"] for w in walls)
     middle = lengths[len(lengths) // 2] or 1.0
     typical = thicknesses[len(thicknesses) // 2] or 1.0
     out = []
     for wall in walls:
-        length = math.hypot(wall["end"][0] - wall["start"][0], wall["end"][1] - wall["start"][1])
+        length = _path_length(wall)
         if length > middle * 6:
             out.append({"id": wall["id"],
                         "why": f"length {length / 1000:.1f} m is {length / middle:.0f}x the median wall"})
@@ -924,3 +927,9 @@ def _implausible(walls):
             out.append({"id": wall["id"],
                         "why": f"thickness {wall['thickness']:.0f} mm is {wall['thickness'] / typical:.0f}x the median"})
     return out
+
+def _path_length(wall):
+    """The wall's own length, along every corner it turns - not the gap between its ends."""
+    path = wall.get("path") or [wall["start"], wall["end"]]
+    return sum(math.hypot(path[i + 1][0] - path[i][0], path[i + 1][1] - path[i][1])
+               for i in range(len(path) - 1))

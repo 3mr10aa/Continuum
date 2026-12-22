@@ -160,8 +160,12 @@ def plan_svg(model: dict, drawing, width_px: int = 1800, title: str = "", frame:
                     out.append(f'<polygon points="{points}" fill="{ROOM_FILL}" fill-opacity="0.16" '
                                f'stroke="{ROOM_LINE}" stroke-width="{faint:.1f}" stroke-opacity="0.35"/>')
                 elif "IFCWALL" in upper or "IFCCOLUMN" in upper:
-                    out.append(f'<polygon points="{points}" fill="#9a9a9a" fill-opacity="0.92" '
-                               f'stroke="#3a3a3a" stroke-width="{faint:.1f}"/>')
+                    # A 150 mm wall on a 60 m building is two pixels: filled and outlined at a
+                    # floor width it reads as the wall it is, and it still cannot be mistaken
+                    # for a room boundary.
+                    weight = max(faint, span * 0.0009)
+                    out.append(f'<polygon points="{points}" fill="#5c5c5c" fill-opacity="0.9" '
+                               f'stroke="#2a2a2a" stroke-width="{weight:.1f}"/>')
                 else:
                     out.append(f'<polygon points="{points}" fill="none" stroke="{PLATE_LINE}" '
                                f'stroke-width="{faint:.1f}" stroke-opacity="0.45"/>')
