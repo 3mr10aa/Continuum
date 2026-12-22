@@ -864,6 +864,15 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
     counted = {} if converted else None
     structural = {"BLOCK", "ENDBLK", "SECTION", "ENDSEC", "EOF", "TABLE", "ENDTAB", "CLASS"}
     insunits, section, blocks = 0, None, {}
+    # What a file carries and what it draws are two different numbers, and a count that
+    # conflates them reads as loss. A block definition is a stencil: its records are defined,
+    # not placed. Only an INSERT in ENTITIES puts one on the drawing, and those are counted
+    # here so that "8,156 LINE records, 287 read" has an answer instead of an accusation.
+    inserts_placed = 0
+    definition_entities = 0
+    entity_kinds = {"LINE", "LWPOLYLINE", "POLYLINE", "VERTEX", "ARC", "CIRCLE", "SOLID",
+                    "POINT", "INSERT", "MTEXT", "TEXT", "HATCH", "DIMENSION", "LEADER",
+                    "SPLINE", "ELLIPSE", "ATTDEF", "ATTRIB", "MLINE", "WIPEOUT", "3DFACE"}
     # Paper space is measured in paper units, and the drawing says which: $PLOTPAPERUNITS 0 is
     # inches, 1 is millimetres. It is a separate declaration from $INSUNITS because it is a
     # separate space, and it is what a sheet is drawn in.
@@ -892,6 +901,8 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
             counted[r.kind] = counted.get(r.kind, 0) + 1
         if r.kind == "ENDSEC":
             section = None
+        elif section == "ENTITIES" and r.kind == "INSERT":
+            inserts_placed += 1
         elif section == "BLOCKS":
             if r.kind == "BLOCK":
                 block = (r.first(2, "").strip(), (r.num(10), r.num(20)), [])
@@ -900,6 +911,8 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
                 block = None
             elif block:
                 block[2].append(r)
+                if r.kind in entity_kinds:
+                    definition_entities += 1
     expander = _Expander(blocks)
 
     def entities():
@@ -1037,7 +1050,16 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
             "records_source": (f"converted DXF from dwg2dxf ({_converter_version(shutil.which('dwg2dxf') or 'dwg2dxf')})"
                                if converted else "the file itself"),
             "expansion": {"max_depth": expander.max_depth, "blocks_expanded": expander.expanded,
-                          "distinct_blocks": len(expander.block_names)}}
+                          "distinct_blocks": len(expander.block_names)},
+            # The block table in numbers: what is defined, what those definitions hold, what
+            # the drawing actually places, and what was drawn from them.
+            "blocks": {"definitions": len(blocks),
+                       "definition_records": sum(len(records) for _base, records in blocks.values()),
+                       "definition_entities": definition_entities,
+                       "inserts_placed": inserts_placed,
+                       "expanded": expander.expanded,
+                       "expanded_distinct": len(expander.block_names),
+                       "unused_records": sum(unused_blocks.values())}}
 
 
 def summarize(drawing: dict) -> dict:

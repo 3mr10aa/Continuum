@@ -357,6 +357,10 @@ def _from_dxf(path: Path) -> Drawing:
             "converted_from": "dwg" if path.suffix.lower() == ".dwg" else None,
             "records_source": read.get("records_source"),
             "expansion": read.get("expansion") or {},
+            # What the block table holds, as against what the drawing places: a file with
+            # thousands of definition records and a few hundred placed entities is not a file
+            # that lost 92% of itself.
+            "blocks": read.get("blocks") or {},
             "file_types": entity_type_census(path),
             "read_by_kind": read.get("read_by_kind") or {},
             "blocks_placed": sorted(read.get("block_names") or ()),
