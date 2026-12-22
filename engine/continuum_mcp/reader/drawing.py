@@ -207,6 +207,34 @@ def entity_type_census(path: Path) -> dict:
     section = None
     after_section = 0
     previous = ""
+    # A binary DXF is the same records in bytes: it is converted first, or this pass reads the
+    # sentinel as a group code and reports the file as unreadable while the reader has just read
+    # it perfectly well.
+    try:
+        head = Path(path).open("rb").read(len(b"AutoCAD Binary DXF"))
+    except OSError:
+        return {}
+    if head.startswith(b"AutoCAD Binary DXF"):
+        from ..programs.unified.dxf_reader import binary_to_ascii
+        try:
+            text = binary_to_ascii(Path(path).read_bytes())
+        except Exception:
+            return {}
+        section, previous, after_section = None, "", 0
+        for line in text.splitlines():
+            value = line.strip()
+            if after_section == 1:
+                after_section = 2
+            elif after_section == 2:
+                section = value.upper()
+                after_section = 0
+            elif previous == "0" and value:
+                if value == "SECTION":
+                    after_section = 1
+                elif section in ("ENTITIES", "BLOCKS"):
+                    counts[value] = counts.get(value, 0) + 1
+            previous = value
+        return counts
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as handle:
             for line in handle:

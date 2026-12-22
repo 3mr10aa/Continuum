@@ -132,6 +132,14 @@ def _meta_with_wall_form(meta: dict, plan: dict) -> dict:
     out = dict(meta or {})
     out["wall_form"] = plan.get("wall_form")
     out["wall_form_reason"] = plan.get("wall_form_reason")
+    # The scale the drawing was read at, with the evidence that chose it: a file read at 1:100
+    # and a file read at 1:1 give different numbers for the same lines, and a number that does
+    # not say which reading it came from cannot be checked.
+    scale = plan.get("plot_scale") or {}
+    out["plot_scale"] = scale.get("factor", 1.0)
+    out["plot_scale_source"] = scale.get("source")
+    out["plot_scale_signals"] = scale.get("signals") or {}
+    out["plot_scale_ambiguous"] = bool(scale.get("ambiguous"))
     return out
 
 
@@ -255,6 +263,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         "axis_walls": plan.get("axis_walls") or [],
         "wall_form": plan.get("wall_form"),
         "wall_form_reason": plan.get("wall_form_reason"),
+        "plot_scale": plan.get("plot_scale") or {"factor": 1.0},
         "openings": openings,
         "legend_items": legend_items,
         "lines": lines,

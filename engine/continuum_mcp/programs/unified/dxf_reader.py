@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import struct
 import math
 import re
 import shutil
@@ -694,6 +695,152 @@ class Unreadable(DxfError):
     exit_code = EXIT_REFUSED
 
 
+BINARY_DXF_SENTINEL = b"AutoCAD Binary DXF\r\n\x1a\x00"
+
+
+def _binary_value_type(code: int) -> str:
+    """Which value type a binary DXF group code carries.
+
+    Binary DXF is the same group stream as ASCII DXF with the code and its value in bytes; the
+    type of the value is decided by the code's range, and this table is that decision.
+    """
+    if 0 <= code <= 9:
+        return "string"
+    if 10 <= code <= 59:
+        return "double"
+    if 60 <= code <= 79:
+        return "int16"
+    if 90 <= code <= 99:
+        return "int32"
+    if 100 <= code <= 105:
+        return "string"
+    if 110 <= code <= 149:
+        return "double"
+    if 160 <= code <= 169:
+        return "int64"
+    if 170 <= code <= 179:
+        return "int16"
+    if 210 <= code <= 239:
+        return "double"
+    if 270 <= code <= 289:
+        return "int16"
+    if 290 <= code <= 299:
+        return "byte"
+    if 300 <= code <= 369:
+        return "string"
+    if 370 <= code <= 389:
+        return "int16"
+    if 390 <= code <= 399:
+        return "string"
+    if 400 <= code <= 409:
+        return "int16"
+    if 410 <= code <= 419:
+        return "string"
+    if 420 <= code <= 429:
+        return "int32"
+    if 430 <= code <= 439:
+        return "string"
+    if 440 <= code <= 449:
+        return "int32"
+    if 450 <= code <= 459:
+        return "int32"
+    if 460 <= code <= 469:
+        return "double"
+    if 470 <= code <= 479:
+        return "string"
+    if code == 999:
+        return "string"
+    if 1000 <= code <= 1009:
+        return "string"
+    if 1010 <= code <= 1059:
+        return "double"
+    if 1060 <= code <= 1070:
+        return "int16"
+    if code == 1071:
+        return "int32"
+    return "string"
+
+
+def binary_to_ascii(data: bytes) -> str:
+    """Binary DXF bytes -> the ASCII group stream the rest of this reader already reads.
+
+    A binary DXF is not a different format: it is the same groups, written as bytes rather than
+    lines, and refusing it refused three of Amr's own files. The conversion keeps every record
+    in order and changes nothing about their meaning, so the reader that reads ASCII reads the
+    result, with no second implementation to disagree with the first.
+    """
+    if not data.startswith(BINARY_DXF_SENTINEL):
+        raise Unreadable("not a binary DXF: the sentinel is missing")
+    out = []
+    # Some writers pad after the sentinel, and some write the group code as two bytes rather
+    # than one: the stream is found from the first record it must carry - code 0, value SECTION
+    # - instead of being assumed to start at the sentinel's last byte. Getting this wrong does
+    # not fail loudly; it reads every string as empty and reports a full drawing as having no
+    # entities at all, which is exactly what it did before.
+    head = data.find(b"SECTION", 0, 64)
+    position = len(BINARY_DXF_SENTINEL)
+    code_size = 1
+    if head > 0:
+        if data[head - 2:head] == b"\x00\x00":
+            code_size = 2
+            position = head - 2
+        else:
+            position = head - 1
+    size = len(data)
+    while position < size:
+        if code_size == 2:
+            if position + 2 > size:
+                break
+            code = int.from_bytes(data[position:position + 2], "little")
+            position += 2
+        else:
+            code = data[position]
+            position += 1
+            if code == 255:
+                if position + 2 > size:
+                    break
+                code = int.from_bytes(data[position:position + 2], "little")
+                position += 2
+        kind = _binary_value_type(code)
+        if kind == "string":
+            end = data.find(b"\x00", position)
+            if end < 0:
+                end = size
+            value = data[position:end].decode("utf-8", errors="replace")
+            # A line break inside a string would end the value early and turn the rest of the
+            # record into group codes that do not exist. DXF carries a break as \P, never as a
+            # newline, so one here is damage and becomes a space.
+            value = value.replace("\r", " ").replace("\n", " ")
+            position = end + 1
+        elif kind == "double":
+            if position + 8 > size:
+                break
+            value = repr(struct.unpack("<d", data[position:position + 8])[0])
+            position += 8
+        elif kind == "int16":
+            if position + 2 > size:
+                break
+            value = str(struct.unpack("<h", data[position:position + 2])[0])
+            position += 2
+        elif kind == "int32":
+            if position + 4 > size:
+                break
+            value = str(struct.unpack("<i", data[position:position + 4])[0])
+            position += 4
+        elif kind == "int64":
+            if position + 8 > size:
+                break
+            value = str(struct.unpack("<q", data[position:position + 8])[0])
+            position += 8
+        else:
+            if position + 1 > size:
+                break
+            value = str(data[position])
+            position += 1
+        out.append(f"{code}\n{value}\n")
+    return "".join(out)
+
+
 def read_dxf(path, unitless_mm: float = 1.0) -> dict:
     path = Path(path)
     if path.stat().st_size > MAX_BYTES:
@@ -702,8 +849,12 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
     digest = hashlib.sha256(original).hexdigest()
     converted = path.suffix.lower() == ".dwg"
     raw = _dwg_to_dxf(path) if converted else original
-    if raw.startswith(b"AutoCAD Binary DXF"):
-        raise Unreadable("binary DXF is not supported; save as ASCII DXF")
+    binary = raw.startswith(BINARY_DXF_SENTINEL)
+    if binary:
+        # Three of the drawings on the drive are binary DXF. Refusing them is refusing a file
+        # the program it came from writes by default, so the bytes are turned into the same
+        # group stream the ASCII reader already understands.
+        raw = binary_to_ascii(raw).encode("utf-8")
     # The bytes are not needed once they are text: a 14 MB DWG is an 80 MB DXF and a 230 MB
     # string, and holding all three at once is what a 2 GB machine cannot do. The record
     # counts are taken in the one pass that reads them, instead of decoding the whole file a
@@ -866,7 +1017,7 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
         for key in ("insertion_pt", "align_pt", "dim_line"):
             if key in e:
                 e[key] = [e[key][0] * factor, e[key][1] * factor]
-    return {"file": path.name, "sha256": digest, "insunits": insunits,
+    return {"file": path.name, "sha256": digest, "insunits": insunits, "binary": binary,
             "units_assumed": assumed, "scale_mm": scale, "paper_scale_mm": paper_scale,
             "plot_paper_units": plot_paper_units,
             "entities": expander.out, "exit_code": EXIT_READ,

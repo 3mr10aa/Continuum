@@ -1415,6 +1415,117 @@ def _axis_walls(segs):
     return walls
 
 
+PLOT_SCALES = (10, 20, 25, 50, 100, 200, 500, 1000)
+
+
+class _Scaled:
+    """The same drawing at a plot scale, so a 1:100 sheet is read at the size it represents.
+
+    A drawing laid out for a sheet is drawn at 1:100: every wall in it is a hundredth of the
+    building. Read as drawn, its walls are 2.5 mm thick, which is below anything a wall can be,
+    and the file reads as having no walls at all. Scaling is applied to the geometry only, once,
+    and the factor is reported with the evidence that chose it.
+    """
+
+    def __init__(self, drawing, factor: float):
+        self._drawing = drawing
+        self.factor = factor
+        prims = []
+        for prim in drawing.prims:
+            big = dict(prim)
+            big["pts"] = [[p[0] * factor, p[1] * factor] + list(p[2:]) for p in (prim.get("pts") or ())]
+            for key in ("center", "insertion_pt", "align_pt", "dim_line"):
+                if prim.get(key):
+                    big[key] = [prim[key][0] * factor, prim[key][1] * factor]
+            for key in ("r", "width", "depth", "height"):
+                if isinstance(prim.get(key), (int, float)):
+                    big[key] = prim[key] * factor
+            prims.append(big)
+        self.prims = prims
+
+    def __getattr__(self, name):
+        return getattr(self._drawing, name)
+
+
+def _span(prim):
+    pts = prim.get("pts") or []
+    if len(pts) < 2:
+        return None
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    return max(max(xs) - min(xs), max(ys) - min(ys))
+
+
+def _plot_scale(drawing) -> dict:
+    """The scale this drawing is laid out at, from two signals that have to agree.
+
+    One signal is not evidence. A thin pair of parallel lines can be a wall at 1:100 or a
+    symbol at 1:1, and the only way to tell is a second, independent measurement: the door
+    symbols, whose leaf is a metre wide on site whatever the sheet says. When the two signals
+    do not agree the drawing is not rescaled - a wrong factor multiplies every number on the
+    sheet - and the disagreement is written out with every number that took part in it.
+    """
+    roles = {name: state.get("role") for name, state in drawing.layers.items()}
+    wall_layers = {name for name, role in roles.items() if role == "wall"}
+    door_layers = {name for name, role in roles.items() if role == "door"}
+    window_layers = {name for name, role in roles.items() if role == "window"}
+    if not wall_layers:
+        return {"factor": 1.0, "source": "no_layer_is_named_for_walls", "signals": {}}
+    building = _BuildingOnly(drawing)
+    cut = {name for name in wall_layers if _is_cut(name)} or wall_layers
+    segs = _segments(building, cut)
+    if len(segs) < 8:
+        return {"factor": 1.0, "source": "too_little_wall_linework", "signals": {}}
+    walls, _plates, _bodies = _walls(segs)
+    if walls:
+        thickness = sorted(w["thickness"] for w in walls if w.get("thickness"))
+        return {"factor": 1.0, "source": "walls_already_paired_at_file_scale",
+                "signals": {"thickness_median": (round(thickness[len(thickness) // 2], 1)
+                                                 if thickness else None),
+                            "walls": len(walls)}}
+
+    def at(factor):
+        scaled = [dict(seg, a=seg["a"] * factor, b=seg["b"] * factor,
+                       off=seg["off"] * factor) for seg in segs]
+        found, _p, _b = _walls(scaled)
+        thickness = sorted(w["thickness"] for w in found if w.get("thickness"))
+        return found, (thickness[len(thickness) // 2] if thickness else None)
+
+    signals = {}
+    thickness_ok, door_ok, window_ok = [], [], []
+    for factor in PLOT_SCALES:
+        found, median = at(factor)
+        entry = {"walls": len(found), "thickness_median_mm": round(median, 1) if median else None}
+        signals[f"x{factor}"] = entry
+        if len(found) >= 4 and median and T_MIN <= median <= T_MAX:
+            thickness_ok.append(factor)
+        for label, layers, low, high in (("door", door_layers, 750.0, 1300.0),
+                                         ("window", window_layers, 600.0, 3000.0)):
+            spans = [_span(prim) for prim in building.prims
+                     if prim["layer"] in layers and prim["type"] in ("poly", "line", "insert")]
+            spans = sorted(s * factor for s in spans if s and s > 0)
+            if not spans:
+                continue
+            median_span = spans[len(spans) // 2]
+            entry[f"{label}_median_mm"] = round(median_span, 1)
+            if label == "door" and low <= median_span <= high:
+                door_ok.append(factor)
+            if label == "window" and low <= median_span <= high:
+                window_ok.append(factor)
+    # Three measurements that know nothing about each other have to land on the same factor:
+    # the wall faces, the door leaf, and the window band. Two out of three is not a decision -
+    # when one of them disagrees it is because the factor is wrong, and a wrong factor
+    # multiplies every number on the sheet.
+    agreed = [f for f in thickness_ok if f in door_ok and f in window_ok]
+    base = {"signals": signals, "thickness_band": thickness_ok, "door_band": door_ok,
+            "window_band": window_ok}
+    if len(agreed) == 1:
+        return dict(base, factor=float(agreed[0]),
+                    source="wall_thickness_door_leaf_and_window_band", ambiguous=False)
+    return dict(base, factor=1.0, ambiguous=True,
+                source="signals_do_not_agree" if (thickness_ok or door_ok) else "no_signal_lands")
+
+
 def recognise(drawing, wall_height: float = 3000.0) -> dict:
     """A plan Drawing -> the model the page draws and the numbers it prints.
 
@@ -1422,17 +1533,25 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
     rules below read horizontal and vertical faces, so the angle is measured first and the
     whole pipeline runs on the turned geometry.
     """
+    # A drawing laid out for a sheet is read at the size it represents, not at the size it is
+    # drawn: the scale is found from the geometry first, because every number after it depends
+    # on it, and the factor travels with the answer.
+    plot_scale = _plot_scale(drawing)
+    if plot_scale["factor"] != 1.0:
+        drawing = _Scaled(drawing, plot_scale["factor"])
     angle = _dominant_rotation([p for p in drawing.prims if p.get("space") != "paper"],
                                drawing.layers)
     if abs(angle) <= 1.0:
         out = _recognise(drawing, wall_height)
         out["rotation"] = {"deg": round(angle, 3), "source": "segment_angle_histogram",
                            "applied": False}
+        out["plot_scale"] = plot_scale
         return out
     out = _recognise(_Rotated(drawing, -angle), wall_height)
     _turn_back(out, angle)
     out["rotation"] = {"deg": round(angle, 3), "source": "segment_angle_histogram",
                        "applied": True}
+    out["plot_scale"] = plot_scale
     return out
 
 
