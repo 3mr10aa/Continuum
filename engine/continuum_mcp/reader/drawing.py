@@ -26,18 +26,20 @@ SUPPORTED_SUFFIXES = (".dxf", ".dwg", ".ifc", ".rvt", ".pdf", ".png", ".jpg", ".
 #: which the ledger counts rather than hides.
 _ROLE_RULES = (
     ("wall", re.compile(r"(^|[_\-\s])(drywall|masonry|concrete|wall|walls|partition)([_\-\s]|$)"
-                        r"|a-wal|جدار|حوائط|حائط|مباني", re.I)),
+                        r"|a-wal|جدار|حوائط|حائط|مباني|duvar|duvarlar|dolgu", re.I)),
     ("column", re.compile(r"(^|[_\-\s])(col|cols|column|columns|stütze|stuetze)([_\-\s]|$)"
-                          r"|s-cols|عمود|أعمدة|اعمدة", re.I)),
-    ("door", re.compile(r"(^|[_\-\s])(door|doors|tür|tuer|dr)([_\-\s]|$)|a-door|باب|أبواب", re.I)),
-    ("window", re.compile(r"(^|[_\-\s])(window|windows|fenster|win)([_\-\s]|$)|a-glaz|شباك|نافذة", re.I)),
+                          r"|s-cols|عمود|أعمدة|اعمدة|kolon|kolonlar", re.I)),
+    ("door", re.compile(r"(^|[_\-\s])(door|doors|tür|tuer|dr)([_\-\s]|$)|a-door|باب|أبواب"
+                         r"|kapi|kapı|kapilar|kapılar", re.I)),
+    ("window", re.compile(r"(^|[_\-\s])(window|windows|fenster|win)([_\-\s]|$)|a-glaz|شباك|نافذة"
+                           r"|pencere|pencereler", re.I)),
     ("glass", re.compile(r"glass|verre|زجاج", re.I)),
     ("aluminium", re.compile(r"alu|aluminium|aluminum|ألمنيوم|الومنيوم", re.I)),
-    ("stair", re.compile(r"stair|stairs|treppe|سلم|سلالم|درج", re.I)),
-    ("axis", re.compile(r"axis|axes|raster|achse|محور|محاور", re.I)),
-    ("dimension", re.compile(r"dim|bem|بعد|أبعاد|ابعاد", re.I)),
-    ("fill", re.compile(r"floorcover|floor|boden|belag|hatch|fill|تغطية|أرضية", re.I)),
-    ("text", re.compile(r"text|lettering|beschrift|نص|كتابة", re.I)),
+    ("stair", re.compile(r"stair|stairs|treppe|سلم|سلالم|درج|merdiven", re.I)),
+    ("axis", re.compile(r"axis|axes|raster|achse|محور|محاور|(^|[_\-\s])aks([_\-\s]|$)", re.I)),
+    ("dimension", re.compile(r"dim|bem|بعد|أبعاد|ابعاد|ölçü|olcu", re.I)),
+    ("fill", re.compile(r"floorcover|floor|boden|belag|hatch|fill|تغطية|أرضية|tarama", re.I)),
+    ("text", re.compile(r"text|lettering|beschrift|نص|كتابة|metin", re.I)),
     ("frame", re.compile(r"frame|plankopf|rahmen|border|إطار", re.I)),
     ("steel", re.compile(r"steel|stahl|حديد", re.I)),
     ("stone", re.compile(r"naturalstone|stone|marmor|حجر|رخام", re.I)),
