@@ -7804,8 +7804,36 @@ stairs={stairs} foundations={foundations} rooms={rooms} points={points}");
 /// actually wanted to see came out as hairlines. The numbers are taken from the geometry the
 /// plan draws, with a margin so the drawing is not edge to edge, and nothing about the model
 /// changes: this decides how much of the page the drawing fills, not what the drawing is.
+/// The box a drawing with no recognised element still has: every primitive of the sheet,
+/// folded into one frame. Without this the page fits nothing and the file draws off-screen.
+fn fit_plan_to_sheet(c: &mut core::Core) {
+    let (mut x0, mut y0) = (f32::INFINITY, f32::INFINITY);
+    let (mut x1, mut y1) = (f32::NEG_INFINITY, f32::NEG_INFINITY);
+    for shape in &c.sheet {
+        for p in &shape.pts {
+            x0 = x0.min(p[0]);
+            y0 = y0.min(p[1]);
+            x1 = x1.max(p[0]);
+            y1 = y1.max(p[1]);
+        }
+    }
+    if !(x0.is_finite() && y0.is_finite() && x1.is_finite() && y1.is_finite()) {
+        return;
+    }
+    let w = (x1 - x0).max(1.0);
+    let h = (y1 - y0).max(1.0);
+    c.plan_center = [(x0 + x1) / 2.0, (y0 + y1) / 2.0];
+    c.plan_extents = [w * 1.08, h * 1.08];
+    c.plan_span = w.max(h) * 1.08;
+    c.plan_zoom = 1.0;
+    c.pan = [0.0, 0.0];
+}
+
 fn fit_plan_to_plan(c: &mut core::Core) {
     if c.plan.is_empty() {
+        // No element to fit to - but the drawing still has a box, and the sheet's own
+        // primitives are what decides it. A file of lines is framed by its lines.
+        fit_plan_to_sheet(c);
         return;
     }
     // Boxes and sizes, one per shape: the unit the clustering works in is a shape, not a vertex,
@@ -8271,7 +8299,16 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
                                     let n = |i: usize| {
                                         u8::from_str_radix(&h[i..i + 2], 16).unwrap_or(200) as f32 / 255.0
                                     };
-                                    [n(0), n(2), n(4)]
+                                    let c = [n(0), n(2), n(4)];
+                                    // A drawing made for white paper is black ink, and black ink
+                                    // on a dark page is no drawing at all. Dark ink is lifted to
+                                    // the page's own light grey; every colour the file states is
+                                    // kept exactly as it states it.
+                                    if c[0].max(c[1]).max(c[2]) < 0.35 {
+                                        [0.82, 0.86, 0.92]
+                                    } else {
+                                        c
+                                    }
                                 } else {
                                     [0.72, 0.76, 0.82]
                                 }
@@ -8307,12 +8344,9 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
                                     }
                                     pts = ring;
                                 }
-                                // Words are not lines: they carry no geometry to stroke, and a
-                                // stroke where a word belongs would be a lie on the sheet.
-                                if t == "text" {
-                                    pts.clear();
-                                }
-                                if pts.len() < 2 {
+                                // A word keeps its anchor: the sheet's own numbers, notes and
+                                // titles are drawn where the file puts them, at its height.
+                                if pts.is_empty() {
                                     continue;
                                 }
                                 c.sheet.push(core::geom::SheetShape {

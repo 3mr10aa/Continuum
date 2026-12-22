@@ -309,9 +309,40 @@ fn point_in(poly: &[[f32; 2]], p: [f32; 2]) -> bool {
 
 /// The drawing's own primitives, in one pass: a line is a line, a closed polyline its outline,
 /// and the colour is the file's own. One batch, never a call per element.
-fn draw_sheet(buf: &mut Buf, v: &View2, args: &PlanArgs, ss: usize, under: bool) {
+fn draw_sheet(
+    buf: &mut Buf,
+    v: &View2,
+    args: &PlanArgs,
+    ss: usize,
+    under: bool,
+    labels: &mut Vec<Label>,
+) {
     let lw = ss as f32;
+    // A sheet can carry thousands of words; at a wide view they are unreadable and only
+    // cost the page, so the cap is the page's own budget, not the file's.
+    let mut words = 0usize;
     for s in args.sheet.iter().filter(|s| s.under == under) {
+        if s.pts.len() == 1 {
+            // A word: drawn where the file puts it, at the height the file gives it. Below
+            // six pixels a word is a smudge, so it is not written at all.
+            if !s.label.is_empty() && s.height > 0.0 && words < 500 {
+                let p = v.to(s.pts[0]);
+                let px = s.height * v.s / ss as f32;
+                if px >= 6.0 && px <= 26.0 {
+                    let text = s.label.clone();
+                    let w = text.chars().count() as f32 * px * 0.60 + 4.0;
+                    labels.push(Label {
+                        x: p[0] / ss as f32,
+                        y: p[1] / ss as f32,
+                        text,
+                        size: px.min(12.0),
+                        w,
+                    });
+                    words += 1;
+                }
+            }
+            continue;
+        }
         let pts: Vec<[f32; 3]> = s.pts.iter().map(|p| v.to(*p)).collect();
         if pts.len() < 2 {
             continue;
@@ -352,7 +383,7 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
     let centre = [v.w / 2.0, v.h / 2.0, 0.0];
 
     // The sheet goes down first: covering, facade, dimensions, text, hatch, axis, other.
-    draw_sheet(&mut buf, &v, args, ss, true);
+    draw_sheet(&mut buf, &v, args, ss, true, &mut labels);
 
     for (i, s) in args.shapes.iter().enumerate() {
         // Walls and columns come last: they are drawn over what they stand on.
@@ -517,7 +548,7 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
     }
 
     // And the sheet's own lines that belong on top: the wall faces and the opening symbols.
-    draw_sheet(&mut buf, &v, args, ss, false);
+    draw_sheet(&mut buf, &v, args, ss, false, &mut labels);
 
     // Longest dimension first, then each number only where its box meets no other box.
     ann_text.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
