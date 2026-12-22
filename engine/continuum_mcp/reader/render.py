@@ -413,8 +413,10 @@ def plan_svg(model: dict, drawing, width_px: int = 1800, title: str = "", frame:
                      f"unit and the walls measure another · no length on this frame is a "
                      f"measurement", font * 0.72, "#b00020"))
     elif units.get("derived_from_walls"):
+        basis = ("the file declares none" if not units.get("header_conflict")
+                 else f"the header says {units.get('declared_mm'):g} and makes no walls")
         rows.append((f"units {units.get('applied_mm'):g} mm per unit derived from wall thickness "
-                     f"(the file declares none) · every length here leans on that",
+                     f"({basis}): {units.get('choice_reason')} · every length here leans on that",
                      font * 0.72, ZERO_INK))
     # the coverage ledger, on the frame: a reading that skipped something says so where the
     # numbers are, not in a log nobody opens

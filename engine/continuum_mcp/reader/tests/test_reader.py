@@ -58,30 +58,59 @@ def test_the_unit_that_is_computed_is_the_unit_that_is_applied():
     assert (extent[2] - extent[0]) > 200_000.0
 
 
-def test_a_header_and_the_walls_that_disagree_leave_the_unit_unresolved(tmp_path):
-    """A file that says metres and is drawn in millimetres is not a file with a unit.
-
-    Neither signal wins: the header's scale is kept, nothing is rescaled on a guess, and the
-    file comes out `units_unresolved` with every length marked as not a measurement.
-    """
-    conflict = tmp_path / "conflict.dxf"
-    lines = ["0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n6\n0\nENDSEC\n",
+def _walls_dxf(path, *, insunits, thickness, count=6, length=5000):
+    """A file of parallel wall pairs, written in whatever unit the test wants to test."""
+    lines = [f"0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n{insunits}\n0\nENDSEC\n",
              "0\nSECTION\n2\nTABLES\n0\nENDSEC\n",
              "0\nSECTION\n2\nENTITIES\n"]
-    for index in range(6):
-        y = index * 3000
-        lines.append(f"0\nLINE\n8\nA-WALL\n10\n0\n20\n{y}\n11\n5000\n21\n{y}\n")
-        lines.append(f"0\nLINE\n8\nA-WALL\n10\n0\n20\n{y + 200}\n11\n5000\n21\n{y + 200}\n")
+    for index in range(count):
+        # Far apart on purpose: a pair 4 thicknesses from the next one pairs with it too, and
+        # the test is about the unit, not about how many ways a set of parallel lines can pair.
+        y = index * thickness * 100
+        lines.append(f"0\nLINE\n8\nA-WALL\n10\n0\n20\n{y}\n11\n{length}\n21\n{y}\n")
+        lines.append(f"0\nLINE\n8\nA-WALL\n10\n0\n20\n{y + thickness}\n11\n{length}\n21\n{y + thickness}\n")
     lines.append("0\nENDSEC\n0\nEOF\n")
-    conflict.write_text("".join(lines), encoding="utf-8")
+    path.write_text("".join(lines), encoding="utf-8")
+    return path
+
+
+def test_a_header_that_makes_no_walls_loses_to_the_walls(tmp_path):
+    """A file that declares metres and is drawn in millimetres is a file with a wrong header.
+
+    A unit that pairs no wall bodies is not the file's unit: the walls win, the header is named
+    as contradicted, and the factor is applied so what was decided is what is drawn.
+    """
+    conflict = _walls_dxf(tmp_path / "conflict.dxf", insunits=6, thickness=200)
     drawing = open_drawing(str(conflict))
     units = drawing.meta["units_detail"]
-    assert units["unresolved"] is True and units["source"] == "conflict"
-    assert units["applied_mm"] == units["declared_mm"] == 1000.0
+    assert units["source"] == "geometry_vs_header"
+    assert units["applied_mm"] == 1.0 and units["declared_mm"] == 1000.0
+    assert units["header_conflict"] is True and units["unresolved"] is False
+    assert drawing.meta["scale_mm"] == units["applied_mm"]
     model = build_model(str(conflict))
-    assert model["units_detail"]["unresolved"] is True
-    assert model["plot_scale"]["source"] == "units_unresolved"
+    assert model["counts"]["walls"] == 6
+    assert model["walls"][0]["thickness"] == pytest.approx(200.0, abs=1.0)
     assert model["plot_scale"]["factor"] == 1.0
+
+
+def test_two_units_that_make_walls_are_ranked_not_ambiguous(tmp_path):
+    """Centimetre coordinates qualify as 10 mm and as 25.4 mm per unit; one wins.
+
+    Handing back "ambiguous" for two units that both pair walls is not a reading: the file is
+    consistent with one of them, and the ranking - most wall bodies first, then the thickness
+    nearest a common architectural wall - says which, with the runner-up and the margin kept.
+    """
+    centimetres = _walls_dxf(tmp_path / "centimetres.dxf", insunits=0, thickness=20)
+    drawing = open_drawing(str(centimetres))
+    units = drawing.meta["units_detail"]
+    evidence = units["evidence"]
+    assert evidence["10"]["qualifies"] is True
+    assert evidence["25.4"]["qualifies"] is True
+    assert units["chosen"] == 10.0
+    assert units["runner_up"] == 25.4
+    assert units["applied_mm"] == 10.0 and units["unresolved"] is False
+    assert "beats" in units["choice_reason"]
+    assert units["margin"]["walls"] is not None
 
 
 @needs_drawing

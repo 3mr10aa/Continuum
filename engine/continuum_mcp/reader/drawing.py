@@ -347,18 +347,26 @@ def _scaled_prims(prims, factor):
 
 
 def _implied_unit_mm(prims, layers, declared):
-    """The unit the walls themselves measure, against the unit the header declares.
+    """The unit the walls themselves measure, and the runner-up it beat.
 
     A wall's thickness is the one length a plan states in every file: 80 to 610 mm whatever the
     sheet. Reading the unit off it is circular - the wall decides the unit, the unit decides
     the wall - so the answer is never presented as a measurement: it is reported with the
     table it came from, and every number computed with it says it was derived from the walls.
+
+    More than one unit can qualify. Two candidates that both make walls is not an ambiguity to
+    hand back: the file is consistent with one of them and the ranking says which. The unit
+    that pairs the most wall bodies wins, because that is the one the drawing's own geometry
+    lines up with; a tie goes to the thickness nearest a common architectural wall, 200-250 mm.
+    What is left is only ambiguous when the two are the same reading twice - same wall count,
+    thicknesses within 15% of each other.
     """
     from .plan import UNITS_MM, _is_cut, _segments, _walls
 
     wall_layers = {name for name, state in layers.items() if (state or {}).get("role") == "wall"}
     if not wall_layers:
-        return None, {}
+        return {"chosen": None, "runner_up": None, "reason": "no_layer_is_named_for_walls",
+                "evidence": {}}
     cut = {name for name in wall_layers if _is_cut(name)} or wall_layers
 
     class _Shim:
@@ -368,7 +376,8 @@ def _implied_unit_mm(prims, layers, declared):
     shim.prims = prims
     segs = _segments(shim, cut)
     if len(segs) < 8:
-        return None, {"reason": "too_little_wall_linework", "segments": len(segs)}
+        return {"chosen": None, "runner_up": None, "reason": "too_little_wall_linework",
+                "evidence": {"segments": len(segs)}}
     table, qualifying = {}, []
     for unit in UNITS_MM:
         factor = unit / declared if declared else 1.0
@@ -382,10 +391,32 @@ def _implied_unit_mm(prims, layers, declared):
                               "thickness_median_mm": round(median, 1) if median else None,
                               "qualifies": qualifies}
         if qualifies:
-            qualifying.append(unit)
-    if len(qualifying) == 1:
-        return qualifying[0], table
-    return None, table
+            qualifying.append((unit, len(found), median))
+    if not qualifying:
+        return {"chosen": None, "runner_up": None, "reason": "no_unit_makes_walls",
+                "evidence": table}
+    # Most wall bodies first; a tie goes to the thickness nearest 225 mm, the middle of the
+    # band a real partition or wall sits in.
+    ranked = sorted(qualifying, key=lambda row: (-row[1], abs(row[2] - 225.0), row[2]))
+    chosen, walls_chosen, thickness_chosen = ranked[0]
+    runner = ranked[1] if len(ranked) > 1 else None
+    same_count = bool(runner and runner[1] == walls_chosen)
+    close_thickness = bool(runner and abs(runner[2] - thickness_chosen) / thickness_chosen <= 0.15)
+    if same_count and close_thickness:
+        # Two readings of the same walls: the file does not say which unit it is in.
+        return {"chosen": None, "runner_up": runner[0], "reason": "two_units_read_the_same_walls",
+                "evidence": table}
+    reason = (f"{walls_chosen} walls at {thickness_chosen:.0f} mm beats "
+              f"{runner[1]} walls at {runner[2]:.0f} mm" if runner else
+              f"{walls_chosen} walls at {thickness_chosen:.0f} mm, and no other unit makes walls")
+    return {"chosen": chosen, "runner_up": runner[0] if runner else None,
+            "chosen_walls": walls_chosen, "chosen_thickness_mm": round(thickness_chosen, 1),
+            "runner_up_walls": runner[1] if runner else None,
+            "runner_up_thickness_mm": round(runner[2], 1) if runner else None,
+            "margin_walls": (walls_chosen - runner[1]) if runner else None,
+            "margin_thickness_pct": (round(abs(runner[2] - thickness_chosen) / thickness_chosen * 100.0, 1)
+                                     if runner else None),
+            "reason": reason, "evidence": table}
 
 
 def _from_dxf(path: Path) -> Drawing:
@@ -411,9 +442,28 @@ def _from_dxf(path: Path) -> Drawing:
     # coordinate kept the header's: FLOOR was read as metres and drawn at 1 mm per unit, so its
     # 36 m plan sat on a sheet that read 0.25 m across.
     declared = float(read.get("scale_mm") or 1.0)
-    implied, evidence = _implied_unit_mm(prims, layers, declared)
+    unit_read = _implied_unit_mm(prims, layers, declared)
+    implied = unit_read.get("chosen")
     units = {"declared_mm": declared, "applied_mm": declared, "source": "file_header",
-             "derived_from_walls": False, "unresolved": False, "evidence": evidence}
+             "derived_from_walls": False, "unresolved": False,
+             "chosen": implied, "runner_up": unit_read.get("runner_up"),
+             "margin": {"walls": unit_read.get("margin_walls"),
+                        "thickness_pct": unit_read.get("margin_thickness_pct")},
+             "choice_reason": unit_read.get("reason"),
+             "chosen_walls": unit_read.get("chosen_walls"),
+             "chosen_thickness_mm": unit_read.get("chosen_thickness_mm"),
+             "runner_up_walls": unit_read.get("runner_up_walls"),
+             "runner_up_thickness_mm": unit_read.get("runner_up_thickness_mm"),
+             "evidence": unit_read.get("evidence") or {}}
+    # The header keeps its say: a declared unit the walls confirm is the file's unit, and no
+    # geometry reading outranks it. The geometry only decides when the header's unit does not
+    # make walls at all.
+    declared_qualifies = bool(((unit_read.get("evidence") or {}).get(f"{declared:g}") or {})
+                              .get("qualifies"))
+    if declared_qualifies:
+        implied = None
+    if implied is None and unit_read.get("reason") == "two_units_read_the_same_walls":
+        units.update(source="ambiguous_units", unresolved=True)
     if implied and abs(implied - declared) > 1e-9:
         if read.get("units_assumed"):
             # The file declares no unit at all ($INSUNITS = 0): the walls decide, and the
@@ -423,9 +473,13 @@ def _from_dxf(path: Path) -> Drawing:
             prims = _scaled_prims(prims, factor)
             units.update(applied_mm=implied, source="geometry", derived_from_walls=True)
         else:
-            # The header states one unit and the walls measure another. Neither wins: the file
-            # is marked unresolved and no length on it is presented as measured.
-            units.update(source="conflict", unresolved=True)
+            # The header states one unit and the walls measure another, decisively: the walls
+            # win because a unit that makes no walls is not the file's unit - but the header is
+            # named as contradicted, not quietly overruled.
+            factor = implied / declared
+            prims = _scaled_prims(prims, factor)
+            units.update(applied_mm=implied, source="geometry_vs_header", derived_from_walls=True,
+                         header_conflict=True)
     off = [n for n, s in layers.items() if s.get("off")]
     notes = []
     if off:
@@ -443,7 +497,8 @@ def _from_dxf(path: Path) -> Drawing:
             "the model's unit")
     if units["derived_from_walls"]:
         notes.append(f"the file declares no drawing unit; the walls measure it: "
-                     f"{units['applied_mm']:g} mm per unit, applied to every coordinate")
+                     f"{units['applied_mm']:g} mm per unit ({units.get('choice_reason')}), "
+                     "applied to every coordinate")
     if units["unresolved"]:
         notes.append(f"the header declares {units['declared_mm']:g} mm per unit and the walls "
                      f"measure another unit ({implied or 'none'}); the file's unit is unresolved "
