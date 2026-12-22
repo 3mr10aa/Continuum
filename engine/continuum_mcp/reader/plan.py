@@ -2349,6 +2349,10 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         # Two counts, two names: a line of the grid, and an axis primitive on the page. They
         # are not the same number and calling both "grid lines" is how 16 axes went missing.
         "grid_lines_model": sum(1 for line in grid if line.get("space") != "paper"),
+        # An axis is a direction and an offset: the same axis drawn on two layers is one axis
+        # drawn twice. 50 lines, 33 axes, because 13 offsets are drawn on both axis layers.
+        "grid_axes_distinct": len({(line.get("o"), round(float(line.get("off") or 0.0), 1))
+                                   for line in grid if line.get("space") != "paper"}),
         # The sheet's own copy of the grid: the model is recognised from model space, so no
         # line of `grid` is ever on paper and the field read zero. Counted from the sheet's
         # primitives directly, which is where the 200 axes on the printed sheet live.

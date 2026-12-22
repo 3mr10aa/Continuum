@@ -289,6 +289,43 @@ impl View2 {
     }
 }
 
+/// The part of a segment that is on the page, or nothing when none of it is.
+fn clip_to_page(a: [f32; 3], b: [f32; 3], w: f32, h: f32) -> Option<([f32; 2], [f32; 2])> {
+    let (x0, y0, x1, y1) = (a[0], a[1], b[0], b[1]);
+    let (dx, dy) = (x1 - x0, y1 - y0);
+    let mut t0 = 0.0f32;
+    let mut t1 = 1.0f32;
+    for (p, q) in [(-dx, x0), (dx, w - x0), (-dy, y0), (dy, h - y0)] {
+        if p.abs() < 1e-6 {
+            if q < 0.0 {
+                return None;
+            }
+            continue;
+        }
+        let r = q / p;
+        if p < 0.0 {
+            if r > t1 {
+                return None;
+            }
+            if r > t0 {
+                t0 = r;
+            }
+        } else {
+            if r < t0 {
+                return None;
+            }
+            if r < t1 {
+                t1 = r;
+            }
+        }
+    }
+    if t1 <= t0 {
+        return None;
+    }
+    Some(([x0 + dx * t0, y0 + dy * t0], [x0 + dx * t1, y0 + dy * t1]))
+}
+
+
 fn point_in(poly: &[[f32; 2]], p: [f32; 2]) -> bool {
     let n = poly.len();
     if n < 3 {
@@ -548,14 +585,23 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
                         // middle *vertex*, which on a dimension with extension lines is an
                         // end of the line, so the numbers lined up in a column beside their
                         // dimensions instead of on them.
+                        // Where the number goes is decided on what is on the page, not on the
+                        // record: a dimension on a real drawing is metres long, so the middle
+                        // of its whole line is usually off the canvas at any zoom a person
+                        // reads at, and the number was written off screen. The middle of the
+                        // part of the line that is on the page is where it belongs.
                         let mut best = (0.0f32, [0.0f32, 0.0f32]);
                         for pair in pts.windows(2) {
-                            let (dx, dy) = (pair[1][0] - pair[0][0], pair[1][1] - pair[0][1]);
-                            let l2 = (dx * dx + dy * dy).sqrt();
-                            if l2 > best.0 {
-                                best = (l2, [(pair[0][0] + pair[1][0]) / 2.0,
-                                             (pair[0][1] + pair[1][1]) / 2.0]);
+                            if let Some((a, b)) = clip_to_page(pair[0], pair[1], v.w, v.h) {
+                                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                                let l2 = (dx * dx + dy * dy).sqrt();
+                                if l2 > best.0 {
+                                    best = (l2, [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]);
+                                }
                             }
+                        }
+                        if best.0 <= 1.0 {
+                            continue;
                         }
                         let mid = best.1;
                         ann_text.push((
