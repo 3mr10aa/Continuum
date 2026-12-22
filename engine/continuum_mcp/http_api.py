@@ -594,6 +594,36 @@ def offline_local_model(app, picture: bool) -> dict | None:
             "why": "the machine has no network, so the local model answers"}
 
 
+# True while local steps have been taken with no network and no provider has answered since.
+# It is what turns the next provider answer into the `resumed_at` line of the review record.
+_LOCAL_WORK_AWAITING_REVIEW = False
+
+
+def _last_user_text(messages) -> str:
+    """The words the person wrote, for the record: the last user message, flattened."""
+    for message in reversed(list(messages or [])):
+        if not isinstance(message, dict) or message.get("role") != "user":
+            continue
+        content = message.get("content")
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            return " ".join(str(part.get("text") or "") for part in content
+                            if isinstance(part, dict))
+    return ""
+
+
+def _provider_hint(app) -> str:
+    """Which provider would have answered if the network had been there: the first verified one."""
+    try:
+        for row in app.provider_rows():
+            if row.get("configured") and (row.get("key_state") or {}).get("state") == "verified":
+                return str(row.get("id") or "")
+    except Exception:   # noqa: BLE001 - a hint is a hint, never a failure
+        return ""
+    return ""
+
+
 def hub_decision(app, question: str, *, budget: float | None = None) -> dict:
     """What the hub contributed to this answer, and which of the five states it is in.
 
@@ -2443,6 +2473,42 @@ class ApiServer:
                                              "model": model.get("model"), "latency_ms": latency,
                                              "usage": usage, "key_state": state["state"],
                                              "finish_reason": finish_reason})
+                        # Every step the local model takes while the machine has no network is
+                        # written down for the provider to review (his rule, 23 Dec): when, what
+                        # was asked, what went in, what came out, whether it worked, and which
+                        # provider it stood in for. A provider's answer after such a stretch
+                        # closes it with a `resumed_at` line, so a reviewer knows where the work
+                        # nobody watched ends. Both writes are best-effort: a record that cannot
+                        # be written must not take an answer away from the person waiting.
+                        global _LOCAL_WORK_AWAITING_REVIEW
+                        try:
+                            from . import local_review
+                            from . import netcheck as _netcheck
+                            _data_dir = getattr(app, "data_dir", None) or settings.data_dir
+                            if model.get("provider") == LOCAL_PROVIDER_ID:
+                                _offline = not _netcheck.online()
+                                local_review.record_step(
+                                    data_dir=_data_dir,
+                                    request=str(body.get("message") or ""),
+                                    model=str(model.get("model") or ""),
+                                    input_text=_last_user_text(messages),
+                                    output_text=text,
+                                    result="answered" if text.strip() else "empty answer",
+                                    provider_hint=_provider_hint(app),
+                                    needs_review=_offline,
+                                    offline=_offline,
+                                    usage=usage)
+                                if _offline:
+                                    _LOCAL_WORK_AWAITING_REVIEW = True
+                            elif _LOCAL_WORK_AWAITING_REVIEW:
+                                local_review.mark_resumed(
+                                    data_dir=_data_dir,
+                                    provider_hint=str(model.get("provider") or ""))
+                                _LOCAL_WORK_AWAITING_REVIEW = False
+                        except Exception as _record_error:  # noqa: BLE001 - a record never fails a turn
+                            app.run_log.append({"event": "local_review_failed",
+                                                "said": "the local review line was not written: "
+                                                        f"{type(_record_error).__name__}"})
                         app.collector.record_reply(session_id=session_id, provider=model.get("provider", ""),
                                                    model=model.get("model", ""), text=text,
                                                    finish_reason=finish_reason, usage=usage,
@@ -2764,10 +2830,18 @@ def _with_attachments(messages: list, attachments: list, session_id: str = "") -
                 detail = (f"{elements} elements, {geometry} with geometry")
             else:
                 counts = summary.get("counts") or {}
-                units = summary.get("unit_rule") or {}
+                # How the unit was read, in the reader's own words. The model carries it as
+                # `units_detail`: the file declares a unit, or the walls decide it, and a person
+                # reading the chat should be told which - a number whose unit nobody named is
+                # the 48-versus-248 confusion with a fresh coat of paint.
+                units = ((summary.get("model") or {}).get("units_detail")
+                         or summary.get("units_detail") or {})
+                unit_name = str(summary.get("units") or units.get("length") or "")
+                unit_said = (f"read as {unit_name}" if units.get("derived_from_walls")
+                             else f"declared as {unit_name}")
                 layers = summary.get("layers") or []
                 route = "dxf"
-                detail = (f"units: {units.get('rule') or 'declared'}; "
+                detail = (f"units: {unit_said}; "
                           f"{counts.get('walls', 0)} walls, {counts.get('openings', 0)} openings, "
                           f"{counts.get('columns', 0)} columns, {counts.get('beams', 0)} beams; "
                           f"layers: {', '.join(layers[:6]) or 'none named'}")
