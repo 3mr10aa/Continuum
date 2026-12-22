@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-21T23:45Z",
+ "generated_at": "2026-12-22T00:46Z",
  "root": "continuum",
  "excludes": [
   "SHA256SUMS.json",
@@ -11,7 +11,7 @@
   "native/revit-appbundle/Contents/*.dll"
  ],
  "file_count": 1302,
- "total_bytes": 25801525,
+ "total_bytes": 25802705,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -211,8 +211,8 @@
   },
   {
    "path": ".github/scripts/installed_shot.py",
-   "bytes": 9039,
-   "sha256": "cbd20dbfb300fa8821b8f051969fba2e7186d748443159413d79cfc68e392883"
+   "bytes": 9861,
+   "sha256": "4a67f98efe008b98901fc9a67084f6cb99d539e90c8033963913d55e7330d05f"
   },
   {
    "path": ".github/scripts/model_choice.py",
@@ -6281,8 +6281,8 @@
   },
   {
    "path": "shell-slint/src/main.rs",
-   "bytes": 904147,
-   "sha256": "b312a72b2bfd6d1f1f0dad12e87ae18ccbc9aa0bf28e5e88a159155932be419c"
+   "bytes": 904505,
+   "sha256": "70ad3e2ffc71ca9c672e6171b18334c013962a026724cdf09ce59bef57ad65e2"
   },
   {
    "path": "shell-slint/src/md.rs",

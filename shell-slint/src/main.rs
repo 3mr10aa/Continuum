@@ -9284,8 +9284,13 @@ fn main() -> Result<(), slint::PlatformError> {
     if let Some(avatar) = saved_avatar() {
         ui.set_avatar(avatar);
     }
-    if let Ok(img) = slint::Image::load_from_path(std::path::Path::new("/tmp/bg-ref.png")) {
-        ui.set_bg(img);
+    // A background picture from a developer's own machine, kept for layout work. The path is
+    // outside the product, and every build on another machine printed an error into the window's
+    // log for a file that was never meant to ship - so it is only read when it is there.
+    if std::path::Path::new("/tmp/bg-ref.png").exists() {
+        if let Ok(img) = slint::Image::load_from_path(std::path::Path::new("/tmp/bg-ref.png")) {
+            ui.set_bg(img);
+        }
     }
     let rows: std::rc::Rc<slint::VecModel<Msg>> = std::rc::Rc::new(slint::VecModel::default());
     ui.set_messages(rows.clone().into());

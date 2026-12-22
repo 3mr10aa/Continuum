@@ -102,8 +102,21 @@ def photograph(installed, drawing, work, setup=""):
                       "so the frame they would see cannot be taken")
     started = time.time() - 1
     env = dict(os.environ)
-    # The installed app's own data folder: its journal is where it writes, not the payload's.
-    env["CONTINUUM_DATA_DIR"] = os.path.join(installed, "data")
+    # The installed app's own data folder, and the paths it expects, the same ones the install
+    # proof sets: without them the app launched and its engine never came up (run 50928292623 -
+    # every call to 127.0.0.1:60737 was refused and the journal stayed empty).
+    data = os.path.join(installed, "data")
+    env["CONTINUUM_DATA_DIR"] = data
+    env["CONTINUUM_API_SESSION_PATH"] = os.path.join(data, "session.json")
+    env["CONTINUUM_KEY_STORE_DIR"] = os.path.join(data, "secrets")
+    env["CONTINUUM_ALLOW_PLAINTEXT_KEYS"] = "1"
+    # A session file the uninstall left behind names a port whose engine is gone: the app trusts
+    # it, asks it, and gets a refusal. The app starts its own engine when there is nothing to
+    # trust, so a stale file is removed before the frame - a harness fault is not a finding.
+    stale = os.path.join(data, "session.json")
+    if os.path.exists(stale):
+        os.remove(stale)
+        print("removed a stale session file:", stale)
     command = [sys.executable, os.path.join(HERE, "core_shot.py"), exe, "plan", drawing]
     print("installed app:", exe)
     print("drawing:", drawing)
