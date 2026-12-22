@@ -26,6 +26,13 @@ MAX_BYTES = 200 * 1024 * 1024
 #: taking the process down with it. Raise it with READER_MAX_ENTITIES on a machine with more
 #: memory. A cap in the code refused a real city map, and a refusal is not a reading.
 MAX_ENTITIES = int(os.environ.get("READER_MAX_ENTITIES") or 600_000)
+#: The second half of the same guard, and the one that actually killed the process: an entity
+#: count says nothing about how much a drawing holds. Two files on the drive - 22 MB and 20 MB
+#: of DWG, 89 MB and 100 MB of DXF - died with SIGKILL under 600,000 entities, because a few
+#: hatches and polylines carried millions of vertices between them. Points are counted as they
+#: are read and the drawing is refused by name before the machine runs out, with the numbers
+#: that made the decision. Raise it with READER_MAX_POINTS.
+MAX_POINTS = int(os.environ.get("READER_MAX_POINTS") or 4_000_000)
 MAX_DEPTH = 8
 #: How many hatch lines one drawing may carry. Past it a hatch keeps its boundary and the
 #: truncation is counted: a pattern scaled to a hairline must not turn a sheet into millions of
@@ -439,6 +446,9 @@ class _Expander:
         self.blocks = blocks
         self.by_handle = by_handle or {}
         self.out = []
+        #: Every vertex read so far: the number that decides whether this machine can hold the
+        #: drawing, where the entity count does not.
+        self.points = 0
         self.unsupported = {}
         # A count of unread records by type says a drawing has 87 problems; naming the records
         # says which 87. Every unread record is kept here with its handle.
@@ -509,8 +519,15 @@ class _Expander:
 
     def emit(self, entity):
         if MAX_ENTITIES and len(self.out) >= MAX_ENTITIES:
-            raise DxfError(f"drawing expands to more than {MAX_ENTITIES} entities "
+            raise TooLarge(f"drawing expands to more than {MAX_ENTITIES:,} entities "
                            f"(raise READER_MAX_ENTITIES on a machine with more memory)")
+        points = len(entity.get("pts") or ())
+        self.points += points
+        if MAX_POINTS and self.points > MAX_POINTS:
+            raise TooLarge(
+                f"drawing expands past {MAX_POINTS:,} points ({len(self.out):,} entities, "
+                f"{self.points:,} points so far) - the vertices, not the entity count, are what "
+                f"takes the machine down. Raise READER_MAX_POINTS on a machine with more memory.")
         self.out.append(entity)
 
     def walk(self, records, transform=IDENTITY, parent="", layer="", depth=0):
@@ -855,6 +872,10 @@ class ReaderTimedOut(DxfError):
 
 class Unreadable(DxfError):
     exit_code = EXIT_REFUSED
+
+
+class TooLarge(Unreadable):
+    """The drawing is bigger than this machine can hold, named by its own code."""
 
 
 BINARY_DXF_SENTINEL = b"AutoCAD Binary DXF\r\n\x1a\x00"

@@ -17,8 +17,13 @@ import math
 import re
 from pathlib import Path
 
-SUPPORTED_SUFFIXES = (".dxf", ".dwg", ".ifc", ".rvt", ".pdf", ".png", ".jpg", ".jpeg",
-                      ".tif", ".tiff", ".bmp")
+#: Formats this build turns into lines. A picture is not one of them: it is recognised and
+#: refused by name, so the list a refusal quotes is the list that actually reads.
+READABLE_SUFFIXES = (".dxf", ".dwg", ".ifc", ".rvt", ".pdf")
+PICTURE_SUFFIXES = (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp")
+#: Everything the reader answers for - the formats it reads, and the pictures it refuses with
+#: a reason. One list for "is this mine", two lists for "what does it do with it".
+SUPPORTED_SUFFIXES = READABLE_SUFFIXES + PICTURE_SUFFIXES
 
 #: A layer name -> what the drawing uses it for. The names are the drawing's own, in the
 #: three languages the drawings in this project carry: German practice names (a_bu_*),
@@ -378,8 +383,34 @@ def _implied_unit_mm(prims, layers, declared):
     if len(segs) < 8:
         return {"chosen": None, "runner_up": None, "reason": "too_little_wall_linework",
                 "evidence": {"segments": len(segs)}}
+    # The header's own unit is measured first. When it makes walls, the decision is not in
+    # question and the other candidates are not measured: five passes over every segment of a
+    # 22,909-primitive drawing cost more than the whole reading budget, and the table only
+    # exists to decide between candidates.
     table, qualifying = {}, []
+    declared_entry = None
+    if declared in UNITS_MM:
+        factor = 1.0
+        scaled = [dict(seg, a=seg["a"] * factor, b=seg["b"] * factor, off=seg["off"] * factor)
+                  for seg in segs]
+        found, _plates, _bodies = _walls(scaled)
+        thickness = sorted(w["thickness"] for w in found if w.get("thickness"))
+        median = thickness[len(thickness) // 2] if thickness else None
+        qualifies = bool(len(found) >= 4 and median and 80.0 <= median <= 610.0)
+        declared_entry = {"walls": len(found),
+                          "thickness_median_mm": round(median, 1) if median else None,
+                          "qualifies": qualifies}
+        table[f"{declared:g}"] = declared_entry
+        if qualifies:
+            return {"chosen": declared, "runner_up": None, "chosen_walls": len(found),
+                    "chosen_thickness_mm": round(median, 1),
+                    "reason": (f"the header's {declared:g} mm per unit makes {len(found)} walls at "
+                               f"{median:.0f} mm; the other units were not measured because the "
+                               f"header's own unit already makes walls"),
+                    "evidence": table, "evidence_complete": False}
     for unit in UNITS_MM:
+        if declared_entry is not None and unit == declared:
+            continue
         factor = unit / declared if declared else 1.0
         scaled = [dict(seg, a=seg["a"] * factor, b=seg["b"] * factor, off=seg["off"] * factor)
                   for seg in segs]
@@ -409,7 +440,8 @@ def _implied_unit_mm(prims, layers, declared):
     reason = (f"{walls_chosen} walls at {thickness_chosen:.0f} mm beats "
               f"{runner[1]} walls at {runner[2]:.0f} mm" if runner else
               f"{walls_chosen} walls at {thickness_chosen:.0f} mm, and no other unit makes walls")
-    return {"chosen": chosen, "runner_up": runner[0] if runner else None,
+    return {"evidence_complete": True,
+            "chosen": chosen, "runner_up": runner[0] if runner else None,
             "chosen_walls": walls_chosen, "chosen_thickness_mm": round(thickness_chosen, 1),
             "runner_up_walls": runner[1] if runner else None,
             "runner_up_thickness_mm": round(runner[2], 1) if runner else None,
@@ -424,6 +456,10 @@ def _from_dxf(path: Path) -> Drawing:
 
     try:
         read = dxf.read_dxf(str(path))
+    except dxf.TooLarge as exc:
+        # Too big for this machine is not a broken file: it carries its own code and the numbers
+        # that made the decision, so a sweep counts it apart from a failure.
+        raise Refusal("reader_too_large", f"{path.name}: {exc}") from exc
     except dxf.DxfError as exc:
         raise Refusal("read_failed", f"{path.name} could not be read: {exc}") from exc
     prims = read["entities"]
@@ -713,7 +749,9 @@ def open_drawing(path, pdf_scale: float | None = None) -> Drawing:
             "DXF/PDF from the program that made it, or vectorise the scan first.")
     raise Refusal("unsupported_format",
                   f"{file.name}: {suffix or 'no suffix'} is not a drawing format this build reads. "
-                  f"It reads: {', '.join(SUPPORTED_SUFFIXES)}.")
+                  f"It reads: {', '.join(READABLE_SUFFIXES)}. Pictures "
+                  f"({', '.join(PICTURE_SUFFIXES)}) are recognised and refused by name - pixels, "
+                  f"not lines - and are not on the list of formats it reads.")
 
 
 def _from_pdf(path: Path, scale: float | None) -> Drawing:

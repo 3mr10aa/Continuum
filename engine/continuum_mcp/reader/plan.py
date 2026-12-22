@@ -441,10 +441,20 @@ def _curtain_segments(drawing):
     return segs
 
 
-def _nearest_segment(point, segs):
-    """The distance to the closest of these segments, and which layer carried it."""
+def _nearest_segment(point, segs, limit=300.0):
+    """The distance to the closest of these segments, and which layer carried it.
+
+    A segment whose bounding box is already further away than `limit` cannot be the nearest
+    one within it, and skipping those by their box is what keeps this off the reading's time
+    budget: a facade of thousands of mullion lines was being measured line by line for every
+    window on the sheet.
+    """
     best, layer = None, None
+    px, py = point
     for a, b, name in segs:
+        if (min(a[0], b[0]) - limit > px or max(a[0], b[0]) + limit < px
+                or min(a[1], b[1]) - limit > py or max(a[1], b[1]) + limit < py):
+            continue
         d = _point_to_segment(point, a, b)
         if best is None or d < best:
             best, layer = d, name
