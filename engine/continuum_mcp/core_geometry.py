@@ -177,6 +177,14 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
         "evidence": built["evidence"],
         "discipline": verdict.get("discipline"),
         "model": model,
+        # The sheets, at the top level as well: a page asks the answer for its layouts, not for
+        # the model's meta and then the meta's layouts, and finding nothing there it drew a
+        # drawing with no sheet.
+        "layouts": (model.get("meta") or {}).get("layouts") or [],
+        # What each sheet holds, counted from the items themselves, plus the paper geometry the
+        # file gives no sheet name at all: a page opens a tab per line here instead of inferring
+        # which sheet an element belongs to from its coordinates.
+        "sheet_index": _sheet_index(model, draw_items(drawing, model)),
         "draw": draw_items(drawing, model),
         # The same annotation the sheet needs, in one list a page can draw without walking the
         # model: dimensions with their chains and their numbers, plus the fill. A dimension is
@@ -286,6 +294,29 @@ _DRAW_KIND = {
 }
 
 
+def _sheet_index(model, items) -> list[dict]:
+    """Every sheet the drawing declares, with what it carries, and the sheetless remainder."""
+    counts = {}
+    for item in items:
+        if item.get("sp") != "paper":
+            continue
+        key = item.get("layout") or ""
+        counts[key] = counts.get(key, 0) + 1
+    rows = []
+    for layout in (model.get("meta") or {}).get("layouts") or []:
+        name = layout.get("name") or ""
+        rows.append({"name": name, "items": counts.get(name, 0),
+                     "paper_width_mm": layout.get("paper_width_mm"),
+                     "paper_height_mm": layout.get("paper_height_mm"),
+                     "viewports": len(layout.get("viewports") or [])})
+    if counts.get(""):
+        # The file writes these on paper space itself and gives them no layout. Naming them
+        # after the nearest sheet would be inventing a name the drawing does not have.
+        rows.append({"name": "(no sheet)", "items": counts[""], "paper_width_mm": None,
+                     "paper_height_mm": None, "viewports": 0})
+    return rows
+
+
 def annotation_items(model) -> list[dict]:
     """What a sheet carries besides the plan: dimensions with their chains, and the fill."""
     out = []
@@ -386,13 +417,17 @@ def draw_items(drawing, model=None) -> list[dict]:
         if prim.get("type") in ("line", "poly") and len(pts) >= 2:
             items.append({"k": kind, "sp": prim.get("space") or "model",
                           "eid": element_of.get(prim.get("id")),
+                          "lay": prim.get("layer") or "",
+                          "layout": prim.get("layout") or "",
                           "t": "poly" if prim.get("closed") else "line",
                           "c": colour, "w": round(weight, 2), "l": prim.get("layer") or "",
                           "p": [[round(x, 1), round(y, 1)] for x, y in pts]})
         elif prim.get("type") == "circle" and prim.get("center"):
             cx, cy = prim["center"]
             items.append({"k": kind, "sp": prim.get("space") or "model",
-                          "eid": element_of.get(prim.get("id")), "t": "circle",
+                          "eid": element_of.get(prim.get("id")),
+                          "lay": prim.get("layer") or "",
+                          "layout": prim.get("layout") or "", "t": "circle",
                           "c": colour, "w": round(weight, 2),
                           "l": prim.get("layer") or "",
                           "p": [[round(cx, 1), round(cy, 1), round(prim.get("r") or 0.0, 1)]]})
@@ -412,6 +447,8 @@ def draw_items(drawing, model=None) -> list[dict]:
             if not _line_already_drawn(start, end):
                 entry = {"k": "dimension", "sp": prim.get("space") or "model",
                          "eid": element_of.get(prim.get("id")),
+                         "lay": prim.get("layer") or "",
+                         "layout": prim.get("layout") or "",
                          "t": "line", "c": colour, "w": round(weight, 2),
                          "l": prim.get("layer") or "",
                          "p": [[round(start[0], 1), round(start[1], 1)],
@@ -428,7 +465,9 @@ def draw_items(drawing, model=None) -> list[dict]:
                 continue
             at = pts[0] if pts else (0.0, 0.0)
             items.append({"k": "text", "sp": prim.get("space") or "model",
-                          "eid": element_of.get(prim.get("id")), "t": "text",
+                          "eid": element_of.get(prim.get("id")),
+                          "lay": prim.get("layer") or "",
+                          "layout": prim.get("layout") or "", "t": "text",
                           "c": colour, "w": round(weight, 2),
                           "l": prim.get("layer") or "",
                           "p": [[round(at[0], 1), round(at[1], 1), round(prim.get("height") or 0.0, 1),
