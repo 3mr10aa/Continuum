@@ -77,16 +77,36 @@ class ReadTests(unittest.TestCase):
         self.assertIn("dwg2dxf", caught.exception.message)
         self.assertIn("DXF", caught.exception.message)
 
+    def _stand_in(self, folder, body):
+        """A converter written by the test, launched the way this system launches one.
+
+        The stand-in was a shell script only. Windows cannot run a shell script, so the name
+        `dwg2dxf` never resolved to it, a real dwg2dxf.exe on PATH answered instead, and it
+        refused the fake DWG - the test went red on the machine, not in the code. The body is
+        one Python program; the shim around it is a .bat on Windows and a shell script
+        everywhere else, so the same converter is exercised on both.
+        """
+        import os
+        program = Path(folder) / "stand_in_converter.py"
+        program.write_text(body)
+        if os.name == "nt":
+            shim = Path(folder) / "dwg2dxf.bat"
+            shim.write_text(f'@echo off\r\n"{sys.executable}" "{program}" %*\r\n')
+        else:
+            shim = Path(folder) / "dwg2dxf"
+            shim.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{program}" "$@"\n')
+            shim.chmod(0o755)
+        return shim
+
     def test_a_dwg_is_read_through_the_converter_when_one_is_named(self):
         # The converter is the only way in, so a named one is exercised end to end: a stand-in
         # that writes a real DXF, and the reader that reads it.
         import os
         with tempfile.TemporaryDirectory() as d:
-            script = Path(d) / "dwg2dxf"
-            script.write_text("#!/bin/sh\nout=''\nprev=''\nfor a in \"$@\"; do\n"
-                              "  if [ \"$prev\" = \"-o\" ]; then out=\"$a\"; fi\n  prev=\"$a\"\n"
-                              f"done\ncp {SAMPLE} \"$out\"\n")
-            script.chmod(0o755)
+            script = self._stand_in(d, "import shutil, sys\n"
+                                       "args = sys.argv[1:]\n"
+                                       "out = args[args.index('-o') + 1] if '-o' in args else args[-1]\n"
+                                       f"shutil.copy({str(SAMPLE)!r}, out)\n")
             dwg = Path(d) / "plan.dwg"
             dwg.write_bytes(b"AC1032 not a real dwg, the stand-in does not care")
             saved = os.environ.get("DWG2DXF")
@@ -100,6 +120,28 @@ class ReadTests(unittest.TestCase):
                     os.environ["DWG2DXF"] = saved
         self.assertTrue(out["ok"])
         self.assertEqual(out["counts"]["walls"], 5)
+
+    def test_a_converter_that_fails_is_a_refusal_not_a_blank_model(self):
+        # The positive test above proves the converter path runs. This one proves the test can
+        # still go red on it: a converter that exits non-zero and writes nothing must be a
+        # refusal that names the converter, never an empty model reported as read.
+        import os
+        with tempfile.TemporaryDirectory() as d:
+            script = self._stand_in(d, "import sys\nsys.exit(3)\n")
+            dwg = Path(d) / "plan.dwg"
+            dwg.write_bytes(b"AC1032 not a real dwg, the stand-in does not care")
+            saved = os.environ.get("DWG2DXF")
+            os.environ["DWG2DXF"] = str(script)
+            try:
+                with self.assertRaises(GeometryRefused) as caught:
+                    read_drawing(str(dwg))
+            finally:
+                if saved is None:
+                    os.environ.pop("DWG2DXF", None)
+                else:
+                    os.environ["DWG2DXF"] = saved
+        self.assertEqual(caught.exception.code, "read_failed")
+        self.assertIn("dwg2dxf", caught.exception.message)
 
     def test_ifc_that_cannot_be_parsed_is_named(self):
         # This build reads IFC itself, so a file that is not an IFC is a failed read with the
