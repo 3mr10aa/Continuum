@@ -390,6 +390,7 @@ class _Expander:
         self.expanded = 0           # block references expanded
         self.block_names = set()    # the blocks that were expanded
         self.layer_changes = 0      # records whose layer came from the insert, not from them
+        self.attribs = 0            # attribute values drawn as the text they are
 
     def extent(self, name, depth=0):
         """Bounding box of a block's contents in block coordinates (base at origin)."""
@@ -599,9 +600,27 @@ class _Expander:
         for child in getattr(r, "children", None) or ():
             if child.kind == "ATTRIB":
                 tag = (child.first(2, "") or "").strip()
+                value = _clean_text(child.first(1, "") or "")
                 if tag:
-                    attributes[tag] = _clean_text(child.first(1, "") or "")
+                    attributes[tag] = value
                 self.read_by_kind["ATTRIB"] = self.read_by_kind.get("ATTRIB", 0) + 1
+                # An ATTRIB is text on the sheet: the title block's project name, the drawing
+                # number, the scale. Keeping it only as a key on the INSERT left every one of
+                # them out of the drawing, so a title block arrived empty. It is placed with
+                # the insert's matrix but stays on its OWN layer - the attribute was written
+                # on that layer, and moving it to the insert's would move it between sheets.
+                if True:
+                    # An ATTRIB with no value is a field the drawing left blank. It is still an
+                    # entity on the sheet, so it is counted; it draws nothing, and says so.
+                    self.attribs += 1
+                    placed = _apply(transform, (child.num(10), child.num(20)))
+                    self.emit({"type": "text", "layer": (child.first(8, "0") or "0").strip(),
+                               "handle": f"{parent}/A{self.attribs}" if parent else f"A{self.attribs}",
+                               "parent": parent, "pts": [placed], "text": value,
+                               "height": child.num(40, 0.0) or None,
+                               "rotation": child.num(50, 0.0),
+                               "attrib_tag": tag, "attrib_of": (r.first(5, "") or "").strip(),
+                               "empty": not value})
         name = r.first(2, "").strip()
         self.expanded += 1
         self.block_names.add(name)
@@ -1130,6 +1149,7 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
                        "unterminated_definitions": unterminated,
                        "names_from_group3": names_from_group3,
                        "names_from_block_record": names_from_block_record,
+                       "attribs_drawn": expander.attribs,
                        "collision_records_lost": block_records_lost,
                        "worst_collisions": [{"name": name, "copies": copies}
                                             for name, copies in

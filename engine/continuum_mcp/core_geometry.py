@@ -464,6 +464,9 @@ def draw_items(drawing, model=None) -> list[dict]:
                 items.append(entry)
         elif prim.get("type") == "text":
             text = (prim.get("text") or "").strip()
+            # A TEXT with no value is not an item: it draws nothing and it says nothing. An
+            # ATTRIB with no value is a field the drawing left blank - the entity is on the
+            # sheet and is counted as the text it is, with empty = true so a page skips it.
             if not text:
                 continue
             at = pts[0] if pts else (0.0, 0.0)
@@ -475,5 +478,5 @@ def draw_items(drawing, model=None) -> list[dict]:
                           "l": prim.get("layer") or "",
                           "p": [[round(at[0], 1), round(at[1], 1), round(prim.get("height") or 0.0, 1),
                                  round(prim.get("rotation") or 0.0, 1)]],
-                          "s": text[:200]})
+                          "s": text[:200], "empty": not text})
     return items
