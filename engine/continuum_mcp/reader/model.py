@@ -549,6 +549,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         # hard-coded level above is what a page can switch to; these are what the file says.
         "level_annotations": plan.get("level_annotations") or [],
         "storeys": plan.get("storeys") or [],
+        "storeys_on_paper": plan.get("storeys_on_paper") or [],
         "walls": walls,
         "plates": plates,
         # Walls read as one line each, with no thickness in the drawing, and the form this

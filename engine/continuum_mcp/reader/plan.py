@@ -2250,7 +2250,9 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
     # storey written on the printed sheet is the sheet's, and counting it as a storey of the
     # building would count the same level twice.
     sheet_prims = getattr(drawing, "sheet_prims", ()) or ()
-    level_annotations_on_paper = len(_level_annotations(type("S", (), {"prims": sheet_prims})()))
+    paper_marks = _level_annotations(type("S", (), {"prims": sheet_prims})())
+    level_annotations_on_paper = len(paper_marks)
+    storeys_on_paper = sorted({m["elevation"] for m in paper_marks})
     dimensions, dimension_chains = _dimensions(drawing)
     dimension_ids = {prim_id for dimension in dimensions for prim_id in dimension["prims"]}
     for prim in drawing.prims:
@@ -2328,6 +2330,9 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "level_annotations": len(level_annotations),
         "level_annotations_on_paper": level_annotations_on_paper,
         "storeys": len(storeys),
+        # The sheet's own elevations, apart from the building's: a storey written on the
+        # printed sheet is the sheet's, and the two lists are read by different questions.
+        "storeys_on_paper": len(storeys_on_paper),
         "dimensions": len(dimensions),
         "dimension_chains": len(dimension_chains),
         "axis_labels": len(axis_labels),
@@ -2358,6 +2363,7 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "grid": grid,
         "level_annotations": level_annotations,
         "storeys": storeys,
+        "storeys_on_paper": storeys_on_paper,
         "dimensions": dimensions,
         "dimension_chains": dimension_chains,
         "axis_labels": axis_labels,

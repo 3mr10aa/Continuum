@@ -537,7 +537,12 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
                     }
                     let text = s.label.clone();
                     let w = text.chars().count() as f32 * 6.0 + 10.0;
-                    if len / ss as f32 >= w * 1.10 {
+                    // The number is written at every zoom, on its own line. It used to be
+                    // written only when the line was a tenth wider than the number, so a
+                    // dimension shorter than its own text lost its number - and the numbers
+                    // that survived were the long ones, which read as a column beside the
+                    // dimensions rather than as their measurements.
+                    if true {
                         // The number sits on the dimension's own line: the middle of its
                         // longest segment, centred on it. It used to sit on the record's
                         // middle *vertex*, which on a dimension with extension lines is an
