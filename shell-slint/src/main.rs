@@ -7752,7 +7752,13 @@ fn core_refusal(code: &str, message: &str) -> (String, String) {
         // named the reason, and that sentence is what he needs. The generic line is the last
         // resort, for a refusal that arrived with no words at all.
         _ if !message.trim().is_empty() => message,
-        _ => "المحرّك رفض الرسمة دي، ومبعتش سبب مكتوب.",
+        // The engine refused with a code this table does not know and no words of its own.
+        // The code itself is still a fact, and a DWG has one answer worth saying: it is read
+        // through a converter, and without that converter there is no reading.
+        _ => return (
+            format!("المحرّك رفض الرسمة (الكود: {code}). لو الملف DWG: لازم يتحوّل بـdwg2dxf على الجهاز قبل القراءة، ولو الأداة مش مسطّبة مفيش قراءة — احفظه DXF وافتحه. ولو الملف DXF: افتحه تاني، ولو رجع نفس الرفض ابعتلي اسم الملف."),
+            String::new(),
+        ),
     };
     (line.to_string(), message.trim().to_string())
 }
