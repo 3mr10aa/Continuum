@@ -335,12 +335,20 @@ fn draw_sheet(
                 // A word smaller than three and a half pixels is a smudge; at that size the
                 // page still writes it, at the smallest size it can be read, because the words
                 // on a sheet are what the sheet says.
-                if px >= 3.5 && px <= 40.0 {
+                // A sheet is a page of words: its smallest note is still a word a person
+                // reads, so on a sheet the floor is what can be read on screen rather than
+                // what the millimetre height happens to be at this zoom.
+                // A sheet is a page of words: every word the file puts on it is written, at the
+                // height the file gives it. At a wide view they are small - that is what a
+                // real A1 looks like from across the room - and zooming is how a person
+                // reads them. Dropping them was the bug: the page looked empty.
+                let floor: f32 = if args.sheet.is_empty() { 3.5 } else { 1.5 };
+                if px >= 0.4 && px <= 40.0 {
                     let text = s.label.clone();
                     // The word is drawn at the height the file gives it, not at a size the
                     // page chose: a 300 mm note on a 1:100 sheet is three times the height of
                     // a 100 mm label, and drawing both at twelve pixels throws that away.
-                    let size = px.clamp(3.5, 64.0);
+                    let size = px.clamp(floor, 64.0);
                     // The box is the width of the words at the size they are drawn at. Sized
                     // from the file's own height instead, a word drawn larger than that box
                     // was cut short with an ellipsis - and nothing on a sheet may be cut: if
