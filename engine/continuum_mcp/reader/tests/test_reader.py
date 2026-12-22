@@ -72,12 +72,18 @@ def test_a_picture_is_refused_by_name(tmp_path):
     assert refused.value.code == "raster_needs_vector"
 
 
-def test_a_revit_model_is_refused_by_name(tmp_path):
+def test_a_revit_model_is_refused_for_its_geometry_not_the_whole_file(tmp_path):
+    # A Revit model is a compound file, and its own streams are readable without Revit: the
+    # version that wrote it, the streams it keeps. What is not readable is the geometry, and
+    # the refusal has to say that - "needs Revit" described the file as unopenable, which was
+    # wrong about a file this build had already read the header of.
     model = tmp_path / "building.rvt"
-    model.write_bytes(b"\0" * 64)
+    model.write_bytes(b"\0" * 64)  # not a compound file, so there are no streams to report
     with pytest.raises(Refusal) as refused:
         open_drawing(str(model))
-    assert refused.value.code == "rvt_needs_revit"
+    assert refused.value.code == "rvt_geometry_unpublished"
+    assert "not published" in refused.value.message
+    assert "Export it from Revit as IFC or DXF" in refused.value.message
 
 
 def test_a_broken_sort_table_still_reads(tmp_path):
