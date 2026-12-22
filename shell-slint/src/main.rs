@@ -8764,6 +8764,17 @@ fn core_show_answer(
                                 // The reader states the paper's own scale now, so the sheet
                                 // arrives in millimetres already and is not divided again.
                                 let paper_div = 1.0f32;
+                                // Every paper element carries the sheet it lives on. Drawing
+                                // them all puts five sheets in one space: five borders and five
+                                // title blocks on top of each other.
+                                if sheet_layout.is_some()
+                                    && item.get("sp").and_then(|x| x.as_str()) == Some("paper")
+                                {
+                                    let lay = item.get("lay").and_then(|x| x.as_str()).unwrap_or("");
+                                    if !sheet_name.is_empty() && !lay.is_empty() && lay != sheet_name {
+                                        continue;
+                                    }
+                                }
                                 if sheet_layout.is_some()
                                     && item.get("sp").and_then(|x| x.as_str()) == Some("model")
                                 {
@@ -8967,8 +8978,10 @@ fn core_show_answer(
                                 }
                             }
                             c.plan_center = [(fx0 + fx1) / 2.0, (fy0 + fy1) / 2.0];
-                            c.plan_extents = [(fx1 - fx0) * 1.10, (fy1 - fy0) * 1.10];
-                            c.plan_span = (fx1 - fx0).max(fy1 - fy0) * 1.10;
+                            // Fifteen per cent past the windows, so the title block beside them
+                            // is on the page and not cut at its edge.
+                            c.plan_extents = [(fx1 - fx0) * 1.15, (fy1 - fy0) * 1.15];
+                            c.plan_span = (fx1 - fx0).max(fy1 - fy0) * 1.15;
                             c.plan_zoom = 1.0;
                             c.pan = [0.0, 0.0];
                         }
