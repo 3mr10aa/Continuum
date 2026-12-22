@@ -422,9 +422,15 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
             continue;
         }
         match s.kind {
-            PlanKind::Slab => buf.fill_poly(&pts, [0.10, 0.12, 0.16], 0.70 * k),
+            // A sheet is lines on the page, not a dark slab under them: the paper is the
+            // background, so nothing is filled beneath a drawing that states a sheet. The
+            // borders stay; the fill goes.
+            PlanKind::Slab if args.sheet.is_empty() => buf.fill_poly(&pts, [0.10, 0.12, 0.16], 0.70 * k),
+            PlanKind::Slab => {}
             PlanKind::Room => {
-                buf.fill_poly(&pts, [0.086, 0.082, 0.094], 0.385 * k);
+                if args.sheet.is_empty() {
+                    buf.fill_poly(&pts, [0.086, 0.082, 0.094], 0.385 * k);
+                }
                 if !s.label.is_empty() && pts.len() > 2 {
                     let cx = pts.iter().map(|p| p[0]).sum::<f32>() / pts.len() as f32;
                     let cy = pts.iter().map(|p| p[1]).sum::<f32>() / pts.len() as f32;
